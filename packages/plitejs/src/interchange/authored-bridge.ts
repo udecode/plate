@@ -4,6 +4,7 @@ import {
   getCompiledEditorSchema,
   getPluginContributions,
 } from '../core/plugin-registry';
+import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
 import {
   type Descendant,
   type Editor,
@@ -14,24 +15,14 @@ import {
   type Range,
   TextApi,
 } from '../index';
-import { isSafeObjectKey } from './css-safety';
+import { isPlainObject, isSafeObjectKey } from './css-safety';
+import { warnDiag } from './sanitize';
 import type {
   InterchangeAuthoredProjector,
   InterchangeWarningDiagnostic,
 } from './types';
 
-/** Canonical node property key for authored review marks. */
 export const INTERCHANGE_AUTHORED_KEY = 'authored';
-
-/** Canonical record sets owned by authored review. */
-export const INTERCHANGE_AUTHORED_RECORD_SETS: ReadonlySet<string> = new Set([
-  'authored-contexts',
-  'authored-events',
-  'authored-landed',
-  'authored-meta',
-  'authored-reserves',
-  'authored-verdicts',
-]);
 
 const VALID_AUTHORED_MEMBER_KINDS: ReadonlySet<string> = new Set([
   'as',
@@ -48,15 +39,6 @@ const VALID_AUTHORED_MEMBER_KINDS: ReadonlySet<string> = new Set([
   'unwrap',
   'wrap',
 ]);
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-
-  return proto === Object.prototype || proto === null;
-};
 
 const isValidJsonValue = (
   value: unknown,
@@ -77,29 +59,32 @@ const isValidJsonValue = (
   if (!isPlainObject(value)) return false;
 
   for (const [key, item] of Object.entries(value)) {
-    if (!isSafeObjectKey(key)) return false;
-    if (!isValidJsonValue(item, depth + 1)) return false;
+    if (!isSafeObjectKey(key) || !isValidJsonValue(item, depth + 1)) {
+      return false;
+    }
   }
 
   return true;
 };
 
-/**
- * Recursively check whether any node in `nodes` (or `roots`) holds non-empty
- * pending `authored` review marks.
- */
+export const readAuthoredMark = (
+  record: Readonly<Record<string, unknown>>
+): readonly unknown[] | undefined => {
+  if (!Object.hasOwn(record, INTERCHANGE_AUTHORED_KEY)) return undefined;
+  const raw = record[INTERCHANGE_AUTHORED_KEY];
+
+  return Array.isArray(raw) && raw.length > 0 ? raw : undefined;
+};
+
 export const nodesHaveAuthoredMarks = (
   nodes: readonly Descendant[],
   roots?: Readonly<Record<string, readonly Descendant[]>>
 ): boolean => {
   const visit = (list: readonly Descendant[]): boolean => {
     for (const node of list) {
-      const record = node as Readonly<Record<string, unknown>>;
-      const raw = Object.hasOwn(record, INTERCHANGE_AUTHORED_KEY)
-        ? record[INTERCHANGE_AUTHORED_KEY]
-        : undefined;
-
-      if (Array.isArray(raw) && raw.length > 0) return true;
+      if (readAuthoredMark(node)) {
+        return true;
+      }
       if (ElementApi.isElement(node) && visit(node.children)) return true;
     }
 
@@ -116,62 +101,50 @@ export const nodesHaveAuthoredMarks = (
   return false;
 };
 
-/** Strip `authored` marks recursively from a document node tree. */
 export const stripAuthoredMarksFromNodes = (
   nodes: readonly Descendant[]
 ): Readonly<{ nodes: readonly Descendant[]; strippedCount: number }> => {
   let strippedCount = 0;
+
+  const stripRecord = (
+    record: Readonly<Record<string, unknown>>,
+    nextChildren?: readonly Descendant[]
+  ): Descendant => {
+    const copy: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(record)) {
+      if (key === INTERCHANGE_AUTHORED_KEY) continue;
+      copy[key] =
+        key === 'children' && nextChildren !== undefined ? nextChildren : value;
+    }
+
+    return Object.freeze(copy) as Descendant;
+  };
 
   const visit = (list: readonly Descendant[]): readonly Descendant[] =>
     Object.freeze(
       list.map((node): Descendant => {
         const record = node as Readonly<Record<string, unknown>>;
         const hasAuthored = Object.hasOwn(record, INTERCHANGE_AUTHORED_KEY);
+        const mark = readAuthoredMark(record);
 
-        if (hasAuthored) {
-          const val = record[INTERCHANGE_AUTHORED_KEY];
-
-          if (Array.isArray(val) && val.length > 0) {
-            strippedCount += val.length;
-          }
-        }
+        if (mark) strippedCount += mark.length;
 
         if (TextApi.isText(node)) {
-          if (!hasAuthored) return node;
-          const copy: Record<string, unknown> = {};
-
-          for (const [key, value] of Object.entries(record)) {
-            if (key === INTERCHANGE_AUTHORED_KEY) continue;
-            copy[key] = value;
-          }
-
-          return Object.freeze(copy) as Descendant;
+          return hasAuthored ? stripRecord(record) : node;
         }
 
         const nextChildren = visit(node.children);
 
-        if (!hasAuthored && nextChildren === node.children) return node;
-        const copy: Record<string, unknown> = {};
-
-        for (const [key, value] of Object.entries(record)) {
-          if (key === INTERCHANGE_AUTHORED_KEY) continue;
-          copy[key] = key === 'children' ? nextChildren : value;
-        }
-
-        return Object.freeze(copy) as Descendant;
+        return !hasAuthored && nextChildren === node.children
+          ? node
+          : stripRecord(record, nextChildren);
       })
     );
 
-  return Object.freeze({
-    nodes: visit(nodes),
-    strippedCount,
-  });
+  return Object.freeze({ nodes: visit(nodes), strippedCount });
 };
 
-/**
- * Filter a document record map to strictly validated `authored-*` review
- * record sets (rejecting prototype keys and non-authored sets).
- */
 export const filterAndValidateAuthoredRecords = (
   records: EditorDocumentRecords | undefined
 ): Readonly<{
@@ -198,12 +171,9 @@ export const filterAndValidateAuthoredRecords = (
   for (const [setName, setValue] of Object.entries(records)) {
     if (
       !isSafeObjectKey(setName) ||
-      !INTERCHANGE_AUTHORED_RECORD_SETS.has(setName)
+      !AUTHORED_INTERNAL_RECORD_SETS.has(setName) ||
+      !isPlainObject(setValue)
     ) {
-      invalidKeys.push(setName);
-      continue;
-    }
-    if (!isPlainObject(setValue)) {
       invalidKeys.push(setName);
       continue;
     }
@@ -237,27 +207,19 @@ const isSafeReserveElement = (node: unknown, depth = 0): boolean => {
 
   for (const [key, value] of Object.entries(node)) {
     if (!isSafeObjectKey(key)) return false;
-    if (key === 'children') continue;
-    if (!isValidJsonValue(value, depth + 1)) return false;
+    if (key !== 'children' && !isValidJsonValue(value, depth + 1)) return false;
   }
 
-  for (const child of node.children) {
+  return node.children.every((child) => {
     if (!isPlainObject(child)) return false;
     if (typeof child.text === 'string') {
-      if (!isValidJsonValue(child, depth + 1)) return false;
-      continue;
+      return isValidJsonValue(child, depth + 1);
     }
-    if (!isSafeReserveElement(child, depth + 1)) return false;
-  }
 
-  return true;
+    return isSafeReserveElement(child, depth + 1);
+  });
 };
 
-/**
- * Validate a serialized array of `#24` `AuthoredMember` entries, ensuring
- * safe keys, valid member kinds, paired-move token syntax, and structurally
- * valid nested `ReserveMember.node` subtrees.
- */
 export const validateAuthoredMembers = (
   raw: unknown
 ): readonly EditorJsonValue[] | null => {
@@ -266,28 +228,25 @@ export const validateAuthoredMembers = (
   const validated: EditorJsonValue[] = [];
 
   for (const item of raw) {
-    if (!isPlainObject(item)) return null;
     if (
+      !isPlainObject(item) ||
       typeof item.kind !== 'string' ||
-      !VALID_AUTHORED_MEMBER_KINDS.has(item.kind)
+      !VALID_AUTHORED_MEMBER_KINDS.has(item.kind) ||
+      !isValidJsonValue(item)
     ) {
       return null;
     }
-    if (!isValidJsonValue(item)) return null;
 
-    if (item.kind === 'insert' || item.kind === 'delete') {
-      if (typeof item.author !== 'string' || item.author.length === 0) {
-        return null;
-      }
-      if (typeof item.change !== 'string' || item.change.length === 0) {
-        return null;
-      }
-      if (
-        item.move !== undefined &&
-        (typeof item.move !== 'string' || item.move.length === 0)
-      ) {
-        return null;
-      }
+    if (
+      (item.kind === 'insert' || item.kind === 'delete') &&
+      (typeof item.author !== 'string' ||
+        item.author.length === 0 ||
+        typeof item.change !== 'string' ||
+        item.change.length === 0 ||
+        (item.move !== undefined &&
+          (typeof item.move !== 'string' || item.move.length === 0)))
+    ) {
+      return null;
     }
 
     if (
@@ -311,11 +270,6 @@ export const validateAuthoredMembers = (
   return Object.freeze(validated);
 };
 
-/**
- * Verify that paired `move` tokens across upcasted nodes have matching
- * `delete` (`moveFrom`) and `insert` (`moveTo`) endpoints, reporting a
- * warning if a partial slice or damaged transport severed a move pair.
- */
 export const verifyPairedMoveClosure = (
   nodes: readonly Descendant[],
   diagnostics: InterchangeWarningDiagnostic[]
@@ -325,12 +279,9 @@ export const verifyPairedMoveClosure = (
 
   const visit = (list: readonly Descendant[]) => {
     for (const node of list) {
-      const record = node as Readonly<Record<string, unknown>>;
-      const raw = Object.hasOwn(record, INTERCHANGE_AUTHORED_KEY)
-        ? record[INTERCHANGE_AUTHORED_KEY]
-        : undefined;
+      const raw = readAuthoredMark(node);
 
-      if (Array.isArray(raw)) {
+      if (raw) {
         for (const member of raw) {
           if (!isPlainObject(member) || typeof member.move !== 'string') {
             continue;
@@ -348,38 +299,31 @@ export const verifyPairedMoveClosure = (
   for (const token of moveDeletes) {
     if (!moveInserts.has(token)) {
       diagnostics.push(
-        Object.freeze({
-          action: 'preserved',
-          code: 'interchange-authored-invalid',
-          impact: 'lossy',
-          kind: 'authored',
-          message: `Authored move token "${token}" has a delete (moveFrom) endpoint without a matching insert (moveTo) endpoint.`,
-          severity: 'warning',
-        })
+        warnDiag(
+          'preserved',
+          'interchange-authored-invalid',
+          'lossy',
+          'authored',
+          `Authored move token "${token}" has a delete (moveFrom) endpoint without a matching insert (moveTo) endpoint.`
+        )
       );
     }
   }
   for (const token of moveInserts) {
     if (!moveDeletes.has(token)) {
       diagnostics.push(
-        Object.freeze({
-          action: 'preserved',
-          code: 'interchange-authored-invalid',
-          impact: 'lossy',
-          kind: 'authored',
-          message: `Authored move token "${token}" has an insert (moveTo) endpoint without a matching delete (moveFrom) endpoint.`,
-          severity: 'warning',
-        })
+        warnDiag(
+          'preserved',
+          'interchange-authored-invalid',
+          'lossy',
+          'authored',
+          `Authored move token "${token}" has an insert (moveTo) endpoint without a matching delete (moveFrom) endpoint.`
+        )
       );
     }
   }
 };
 
-/**
- * Project a document to `'accepted'` or `'proposed'` using either a live
- * editor's `authoredDocumentCapabilityPoint` or an explicit `projectAuthored`
- * callback without adding a hard dependency on the authored review module.
- */
 export const projectAuthoredForInterchange = (
   document: EditorDocumentValue,
   projection: 'accepted' | 'proposed',
@@ -433,11 +377,8 @@ export const projectAuthoredForInterchange = (
 
       return Object.freeze({
         document: projected.document,
-        mapLocation: (root: string, range: Range) => {
-          const map = locationMapper(root);
-
-          return map.range(range);
-        },
+        mapLocation: (root: string, range: Range) =>
+          locationMapper(root).range(range),
         ok: true,
       });
     }

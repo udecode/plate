@@ -1,24 +1,24 @@
+import type { Element } from '../index';
 import { isSafeObjectKey } from './css-safety';
 import { parseInterchangeHtml, serializeInterchangeHtml } from './html-codec';
 import { runInterchangeDowncast } from './pipeline-downcast';
 import {
-  type CompiledDowncastRule,
+  type CompiledDowncastAttributeRule,
+  type CompiledDowncastElementRule,
+  type CompiledDowncastMarkRule,
   type CompiledPipelineConfig,
   type CompiledUpcastRule,
   checkLossPolicyRejection,
-  extractMatcherTags,
-  normalizeUpcastMatcher,
   resolveAuthoredMode,
   resolveLossPolicy,
   resolvePriority,
 } from './pipeline-shared';
 import { runInterchangeUpcast } from './pipeline-upcast';
-import { resolveInterchangeLimits } from './sanitize';
+import { rejectInterchangeResult, resolveInterchangeLimits } from './sanitize';
 import type {
-  InterchangeDiagnostic,
   InterchangeDowncastHtmlResult,
   InterchangeDowncastInput,
-  InterchangeErrorDiagnostic,
+  InterchangeElementMatcher,
   InterchangePipeline,
   InterchangePipelineOptions,
   InterchangeUnknownAttributePolicy,
@@ -27,6 +27,69 @@ import type {
   ParseInterchangeHtmlOptions,
   SerializeInterchangeHtmlOptions,
 } from './types';
+
+const normalizeUpcastMatcher = (
+  match: InterchangeElementMatcher | string | readonly string[]
+): InterchangeElementMatcher => {
+  if (typeof match === 'string') return { tag: match.toLowerCase() };
+  if (Array.isArray(match)) {
+    return { tag: match.map((t) => t.toLowerCase()) };
+  }
+
+  return match as InterchangeElementMatcher;
+};
+
+const extractMatcherTags = (
+  matcher: InterchangeElementMatcher
+): readonly string[] | null => {
+  if (matcher.tag === undefined) return null;
+
+  return typeof matcher.tag === 'string'
+    ? [matcher.tag.toLowerCase()]
+    : matcher.tag.map((t) => t.toLowerCase());
+};
+
+const compareByPriority = (
+  a: Readonly<{ order: number; priority: number }>,
+  b: Readonly<{ order: number; priority: number }>
+) => b.priority - a.priority || a.order - b.order;
+
+const indexRulesByKey = <
+  T extends Readonly<{ order: number; priority: number }>,
+>(
+  rules: readonly T[],
+  getKeys: (rule: T) => readonly string[] | null
+) => {
+  const byKey = new Map<string, T[]>();
+  const wildcards: T[] = [];
+
+  for (const rule of rules) {
+    const keys = getKeys(rule);
+
+    if (!keys) {
+      wildcards.push(rule);
+      continue;
+    }
+    for (const key of new Set(keys)) {
+      let list = byKey.get(key);
+
+      if (!list) {
+        list = [];
+        byKey.set(key, list);
+      }
+      list.push(rule);
+    }
+  }
+
+  return (key: string): readonly T[] => {
+    const specific = byKey.get(key);
+
+    if (!specific) return wildcards;
+    if (wildcards.length === 0) return specific;
+
+    return [...specific, ...wildcards].sort(compareByPriority);
+  };
+};
 
 /**
  * Compile a prioritized, deterministic bidirectional Upcast/Downcast
@@ -78,9 +141,9 @@ export const createInterchangePipeline = (
   const upcastElementRules: CompiledUpcastRule[] = [];
   const upcastAttributeRules: CompiledUpcastRule[] = [];
   const upcastMarkRules: CompiledUpcastRule[] = [];
-  const downcastElementRules: CompiledDowncastRule[] = [];
-  const downcastAttributeRules: CompiledDowncastRule[] = [];
-  const downcastMarkRules: CompiledDowncastRule[] = [];
+  const downcastElementRules: CompiledDowncastElementRule[] = [];
+  const downcastAttributeRules: CompiledDowncastAttributeRule[] = [];
+  const downcastMarkRules: CompiledDowncastMarkRule[] = [];
 
   let orderCounter = 0;
 
@@ -96,12 +159,14 @@ export const createInterchangePipeline = (
         const order = orderCounter;
 
         orderCounter += 1;
+        const matcher = normalizeUpcastMatcher(rule.match);
         const compiled: CompiledUpcastRule = {
           converterId: converter.id,
+          matcher,
           order,
           priority,
           rule,
-          tags: extractMatcherTags(normalizeUpcastMatcher(rule.match)),
+          tags: extractMatcherTags(matcher),
         };
 
         if (rule.role === 'element') upcastElementRules.push(compiled);
@@ -119,63 +184,68 @@ export const createInterchangePipeline = (
         const order = orderCounter;
 
         orderCounter += 1;
-        const compiled: CompiledDowncastRule = {
-          converterId: converter.id,
-          order,
-          priority,
-          rule,
-        };
 
-        if (rule.role === 'element') downcastElementRules.push(compiled);
-        else if (rule.role === 'attribute') {
-          downcastAttributeRules.push(compiled);
-        } else downcastMarkRules.push(compiled);
+        if (rule.role === 'element') {
+          const { match } = rule;
+          const matchObj =
+            typeof match === 'object' && !Array.isArray(match)
+              ? (match as Readonly<{
+                  type: string | readonly string[];
+                  when?: (node: Element) => boolean;
+                }>)
+              : undefined;
+          const types =
+            typeof match === 'string'
+              ? [match]
+              : Array.isArray(match)
+                ? match
+                : matchObj === undefined
+                  ? []
+                  : Array.isArray(matchObj.type)
+                    ? matchObj.type
+                    : [matchObj.type];
+
+          downcastElementRules.push({
+            converterId: converter.id,
+            matchObj,
+            order,
+            priority,
+            rule,
+            types,
+          });
+        } else if (rule.role === 'attribute') {
+          downcastAttributeRules.push({
+            allowedTypes:
+              rule.match.type === undefined
+                ? null
+                : new Set(
+                    Array.isArray(rule.match.type)
+                      ? rule.match.type
+                      : [rule.match.type]
+                  ),
+            converterId: converter.id,
+            order,
+            priority,
+            rule,
+          });
+        } else {
+          downcastMarkRules.push({
+            converterId: converter.id,
+            order,
+            priority,
+            rule,
+          });
+        }
       }
     }
   }
 
-  const sortRules = <T extends Readonly<{ order: number; priority: number }>>(
-    list: T[]
-  ) => list.sort((a, b) => b.priority - a.priority || a.order - b.order);
-
-  sortRules(upcastElementRules);
-  sortRules(upcastAttributeRules);
-  sortRules(upcastMarkRules);
-  sortRules(downcastElementRules);
-  sortRules(downcastAttributeRules);
-  sortRules(downcastMarkRules);
-
-  const indexByTag = (rules: readonly CompiledUpcastRule[]) => {
-    const byTag = new Map<string, CompiledUpcastRule[]>();
-    const wildcards: CompiledUpcastRule[] = [];
-
-    for (const rule of rules) {
-      if (!rule.tags) {
-        wildcards.push(rule);
-      } else {
-        for (const tag of rule.tags) {
-          let list = byTag.get(tag);
-
-          if (!list) {
-            list = [];
-            byTag.set(tag, list);
-          }
-          list.push(rule);
-        }
-      }
-    }
-
-    return (tag: string): readonly CompiledUpcastRule[] => {
-      const specific = byTag.get(tag);
-
-      if (!specific) return wildcards;
-      if (wildcards.length === 0) return specific;
-
-      return [...specific, ...wildcards].sort(
-        (a, b) => b.priority - a.priority || a.order - b.order
-      );
-    };
-  };
+  upcastElementRules.sort(compareByPriority);
+  upcastAttributeRules.sort(compareByPriority);
+  upcastMarkRules.sort(compareByPriority);
+  downcastElementRules.sort(compareByPriority);
+  downcastAttributeRules.sort(compareByPriority);
+  downcastMarkRules.sort(compareByPriority);
 
   const config: CompiledPipelineConfig = Object.freeze({
     bagPropertyKey,
@@ -183,12 +253,18 @@ export const createInterchangePipeline = (
     defaultLossPolicy,
     defaultUpcastAuthored,
     downcastAttributeRules,
-    downcastElementRules,
     downcastMarkRules,
     fallbackBlockType,
-    getAttributeUpcastRules: indexByTag(upcastAttributeRules),
-    getElementUpcastRules: indexByTag(upcastElementRules),
-    getMarkUpcastRules: indexByTag(upcastMarkRules),
+    getAttributeUpcastRules: indexRulesByKey(
+      upcastAttributeRules,
+      (r) => r.tags
+    ),
+    getDowncastElementRules: indexRulesByKey(
+      downcastElementRules,
+      (r) => r.types
+    ),
+    getElementUpcastRules: indexRulesByKey(upcastElementRules, (r) => r.tags),
+    getMarkUpcastRules: indexRulesByKey(upcastMarkRules, (r) => r.tags),
     limits,
     options,
     unknownPolicy,
@@ -206,42 +282,28 @@ export const createInterchangePipeline = (
     html: string,
     htmlOptions?: InterchangeUpcastOptions & ParseInterchangeHtmlOptions
   ): InterchangeUpcastResult => {
+    const effectiveSanitize =
+      htmlOptions?.sanitize !== undefined
+        ? htmlOptions.sanitize
+        : options.sanitize;
     const parsed = parseInterchangeHtml(html, {
       limits: htmlOptions?.limits ?? limits,
       preserveComments: htmlOptions?.preserveComments,
-      sanitize:
-        htmlOptions?.sanitize !== undefined
-          ? htmlOptions.sanitize
-          : options.sanitize,
+      sanitize: effectiveSanitize,
     });
 
     if (!parsed.ok) return parsed;
-    const upcasted = upcast(parsed.tree, htmlOptions);
 
-    if (!upcasted.ok) return upcasted;
+    // Skip duplicate sanitization when `parseInterchangeHtml` already sanitized
+    // with the exact policy/limits expected by `runInterchangeUpcast`.
+    const alreadySanitized =
+      effectiveSanitize !== false &&
+      htmlOptions?.sanitize === undefined &&
+      htmlOptions?.limits === undefined;
 
-    const combinedDiagnostics = Object.freeze([
-      ...parsed.diagnostics,
-      ...upcasted.diagnostics,
-    ]);
-    const lossPolicy = resolveLossPolicy(
-      htmlOptions?.lossPolicy,
-      defaultLossPolicy
-    );
-    const rejected = checkLossPolicyRejection(lossPolicy, combinedDiagnostics);
-
-    if (rejected) {
-      return Object.freeze({
-        diagnostics: Object.freeze<
-          readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-        >([rejected, ...combinedDiagnostics]),
-        ok: false,
-      });
-    }
-
-    return Object.freeze({
-      ...upcasted,
-      diagnostics: combinedDiagnostics,
+    return runInterchangeUpcast(config, parsed.tree, htmlOptions, {
+      initialDiagnostics: parsed.diagnostics,
+      skipSanitize: alreadySanitized,
     });
   };
 
@@ -252,22 +314,35 @@ export const createInterchangePipeline = (
     const result = downcast(input);
 
     if (!result.ok) return result;
+
+    // `downcast` already sanitized `result.tree` under `options.sanitize` + `limits`.
+    const reuseSanitized =
+      options.sanitize !== false &&
+      serializeOptions?.sanitize === undefined &&
+      serializeOptions?.limits === undefined;
     const serialized = serializeInterchangeHtml(result.tree, {
       includeOpenDepthAttributes: serializeOptions?.includeOpenDepthAttributes,
       limits: serializeOptions?.limits ?? limits,
-      sanitize:
-        serializeOptions?.sanitize !== undefined
+      sanitize: reuseSanitized
+        ? false
+        : serializeOptions?.sanitize !== undefined
           ? serializeOptions.sanitize
           : options.sanitize,
     });
 
     if (!serialized.ok) return serialized;
 
+    const combinedDiagnostics = Object.freeze([
+      ...result.diagnostics,
+      ...serialized.diagnostics,
+    ]);
+    const lossPolicy = resolveLossPolicy(input.lossPolicy, defaultLossPolicy);
+    const rejected = checkLossPolicyRejection(lossPolicy, combinedDiagnostics);
+
+    if (rejected) return rejectInterchangeResult(rejected, combinedDiagnostics);
+
     return Object.freeze({
-      diagnostics: Object.freeze([
-        ...result.diagnostics,
-        ...serialized.diagnostics,
-      ]),
+      diagnostics: combinedDiagnostics,
       html: serialized.html,
       ...(result.maxSensitivity
         ? { maxSensitivity: result.maxSensitivity }

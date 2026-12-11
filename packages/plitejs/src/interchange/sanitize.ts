@@ -1,13 +1,19 @@
+import type { EditorJsonValue } from '../index';
 import {
+  freezeSortedStringMap,
   isCssWhitespaceCode,
+  isPlainObject,
   isSafeObjectKey,
-  isSafeStyleValue,
-  normalizeCssPropertyName,
   parseInlineCssDeclarations,
+  validateCssStyleEntry,
 } from './css-safety';
 import type {
   InterchangeCommentNode,
   InterchangeDiagnostic,
+  InterchangeDiagnosticAction,
+  InterchangeDiagnosticCode,
+  InterchangeDiagnosticImpact,
+  InterchangeDiagnosticKind,
   InterchangeElementNode,
   InterchangeErrorDiagnostic,
   InterchangeLimits,
@@ -27,16 +33,13 @@ import {
   isScriptUrl,
 } from './url-policy';
 
-/** Default resource limits aligned with Plate conversion laws. */
-export const DEFAULT_INTERCHANGE_LIMITS: ResolvedInterchangeLimits =
-  Object.freeze({
-    maxBytes: 5_242_880,
-    maxDepth: 256,
-    maxNodes: 100_000,
-  });
+const DEFAULT_INTERCHANGE_LIMITS: ResolvedInterchangeLimits = Object.freeze({
+  maxBytes: 5_242_880,
+  maxDepth: 256,
+  maxNodes: 100_000,
+});
 
-/** HTML elements removed with their entire subtree under the invariant safety floor. */
-export const INTERCHANGE_UNSAFE_TAGS: ReadonlySet<string> = new Set([
+const INTERCHANGE_UNSAFE_TAGS: ReadonlySet<string> = new Set([
   'base',
   'embed',
   'link',
@@ -51,7 +54,6 @@ export const INTERCHANGE_UNSAFE_TAGS: ReadonlySet<string> = new Set([
   'xmp',
 ]);
 
-/** Elements whose removal loses no visible reader text. */
 const NON_RENDERING_TAGS: ReadonlySet<string> = new Set([
   'base',
   'link',
@@ -64,8 +66,7 @@ const NON_RENDERING_TAGS: ReadonlySet<string> = new Set([
   'template',
 ]);
 
-/** Safe MathML presentation elements (excluding HTML integration points). */
-export const INTERCHANGE_MATHML_ELEMENTS: ReadonlySet<string> = new Set([
+const INTERCHANGE_MATHML_ELEMENTS: ReadonlySet<string> = new Set([
   'annotation',
   'maction',
   'math',
@@ -108,7 +109,7 @@ export const INTERCHANGE_MATHML_ELEMENTS: ReadonlySet<string> = new Set([
   'semantics',
 ]);
 
-/** Safe SVG structural/shape elements when `allowSvg: true` (excludes foreignObject/script/animate/set/use). */
+// Safe SVG structural/shape elements when `allowSvg: true` (excludes foreignObject/script/animate/set/use).
 const SAFE_SVG_ELEMENTS: ReadonlySet<string> = new Set([
   'circle',
   'defs',
@@ -137,9 +138,82 @@ const MATHML_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
 
 const VALID_TAG_NAME_RE = /^[a-zA-Z][a-zA-Z0-9:-]*$/;
 const VALID_ATTR_NAME_RE = /^[a-zA-Z_:][a-zA-Z0-9_.:-]*$/;
+const EMPTY_NODES: readonly InterchangeNode[] = Object.freeze([]);
 
-/** Trim leading and trailing ASCII whitespace from an interchange string. */
-export const trimInterchangeWhitespace = (value: string): string => {
+export const warnDiag = (
+  action: InterchangeDiagnosticAction,
+  code: InterchangeDiagnosticCode,
+  impact: InterchangeDiagnosticImpact,
+  kind: InterchangeDiagnosticKind,
+  message: string,
+  nodePath?: readonly number[]
+): InterchangeWarningDiagnostic =>
+  Object.freeze({
+    action,
+    code,
+    impact,
+    kind,
+    message,
+    ...(nodePath ? { nodePath: Object.freeze([...nodePath]) } : {}),
+    severity: 'warning',
+  });
+
+export const rejectInterchangeResult = (
+  error: InterchangeErrorDiagnostic,
+  warnings: readonly InterchangeDiagnostic[] = []
+): Readonly<{
+  diagnostics: readonly [
+    InterchangeErrorDiagnostic,
+    ...InterchangeDiagnostic[],
+  ];
+  ok: false;
+}> =>
+  Object.freeze({
+    diagnostics: Object.freeze<
+      readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
+    >([error, ...warnings]),
+    ok: false,
+  });
+
+export const maxEdgeDepth = <T>(
+  nodes: readonly T[],
+  edge: 'end' | 'start',
+  getChildren: (node: T) => readonly T[] | undefined
+): number => {
+  let depth = 0;
+  let current = nodes;
+
+  while (current.length > 0) {
+    const candidate = edge === 'start' ? current[0] : current.at(-1);
+    const children =
+      candidate !== undefined ? getChildren(candidate) : undefined;
+
+    if (!children) break;
+    depth += 1;
+    current = children;
+  }
+
+  return depth;
+};
+
+/** Prevent HTML5 comment breakout (`-->`, `--!>`, abrupt `<!-->` / `<!--->`, trailing `-` / `--!`). */
+export const sanitizeHtmlCommentValue = (value: string): string => {
+  let safe = value
+    .replaceAll('\u0000', '\uFFFD')
+    .replaceAll('-->', '-- >')
+    .replaceAll('--!>', '--! >');
+
+  if (safe.startsWith('>') || safe.startsWith('->')) {
+    safe = ` ${safe}`;
+  }
+  if (safe.endsWith('-') || safe.endsWith('--!')) {
+    safe = `${safe} `;
+  }
+
+  return safe;
+};
+
+const trimInterchangeWhitespace = (value: string): string => {
   let start = 0;
   let end = value.length;
 
@@ -153,7 +227,6 @@ export const trimInterchangeWhitespace = (value: string): string => {
   return start === 0 && end === value.length ? value : value.slice(start, end);
 };
 
-/** Validate and resolve partial interchange resource limits against the defaults. */
 export const resolveInterchangeLimits = (
   limits?: InterchangeLimits
 ): ResolvedInterchangeLimits => {
@@ -207,9 +280,7 @@ const isAttributeAllowedByPolicy = (
     if (policy?.allowDataAttributes === false) return false;
     if (!policy?.allowedAttributes) return true;
   }
-
   if (!policy?.allowedAttributes) return true;
-
   if (policy.allowedAttributes instanceof Set) {
     return policy.allowedAttributes.has(attrName);
   }
@@ -217,12 +288,10 @@ const isAttributeAllowedByPolicy = (
   const record = policy.allowedAttributes as Readonly<
     Record<string, readonly string[]>
   >;
-  const globalAllowed = Object.hasOwn(record, '*') ? record['*'] : undefined;
-  const tagAllowed = Object.hasOwn(record, tag) ? record[tag] : undefined;
 
   return (
-    (globalAllowed?.includes(attrName) ?? false) ||
-    (tagAllowed?.includes(attrName) ?? false)
+    (Object.hasOwn(record, '*') && record['*'].includes(attrName)) ||
+    (Object.hasOwn(record, tag) && record[tag].includes(attrName))
   );
 };
 
@@ -281,83 +350,25 @@ const isElementDecorative = (
   return typeof raw === 'string' && raw.trim().toLowerCase() === 'true';
 };
 
-const sanitizePreservedStyles = (
-  rawStyles: Readonly<Record<string, string>> | undefined,
-  policy?: InterchangeSanitizePolicy
-): Readonly<{
-  removed: ReadonlyArray<Readonly<{ property: string; reason: string }>>;
-  styles: Readonly<Record<string, string>>;
-}> => {
-  if (!rawStyles) {
-    return Object.freeze({
-      removed: Object.freeze([]),
-      styles: Object.freeze({}),
-    });
+const sanitizeForeignJsonValue = (
+  value: EditorJsonValue,
+  depth = 0
+): EditorJsonValue => {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= 64) return null;
+  if (Array.isArray(value)) {
+    return Object.freeze(
+      value.map((item) => sanitizeForeignJsonValue(item, depth + 1))
+    );
+  }
+  const out: Record<string, EditorJsonValue> = {};
+
+  for (const [key, item] of Object.entries(value)) {
+    if (!isSafeObjectKey(key)) continue;
+    out[key] = sanitizeForeignJsonValue(item, depth + 1);
   }
 
-  const out = new Map<string, string>();
-  const removed: Array<Readonly<{ property: string; reason: string }>> = [];
-
-  for (const [rawProp, rawVal] of Object.entries(rawStyles)) {
-    if (!isSafeObjectKey(rawProp) || typeof rawVal !== 'string') {
-      removed.push(
-        Object.freeze({
-          property: String(rawProp).slice(0, 64),
-          reason: 'Invalid CSS property entry.',
-        })
-      );
-      continue;
-    }
-
-    const prop = normalizeCssPropertyName(rawProp);
-
-    if (!prop) {
-      removed.push(
-        Object.freeze({
-          property: rawProp.slice(0, 64),
-          reason: `Invalid CSS property "${rawProp.slice(0, 64)}".`,
-        })
-      );
-      continue;
-    }
-
-    if (policy?.allowedStyles && !policy.allowedStyles.has(prop)) {
-      removed.push(
-        Object.freeze({
-          property: prop,
-          reason: `Disallowed CSS property "${prop}".`,
-        })
-      );
-      continue;
-    }
-
-    const trimmed = rawVal.trim();
-
-    if (!trimmed || !isSafeStyleValue(trimmed)) {
-      removed.push(
-        Object.freeze({
-          property: prop,
-          reason: `Unsafe CSS value for "${prop}".`,
-        })
-      );
-      continue;
-    }
-
-    out.set(prop, trimmed);
-  }
-
-  const sorted: Record<string, string> = {};
-
-  for (const key of [...out.keys()].sort()) {
-    const val = out.get(key);
-
-    if (val !== undefined) sorted[key] = val;
-  }
-
-  return Object.freeze({
-    removed: Object.freeze(removed),
-    styles: Object.freeze(sorted),
-  });
+  return Object.freeze(out);
 };
 
 const sanitizeInterchangeElementAttributes = (
@@ -377,33 +388,33 @@ const sanitizeInterchangeElementAttributes = (
   const styleMap = new Map<string, string>();
   let removedImageSource = false;
 
-  const pushDiag = (
-    diag: Omit<InterchangeWarningDiagnostic, 'nodePath' | 'severity'>
+  const remove = (
+    code: InterchangeDiagnosticCode,
+    impact: InterchangeDiagnosticImpact,
+    kind: InterchangeDiagnosticKind,
+    message: string
   ) => {
     diagnostics.push(
-      Object.freeze({
-        ...diag,
-        nodePath: Object.freeze([...nodePath]),
-        severity: 'warning',
-      })
+      warnDiag('removed', code, impact, kind, message, nodePath)
     );
   };
 
-  // First extract any existing canonical styles.
   if (rawStyles) {
-    const cleaned = sanitizePreservedStyles(rawStyles, policy);
-
-    for (const [k, v] of Object.entries(cleaned.styles)) {
-      styleMap.set(k, v);
-    }
-    for (const rem of cleaned.removed) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-style',
-        impact: 'lossy',
-        kind: 'style',
-        message: `Removed unsafe CSS style "${rem.property}" from <${tag}>.`,
+    for (const [rawProp, rawVal] of Object.entries(rawStyles)) {
+      const entry = validateCssStyleEntry(rawProp, rawVal, {
+        allowedStyles: policy?.allowedStyles,
       });
+
+      if (entry.ok) {
+        styleMap.set(entry.property, entry.value);
+      } else {
+        remove(
+          'interchange-sanitized-style',
+          'lossy',
+          'style',
+          `Removed unsafe CSS style "${entry.property}" from <${tag}>.`
+        );
+      }
     }
   }
 
@@ -418,36 +429,32 @@ const sanitizeInterchangeElementAttributes = (
       !isSafeObjectKey(lowerName) ||
       !VALID_ATTR_NAME_RE.test(normalizedName)
     ) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-attribute',
-        impact: 'lossless',
-        kind: 'attribute',
-        message: `Removed invalid attribute "${rawName.slice(0, 64)}" from <${tag}>.`,
-      });
+      remove(
+        'interchange-sanitized-attribute',
+        'lossless',
+        'attribute',
+        `Removed invalid attribute "${rawName.slice(0, 64)}" from <${tag}>.`
+      );
       continue;
     }
 
-    // Invariant safety floor: event handlers, srcdoc, form targets, srcset.
     if (lowerName.startsWith('on')) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-attribute',
-        impact: 'lossless',
-        kind: 'attribute',
-        message: `Removed event handler attribute "${rawName}" from <${tag}>.`,
-      });
+      remove(
+        'interchange-sanitized-attribute',
+        'lossless',
+        'attribute',
+        `Removed event handler attribute "${rawName}" from <${tag}>.`
+      );
       continue;
     }
 
     if (lowerName === 'srcdoc') {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-attribute',
-        impact: 'lossy',
-        kind: 'attribute',
-        message: `Removed unsafe attribute "srcdoc" from <${tag}>.`,
-      });
+      remove(
+        'interchange-sanitized-attribute',
+        'lossy',
+        'attribute',
+        `Removed unsafe attribute "srcdoc" from <${tag}>.`
+      );
       continue;
     }
 
@@ -456,13 +463,12 @@ const sanitizeInterchangeElementAttributes = (
       lowerName === 'formaction' ||
       lowerName === 'srcset'
     ) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-url',
-        impact: 'lossless',
-        kind: 'url',
-        message: `Removed unsafe URL attribute "${rawName}" from <${tag}>.`,
-      });
+      remove(
+        'interchange-sanitized-url',
+        'lossless',
+        'url',
+        `Removed unsafe URL attribute "${rawName}" from <${tag}>.`
+      );
       continue;
     }
 
@@ -476,45 +482,39 @@ const sanitizeInterchangeElementAttributes = (
         if (!styleMap.has(k)) styleMap.set(k, v);
       }
       for (const rem of parsed.removed) {
-        pushDiag({
-          action: 'removed',
-          code: 'interchange-sanitized-style',
-          impact: 'lossy',
-          kind: 'style',
-          message: `Removed unsafe CSS style "${rem.property}" from <${tag}>.`,
-        });
+        remove(
+          'interchange-sanitized-style',
+          'lossy',
+          'style',
+          `Removed unsafe CSS style "${rem.property}" from <${tag}>.`
+        );
       }
       continue;
     }
 
-    // MathML and SVG never retain URL-bearing attributes.
     if (
       (namespace === 'mathml' || namespace === 'svg') &&
       MATHML_URL_ATTRIBUTES.has(lowerName)
     ) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-url',
-        impact: 'lossless',
-        kind: 'url',
-        message: `Removed URL attribute "${rawName}" from <${tag}> in ${namespace}.`,
-      });
+      remove(
+        'interchange-sanitized-url',
+        'lossless',
+        'url',
+        `Removed URL attribute "${rawName}" from <${tag}> in ${namespace}.`
+      );
       continue;
     }
 
-    // Policy attribute allowlist.
     if (!isAttributeAllowedByPolicy(tag, lowerName, policy)) {
-      pushDiag({
-        action: 'removed',
-        code: 'interchange-sanitized-attribute',
-        impact: 'lossless',
-        kind: 'attribute',
-        message: `Removed disallowed attribute "${rawName}" from <${tag}>.`,
-      });
+      remove(
+        'interchange-sanitized-attribute',
+        'lossless',
+        'attribute',
+        `Removed disallowed attribute "${rawName}" from <${tag}>.`
+      );
       continue;
     }
 
-    // URL sink enforcement.
     const role =
       policy?.resolveUrlRole?.(tag, lowerName) ??
       defaultUrlRole(tag, lowerName);
@@ -530,22 +530,23 @@ const sanitizeInterchangeElementAttributes = (
         if (decision.reason !== 'empty') {
           const isNav = role === 'navigation';
 
-          pushDiag({
-            action: isNav ? 'unwrapped' : 'removed',
-            code: 'interchange-sanitized-url',
-            impact: isNav
-              ? isScriptCapableUrl(trimmedUrl)
-                ? 'lossless'
-                : 'lossy'
-              : isScriptUrl(trimmedUrl)
-                ? 'lossless'
-                : 'lossy',
-            kind: 'url',
-            message: `Removed unsafe URL attribute "${rawName}" from <${tag}>.`,
-          });
-          if (tag === 'img' && lowerName === 'src') {
-            removedImageSource = true;
-          }
+          diagnostics.push(
+            warnDiag(
+              isNav ? 'unwrapped' : 'removed',
+              'interchange-sanitized-url',
+              isNav
+                ? isScriptCapableUrl(trimmedUrl)
+                  ? 'lossless'
+                  : 'lossy'
+                : isScriptUrl(trimmedUrl)
+                  ? 'lossless'
+                  : 'lossy',
+              'url',
+              `Removed unsafe URL attribute "${rawName}" from <${tag}>.`,
+              nodePath
+            )
+          );
+          if (tag === 'img' && lowerName === 'src') removedImageSource = true;
         }
         continue;
       }
@@ -556,56 +557,14 @@ const sanitizeInterchangeElementAttributes = (
       continue;
     }
 
-    // First-attribute-wins if duplicate names differ only by case.
-    if (!attrMap.has(normalizedName)) {
-      attrMap.set(normalizedName, rawValue);
-    }
-  }
-
-  const sortedAttrs: Record<string, string> = {};
-
-  for (const key of [...attrMap.keys()].sort()) {
-    const val = attrMap.get(key);
-
-    if (val !== undefined) sortedAttrs[key] = val;
-  }
-
-  let finalStyles: Readonly<Record<string, string>> | undefined;
-
-  if (styleMap.size > 0) {
-    const sortedStyles: Record<string, string> = {};
-
-    for (const key of [...styleMap.keys()].sort()) {
-      const val = styleMap.get(key);
-
-      if (val !== undefined) sortedStyles[key] = val;
-    }
-    finalStyles = Object.freeze(sortedStyles);
+    if (!attrMap.has(normalizedName)) attrMap.set(normalizedName, rawValue);
   }
 
   return Object.freeze({
-    attributes: Object.freeze(sortedAttrs),
+    attributes: freezeSortedStringMap(attrMap),
     removedImageSource,
-    styles: finalStyles,
+    styles: styleMap.size > 0 ? freezeSortedStringMap(styleMap) : undefined,
   });
-};
-
-const maxInterchangeElementDepth = (
-  nodes: readonly InterchangeNode[],
-  edge: 'end' | 'start'
-): number => {
-  let depth = 0;
-  let current = nodes;
-
-  while (current.length > 0) {
-    const candidate = edge === 'start' ? current[0] : current.at(-1);
-
-    if (!candidate || candidate.kind !== 'element') break;
-    depth += 1;
-    current = candidate.children;
-  }
-
-  return depth;
 };
 
 /**
@@ -648,6 +607,7 @@ export const sanitizeInterchangeTree = (
     inMathml: boolean,
     inSvg: boolean
   ): readonly InterchangeNode[] => {
+    if (nodes.length === 0) return EMPTY_NODES;
     if (depth > limits.maxDepth) {
       limitError ??= createLimitErrorDiagnostic(
         'maxDepth',
@@ -655,7 +615,7 @@ export const sanitizeInterchangeTree = (
         depth
       );
 
-      return Object.freeze([]);
+      return EMPTY_NODES;
     }
 
     const out: InterchangeNode[] = [];
@@ -676,15 +636,13 @@ export const sanitizeInterchangeTree = (
       }
 
       if (node.kind === 'text') {
-        const cleanText = node.text.replaceAll('\u0000', '\uFFFD');
-
         out.push(
           Object.freeze({
             kind: 'text',
             ...(node.source
               ? { source: Object.freeze({ ...node.source }) }
               : {}),
-            text: cleanText,
+            text: node.text.replaceAll('\u0000', '\uFFFD'),
           })
         );
         continue;
@@ -693,37 +651,29 @@ export const sanitizeInterchangeTree = (
       if (node.kind === 'comment') {
         if (!allowComments) {
           diagnostics.push(
-            Object.freeze({
-              action: 'removed',
-              code: 'interchange-sanitized-element',
-              impact: 'lossless',
-              kind: 'element',
-              message: 'Removed HTML comment node.',
-              nodePath: Object.freeze(nodePath),
-              severity: 'warning',
-            })
+            warnDiag(
+              'removed',
+              'interchange-sanitized-element',
+              'lossless',
+              'element',
+              'Removed HTML comment node.',
+              nodePath
+            )
           );
           continue;
         }
-        // Prevent comment breakout (`-->`, `--!>`, `<!--`) on serialization.
-        const safeComment = node.value
-          .replaceAll('\u0000', '\uFFFD')
-          .replaceAll('-->', '-- >')
-          .replaceAll('--!>', '--! >');
-
         out.push(
           Object.freeze<InterchangeCommentNode>({
             kind: 'comment',
             ...(node.source
               ? { source: Object.freeze({ ...node.source }) }
               : {}),
-            value: safeComment,
+            value: sanitizeHtmlCommentValue(node.value),
           })
         );
         continue;
       }
 
-      // Element node.
       const rawTag = typeof node.tag === 'string' ? node.tag.trim() : '';
       const namespace = normalizeNamespace(node.namespace, rawTag);
       const tag = namespace === 'svg' ? rawTag : rawTag.toLowerCase();
@@ -732,24 +682,19 @@ export const sanitizeInterchangeTree = (
 
       if (!VALID_TAG_NAME_RE.test(tag)) {
         diagnostics.push(
-          Object.freeze({
-            action: 'removed',
-            code: 'interchange-sanitized-element',
-            impact: 'lossy',
-            kind: 'element',
-            message: `Removed invalid element tag "${rawTag.slice(0, 64)}".`,
-            nodePath: Object.freeze(nodePath),
-            severity: 'warning',
-          })
+          warnDiag(
+            'removed',
+            'interchange-sanitized-element',
+            'lossy',
+            'element',
+            `Removed invalid element tag "${rawTag.slice(0, 64)}".`,
+            nodePath
+          )
         );
         continue;
       }
 
-      // Invariant foreign-namespace & mXSS defense:
-      // HTML-namespace <svg> or <math> is ALWAYS refused (prevents parser/serializer
-      // namespace-confusion mXSS). Foreign subtrees are admitted only when explicitly
-      // enabled AND within the safe element allowlist (blocking foreignObject,
-      // annotation-xml, script, style, animate, use, etc.).
+      // HTML-namespace <svg>/<math> is always refused to prevent namespace-confusion mXSS.
       const isUnsafeForeign =
         (namespace === 'html' && (lowerTag === 'svg' || lowerTag === 'math')) ||
         (namespace === 'mathml' &&
@@ -768,18 +713,16 @@ export const sanitizeInterchangeTree = (
 
       if (isUnsafeForeign || isUnsafeHtml) {
         diagnostics.push(
-          Object.freeze({
-            action: 'removed',
-            code: 'interchange-sanitized-element',
-            impact:
-              decorative || NON_RENDERING_TAGS.has(lowerTag)
-                ? 'lossless'
-                : 'lossy',
-            kind: 'element',
-            message: `Removed unsafe element <${tag}>.`,
-            nodePath: Object.freeze(nodePath),
-            severity: 'warning',
-          })
+          warnDiag(
+            'removed',
+            'interchange-sanitized-element',
+            decorative || NON_RENDERING_TAGS.has(lowerTag)
+              ? 'lossless'
+              : 'lossy',
+            'element',
+            `Removed unsafe element <${tag}>.`,
+            nodePath
+          )
         );
         continue;
       }
@@ -794,17 +737,11 @@ export const sanitizeInterchangeTree = (
         diagnostics
       );
 
-      // Image whose `src` was stripped falls back to its `alt` text (matching browser & htmlSafety.ts).
       if (lowerTag === 'img' && cleanedAttrs.removedImageSource) {
         const { alt } = cleanedAttrs.attributes;
 
         if (alt && alt.length > 0) {
-          out.push(
-            Object.freeze({
-              kind: 'text',
-              text: alt,
-            })
-          );
+          out.push(Object.freeze({ kind: 'text', text: alt }));
         }
         continue;
       }
@@ -838,14 +775,7 @@ export const sanitizeInterchangeTree = (
 
   const sanitizedNodes = sanitizeList(tree.nodes, 1, [], false, false, false);
 
-  if (limitError) {
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-      >([limitError, ...diagnostics]),
-      ok: false,
-    });
-  }
+  if (limitError) return rejectInterchangeResult(limitError, diagnostics);
 
   let sanitizedRoots:
     | Readonly<Record<string, readonly InterchangeNode[]>>
@@ -867,41 +797,36 @@ export const sanitizeInterchangeTree = (
         );
       }
       rootOut[rootKey] = sanitizeList(rootNodes, 1, [], false, false, false);
-      if (limitError) {
-        return Object.freeze({
-          diagnostics: Object.freeze<
-            readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-          >([limitError, ...diagnostics]),
-          ok: false,
-        });
-      }
+      if (limitError) return rejectInterchangeResult(limitError, diagnostics);
       hasRoots = true;
     }
 
-    if (hasRoots) {
-      sanitizedRoots = Object.freeze(rootOut);
-    }
+    if (hasRoots) sanitizedRoots = Object.freeze(rootOut);
   }
 
-  const maxStart = maxInterchangeElementDepth(sanitizedNodes, 'start');
-  const maxEnd = maxInterchangeElementDepth(sanitizedNodes, 'end');
-  const clampedStart = Math.min(openStart, maxStart);
-  const clampedEnd = Math.min(openEnd, maxEnd);
+  const getInterchangeChildren = (node: InterchangeNode) =>
+    node.kind === 'element' ? node.children : undefined;
+  const clampedStart = Math.min(
+    openStart,
+    maxEdgeDepth(sanitizedNodes, 'start', getInterchangeChildren)
+  );
+  const clampedEnd = Math.min(
+    openEnd,
+    maxEdgeDepth(sanitizedNodes, 'end', getInterchangeChildren)
+  );
 
   if (clampedStart !== openStart || clampedEnd !== openEnd) {
     diagnostics.push(
-      Object.freeze({
-        action: 'clamped',
-        code: 'interchange-sanitized-element',
-        impact: 'lossless',
-        kind: 'content',
-        message: `Clamped open slice depths from (${openStart}, ${openEnd}) to (${clampedStart}, ${clampedEnd}) after sanitization.`,
-        severity: 'warning',
-      })
+      warnDiag(
+        'clamped',
+        'interchange-sanitized-element',
+        'lossless',
+        'content',
+        `Clamped open slice depths from (${openStart}, ${openEnd}) to (${clampedStart}, ${clampedEnd}) after sanitization.`
+      )
     );
   }
 
-  // Sidecars are preserved structurally, filtering prototype keys on bags.
   let sanitizedSidecars: InterchangeSidecars | undefined;
 
   if (tree.sidecars) {
@@ -925,10 +850,13 @@ export const sanitizeInterchangeTree = (
         tree.sidecars.preservedByNodeId
       )) {
         if (!isSafeObjectKey(nodeId) || !bag) continue;
-        const bagTag = bag.tag?.toLowerCase() ?? 'div';
-        const bagNs = bag.namespace ?? 'html';
+        const validTag =
+          typeof bag.tag === 'string' && VALID_TAG_NAME_RE.test(bag.tag)
+            ? bag.tag
+            : undefined;
+        const bagNs = normalizeNamespace(bag.namespace, validTag ?? 'div');
         const cleanedBag = sanitizeInterchangeElementAttributes(
-          bagTag,
+          validTag ? validTag.toLowerCase() : 'div',
           bagNs,
           bag.attributes ?? {},
           bag.styles,
@@ -947,11 +875,9 @@ export const sanitizeInterchangeTree = (
           ...(safeClasses && safeClasses.length > 0
             ? { classes: Object.freeze([...safeClasses]) }
             : {}),
-          ...(bag.namespace ? { namespace: bag.namespace } : {}),
+          ...(bag.namespace ? { namespace: bagNs } : {}),
           ...(cleanedBag.styles ? { styles: cleanedBag.styles } : {}),
-          ...(bag.tag && VALID_TAG_NAME_RE.test(bag.tag)
-            ? { tag: bag.tag }
-            : {}),
+          ...(validTag ? { tag: validTag } : {}),
         });
         hasBags = true;
       }
@@ -959,9 +885,21 @@ export const sanitizeInterchangeTree = (
       if (hasBags) preservedByNodeId = Object.freeze(bagOut);
     }
 
+    let safeForeign: Readonly<Record<string, EditorJsonValue>> | undefined;
+
+    if (tree.sidecars.foreign && isPlainObject(tree.sidecars.foreign)) {
+      const foreignOut: Record<string, EditorJsonValue> = {};
+
+      for (const [k, v] of Object.entries(tree.sidecars.foreign)) {
+        if (!isSafeObjectKey(k)) continue;
+        foreignOut[k] = sanitizeForeignJsonValue(v);
+      }
+      safeForeign = Object.freeze(foreignOut);
+    }
+
     sanitizedSidecars = Object.freeze({
       ...(tree.sidecars.anchors ? { anchors: tree.sidecars.anchors } : {}),
-      ...(tree.sidecars.foreign ? { foreign: tree.sidecars.foreign } : {}),
+      ...(safeForeign ? { foreign: safeForeign } : {}),
       ...(preservedByNodeId ? { preservedByNodeId } : {}),
       ...(tree.sidecars.review ? { review: tree.sidecars.review } : {}),
     });

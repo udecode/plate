@@ -188,7 +188,7 @@ export const readSchemaRecordFieldSensitivities = (
 };
 
 /** Compute effective sensitivity of one `#1` record (joining row label + populated fields' schema ACL floors). */
-export const computeRecordSensitivity = (
+const computeRecordSensitivity = (
   record: Readonly<Record<string, unknown>>,
   fieldFloors: ReadonlyMap<string, SensitivityLabel>,
   lattice: SensitivityLattice = DEFAULT_SENSITIVITY_LATTICE,

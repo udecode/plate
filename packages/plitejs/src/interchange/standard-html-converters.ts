@@ -1,29 +1,87 @@
 import { isFillElementId } from '../core/element-id';
-import type { Descendant } from '../index';
-import type { InterchangeConverter, InterchangeElementNode } from './types';
+import { ensureBlockChildren } from './pipeline-shared';
+import type {
+  InterchangeConverter,
+  InterchangeDowncastContext,
+  InterchangeElementNode,
+} from './types';
 
 const isExportableElementId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && !isFillElementId(value);
 
-const ensureChildren = (
-  children: readonly Descendant[]
-): readonly Descendant[] =>
-  children.length > 0 ? children : Object.freeze([Object.freeze({ text: '' })]);
+const exportIdAttr = (
+  record: Readonly<Record<string, unknown>>,
+  ctx: InterchangeDowncastContext,
+  attrs: Record<string, string>
+): void => {
+  if (isExportableElementId(record.id) && ctx.consumeProperty('id')) {
+    attrs.id = record.id;
+  }
+};
 
 const readIdAttr = (
   node: InterchangeElementNode,
   consume: (name: string) => boolean
-): Readonly<{ id?: string }> => {
-  if (
-    Object.hasOwn(node.attributes, 'id') &&
-    node.attributes.id.length > 0 &&
-    consume('id')
-  ) {
-    return { id: node.attributes.id };
-  }
+): Readonly<{ id?: string }> =>
+  Object.hasOwn(node.attributes, 'id') &&
+  node.attributes.id.length > 0 &&
+  consume('id')
+    ? { id: node.attributes.id }
+    : {};
 
-  return {};
-};
+const createSimpleElementConverter = (
+  id: string,
+  tag: string,
+  type = tag,
+  isVoid = false
+): InterchangeConverter =>
+  Object.freeze<InterchangeConverter>({
+    downcast: {
+      convert: (node, ctx) => {
+        const attrs: Record<string, string> = {};
+
+        exportIdAttr(node, ctx, attrs);
+
+        return {
+          action: 'replace',
+          nodes: [
+            Object.freeze({
+              attributes: Object.freeze(attrs),
+              children: isVoid
+                ? Object.freeze([])
+                : ctx.convertChildren(node.children),
+              kind: 'element',
+              tag,
+            }),
+          ],
+        };
+      },
+      match: type,
+      role: 'element',
+    },
+    id,
+    priority: 'normal',
+    upcast: {
+      convert: (node, ctx) => {
+        if (!ctx.consume.element()) return undefined;
+
+        return {
+          action: 'replace',
+          nodes: [
+            {
+              ...readIdAttr(node, ctx.consume.attribute),
+              children: isVoid
+                ? [{ text: '' }]
+                : ensureBlockChildren(ctx.convertChildren()),
+              type,
+            },
+          ],
+        };
+      },
+      match: tag,
+      role: 'element',
+    },
+  });
 
 /**
  * Neutral standard HTML bidirectional converter preset covering
@@ -33,162 +91,20 @@ const readIdAttr = (
  * `strikethrough`, `code`).
  */
 export const createStandardHtmlConverters =
-  (): readonly InterchangeConverter[] => {
-    const converters: InterchangeConverter[] = [
-      Object.freeze<InterchangeConverter>({
-        downcast: {
-          convert: (node, ctx) => {
-            const attrs: Record<string, string> = {};
-            const { id } = node as Readonly<Record<string, unknown>>;
-
-            if (isExportableElementId(id) && ctx.consumeProperty('id')) {
-              attrs.id = id;
-            }
-
-            return {
-              action: 'replace',
-              nodes: [
-                Object.freeze({
-                  attributes: Object.freeze(attrs),
-                  children: ctx.convertChildren(node.children),
-                  kind: 'element',
-                  tag: 'p',
-                }),
-              ],
-            };
-          },
-          match: 'p',
-          role: 'element',
-        },
-        id: 'standard:paragraph',
-        priority: 'normal',
-        upcast: {
-          convert: (node, ctx) => {
-            if (!ctx.consume.element()) return undefined;
-            const idProp = readIdAttr(node, ctx.consume.attribute);
-
-            return {
-              action: 'replace',
-              nodes: [
-                Object.freeze({
-                  ...idProp,
-                  children: ensureChildren(ctx.convertChildren()),
-                  type: 'p',
-                }),
-              ],
-            };
-          },
-          match: 'p',
-          role: 'element',
-        },
-      }),
-      ...([1, 2, 3, 4, 5, 6] as const).map((level): InterchangeConverter => {
-        const tag = `h${level}`;
-
-        return Object.freeze<InterchangeConverter>({
-          downcast: {
-            convert: (node, ctx) => {
-              const attrs: Record<string, string> = {};
-              const { id } = node as Readonly<Record<string, unknown>>;
-
-              if (isExportableElementId(id) && ctx.consumeProperty('id')) {
-                attrs.id = id;
-              }
-
-              return {
-                action: 'replace',
-                nodes: [
-                  Object.freeze({
-                    attributes: Object.freeze(attrs),
-                    children: ctx.convertChildren(node.children),
-                    kind: 'element',
-                    tag,
-                  }),
-                ],
-              };
-            },
-            match: tag,
-            role: 'element',
-          },
-          id: `standard:${tag}`,
-          priority: 'normal',
-          upcast: {
-            convert: (node, ctx) => {
-              if (!ctx.consume.element()) return undefined;
-              const idProp = readIdAttr(node, ctx.consume.attribute);
-
-              return {
-                action: 'replace',
-                nodes: [
-                  Object.freeze({
-                    ...idProp,
-                    children: ensureChildren(ctx.convertChildren()),
-                    type: tag,
-                  }),
-                ],
-              };
-            },
-            match: tag,
-            role: 'element',
-          },
-        });
-      }),
-      Object.freeze<InterchangeConverter>({
-        downcast: {
-          convert: (node, ctx) => {
-            const attrs: Record<string, string> = {};
-            const { id } = node as Readonly<Record<string, unknown>>;
-
-            if (isExportableElementId(id) && ctx.consumeProperty('id')) {
-              attrs.id = id;
-            }
-
-            return {
-              action: 'replace',
-              nodes: [
-                Object.freeze({
-                  attributes: Object.freeze(attrs),
-                  children: ctx.convertChildren(node.children),
-                  kind: 'element',
-                  tag: 'blockquote',
-                }),
-              ],
-            };
-          },
-          match: 'blockquote',
-          role: 'element',
-        },
-        id: 'standard:blockquote',
-        priority: 'normal',
-        upcast: {
-          convert: (node, ctx) => {
-            if (!ctx.consume.element()) return undefined;
-            const idProp = readIdAttr(node, ctx.consume.attribute);
-
-            return {
-              action: 'replace',
-              nodes: [
-                Object.freeze({
-                  ...idProp,
-                  children: ensureChildren(ctx.convertChildren()),
-                  type: 'blockquote',
-                }),
-              ],
-            };
-          },
-          match: 'blockquote',
-          role: 'element',
-        },
-      }),
+  (): readonly InterchangeConverter[] =>
+    Object.freeze([
+      createSimpleElementConverter('standard:paragraph', 'p'),
+      ...([1, 2, 3, 4, 5, 6] as const).map((level) =>
+        createSimpleElementConverter(`standard:h${level}`, `h${level}`)
+      ),
+      createSimpleElementConverter('standard:blockquote', 'blockquote'),
       Object.freeze<InterchangeConverter>({
         downcast: {
           convert: (node, ctx) => {
             const record = node as Readonly<Record<string, unknown>>;
             const attrs: Record<string, string> = {};
 
-            if (isExportableElementId(record.id) && ctx.consumeProperty('id')) {
-              attrs.id = record.id;
-            }
+            exportIdAttr(record, ctx, attrs);
             if (
               typeof record.lang === 'string' &&
               ctx.consumeProperty('lang')
@@ -216,22 +132,19 @@ export const createStandardHtmlConverters =
         upcast: {
           convert: (node, ctx) => {
             if (!ctx.consume.element()) return undefined;
-            const idProp = readIdAttr(node, ctx.consume.attribute);
-            const lang =
-              ctx.consume.hasAttribute('data-lang') &&
-              ctx.consume.attribute('data-lang')
-                ? node.attributes['data-lang']
-                : undefined;
+            const lang = ctx.consume.attribute('data-lang')
+              ? node.attributes['data-lang']
+              : undefined;
 
             return {
               action: 'replace',
               nodes: [
-                Object.freeze({
-                  ...idProp,
+                {
+                  ...readIdAttr(node, ctx.consume.attribute),
                   ...(lang ? { lang } : {}),
-                  children: ensureChildren(ctx.convertChildren()),
+                  children: ensureBlockChildren(ctx.convertChildren()),
                   type: 'code_block',
-                }),
+                },
               ],
             };
           },
@@ -245,7 +158,10 @@ export const createStandardHtmlConverters =
             const record = node as Readonly<Record<string, unknown>>;
             const attrs: Record<string, string> = {};
 
-            if (typeof record.listType === 'string') {
+            if (
+              typeof record.listType === 'string' &&
+              ctx.consumeProperty('listType')
+            ) {
               attrs['data-list-type'] = record.listType;
             }
             if (
@@ -276,22 +192,15 @@ export const createStandardHtmlConverters =
         priority: 'high',
         upcast: {
           convert: (node, ctx) => {
-            if (!ctx.consume.hasAttribute('data-list-type')) return undefined;
-            ctx.consume.attribute('data-list-type');
+            if (!ctx.consume.attribute('data-list-type')) return undefined;
             const props: Record<string, string | number> = {
               listType: node.attributes['data-list-type'],
             };
 
-            if (
-              ctx.consume.hasAttribute('data-list-id') &&
-              ctx.consume.attribute('data-list-id')
-            ) {
+            if (ctx.consume.attribute('data-list-id')) {
               props.listId = node.attributes['data-list-id'];
             }
-            if (
-              ctx.consume.hasAttribute('data-indent') &&
-              ctx.consume.attribute('data-indent')
-            ) {
+            if (ctx.consume.attribute('data-indent')) {
               const parsed = Number.parseInt(
                 node.attributes['data-indent'],
                 10
@@ -301,10 +210,7 @@ export const createStandardHtmlConverters =
                 props.indent = parsed;
               }
             }
-            if (
-              ctx.consume.hasAttribute('data-list-start') &&
-              ctx.consume.attribute('data-list-start')
-            ) {
+            if (ctx.consume.attribute('data-list-start')) {
               const parsed = Number.parseInt(
                 node.attributes['data-list-start'],
                 10
@@ -330,9 +236,7 @@ export const createStandardHtmlConverters =
             if (typeof record.url === 'string' && ctx.consumeProperty('url')) {
               attrs.href = record.url;
             }
-            if (isExportableElementId(record.id) && ctx.consumeProperty('id')) {
-              attrs.id = record.id;
-            }
+            exportIdAttr(record, ctx, attrs);
 
             return {
               action: 'replace',
@@ -353,20 +257,20 @@ export const createStandardHtmlConverters =
         priority: 'normal',
         upcast: {
           convert: (node, ctx) => {
-            if (!ctx.consume.hasAttribute('href')) return undefined;
-            if (!ctx.consume.element()) return undefined;
+            if (!ctx.consume.hasAttribute('href') || !ctx.consume.element()) {
+              return undefined;
+            }
             ctx.consume.attribute('href');
-            const idProp = readIdAttr(node, ctx.consume.attribute);
 
             return {
               action: 'replace',
               nodes: [
-                Object.freeze({
-                  ...idProp,
-                  children: ensureChildren(ctx.convertChildren()),
+                {
+                  ...readIdAttr(node, ctx.consume.attribute),
+                  children: ensureBlockChildren(ctx.convertChildren()),
                   type: 'a',
                   url: node.attributes.href,
-                }),
+                },
               ],
             };
           },
@@ -386,9 +290,7 @@ export const createStandardHtmlConverters =
             if (typeof record.alt === 'string' && ctx.consumeProperty('alt')) {
               attrs.alt = record.alt;
             }
-            if (isExportableElementId(record.id) && ctx.consumeProperty('id')) {
-              attrs.id = record.id;
-            }
+            exportIdAttr(record, ctx, attrs);
 
             return {
               action: 'replace',
@@ -409,25 +311,24 @@ export const createStandardHtmlConverters =
         priority: 'normal',
         upcast: {
           convert: (node, ctx) => {
-            if (!ctx.consume.hasAttribute('src')) return undefined;
-            if (!ctx.consume.element()) return undefined;
+            if (!ctx.consume.hasAttribute('src') || !ctx.consume.element()) {
+              return undefined;
+            }
             ctx.consume.attribute('src');
-            const idProp = readIdAttr(node, ctx.consume.attribute);
-            const alt =
-              ctx.consume.hasAttribute('alt') && ctx.consume.attribute('alt')
-                ? node.attributes.alt
-                : undefined;
+            const alt = ctx.consume.attribute('alt')
+              ? node.attributes.alt
+              : undefined;
 
             return {
               action: 'replace',
               nodes: [
-                Object.freeze({
-                  ...idProp,
+                {
+                  ...readIdAttr(node, ctx.consume.attribute),
                   ...(alt !== undefined ? { alt } : {}),
-                  children: Object.freeze([Object.freeze({ text: '' })]),
+                  children: [{ text: '' }],
                   type: 'img',
                   url: node.attributes.src,
-                }),
+                },
               ],
             };
           },
@@ -435,99 +336,9 @@ export const createStandardHtmlConverters =
           role: 'element',
         },
       }),
-      Object.freeze<InterchangeConverter>({
-        downcast: {
-          convert: () => ({
-            action: 'replace',
-            nodes: [
-              Object.freeze({
-                attributes: Object.freeze({}),
-                children: Object.freeze([]),
-                kind: 'element',
-                tag: 'hr',
-              }),
-            ],
-          }),
-          match: 'hr',
-          role: 'element',
-        },
-        id: 'standard:hr',
-        priority: 'normal',
-        upcast: {
-          convert: (node, ctx) => {
-            if (!ctx.consume.element()) return undefined;
-            const idProp = readIdAttr(node, ctx.consume.attribute);
-
-            return {
-              action: 'replace',
-              nodes: [
-                Object.freeze({
-                  ...idProp,
-                  children: Object.freeze([Object.freeze({ text: '' })]),
-                  type: 'hr',
-                }),
-              ],
-            };
-          },
-          match: 'hr',
-          role: 'element',
-        },
-      }),
-      ...(
-        [
-          ['table', 'table'],
-          ['tr', 'tr'],
-          ['td', 'td'],
-          ['th', 'th'],
-        ] as const
-      ).map(([tag, type]): InterchangeConverter =>
-        Object.freeze<InterchangeConverter>({
-          downcast: {
-            convert: (node, ctx) => {
-              const attrs: Record<string, string> = {};
-              const { id } = node as Readonly<Record<string, unknown>>;
-
-              if (isExportableElementId(id) && ctx.consumeProperty('id')) {
-                attrs.id = id;
-              }
-
-              return {
-                action: 'replace',
-                nodes: [
-                  Object.freeze({
-                    attributes: Object.freeze(attrs),
-                    children: ctx.convertChildren(node.children),
-                    kind: 'element',
-                    tag,
-                  }),
-                ],
-              };
-            },
-            match: type,
-            role: 'element',
-          },
-          id: `standard:${type}`,
-          priority: 'normal',
-          upcast: {
-            convert: (node, ctx) => {
-              if (!ctx.consume.element()) return undefined;
-              const idProp = readIdAttr(node, ctx.consume.attribute);
-
-              return {
-                action: 'replace',
-                nodes: [
-                  Object.freeze({
-                    ...idProp,
-                    children: ensureChildren(ctx.convertChildren()),
-                    type,
-                  }),
-                ],
-              };
-            },
-            match: tag,
-            role: 'element',
-          },
-        })
+      createSimpleElementConverter('standard:hr', 'hr', 'hr', true),
+      ...(['table', 'tr', 'td', 'th'] as const).map((tag) =>
+        createSimpleElementConverter(`standard:${tag}`, tag)
       ),
       ...(
         [
@@ -540,15 +351,10 @@ export const createStandardHtmlConverters =
       ).map(([markKey, upcastTags, downcastTag]): InterchangeConverter =>
         Object.freeze<InterchangeConverter>({
           downcast: {
-            convert: (node) => {
-              if (
-                (node as Readonly<Record<string, unknown>>)[markKey] !== true
-              ) {
-                return undefined;
-              }
-
-              return { action: 'wrap', tag: downcastTag };
-            },
+            convert: (node) =>
+              (node as Readonly<Record<string, unknown>>)[markKey] === true
+                ? { action: 'wrap', tag: downcastTag }
+                : undefined,
             match: { key: markKey },
             role: 'mark',
           },
@@ -564,7 +370,4 @@ export const createStandardHtmlConverters =
           },
         })
       ),
-    ];
-
-    return Object.freeze(converters);
-  };
+    ]);

@@ -1,16 +1,19 @@
 import {
+  decodeSafeCodePoint,
+  freezeSortedStringMap,
+  isCssWhitespaceCode,
   isSafeObjectKey,
-  parseInlineCssDeclarations,
   serializeInlineCssDeclarations,
 } from './css-safety';
 import {
   createLimitErrorDiagnostic,
+  rejectInterchangeResult,
   resolveInterchangeLimits,
+  sanitizeHtmlCommentValue,
   sanitizeInterchangeTree,
 } from './sanitize';
 import type {
   InterchangeCommentNode,
-  InterchangeDiagnostic,
   InterchangeElementNode,
   InterchangeErrorDiagnostic,
   InterchangeNamespace,
@@ -150,19 +153,6 @@ export const utf8ByteLength = (value: string): number => {
   return bytes;
 };
 
-const safeCodePoint = (codePoint: number): string => {
-  if (
-    !Number.isFinite(codePoint) ||
-    codePoint <= 0 ||
-    codePoint > 0x10_ff_ff ||
-    (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
-  ) {
-    return '\uFFFD';
-  }
-
-  return String.fromCodePoint(codePoint);
-};
-
 /** Single-pass HTML entity decoding (never double-decodes). */
 const decodeHtmlEntities = (raw: string): string => {
   if (!raw.includes('&')) return raw.replaceAll('\u0000', '\uFFFD');
@@ -178,10 +168,10 @@ const decodeHtmlEntities = (raw: string): string => {
         named: string | undefined
       ) => {
         if (hex !== undefined) {
-          return safeCodePoint(Number.parseInt(hex, 16));
+          return decodeSafeCodePoint(Number.parseInt(hex, 16));
         }
         if (dec !== undefined) {
-          return safeCodePoint(Number.parseInt(dec, 10));
+          return decodeSafeCodePoint(Number.parseInt(dec, 10));
         }
         if (named !== undefined) {
           const lower = named.toLowerCase();
@@ -196,13 +186,6 @@ const decodeHtmlEntities = (raw: string): string => {
     );
 };
 
-const isAsciiWhitespace = (code: number): boolean =>
-  code === 0x20 ||
-  code === 0x09 ||
-  code === 0x0a ||
-  code === 0x0c ||
-  code === 0x0d;
-
 const isTagNameStart = (code: number): boolean =>
   (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
 
@@ -213,28 +196,92 @@ const isTagNameChar = (code: number): boolean =>
   code === 0x3a;
 
 const isAttrNameStop = (code: number): boolean =>
-  isAsciiWhitespace(code) || code === 0x3d || code === 0x3e || code === 0x2f;
+  isCssWhitespaceCode(code) || code === 0x3d || code === 0x3e || code === 0x2f;
+
+const findRawTextCloseTag = (
+  html: string,
+  from: number,
+  lowerTag: string
+): number => {
+  const len = html.length;
+  const tagLen = lowerTag.length;
+  let i = html.indexOf('</', from);
+
+  while (i !== -1) {
+    const afterTag = i + 2 + tagLen;
+
+    if (afterTag <= len) {
+      let matched = true;
+
+      for (let k = 0; k < tagLen; k += 1) {
+        const code = html.charCodeAt(i + 2 + k);
+        const lowerCode = code >= 0x41 && code <= 0x5a ? code + 0x20 : code;
+
+        if (lowerCode !== lowerTag.charCodeAt(k)) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        if (afterTag === len) return i;
+        const delim = html.charCodeAt(afterTag);
+
+        if (isCssWhitespaceCode(delim) || delim === 0x2f || delim === 0x3e) {
+          return i;
+        }
+      }
+    }
+    i = html.indexOf('</', i + 2);
+  }
+
+  return -1;
+};
+
+type MutableTextNode = {
+  endOffset: number;
+  kind: 'mutable-text';
+  startOffset: number;
+  text: string;
+};
+
+type PendingChild = InterchangeNode | MutableTextNode;
 
 type MutableElementFrame = {
-  attributes: Record<string, string>;
-  children: InterchangeNode[];
+  attributes: Readonly<Record<string, string>>;
+  children: PendingChild[];
   namespace: InterchangeNamespace;
   startOffset: number;
-  styles: Readonly<Record<string, string>> | undefined;
   tag: string;
 };
+
+const freezePendingChildren = (
+  children: readonly PendingChild[]
+): readonly InterchangeNode[] =>
+  Object.freeze(
+    children.map((child): InterchangeNode =>
+      child.kind === 'mutable-text'
+        ? Object.freeze({
+            kind: 'text',
+            source: Object.freeze({
+              endOffset: child.endOffset,
+              startOffset: child.startOffset,
+            }),
+            text: child.text,
+          })
+        : child
+    )
+  );
 
 const freezeFrame = (
   frame: MutableElementFrame,
   endOffset: number
 ): InterchangeElementNode =>
   Object.freeze({
-    attributes: Object.freeze(frame.attributes),
-    children: Object.freeze(frame.children),
+    attributes: frame.attributes,
+    children: freezePendingChildren(frame.children),
     kind: 'element',
     ...(frame.namespace !== 'html' ? { namespace: frame.namespace } : {}),
     source: Object.freeze({ endOffset, startOffset: frame.startOffset }),
-    ...(frame.styles ? { styles: frame.styles } : {}),
     tag: frame.tag,
   });
 
@@ -269,23 +316,20 @@ export const parseInterchangeHtml = (
   const byteLength = utf8ByteLength(html);
 
   if (byteLength > limits.maxBytes) {
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-      >([createLimitErrorDiagnostic('maxBytes', limits.maxBytes, byteLength)]),
-      ok: false,
-    });
+    return rejectInterchangeResult(
+      createLimitErrorDiagnostic('maxBytes', limits.maxBytes, byteLength)
+    );
   }
 
   const preserveComments =
     options?.preserveComments ?? sanitizePolicy?.allowComments ?? false;
 
-  const rootChildren: InterchangeNode[] = [];
+  const rootChildren: PendingChild[] = [];
   const stack: MutableElementFrame[] = [];
   let nodeCount = 0;
   let limitError: InterchangeErrorDiagnostic | null = null;
 
-  const currentChildren = (): InterchangeNode[] =>
+  const currentChildren = (): PendingChild[] =>
     stack.at(-1)?.children ?? rootChildren;
 
   const currentNamespace = (): InterchangeNamespace =>
@@ -306,46 +350,47 @@ export const parseInterchangeHtml = (
     return true;
   };
 
+  const checkDepth = (): boolean => {
+    if (stack.length + 1 > limits.maxDepth) {
+      limitError = createLimitErrorDiagnostic(
+        'maxDepth',
+        limits.maxDepth,
+        stack.length + 1
+      );
+
+      return false;
+    }
+
+    return true;
+  };
+
   const pushText = (raw: string, startOffset: number, endOffset: number) => {
     if (raw.length === 0 || limitError) return;
     const text = decodeHtmlEntities(raw);
     const siblings = currentChildren();
     const prev = siblings.at(-1);
 
-    if (prev && prev.kind === 'text') {
-      siblings[siblings.length - 1] = Object.freeze({
-        kind: 'text',
-        source: Object.freeze({
-          endOffset,
-          startOffset: prev.source?.startOffset ?? startOffset,
-        }),
-        text: prev.text + text,
-      });
+    if (prev && prev.kind === 'mutable-text') {
+      prev.text += text;
+      prev.endOffset = endOffset;
 
       return;
     }
-
     if (!countNode()) return;
-    siblings.push(
-      Object.freeze({
-        kind: 'text',
-        source: Object.freeze({ endOffset, startOffset }),
-        text,
-      })
-    );
+    siblings.push({ endOffset, kind: 'mutable-text', startOffset, text });
   };
 
   const closeTop = (endOffset: number) => {
     const popped = stack.pop();
 
-    if (!popped) return;
-    currentChildren().push(freezeFrame(popped, endOffset));
+    if (popped) currentChildren().push(freezeFrame(popped, endOffset));
   };
 
   const len = html.length;
   let i = 0;
 
-  while (i < len && !limitError) {
+  while (i < len) {
+    if (limitError) break;
     const lt = html.indexOf('<', i);
 
     if (lt === -1) {
@@ -357,9 +402,8 @@ export const parseInterchangeHtml = (
       if (limitError) break;
     }
 
-    // Comment or DOCTYPE/CDATA/bogus declaration.
     if (html.startsWith('<!--', lt)) {
-      let endIdx = -1;
+      let endIdx = len;
       let nextPos = len;
 
       // WHATWG abrupt comment close `<!-->` and `<!--->`
@@ -379,22 +423,17 @@ export const parseInterchangeHtml = (
         } else if (bangEnd !== -1) {
           endIdx = bangEnd;
           nextPos = bangEnd + 4;
-        } else {
-          endIdx = len;
-          nextPos = len;
         }
       }
 
       if (preserveComments && countNode()) {
-        const commentValue = html
-          .slice(lt + 4, Math.max(lt + 4, endIdx))
-          .replaceAll('\u0000', '\uFFFD');
-
         currentChildren().push(
           Object.freeze<InterchangeCommentNode>({
             kind: 'comment',
             source: Object.freeze({ endOffset: nextPos, startOffset: lt }),
-            value: commentValue,
+            value: html
+              .slice(lt + 4, Math.max(lt + 4, endIdx))
+              .replaceAll('\u0000', '\uFFFD'),
           })
         );
       }
@@ -407,9 +446,11 @@ export const parseInterchangeHtml = (
       const nextPos = cdataEnd === -1 ? len : cdataEnd + 3;
 
       if (currentNamespace() !== 'html') {
-        const raw = html.slice(lt + 9, cdataEnd === -1 ? len : cdataEnd);
-
-        pushText(raw, lt, nextPos);
+        pushText(
+          html.slice(lt + 9, cdataEnd === -1 ? len : cdataEnd),
+          lt,
+          nextPos
+        );
       }
       i = nextPos;
       continue;
@@ -422,7 +463,6 @@ export const parseInterchangeHtml = (
       continue;
     }
 
-    // Closing tag `</tag...>`.
     if (html[lt + 1] === '/') {
       let pos = lt + 2;
 
@@ -434,18 +474,10 @@ export const parseInterchangeHtml = (
         const gt = html.indexOf('>', pos);
         const endPos = gt === -1 ? len : gt + 1;
 
-        // Find nearest matching open tag on stack.
-        let matchIdx = -1;
-
         for (let s = stack.length - 1; s >= 0; s -= 1) {
           if (stack[s].tag.toLowerCase() === closeTag) {
-            matchIdx = s;
+            while (stack.length > s) closeTop(endPos);
             break;
-          }
-        }
-        if (matchIdx !== -1) {
-          while (stack.length > matchIdx) {
-            closeTop(endPos);
           }
         }
         i = endPos;
@@ -458,7 +490,6 @@ export const parseInterchangeHtml = (
       continue;
     }
 
-    // Opening tag `<tag ...>`.
     if (lt + 1 < len && isTagNameStart(html.charCodeAt(lt + 1))) {
       let pos = lt + 1;
 
@@ -470,36 +501,23 @@ export const parseInterchangeHtml = (
         lowerTag === 'svg' ? 'svg' : lowerTag === 'math' ? 'mathml' : parentNs;
       const tag = namespace === 'svg' ? rawTag : lowerTag;
 
-      // Auto-close open `<p>` before block-level HTML tags (matching HTML5).
-      const topBeforeOpen = stack.at(-1);
+      const top = stack.at(-1);
 
       if (
         namespace === 'html' &&
-        P_AUTO_CLOSE_TAGS.has(lowerTag) &&
-        topBeforeOpen?.namespace === 'html' &&
-        topBeforeOpen.tag === 'p'
+        top?.namespace === 'html' &&
+        ((top.tag === 'p' && P_AUTO_CLOSE_TAGS.has(lowerTag)) ||
+          (top.tag === 'li' && lowerTag === 'li'))
       ) {
         closeTop(lt);
       }
 
-      // Auto-close `<li>` when sibling `<li>` starts directly inside `<li>`.
-      const topBeforeLi = stack.at(-1);
-
-      if (
-        namespace === 'html' &&
-        lowerTag === 'li' &&
-        topBeforeLi?.namespace === 'html' &&
-        topBeforeLi.tag === 'li'
-      ) {
-        closeTop(lt);
-      }
-
-      // Parse attributes (first-attribute-wins per HTML5).
+      // First-attribute-wins per HTML5.
       const attrMap = new Map<string, string>();
       let selfClosing = false;
 
       while (pos < len) {
-        while (pos < len && isAsciiWhitespace(html.charCodeAt(pos))) pos += 1;
+        while (pos < len && isCssWhitespaceCode(html.charCodeAt(pos))) pos += 1;
         if (pos >= len) break;
         if (html[pos] === '>') {
           pos += 1;
@@ -520,13 +538,15 @@ export const parseInterchangeHtml = (
         while (pos < len && !isAttrNameStop(html.charCodeAt(pos))) pos += 1;
         const rawAttrName = html.slice(attrStart, pos);
 
-        while (pos < len && isAsciiWhitespace(html.charCodeAt(pos))) pos += 1;
+        while (pos < len && isCssWhitespaceCode(html.charCodeAt(pos))) pos += 1;
 
         let rawAttrValue = '';
 
         if (pos < len && html[pos] === '=') {
           pos += 1;
-          while (pos < len && isAsciiWhitespace(html.charCodeAt(pos))) pos += 1;
+          while (pos < len && isCssWhitespaceCode(html.charCodeAt(pos))) {
+            pos += 1;
+          }
           if (pos < len && (html[pos] === '"' || html[pos] === "'")) {
             const quote = html[pos];
 
@@ -546,7 +566,7 @@ export const parseInterchangeHtml = (
 
             while (
               pos < len &&
-              !isAsciiWhitespace(html.charCodeAt(pos)) &&
+              !isCssWhitespaceCode(html.charCodeAt(pos)) &&
               html[pos] !== '>'
             ) {
               pos += 1;
@@ -567,32 +587,9 @@ export const parseInterchangeHtml = (
         }
       }
 
-      if (!countNode()) break;
+      if (!countNode() || !checkDepth()) break;
 
-      const attrs: Record<string, string> = {};
-      let parsedStyles: Readonly<Record<string, string>> | undefined;
-
-      for (const key of [...attrMap.keys()].sort()) {
-        const attrVal = attrMap.get(key) ?? '';
-
-        if (key.toLowerCase() === 'style' && options?.sanitize !== false) {
-          const parsedCss = parseInlineCssDeclarations(attrVal, {
-            allowedStyles: sanitizePolicy?.allowedStyles,
-          });
-
-          if (Object.keys(parsedCss.styles).length > 0) {
-            parsedStyles = parsedCss.styles;
-          }
-          // Preserve raw `style` inside attributes when we still need sanitizer
-          // diagnostics to report removed unsafe declarations.
-          if (parsedCss.removed.length > 0) {
-            attrs[key] = attrVal;
-          }
-          continue;
-        }
-        attrs[key] = attrVal;
-      }
-
+      const attributes = freezeSortedStringMap(attrMap);
       const isVoid = namespace === 'html' && VOID_ELEMENTS.has(lowerTag);
       const isRawText =
         namespace === 'html' && RAW_TEXT_ELEMENTS.has(lowerTag) && !selfClosing;
@@ -602,12 +599,10 @@ export const parseInterchangeHtml = (
         let nextPos = len;
 
         if (lowerTag !== 'plaintext') {
-          const closePattern = new RegExp(`</${lowerTag}(?:[\\s/>]|$)`, 'iu');
-          const rest = html.slice(pos);
-          const match = closePattern.exec(rest);
+          const closeIdx = findRawTextCloseTag(html, pos, lowerTag);
 
-          if (match) {
-            rawEnd = pos + match.index;
+          if (closeIdx !== -1) {
+            rawEnd = closeIdx;
             const gt = html.indexOf('>', rawEnd + 2 + lowerTag.length);
 
             nextPos = gt === -1 ? len : gt + 1;
@@ -619,7 +614,7 @@ export const parseInterchangeHtml = (
           lowerTag === 'textarea' || lowerTag === 'title'
             ? decodeHtmlEntities(rawContent)
             : rawContent.replaceAll('\u0000', '\uFFFD');
-        const children: InterchangeNode[] = [];
+        const children: PendingChild[] = [];
 
         if (textContent.length > 0 && countNode()) {
           children.push(
@@ -631,25 +626,9 @@ export const parseInterchangeHtml = (
           );
         }
 
-        if (stack.length + 1 > limits.maxDepth) {
-          limitError = createLimitErrorDiagnostic(
-            'maxDepth',
-            limits.maxDepth,
-            stack.length + 1
-          );
-          break;
-        }
-
         currentChildren().push(
           freezeFrame(
-            {
-              attributes: attrs,
-              children,
-              namespace,
-              startOffset: lt,
-              styles: parsedStyles,
-              tag,
-            },
+            { attributes, children, namespace, startOffset: lt, tag },
             nextPos
           )
         );
@@ -658,25 +637,9 @@ export const parseInterchangeHtml = (
       }
 
       if (isVoid || (selfClosing && namespace !== 'html')) {
-        if (stack.length + 1 > limits.maxDepth) {
-          limitError = createLimitErrorDiagnostic(
-            'maxDepth',
-            limits.maxDepth,
-            stack.length + 1
-          );
-          break;
-        }
-
         currentChildren().push(
           freezeFrame(
-            {
-              attributes: attrs,
-              children: [],
-              namespace,
-              startOffset: lt,
-              styles: parsedStyles,
-              tag,
-            },
+            { attributes, children: [], namespace, startOffset: lt, tag },
             pos
           )
         );
@@ -684,47 +647,21 @@ export const parseInterchangeHtml = (
         continue;
       }
 
-      if (stack.length + 1 > limits.maxDepth) {
-        limitError = createLimitErrorDiagnostic(
-          'maxDepth',
-          limits.maxDepth,
-          stack.length + 1
-        );
-        break;
-      }
-
-      stack.push({
-        attributes: attrs,
-        children: [],
-        namespace,
-        startOffset: lt,
-        styles: parsedStyles,
-        tag,
-      });
+      stack.push({ attributes, children: [], namespace, startOffset: lt, tag });
       i = pos;
       continue;
     }
 
-    // Lone `<` that does not start a valid tag.
     pushText('<', lt, lt + 1);
     i = lt + 1;
   }
 
-  while (stack.length > 0) {
-    closeTop(len);
-  }
+  while (stack.length > 0) closeTop(len);
 
-  if (limitError) {
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-      >([limitError]),
-      ok: false,
-    });
-  }
+  if (limitError) return rejectInterchangeResult(limitError);
 
   const rawTree: InterchangeTree = Object.freeze({
-    nodes: Object.freeze(rootChildren),
+    nodes: freezePendingChildren(rootChildren),
     openEnd: 0,
     openStart: 0,
   });
@@ -801,6 +738,7 @@ export const serializeInterchangeHtml = (
   let limitError: InterchangeErrorDiagnostic | null = null;
 
   const emitNodes = (nodes: readonly InterchangeNode[], depth: number) => {
+    if (nodes.length === 0) return;
     if (depth > limits.maxDepth) {
       limitError ??= createLimitErrorDiagnostic(
         'maxDepth',
@@ -830,12 +768,7 @@ export const serializeInterchangeHtml = (
       }
 
       if (node.kind === 'comment') {
-        const safe = node.value
-          .replaceAll('\u0000', '\uFFFD')
-          .replaceAll('-->', '-- >')
-          .replaceAll('--!>', '--! >');
-
-        parts.push(`<!--${safe}-->`);
+        parts.push(`<!--${sanitizeHtmlCommentValue(node.value)}-->`);
         continue;
       }
 
@@ -889,28 +822,16 @@ export const serializeInterchangeHtml = (
     emitNodes(effectiveTree.nodes, 1);
   }
 
-  if (limitError) {
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-      >([limitError, ...diagnostics]),
-      ok: false,
-    });
-  }
+  if (limitError) return rejectInterchangeResult(limitError, diagnostics);
 
   const html = parts.join('');
   const byteLength = utf8ByteLength(html);
 
   if (byteLength > limits.maxBytes) {
-    return Object.freeze({
-      diagnostics: Object.freeze<
-        readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
-      >([
-        createLimitErrorDiagnostic('maxBytes', limits.maxBytes, byteLength),
-        ...diagnostics,
-      ]),
-      ok: false,
-    });
+    return rejectInterchangeResult(
+      createLimitErrorDiagnostic('maxBytes', limits.maxBytes, byteLength),
+      diagnostics
+    );
   }
 
   return Object.freeze({

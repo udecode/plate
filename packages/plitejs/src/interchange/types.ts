@@ -41,10 +41,9 @@ export type InterchangeCommentNode = Readonly<{
 }>;
 
 /**
- * Element node inside an `InterchangeTree`.
- *
- * `styles` is the sole canonical owner of inline CSS declarations; canonical
- * nodes never keep a `'style'` key inside `attributes`.
+ * Element node inside an `InterchangeTree`. `styles` is the sole canonical
+ * owner of inline CSS declarations; canonical nodes never keep `'style'` in
+ * `attributes`.
  */
 export type InterchangeElementNode = Readonly<{
   attributes: Readonly<Record<string, string>>;
@@ -92,10 +91,7 @@ export type InterchangeSidecars = Readonly<{
   review?: InterchangeReviewSidecar;
 }>;
 
-/**
- * Strictly immutable, JSON-serializable, DOM-free interchange tree carrying
- * open-slice boundary depths, named roots, and neutral sidecars.
- */
+/** Immutable, JSON-serializable, DOM-free interchange tree with slice depths, named roots, and sidecars. */
 export type InterchangeTree = Readonly<{
   nodes: readonly InterchangeNode[];
   openEnd: number;
@@ -176,6 +172,14 @@ export type InterchangeWarningDiagnostic = InterchangeDiagnostic &
 export type InterchangeErrorDiagnostic = InterchangeDiagnostic &
   Readonly<{ severity: 'error' }>;
 
+type InterchangeFailureResult = Readonly<{
+  diagnostics: readonly [
+    InterchangeErrorDiagnostic,
+    ...InterchangeDiagnostic[],
+  ];
+  ok: false;
+}>;
+
 /** Hard resource bounds enforced during parsing, sanitization, and conversion. */
 export type InterchangeLimits = Readonly<{
   /** Maximum UTF-8 byte length for HTML input/output. Defaults to `5_242_880` (5 MiB). */
@@ -186,7 +190,6 @@ export type InterchangeLimits = Readonly<{
   maxNodes?: number;
 }>;
 
-/** Resolved concrete limits after defaults and upfront validation. */
 export type ResolvedInterchangeLimits = Readonly<{
   maxBytes: number;
   maxDepth: number;
@@ -208,10 +211,7 @@ export type InterchangeUrlDecision =
 
 /**
  * Declarative allowlist sanitization policy operating on `InterchangeTree`.
- *
- * Options can only tighten the built-in invariant safety floor (unsafe rawtext
- * tags, event handlers, `srcdoc`, script-capable URLs, resource-bearing CSS,
- * and prototype-pollution keys are always blocked).
+ * Options can only tighten the built-in invariant safety floor.
  */
 export type InterchangeSanitizePolicy = Readonly<{
   allowComments?: boolean;
@@ -233,17 +233,11 @@ export type InterchangeSanitizePolicy = Readonly<{
 
 /** Discriminated result returned by `sanitizeInterchangeTree` and `parseInterchangeHtml`. */
 export type InterchangeSanitizeResult =
+  | InterchangeFailureResult
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
       ok: true;
       tree: InterchangeTree;
-    }>
-  | Readonly<{
-      diagnostics: readonly [
-        InterchangeErrorDiagnostic,
-        ...InterchangeDiagnostic[],
-      ];
-      ok: false;
     }>;
 
 /** Options for pure-TS HTML fragment parsing into `InterchangeTree`. */
@@ -262,17 +256,11 @@ export type SerializeInterchangeHtmlOptions = Readonly<{
 
 /** Discriminated result returned by `serializeInterchangeHtml`. */
 export type InterchangeSerializeHtmlResult =
+  | InterchangeFailureResult
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
       html: string;
       ok: true;
-    }>
-  | Readonly<{
-      diagnostics: readonly [
-        InterchangeErrorDiagnostic,
-        ...InterchangeDiagnostic[],
-      ];
-      ok: false;
     }>;
 
 /** Narrow schema view compatible with `EditorStateSchemaApi` and Plate format schema views. */
@@ -293,10 +281,7 @@ export type InterchangePriority =
 
 /**
  * Traversal-scoped transactional claim handle for an `InterchangeElementNode`.
- *
- * Claims made during a rule invocation commit only if the rule returns a
- * non-`undefined` outcome; returning `undefined` rolls back every claim from
- * that call so lower-priority rules and preservation bags still see them.
+ * Claims roll back automatically when a rule declines by returning `undefined`.
  */
 export type InterchangeConsumable = Readonly<{
   attribute: (name: string) => boolean;
@@ -455,11 +440,7 @@ export type InterchangeConverter = Readonly<{
 
 /** Policy for preserving unconsumed safe attributes/styles/classes across round-trips. */
 export type InterchangeUnknownAttributePolicy = Readonly<{
-  /**
-   * - `'sidecar'` (default): stores unconsumed safe metadata in `sidecars.preservedByNodeId` keyed strictly by `node.id` (schema-neutral).
-   * - `'bag'`: stores unconsumed safe metadata on `node[propertyKey]` (requires schema to admit `propertyKey`).
-   * - `'none'`: drops unconsumed attributes with a warning diagnostic.
-   */
+  /** `'sidecar'` (default, keyed by `node.id`), `'bag'` (on `node[propertyKey]`), or `'none'`. */
   mode: 'bag' | 'none' | 'sidecar';
   preserveClasses?: boolean;
   preserveStyles?: boolean;
@@ -489,25 +470,18 @@ export type InterchangeAuthoredProjector = (
       ok: false;
     }>;
 
-/** Monotonic sensitivity egress policy enforced prior to interchange downcast conversion and anchor capture. */
+/** Monotonic sensitivity egress policy enforced prior to interchange downcast and anchor capture. */
 export type InterchangeSensitivityPolicy = Readonly<{
-  /** Maximum sensitivity label permitted in the exported artifact (`clearance ⊒ label`). */
   clearance: SensitivityLabel;
-  /** Property key inspected on blocks, text marks, and records (default `'sensitivity'`). */
   labelProperty?: string;
-  /** Sensitivity lattice governing ordering and compartments (default `DEFAULT_SENSITIVITY_LATTICE`). */
   lattice?: SensitivityLattice;
-  /** How non-dominated content is handled: `'reject'` (default, fail-closed), `'redact'`, or `'strip'`. */
   mode?: 'redact' | 'reject' | 'strip';
-  /** Replacement text used in `'redact'` mode (default `'[REDACTED]'`). */
   redactionText?: string;
-  /** Optional editor schema supplying static `#1` record field `acl.sensitivity` floors. */
   schema?: SchemaSensitivitySource | null;
 }>;
 
 /** Configuration for `createInterchangePipeline`. */
 export type InterchangePipelineOptions = Readonly<{
-  /** Default authored handling on downcast (`'accepted'`) and upcast (`'strip'`). */
   authored?: InterchangeAuthoredMode;
   converters: readonly InterchangeConverter[];
   fallbackBlockType?: string;
@@ -530,11 +504,6 @@ export type InterchangeAnchorRelocationReport = Readonly<{
 
 /** Options for `pipeline.upcast` and `pipeline.upcastHtml`. */
 export type InterchangeUpcastOptions = Readonly<{
-  /**
-   * Defaults to `'strip'` for safe generic paste. Pass `'preserve'` only on
-   * trusted review interchange boundaries (`trustReviewSidecars: true` to
-   * admit `sidecars.review.records` for whole-document loads).
-   */
   authored?: InterchangeAuthoredMode;
   lossPolicy?: InterchangeLossPolicy;
   maxAnchorErrorRatio?: number;
@@ -543,6 +512,7 @@ export type InterchangeUpcastOptions = Readonly<{
 
 /** Discriminated result returned by `pipeline.upcast` and `pipeline.upcastHtml`. */
 export type InterchangeUpcastResult =
+  | InterchangeFailureResult
   | Readonly<{
       anchorRelocations: readonly InterchangeAnchorRelocationReport[];
       diagnostics: readonly InterchangeWarningDiagnostic[];
@@ -550,13 +520,6 @@ export type InterchangeUpcastResult =
       records?: EditorDocumentRecords;
       sidecars?: InterchangeSidecars;
       slice: ContentSlice;
-    }>
-  | Readonly<{
-      diagnostics: readonly [
-        InterchangeErrorDiagnostic,
-        ...InterchangeDiagnostic[],
-      ];
-      ok: false;
     }>;
 
 /** Anchor capture request passed to `pipeline.downcast`. */
@@ -599,35 +562,23 @@ export type InterchangeDowncastInput =
 
 /** Discriminated result returned by `pipeline.downcast`. */
 export type InterchangeDowncastResult =
+  | InterchangeFailureResult
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
       maxSensitivity?: SensitivityLabel;
       ok: true;
       tree: InterchangeTree;
-    }>
-  | Readonly<{
-      diagnostics: readonly [
-        InterchangeErrorDiagnostic,
-        ...InterchangeDiagnostic[],
-      ];
-      ok: false;
     }>;
 
 /** Discriminated result returned by `pipeline.downcastHtml`. */
 export type InterchangeDowncastHtmlResult =
+  | InterchangeFailureResult
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
       html: string;
       maxSensitivity?: SensitivityLabel;
       ok: true;
       tree: InterchangeTree;
-    }>
-  | Readonly<{
-      diagnostics: readonly [
-        InterchangeErrorDiagnostic,
-        ...InterchangeDiagnostic[],
-      ];
-      ok: false;
     }>;
 
 /** Compiled deterministic bidirectional interchange pipeline. */

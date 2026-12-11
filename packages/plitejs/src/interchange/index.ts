@@ -1,15 +1,5 @@
 export {
-  INTERCHANGE_AUTHORED_KEY,
-  INTERCHANGE_AUTHORED_RECORD_SETS,
-  filterAndValidateAuthoredRecords,
-  nodesHaveAuthoredMarks,
-  stripAuthoredMarksFromNodes,
-  validateAuthoredMembers,
-} from './authored-bridge';
-export {
   decodeCssEscapeAt,
-  decodeCssEscapes,
-  findClosingCssQuote,
   findLastTopLevelCssBang,
   findTopLevelCssColon,
   hasUnbalancedCssDelimiters,
@@ -23,7 +13,6 @@ export {
   parseCssDeclarationPriority,
   parseInlineCssDeclarations,
   scanCssTopLevel,
-  serializeInlineCssDeclarations,
   skipBalancedCssBlock,
   skipQuotedCssString,
   splitCssDeclarations,
@@ -39,14 +28,7 @@ export {
   utf8ByteLength,
 } from './html-codec';
 export { createInterchangePipeline } from './pipeline';
-export {
-  DEFAULT_INTERCHANGE_LIMITS,
-  INTERCHANGE_MATHML_ELEMENTS,
-  INTERCHANGE_UNSAFE_TAGS,
-  resolveInterchangeLimits,
-  sanitizeInterchangeTree,
-  trimInterchangeWhitespace,
-} from './sanitize';
+export { sanitizeInterchangeTree } from './sanitize';
 export { createStandardHtmlConverters } from './standard-html-converters';
 export {
   decideInterchangeUrl,
@@ -108,6 +90,5 @@ export type {
   InterchangeUrlRole,
   InterchangeWarningDiagnostic,
   ParseInterchangeHtmlOptions,
-  ResolvedInterchangeLimits,
   SerializeInterchangeHtmlOptions,
 } from './types';

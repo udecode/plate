@@ -11,6 +11,31 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 export const isSafeObjectKey = (key: string): boolean =>
   key.length > 0 && !FORBIDDEN_KEYS.has(key);
 
+export const isPlainObject = (
+  value: unknown
+): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === Object.prototype || proto === null;
+};
+
+export const freezeSortedStringMap = (
+  map: ReadonlyMap<string, string>
+): Readonly<Record<string, string>> => {
+  const out: Record<string, string> = {};
+
+  for (const key of [...map.keys()].sort()) {
+    const val = map.get(key);
+
+    if (val !== undefined) out[key] = val;
+  }
+
+  return Object.freeze(out);
+};
+
 /** Return true when a UTF-16 code unit is ASCII CSS whitespace. */
 export const isCssWhitespaceCode = (code: number): boolean =>
   code === 0x20 ||
@@ -28,16 +53,38 @@ const isHexDigitCode = (code: number): boolean =>
   (code >= 0x41 && code <= 0x46) ||
   (code >= 0x61 && code <= 0x66);
 
-const decodeHexCodePoint = (hex: string): string => {
-  const codePoint = Number.parseInt(hex, 16);
+export const decodeSafeCodePoint = (codePoint: number): string =>
+  !Number.isFinite(codePoint) ||
+  codePoint <= 0 ||
+  codePoint > 0x10_ff_ff ||
+  (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
+    ? '\uFFFD'
+    : String.fromCodePoint(codePoint);
 
-  return String.fromCodePoint(
-    codePoint === 0 ||
-      codePoint > 0x10_ff_ff ||
-      (codePoint >= 0xd8_00 && codePoint <= 0xdf_ff)
-      ? 0xff_fd
-      : codePoint
-  );
+const scanCssHexEscape = (
+  text: string,
+  index: number
+): Readonly<{ end: number; hexEnd: number }> | null => {
+  let hexEnd = index + 1;
+
+  while (
+    hexEnd < text.length &&
+    hexEnd - (index + 1) < 6 &&
+    isHexDigitCode(text.charCodeAt(hexEnd))
+  ) {
+    hexEnd += 1;
+  }
+  if (hexEnd === index + 1) return null;
+
+  let end = hexEnd;
+
+  if (text[end] === '\r' && text[end + 1] === '\n') {
+    end += 2;
+  } else if (end < text.length && isCssWhitespaceChar(text[end])) {
+    end += 1;
+  }
+
+  return { end, hexEnd };
 };
 
 /**
@@ -48,26 +95,7 @@ export const stepCssEscape = (text: string, index: number): number => {
   if (index + 1 >= text.length) return index + 1;
   if (text[index + 1] === '\r' && text[index + 2] === '\n') return index + 3;
 
-  let hexEnd = index + 1;
-
-  while (
-    hexEnd < text.length &&
-    hexEnd - (index + 1) < 6 &&
-    isHexDigitCode(text.charCodeAt(hexEnd))
-  ) {
-    hexEnd += 1;
-  }
-
-  if (hexEnd > index + 1) {
-    if (text[hexEnd] === '\r' && text[hexEnd + 1] === '\n') return hexEnd + 2;
-    if (hexEnd < text.length && isCssWhitespaceChar(text[hexEnd])) {
-      return hexEnd + 1;
-    }
-
-    return hexEnd;
-  }
-
-  return index + 2;
+  return scanCssHexEscape(text, index)?.end ?? index + 2;
 };
 
 /**
@@ -80,57 +108,45 @@ export const decodeCssEscapeAt = (
 ): Readonly<{ char: string; end: number }> | null => {
   const next = text[index + 1];
 
-  if (next === undefined) {
-    return { char: '\uFFFD', end: index + 1 };
-  }
-  if (next === '\n' || next === '\r' || next === '\f') {
-    return null;
-  }
+  if (next === undefined) return { char: '\uFFFD', end: index + 1 };
+  if (next === '\n' || next === '\r' || next === '\f') return null;
 
-  let hexEnd = index + 1;
+  const hex = scanCssHexEscape(text, index);
 
-  while (
-    hexEnd < text.length &&
-    hexEnd - (index + 1) < 6 &&
-    isHexDigitCode(text.charCodeAt(hexEnd))
-  ) {
-    hexEnd += 1;
-  }
-
-  if (hexEnd > index + 1) {
-    let end = hexEnd;
-
-    if (text[end] === '\r' && text[end + 1] === '\n') {
-      end += 2;
-    } else if (end < text.length && isCssWhitespaceChar(text[end])) {
-      end += 1;
-    }
-
+  if (hex) {
     return {
-      char: decodeHexCodePoint(text.slice(index + 1, hexEnd)),
-      end,
+      char: decodeSafeCodePoint(
+        Number.parseInt(text.slice(index + 1, hex.hexEnd), 16)
+      ),
+      end: hex.end,
     };
   }
 
   return { char: next, end: index + 2 };
 };
 
-/** Decode CSS backslash escape sequences into a plain string. */
-export const decodeCssEscapes = (value: string): string =>
+const decodeCssEscapes = (value: string): string =>
   value
     .replaceAll('\r\n', '\n')
     .replaceAll(
       CSS_ESCAPE_RE,
       (_, hex: string | undefined, character: string | undefined) =>
-        hex === undefined ? (character ?? '') : decodeHexCodePoint(hex)
+        hex === undefined
+          ? (character ?? '')
+          : decodeSafeCodePoint(Number.parseInt(hex, 16))
     );
+
+const CUSTOM_PROPERTY_UNSAFE_RE = /[\s;:{}[\]()'"\\/<>]/;
 
 /** Normalize a CSS property name, returning null for invalid or custom names. */
 export const normalizeCssPropertyName = (rawName: string): string | null => {
   const trimmed = rawName.trim();
 
   if (trimmed.startsWith('--')) {
-    return trimmed.length > 2 && !/\s/.test(trimmed) && isSafeObjectKey(trimmed)
+    return trimmed.length > 2 &&
+      !CUSTOM_PROPERTY_UNSAFE_RE.test(trimmed) &&
+      !hasControlCharacter(trimmed) &&
+      isSafeObjectKey(trimmed)
       ? trimmed
       : null;
   }
@@ -142,8 +158,11 @@ export const normalizeCssPropertyName = (rawName: string): string | null => {
     : null;
 };
 
-/** Find the closing quote index for a CSS string starting at `start`, or -1. */
-export const findClosingCssQuote = (text: string, start: number): number => {
+const scanQuotedCssString = (
+  text: string,
+  start: number,
+  allowUnclosed: boolean
+): number => {
   const quote = text[start];
   let i = start + 1;
 
@@ -154,35 +173,19 @@ export const findClosingCssQuote = (text: string, start: number): number => {
       i = stepCssEscape(text, i);
       continue;
     }
-    if (ch === '\n' || ch === '\r' || ch === '\f') return -1;
+    if (ch === '\n' || ch === '\r' || ch === '\f') {
+      return allowUnclosed ? i : -1;
+    }
     if (ch === quote) return i + 1;
     i += 1;
   }
 
-  return -1;
+  return allowUnclosed ? text.length : -1;
 };
 
 /** Advance past a quoted CSS string starting at `start`. */
-export const skipQuotedCssString = (text: string, start: number): number => {
-  const end = findClosingCssQuote(text, start);
-
-  if (end !== -1) return end;
-
-  let i = start + 1;
-
-  while (i < text.length) {
-    const ch = text[i];
-
-    if (ch === '\\') {
-      i = stepCssEscape(text, i);
-      continue;
-    }
-    if (ch === '\n' || ch === '\r' || ch === '\f') return i;
-    i += 1;
-  }
-
-  return text.length;
-};
+export const skipQuotedCssString = (text: string, start: number): number =>
+  scanQuotedCssString(text, start, true);
 
 /** Return true when CSS input contains unbalanced quotes, parens, brackets, or braces. */
 export const hasUnbalancedCssDelimiters = (text: string): boolean => {
@@ -198,7 +201,7 @@ export const hasUnbalancedCssDelimiters = (text: string): boolean => {
       continue;
     }
     if (ch === '"' || ch === "'") {
-      const end = findClosingCssQuote(text, i);
+      const end = scanQuotedCssString(text, i, false);
 
       if (end === -1) return true;
       i = end;
@@ -426,9 +429,7 @@ export const parseCssDeclarationPriority = (
 ): Readonly<{ important: boolean; value: string }> | null => {
   const lastBang = findLastTopLevelCssBang(rawValue, work);
 
-  if (lastBang === -1) {
-    return { important: false, value: rawValue };
-  }
+  if (lastBang === -1) return { important: false, value: rawValue };
 
   const suffix = rawValue
     .slice(lastBang + 1)
@@ -438,10 +439,10 @@ export const parseCssDeclarationPriority = (
   if (suffix === 'important') {
     const value = rawValue.slice(0, lastBang).trim();
 
-    if (!value) return null;
     if (
-      !property.startsWith('--') &&
-      findLastTopLevelCssBang(value, work) !== -1
+      !value ||
+      (!property.startsWith('--') &&
+        findLastTopLevelCssBang(value, work) !== -1)
     ) {
       return null;
     }
@@ -449,9 +450,9 @@ export const parseCssDeclarationPriority = (
     return { important: true, value };
   }
 
-  if (!property.startsWith('--')) return null;
-
-  return { important: false, value: rawValue };
+  return property.startsWith('--')
+    ? { important: false, value: rawValue }
+    : null;
 };
 
 /** Parsed inline CSS declaration with normalized property name, value, and priority flag. */
@@ -483,13 +484,9 @@ export const parseCssDeclaration = (
 
   const parsed = parseCssDeclarationPriority(property, rawValue);
 
-  if (!parsed) return null;
-
-  return {
-    important: parsed.important,
-    property,
-    value: parsed.value,
-  };
+  return parsed
+    ? { important: parsed.important, property, value: parsed.value }
+    : null;
 };
 
 /** Split CSS text on a single-character top-level separator outside strings and blocks. */
@@ -553,27 +550,11 @@ export const splitCssDeclarations = (
       i = stepCssEscape(source, i);
       continue;
     }
-    if (ch === '(') {
-      parenDepth += 1;
-      i += 1;
-      continue;
-    }
-    if (ch === ')' && parenDepth > 0) {
-      parenDepth -= 1;
-      i += 1;
-      continue;
-    }
-    if (ch === '[') {
-      bracketDepth += 1;
-      i += 1;
-      continue;
-    }
-    if (ch === ']' && bracketDepth > 0) {
-      bracketDepth -= 1;
-      i += 1;
-      continue;
-    }
-    if (parenDepth === 0 && bracketDepth === 0) {
+    if (ch === '(') parenDepth += 1;
+    else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+    else if (ch === '[') bracketDepth += 1;
+    else if (ch === ']' && bracketDepth > 0) bracketDepth -= 1;
+    else if (parenDepth === 0 && bracketDepth === 0) {
       if (skipNestedBlocks) {
         if (ch === '{') {
           i = skipBalancedCssBlock(source, i);
@@ -585,17 +566,10 @@ export const splitCssDeclarations = (
           i += 1;
           continue;
         }
-      } else {
-        if (ch === '{') {
-          braceDepth += 1;
-          i += 1;
-          continue;
-        }
-        if (ch === '}' && braceDepth > 0) {
-          braceDepth -= 1;
-          i += 1;
-          continue;
-        }
+      } else if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}' && braceDepth > 0) {
+        braceDepth -= 1;
       }
 
       if (ch === ';' && braceDepth === 0) {
@@ -606,8 +580,6 @@ export const splitCssDeclarations = (
           if (items.length >= maxItems) return items;
         }
         start = i + 1;
-        i += 1;
-        continue;
       }
     }
     i += 1;
@@ -647,7 +619,7 @@ const extractUnquotedCss = (value: string): string | null => {
       continue;
     }
     if (ch === '"' || ch === "'") {
-      const end = findClosingCssQuote(value, i);
+      const end = scanQuotedCssString(value, i, false);
 
       if (end === -1) return null;
       unquoted += ' ';
@@ -670,16 +642,46 @@ export const isResourceBearingCss = (value: string): boolean => {
   const stripped = stripCssComments(value);
   const unquoted = extractUnquotedCss(stripped);
 
-  if (unquoted === null) {
-    return CSS_UNSAFE_FUNCTION_RE.test(decodeCssEscapes(stripped));
-  }
-
-  return CSS_UNSAFE_FUNCTION_RE.test(decodeCssEscapes(unquoted));
+  return CSS_UNSAFE_FUNCTION_RE.test(decodeCssEscapes(unquoted ?? stripped));
 };
 
 const SAFE_STYLE_VALUE_CACHE_LIMIT = 512;
 const SAFE_STYLE_VALUE_CACHE_MAX_LENGTH = 256;
 const safeStyleValueCache = new Map<string, boolean>();
+
+const isSafeCssBase = (
+  value: string,
+  punctRe: RegExp,
+  forbidImportant: boolean
+): boolean => {
+  if (
+    hasControlCharacter(value) ||
+    value.includes('<') ||
+    value.includes('>') ||
+    hasUnbalancedCssDelimiters(value)
+  ) {
+    return false;
+  }
+
+  const unquoted = extractUnquotedCss(value);
+
+  if (unquoted === null || punctRe.test(unquoted)) return false;
+  if (forbidImportant && findLastTopLevelCssBang(value) !== -1) return false;
+
+  const decoded = decodeCssEscapes(unquoted);
+
+  return (
+    !decoded.includes('<') &&
+    !decoded.includes('>') &&
+    !punctRe.test(decoded) &&
+    (!forbidImportant || !CSS_UNSAFE_IMPORTANT_RE.test(decoded)) &&
+    !CSS_UNSAFE_FUNCTION_RE.test(decoded)
+  );
+};
+
+const computeIsSafeStyleValue = (value: string): boolean =>
+  value.trim().length > 0 &&
+  isSafeCssBase(value, CSS_UNSAFE_UNQUOTED_PUNCT_RE, true);
 
 /**
  * Return `true` when a single CSS property value is safe to persist and
@@ -703,62 +705,81 @@ export const isSafeStyleValue = (value: string): boolean => {
   return result;
 };
 
-const computeIsSafeStyleValue = (value: string): boolean => {
-  if (value.trim().length === 0) return false;
-  if (hasControlCharacter(value)) return false;
-  if (value.includes('<') || value.includes('>')) return false;
-  if (hasUnbalancedCssDelimiters(value)) return false;
-
-  const unquoted = extractUnquotedCss(value);
-
-  if (unquoted === null) return false;
-  if (CSS_UNSAFE_UNQUOTED_PUNCT_RE.test(unquoted)) return false;
-  if (findLastTopLevelCssBang(value) !== -1) return false;
-
-  const decoded = decodeCssEscapes(unquoted);
-
-  if (decoded.includes('<') || decoded.includes('>')) return false;
-  if (CSS_UNSAFE_UNQUOTED_PUNCT_RE.test(decoded)) return false;
-  if (CSS_UNSAFE_IMPORTANT_RE.test(decoded)) return false;
-  if (CSS_UNSAFE_FUNCTION_RE.test(decoded)) return false;
-
-  return true;
-};
-
 /**
  * Return `true` when an inline CSS `style` attribute declaration list is safe.
  */
 export const isSafeStyleAttribute = (value: string): boolean => {
-  if (hasControlCharacter(value)) return false;
-  if (value.includes('<') || value.includes('>')) return false;
-  if (hasUnbalancedCssDelimiters(value)) return false;
-
-  const unquoted = extractUnquotedCss(value);
-
-  if (unquoted === null) return false;
-  if (CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE.test(unquoted)) return false;
-
-  const decoded = decodeCssEscapes(unquoted);
-
-  if (decoded.includes('<') || decoded.includes('>')) return false;
-  if (CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE.test(decoded)) return false;
-  if (CSS_UNSAFE_FUNCTION_RE.test(decoded)) return false;
+  if (!isSafeCssBase(value, CSS_UNSAFE_ATTR_UNQUOTED_PUNCT_RE, false)) {
+    return false;
+  }
 
   for (const declaration of splitCssDeclarations(value)) {
     const colonIndex = findTopLevelCssColon(declaration);
 
     if (colonIndex <= 0) return false;
-
-    const property = normalizeCssPropertyName(declaration.slice(0, colonIndex));
-
-    if (!property) return false;
-
+    if (!normalizeCssPropertyName(declaration.slice(0, colonIndex))) {
+      return false;
+    }
     const rawValue = declaration.slice(colonIndex + 1).trim();
 
     if (!rawValue || !isSafeStyleValue(rawValue)) return false;
   }
 
   return true;
+};
+
+export const validateCssStyleEntry = (
+  rawProp: string,
+  rawVal: unknown,
+  options?: Readonly<{
+    allowedStyles?: ReadonlySet<string>;
+    stripPriority?: boolean;
+  }>
+):
+  | Readonly<{ ok: true; property: string; value: string }>
+  | Readonly<{ ok: false; property: string; reason: string }> => {
+  if (!isSafeObjectKey(rawProp) || typeof rawVal !== 'string') {
+    return {
+      ok: false,
+      property: String(rawProp).slice(0, 64),
+      reason: 'Invalid CSS property entry.',
+    };
+  }
+
+  const property = normalizeCssPropertyName(rawProp);
+
+  if (!property) {
+    const trimmed = rawProp.trim().slice(0, 64);
+
+    return {
+      ok: false,
+      property: trimmed,
+      reason: `Invalid CSS property "${trimmed}".`,
+    };
+  }
+
+  if (options?.allowedStyles && !options.allowedStyles.has(property)) {
+    return {
+      ok: false,
+      property,
+      reason: `Disallowed CSS property "${property}".`,
+    };
+  }
+
+  const trimmedVal = rawVal.trim();
+  const value = options?.stripPriority
+    ? (parseCssDeclarationPriority(property, trimmedVal)?.value ?? trimmedVal)
+    : trimmedVal;
+
+  if (!value || !isSafeStyleValue(value)) {
+    return {
+      ok: false,
+      property,
+      reason: `Unsafe CSS value for "${property}".`,
+    };
+  }
+
+  return { ok: true, property, value };
 };
 
 /**
@@ -773,9 +794,6 @@ export const parseInlineCssDeclarations = (
   removed: ReadonlyArray<Readonly<{ property: string; reason: string }>>;
   styles: Readonly<Record<string, string>>;
 }> => {
-  const map = new Map<string, string>();
-  const removed: Array<Readonly<{ property: string; reason: string }>> = [];
-
   if (cssText.trim().length === 0) {
     return Object.freeze({
       removed: Object.freeze([]),
@@ -783,15 +801,10 @@ export const parseInlineCssDeclarations = (
     });
   }
 
-  const stripped = stripCssComments(cssText);
+  const map = new Map<string, string>();
+  const removed: Array<Readonly<{ property: string; reason: string }>> = [];
 
-  if (hasControlCharacter(stripped) || isResourceBearingCss(stripped)) {
-    // Still parse per-declaration so safe siblings survive if only one
-    // declaration carries a resource function, unless the whole text has
-    // malformed unclosed quotes/controls.
-  }
-
-  for (const rawDecl of splitCssDeclarations(stripped, {
+  for (const rawDecl of splitCssDeclarations(stripCssComments(cssText), {
     skipNestedBlocks: true,
     stripComments: false,
   })) {
@@ -807,81 +820,36 @@ export const parseInlineCssDeclarations = (
       continue;
     }
 
-    const rawProp = rawDecl.slice(0, colonIndex);
-    const property = normalizeCssPropertyName(rawProp);
+    const entry = validateCssStyleEntry(
+      rawDecl.slice(0, colonIndex),
+      rawDecl.slice(colonIndex + 1),
+      { allowedStyles: options?.allowedStyles, stripPriority: true }
+    );
 
-    if (!property) {
+    if (entry.ok) {
+      map.set(entry.property, entry.value);
+    } else {
       removed.push(
-        Object.freeze({
-          property: rawProp.trim().slice(0, 64),
-          reason: `Invalid CSS property "${rawProp.trim().slice(0, 64)}".`,
-        })
+        Object.freeze({ property: entry.property, reason: entry.reason })
       );
-      continue;
     }
-
-    if (options?.allowedStyles && !options.allowedStyles.has(property)) {
-      removed.push(
-        Object.freeze({
-          property,
-          reason: `Disallowed CSS property "${property}".`,
-        })
-      );
-      continue;
-    }
-
-    const rawValue = rawDecl.slice(colonIndex + 1).trim();
-    const parsedPriority = parseCssDeclarationPriority(property, rawValue);
-    const value = parsedPriority?.value ?? rawValue;
-
-    if (!value || !isSafeStyleValue(value)) {
-      removed.push(
-        Object.freeze({
-          property,
-          reason: `Unsafe CSS value for "${property}".`,
-        })
-      );
-      continue;
-    }
-
-    map.set(property, value);
-  }
-
-  const out: Record<string, string> = {};
-
-  for (const key of [...map.keys()].sort()) {
-    const val = map.get(key);
-
-    if (val !== undefined) out[key] = val;
   }
 
   return Object.freeze({
     removed: Object.freeze(removed),
-    styles: Object.freeze(out),
+    styles: freezeSortedStringMap(map),
   });
 };
 
-/**
- * Serialize a style map into a deterministic sorted inline CSS `style` string,
- * skipping any invalid or unsafe property/value entries.
- */
 export const serializeInlineCssDeclarations = (
   styles: Readonly<Record<string, string>>
 ): string => {
-  const keys = Object.keys(styles)
-    .filter((key) => isSafeObjectKey(key))
-    .sort();
   const parts: string[] = [];
 
-  for (const rawKey of keys) {
-    const property = normalizeCssPropertyName(rawKey);
-    const value = styles[rawKey];
+  for (const rawKey of Object.keys(styles).filter(isSafeObjectKey).sort()) {
+    const entry = validateCssStyleEntry(rawKey, styles[rawKey]);
 
-    if (!property || typeof value !== 'string') continue;
-    const trimmed = value.trim();
-
-    if (!trimmed || !isSafeStyleValue(trimmed)) continue;
-    parts.push(`${property}: ${trimmed}`);
+    if (entry.ok) parts.push(`${entry.property}: ${entry.value}`);
   }
 
   return parts.join('; ');
