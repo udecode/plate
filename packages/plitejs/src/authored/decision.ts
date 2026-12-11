@@ -60,7 +60,7 @@ import { completionBuilds, storesSpares } from './tree/reserves';
 import {
   type AuthoredResolveSchema,
   completedJoinKeys,
-  isMovedStanding,
+  markRemovesNode,
   resolveAuthoredValue,
   resolveAuthoredWindows,
   windowPart,
@@ -557,19 +557,11 @@ const takenWithoutVerdict = (
   if (takenWhole.size === 0) return () => false;
 
   const facts = factsOf(value);
-  const removes = (mark: AuthoredMark) => {
-    const verdict = actions.get(mark.change);
-
-    return (
-      (mark.kind === 'delete' && verdict === 'accept') ||
-      (mark.kind === 'insert' && verdict === 'reject')
-    );
-  };
+  const removesNode = (node: unknown, mark: AuthoredMark) =>
+    markRemovesNode(node, mark, actions.get(mark.change));
   const removedByMark = (node: unknown) =>
     takenWhole.has(node) &&
-    marksOf(node, facts).some(
-      (mark) => removes(mark) && !isMovedStanding(node, mark)
-    );
+    marksOf(node, facts).some((mark) => removesNode(node, mark));
   const partsOn = ({ path, root }: Occurrence) => {
     let nodes: Pick<NodeList, 'at'> = valueRootNodes(value, root);
     let taken = false;
@@ -600,7 +592,7 @@ const takenWithoutVerdict = (
 
       return remover
         ? !marksOf(remover, facts).some(
-            (mark) => mark.change === change && removes(mark)
+            (mark) => mark.change === change && removesNode(remover, mark)
           )
         : taken;
     });

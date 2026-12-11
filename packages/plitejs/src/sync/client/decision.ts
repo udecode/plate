@@ -1,13 +1,10 @@
-import type {
-  SyncDecision,
-  SyncDecisionStep,
-} from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
 } from '../../core/change/document-change';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
+import type { SyncDecision, SyncDecisionStep } from '../../core/sync-runtime';
 import {
   judgeV4DecisionSpan,
   rebaseOver,
@@ -21,7 +18,7 @@ export type {
   SyncDecision,
   SyncDecisionOf,
   SyncDecisionStep,
-} from '../../core/authored-runtime';
+} from '../../core/sync-runtime';
 
 /** A decision batch at `head`, rebuilt from its origin or kept on the device. */
 export type SyncDecide = (

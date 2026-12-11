@@ -1,13 +1,13 @@
-import type {
-  SyncAccess,
-  SyncDelegatedActor,
-  SyncGrantScope,
-} from '../../core/authored-runtime';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   type SensitivityLabel,
   type SensitivityLattice,
 } from '../../core/sensitivity';
+import type {
+  SyncAccess,
+  SyncDelegatedActor,
+  SyncGrantScope,
+} from '../../core/sync-runtime';
 import { isValidPeerId, type VersionVector } from './coordinates';
 import {
   isValidActor,

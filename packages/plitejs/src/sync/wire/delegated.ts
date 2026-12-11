@@ -1,7 +1,4 @@
-import type {
-  SyncAccess,
-  SyncDelegatedActor,
-} from '../../core/authored-runtime';
+import type { SyncAccess, SyncDelegatedActor } from '../../core/sync-runtime';
 import { hasLoneSurrogate } from './json';
 
 /** Maximum UTF-16 code-unit length allowed for a sync actor identifier. */

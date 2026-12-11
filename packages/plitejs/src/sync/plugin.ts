@@ -1,17 +1,7 @@
 import {
-  createSyncRefusal,
   getAuthoredUpdateView,
   isAuthoredPreview,
-  isSyncRefusal,
-  notifySyncPolicySubscribers,
-  registerSyncAccessReader,
-  registerSyncPolicyReader,
   resolveAuthoredAuthor,
-  type SyncAccess,
-  type SyncDelegatedActor,
-  type SyncEffectivePolicy,
-  type SyncRefusal,
-  type SyncStoppedReason,
 } from '../core/authored-runtime';
 import { isDocumentView } from '../core/document-view-read';
 import { isBranchEditor } from '../core/editor-lifetime';
@@ -29,6 +19,17 @@ import {
   bindSharedRoom,
   registerSharedRoomCommitHandler,
 } from '../core/shared-room';
+import {
+  createSyncRefusal,
+  isSyncRefusal,
+  notifySyncPolicySubscribers,
+  registerSyncPolicyReader,
+  type SyncAccess,
+  type SyncDelegatedActor,
+  type SyncEffectivePolicy,
+  type SyncRefusal,
+  type SyncStoppedReason,
+} from '../core/sync-runtime';
 import { refuseWritePolicy } from '../core/view-presentation';
 import { getViewAuthor, isProposeOnlyView } from '../editor-runtime-view';
 import type { AnyEditor } from '../interfaces/editor';
@@ -1580,10 +1581,6 @@ export const sync = (options: SyncPluginOptions) => {
       controllers.set(owner, controller);
       ACTIVE_CONTROLLERS.set(owner, controller);
       boundSchemas.set(owner, editor.read.schema.identity());
-      const unregisterSyncAccess = registerSyncAccessReader(
-        editor,
-        () => cachedStatus.access
-      );
       const unregisterSyncPolicy = registerSyncPolicyReader(
         editor,
         (targetActor?: string): SyncEffectivePolicy | undefined => {
@@ -2049,7 +2046,6 @@ export const sync = (options: SyncPluginOptions) => {
         unregisterCommitHandler();
         unregisterReadOnlyContributor();
         unregisterSyncPolicy();
-        unregisterSyncAccess();
         controllers.delete(owner);
         boundSchemas.delete(owner);
         if (ACTIVE_CONTROLLERS.get(owner) === controller) {

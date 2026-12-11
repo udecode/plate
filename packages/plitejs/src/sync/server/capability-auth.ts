@@ -1,6 +1,6 @@
-import type { SyncGrant } from '../../core/authored-runtime';
 import { canonicalJsonString } from '../../core/canonical-digest';
 import type { SensitivityLattice } from '../../core/sensitivity';
+import type { SyncGrant } from '../../core/sync-runtime';
 import {
   type CapabilityRevocation,
   type CapabilityToken,

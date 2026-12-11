@@ -21,7 +21,6 @@ import type {
   EditorFrameRecording,
 } from '../../core/command-document';
 import {
-  getCommitReboundNodeKeys,
   createEditorCommit,
   getEditorCommitSchemas,
   getEditorCommitValue,
@@ -37,7 +36,7 @@ import { toInternalRoot } from '../../core/public-root';
 import {
   getEditorProjectionSnapshotIndex,
   hasEditorProjectionSnapshotIndex,
-  inheritEditorProjectionIndexes,
+  reconcileProjectedCommitKeys,
 } from '../../core/public-state';
 import {
   deriveValue,
@@ -65,7 +64,6 @@ import type {
   EditorCommit,
   EditorDocumentValue,
   EditorSnapshot,
-  NodeKey,
 } from '../../interfaces/editor';
 import type { Selection } from '../../interfaces/selection';
 import { getDefined } from '../../internal/get-defined';
@@ -1613,28 +1611,15 @@ export class ReviewLedger {
         leans
       );
 
-    let projectedReboundKeys: Set<NodeKey> | null = null;
-    const noteProjectedKeyRebind = (
-      previousKey: NodeKey | null,
-      nextKey: NodeKey
-    ) => {
-      projectedReboundKeys ??= new Set<NodeKey>();
-      if (previousKey !== null) projectedReboundKeys.add(previousKey);
-      projectedReboundKeys.add(nextKey);
-    };
-
-    if (!changes.empty) {
-      inheritEditorProjectionIndexes(
-        this.owner,
-        before as EditorDocumentValue,
-        after as EditorDocumentValue,
-        changes,
-        undefined,
-        mode,
-        storedAfter,
-        noteProjectedKeyRebind
-      );
-    }
+    const { reboundNodeKeys, rekeyedRoots } = reconcileProjectedCommitKeys(
+      this.owner,
+      commit,
+      before as EditorDocumentValue,
+      after as EditorDocumentValue,
+      changes,
+      mode,
+      storedAfter
+    );
 
     const beforeIndexAt = (root: string) =>
       getEditorProjectionSnapshotIndex(
@@ -1650,39 +1635,6 @@ export class ReviewLedger {
         mode,
         valueRootNodes(storedAfter, root)
       );
-    const rekeyedRoots = new Set<string>();
-    const checkRekeyedRoot = (root: string) => {
-      if (
-        !getInternalDocumentRootChange(changes, root) &&
-        !changes.createRoots.has(root) &&
-        !changes.deleteRoots.has(root) &&
-        valueRootNodes(before, root) !== valueRootNodes(after, root)
-      ) {
-        rekeyedRoots.add(root);
-      }
-    };
-
-    checkRekeyedRoot('main');
-    if (before.roots) {
-      for (const root of Object.keys(before.roots)) checkRekeyedRoot(root);
-    }
-    if (after.roots) {
-      for (const root of Object.keys(after.roots)) checkRekeyedRoot(root);
-    }
-
-    const storedRebounds = getCommitReboundNodeKeys(commit);
-    let reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
-
-    if (rekeyedRoots.size > 0 || storedRebounds === 'all') {
-      reboundNodeKeys = 'all';
-    } else if (storedRebounds && projectedReboundKeys) {
-      reboundNodeKeys = new Set<NodeKey>([
-        ...storedRebounds,
-        ...projectedReboundKeys,
-      ]);
-    } else {
-      reboundNodeKeys = projectedReboundKeys ?? storedRebounds;
-    }
 
     const projected = createEditorCommit(
       {

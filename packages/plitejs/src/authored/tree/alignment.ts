@@ -43,10 +43,9 @@ import {
   acceptedOwnShape,
   failInTests,
   hasLiveJoinMark,
-  isMovedStanding,
   isTextBlock,
+  markRemovesNode,
   mergesUp,
-  removes,
 } from './resolve';
 import { sparesIn } from './spares';
 
@@ -785,9 +784,8 @@ export const decidedAlignment = (
       joins: (node) =>
         marksOf(node, facts).some((mark) => mergesUp(mark, outcomeOf(mark))),
       removes: (node) =>
-        marksOf(node, facts).some(
-          (mark) =>
-            removes(mark, outcomeOf(mark)) && !isMovedStanding(node, mark)
+        marksOf(node, facts).some((mark) =>
+          markRemovesNode(node, mark, outcomeOf(mark))
         ),
       wholeWhenRemoved: gridPartsOf(schema),
     })

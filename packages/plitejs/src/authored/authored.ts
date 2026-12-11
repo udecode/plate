@@ -1,13 +1,9 @@
 import { authoredDocumentCapabilityPoint } from '../core/authored-document-capability';
 import {
   authoredDirectProperties,
-  createSyncRefusal,
   getAuthoredUpdateView,
   isAuthoredPreLiftedProposal,
-  readEditorSyncPolicy,
   registerAuthoredRuntime,
-  subscribeSyncPolicy,
-  type SyncAuthoredCapability,
 } from '../core/authored-runtime';
 import { authoredVeto } from '../core/authored-veto';
 import { getBranchTrustedSource } from '../core/branch-host';
@@ -168,6 +164,12 @@ import { registerSettlementTransformHost } from '../core/settlement-transform-ho
 import { isBoundToSharedRoom, readSyncWriterScope } from '../core/shared-room';
 import * as storedIds from '../core/stored-element-id';
 import { gridHoldersOf, gridRolesOf } from '../core/survival';
+import {
+  createSyncRefusal,
+  readEditorSyncPolicy,
+  subscribeSyncPolicy,
+  type SyncAuthoredCapability,
+} from '../core/sync-runtime';
 import {
   type TxDeclaredMethod,
   txOnly,

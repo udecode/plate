@@ -14,7 +14,7 @@ import {
   type Selection,
   SelectionApi,
 } from '../interfaces/selection';
-import type { LensSession } from './lens-runtime';
+import type { LensProjectionSnapshot, LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
 import { filterRecordSelectionIds } from './selection-helpers';
 
@@ -102,20 +102,16 @@ export const isLensPathPrunedContainer = (
 };
 
 /**
- * Return `true` when a canonical `Range` is visible in `view` without hitting
- * or spanning hidden roots, hidden blocks, or pruned descendants.
+ * Return `true` when a `Range` in `snap`'s base coordinates is visible in the
+ * lens snapshot without hitting or spanning hidden roots, hidden blocks, or
+ * pruned descendants.
  */
-export const isLensRangeVisible = (
-  view: Editor,
+export const isLensRangeVisibleInSnapshot = (
+  session: LensSession,
+  snap: LensProjectionSnapshot,
   canonicalRange: Range,
-  root?: RootKey
+  defaultRoot: RootKey
 ): boolean => {
-  const session = getViewLensSession(view);
-
-  if (!session) return true;
-
-  const snap = session.projectCurrent('stored');
-  const defaultRoot = toInternalRoot(root ?? view.read.view.root());
   const mapped = session.mapSelectionToView(
     SelectionApi.text(canonicalRange),
     defaultRoot,
@@ -146,6 +142,27 @@ export const isLensRangeVisible = (
   }
 
   return true;
+};
+
+/**
+ * Return `true` when a canonical `Range` is visible in `view` without hitting
+ * or spanning hidden roots, hidden blocks, or pruned descendants.
+ */
+export const isLensRangeVisible = (
+  view: Editor,
+  canonicalRange: Range,
+  root?: RootKey
+): boolean => {
+  const session = getViewLensSession(view);
+
+  if (!session) return true;
+
+  return isLensRangeVisibleInSnapshot(
+    session,
+    session.projectCurrent('stored'),
+    canonicalRange,
+    toInternalRoot(root ?? view.read.view.root())
+  );
 };
 
 /** Return the `LensSession` bound to a view editor or runtime, if any. */
@@ -300,23 +317,15 @@ const toLensViewRange = (
   return anchor && focus ? { ...range, anchor, focus } : null;
 };
 
-/** Lift a lens-local range from `view` to canonical coordinates, or null if outside. */
-export const fromLensViewRange = (
-  view: Editor,
+/** Lift a lens-local range using an explicit projection snapshot, or null if outside. */
+export const liftLensViewRangeInSnapshot = (
+  session: LensSession,
+  snap: LensProjectionSnapshot,
   range: Range,
-  defaultRoot?: RootKey,
-  baseLane: 'accepted' | 'proposed' | 'stored' = 'stored'
+  defaultRoot: RootKey
 ): Range | null => {
-  const lensSession = getViewLensSession(view);
-
-  if (!lensSession) return range;
-
   try {
-    const lifted = lensSession.liftViewRange(
-      range,
-      lensDefaultRoot(view, defaultRoot),
-      lensSession.projectCurrent(baseLane)
-    );
+    const lifted = session.liftViewRange(range, defaultRoot, snap);
 
     return {
       ...range,
@@ -327,6 +336,25 @@ export const fromLensViewRange = (
     if (error instanceof EditorLensError) return null;
     throw error;
   }
+};
+
+/** Lift a lens-local range from `view` to canonical coordinates, or null if outside. */
+const fromLensViewRange = (
+  view: Editor,
+  range: Range,
+  defaultRoot?: RootKey,
+  baseLane: 'accepted' | 'proposed' | 'stored' = 'stored'
+): Range | null => {
+  const lensSession = getViewLensSession(view);
+
+  if (!lensSession) return range;
+
+  return liftLensViewRangeInSnapshot(
+    lensSession,
+    lensSession.projectCurrent(baseLane),
+    range,
+    lensDefaultRoot(view, defaultRoot)
+  );
 };
 
 /** Translate a path from `fromEditor`'s coordinate space into `toView`'s coordinate space. */

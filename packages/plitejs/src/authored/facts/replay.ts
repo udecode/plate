@@ -1,8 +1,3 @@
-import type {
-  CommitAuthoredActors,
-  SyncDecisionStep,
-  SyncJudgeView,
-} from '../../core/authored-runtime';
 import {
   attachV4Steps,
   createInternalDocumentChange,
@@ -58,6 +53,11 @@ import {
   type CompiledEditorSchema,
   schemaSetValuedResolver,
 } from '../../core/schema-compiler';
+import type {
+  CommitAuthoredActors,
+  SyncDecisionStep,
+  SyncJudgeView,
+} from '../../core/sync-runtime';
 import {
   documentRootsOf,
   rootChildrenOf,

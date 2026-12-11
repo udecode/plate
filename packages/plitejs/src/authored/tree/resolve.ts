@@ -748,6 +748,30 @@ export const removes = (mark: AuthoredMark, result: Result) =>
   (mark.kind === 'insert' && result === 'reject') ||
   (mark.kind === 'delete' && result === 'accept');
 
+/**
+ * Whether deciding `mark` with `result` removes `node` (false for an
+ * Editing-moved standing insertion, whose content survives rejection).
+ *
+ * @internal
+ */
+export const markRemovesNode = (
+  node: unknown,
+  mark: AuthoredMark,
+  result: Result
+): boolean => removes(mark, result) && !isMovedStanding(node, mark);
+
+/**
+ * Whether `mark` is an unmoved pending insertion on `node` (so rejecting it
+ * removes `node`).
+ *
+ * @internal
+ */
+export const markInsertsNode = (
+  node: unknown,
+  mark: AuthoredMark
+): mark is Extract<AuthoredMark, { kind: 'insert' }> =>
+  mark.kind === 'insert' && !isMovedStanding(node, mark);
+
 /** @internal */
 export const mergesUp = (mark: AuthoredMark, result: Result) =>
   (mark.kind === 'join' && result === 'accept') ||
@@ -1466,11 +1490,9 @@ const resolveIn = (
       (mark) => mark.kind !== 'joined'
     );
   const removesOn = (node: unknown, mark: AuthoredMark, result: Result) =>
-    removes(mark, result) && !isMovedStanding(node, mark);
+    markRemovesNode(node, mark, result);
   const isInserted = (node: unknown) =>
-    pending(node).some(
-      (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
-    );
+    pending(node).some((mark) => markInsertsNode(node, mark));
   const keepsRejectedDeletion = (mark: AuthoredMark) =>
     stores &&
     !withdraws &&
@@ -2395,8 +2417,7 @@ const resolveIn = (
       pending(node).some(
         (mark) =>
           removesOn(node, mark, decisionOf(mark)) ||
-          ((mark.kind === 'insert' || mark.kind === 'delete') &&
-            !isMovedStanding(node, mark) &&
+          ((mark.kind === 'delete' || markInsertsNode(node, mark)) &&
             decisionOf(mark) === 'keep')
       ),
     wholeGridPart

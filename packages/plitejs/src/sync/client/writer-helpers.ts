@@ -1,7 +1,3 @@
-import type {
-  SyncAccess,
-  SyncDelegatedActor,
-} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   DocumentChange,
@@ -12,6 +8,7 @@ import {
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
+import type { SyncAccess, SyncDelegatedActor } from '../../core/sync-runtime';
 import {
   measureMessage,
   SYNC_REBASE,

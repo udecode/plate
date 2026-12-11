@@ -2,7 +2,6 @@ import type { EditorStateSchemaApi, Value } from '../..';
 import {
   isAuthoredPreview,
   readAuthoredView,
-  readEditorSyncPolicy,
 } from '../../core/authored-runtime';
 import {
   DocumentChange,
@@ -26,6 +25,7 @@ import {
   readSharedRoomHead,
   readSyncActorElementMint,
 } from '../../core/shared-room';
+import { readEditorSyncPolicy } from '../../core/sync-runtime';
 import { runTrustedUpdate } from '../../core/transaction-runner';
 import type { SpeculativeUpdate } from '../../core/update-policy';
 import { getViewAuthor, isProposeOnlyView } from '../../editor-runtime-view';

@@ -1,10 +1,7 @@
 import {
-  type CommitAuthoredActors,
   getAuthoredSyncCapability,
   getAuthoredUpdateView,
   readAuthoredView,
-  readEditorSyncPolicy,
-  type SyncAccess,
   withAuthoredUpdateView,
 } from '../../core/authored-runtime';
 import {
@@ -71,6 +68,11 @@ import {
   type SharedRoomConditionalCommitResult,
   type SharedRoomHead,
 } from '../../core/shared-room';
+import {
+  type CommitAuthoredActors,
+  readEditorSyncPolicy,
+  type SyncAccess,
+} from '../../core/sync-runtime';
 import {
   computeSyncWireContract,
   SYNC_RULES,

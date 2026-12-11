@@ -106,6 +106,7 @@ export const steps = [
     affected: runsScript(
       'packages/plitejs/scripts/spatial-pointer-agent-scale-invariants.ts',
       'packages/plitejs/src/core/authored-runtime.ts',
+      'packages/plitejs/src/core/sync-runtime.ts',
       'packages/plitejs/src/sync/wire/presence.ts',
       'packages/plitejs/src/sync/wire/delegated.ts',
       'packages/plitejs/src/sync/wire/transport.ts',
@@ -611,6 +612,7 @@ export const steps = [
       'packages/plitejs/src/sync/local/',
       'packages/plitejs/src/sync/server/',
       'packages/plitejs/src/core/authored-runtime.ts',
+      'packages/plitejs/src/core/sync-runtime.ts',
       'packages/plitejs/src/core/lens-runtime.ts'
     ),
   },

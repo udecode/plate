@@ -280,7 +280,7 @@ export {
   hasEditorAdmissionChecks,
   hasPriorDraftActivity,
   hasUnrecordedDraftSteps,
-  inheritEditorProjectionIndexes,
+  reconcileProjectedCommitKeys,
   initializeEditorSchemaSelection,
   initializeEditorSchemaSnapshot,
   invalidateEditorTransactionSpecs,

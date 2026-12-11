@@ -1,7 +1,3 @@
-import type {
-  SyncAccess,
-  SyncDelegatedActor,
-} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   DocumentChange,
@@ -18,6 +14,7 @@ import type {
   SharedRoomConditionalCommitResult,
   SharedRoomHead,
 } from '../../core/shared-room';
+import type { SyncAccess, SyncDelegatedActor } from '../../core/sync-runtime';
 import type { SyncWireContract } from '../../core/sync-wire-schema';
 import {
   digestOf,

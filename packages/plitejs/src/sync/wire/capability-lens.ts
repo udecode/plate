@@ -1,4 +1,3 @@
-import type { SyncAccess, SyncGrantScope } from '../../core/authored-runtime';
 import { defineRecordLens } from '../../core/lens';
 import { composeLenses, defineLens } from '../../core/lens-bootstrap';
 import { verifyLensCanonicalTransition } from '../../core/lens-change-project';
@@ -7,6 +6,7 @@ import {
   type SensitivityLattice,
 } from '../../core/sensitivity';
 import { createSensitivityLens } from '../../core/sensitivity-lens';
+import type { SyncAccess, SyncGrantScope } from '../../core/sync-runtime';
 import type { EditorLens } from '../../interfaces/lens';
 
 export { composeLenses, verifyLensCanonicalTransition };

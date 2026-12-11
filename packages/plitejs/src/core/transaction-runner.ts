@@ -184,6 +184,7 @@ import { unplacedIn } from './command-document';
 import { isInCommandFrame, runInEditorCommandFrame } from './command-frame';
 import {
   createEditorCommit,
+  getCommitReboundNodeKeys,
   getEditorCommitSnapshot,
   historyReplayClaim,
 } from './commit';
@@ -845,7 +846,7 @@ export const advanceSnapshotIndex = (
       );
 };
 
-export const inheritEditorProjectionIndexes = (
+const inheritEditorProjectionIndexes = (
   editor: Editor,
   before: EditorDocumentValue,
   after: EditorDocumentValue,
@@ -903,6 +904,84 @@ export const inheritEditorProjectionIndexes = (
       lane
     );
   }
+};
+
+/**
+ * Inherit projection snapshot indexes and reconcile both rekeyed roots and
+ * merged rebound node keys for a projected view commit in one core owner.
+ *
+ * @internal
+ */
+export const reconcileProjectedCommitKeys = (
+  editor: Editor,
+  sourceCommit: EditorCommit,
+  before: EditorDocumentValue,
+  after: EditorDocumentValue,
+  changes: DocumentChange,
+  lane: ProjectionLane,
+  storedAfter?: EditorDocumentValue
+): Readonly<{
+  reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
+  rekeyedRoots: ReadonlySet<string>;
+}> => {
+  let projectedReboundKeys: Set<NodeKey> | null = null;
+  const noteProjectedKeyRebind = (
+    previousKey: NodeKey | null,
+    nextKey: NodeKey
+  ) => {
+    projectedReboundKeys ??= new Set<NodeKey>();
+    if (previousKey !== null) projectedReboundKeys.add(previousKey);
+    projectedReboundKeys.add(nextKey);
+  };
+
+  if (!changes.empty) {
+    inheritEditorProjectionIndexes(
+      editor,
+      before,
+      after,
+      changes,
+      undefined,
+      lane,
+      storedAfter,
+      noteProjectedKeyRebind
+    );
+  }
+
+  const rekeyedRoots = new Set<string>();
+  const checkRekeyedRoot = (root: string) => {
+    if (
+      !getInternalDocumentRootChange(changes, root) &&
+      !changes.createRoots.has(root) &&
+      !changes.deleteRoots.has(root) &&
+      valueRootNodes(before, root) !== valueRootNodes(after, root)
+    ) {
+      rekeyedRoots.add(root);
+    }
+  };
+
+  checkRekeyedRoot('main');
+  if (before.roots) {
+    for (const root of Object.keys(before.roots)) checkRekeyedRoot(root);
+  }
+  if (after.roots) {
+    for (const root of Object.keys(after.roots)) checkRekeyedRoot(root);
+  }
+
+  const storedRebounds = getCommitReboundNodeKeys(sourceCommit);
+  let reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
+
+  if (rekeyedRoots.size > 0 || storedRebounds === 'all') {
+    reboundNodeKeys = 'all';
+  } else if (storedRebounds && projectedReboundKeys) {
+    reboundNodeKeys = new Set<NodeKey>([
+      ...storedRebounds,
+      ...projectedReboundKeys,
+    ]);
+  } else {
+    reboundNodeKeys = projectedReboundKeys ?? storedRebounds;
+  }
+
+  return { reboundNodeKeys, rekeyedRoots };
 };
 
 /**

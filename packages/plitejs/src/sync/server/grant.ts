@@ -1,9 +1,9 @@
+import type { SensitivityLattice } from '../../core/sensitivity';
 import type {
   SyncDelegatedActor,
   SyncGrant,
   SyncGrantScope,
-} from '../../core/authored-runtime';
-import type { SensitivityLattice } from '../../core/sensitivity';
+} from '../../core/sync-runtime';
 import { normalizeSyncGrantScope } from '../wire/capability';
 import {
   isValidActor,
@@ -29,7 +29,7 @@ export type {
   SyncStep,
   SyncTakeBack,
   SyncWriteCheck,
-} from '../../core/authored-runtime';
+} from '../../core/sync-runtime';
 
 export {
   SYNC_MAX_DELEGATED_ACTORS,

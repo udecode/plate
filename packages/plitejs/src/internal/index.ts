@@ -197,10 +197,10 @@ export {
   liftAuthoredViewRange,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
-  readEditorSyncAccess,
   readAuthoredView,
   withStoredAuthoredRead,
 } from '../core/authored-runtime';
+export { readEditorSyncAccess } from '../core/sync-runtime';
 export {
   isProposeOnlyView,
   projectEditorViewCommit,

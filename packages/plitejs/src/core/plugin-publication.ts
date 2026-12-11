@@ -20,7 +20,6 @@ import { getDefined } from '../internal/get-defined';
 import {
   getAuthoredUpdateView,
   readAuthoredView,
-  readEditorSyncPolicy,
   withAuthoredUpdateView,
 } from './authored-runtime';
 import { ChangeDraft } from './change/builder';
@@ -166,6 +165,7 @@ import {
 } from './schema-compiler';
 import { registerSchemaContribution } from './schema-contribution-registry';
 import { EditorSchemaValidationError } from './schema-validation';
+import { readEditorSyncPolicy } from './sync-runtime';
 
 let nextDynamicPluginPublication = 0;
 

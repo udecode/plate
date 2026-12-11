@@ -1,7 +1,3 @@
-import type {
-  SyncAccess,
-  SyncDelegatedActor,
-} from '../../core/authored-runtime';
 import {
   type DocumentChange,
   type DocumentChangeJson,
@@ -22,6 +18,7 @@ import type { V4Step } from '../../core/change/v4/types';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import { getCompiledPropertyMergeStrategy } from '../../core/schema-compiler';
+import type { SyncAccess, SyncDelegatedActor } from '../../core/sync-runtime';
 import {
   computeSyncWireFingerprint,
   SYNC_RULES,

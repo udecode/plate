@@ -77,7 +77,9 @@ import { buildClaimsIn } from '../tree/reserves';
 import {
   type AuthoredResolveSchema,
   decidedJoinLeavesInPlace,
+  isMovedStanding,
   isTextBlock,
+  markInsertsNode,
   placementLinksIn,
   slotDecidingInsertions,
   startOccupants,
@@ -409,16 +411,12 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
     isEditingChange(changeOfLink(link)) &&
     !pass.liveLinkByRootWalk(node, site.root, link);
   const claims = claimsOf(node, facts);
-  const movedStanding = new Set(
-    members.flatMap((member) => (member.kind === 'moved' ? [member.of] : []))
-  );
   if (
     isText(node) &&
     claims.some(
       (mark) =>
-        mark.kind === 'insert' &&
+        markInsertsNode(node, mark) &&
         mark.move !== undefined &&
-        !movedStanding.has(incarnationOf(mark)) &&
         outcomeOf(facts, mark) === 'reject'
     )
   ) {
@@ -442,9 +440,9 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
   );
   const pendingInserts = inserts.filter((mark) => {
     const out = outcomeOf(facts, mark);
+
     return (
-      out !== 'accept' &&
-      !(out === 'reject' && movedStanding.has(incarnationOf(mark)))
+      out !== 'accept' && !(out === 'reject' && isMovedStanding(node, mark))
     );
   });
   const insertsSettled = pendingInserts.length < inserts.length;

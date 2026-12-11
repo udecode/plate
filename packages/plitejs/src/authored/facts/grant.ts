@@ -1,12 +1,3 @@
-import type {
-  ChangeClaim,
-  SyncAtHead,
-  SyncDecision,
-  SyncGrant,
-  SyncHead,
-  SyncJudgeView,
-  SyncTakeBack,
-} from '../../core/authored-runtime';
 import {
   bindV4DocumentChange,
   DocumentChange,
@@ -47,6 +38,15 @@ import {
   type CompiledEditorSchema,
 } from '../../core/schema-compiler';
 import { gridHoldersOf } from '../../core/survival';
+import type {
+  ChangeClaim,
+  SyncAtHead,
+  SyncDecision,
+  SyncGrant,
+  SyncHead,
+  SyncJudgeView,
+  SyncTakeBack,
+} from '../../core/sync-runtime';
 import { readDocumentRootChildren } from '../../internal/root-location';
 import {
   type DecisionRequest,

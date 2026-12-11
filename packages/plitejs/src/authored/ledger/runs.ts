@@ -50,8 +50,8 @@ import {
   type AuthoredPlacement,
   type AuthoredResolveSchema,
   hasBoundaryMark,
-  isMovedStanding,
   isTextBlock,
+  markInsertsNode,
   resolveAuthoredChildren,
 } from '../tree/resolve';
 import { countLedgerWork, nodesIn } from './work';
@@ -143,9 +143,7 @@ const markedBy = (kind: AuthoredMark['kind']) => (node: JsonNode) =>
   readAuthoredMarks(node).some((mark) => mark.kind === kind);
 
 const markedInsertedUnmoved = (node: JsonNode) =>
-  readAuthoredMarks(node).some(
-    (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
-  );
+  readAuthoredMarks(node).some((mark) => markInsertsNode(node, mark));
 
 const holdsNoGridPart = () => false;
 
@@ -262,9 +260,7 @@ export const combineFacts = (
     endsSplit: ends.length > 0,
     follows,
     joins: fold(joinKey, children.joins, ends.map(linkOf)),
-    inserted: marks.some(
-      (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
-    ),
+    inserted: marks.some((mark) => markInsertsNode(node, mark)),
     keepsLine,
     opensWithStructure,
     settles,

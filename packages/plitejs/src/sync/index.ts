@@ -13,7 +13,7 @@ export const webSocketTransport = (
   options: WebSocketTransportOptions
 ): SyncTransport => internalWebSocketTransport(options);
 
-export type { SyncAccess } from '../core/authored-runtime';
+export type { SyncAccess } from '../core/sync-runtime';
 export type { DocumentChangeJson } from '../core/change/document-change';
 export {
   evaluateMutationBudget,
