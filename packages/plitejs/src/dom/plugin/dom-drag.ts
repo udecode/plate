@@ -997,8 +997,11 @@ export const resolveDOMDropTarget = (
     containers.length > 0 &&
     anchorRect !== null &&
     (input.clientX < anchorRect.left || input.clientX > anchorRect.right);
+  // Horizontal chrome belongs only to the container that was hit (`containers[0]`);
+  // if that container rejects the payload (for example a table cell or column),
+  // fall back to its inner anchor before climbing to outer ancestors.
   const orderedCandidates = inContainerChrome
-    ? [...containers, ...(anchor ? [anchor] : [])]
+    ? [containers[0], ...(anchor ? [anchor] : []), ...containers.slice(1)]
     : [...(anchor ? [anchor] : []), ...containers];
 
   for (const candidate of orderedCandidates) {
