@@ -187,7 +187,7 @@ if (pluginCandidates.length !== 1) {
   );
 }
 const [pluginExportName, plugins] = pluginCandidates[0];
-const schemaFields = new Set(['id', 'overrides', 'properties', 'root', 'version']);
+const schemaFields = new Set(['id', 'overrides', 'properties', 'root', 'unknown', 'version']);
 const isRecord = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const looksLikeApplicationSchema = (value) => {
@@ -212,7 +212,10 @@ const looksLikeApplicationSchema = (value) => {
       value.root !== null &&
       (!isRecord(value.root) ||
         !isRecord(value.root.allowed) ||
-        typeof value.root.allowed.kind !== 'string'))
+        typeof value.root.allowed.kind !== 'string')) ||
+    (value.unknown !== undefined &&
+      value.unknown !== 'preserve' &&
+      value.unknown !== 'reject')
   ) {
     return false;
   }

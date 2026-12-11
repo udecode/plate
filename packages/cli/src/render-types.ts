@@ -566,7 +566,16 @@ const childUnion = (
     return binding?.typeName ?? 'Element';
   });
 
-  if (program.allowsUnknownElements) children.push('Element');
+  // Under `unknown: 'preserve'`, open content preserves opaque remote elements
+  // while keeping local authoring closed; unioning `Element` with concrete
+  // element interfaces collapses the union to `Element` for writes and narrowing.
+  if (
+    program.allowsUnknownElements &&
+    children.length === 0 &&
+    !program.allowsText
+  ) {
+    children.push('Element');
+  }
   if (program.allowsText) children.push(textName);
 
   return [...new Set(children)].join(' | ') || 'never';
