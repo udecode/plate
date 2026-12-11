@@ -50,7 +50,7 @@ const COPY = {
 } as const;
 
 const TONE_PILL: Record<Exclude<EditorComparisonTone, 'no'>, string> = {
-  paid: 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-400',
+  paid: 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/25 dark:bg-rose-500/10 dark:text-rose-400',
   partial:
     'border-amber-500/25 bg-amber-500/12 text-amber-700 dark:text-amber-400',
   yes: 'border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400',
