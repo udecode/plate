@@ -13,10 +13,10 @@ description: "Attach #supertags with inherited typed fields, live .base YAML que
 
 ## What it solves
 
-- Resolves `#supertag` multiple inheritance deterministically (C3 linearization) while keeping `locked`, `required`, and `sensitivity` rules strict, rejecting cycles, ambiguous precedence, and field-type conflicts before saving.
+- Resolves `#supertag` multiple inheritance deterministically (C3 linearization) while keeping `locked`, `required`, and `sensitivity` rules strict and rejects cycles, ambiguous precedence, and field-type conflicts before saving.
 - Persists schemas and typed document properties in Cloudflare D1 with optimistic concurrency checks so concurrent writes never desynchronize tag indexes.
 - Compiles `.base` YAML views into parameterized SQLite and D1 JSON1 queries with tenant-scoped keyset pagination and bounded query parameters.
-- Runs directly on Cloudflare Workers with zero `platejs` runtime dependency and pairs with `@plate-business/security-kernel` (`kernel.createBusinessWorkspaceTypesGuard()`) for server-authoritative admission locks, two-world field redaction, formula non-interference, and signed append-only action receipts.
+- Runs on Cloudflare Workers with zero `platejs` runtime dependency and pairs with `@plate-business/security-kernel` (`kernel.createBusinessWorkspaceTypesGuard()`) for server-authoritative admission locks, two-world field redaction, formula non-interference, and signed append-only action receipts.
 
 ## Quickstart
 
@@ -45,6 +45,7 @@ Running `npx shadcn@latest add @plate-pro/workspace-types` or `npx @platejs/cli@
 
 ## Related
 
+- [Workspace](/docs/workspace)
 - [Security Kernel](/docs/business/security-kernel)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

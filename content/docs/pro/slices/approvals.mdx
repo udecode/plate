@@ -14,7 +14,7 @@ description: Enforce CODEOWNERS section sign-offs, verified freshness timers, re
 ## What it solves
 
 - Evaluates heading-scoped CODEOWNERS rules, quorum counts, and separation of duties so authors and agents cannot self-approve their own edits.
-- Pins section sign-offs and document read confirmations to content digests, automatically dismissing stale approvals when governed sections change.
+- Pins section sign-offs and document read confirmations to content digests and dismisses stale approvals when governed sections change.
 - Tracks Verified freshness badges with scheduled Cloudflare Cron expiry scans and returns block IDs to lock once section quorum is reached.
 - Exposes a fail-closed HTTP Worker handler for status checks, spec execution gates, sign-offs, verifications, and read confirmations.
 - Keeps D1 storage, principal resolution, document loading, and Cron dispatch inside your own Cloudflare infrastructure.

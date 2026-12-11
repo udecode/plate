@@ -15,7 +15,7 @@ description: Resolve live GitHub, Linear, HubSpot, and Salesforce chips per view
 
 - Parses canonical GitHub, Linear, HubSpot, and strict `*.my.salesforce.com` Salesforce My Domain URLs and fetches live status, assignee, CI, priority, and CRM deal metadata using each viewer's own credentials.
 - Renders entities as inline pills or `card` and `embed` block cards while storing only canonical URLs and appearance metadata in document JSON.
-- Enforces per-viewer field projection, collapses inaccessible links, and generates post-projection on-demand AI hover summaries strictly from fields the viewer can read.
+- Enforces per-viewer field projection, collapses inaccessible links, and generates post-projection on-demand AI hover summaries only from fields the viewer can read.
 - Executes idempotent `If-Match` guarded write-back actions with `Idempotency-Key` replay protection alongside per-viewer D1 caching and signed webhook invalidation.
 - Runs inside your own Cloudflare Worker or edge runtime so OAuth tokens, upstream API calls, and CRM mutations never leave your infrastructure.
 

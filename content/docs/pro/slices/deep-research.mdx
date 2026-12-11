@@ -12,7 +12,7 @@ description: Run multi-step resumable Deep Research workflows on your own Cloudf
 
 ## What it solves
 
-- Runs multi-step Deep Research workflows on your own Cloudflare Worker and D1 database with atomic pre-dispatch lease and budget reservations, so Worker restarts resume cleanly from the last committed checkpoint.
+- Runs multi-step Deep Research workflows on your own Cloudflare Worker and D1 database with atomic pre-dispatch lease and budget reservations, so Worker restarts resume from the last committed checkpoint.
 - Connects to your own Tavily, Exa, Brave, Firecrawl, or MCP search keys with transport-only credential injection and per-hop SSRF redirect checks.
 - Supports `Persistent` async runs scheduled via Cloudflare Cron Triggers (`triggers.crons`) with bounded runs and steps per tick.
 - Publishes verified reports as tracked Plate `AuthoredPlugin` suggestions with clickable IEEE `[1]` citations backed by exact snippet hashes.
@@ -75,4 +75,5 @@ Running `npx shadcn@latest add @plate-pro/deep-research` or `npx @platejs/cli@be
 - [Citations](/docs/pro/slices/citations)
 - [Security Kernel](/docs/business/security-kernel)
 - [Plate Verify CI](/docs/business/verify)
+- [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

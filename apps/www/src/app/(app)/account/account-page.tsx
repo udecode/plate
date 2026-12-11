@@ -2,6 +2,7 @@
 
 import {
   ArrowRightIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
   BadgePercentIcon,
   CheckIcon,
@@ -83,7 +84,7 @@ const COPY = {
     billingEnabled: '已启用 Stripe 账单',
     businessCardLabel: 'Business 安全模块与 CI',
     buyerNoGithubBadge: '无需 GitHub 账号',
-    catalogJumpLink: '安装与同步命令见上方已解锁资源目录 ↑',
+    catalogJumpLink: '在上方已解锁资源目录查看安装命令',
     checkingSession: '正在检查 api.platejs.org 会话...',
     configureTitle: '配置项目',
     continueGitHub: '使用 GitHub 登录',
@@ -167,7 +168,7 @@ const COPY = {
     billingEnabled: 'Stripe billing enabled',
     businessCardLabel: 'Business security & CI',
     buyerNoGithubBadge: 'No GitHub required',
-    catalogJumpLink: 'Install commands are in Unlocked catalog ↑',
+    catalogJumpLink: 'See install commands in Unlocked catalog',
     checkingSession: 'Checking your session on api.platejs.org...',
     configureTitle: 'Configure your project',
     continueGitHub: 'Continue with GitHub',
@@ -214,7 +215,7 @@ const COPY = {
     orgSeatsCardLabel: 'Org GitHub seats',
     orgSeatsHeading: 'Org GitHub seats (plate-plus)',
     orgSeatsHint:
-      'Invite teammates in your single legal entity to the private GitHub org (25-seat self-serve anti-abuse default; email zbeyens@udecode.dev to raise your cap at no extra fee).',
+      'Invite teammates in your single legal entity to the private GitHub org. Self-serve seats default to 25 to prevent abuse; email zbeyens@udecode.dev to raise your cap at no extra fee.',
     orgSeatsRequired:
       'Pro, Business, or Founding Plus Teams access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
     perpetualNote:
@@ -226,7 +227,7 @@ const COPY = {
       "Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates' GitHub usernames without a GitHub account.",
     signInHeading: 'Sign in to Plate',
     signInLead:
-      'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams).',
+      'Existing Plate Plus buyers keep lifetime Founding Plus Pro access. Personal includes 1 developer seat, and Teams includes unlimited org developers.',
     signOut: 'Sign out',
     signedInSubtitle:
       'Manage your org plan, team GitHub seats, billing, and API keys.',
@@ -234,7 +235,7 @@ const COPY = {
     soloDev: '1 developer seat',
     subtitle:
       'Sign in with GitHub or Google to manage your org plan, team GitHub seats, billing, and API keys.',
-    unlimitedDevsCap: 'Cap raisable on request',
+    unlimitedDevsCap: 'Raise cap on request',
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
     upgradeProOrg: 'Upgrade to Pro org',
@@ -1129,10 +1130,11 @@ export function AccountPageClient({
                         {t.configureTitle}
                       </p>
                       <a
-                        className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
                         href="#unlocked-catalog"
                       >
                         {t.catalogJumpLink}
+                        <ArrowUpIcon aria-hidden className="size-3" />
                       </a>
                     </div>
                     <p className="mt-1 leading-relaxed text-muted-foreground">

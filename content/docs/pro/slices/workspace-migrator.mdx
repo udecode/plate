@@ -14,8 +14,8 @@ description: Migrate Notion ZIPs, Obsidian vaults, Logseq graphs, Evernote .enex
 
 - Unpacks Notion double-ZIP archives, Obsidian vaults, Logseq graphs, Evernote `.enex` notebooks, Confluence HTML/storage exports, and `.docx` folders with bounded streaming DEFLATE ratio checks, overlapping-span rejection, XXE blocking, and collision-safe path sanitization.
 - Rewrites Notion 32-hex UUID links, Confluence page links, and Obsidian/Logseq references into clean `[[wikilinks]]`, materializes CSV and Notion databases into typed `Records` row-notes and `.base` views, and emits a per-file Loss & Fidelity Ledger.
-- Connects directly to Notion (`2025-09-03` multi-data-source API), Confluence REST API v2, GitBook, and Mintlify on self-hosted Cloudflare Workers with D1 fenced-lease metadata, R2 artifact storage, and magic-byte validated asset re-hosting that skips `CloudSafe` private assets.
-- Pairs directly with `@plate-business/security-kernel` for server-side archive, SSRF, VBA, and CSV-injection quarantine, automatic DLP-to-`CloudSafe` `private: true` frontmatter tagging, signed append-only migration receipts, and `plate verify --suite workspace-migration` CI.
+- Connects to Notion (`2025-09-03` multi-data-source API), Confluence REST API v2, GitBook, and Mintlify on self-hosted Cloudflare Workers with D1 fenced-lease metadata, R2 artifact storage, and magic-byte validated asset re-hosting that skips `CloudSafe` private assets.
+- Pairs with `@plate-business/security-kernel` for server-side archive, SSRF, VBA, and CSV-injection quarantine, automatic DLP-to-`CloudSafe` `private: true` frontmatter tagging, signed append-only migration receipts, and `plate verify --suite workspace-migration` CI.
 
 ## Quickstart
 
@@ -47,6 +47,7 @@ Running `npx shadcn@latest add @plate-pro/workspace-migrator` or `npx @platejs/c
 
 ## Related
 
+- [Markdown](/docs/markdown)
 - [Security Kernel](/docs/business/security-kernel)
 - [Pro Installation](/docs/pro/installation)
 - [Pricing](/pricing)

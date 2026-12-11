@@ -15,8 +15,8 @@ description: Run botless browser or Electron audio capture, shorthand-anchored e
 
 - Captures browser microphone or tab audio and Electron desktop loopback streams with client-side energy voice-activity detection (`EnergyVad`) without injecting a meeting bot into the call.
 - Stores meeting sessions, transcript segments, consent records, and enhancement checkpoints in Cloudflare D1 with optimistic concurrency checks (`expectedVersion`) and scoped `Idempotency-Key` replay safety.
-- Runs crash-safe zero-retention audio discard: temporary R2 audio objects are tracked in D1 before upload, deleted immediately in `finally` after transcription, and swept by a scheduled Cron pass so raw audio never lingers after a Worker crash, or bypasses R2 completely in direct-stream mode.
-- Compiles grounded follow-up summaries and slide decks directly compatible with `@plate-pro/emailpress` and `@plate-pro/deck`, while pairing with `@plate-business/security-kernel` for server-enforced consent gates, HIPAA destination BAA verification, pre-egress PII scrubbing, zero-audio TTL purge audits, and tamper-evident provenance receipts.
+- Discards raw audio with zero retention. Temporary R2 audio objects are tracked in D1 before upload, deleted in `finally` after transcription, and swept by a scheduled Cron pass after Worker crashes, or skipped altogether in direct-stream mode.
+- Compiles grounded follow-up summaries and slide decks compatible with `@plate-pro/emailpress` and `@plate-pro/deck`, while pairing with `@plate-business/security-kernel` for server-enforced consent gates, HIPAA destination BAA verification, pre-egress PII scrubbing, zero-audio TTL purge audits, and tamper-evident provenance receipts.
 
 ## Quickstart
 
@@ -48,6 +48,7 @@ Running `npx shadcn@latest add @plate-pro/meeting-docs` or `npx @platejs/cli@bet
 
 ## Related
 
+- [Suggestion](/docs/suggestion)
 - [Security Kernel](/docs/business/security-kernel)
 - [EmailPress](/docs/pro/slices/emailpress)
 - [Slide Deck](/docs/pro/slices/deck)

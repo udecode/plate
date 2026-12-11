@@ -16,7 +16,7 @@ description: Run a self-hosted Cloudflare Worker with D1 and Durable Object room
 - Mints 256-bit random guest share links, stores only SHA-256 token digests, rejects `?token=` query strings (`400`), enforces strict `Origin` allowlists (`403`), and issues short-lived HMAC-SHA256 room tokens capped by link expiry.
 - Enforces server-side export blocks, authoritative comment-task validation that preserves sibling thread metadata, auto-grouped Named Version History checkpoints, permission-scoped Two-Doc Compare ACL checks, and live Durable Object session eviction on link revocation.
 - Ships a generic client adapter (`createDocShareClient`) ready for Paper, Plate Space, or custom Cloudflare apps, paired with `plate-deploy-cloudflare` and `@plate-pro/playwright-suite`.
-- Pairs directly with `@plate-business/security-kernel` and `plate verify --suite doc-share` CI for stale-grant Commenter suggest-only fencing, signed append-only audit receipts, and 63-canary security verification.
+- Pairs with `@plate-business/security-kernel` and `plate verify --suite doc-share` CI for stale-grant Commenter suggest-only fencing, signed append-only audit receipts, and 63-canary security verification.
 
 ## Quickstart
 

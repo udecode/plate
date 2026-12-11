@@ -15,7 +15,7 @@ description: Sync local Markdown vaults and Git-backed MDX repositories visually
 
 - Patches only edited sections, frontmatter fields, and checklist items in `.md` and `.mdx` files while leaving untouched prose, YAML or TOML comments, reference links, MDX blocks, and Obsidian `[[wikilink]]` or `![[embed]]` links byte-identical.
 - Plans lossless bidirectional Markdown vault sync against GitHub Apps and GitLab projects with three-way unit merges, in-place wikilink rename preservation, optimistic head checks, and protected-branch refusal.
-- Enforces fail-closed `CloudSafe` frontmatter gating before any push, PR, or cloud sync: documents marked `private: true`, `cloudSafe: false`, or carrying malformed YAML or TOML frontmatter are rejected with zero existence oracle on skipped private paths.
+- Enforces fail-closed `CloudSafe` frontmatter gating before any push, PR, or cloud sync. Documents marked `private: true`, `cloudSafe: false`, or carrying malformed YAML or TOML frontmatter are rejected with zero existence oracle on skipped private paths.
 - Prevents split-brain double-coverage sync loops through fenced `FolderAuthorityLock` leases in D1 and foreign-sync sentinel checks covering `.obsidian` sync plugins, `.icloud`, Dropbox, and Syncthing.
 - Reconciles inbound GitHub and GitLab webhooks inside your own Cloudflare Worker with constant-time signature checks, body-hash replay protection, and D1 persistence so keys and vault files stay inside your infrastructure.
 

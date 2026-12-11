@@ -16,7 +16,7 @@ description: Expose local and synced Markdown vaults over multi-vault MCP and AC
 - Routes coding-agent writes into base-SHA-pinned proposals backed by `AuthoredPlugin` tracked suggestions by default instead of silently overwriting `.md` files on disk.
 - Indexes public vault notes into a D1/SQLite FTS5 and pure-TypeScript BM25 memory router with `CloudSafe` frontmatter filtering, active cleanup when notes become private, pre-ranking authorization, and private `[[wikilink]]` redaction.
 - Ships hardened filesystem adapters for Node (blocking symlinks, hardlinks, path traversal, and `.git`/`.obsidian`/`.workspace` writes) and browser OPFS/File System Access.
-- Runs safe AutoGit checkpoints with hooks and monitors disabled, excluding private notes, lock files, and conflict files so private notes never enter Git history.
+- Runs safe AutoGit checkpoints with hooks and monitors disabled and excludes private notes, lock files, and conflict files so private notes never enter Git history.
 
 ## Quickstart
 

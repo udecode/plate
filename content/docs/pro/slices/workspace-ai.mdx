@@ -19,7 +19,7 @@ description: Run a self-hosted Cloudflare Worker with D1 and Cron for docked wor
 - Runs UTC 5-field Cron scheduled AI tasks inside Cloudflare Cron Triggers with atomic daily caps, single-run missed-slot coalescing, and pinned instruction revision checks that block or clamp on drift.
 - Ships a Space-ready Worker client adapter for `<PageAiMenu>`, SSRF-hardened server-only BYOK LLM egress, strict origin allowlists, query-token rejection, and streaming byte caps.
 - Runs scheduled `AI Block` refresh, prompt-approval, and proposal-delivery endpoints backed by `platejs/ai/blocks` for prompt-injection-guarded proposals and revision-pinned approvals.
-- Pairs directly with `@plate-business/security-kernel` for Share-modal settings-update and grantor ACL enforcement, server-side sync admission per-page grant checks, signed append-only receipts, and `plate verify --suite workspace-ai,ai-blocks` CI.
+- Pairs with `@plate-business/security-kernel` for Share-modal settings-update and grantor ACL enforcement, server-side sync admission per-page grant checks, signed append-only receipts, and `plate verify --suite workspace-ai,ai-blocks` CI.
 
 ## Quickstart
 

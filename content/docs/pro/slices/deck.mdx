@@ -14,7 +14,7 @@ description: Compile Plate documents and boards into themed HTML decks, 16:9 PDF
 ## What it solves
 
 - Projects headings, horizontal breaks, and spatial board frames from one live Plate document into ordered slides without maintaining a separate deck file.
-- Compiles standalone HTML decks with strict CSP headers, multi-aspect (`16:9`, `4:5`, `1:1`, `9:16`) PDFs, contact sheets, and carousel image packs via Cloudflare Browser Run.
+- Compiles standalone HTML decks with strict CSP headers, multi-aspect (`16:9`, `4:5`, `1:1`, `9:16`) PDFs, contact sheets, and carousel image packs via Cloudflare Browser Rendering.
 - Exports native OOXML `.pptx` files with focal-cropped images (`<a:srcRect>`), theme tokens, tables, code blocks, board frames, and speaker notes, plus SSRF-hardened URL brand-kit extraction (`extractBrandKitFromUrl`).
 - Syncs live presenter navigation and blackout state through a Cloudflare Durable Object room with separate presenter and audience bearer tokens and role-scoped `.pptx` downloads.
 - Keeps hidden slides, speaker notes, and off-frame canvas scratchpads stripped from audience responses inside your own Worker deployment.
@@ -41,7 +41,7 @@ export function buildDeckHandler(
 
 ## Private reference included
 
-Installing this module with `npx shadcn@latest add @plate-pro/deck` or `npx @platejs/cli@beta sync @plate-pro/deck` also copies `@/lib/deck/README.md` into your repository. That private reference documents every exported type, Durable Object binding, Cloudflare Browser Run option, and coding-agent integration note.
+Installing this module with `npx shadcn@latest add @plate-pro/deck` or `npx @platejs/cli@beta sync @plate-pro/deck` also copies `@/lib/deck/README.md` into your repository. That private reference documents every exported type, Durable Object binding, Cloudflare Browser Rendering option, and coding-agent integration note.
 
 ## Related
 
