@@ -1,5 +1,14 @@
 # plite
 
+## 54.0.0-beta.51
+
+### Patch Changes
+
+- [`081ca3d`](https://github.com/udecode/plate/commit/081ca3d718ac5ca1592ef5a762e36b90841f1b64) by [@zbeyens](https://github.com/zbeyens) –
+  - Unify cross-page retained mounts and hidden-root reveal through `HistoryCoordinator` `ensureMounted(key, { direction, entry, root? })` with two-press reveal semantics.
+  - Route focused secondary-root `<EditorContent root={...} />` editables through their enclosing bound `HistoryCoordinator` while keeping standalone `createEditorView(editor, { root })` views confined.
+  - Unlock `useEditorHistory` availability when the coordinator can reveal a hidden root, fall through unmatched or non-writable `EditorFrame` shortcuts, and forward `scopeKey` on recorded coordinator actions.
+
 ## 54.0.0-beta.50
 
 ## 54.0.0-beta.49
