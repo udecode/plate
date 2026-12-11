@@ -301,6 +301,14 @@ export function LintPopover({
   const findings = caretOpen ? caretFindings : hoveredFindings;
   const primary = findings[0];
   const primaryId = primary?.id;
+  const liveHoverStateRef = React.useRef({
+    hoveredIds,
+    isHoverMode,
+  });
+
+  React.useLayoutEffect(() => {
+    liveHoverStateRef.current = { hoveredIds, isHoverMode };
+  }, [hoveredIds, isHoverMode]);
 
   const locked = useEditorSelector(
     (current) => {
@@ -359,7 +367,20 @@ export function LintPopover({
       return matched.map((finding) => finding.id);
     };
 
+    const view = editable.ownerDocument.defaultView ?? window;
+    let holdingHoverClick = false;
+    let handoffFrame = 0;
+
+    const cancelHandoff = () => {
+      holdingHoverClick = false;
+      if (handoffFrame !== 0) {
+        view.cancelAnimationFrame(handoffFrame);
+        handoffFrame = 0;
+      }
+    };
+
     const resetHover = () => {
+      cancelHandoff();
       clearTimer(hoverTimerRef, hoverTimerKindRef);
       hoveredSpanRef.current = null;
       setHoveredIds(null);
@@ -376,6 +397,48 @@ export function LintPopover({
           setHoveredIds(null);
         }
       );
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      cancelHandoff();
+      clearTimer(hoverTimerRef, hoverTimerKindRef);
+
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const span = target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
+      const activeHoveredIds = liveHoverStateRef.current.hoveredIds;
+
+      if (
+        event.pointerType === 'touch' ||
+        event.button !== 0 ||
+        !span ||
+        !editable.contains(span) ||
+        activeHoveredIds === null
+      ) {
+        resetHover();
+        return;
+      }
+
+      const matchesHovered = resolveSpanFindings(span).some((id) =>
+        activeHoveredIds.includes(id)
+      );
+
+      if (!matchesHovered) {
+        resetHover();
+        return;
+      }
+
+      // Hold hover state through pointerdown -> focus -> selectionchange so
+      // clicking a hovered finding hands off to caret mode without unmounting.
+      holdingHoverClick = true;
+    };
+
+    const onPointerEnd = () => {
+      if (!holdingHoverClick) return;
+      holdingHoverClick = false;
+      handoffFrame = view.requestAnimationFrame(() => {
+        handoffFrame = 0;
+        resetHover();
+      });
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -419,7 +482,10 @@ export function LintPopover({
     };
 
     const offCommit = editor.subscribeCommit((commit) => {
-      if (commit.changed.has('document') || lint.api.at().length > 0) {
+      if (
+        commit.changed.has('document') ||
+        (!holdingHoverClick && lint.api.at().length > 0)
+      ) {
         resetHover();
         return;
       }
@@ -433,15 +499,19 @@ export function LintPopover({
       }
     });
 
-    editable.addEventListener('pointerdown', resetHover);
+    editable.addEventListener('pointerdown', onPointerDown);
     editable.addEventListener('pointermove', onPointerMove);
     editable.addEventListener('pointerleave', onPointerLeave);
+    view.addEventListener('pointerup', onPointerEnd, true);
+    view.addEventListener('pointercancel', onPointerEnd, true);
 
     return () => {
       offCommit();
-      editable.removeEventListener('pointerdown', resetHover);
+      editable.removeEventListener('pointerdown', onPointerDown);
       editable.removeEventListener('pointermove', onPointerMove);
       editable.removeEventListener('pointerleave', onPointerLeave);
+      view.removeEventListener('pointerup', onPointerEnd, true);
+      view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
   }, [editableElement, editableRef, editor, lint, readOnly]);
@@ -563,7 +633,7 @@ export function LintPopover({
               }
             }
 
-            if (isHoverMode) return [];
+            if (liveHoverStateRef.current.isHoverMode) return [];
 
             const selection = editor.read.selection();
             const caretUntilPainted =
@@ -573,7 +643,7 @@ export function LintPopover({
               ? [caretUntilPainted.getBoundingClientRect()]
               : [];
           },
-    [editor, isHoverMode, isOpen, layoutTick, lint, primaryId, version]
+    [editor, isOpen, layoutTick, lint, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 

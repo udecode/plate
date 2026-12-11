@@ -957,6 +957,14 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
   const diagnostics = caretOpen ? caretDiagnostics : hoveredDiagnostics;
   const primary = diagnostics[0];
   const primaryId = primary?.id;
+  const liveHoverStateRef = React.useRef({
+    hoveredIds,
+    isHoverMode,
+  });
+
+  React.useLayoutEffect(() => {
+    liveHoverStateRef.current = { hoveredIds, isHoverMode };
+  }, [hoveredIds, isHoverMode]);
   const firstFixableIndex = diagnostics.findIndex((diagnostic) => {
     const diagnosticActions =
       resolvedActionsById[diagnostic.id] ?? diagnostic.actions;
@@ -1021,7 +1029,20 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       return matched.map((diagnostic) => diagnostic.id);
     };
 
+    const view = editable.ownerDocument.defaultView ?? window;
+    let holdingHoverClick = false;
+    let handoffFrame = 0;
+
+    const cancelHandoff = () => {
+      holdingHoverClick = false;
+      if (handoffFrame !== 0) {
+        view.cancelAnimationFrame(handoffFrame);
+        handoffFrame = 0;
+      }
+    };
+
     const resetHover = () => {
+      cancelHandoff();
       clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
       hoveredSpanRef.current = null;
       setHoveredIds(null);
@@ -1038,6 +1059,51 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
           setHoveredIds(null);
         }
       );
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      cancelHandoff();
+      clearHoverTimer(hoverTimerRef, hoverTimerKindRef);
+
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const span =
+        target?.closest<HTMLElement>(
+          `[data-diagnostic-owner="${GUARDRAILS_DIAGNOSTIC_OWNER}"][data-diagnostic-severity]`
+        ) ?? null;
+      const activeHoveredIds = liveHoverStateRef.current.hoveredIds;
+
+      if (
+        event.pointerType === 'touch' ||
+        event.button !== 0 ||
+        !span ||
+        !editable.contains(span) ||
+        activeHoveredIds === null
+      ) {
+        resetHover();
+        return;
+      }
+
+      const matchesHovered = resolveSpanDiagnostics(span).some((id) =>
+        activeHoveredIds.includes(id)
+      );
+
+      if (!matchesHovered) {
+        resetHover();
+        return;
+      }
+
+      // Hold hover state through pointerdown -> focus -> selectionchange so
+      // clicking a hovered diagnostic hands off to caret mode without unmounting.
+      holdingHoverClick = true;
+    };
+
+    const onPointerEnd = () => {
+      if (!holdingHoverClick) return;
+      holdingHoverClick = false;
+      handoffFrame = view.requestAnimationFrame(() => {
+        handoffFrame = 0;
+        resetHover();
+      });
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -1084,7 +1150,10 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
     };
 
     const offCommit = editor.subscribeCommit((commit) => {
-      if (commit.changed.has('document') || guardrails.api.at().length > 0) {
+      if (
+        commit.changed.has('document') ||
+        (!holdingHoverClick && guardrails.api.at().length > 0)
+      ) {
         resetHover();
         return;
       }
@@ -1098,15 +1167,19 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
       }
     });
 
-    editable.addEventListener('pointerdown', resetHover);
+    editable.addEventListener('pointerdown', onPointerDown);
     editable.addEventListener('pointermove', onPointerMove);
     editable.addEventListener('pointerleave', onPointerLeave);
+    view.addEventListener('pointerup', onPointerEnd, true);
+    view.addEventListener('pointercancel', onPointerEnd, true);
 
     return () => {
       offCommit();
-      editable.removeEventListener('pointerdown', resetHover);
+      editable.removeEventListener('pointerdown', onPointerDown);
       editable.removeEventListener('pointermove', onPointerMove);
       editable.removeEventListener('pointerleave', onPointerLeave);
+      view.removeEventListener('pointerup', onPointerEnd, true);
+      view.removeEventListener('pointercancel', onPointerEnd, true);
       resetHover();
     };
   }, [editableElement, editableRef, editor, guardrails, readOnly]);
@@ -1246,7 +1319,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
               if (bounding.width > 0 && bounding.height > 0) return [bounding];
             }
 
-            if (isHoverMode) return [];
+            if (liveHoverStateRef.current.isHoverMode) return [];
 
             const selection = editor.read.selection();
             const caretRange =
@@ -1254,7 +1327,7 @@ export function GuardrailsPopover({ editableRef }: EditableSiblingProps) {
 
             return caretRange ? [caretRange.getBoundingClientRect()] : [];
           },
-    [editor, guardrails, isHoverMode, isOpen, layoutTick, primaryId, version]
+    [editor, guardrails, isOpen, layoutTick, primaryId, version]
   );
   const { anchor, hidden } = useVisibleAnchor({ editableRef, measure });
 
