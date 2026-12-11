@@ -64,6 +64,8 @@ import {
   assertSynchronousLifecycleResult,
   canonicalizePlugin,
   createAuthoredPluginInput,
+  type FoldedPluginMember,
+  getFoldedPluginMembers,
   getInstalledPluginRecords,
   getPluginLookupReferences,
   getPluginState,
@@ -74,6 +76,7 @@ import {
   type PluginRuntimeDefinition,
   type PluginState,
   reportPluginLifecycleError,
+  setFoldedRegisteredMember,
 } from './plugin-definition';
 import {
   areEqualPluginOwnerSets,
@@ -285,27 +288,7 @@ const SHARED_READ_CONTEXT: PluginReadContext<any> = Object.freeze({
   around: (read, handler) => createReadRegistration(read, handler),
 });
 
-const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
-const MULTI_GROUP_API = Symbol.for('editor.plugin.multiGroupApi');
-const FOLDED_MEMBER = Symbol.for('editor.plugin.foldedMember');
 const EMPTY_FROZEN_DESCRIPTOR_SET = Object.freeze(new Set<PluginReference>());
-
-type FoldedKernelMember = Readonly<{
-  createPortal?: InternalCompiledPluginPublicationEntry['createPortal'];
-  definition: PluginRuntimeDefinition;
-  descriptor: PluginReference;
-  sources: readonly PluginReference[];
-}>;
-
-const getFoldedKernelMembers = (
-  definition: PluginRuntimeDefinition
-): readonly FoldedKernelMember[] | undefined => {
-  const members = Reflect.get(definition, FOLDED_KERNEL_MEMBERS);
-
-  return Array.isArray(members)
-    ? (members as readonly FoldedKernelMember[])
-    : undefined;
-};
 
 const registerPluginSlots = <TEditor extends Editor>(
   boundEditor: TEditor | null,
@@ -457,7 +440,7 @@ const registerPluginSlots = <TEditor extends Editor>(
   };
 
   try {
-    const foldedMembers = getFoldedKernelMembers(plugin);
+    const foldedMembers = getFoldedPluginMembers(plugin);
 
     if (foldedMembers) {
       for (const member of foldedMembers) {
@@ -573,7 +556,7 @@ const hasAnyNonSchemaRegistrySlots = (
   );
 
 const getSlotBlueprintKey = (definition: PluginRuntimeDefinition): object => {
-  if (getFoldedKernelMembers(definition)) return definition;
+  if (getFoldedPluginMembers(definition)) return definition;
   const slots = definition as unknown as PluginDefinitionInput<any>;
 
   if (hasAnyNonSchemaRegistrySlots(slots)) return definition;
@@ -636,6 +619,75 @@ const stepWeakTrie = <TValue>(
   return next;
 };
 
+const collectFoldedMemberRequiredBy = (
+  nextRecords: ReadonlyMap<string, PluginRecord>,
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null
+):
+  | ReadonlyMap<FoldedPluginMember, ReadonlySet<PluginReference>>
+  | undefined => {
+  let memberByRef: Map<PluginReference, FoldedPluginMember> | undefined;
+
+  for (const record of nextRecords.values()) {
+    const foldedMembers = getFoldedPluginMembers(record.definition);
+
+    if (!foldedMembers) continue;
+    memberByRef ??= new Map();
+    for (const member of foldedMembers) {
+      memberByRef.set(member.descriptor, member);
+      for (const source of member.sources) {
+        memberByRef.set(source, member);
+      }
+    }
+  }
+
+  if (!memberByRef) return undefined;
+
+  const requiredBy = new Map<FoldedPluginMember, Set<PluginReference>>();
+  const recordDep = (
+    ownerDescriptor: PluginReference,
+    dependency: PluginReference
+  ) => {
+    const target = resolveAliasedPluginLookup(
+      memberByRef,
+      dependency,
+      descriptorAliases
+    );
+
+    if (!target || target.descriptor === ownerDescriptor) return;
+    let owners = requiredBy.get(target);
+
+    if (!owners) {
+      owners = new Set();
+      requiredBy.set(target, owners);
+    }
+    owners.add(ownerDescriptor);
+  };
+
+  for (const record of nextRecords.values()) {
+    const foldedMembers = getFoldedPluginMembers(record.definition);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        for (const dep of member.definition.dependencies ?? []) {
+          recordDep(member.descriptor, dep);
+        }
+      }
+    } else {
+      for (const dep of record.definition.dependencies ?? []) {
+        recordDep(record.descriptor, dep);
+      }
+    }
+  }
+
+  const frozen = new Map<FoldedPluginMember, ReadonlySet<PluginReference>>();
+
+  for (const [member, owners] of requiredBy) {
+    frozen.set(member, Object.freeze(owners));
+  }
+
+  return frozen;
+};
+
 const registerPluginDescriptor = (
   record: PluginRecord,
   nextRecords: ReadonlyMap<string, PluginRecord>,
@@ -643,11 +695,13 @@ const registerPluginDescriptor = (
   pluginsByDescriptor: Map<
     PluginReference,
     ReturnType<typeof getRegisteredPlugin>
+  >,
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null,
+  foldedMemberRequiredBy?: ReadonlyMap<
+    FoldedPluginMember,
+    ReadonlySet<PluginReference>
   >
 ) => {
-  const registered = getRegisteredPlugin(record, nextRecords);
-
-  plugins.set(record.descriptor.name, registered);
   const registerReferenceFor = (
     target: ReturnType<typeof getRegisteredPlugin>,
     reference: PluginReference
@@ -662,10 +716,7 @@ const registerPluginDescriptor = (
     pluginsByDescriptor.set(reference, target);
   };
 
-  registerReferenceFor(registered, record.descriptor);
-  for (const source of record.sources) registerReferenceFor(registered, source);
-
-  const foldedMembers = getFoldedKernelMembers(record.definition);
+  const foldedMembers = getFoldedPluginMembers(record.definition);
 
   if (foldedMembers) {
     for (const member of foldedMembers) {
@@ -677,19 +728,30 @@ const registerPluginDescriptor = (
         descriptor: member.descriptor,
         name: member.descriptor.name,
         order: record.order,
-        requiredBy: EMPTY_FROZEN_DESCRIPTOR_SET,
-        [FOLDED_MEMBER]: member,
+        requiredBy:
+          foldedMemberRequiredBy?.get(member) ?? EMPTY_FROZEN_DESCRIPTOR_SET,
       }) as ReturnType<typeof getRegisteredPlugin>;
 
+      setFoldedRegisteredMember(memberRegistered, member);
       plugins.set(member.descriptor.name, memberRegistered);
       registerReferenceFor(memberRegistered, member.descriptor);
       for (const source of member.sources) {
         registerReferenceFor(memberRegistered, source);
       }
     }
+
+    return;
   }
 
-  return registered;
+  const registered = getRegisteredPlugin(
+    record,
+    nextRecords,
+    descriptorAliases
+  );
+
+  plugins.set(record.descriptor.name, registered);
+  registerReferenceFor(registered, record.descriptor);
+  for (const source of record.sources) registerReferenceFor(registered, source);
 };
 
 const registerOrderedPluginDescriptors = (
@@ -701,10 +763,23 @@ const registerOrderedPluginDescriptors = (
     ReturnType<typeof getRegisteredPlugin>
   >,
   dependencyOrder: PluginReference[],
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null,
   onRecord?: (record: PluginRecord) => void
 ) => {
+  const foldedMemberRequiredBy = collectFoldedMemberRequiredBy(
+    nextRecords,
+    descriptorAliases
+  );
+
   for (const record of orderedRecords) {
-    registerPluginDescriptor(record, nextRecords, plugins, pluginsByDescriptor);
+    registerPluginDescriptor(
+      record,
+      nextRecords,
+      plugins,
+      pluginsByDescriptor,
+      descriptorAliases,
+      foldedMemberRequiredBy
+    );
     dependencyOrder.push(record.descriptor);
     onRecord?.(record);
   }
@@ -713,7 +788,8 @@ const registerOrderedPluginDescriptors = (
 const buildStaticDescriptorPartition = (
   blueprint: InitialRegistryBlueprint,
   orderedRecords: readonly PluginRecord[],
-  nextRecords: ReadonlyMap<string, PluginRecord>
+  nextRecords: ReadonlyMap<string, PluginRecord>,
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null
 ): StaticDescriptorPartition | null => {
   const { firstSlotRefs } = blueprint;
 
@@ -765,6 +841,11 @@ const buildStaticDescriptorPartition = (
   }> | null>(count);
   const dynamicIndices: number[] = [];
 
+  const foldedMemberRequiredBy = collectFoldedMemberRequiredBy(
+    nextRecords,
+    descriptorAliases
+  );
+
   for (let i = 0; i < count; i += 1) {
     if (staticMask[i]) {
       const record = orderedRecords[i];
@@ -773,7 +854,9 @@ const buildStaticDescriptorPartition = (
         record,
         nextRecords,
         plugins,
-        pluginsByDescriptor
+        pluginsByDescriptor,
+        descriptorAliases,
+        foldedMemberRequiredBy
       );
       dependencyOrder[i] = record.descriptor;
       slotChecks[i] = Object.freeze({
@@ -863,6 +946,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
   preMatchedBlueprint?: InitialRegistryBlueprint,
   onNewBlueprint?: (blueprint: InitialRegistryBlueprint) => void
 ) => {
+  const descriptorAliases = getPluginDescriptorAliases(editor);
   const canUseInitialBlueprint =
     previousRecords.size === 0 &&
     previousRegistry.configurationRevision === 0 &&
@@ -896,7 +980,8 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       matchedBlueprint.partition = buildStaticDescriptorPartition(
         matchedBlueprint,
         orderedRecords,
-        nextRecords
+        nextRecords,
+        descriptorAliases
       );
       matchedBlueprint.firstSlotRefs = null;
     }
@@ -929,6 +1014,10 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         pluginsByDescriptor = new Map(partition.pluginsByDescriptor);
         dependencyOrder =
           partition.dependencyOrder.slice() as PluginReference[];
+        const foldedMemberRequiredBy = collectFoldedMemberRequiredBy(
+          nextRecords,
+          descriptorAliases
+        );
 
         for (const index of partition.dynamicIndices) {
           const record = orderedRecords[index];
@@ -937,7 +1026,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
             record,
             nextRecords,
             plugins,
-            pluginsByDescriptor
+            pluginsByDescriptor,
+            descriptorAliases,
+            foldedMemberRequiredBy
           );
           dependencyOrder[index] = record.descriptor;
         }
@@ -950,7 +1041,8 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
           nextRecords,
           plugins,
           pluginsByDescriptor,
-          dependencyOrder
+          dependencyOrder,
+          descriptorAliases
         );
       }
 
@@ -995,6 +1087,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         registry.plugins,
         registry.pluginsByDescriptor,
         dependencyOrder,
+        descriptorAliases,
         (record) => {
           cleanups.push(
             ...registerPluginSlots(
@@ -1095,9 +1188,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
       }
       candidateApis.set(record.descriptor, api);
       for (const source of record.sources) candidateApis.set(source, api);
-      const foldedMembers = getFoldedKernelMembers(record.definition);
+      const foldedMembers = getFoldedPluginMembers(record.definition);
 
-      if (foldedMembers && Reflect.get(api, MULTI_GROUP_API) === true) {
+      if (foldedMembers) {
         for (const member of foldedMembers) {
           candidateApis.set(member.descriptor, api);
           for (const source of member.sources) {
@@ -1663,9 +1756,9 @@ const prepareRecordPublication = <TEditor extends Editor>(
 
       candidateApis.set(record.descriptor, api);
       for (const source of record.sources) candidateApis.set(source, api);
-      const foldedMembers = getFoldedKernelMembers(record.definition);
+      const foldedMembers = getFoldedPluginMembers(record.definition);
 
-      if (foldedMembers && Reflect.get(api, MULTI_GROUP_API) === true) {
+      if (foldedMembers) {
         for (const member of foldedMembers) {
           candidateApis.set(member.descriptor, api);
           for (const source of member.sources) {
@@ -1716,6 +1809,17 @@ const prepareRecordPublication = <TEditor extends Editor>(
     try {
       runWithPluginPublicationGuard(editor, () => {
         for (const record of activatedRecords) {
+          const foldedMembers = getFoldedPluginMembers(record.definition);
+
+          if (foldedMembers) {
+            for (const member of foldedMembers) {
+              for (const field of member.definition.stateFields ?? []) {
+                const rollback = activateStateField(editor, field);
+
+                appliedDraftFieldDisposals.push(rollback);
+              }
+            }
+          }
           for (const field of record.definition.stateFields ?? []) {
             const rollback = activateStateField(editor, field);
 
@@ -2116,9 +2220,13 @@ const matchesStructuralScopedEntriesPlan = (
       return false;
     }
 
-    for (const required of check.requiredRefs) {
-      if (entry.descriptor !== required && !entry.sources.includes(required)) {
-        return false;
+    if (check.requiredRefs.length > 0) {
+      const lookupRefs = getPluginLookupReferences(entry);
+
+      for (const required of check.requiredRefs) {
+        if (!lookupRefs.includes(required)) {
+          return false;
+        }
       }
     }
   }
@@ -2396,6 +2504,20 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
     }
   }
 
+  let previousFoldedByName: Map<string, FoldedPluginMember> | undefined;
+
+  if (previousRecords.size > 0) {
+    for (const record of previousRecords.values()) {
+      const foldedMembers = getFoldedPluginMembers(record.definition);
+
+      if (!foldedMembers) continue;
+      previousFoldedByName ??= new Map();
+      for (const member of foldedMembers) {
+        previousFoldedByName.set(member.descriptor.name, member);
+      }
+    }
+  }
+
   let { nextOrder } = state;
   const installedRecords = orderedEntries.flatMap((orderedEntry) => {
     const { descriptor } = orderedEntry;
@@ -2411,6 +2533,20 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       throw new Error(
         `Editor plugin "${descriptor.name}" has multiple descriptor identities in the same configuration.`
       );
+    }
+
+    const previousFolded = !previous
+      ? previousFoldedByName?.get(descriptor.name)
+      : undefined;
+
+    if (previousFolded) {
+      if (previousFolded.descriptor !== descriptor) {
+        throw new Error(
+          `Editor plugin "${descriptor.name}" has multiple descriptor identities in the same configuration.`
+        );
+      }
+
+      return [];
     }
 
     if (
@@ -2657,8 +2793,9 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
       const entryIndexByRef = new Map<PluginReference, number>();
 
       compiledEntries.forEach((entry, i) => {
-        entryIndexByRef.set(entry.descriptor, i);
-        for (const source of entry.sources) entryIndexByRef.set(source, i);
+        for (const reference of getPluginLookupReferences(entry)) {
+          entryIndexByRef.set(reference, i);
+        }
       });
 
       for (const record of orderedForCache) {

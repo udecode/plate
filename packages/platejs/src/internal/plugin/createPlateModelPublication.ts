@@ -503,10 +503,23 @@ const createLazyPublicationFromCore = (
 
     return cached;
   };
-  const getInputRules = (): PlateModelPublication['inputRules'] =>
-    (core.inputRules ??= snapshotApiValue(
-      createPluginInputRules(activePluginList)
-    ));
+  const isExactCoreList = activePluginList === core.pluginList;
+  let editorInputRules: PlateModelPublication['inputRules'] | undefined;
+  const getInputRules = (): PlateModelPublication['inputRules'] => {
+    if (editorInputRules) return editorInputRules;
+    if (isExactCoreList) {
+      core.inputRules ??= snapshotApiValue(
+        createPluginInputRules(activePluginList)
+      );
+      editorInputRules = core.inputRules;
+    } else {
+      editorInputRules = snapshotApiValue(
+        createPluginInputRules(activePluginList)
+      );
+    }
+
+    return editorInputRules;
+  };
 
   const publication: Record<string, unknown> = {
     ...(eagerApiByPlugin ? { apiByPlugin: eagerApiByPlugin } : {}),

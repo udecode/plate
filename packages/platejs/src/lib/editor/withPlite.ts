@@ -109,6 +109,7 @@ import {
 } from '../../internal/plugin/resolvePlugins';
 import { registerPlateStateViewEditor } from '../../internal/plugin/stateViewEditor.internal';
 import {
+  getPluginDescriptorMetadata,
   getPluginSourceReferences,
   getPluginSchemaFamily,
   isNominalPluginDescriptor,
@@ -533,6 +534,8 @@ const isMinimalStructuralDynamicPlugin = (plugin: AnyBasePlugin): boolean =>
   (!plugin.dataTransferFormats ||
     (Array.isArray(plugin.dataTransferFormats) &&
       plugin.dataTransferFormats.length === 0)) &&
+  hasNoOwnKeys(plugin.formats) &&
+  getPluginDescriptorMetadata(plugin).htmlMappingContributions.length === 0 &&
   (!plugin.inputRules || plugin.inputRules.length === 0) &&
   hasNoOwnKeys(plugin.shortcuts) &&
   hasNoOwnKeys(plugin.slots) &&

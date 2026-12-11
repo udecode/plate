@@ -10,6 +10,7 @@ import type {
   PluginDefinition,
   PluginDefinitionInput,
   PluginInput,
+  RegisteredPlugin,
   EditorValueFromPlugins,
 } from '../interfaces/editor';
 import type {
@@ -115,7 +116,64 @@ export const allocatePluginRecordStamp = () => (nextPluginRecordStamp += 1);
 export const isPlugin = (value: unknown): value is PluginReference =>
   typeof value === 'object' && value !== null && CANONICAL_PLUGINS.has(value);
 
-const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
+export type FoldedPluginMember = Readonly<{
+  createPortal?: PluginPortalFactory;
+  definition: PluginRuntimeDefinition;
+  descriptor: PluginReference;
+  sources: readonly PluginReference[];
+}>;
+
+const FOLDED_PLUGIN_MEMBERS = new WeakMap<
+  PluginRuntimeDefinition,
+  readonly FoldedPluginMember[]
+>();
+
+const FOLDED_REGISTERED_MEMBERS = new WeakMap<
+  RegisteredPlugin,
+  FoldedPluginMember
+>();
+
+export const getFoldedPluginMembers = (
+  definition: PluginRuntimeDefinition
+): readonly FoldedPluginMember[] | undefined =>
+  FOLDED_PLUGIN_MEMBERS.get(definition);
+
+export const setFoldedRegisteredMember = (
+  registered: RegisteredPlugin,
+  member: FoldedPluginMember
+): void => {
+  FOLDED_REGISTERED_MEMBERS.set(registered, member);
+};
+
+export const getFoldedRegisteredMember = (
+  registered: RegisteredPlugin
+): FoldedPluginMember | undefined => FOLDED_REGISTERED_MEMBERS.get(registered);
+
+export const getMatchingFoldedMemberName = (
+  definition: PluginRuntimeDefinition | undefined,
+  reference: PluginReference,
+  aliases?: ReadonlyMap<PluginReference, PluginReference> | null
+): string | undefined => {
+  const members = definition
+    ? FOLDED_PLUGIN_MEMBERS.get(definition)
+    : undefined;
+
+  if (!members) return undefined;
+  const canonical = aliases?.get(reference);
+
+  for (const member of members) {
+    if (
+      member.descriptor === reference ||
+      (canonical !== undefined && member.descriptor === canonical) ||
+      member.sources.includes(reference) ||
+      (canonical !== undefined && member.sources.includes(canonical))
+    ) {
+      return member.descriptor.name;
+    }
+  }
+
+  return undefined;
+};
 
 export const getPluginLookupReferences = (record: {
   definition?: PluginRuntimeDefinition;
@@ -124,14 +182,11 @@ export const getPluginLookupReferences = (record: {
 }) => {
   const refs = [record.descriptor, ...record.sources];
   const foldedMembers = record.definition
-    ? Reflect.get(record.definition, FOLDED_KERNEL_MEMBERS)
+    ? FOLDED_PLUGIN_MEMBERS.get(record.definition)
     : undefined;
 
-  if (Array.isArray(foldedMembers)) {
-    for (const member of foldedMembers as ReadonlyArray<{
-      descriptor: PluginReference;
-      sources: readonly PluginReference[];
-    }>) {
+  if (foldedMembers) {
+    for (const member of foldedMembers) {
       refs.push(member.descriptor, ...member.sources);
     }
   }
@@ -589,6 +644,7 @@ export const compilePluginInput = <
   options: Readonly<{
     createPortal?: InternalCompiledPluginPublicationEntry['createPortal'];
     editor?: Editor;
+    foldedMembers?: readonly InternalCompiledPluginPublicationEntry[];
     sources?: readonly PluginReference[];
   }> = {}
 ): InternalCompiledPluginPublicationEntry => {
@@ -610,6 +666,24 @@ export const compilePluginInput = <
           ...definition,
           name: descriptor.name,
         });
+
+  if (options.foldedMembers && options.foldedMembers.length > 0) {
+    FOLDED_PLUGIN_MEMBERS.set(
+      normalizedDefinition,
+      Object.freeze(
+        options.foldedMembers.map((member) =>
+          Object.freeze({
+            ...(member.createPortal
+              ? { createPortal: member.createPortal }
+              : {}),
+            definition: member.definition,
+            descriptor: member.descriptor,
+            sources: member.sources,
+          })
+        )
+      )
+    );
+  }
 
   return Object.freeze({
     ...(options.createPortal ? { createPortal: options.createPortal } : {}),
@@ -729,9 +803,17 @@ export const resolveInstalledPlugin = (
 export const getInstalledPlugin = (
   editor: Editor,
   name: string
-): PluginReference | undefined =>
-  getPluginState(getEditorRuntimeOwner(editor)).records.get(name)?.descriptor ??
-  getPluginRegistry(editor).plugins.get(name)?.descriptor;
+): PluginReference | undefined => {
+  const record = getPluginState(getEditorRuntimeOwner(editor)).records.get(
+    name
+  );
+
+  if (record && !FOLDED_PLUGIN_MEMBERS.has(record.definition)) {
+    return record.descriptor;
+  }
+
+  return getPluginRegistry(editor).plugins.get(name)?.descriptor;
+};
 
 export const assertNoUnsupportedSlots = (
   definition: PluginRuntimeDefinition

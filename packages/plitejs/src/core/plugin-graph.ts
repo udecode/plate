@@ -11,6 +11,8 @@ import {
   allocatePluginRecordStamp,
   assertNoUnsupportedSlots,
   createAuthoredPluginInput,
+  getFoldedPluginMembers,
+  getMatchingFoldedMemberName,
   getPluginLookupReferences,
   normalizePluginInput,
   PLUGIN_AUTHORED_DEFINITIONS,
@@ -186,13 +188,27 @@ export const resolveLatestPluginEntries = (
       );
     }
     identities.set(descriptor.name, descriptor);
+    const foldedMembers = getFoldedPluginMembers(definition);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        const knownMemberIdentity = identities.get(member.descriptor.name);
+
+        if (knownMemberIdentity && knownMemberIdentity !== member.descriptor) {
+          throw new Error(
+            `Editor plugin "${member.descriptor.name}" has multiple descriptor identities in the same configuration.`
+          );
+        }
+        identities.set(member.descriptor.name, member.descriptor);
+      }
+    }
 
     if (definition.enabled === false) {
       entries.delete(descriptor.name);
       entries.set(descriptor.name, null);
       continue;
     }
-    for (const field of definition.stateFields ?? []) {
+    const registerField = (field: EditorStateField) => {
       const known = fields.get(field.key);
 
       if (known && known !== field) {
@@ -201,6 +217,17 @@ export const resolveLatestPluginEntries = (
         );
       }
       fields.set(field.key, field);
+    };
+
+    for (const field of definition.stateFields ?? []) {
+      registerField(field);
+    }
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        for (const field of member.definition.stateFields ?? []) {
+          registerField(field);
+        }
+      }
     }
 
     const known = entries.get(descriptor.name);
@@ -317,6 +344,8 @@ export const resolvePluginOrder = (
   const pending = new Map<string, PluginEntry>();
   const pendingByReference = new Map<PluginReference, PluginEntry>();
   const installedByReference = new Map<PluginReference, PluginRecord>();
+  const installedFoldedNames = new Set<string>();
+  const pendingFoldedNames = new Set<string>();
   const ordered: PluginEntry[] = [];
   const visiting = new Set<string>();
   const visited = new Set<string>();
@@ -325,9 +354,23 @@ export const resolvePluginOrder = (
     for (const reference of getPluginLookupReferences(record)) {
       installedByReference.set(reference, record);
     }
+    const foldedMembers = getFoldedPluginMembers(record.definition);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        installedFoldedNames.add(member.descriptor.name);
+      }
+    }
   }
   for (const entry of entries) {
     pending.set(entry.descriptor.name, entry);
+    const foldedMembers = getFoldedPluginMembers(entry.definition);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        pendingFoldedNames.add(member.descriptor.name);
+      }
+    }
     for (const reference of getPluginLookupReferences(entry)) {
       const known = pendingByReference.get(reference);
       if (known && known.descriptor !== entry.descriptor) {
@@ -348,8 +391,15 @@ export const resolvePluginOrder = (
       );
 
       if (installedConflict) {
+        const conflictName =
+          getMatchingFoldedMemberName(
+            installedConflict.definition,
+            conflict,
+            descriptorAliases
+          ) ?? installedConflict.descriptor.name;
+
         throw new Error(
-          `Editor plugin "${entry.descriptor.name}" conflicts with "${installedConflict.descriptor.name}".`
+          `Editor plugin "${entry.descriptor.name}" conflicts with "${conflictName}".`
         );
       }
       const pendingConflict = resolveAliasedPluginLookup(
@@ -362,8 +412,15 @@ export const resolvePluginOrder = (
         pendingConflict &&
         pendingConflict.descriptor.name !== entry.descriptor.name
       ) {
+        const conflictName =
+          getMatchingFoldedMemberName(
+            pendingConflict.definition,
+            conflict,
+            descriptorAliases
+          ) ?? pendingConflict.descriptor.name;
+
         throw new Error(
-          `Editor plugin "${entry.descriptor.name}" conflicts with "${pendingConflict.descriptor.name}".`
+          `Editor plugin "${entry.descriptor.name}" conflicts with "${conflictName}".`
         );
       }
     }
@@ -377,8 +434,15 @@ export const resolvePluginOrder = (
       );
 
       if (pendingConflict) {
+        const conflictName =
+          getMatchingFoldedMemberName(
+            pendingConflict.definition,
+            conflict,
+            descriptorAliases
+          ) ?? pendingConflict.descriptor.name;
+
         throw new Error(
-          `Editor plugin "${pendingConflict.descriptor.name}" conflicts with "${installedName}".`
+          `Editor plugin "${conflictName}" conflicts with "${installedName}".`
         );
       }
     }
@@ -418,7 +482,10 @@ export const resolvePluginOrder = (
 
       if (!installedDependency) {
         const sameName =
-          pending.get(dependency.name) ?? state.records.get(dependency.name);
+          pending.get(dependency.name) ??
+          state.records.get(dependency.name) ??
+          (pendingFoldedNames.has(dependency.name) ||
+            installedFoldedNames.has(dependency.name));
         throw new Error(
           sameName
             ? `Editor plugin "${descriptor.name}" dependency "${dependency.name}" resolves to a different descriptor.`
@@ -441,22 +508,51 @@ export const resolvePluginOrder = (
 
 export const getRegisteredPlugin = (
   record: PluginRecord,
-  records: ReadonlyMap<string, PluginRecord>
-): RegisteredPlugin => ({
-  conflicts: Object.freeze([...(record.definition.conflicts ?? [])]),
-  dependencies: Object.freeze([...(record.definition.dependencies ?? [])]),
-  descriptor: record.descriptor,
-  name: record.descriptor.name,
-  order: record.order,
-  requiredBy: Object.freeze(
-    new Set(
-      [...record.requiredBy]
-        .map((name) => records.get(name))
-        .filter((owner): owner is PluginRecord => owner !== undefined)
-        .map(({ descriptor }) => descriptor)
-    )
-  ),
-});
+  records: ReadonlyMap<string, PluginRecord>,
+  descriptorAliases?: ReadonlyMap<PluginReference, PluginReference> | null
+): RegisteredPlugin => {
+  const requiredBy = new Set<PluginReference>();
+  let recordRefs: Set<PluginReference> | undefined;
+
+  for (const name of record.requiredBy) {
+    const owner = records.get(name);
+
+    if (!owner) continue;
+    const foldedMembers = getFoldedPluginMembers(owner.definition);
+
+    if (!foldedMembers) {
+      requiredBy.add(owner.descriptor);
+      continue;
+    }
+    recordRefs ??= new Set<PluginReference>([
+      record.descriptor,
+      ...record.sources,
+    ]);
+    for (const member of foldedMembers) {
+      const dependsOnRecord = (member.definition.dependencies ?? []).some(
+        (dep) => {
+          if (recordRefs?.has(dep)) return true;
+          const canonical = descriptorAliases?.get(dep);
+
+          return canonical !== undefined && recordRefs?.has(canonical) === true;
+        }
+      );
+
+      if (dependsOnRecord) {
+        requiredBy.add(member.descriptor);
+      }
+    }
+  }
+
+  return {
+    conflicts: Object.freeze([...(record.definition.conflicts ?? [])]),
+    dependencies: Object.freeze([...(record.definition.dependencies ?? [])]),
+    descriptor: record.descriptor,
+    name: record.descriptor.name,
+    order: record.order,
+    requiredBy: Object.freeze(requiredBy),
+  };
+};
 
 export const createPluginRecord = (entry: PluginEntry, order: number) =>
   ({
@@ -480,10 +576,18 @@ export const resolveAndValidatePluginGraph = (
 ) => {
   const ordered: PluginRecord[] = [];
   const recordsByReference = new Map<PluginReference, PluginRecord>();
+  const foldedNames = new Set<string>();
   const visited = new Set<string>();
   const visiting = new Set<string>();
 
   for (const record of records.values()) {
+    const foldedMembers = getFoldedPluginMembers(record.definition);
+
+    if (foldedMembers) {
+      for (const member of foldedMembers) {
+        foldedNames.add(member.descriptor.name);
+      }
+    }
     for (const reference of getPluginLookupReferences(record)) {
       const known = recordsByReference.get(reference);
 
@@ -534,7 +638,8 @@ export const resolveAndValidatePluginGraph = (
       );
 
       if (!installed) {
-        const sameName = records.get(dependency.name);
+        const sameName =
+          records.get(dependency.name) ?? foldedNames.has(dependency.name);
         throw new Error(
           sameName
             ? `Editor plugin "${descriptor.name}" dependency "${dependency.name}" resolves to a different descriptor.`
@@ -543,15 +648,22 @@ export const resolveAndValidatePluginGraph = (
       }
     }
     for (const conflict of definition.conflicts ?? []) {
-      if (
-        resolveAliasedPluginLookup(
-          recordsByReference,
-          conflict,
-          descriptorAliases
-        ) !== undefined
-      ) {
+      const conflictRecord = resolveAliasedPluginLookup(
+        recordsByReference,
+        conflict,
+        descriptorAliases
+      );
+
+      if (conflictRecord !== undefined) {
+        const conflictName =
+          getMatchingFoldedMemberName(
+            conflictRecord.definition,
+            conflict,
+            descriptorAliases
+          ) ?? conflict.name;
+
         throw new Error(
-          `Editor plugin "${descriptor.name}" conflicts with "${conflict.name}".`
+          `Editor plugin "${descriptor.name}" conflicts with "${conflictName}".`
         );
       }
     }

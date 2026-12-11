@@ -101,87 +101,79 @@ type PluginAccessReceiver = {
   readonly [PORTAL_STATE]: PluginAccessState;
 };
 
-class PlateViewStoreFacade {
-  private readonly getStore: () => InternalPluginStore;
+type PlateViewStoreFacade = Readonly<{
+  get: (key?: PropertyKey) => unknown;
+  set: (value: object) => void;
+  subscribe: (
+    listener: (state: object, previousState: object) => void
+  ) => () => void;
+}>;
 
-  constructor(getStore: () => InternalPluginStore) {
-    this.getStore = getStore;
-    Object.freeze(this);
-  }
+const createPlateViewStoreFacade = (
+  getStore: () => InternalPluginStore
+): PlateViewStoreFacade =>
+  Object.freeze({
+    get: (key?: PropertyKey) => {
+      const store = getStore().public;
 
-  get(key?: PropertyKey) {
-    const store = this.getStore().public;
+      return key === undefined ? store.get() : store.get(key);
+    },
+    set: (value: object) => {
+      getStore().public.set(value);
+    },
+    subscribe: (listener: (state: object, previousState: object) => void) =>
+      getStore().public.subscribe(listener),
+  });
 
-    return key === undefined ? store.get() : store.get(key);
-  }
+const createPlatePluginStoreFacade = (state: PluginAccessState): PluginStore =>
+  Object.freeze({
+    get: (key?: PropertyKey, ...args: unknown[]) => {
+      const plugin = resolveAccessPlugin(state);
+      const runtime = getPluginStore(state.editor, plugin);
 
-  set(value: object) {
-    this.getStore().public.set(value);
-  }
+      if (runtime) {
+        // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and variadic contract that a direct generic call cannot express.
+        return Reflect.apply(runtime.public.get, runtime.public, [
+          key,
+          ...args,
+        ]);
+      }
 
-  subscribe(listener: (state: object, previousState: object) => void) {
-    return this.getStore().public.subscribe(listener);
-  }
-}
+      if (key === undefined) return plugin.initialState;
+      const selector = Reflect.get(plugin.selectors, key);
 
-Object.freeze(PlateViewStoreFacade.prototype);
+      if (typeof selector === 'function') {
+        return Reflect.apply(selector, plugin.selectors, [
+          plugin.initialState,
+          ...args,
+        ]);
+      }
+      if (Object.hasOwn(plugin.initialState, key)) {
+        return Reflect.get(plugin.initialState, key);
+      }
 
-class PlatePluginStoreFacade {
-  private readonly state: PluginAccessState;
+      throw new Error(
+        `Plate plugin "${plugin.name}" has no state field or selector "${String(key)}".`
+      );
+    },
+    set: (value: unknown) => {
+      const plugin = resolveAccessPlugin(state);
+      const runtime = getPluginStore(state.editor, plugin);
 
-  constructor(state: PluginAccessState) {
-    this.state = state;
-    Object.freeze(this);
-  }
+      if (runtime) {
+        // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and runtime value contract that a direct generic call cannot express.
+        Reflect.apply(runtime.public.set, runtime.public, [value]);
+      }
+    },
+    subscribe: (listener: (state: object, previousState: object) => void) => {
+      const plugin = resolveAccessPlugin(state);
+      const runtime = getPluginStore(state.editor, plugin);
 
-  get(key?: PropertyKey, ...args: unknown[]) {
-    const plugin = resolveAccessPlugin(this.state);
-    const runtime = getPluginStore(this.state.editor, plugin);
-
-    if (runtime) {
-      // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and variadic contract that a direct generic call cannot express.
-      return Reflect.apply(runtime.public.get, runtime.public, [key, ...args]);
-    }
-
-    if (key === undefined) return plugin.initialState;
-    const selector = Reflect.get(plugin.selectors, key);
-
-    if (typeof selector === 'function') {
-      return Reflect.apply(selector, plugin.selectors, [
-        plugin.initialState,
-        ...args,
-      ]);
-    }
-    if (Object.hasOwn(plugin.initialState, key)) {
-      return Reflect.get(plugin.initialState, key);
-    }
-
-    throw new Error(
-      `Plate plugin "${plugin.name}" has no state field or selector "${String(key)}".`
-    );
-  }
-
-  set(value: unknown) {
-    const plugin = resolveAccessPlugin(this.state);
-    const runtime = getPluginStore(this.state.editor, plugin);
-
-    if (runtime) {
-      // oxlint-disable-next-line typescript/unbound-method -- [P0 behavior-boundary] Reflect.apply preserves the erased plugin-store receiver and runtime value contract that a direct generic call cannot express.
-      Reflect.apply(runtime.public.set, runtime.public, [value]);
-    }
-  }
-
-  subscribe(listener: (state: object, previousState: object) => void) {
-    const plugin = resolveAccessPlugin(this.state);
-    const runtime = getPluginStore(this.state.editor, plugin);
-
-    return runtime
-      ? Reflect.apply(runtime.public.subscribe, runtime.public, [listener])
-      : () => {};
-  }
-}
-
-Object.freeze(PlatePluginStoreFacade.prototype);
+      return runtime
+        ? Reflect.apply(runtime.public.subscribe, runtime.public, [listener])
+        : () => {};
+    },
+  });
 
 const isAccessDescriptorInstalled = (state: PluginAccessState): boolean => {
   const { descriptor, editor, name } = state;
@@ -587,11 +579,20 @@ const getRuntimeApi = (state: PluginAccessState): unknown => {
       ? plugin.api
       : getApiFacade(state);
   }
+  const editorApi = Reflect.get(state.editor, 'api');
+  const liveApi =
+    editorApi && typeof editorApi === 'object'
+      ? Reflect.get(editorApi, plugin.name)
+      : undefined;
+
+  if (liveApi !== undefined) {
+    return liveApi;
+  }
   if (getCompiledPlatePluginApi(state.editor, plugin) === undefined) {
     return getApiFacade(state);
   }
 
-  return Reflect.get(Reflect.get(state.editor, 'api'), plugin.name) ?? {};
+  return {};
 };
 
 const createReadFacade = (
@@ -650,10 +651,10 @@ const getUpdateFacade = (state: PluginAccessState) =>
   }));
 
 const getStoreFacade = (state: PluginAccessState): PluginStore =>
-  (state.store ??= new PlatePluginStoreFacade(state) as unknown as PluginStore);
+  (state.store ??= createPlatePluginStoreFacade(state));
 
 const getViewStoreFacade = (state: PluginAccessState): PlateViewStoreFacade =>
-  (state.viewStore ??= new PlateViewStoreFacade(() =>
+  (state.viewStore ??= createPlateViewStoreFacade(() =>
     getEditorViewStore(state.editor as Editor, resolveAccessPlugin(state))
   ));
 
@@ -812,7 +813,7 @@ const createSharedPrototypes = () => {
         const state = this[PORTAL_STATE];
 
         return (state.viewStoreOf ??= (viewState: object) =>
-          new PlateViewStoreFacade(() =>
+          createPlateViewStoreFacade(() =>
             getViewStore(
               state.editor,
               resolveAccessPlugin(state),
@@ -880,7 +881,9 @@ export const withPluginViewStore = <T extends object>(
   Object.create(context, {
     viewStore: {
       enumerable: true,
-      value: new PlateViewStoreFacade(() => getEditorViewStore(editor, plugin)),
+      value: createPlateViewStoreFacade(() =>
+        getEditorViewStore(editor, plugin)
+      ),
     },
   });
 
@@ -966,7 +969,7 @@ export const materializePlatePluginContext = <T extends object>(
     store: getStoreFacade(state),
     update: getUpdateFacade(state),
     viewStoreOf: (viewState: object) =>
-      new PlateViewStoreFacade(() =>
+      createPlateViewStoreFacade(() =>
         getViewStore(
           state.editor,
           resolveAccessPlugin(state),

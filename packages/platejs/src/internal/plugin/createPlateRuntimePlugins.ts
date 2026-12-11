@@ -48,12 +48,7 @@ import {
 import { getCaretInline, selectAfterInline } from './inlineInsertion';
 import { inspectPluginUpdateMethods } from './inspectPluginUpdateMethods.internal';
 import { mergePluginCapabilities } from './mergePluginCapabilities';
-import {
-  FOLDED_KERNEL_MEMBERS,
-  MULTI_GROUP_API,
-  getPluginHookUsage,
-  isPluginKernelFoldable,
-} from './pluginHookUsage';
+import { getPluginHookUsage, isPluginKernelFoldable } from './pluginHookUsage';
 import {
   getRenderOnlyBasePlugin,
   isStaticResolvedPlugin,
@@ -916,8 +911,7 @@ const WAVE_DEPS_SEPARATOR = Object.freeze({});
 
 const buildFoldedKernelWaveEntry = (
   waveIndex: number,
-  run: readonly CompiledRuntimePluginSpec[],
-  ownerDescriptorByRef: ReadonlyMap<unknown, RuntimePluginReference>
+  run: readonly CompiledRuntimePluginSpec[]
 ): Readonly<{
   descriptor: RuntimePluginReference;
   entry: InternalCompiledPluginPublicationEntry;
@@ -928,17 +922,19 @@ const buildFoldedKernelWaveEntry = (
     runMemberRefs.add(spec.plugin);
     runMemberRefs.add(spec.entry.descriptor);
     for (const source of spec.entry.sources) runMemberRefs.add(source);
+    if (spec.compilationSource !== spec.plugin) {
+      for (const source of getPluginSourceReferences(spec.plugin)) {
+        runMemberRefs.add(source);
+      }
+    }
   }
 
   const waveDepsSet = new Set<RuntimePluginReference>();
 
   for (const spec of run) {
     for (const dep of spec.entry.definition.dependencies ?? []) {
-      if (runMemberRefs.has(dep)) continue;
-      const owner = ownerDescriptorByRef.get(dep);
-
-      if (owner) {
-        waveDepsSet.add(owner);
+      if (!runMemberRefs.has(dep)) {
+        waveDepsSet.add(dep);
       }
     }
   }
@@ -980,19 +976,9 @@ const buildFoldedKernelWaveEntry = (
 
   if (trieNode.value) return trieNode.value;
 
-  const waveName = waveIndex === 0 ? 'core:kernel' : `core:kernel:${waveIndex}`;
+  const waveName = `\0folded-wave:${waveIndex}`;
   const waveDescriptor = defineRuntimePlugin(waveName, {});
-
-  const foldedMembers = Object.freeze(
-    run.map((spec) =>
-      Object.freeze({
-        createPortal: spec.entry.createPortal,
-        definition: spec.entry.definition,
-        descriptor: spec.entry.descriptor,
-        sources: spec.entry.sources,
-      })
-    )
-  );
+  const foldedMembers = Object.freeze(run.map((spec) => spec.entry));
 
   const apiMembers: Array<
     CompiledRuntimePluginSpec & {
@@ -1019,9 +1005,7 @@ const buildFoldedKernelWaveEntry = (
 
   if (apiMembers.length > 0) {
     if (!hasDynamicApiMembers) {
-      const staticGroup: Record<PropertyKey, unknown> = {
-        [MULTI_GROUP_API]: true,
-      };
+      const staticGroup: Record<PropertyKey, unknown> = Object.create(null);
 
       for (const spec of apiMembers) {
         staticGroup[spec.compilationSource.name] = spec.frozenPluginApi;
@@ -1041,18 +1025,14 @@ const buildFoldedKernelWaveEntry = (
       );
 
       kernelApi = (context) => {
-        const group: Record<PropertyKey, unknown> = {
-          [MULTI_GROUP_API]: true,
-        };
+        const group: Record<PropertyKey, unknown> = Object.create(null);
 
         for (const member of frozenApiMembers) {
           const { apiSpec, name } = member;
 
           group[name] = !apiSpec.hasContributions
             ? member.frozenPluginApi
-            : apiSpec.canLazyBuildApi
-              ? createLazyPluginApi(name, () => apiSpec.compute(context))
-              : apiSpec.compute(context);
+            : createLazyPluginApi(name, () => apiSpec.compute(context));
         }
 
         return Object.freeze(group);
@@ -1067,58 +1047,18 @@ const buildFoldedKernelWaveEntry = (
         }
       : {}),
     ...(kernelApi ? { api: kernelApi } : {}),
-    [FOLDED_KERNEL_MEMBERS]: foldedMembers,
-  } as RuntimePluginDefinitionInput<Editor>;
+  };
 
   const built = Object.freeze({
     descriptor: waveDescriptor,
-    entry: compilePluginInput(waveDescriptor, kernelDefinition),
+    entry: compilePluginInput(waveDescriptor, kernelDefinition, {
+      foldedMembers,
+    }),
   });
 
   trieNode.value = built;
 
   return built;
-};
-
-const rewriteUnfoldedEntryDependencies = (
-  spec: CompiledRuntimePluginSpec,
-  foldedWaveByRef: ReadonlyMap<unknown, RuntimePluginReference>
-): InternalCompiledPluginPublicationEntry => {
-  const deps = spec.entry.definition.dependencies;
-
-  if (!deps || deps.length === 0 || foldedWaveByRef.size === 0) {
-    return spec.entry;
-  }
-
-  let changed = false;
-  const seen = new Set<RuntimePluginReference>();
-  const rewritten: RuntimePluginReference[] = [];
-
-  for (const dep of deps) {
-    const mapped = foldedWaveByRef.get(dep);
-    const target = mapped ?? dep;
-
-    if (mapped) changed = true;
-    if (!seen.has(target)) {
-      seen.add(target);
-      rewritten.push(target);
-    }
-  }
-
-  if (!changed) return spec.entry;
-
-  return compilePluginInput(
-    spec.entry.descriptor,
-    {
-      ...spec.entry.definition,
-      dependencies: Object.freeze(rewritten),
-    },
-    {
-      createPortal: spec.entry.createPortal,
-      ...(spec.boundEditor ? { editor: spec.boundEditor } : {}),
-      sources: spec.entry.sources,
-    }
-  );
 };
 
 /**
@@ -1180,36 +1120,19 @@ export const createPlateRuntimePlugins = (
   }
 
   const entries: InternalCompiledPluginPublicationEntry[] = [];
-  const ownerDescriptorByRef = new Map<unknown, RuntimePluginReference>();
-  const foldedWaveByRef = new Map<unknown, RuntimePluginReference>();
+  const emittedRefs = new Set<unknown>();
   const pendingRunRefs = new Set<unknown>();
   let waveCount = 0;
 
-  const registerSpecRefs = (
-    spec: CompiledRuntimePluginSpec,
-    target: RuntimePluginReference,
-    isFolded: boolean
-  ) => {
-    ownerDescriptorByRef.set(spec.plugin, target);
-    ownerDescriptorByRef.set(spec.entry.descriptor, target);
+  const registerSpecRefs = (spec: CompiledRuntimePluginSpec) => {
+    emittedRefs.add(spec.plugin);
+    emittedRefs.add(spec.entry.descriptor);
     for (const source of spec.entry.sources) {
-      ownerDescriptorByRef.set(source, target);
+      emittedRefs.add(source);
     }
     if (spec.compilationSource !== spec.plugin) {
       for (const source of getPluginSourceReferences(spec.plugin)) {
-        ownerDescriptorByRef.set(source, target);
-      }
-    }
-    if (isFolded) {
-      foldedWaveByRef.set(spec.plugin, target);
-      foldedWaveByRef.set(spec.entry.descriptor, target);
-      for (const source of spec.entry.sources) {
-        foldedWaveByRef.set(source, target);
-      }
-      if (spec.compilationSource !== spec.plugin) {
-        for (const source of getPluginSourceReferences(spec.plugin)) {
-          foldedWaveByRef.set(source, target);
-        }
+        emittedRefs.add(source);
       }
     }
   };
@@ -1220,24 +1143,20 @@ export const createPlateRuntimePlugins = (
     if (pendingRun.length === 1) {
       const single = pendingRun[0];
 
-      entries.push(rewriteUnfoldedEntryDependencies(single, foldedWaveByRef));
-      registerSpecRefs(single, single.entry.descriptor, false);
+      entries.push(single.entry);
+      registerSpecRefs(single);
       pendingRun = [];
       pendingRunRefs.clear();
 
       return;
     }
 
-    const wave = buildFoldedKernelWaveEntry(
-      waveCount,
-      pendingRun,
-      ownerDescriptorByRef
-    );
+    const wave = buildFoldedKernelWaveEntry(waveCount, pendingRun);
 
     waveCount += 1;
     entries.push(wave.entry);
     for (const spec of pendingRun) {
-      registerSpecRefs(spec, wave.descriptor, true);
+      registerSpecRefs(spec);
     }
     pendingRun = [];
     pendingRunRefs.clear();
@@ -1246,6 +1165,7 @@ export const createPlateRuntimePlugins = (
   const canFoldSpec = (spec: CompiledRuntimePluginSpec): boolean => {
     if (
       !spec.canCacheEntry ||
+      (spec.apiSpec?.hasContributions && !spec.apiSpec.canLazyBuildApi) ||
       !isPluginKernelFoldable(spec.plugin, spec.usage, blockedFoldNames)
     ) {
       return false;
@@ -1254,7 +1174,7 @@ export const createPlateRuntimePlugins = (
       if (!isNominalPluginDescriptor(dep) || !installedNames.has(dep.name)) {
         return false;
       }
-      if (!ownerDescriptorByRef.has(dep) && !pendingRunRefs.has(dep)) {
+      if (!emittedRefs.has(dep) && !pendingRunRefs.has(dep)) {
         return false;
       }
     }
@@ -1275,8 +1195,8 @@ export const createPlateRuntimePlugins = (
       }
     } else {
       flushRun();
-      entries.push(rewriteUnfoldedEntryDependencies(spec, foldedWaveByRef));
-      registerSpecRefs(spec, spec.entry.descriptor, false);
+      entries.push(spec.entry);
+      registerSpecRefs(spec);
     }
   }
   flushRun();

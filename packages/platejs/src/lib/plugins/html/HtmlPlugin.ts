@@ -337,7 +337,7 @@ type HtmlPlanTrieNode = {
   children?: WeakMap<object, HtmlPlanTrieNode>;
 };
 
-export type HtmlBlueprintPlanCache = WeakMap<object, HtmlPlanTrieNode>;
+type HtmlBlueprintPlanCache = WeakMap<object, HtmlPlanTrieNode>;
 
 type PendingPlateHtml = Readonly<{
   blueprintPlans?: HtmlBlueprintPlanCache;

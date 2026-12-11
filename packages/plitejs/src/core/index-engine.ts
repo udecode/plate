@@ -95,7 +95,7 @@ import {
   isInTransaction,
   peekOwnerStore,
 } from './owner-store';
-import { getPluginState } from './plugin-definition';
+import { getFoldedRegisteredMember, getPluginState } from './plugin-definition';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -2519,16 +2519,7 @@ const createTrackedSchemaView = (
           : resolvePluginByDescriptor(owner, registry, plugin);
       const record = registered
         ? (pluginState.records.get(registered.name) ??
-          (Reflect.get(registered, Symbol.for('editor.plugin.foldedMember')) as
-            | {
-                createPortal?: (
-                  editor: Editor,
-                  descriptor: PluginReference
-                ) => unknown;
-                definition: { schema?: unknown };
-                descriptor: PluginReference;
-              }
-            | undefined))
+          getFoldedRegisteredMember(registered))
         : undefined;
 
       if (!record) return undefined;

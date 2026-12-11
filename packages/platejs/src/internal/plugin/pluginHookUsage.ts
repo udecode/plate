@@ -1,13 +1,11 @@
 import type { AnyBasePlugin } from '../../lib';
+import { isLazyApiSafePlugin } from '../utils/mergePlugins';
 import type {
   CompiledModelBinding,
   CompiledPlateModel,
 } from './compilePlateModel';
 import { isStaticResolvedPlugin } from './pluginResolutionCache.internal';
 import { getResolvedPluginCapabilities } from './resolvePlugin';
-
-export const FOLDED_KERNEL_MEMBERS = Symbol.for('editor.plugin.foldedMembers');
-export const MULTI_GROUP_API = Symbol.for('editor.plugin.multiGroupApi');
 
 const HOOK_USAGE = Object.freeze({
   ACTIVATE: 1 << 13,
@@ -35,7 +33,10 @@ const HOOK_USAGE = Object.freeze({
 });
 
 const KERNEL_UNFOLDABLE_MASK =
-  HOOK_USAGE.ACTIVATE | HOOK_USAGE.VALIDATE | HOOK_USAGE.PER_EDITOR;
+  HOOK_USAGE.ACTIVATE |
+  HOOK_USAGE.DYNAMIC_API |
+  HOOK_USAGE.PER_EDITOR |
+  HOOK_USAGE.VALIDATE;
 
 const STATIC_PLUGIN_BASE_USAGE = new WeakMap<AnyBasePlugin, number>();
 
@@ -88,6 +89,8 @@ const computeBasePluginHookUsage = (plugin: AnyBasePlugin): number => {
   }
   if (hasEagerDefinitionApi) {
     mask |= HOOK_USAGE.DYNAMIC_API | HOOK_USAGE.PER_EDITOR;
+  } else if (capabilities.api.length > 0 && !isLazyApiSafePlugin(plugin)) {
+    mask |= HOOK_USAGE.DYNAMIC_API;
   }
   if (capabilities.read.length > 0 || typeof plugin.read === 'function') {
     mask |= HOOK_USAGE.READ;
@@ -220,25 +223,14 @@ export const isPluginKernelFoldable = (
   (!blockedNames || !blockedNames.has(plugin.name));
 
 type PlateKernelHookIndices = Readonly<{
-  api: readonly number[];
-  commands: readonly number[];
-  contributions: readonly number[];
-  corrections: readonly number[];
-  inputRules: readonly number[];
   onDom: readonly number[];
-  onLifecycle: readonly number[];
   renderSlots: readonly number[];
   rules: readonly number[];
-  schema: readonly number[];
   shortcuts: readonly number[];
-  stateFields: readonly number[];
 }>;
 
 export type PlateKernelDispatchTables = Readonly<{
-  byElementType: Readonly<Record<string, number | undefined>>;
-  byMarkKey: Readonly<Record<string, number | undefined>>;
   hookIndices: PlateKernelHookIndices;
-  usages: readonly number[];
 }>;
 
 export const buildPlateKernelDispatchTables = (
@@ -246,65 +238,28 @@ export const buildPlateKernelDispatchTables = (
   model: CompiledPlateModel
 ): PlateKernelDispatchTables => {
   const count = pluginList.length;
-  const usages = new Array<number>(count);
-  const byElementType: Record<string, number> = Object.create(null);
-  const byMarkKey: Record<string, number> = Object.create(null);
-  const api: number[] = [];
-  const commands: number[] = [];
-  const contributions: number[] = [];
-  const corrections: number[] = [];
-  const inputRules: number[] = [];
   const onDom: number[] = [];
-  const onLifecycle: number[] = [];
   const renderSlots: number[] = [];
   const rules: number[] = [];
-  const schema: number[] = [];
   const shortcuts: number[] = [];
-  const stateFields: number[] = [];
 
   for (let i = 0; i < count; i += 1) {
     const plugin = pluginList[i];
     const binding = model.byName[plugin.name];
     const usage = getPluginHookUsage(plugin, binding);
 
-    usages[i] = usage;
-
-    if (binding?.elementType) byElementType[binding.elementType] = i;
-    if (binding?.kind === 'mark' && binding.propertyKey) {
-      byMarkKey[binding.propertyKey] = i;
-    }
-
-    if ((usage & HOOK_USAGE.API) !== 0) api.push(i);
-    if ((usage & HOOK_USAGE.COMMANDS) !== 0) commands.push(i);
-    if ((usage & HOOK_USAGE.CONTRIBUTIONS) !== 0) contributions.push(i);
-    if ((usage & HOOK_USAGE.CORRECTIONS) !== 0) corrections.push(i);
-    if ((usage & HOOK_USAGE.INPUT_RULES) !== 0) inputRules.push(i);
     if ((usage & HOOK_USAGE.ON_DOM) !== 0) onDom.push(i);
-    if ((usage & HOOK_USAGE.ON_LIFECYCLE) !== 0) onLifecycle.push(i);
     if ((usage & HOOK_USAGE.RENDER_SLOTS) !== 0) renderSlots.push(i);
     if ((usage & HOOK_USAGE.RULES) !== 0) rules.push(i);
-    if ((usage & HOOK_USAGE.SCHEMA) !== 0) schema.push(i);
     if ((usage & HOOK_USAGE.SHORTCUTS) !== 0) shortcuts.push(i);
-    if ((usage & HOOK_USAGE.STATE_FIELDS) !== 0) stateFields.push(i);
   }
 
   return Object.freeze({
-    byElementType: Object.freeze(byElementType),
-    byMarkKey: Object.freeze(byMarkKey),
     hookIndices: Object.freeze({
-      api: Object.freeze(api),
-      commands: Object.freeze(commands),
-      contributions: Object.freeze(contributions),
-      corrections: Object.freeze(corrections),
-      inputRules: Object.freeze(inputRules),
       onDom: Object.freeze(onDom),
-      onLifecycle: Object.freeze(onLifecycle),
       renderSlots: Object.freeze(renderSlots),
       rules: Object.freeze(rules),
-      schema: Object.freeze(schema),
       shortcuts: Object.freeze(shortcuts),
-      stateFields: Object.freeze(stateFields),
     }),
-    usages: Object.freeze(usages),
   });
 };
