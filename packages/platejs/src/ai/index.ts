@@ -1,6 +1,11 @@
 /** @platejs-curated-entrypoint */
 
-export * from './lib/aiDraftDiff';
+export {
+  type AIDiffResult,
+  type AIDiffSegment,
+  type ComputeAIDraftDiffOptions,
+  computeAIDraftDiff,
+} from './lib/aiDraftDiff';
 export * from './lib/artifactTurnController';
 export * from './lib/editorAgent';
 export * from './lib/lockedContext';

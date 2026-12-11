@@ -274,8 +274,6 @@ export const entrypointDags = {
             'markdown',
             'standard/list',
             'table',
-            'workspace',
-            'workspace/history',
           ],
           [],
           {

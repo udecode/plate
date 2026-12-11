@@ -33,6 +33,7 @@ import {
   PROMPT_EDITOR_RECEIVE_TAG,
   PromptEditorPlugin,
 } from '../../features/prompt-editor';
+import { getCompiledPlateModel } from '../../internal/plugin/compilePlateModel';
 import { debounce } from '../../internal/utils/debounce';
 import { MarkdownPlugin, type MarkdownStream } from '../../markdown';
 import { type Editor, definePlugin } from '../../react/core';
@@ -344,10 +345,14 @@ export const CopilotPlugin = definePlugin(PLUGINS.copilot, {
         currentStore.suggestionNodeKey !== nextKey ||
         currentStore.suggestionNodes !== nextNodes
       ) {
+        const footnoteType =
+          getCompiledPlateModel(context.editor).byName[PLUGINS.footnote]
+            ?.elementType ?? 'footnoteReference';
+
         context.store.set({
           suggestionNodeKey: nextKey,
           suggestionNodes: nextNodes,
-          suggestionText: getSuggestionPlainText(nextNodes),
+          suggestionText: getSuggestionPlainText(nextNodes, footnoteType),
         });
       }
     };

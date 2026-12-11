@@ -37,9 +37,12 @@ import {
   type NodeAnchorTarget,
   type RangeAnchorGeometry,
   type RangeAnchorTarget,
+  type RangeGeometry,
+  type RangeGeometrySource,
   ReactUpdatePolicy,
   type StateFieldSetter,
   type UseAnchorGeometryOptions,
+  type UseRangeGeometryOptions,
   type UseRootEditorOptions,
   type UseStateFieldValueOptions,
   usePliteAnchorGeometry,
@@ -48,6 +51,7 @@ import {
   usePliteLineBoxAnchorsFrame,
   usePliteRangeAnchorGeometry,
   usePliteRangeAnchorGeometryFrame,
+  usePliteRangeGeometry,
   usePliteRegisterAnchor,
 } from '../../plite-react';
 import { useEditorSelector } from './useEditorSelector';
@@ -399,6 +403,26 @@ export function useRegisterAnchor(
   const contextEditor = useOptionalEditor();
 
   return usePliteRegisterAnchor(id, editor ?? contextEditor ?? undefined);
+}
+
+/**
+ * Subscribe a Plate React component to shared viewport and clipped
+ * `RangeGeometry` for one reactive range source inside one mounted Editable.
+ */
+export function useRangeGeometry(
+  source: RangeGeometrySource | null,
+  options: UseRangeGeometryOptions
+): RangeGeometry | null {
+  const plateTarget = usePlateTarget();
+  const editor =
+    options.editor === null
+      ? null
+      : (options.editor ?? plateTarget?.editor ?? null);
+
+  return usePliteRangeGeometry(source, {
+    editableRef: options.editableRef,
+    editor,
+  });
 }
 
 /**

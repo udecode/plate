@@ -54,7 +54,8 @@ export type RangeGeometry = RangeRects &
     visible: RangeRects | null;
   }>;
 
-type RangeGeometrySource = Readonly<
+/** Reactive range or custom measurement source consumed by `useRangeGeometry`. */
+export type RangeGeometrySource = Readonly<
   {
     subscribe: (view: GeometryEditor, listener: () => void) => () => void;
   } & (

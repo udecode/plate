@@ -509,7 +509,9 @@ const measureResolvedRangeWithCache = (
   let visibleRect: ViewportRect | null;
 
   const isCollapsedCaret =
-    viewportRect.width === 0 && viewportRect.height === 0;
+    rects.length === 0 &&
+    (RangeApi.isCollapsed(range) ||
+      (viewportRect.width === 0 && viewportRect.height === 0));
 
   if (explicitClipRect !== undefined) {
     clipRect = explicitClipRect;

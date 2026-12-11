@@ -66,11 +66,13 @@ export type {
   ReactPluginOptions,
   ReactPlugin as RuntimeReactPlugin,
   RangeGeometry,
+  RangeGeometrySource,
   RangeRects,
   TypedText,
   TypedTextListener,
   ViewportRect,
   UseEditableClipOptions,
+  UseRangeGeometryOptions,
   UseSelectionGeometryOptions,
   AnchorGeometry,
   AnchorGeometryOptions,
@@ -213,6 +215,7 @@ export {
   useLineBoxAnchorsFrame,
   useRangeAnchorGeometry,
   useRangeAnchorGeometryFrame,
+  useRangeGeometry,
 } from './stores/plate/useEditor';
 export * from './stores/plate/useEditorHistory';
 export * from './stores/plate/useGlobalHistoryShortcuts';

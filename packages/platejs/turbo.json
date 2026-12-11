@@ -30,7 +30,6 @@
         "source-hash:partition:ink",
         "source-hash:partition:markdown",
         "source-hash:partition:table",
-        "source-hash:partition:workspace",
         "source-hash:tsconfig"
       ],
       "inputs": [

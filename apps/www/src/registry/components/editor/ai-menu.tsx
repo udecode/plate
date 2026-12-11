@@ -424,9 +424,36 @@ const ISOLATED_MENU_EVENTS = [
 
 const stopEditorPropagation = (event: Event) => event.stopPropagation();
 
+const AI_MENU_FLOATING_ANCESTOR_SELECTOR = 'td, th, [data-editor-paged-id]';
+
+const AI_MENU_SURFACE_SELECTOR =
+  '[data-editor-ai-surface], [data-editor-ai-menu], [data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]';
+
+const isInsideAIMenuSurface = (
+  target: EventTarget | null,
+  inlineHost: HTMLElement | null,
+  ownerDocument: Document | null
+): boolean => {
+  const view = ownerDocument?.defaultView;
+  const NodeCtor = view?.Node ?? Node;
+  const ElementCtor = view?.Element ?? Element;
+
+  if (!(target instanceof NodeCtor)) return false;
+
+  const targetElement =
+    target instanceof ElementCtor ? target : target.parentElement;
+
+  return (
+    (inlineHost !== null && inlineHost.contains(target)) ||
+    Boolean(targetElement?.closest(AI_MENU_SURFACE_SELECTOR))
+  );
+};
+
 /**
  * The in-flow slot below an anchored block where `AIMenu` renders, so the menu
  * pushes the blocks below down instead of covering them.
+ * Sole owner of in-flow vs floating host eligibility (`td, th, [data-editor-paged-id]`),
+ * observing live `data-editor-paged-id` toggles on the editor root.
  */
 export function AIMenuHost({ element }: Readonly<{ element: Element }>) {
   const editor = useEditor();
@@ -445,9 +472,34 @@ export function AIMenuHost({ element }: Readonly<{ element: Element }>) {
         signal: listeners.signal,
       });
     }
-    if (entry) setMenuHost(store, entry);
+
+    const syncRegistration = () => {
+      if (!node || !entry) return;
+
+      if (node.closest(AI_MENU_FLOATING_ANCESTOR_SELECTOR)) {
+        if (store.entry === entry) setMenuHost(store, null);
+      } else if (store.entry !== entry) {
+        setMenuHost(store, entry);
+      }
+    };
+
+    syncRegistration();
+
+    const editorRoot = node?.closest<HTMLElement>('[data-editor]') ?? null;
+    const observer =
+      editorRoot && typeof MutationObserver === 'function'
+        ? new MutationObserver(syncRegistration)
+        : null;
+
+    if (observer && editorRoot) {
+      observer.observe(editorRoot, {
+        attributeFilter: ['data-editor-paged-id'],
+        attributes: true,
+      });
+    }
 
     return () => {
+      observer?.disconnect();
       listeners.abort();
       if (entry && store.entry === entry) setMenuHost(store, null);
     };
@@ -579,8 +631,7 @@ export function AIMenu() {
     storeOpen &&
     anchorNode &&
     menuHost?.key === (editor.key(anchorNode) ?? null) &&
-    menuHost.element.isConnected &&
-    !menuHost.element.closest('td, th, [data-editor-paged-id]')
+    menuHost.element.isConnected
       ? menuHost.element
       : null;
   const inlineOpen = !!inlineHost && isFocusedLast;
@@ -596,16 +647,21 @@ export function AIMenu() {
   }, [askStatus, inlineHost, promptVisible, subMenu]);
 
   const close = () => {
+    const ai = editor.plugin(AIPlugin);
+
+    ai.api.hide();
+    if (ai.store.get('open')) return false;
+
     allowPresetHighlightRef.current = true;
     lastMatchedValueRef.current = null;
     setInput('');
     setSubMenu(null);
-    editor.plugin(AIPlugin).api.hide();
+
+    return true;
   };
   const dismiss = () => {
     if (busy) chat?.stop();
-    else {
-      close();
+    else if (close()) {
       editor.api.dom.focus();
     }
   };
@@ -628,28 +684,13 @@ export function AIMenu() {
     if (!activeTarget) return undefined;
 
     const { ownerDocument } = activeTarget;
-    const view = ownerDocument.defaultView;
-    const listenerTarget = view ?? ownerDocument;
-    const NodeCtor = view?.Node ?? Node;
-    const ElementCtor = view?.Element ?? Element;
+    const listenerTarget = ownerDocument.defaultView ?? ownerDocument;
     // The menu card, draft preview, and loading bar carry their own controls,
     // such as the show changes toggle, so presses there keep the menu open,
     // while presses on the anchored editable block itself close the menu.
     const onPointerDown = (event: Event) => {
-      const { target } = event;
-
-      if (target instanceof NodeCtor) {
-        const targetElement =
-          target instanceof ElementCtor ? target : target.parentElement;
-
-        if (
-          (inlineHost && inlineHost.contains(target)) ||
-          targetElement?.closest(
-            '[data-editor-ai-menu], [data-editor-ai-preview], [data-editor-ai-preview-label], [data-slot="ai-loading-bar"]'
-          )
-        ) {
-          return;
-        }
+      if (isInsideAIMenuSurface(event.target, inlineHost, ownerDocument)) {
+        return;
       }
 
       closeRef.current();
@@ -792,8 +833,7 @@ export function AIMenu() {
               : undefined
           }
           onDismiss={() => {
-            close();
-            editor.api.dom.focus();
+            if (close()) editor.api.dom.focus();
           }}
           onInsert={(suggest) => chat.insertAsk({ suggest })}
         />
@@ -880,8 +920,7 @@ export function AIMenu() {
                   setSubMenu(null);
                 } else if (ask) {
                   chat.endAsk();
-                } else {
-                  close();
+                } else if (close()) {
                   editor.api.dom.focus();
                 }
               }
@@ -952,7 +991,11 @@ export function AIMenu() {
     if (!inlineOpen) return null;
 
     return createPortal(
-      <div className="mt-2 w-full print:hidden" data-editor-ai-menu="">
+      <div
+        className="mt-2 w-full print:hidden"
+        data-editor-ai-menu=""
+        data-editor-ai-surface=""
+      >
         {card}
       </div>,
       inlineHost
@@ -962,6 +1005,9 @@ export function AIMenu() {
 
   return (
     <FloatingPopover
+      isInside={(target) =>
+        isInsideAIMenuSurface(target, inlineHost, anchorElement.ownerDocument)
+      }
       open={storeOpen && isFocusedLast}
       onOpenChange={(next) => {
         if (!next) close();
@@ -973,6 +1019,7 @@ export function AIMenu() {
       <FloatingPopoverContent
         className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
         data-editor-ai-menu=""
+        data-editor-ai-surface=""
         onEscapeKeyDown={(event) => {
           event.preventDefault();
           dismiss();
@@ -1424,8 +1471,10 @@ const discardDraftItem: AIMenuItem = {
   icon: <X />,
   label: 'Discard',
   run: ({ editor }) => {
-    editor.plugin(AIPlugin).api.hide();
-    editor.api.dom.focus();
+    const ai = editor.plugin(AIPlugin);
+
+    ai.api.hide();
+    if (!ai.store.get('open')) editor.api.dom.focus();
   },
   value: 'discard',
 };
@@ -1448,10 +1497,7 @@ const SUGGESTION_REVIEW: readonly AIMenuItem[] = [
   {
     icon: <X />,
     label: 'Discard',
-    run: ({ editor }) => {
-      editor.plugin(AIPlugin).api.reject();
-      editor.api.dom.focus();
-    },
+    run: ({ editor }) => landed(editor, editor.plugin(AIPlugin).api.reject()),
     value: 'discard',
   },
   tryAgainItem,
@@ -1648,6 +1694,7 @@ export function AILoadingBar() {
   return (
     <div
       className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit max-w-[calc(100vw-16px)] items-center gap-2 rounded-full border border-border/80 bg-popover py-1 ps-3 pe-1 text-sm text-muted-foreground shadow-lg"
+      data-editor-ai-surface=""
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
     >

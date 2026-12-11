@@ -2,7 +2,8 @@
 
 import { type Descendant, ElementApi, PLUGINS, TextApi } from 'platejs';
 import { CopilotPlugin } from 'platejs/ai/react';
-import { usePluginStore } from 'platejs/react';
+import { BaseFootnotePlugin } from 'platejs/footnote';
+import { useOptionalEditor, usePluginStore } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -75,14 +76,19 @@ function getGhostNodeBaseKey(node: Descendant): string {
           ? record.value
           : typeof record.label === 'string'
             ? record.label
-            : typeof record.identifier === 'string'
-              ? record.identifier
-              : '';
+            : typeof record.ref === 'string'
+              ? record.ref
+              : typeof record.identifier === 'string'
+                ? record.identifier
+                : '';
 
   return `e:${node.type}:${detail}`;
 }
 
-function renderGhostNodes(nodes: readonly Descendant[]): React.ReactNode {
+function renderGhostNodes(
+  nodes: readonly Descendant[],
+  footnoteType = 'footnoteReference'
+): React.ReactNode {
   const seen = new Map<string, number>();
 
   return nodes.map((node) => {
@@ -93,13 +99,16 @@ function renderGhostNodes(nodes: readonly Descendant[]): React.ReactNode {
 
     return (
       <React.Fragment key={`${baseKey}:${count}`}>
-        {renderGhostNode(node)}
+        {renderGhostNode(node, footnoteType)}
       </React.Fragment>
     );
   });
 }
 
-function renderGhostNode(node: Descendant): React.ReactNode {
+function renderGhostNode(
+  node: Descendant,
+  footnoteType = 'footnoteReference'
+): React.ReactNode {
   if (TextApi.isText(node)) {
     return renderGhostLeaf(node);
   }
@@ -111,7 +120,7 @@ function renderGhostNode(node: Descendant): React.ReactNode {
   if (node.type === PLUGINS.link || node.type === 'a') {
     return (
       <span className="underline decoration-current underline-offset-4">
-        {renderGhostNodes(node.children)}
+        {renderGhostNodes(node.children, footnoteType)}
       </span>
     );
   }
@@ -159,13 +168,19 @@ function renderGhostNode(node: Descendant): React.ReactNode {
     );
   }
 
-  if (node.type === PLUGINS.footnote) {
+  if (
+    node.type === footnoteType ||
+    node.type === 'footnoteReference' ||
+    node.type === PLUGINS.footnote
+  ) {
     const id =
-      typeof record.identifier === 'string'
-        ? record.identifier
-        : typeof record.label === 'string'
-          ? record.label
-          : '';
+      typeof record.ref === 'string'
+        ? record.ref
+        : typeof record.identifier === 'string'
+          ? record.identifier
+          : typeof record.label === 'string'
+            ? record.label
+            : '';
 
     return <sup className="font-mono text-[0.8em]">[{id}]</sup>;
   }
@@ -183,13 +198,20 @@ function renderGhostNode(node: Descendant): React.ReactNode {
     );
   }
 
-  return <span>{renderGhostNodes(node.children)}</span>;
+  return <span>{renderGhostNodes(node.children, footnoteType)}</span>;
 }
 
 function GhostTextContent() {
+  const editor = useOptionalEditor();
   const suggestionNodes = usePluginStore(CopilotPlugin, 'suggestionNodes');
 
   if (suggestionNodes.length === 0) return null;
+
+  const footnotePlugin = editor?.plugin(BaseFootnotePlugin);
+  const footnoteType =
+    footnotePlugin?.installed && typeof footnotePlugin.schema.type === 'string'
+      ? footnotePlugin.schema.type
+      : 'footnoteReference';
 
   return (
     <span
@@ -197,7 +219,7 @@ function GhostTextContent() {
       contentEditable={false}
       data-copilot-ghost=""
     >
-      {renderGhostNodes(suggestionNodes)}
+      {renderGhostNodes(suggestionNodes, footnoteType)}
     </span>
   );
 }

@@ -135,6 +135,7 @@ type InlineAIRun = {
   /** The draft a follow-up refines; `reload` refines the same one again. */
   previousDraft: string | null;
   prompt: string;
+  sessionId: number | null;
   text: string;
 };
 
@@ -465,6 +466,14 @@ const describeError = (error: Error) => {
   return error.message || 'The AI request failed.';
 };
 
+const stopChatSafely = (chat: Readonly<{ stop: () => unknown }>) => {
+  try {
+    void Promise.resolve(chat.stop()).catch(() => undefined);
+  } catch {
+    // Ignore synchronous adapter stop failures.
+  }
+};
+
 const clearPreviewTimer = (run: InlineAIRun | null) => {
   if (!run?.previewTimer) return;
 
@@ -485,7 +494,7 @@ const flushRunPreview = (run: InlineAIRun) => {
   const ai = run.editor.plugin(AIPlugin);
 
   if (ai.installed && ai.store.get('status') === 'streaming') {
-    ai.api.set(run.text);
+    ai.api.set(run.text, run.sessionId ?? undefined);
   }
 };
 
@@ -660,10 +669,13 @@ export function useInlineAIChat(): InlineAIChat {
 
       if (!run || run.comments.signal.aborted || run.finished) return;
       if (part.type === 'data-table' && part.data.status === 'streaming') {
-        const result = run.editor.plugin(AIPlugin).api.pushTableCell({
-          markdown: part.data.markdown,
-          ref: part.data.ref,
-        });
+        const result = run.editor.plugin(AIPlugin).api.pushTableCell(
+          {
+            markdown: part.data.markdown,
+            ref: part.data.ref,
+          },
+          run.sessionId ?? undefined
+        );
 
         if (result.status === 'refused') {
           console.warn('AI table cell refused', result.refusal);
@@ -729,9 +741,9 @@ export function useInlineAIChat(): InlineAIChat {
         return;
       }
 
-      ai.api.set(run.text);
+      ai.api.set(run.text, run.sessionId ?? undefined);
 
-      const message = describeResult(ai.api.finish());
+      const message = describeResult(ai.api.finish(run.sessionId ?? undefined));
 
       if (message) ai.api.setError(message);
     },
@@ -757,7 +769,7 @@ export function useInlineAIChat(): InlineAIChat {
 
     run?.comments.abort();
     clearPreviewTimer(run);
-    void chat.stop();
+    stopChatSafely(chat);
   }, [aiStatus, chat]);
 
   // Ask mode lives in the menu: closing it drops the question and its answer.
@@ -773,7 +785,7 @@ export function useInlineAIChat(): InlineAIChat {
     clearPreviewTimer(run);
     run.comments.abort();
     runRef.current = null;
-    void chatRef.current.stop();
+    stopChatSafely(chatRef.current);
   }, [menuOpen]);
 
   // Transitioning the view to read-only retires any active stream and fences
@@ -788,13 +800,13 @@ export function useInlineAIChat(): InlineAIChat {
       run.comments.abort();
     }
     if (isBusy(chatRef.current.status)) {
-      void chatRef.current.stop();
+      stopChatSafely(chatRef.current);
     }
 
     const ai = editorRef.current.plugin(AIPlugin);
 
     if (ai.installed && ai.store.get('status') === 'streaming') {
-      ai.api.stop();
+      ai.api.stop(run?.sessionId ?? undefined);
     }
   }, [readOnly]);
 
@@ -816,7 +828,7 @@ export function useInlineAIChat(): InlineAIChat {
       clearPreviewTimer(retiredRun);
       retiredRun?.comments.abort();
       if (retiredRun) {
-        void chatRef.current.stop();
+        stopChatSafely(chatRef.current);
       }
 
       // Defer resetting the AI store by one microtask so React StrictMode's
@@ -856,12 +868,6 @@ export function useInlineAIChat(): InlineAIChat {
 
     const previous = runRef.current;
 
-    if (previous && !previous.comments.signal.aborted && !previous.finished) {
-      clearPreviewTimer(previous);
-      previous.comments.abort();
-      void chat.stop();
-    }
-
     let previousDraft = options.previousDraft ?? null;
     let requestedIntent = options.intent;
     let isFollowUp = false;
@@ -879,7 +885,16 @@ export function useInlineAIChat(): InlineAIChat {
         isFollowUp = true;
       }
 
-      ai.api.discard();
+      const discarded = ai.api.discard();
+
+      if (discarded.status === 'refused') {
+        ai.api.setError(
+          describeResult(discarded) ??
+            'Could not discard the pending AI suggestion.'
+        );
+
+        return false;
+      }
     }
 
     const built = buildInlineRequest(targetEditor, text, requestedIntent);
@@ -902,6 +917,34 @@ export function useInlineAIChat(): InlineAIChat {
     }
 
     const asking = request.ctx.intent === 'ask';
+    let sessionId: number | null = null;
+
+    if (!asking) {
+      const started = ai.api.start({
+        authorId: aiUser.id,
+        lens: aiVisibilityLens,
+        mode: request.mode,
+        preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
+        ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
+        ...(request.tableCells ? { tableCells: request.tableCells } : {}),
+      });
+
+      if (started.status !== 'started') {
+        ai.api.setError(
+          describeResult(started) ?? 'Could not start the AI session.'
+        );
+
+        return false;
+      }
+
+      ({ sessionId } = started);
+    }
+
+    if (previous && !previous.comments.signal.aborted && !previous.finished) {
+      clearPreviewTimer(previous);
+      previous.comments.abort();
+      stopChatSafely(chat);
+    }
 
     runRef.current = {
       comments: new AbortController(),
@@ -919,6 +962,7 @@ export function useInlineAIChat(): InlineAIChat {
       previewTimer: null,
       previousDraft,
       prompt: text,
+      sessionId,
       text: '',
     };
     if (asking) {
@@ -933,14 +977,6 @@ export function useInlineAIChat(): InlineAIChat {
       });
     } else {
       setAsk(null);
-      ai.api.start({
-        authorId: aiUser.id,
-        lens: aiVisibilityLens,
-        mode: request.mode,
-        preserveShowChanges: options.preserveShowChanges ?? isFollowUp,
-        ...(request.lockedBlocks ? { lockedBlocks: request.lockedBlocks } : {}),
-        ...(request.tableCells ? { tableCells: request.tableCells } : {}),
-      });
     }
     setIntent(request.ctx.intent);
     chat.clearError();
@@ -961,7 +997,7 @@ export function useInlineAIChat(): InlineAIChat {
 
     clearPreviewTimer(run);
     run?.comments.abort();
-    void chat.stop();
+    stopChatSafely(chat);
 
     if (run?.intent === 'ask') {
       const answer = run.text.trim();
@@ -980,10 +1016,10 @@ export function useInlineAIChat(): InlineAIChat {
     if (!ai.installed || ai.store.get('status') !== 'streaming') return;
 
     if (run && (run.intent === 'edit' || run.intent === 'generate')) {
-      ai.api.set(run.text);
+      ai.api.set(run.text, run.sessionId ?? undefined);
     }
 
-    const result = ai.api.stop();
+    const result = ai.api.stop(run?.sessionId ?? undefined);
 
     if (result.status === 'refused' || result.status === 'stale') {
       const message = describeResult(result);
@@ -1022,17 +1058,26 @@ export function useInlineAIChat(): InlineAIChat {
 
       const ai = run.editor.plugin(AIPlugin);
 
-      if (!ai.installed) return false;
+      if (!ai.installed || run.editor.read.view.isReadOnly()) return false;
 
       // A draft session lands the answer the way a generated draft lands: it
       // drops what model output may not carry and anchors below the selection.
-      ai.api.start({
+      const started = ai.api.start({
         authorId: aiUser.id,
         lens: aiVisibilityLens,
         mode: 'detached',
       });
-      ai.api.set(answer);
-      ai.api.finish();
+
+      if (started.status !== 'started') {
+        ai.api.setError(
+          describeResult(started) ?? 'The answer could not be inserted.'
+        );
+
+        return false;
+      }
+
+      ai.api.set(answer, started.sessionId);
+      ai.api.finish(started.sessionId);
 
       const result = options?.suggest
         ? ai.api.suggest({ mode: 'insert-below' })
@@ -1062,7 +1107,16 @@ export function useInlineAIChat(): InlineAIChat {
       const ai = run.editor.plugin(AIPlugin);
 
       if (ai.installed && ai.store.get('status') === 'reviewing') {
-        ai.api.discard();
+        const discarded = ai.api.discard();
+
+        if (discarded.status === 'refused') {
+          ai.api.setError(
+            describeResult(discarded) ??
+              'Could not discard the pending AI suggestion.'
+          );
+
+          return false;
+        }
       }
 
       return send(run.prompt, {

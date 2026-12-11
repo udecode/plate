@@ -150,6 +150,11 @@ export {
   useSelectionGeometry,
 } from './hooks/use-selection-geometry';
 export {
+  type RangeGeometrySource,
+  type UseRangeGeometryOptions,
+  useRangeGeometry,
+} from './hooks/use-range-geometry';
+export {
   type StateFieldSetter,
   type UseStateFieldValueOptions,
   useSetStateField,

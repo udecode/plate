@@ -54,13 +54,40 @@ export type AIPluginStartOptions = Omit<AIDraftSessionOptions, 'authorId'> &
     preserveShowChanges?: boolean;
   }>;
 
+/** Result returned by `AIPlugin.api.start`, binding streaming writes to the started session. */
+export type AIPluginStartResult =
+  | Readonly<{
+      sessionId: number;
+      snapshot: AIDraftSnapshot;
+      status: 'started';
+    }>
+  | Readonly<{
+      refusal?: unknown;
+      status: 'refused';
+    }>;
+
+const APPLIED_ACTION_RESULT: AIDraftActionResult = Object.freeze({
+  status: 'applied',
+});
+
 const EMPTY_ACTION_RESULT: AIDraftActionResult = Object.freeze({
   status: 'empty',
 });
 
-const initialState: AIPluginState = {
+const READ_ONLY_REFUSAL = Object.freeze({ reason: 'read-only' });
+
+const READ_ONLY_ACTION_RESULT: AIDraftActionResult = Object.freeze({
+  refusal: READ_ONLY_REFUSAL,
+  status: 'refused',
+});
+
+const READ_ONLY_START_RESULT: AIPluginStartResult = Object.freeze({
+  refusal: READ_ONLY_REFUSAL,
+  status: 'refused',
+});
+
+const CLOSED_STORE_STATE: Omit<AIPluginState, 'authorId'> = {
   anchorKey: null,
-  authorId: 'ai',
   changeId: null,
   draftNodes: [],
   error: null,
@@ -70,6 +97,11 @@ const initialState: AIPluginState = {
   sourceText: '',
   status: 'idle',
   turnCount: 0,
+};
+
+const initialState: AIPluginState = {
+  ...CLOSED_STORE_STATE,
+  authorId: 'ai',
 };
 
 const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
@@ -114,7 +146,10 @@ const resolveAnchorKey = (targetEditor: Editor): NodeKey | null => {
 export const AIPlugin = definePlugin(PLUGINS.ai, {
   initialState,
 }).extend(({ store }) => {
+  let activeSessionId = 0;
+  let nextSessionId = 0;
   let session: AIDraftSession | null = null;
+  let sessionEditor: Editor | null = null;
   let unsubscribeSession: (() => void) | null = null;
 
   const disposeSession = () => {
@@ -122,6 +157,8 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
     unsubscribeSession = null;
     session?.dispose();
     session = null;
+    sessionEditor = null;
+    activeSessionId = 0;
   };
 
   const syncFromSnapshot = (snapshot: AIDraftSnapshot) => {
@@ -136,15 +173,40 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
     });
   };
 
-  const discardActiveSession = () => {
-    if (!session) return;
+  const matchesSession = (sessionId?: number): boolean =>
+    session !== null &&
+    (sessionId === undefined || sessionId === activeSessionId);
 
-    if (session.getSnapshot().changeId) {
-      session.reject();
+  const isForeignReadOnlyView = (commandEditor: Editor): boolean =>
+    commandEditor.read.view.isReadOnly() &&
+    session !== null &&
+    sessionEditor !== commandEditor;
+
+  const discardActiveSession = (): AIDraftActionResult => {
+    if (!session) return EMPTY_ACTION_RESULT;
+
+    if (session.getSnapshot().changeId !== null) {
+      const rejectResult = session.reject();
+
+      if (session.getSnapshot().changeId !== null) {
+        syncFromSnapshot(session.getSnapshot());
+
+        return rejectResult.status === 'refused'
+          ? rejectResult
+          : Object.freeze({
+              refusal:
+                rejectResult.status === 'applied'
+                  ? undefined
+                  : rejectResult.refusal,
+              status: 'refused',
+            });
+      }
     }
 
     session.discard();
     disposeSession();
+
+    return APPLIED_ACTION_RESULT;
   };
 
   const syncAfterFinalize = (result: AIDraftActionResult) => {
@@ -178,24 +240,16 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
     api: ({ editor: commandEditor }) => ({
       /** Accept the active pending AI suggestion and close the menu on commit. */
       accept: (): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
         if (!session) return EMPTY_ACTION_RESULT;
 
         const result = session.accept();
 
         if (result.status === 'applied') {
           disposeSession();
-          store.set({
-            anchorKey: null,
-            changeId: null,
-            draftNodes: [],
-            error: null,
-            mode: null,
-            open: false,
-            showChanges: false,
-            sourceText: '',
-            status: 'idle',
-            turnCount: 0,
-          });
+          store.set(CLOSED_STORE_STATE);
         } else {
           syncFromSnapshot(session.getSnapshot());
         }
@@ -206,24 +260,16 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
       apply: (
         options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
       ): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
         if (!session) return EMPTY_ACTION_RESULT;
 
         const result = session.apply(options);
 
         if (result.status === 'applied') {
           disposeSession();
-          store.set({
-            anchorKey: null,
-            changeId: null,
-            draftNodes: [],
-            error: null,
-            mode: null,
-            open: false,
-            showChanges: false,
-            sourceText: '',
-            status: 'idle',
-            turnCount: 0,
-          });
+          store.set(CLOSED_STORE_STATE);
         } else {
           syncFromSnapshot(session.getSnapshot());
         }
@@ -231,21 +277,33 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
         return result;
       },
       /** Discard the active draft or pending suggestion without closing the menu. */
-      discard: () => {
-        discardActiveSession();
+      discard: (): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
+
+        const result = discardActiveSession();
+
+        if (result.status === 'refused') return result;
+
         store.set({
           changeId: null,
           draftNodes: [],
           error: null,
           status: 'idle',
         });
+
+        return result;
       },
       /** Locate a comment target range inside the active session's captured selection. */
       findCommentRange: (match: AIDraftCommentMatch): Range | null =>
         session ? session.findCommentRange(match) : null,
       /** Finalize the active stream and land either a reviewable draft or suggestion. */
-      finish: (): AIDraftActionResult => {
-        if (!session) return EMPTY_ACTION_RESULT;
+      finish: (sessionId?: number): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
+        if (!matchesSession(sessionId) || !session) return EMPTY_ACTION_RESULT;
 
         const result = session.finish();
 
@@ -253,73 +311,122 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
 
         return result;
       },
-      /** Close the inline AI menu, discard any unaccepted output, and reset store state. */
-      hide: () => {
-        discardActiveSession();
-        store.set({
-          anchorKey: null,
-          changeId: null,
-          draftNodes: [],
-          error: null,
-          mode: null,
-          open: false,
-          showChanges: false,
-          sourceText: '',
-          status: 'idle',
-          turnCount: 0,
-        });
+      /**
+       * Close the inline AI menu and discard unaccepted output when writable
+       * and permitted. If the invoking view is a foreign read-only view, keep
+       * the writable session untouched; if a guard refuses rejecting a pending
+       * suggestion or the session's own editor became read-only, close the UI
+       * while keeping the tracked suggestion session intact.
+       */
+      hide: (): AIDraftActionResult => {
+        if (isForeignReadOnlyView(commandEditor)) {
+          return READ_ONLY_ACTION_RESULT;
+        }
+        if (commandEditor.read.view.isReadOnly()) {
+          if (session && session.getSnapshot().changeId !== null) {
+            store.set({ open: false });
+          } else {
+            session?.discard();
+            disposeSession();
+            store.set(CLOSED_STORE_STATE);
+          }
+
+          return READ_ONLY_ACTION_RESULT;
+        }
+
+        const result = discardActiveSession();
+
+        if (result.status === 'refused') {
+          store.set({ open: false });
+
+          return result;
+        }
+
+        store.set(CLOSED_STORE_STATE);
+
+        return result;
       },
       /** Append a Markdown delta to the active streaming draft session. */
-      push: (markdownDelta: string): AIDraftSnapshot | null =>
-        session ? session.push(markdownDelta) : null,
+      push: (
+        markdownDelta: string,
+        sessionId?: number
+      ): AIDraftSnapshot | null => {
+        if (commandEditor.read.view.isReadOnly()) return null;
+        if (!matchesSession(sessionId) || !session) return null;
+
+        return session.push(markdownDelta);
+      },
       /** Apply one framed table cell replacement against the session allowlist. */
-      pushTableCell: (record: AIDraftTableCellRecord): AIDraftActionResult =>
-        session ? session.pushTableCell(record) : EMPTY_ACTION_RESULT,
+      pushTableCell: (
+        record: AIDraftTableCellRecord,
+        sessionId?: number
+      ): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
+        if (!matchesSession(sessionId) || !session) return EMPTY_ACTION_RESULT;
+
+        return session.pushTableCell(record);
+      },
       /** Reject the active pending AI suggestion and close the menu on commit. */
       reject: (): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
         if (!session) return EMPTY_ACTION_RESULT;
 
         const result = session.reject();
 
         if (result.status === 'applied') {
           disposeSession();
-          store.set({
-            anchorKey: null,
-            changeId: null,
-            draftNodes: [],
-            error: null,
-            mode: null,
-            open: false,
-            showChanges: false,
-            sourceText: '',
-            status: 'idle',
-            turnCount: 0,
-          });
+          store.set(CLOSED_STORE_STATE);
         } else {
           syncFromSnapshot(session.getSnapshot());
         }
 
         return result;
       },
-      /** Dispose the active session, discard unaccepted output, and reset all store state. */
-      reset: () => {
-        discardActiveSession();
-        store.set({
-          anchorKey: null,
-          changeId: null,
-          draftNodes: [],
-          error: null,
-          mode: null,
-          open: false,
-          showChanges: false,
-          sourceText: '',
-          status: 'idle',
-          turnCount: 0,
-        });
+      /**
+       * Dispose the active session, discard unaccepted output when writable and
+       * permitted, and reset store UI state. Never mutates a document from a
+       * read-only view or closes another writable view's active session.
+       */
+      reset: (): AIDraftActionResult => {
+        if (isForeignReadOnlyView(commandEditor)) {
+          return READ_ONLY_ACTION_RESULT;
+        }
+        if (commandEditor.read.view.isReadOnly()) {
+          if (session && session.getSnapshot().changeId === null) {
+            session.discard();
+          }
+          disposeSession();
+          store.set(CLOSED_STORE_STATE);
+
+          return READ_ONLY_ACTION_RESULT;
+        }
+
+        const result = discardActiveSession();
+
+        if (result.status === 'refused') {
+          store.set({ open: false });
+
+          return result;
+        }
+
+        store.set(CLOSED_STORE_STATE);
+
+        return result;
       },
       /** Replace the accumulated Markdown in the active streaming draft session. */
-      set: (accumulatedMarkdown: string): AIDraftSnapshot | null =>
-        session ? session.set(accumulatedMarkdown) : null,
+      set: (
+        accumulatedMarkdown: string,
+        sessionId?: number
+      ): AIDraftSnapshot | null => {
+        if (commandEditor.read.view.isReadOnly()) return null;
+        if (!matchesSession(sessionId) || !session) return null;
+
+        return session.set(accumulatedMarkdown);
+      },
       /** Record or clear an inline AI error and release `streaming` status if active. */
       setError: (message: string | null) => {
         const current = store.get();
@@ -360,8 +467,14 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
       /**
        * Start a fresh streaming draft session on the invoking editor view,
        * synchronously marking `status: 'streaming'` before the first chunk arrives.
+       * Refuses without touching the existing session when read-only or when a
+       * transaction guard refuses discarding a pending suggestion.
        */
-      start: (options: AIPluginStartOptions): AIDraftSnapshot => {
+      start: (options: AIPluginStartOptions): AIPluginStartResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_START_RESULT;
+        }
+
         const previousShowChanges = options.preserveShowChanges
           ? store.get('showChanges')
           : false;
@@ -369,7 +482,14 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           ? store.get('turnCount') + 1
           : 1;
 
-        discardActiveSession();
+        const discardResult = discardActiveSession();
+
+        if (discardResult.status === 'refused') {
+          return Object.freeze({
+            refusal: discardResult.refusal,
+            status: 'refused',
+          });
+        }
 
         const nextSession = createAIDraftSession(commandEditor, {
           ...options,
@@ -377,7 +497,10 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
         });
         const initialSnapshot = nextSession.getSnapshot();
 
+        nextSessionId += 1;
+        activeSessionId = nextSessionId;
         session = nextSession;
+        sessionEditor = commandEditor;
         unsubscribeSession = nextSession.subscribe(syncFromSnapshot);
         store.set({
           anchorKey: initialSnapshot.anchorKey,
@@ -391,7 +514,11 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
           turnCount: nextTurnCount,
         });
 
-        return initialSnapshot;
+        return Object.freeze({
+          sessionId: activeSessionId,
+          snapshot: initialSnapshot,
+          status: 'started',
+        });
       },
       /** Toggle inline AI preview between clean result and inline redline diff without mutating document state. */
       toggleShowChanges: (): boolean => {
@@ -402,8 +529,18 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
         return next;
       },
       /** Stop an in-flight stream and retain any completed draft or suggestion for review. */
-      stop: (): AIDraftActionResult => {
-        if (!session) return EMPTY_ACTION_RESULT;
+      stop: (sessionId?: number): AIDraftActionResult => {
+        if (!matchesSession(sessionId) || !session) return EMPTY_ACTION_RESULT;
+
+        if (commandEditor.read.view.isReadOnly()) {
+          if (sessionEditor !== commandEditor) {
+            return READ_ONLY_ACTION_RESULT;
+          }
+
+          syncAfterFinalize(READ_ONLY_ACTION_RESULT);
+
+          return READ_ONLY_ACTION_RESULT;
+        }
 
         const result = session.stop();
 
@@ -415,24 +552,16 @@ export const AIPlugin = definePlugin(PLUGINS.ai, {
       suggest: (
         options?: Readonly<{ mode?: 'insert-below' | 'replace' }>
       ): AIDraftActionResult => {
+        if (commandEditor.read.view.isReadOnly()) {
+          return READ_ONLY_ACTION_RESULT;
+        }
         if (!session) return EMPTY_ACTION_RESULT;
 
         const result = session.suggest(options);
 
         if (result.status === 'applied') {
           disposeSession();
-          store.set({
-            anchorKey: null,
-            changeId: null,
-            draftNodes: [],
-            error: null,
-            mode: null,
-            open: false,
-            showChanges: false,
-            sourceText: '',
-            status: 'idle',
-            turnCount: 0,
-          });
+          store.set(CLOSED_STORE_STATE);
         } else {
           syncFromSnapshot(session.getSnapshot());
         }

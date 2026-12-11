@@ -5,11 +5,11 @@ import React from 'react';
 import {
   type Editor,
   type RangeGeometry,
-  type RangeRects,
+  type RangeGeometrySource,
   useEditor,
   useIsomorphicLayoutEffect,
   useOptionalEditor,
-  type ViewportRect,
+  useRangeGeometry,
 } from '../../react/core';
 import { InkPlugin } from '../../react/features/ink';
 import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
@@ -389,77 +389,6 @@ export function useEditorAgentPresence(
   );
 }
 
-const toViewportRect = (
-  rect: Readonly<{
-    bottom: number;
-    height: number;
-    left: number;
-    right: number;
-    top: number;
-    width: number;
-  }>
-): ViewportRect =>
-  Object.freeze({
-    bottom: rect.bottom,
-    height: rect.height,
-    left: rect.left,
-    right: rect.right,
-    top: rect.top,
-    width: rect.width,
-    x: rect.left,
-    y: rect.top,
-  });
-
-const clipViewportRect = (
-  rect: ViewportRect,
-  clip: ViewportRect
-): ViewportRect | null => {
-  const left = Math.max(rect.left, clip.left);
-  const top = Math.max(rect.top, clip.top);
-  const right = Math.min(rect.right, clip.right);
-  const bottom = Math.min(rect.bottom, clip.bottom);
-
-  if (right < left || bottom < top) return null;
-  if (rect.width > 0 && right <= left) return null;
-  if (rect.height > 0 && bottom <= top) return null;
-
-  return toViewportRect({
-    bottom,
-    height: bottom - top,
-    left,
-    right,
-    top,
-    width: right - left,
-  });
-};
-
-const sameViewportRect = (
-  a: ViewportRect | null,
-  b: ViewportRect | null
-): boolean =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    a.left === b.left &&
-    a.top === b.top &&
-    a.right === b.right &&
-    a.bottom === b.bottom);
-
-const sameRangeGeometry = (
-  a: RangeGeometry | null,
-  b: RangeGeometry | null
-): boolean =>
-  a === b ||
-  (a !== null &&
-    b !== null &&
-    sameViewportRect(a.boundingRect, b.boundingRect) &&
-    sameViewportRect(a.focusRect, b.focusRect) &&
-    sameViewportRect(a.clipRect, b.clipRect) &&
-    sameViewportRect(
-      a.visible?.focusRect ?? null,
-      b.visible?.focusRect ?? null
-    ));
-
 /**
  * Resolve live DOM viewport and clipped geometry for an `EditorAgent`'s
  * ephemeral presence selection inside one mounted Editable.
@@ -472,166 +401,22 @@ export function useEditorAgentCaretGeometry(
   }>
 ): RangeGeometry | null {
   const optionalEditor = useOptionalEditor();
-  const editor = options.editor ?? optionalEditor;
-  const presence = useEditorAgentPresence(agent);
+  const editor =
+    options.editor === null ? null : (options.editor ?? optionalEditor);
   const { editableRef } = options;
-  const [geometry, setGeometry] = React.useState<RangeGeometry | null>(null);
 
-  useIsomorphicLayoutEffect(() => {
-    const editable = editableRef.current;
-    const selection = presence?.selection ?? null;
+  const source = React.useMemo<RangeGeometrySource | null>(
+    () =>
+      agent
+        ? {
+            read: () => agent.presence()?.selection ?? null,
+            subscribe: (_view, listener) => agent.subscribePresence(listener),
+          }
+        : null,
+    [agent]
+  );
 
-    if (!editor || !editable || !selection) {
-      setGeometry(null);
-
-      return undefined;
-    }
-
-    const ownerWindow = editable.ownerDocument.defaultView ?? window;
-    let rafId: number | null = null;
-
-    const resolveClipRect = (): ViewportRect | null => {
-      const rawEditable = editable.getBoundingClientRect();
-
-      if (rawEditable.width <= 0 || rawEditable.height <= 0) return null;
-
-      let clip = toViewportRect(rawEditable);
-      let ancestor = editable.parentElement;
-
-      while (ancestor) {
-        const style = ownerWindow.getComputedStyle(ancestor);
-        const clipsX =
-          style.overflowX === 'auto' ||
-          style.overflowX === 'scroll' ||
-          style.overflowX === 'hidden' ||
-          style.overflowX === 'clip';
-        const clipsY =
-          style.overflowY === 'auto' ||
-          style.overflowY === 'scroll' ||
-          style.overflowY === 'hidden' ||
-          style.overflowY === 'clip';
-
-        if (clipsX || clipsY) {
-          const ancestorRect = ancestor.getBoundingClientRect();
-          const next = clipViewportRect(
-            clip,
-            toViewportRect({
-              bottom: clipsY ? ancestorRect.bottom : clip.bottom,
-              height: clipsY ? ancestorRect.height : clip.height,
-              left: clipsX ? ancestorRect.left : clip.left,
-              right: clipsX ? ancestorRect.right : clip.right,
-              top: clipsY ? ancestorRect.top : clip.top,
-              width: clipsX ? ancestorRect.width : clip.width,
-            })
-          );
-
-          if (!next) return null;
-          clip = next;
-        }
-
-        ancestor = ancestor.parentElement;
-      }
-
-      return clip;
-    };
-
-    const measure = () => {
-      const domApi = (
-        editor.api as Readonly<{
-          dom?: Readonly<{
-            resolveRangeRect?: (range: typeof selection) => DOMRect | null;
-          }>;
-        }>
-      ).dom;
-
-      if (!domApi?.resolveRangeRect) {
-        setGeometry(null);
-
-        return;
-      }
-
-      const clipRect = resolveClipRect();
-
-      if (!clipRect) {
-        setGeometry(null);
-
-        return;
-      }
-
-      const focusRange = { anchor: selection.focus, focus: selection.focus };
-      const rawFocus = domApi.resolveRangeRect(focusRange);
-      const rawBounding = domApi.resolveRangeRect(selection) ?? rawFocus;
-
-      if (!rawBounding) {
-        setGeometry(null);
-
-        return;
-      }
-
-      const boundingRect = toViewportRect(rawBounding);
-      const focusRect = rawFocus ? toViewportRect(rawFocus) : boundingRect;
-      const clippedFocus = clipViewportRect(focusRect, clipRect);
-      const clippedBounding = clipViewportRect(boundingRect, clipRect);
-      const visibleBounding = clippedBounding ?? clippedFocus;
-      const visible: RangeRects | null = visibleBounding
-        ? Object.freeze({
-            boundingRect: visibleBounding,
-            focusRect: clippedFocus,
-            rects: Object.freeze([visibleBounding]),
-          })
-        : null;
-
-      const next: RangeGeometry = Object.freeze({
-        boundingRect,
-        clipRect,
-        focusRect,
-        rects: Object.freeze([boundingRect]),
-        visible,
-      });
-
-      setGeometry((current) =>
-        sameRangeGeometry(current, next) ? current : next
-      );
-    };
-
-    const schedulePostPaintMeasure = () => {
-      if (typeof ownerWindow.requestAnimationFrame !== 'function') {
-        measure();
-
-        return;
-      }
-      if (rafId !== null) return;
-      rafId = ownerWindow.requestAnimationFrame(() => {
-        rafId = null;
-        measure();
-      });
-    };
-
-    measure();
-    const stopCommit = editor.subscribeCommit(schedulePostPaintMeasure);
-    const resizeObserver =
-      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-
-    resizeObserver?.observe(editable);
-    ownerWindow.addEventListener('resize', measure);
-    ownerWindow.addEventListener('scroll', measure, true);
-
-    return () => {
-      stopCommit();
-      if (
-        rafId !== null &&
-        typeof ownerWindow.cancelAnimationFrame === 'function'
-      ) {
-        ownerWindow.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      resizeObserver?.disconnect();
-      ownerWindow.removeEventListener('resize', measure);
-      ownerWindow.removeEventListener('scroll', measure, true);
-    };
-  }, [editableRef, editor, presence]);
-
-  return geometry;
+  return useRangeGeometry(source, { editableRef, editor });
 }
 
 /**

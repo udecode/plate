@@ -117,7 +117,10 @@ export const normalizeCopilotInlineNodes = (
   coalesceInlineNodes(sanitizeRemoteMediaNodes(nodes).nodes);
 
 /** Derive a human-readable plain-text fallback for one inline node, including voids. */
-const getInlineNodePlainText = (node: Descendant): string => {
+const getInlineNodePlainText = (
+  node: Descendant,
+  footnoteType = 'footnoteReference'
+): string => {
   if (TextApi.isText(node)) return node.text;
 
   const record = node as Readonly<Record<string, unknown>>;
@@ -149,7 +152,14 @@ const getInlineNodePlainText = (node: Descendant): string => {
     return label ? `@${label}` : '';
   }
 
-  if (node.type === PLUGINS.footnote) {
+  if (
+    node.type === footnoteType ||
+    node.type === 'footnoteReference' ||
+    node.type === PLUGINS.footnote
+  ) {
+    if (typeof record.ref === 'string' && record.ref.length > 0) {
+      return `[${record.ref}]`;
+    }
     if (typeof record.identifier === 'string' && record.identifier.length > 0) {
       return `[${record.identifier}]`;
     }
@@ -167,16 +177,21 @@ const getInlineNodePlainText = (node: Descendant): string => {
     }
   }
 
-  return node.children.map(getInlineNodePlainText).join('');
+  return node.children
+    .map((child) => getInlineNodePlainText(child, footnoteType))
+    .join('');
 };
 
 /** Derive plain text for a list of parsed inline ghost nodes, or `null` when empty. */
 export const getSuggestionPlainText = (
-  nodes: readonly Descendant[]
+  nodes: readonly Descendant[],
+  footnoteType = 'footnoteReference'
 ): string | null => {
   if (nodes.length === 0) return null;
 
-  return nodes.map(getInlineNodePlainText).join('');
+  return nodes
+    .map((node) => getInlineNodePlainText(node, footnoteType))
+    .join('');
 };
 
 /**

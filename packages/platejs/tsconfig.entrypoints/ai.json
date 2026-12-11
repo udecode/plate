@@ -57,9 +57,6 @@
     },
     {
       "path": "./table.json"
-    },
-    {
-      "path": "./workspace.json"
     }
   ]
 }

@@ -88,18 +88,6 @@ function AIInlinePreview({
 
     return !!paragraph && current.read.nodes.isEmpty(paragraph[0]);
   });
-  // Narrow table columns would stretch around an in-flow menu, so the menu
-  // floats over table cells instead.
-  const insideTableCell = useEditorSelector((current) => {
-    const cell = current.plugin(BaseTableCellPlugin);
-    const entry = current.read.nodes.get(element);
-
-    return (
-      cell.installed &&
-      !!entry &&
-      !!current.read.nodes.above({ at: entry[1], type: BaseTableCellPlugin })
-    );
-  });
 
   return (
     <div data-editor-ai-preview-wrapper="">
@@ -109,6 +97,7 @@ function AIInlinePreview({
           className="mt-1.5 mb-1 flex items-center justify-between gap-2 select-none"
           contentEditable={false}
           data-editor-ai-preview-label=""
+          data-editor-ai-surface=""
         >
           <span className="truncate text-xs text-muted-foreground">
             {turnCount > 1
@@ -135,11 +124,15 @@ function AIInlinePreview({
         </div>
       )}
       {hasDraft && (
-        <div contentEditable={false} data-editor-ai-preview="">
+        <div
+          contentEditable={false}
+          data-editor-ai-preview=""
+          data-editor-ai-surface=""
+        >
           <AIChatEditor presentation={presentation} />
         </div>
       )}
-      {!insideTableCell && <AIMenuHost element={element} />}
+      <AIMenuHost element={element} />
     </div>
   );
 }

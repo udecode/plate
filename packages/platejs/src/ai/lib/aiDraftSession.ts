@@ -74,7 +74,7 @@ export type AIDraftActionResult =
       status: 'aborted' | 'empty' | 'refused' | 'stale';
     }>;
 
-/** Immutable state snapshot emitted by `AIDraftSession`. */
+/** Immutable state snapshot emitted by `AIPlugin` draft sessions. */
 export type AIDraftSnapshot = Readonly<{
   anchorKey: NodeKey | null;
   changeId: string | null;
@@ -86,13 +86,13 @@ export type AIDraftSnapshot = Readonly<{
   status: AIPluginStatus;
 }>;
 
-/** Single cell replacement payload delivered to `AIDraftSession.pushTableCell`. */
+/** Single cell replacement payload delivered to `AIPlugin.api.pushTableCell`. */
 export type AIDraftTableCellRecord = Readonly<{
   markdown: string;
   ref: string;
 }>;
 
-/** Quote lookup payload accepted by `AIDraftSession.findCommentRange`. */
+/** Quote lookup payload accepted by `AIPlugin.api.findCommentRange`. */
 export type AIDraftCommentMatch = Readonly<{
   blockRef?: string;
   content: string;
@@ -2188,6 +2188,13 @@ export const createAIDraftSession = (
   ): AIDraftActionResult => {
     if (disposed) return Object.freeze({ status: 'aborted' });
 
+    if (editor.read.view.isReadOnly()) {
+      return Object.freeze({
+        refusal: Object.freeze({ reason: 'read-only' }),
+        status: 'refused',
+      });
+    }
+
     const currentChangeId = snapshot.changeId;
 
     if (!currentChangeId || !editor.plugin(AuthoredPlugin).installed) {
@@ -2203,10 +2210,23 @@ export const createAIDraftSession = (
       return Object.freeze({ status: 'stale' });
     }
 
-    const result = authored.update.decide({
-      action,
-      changes: [pending],
-    });
+    let result: ReturnType<typeof authored.update.decide>;
+
+    try {
+      result = authored.update.decide({
+        action,
+        changes: [pending],
+      });
+    } catch (error) {
+      if (error instanceof EditorRefusalError) {
+        return Object.freeze({
+          refusal: error.refusal,
+          status: 'refused',
+        });
+      }
+
+      throw error;
+    }
 
     if (!result || result.status !== 'applied') {
       return Object.freeze({
