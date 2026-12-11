@@ -1,5 +1,116 @@
 # plite
 
+## 54.0.0-beta.41
+
+### Patch Changes
+
+- [`7c4a09c`](https://github.com/udecode/plate/commit/7c4a09c5ef2b3e1fecc5ca389b200ff13faa48f2) by [@zbeyens](https://github.com/zbeyens) – Unify `plitejs/pagination` into one edge-safe layout authority and placement engine, decompose `plitejs/pagination/react` into modular files, remove unused line-break decoration and float surfaces, and fix multi-column, section-transition, footnote deferral, lens caret caching, and `ResizeObserver` pagination bugs.
+
+  **Migration:** Remove references to `createPaginationLineBreakDecorations`, `PageLineBox`, `PageLineBreak`, `PageFlowFloat`, `PagePlacedFloat`, `PageFloatPlacement`, `PageBlockFloatHint`, `PaginationRenderFloatProps`, `renderFloat`, and multi-page `footnoteSpill` fields (`continuedFromPrev`, `continuedOnNext`, `lineRange`).
+
+- [`7b9ed79`](https://github.com/udecode/plate/commit/7b9ed79a445d69e265be0bbcb0b44bdc4c8e95aa) by [@natamox](https://github.com/natamox) – Isolate Android Gboard `Control+Z` IME edits inside the editor runtime so repeated `Control+Z` past an empty undo stack never restores undone text, and default inline-void element attributes to `contentEditable: false` so Android typing after an inline void does not duplicate the first letter.
+
+- [`f210f06`](https://github.com/udecode/plate/commit/f210f06649af959ab4777c35e2ffd4ae5a9c2855) by [@zbeyens](https://github.com/zbeyens) – Classify fluid-table column-width seeding during 1x1 cell splits as a single `'split'` grid suggestion
+
+- [`e6778d7`](https://github.com/udecode/plate/commit/e6778d7e196f7fe40efa250906ec33291a83c94a) by [@zbeyens](https://github.com/zbeyens) – Add LIFO focus-promoted scope stacking, ShadowRoot claim isolation, and declarative `data-editor-history` markers to `useGlobalHistoryShortcuts`, and cascade skipped session steps with immutable companion records uniformly.
+
+- [`dd4ef56`](https://github.com/udecode/plate/commit/dd4ef5608a92c16bbada94e6093fcf7ad7315049) by [@zbeyens](https://github.com/zbeyens) – Add `createHistoryCoordinator` (`plitejs/history`) for chronological undo/redo across mounted editors and workspace actions with action coalescing (`mergeKey`/`mergeWindowMs`), scoped action interleaving (`scopeKey`), held key-repeat pauses at workspace action and retained-page boundaries, optional `ensureMounted` cross-page handoff (`'revealed'` status), and in-memory cross-mount history retention that rebases across remote edits; add `target?: GlobalHistoryTarget | null` and `beforeinput` (`historyUndo`/`historyRedo`, widening `GlobalHistoryShortcutContext.event` to `InputEvent | KeyboardEvent`) to `useGlobalHistoryShortcuts`; and make `useEditorHistory` delegate unfiltered primary-editor controls (including retained cross-page availability) to an attached coordinator.
+
+- [`805131a`](https://github.com/udecode/plate/commit/805131aedbf0bfcd0d966882d1bde4f45c33b432) by [@zbeyens](https://github.com/zbeyens) – Isolate pure interface chunks and defer lens host registration until lens creation to shrink `plitejs/outline` and subpath bundles
+
+- [`aa06fd1`](https://github.com/udecode/plate/commit/aa06fd19daa4a841be8618a7ac219acb240c9b5f) by [@zbeyens](https://github.com/zbeyens) – Release settled `firstWrite` reaction references in history recording so evicted session step payloads can be garbage collected.
+
+- [`f101f57`](https://github.com/udecode/plate/commit/f101f578f570753f8488113acc85e06e9add1b19) by [@zbeyens](https://github.com/zbeyens) – Fix V4 step extraction misaligning authored insertions that share boundary characters with replaced text, preventing false `grant` refusals on suggest-mode proposals.
+
+- [`e34babf`](https://github.com/udecode/plate/commit/e34babfa07ff2886496c8265a523e611e56d341f) by [@zbeyens](https://github.com/zbeyens) – Break four internal runtime import cycles across `interfaces/element` and `interfaces/node`, `core/change/v4/rebase` and `resolve-batch`, `core/transaction-values` and `core/value-codec`, and `react/editable/input-state` and `unread-press`.
+
+- [`442b59c`](https://github.com/udecode/plate/commit/442b59c9037c989bb92239b835aabb07c1b6197d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove internal-only `plitejs/interchange` exports (`INTERCHANGE_AUTHORED_KEY`, `INTERCHANGE_AUTHORED_RECORD_SETS`, `INTERCHANGE_MATHML_ELEMENTS`, `INTERCHANGE_UNSAFE_TAGS`, `DEFAULT_INTERCHANGE_LIMITS`, `filterAndValidateAuthoredRecords`, `nodesHaveAuthoredMarks`, `stripAuthoredMarksFromNodes`, `validateAuthoredMembers`, `resolveInterchangeLimits`, `trimInterchangeWhitespace`, `decodeCssEscapes`, `findClosingCssQuote`, `serializeInlineCssDeclarations`, and `ResolvedInterchangeLimits`).
+  - Fix `plitejs/interchange` `maxDepth` off-by-one on leaf elements, HTML comment breakout edge cases, `hr` `id` downcast, text-only dropped-bag diagnostics, named-root authored stripping, and text-mark class merging.
+
+- [`abc4ba0`](https://github.com/udecode/plate/commit/abc4ba0a8e009c3a00e61d3146b0a235b95a79e4) by [@zbeyens](https://github.com/zbeyens) – Isolate pure DOM and hotkey helpers (`leaf-dom`) from the core editor DOM runtime chunk so consumers importing `isHotkey`, `usesAppleDOMHotkeys`, `closestShadowAware`, or `ariaKeyShortcuts` avoid pulling the core editor runtime.
+
+- [`bd4ea7f`](https://github.com/udecode/plate/commit/bd4ea7fa51fab277cb38cc7d7f078b0e8f0554a5) by [@zbeyens](https://github.com/zbeyens) – Expose page top and bottom margin dimensions on `[data-editor-page-surface="true"]` for cross-page overlay clipping.
+
+- [`3897c2a`](https://github.com/udecode/plate/commit/3897c2ad8bbd5eb87313e1480e4c76cb04f78862) by [@zbeyens](https://github.com/zbeyens) – Fix mounted pagination residual correction to accumulate running deltas across page breaks instead of overshooting downstream breaks and oscillating on long documents.
+
+- [`98b836a`](https://github.com/udecode/plate/commit/98b836aeea162e015364d94f476787f505762398) by [@zbeyens](https://github.com/zbeyens) – Replace bidirectional `schemaLenses` with capability-subset sync (`SYNC_PROTOCOL = 5`), closed-local `unknown: 'preserve'`, and opaque unknown rendering:
+
+  - Remove `SchemaLensError`, `composeSchemaLenses`, `convertValue`, `defaultField`, `defineSchemaLens`, `defineSchemaLensGraph`, `invertSchemaLens`, `isSchemaLens`, `isSchemaLensGraph`, `renameElement`, `renameField`, `renameRecordSet`, `translateContentSliceWithSchemaLens`, `translateDocumentChangeWithSchemaLens`, `translateDocumentWithSchemaLens`, `wrapNode`, `SyncSchemaBoundary`, `SyncServerOptions.schemaLenses`, `LocalOplogOptions.schemaLenses`, and `InterchangePipelineOptions.schemaLens`.
+  - Keep `EditorSchemaUnknownPolicy` at `'reject' | 'preserve'`, closing local writes on complete schemas with `unknown: 'preserve'` while preserving unknown blocks, parent-context unknown inlines, unknown properties, and remote non-`authored-*` record patches as opaque unknowns (`open?: true` on `SchemaContentGroupRule`).
+  - Add `renderUnknownElement` on `EditorRoot` and `EditorContent` (`RenderUnknownElementProps`) to render unknown elements as non-editable opaque fallbacks (`contentEditable={false}`), blocking local interior edits and local deletes, undo-deletes, or copies on unknown elements with `childRoots`.
+  - Bump `SYNC_PROTOCOL` to `5` with monotonic capability-subset negotiation (`server >= client` via 1-RTT exact-hash fast path + authorized `capabilities-required` fallback), persisted room `wireContract` for directional same-version wake promotion, calm `'protocol'`/`'unservable'` stop reasons, and read-only-fenced auto-recovery for clean tabs across room epoch resets.
+
+- [`bd4ea7f`](https://github.com/udecode/plate/commit/bd4ea7fa51fab277cb38cc7d7f078b0e8f0554a5) by [@zbeyens](https://github.com/zbeyens) – Guard synthetic stylus keyboard events with missing `event.key` values in Plite editable keyboard handlers.
+
+- [`c7f722d`](https://github.com/udecode/plate/commit/c7f722d455c8eaef1590a3db136bd7942dcf434b) by [@zbeyens](https://github.com/zbeyens) – Simplify `plitejs/search` controller and replacement APIs:
+
+  - Remove redundant `SearchController.replaceInTx`, `replaceAllInTx`, and `selectInTx`; call `controller.replace`, `controller.replaceAll`, and `controller.select` directly (they reuse the active editor transaction automatically)
+  - Fix `expandSearchReplacement` expanding missing named capture groups such as `$<toString>` to inherited `Object.prototype` properties instead of `''`
+
+- [`4c84be4`](https://github.com/udecode/plate/commit/4c84be47904d6a3ad0397fb19d9a37997e9f2230) by [@zbeyens](https://github.com/zbeyens) – Fix ArrowDown at the start of a soft-wrapped last line in virtualized editors so it crosses the mounted viewport edge cleanly
+
+- [`c117cd6`](https://github.com/udecode/plate/commit/c117cd68c0be68d457f5fb1db6c6739c2c7af4ea) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `waitUntil` to `RoomState`, allow async `SyncRoomHost.fetch` overrides (`Response | Promise<Response>`), and forward `holdTrustRoots` on `BlindRelayRoomHostOptions`.
+  - Remove unused `createUpgradeResponse` and `createWebSocketPair` options from `BlindRelayRoomHostOptions`.
+  - Persist `receipt.txId` on `sqliteStorage` and `postgresStorage`, enforce WORM `recorded_at` monotonicity and erasure certificate verification on `appendComplianceEntry`, and fix `memoryStorage` null reservation remapping.
+  - Fix Durable Object room hibernation leak/displacement handling, outbox alarm quarantine ordering, >100 SQLite topic filters, literal chunk-magic payload corruption in `appendOnlySqliteStorage`, and blind-relay WebSocket routing, subprotocol validation, and per-socket message serialization.
+
+- [`716c3da`](https://github.com/udecode/plate/commit/716c3da3f6e159f6efc65d5342388f31471ea96b) by [@zbeyens](https://github.com/zbeyens) – Preserve live text when an `EditableTextFlow` remounts under a toggled block wrapper after pure-text edits
+
+- [`5710de2`](https://github.com/udecode/plate/commit/5710de2a3333b9165638a1fb44a1eaae88392332) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify `WorkspaceUndoManager` and `HistoryCoordinator` onto one global history shortcut bridge with `id` and `matchesEditorId`, synchronous `preventDefault()` on runnable shortcuts, held key-repeat pause, and direct `MultiBuffer` editor history binding
+  - Attribute skipped workspace branch merges, `WorkspaceUndoManager` replays, transclusion replicas, and `'history-foreign-writer'` updates as foreign writers in per-editor causal history while keeping local maintenance commits as self
+  - Add `skipHistory` option to `detachTransclusionPortal`
+
+- [`c9b4c57`](https://github.com/udecode/plate/commit/c9b4c5760f49c5181f5bfd040490e8364007c536) by [@zbeyens](https://github.com/zbeyens) – Type `RenderUnknownElementProps['attributes']` as HTML element attributes instead of `Record<string, unknown>` so custom `renderUnknownElement` renderers spread attributes without casts.
+
+- [`74892be`](https://github.com/udecode/plate/commit/74892beff804e7455543a811351ddc76ac17190b) by [@zbeyens](https://github.com/zbeyens) – Harden `plitejs/worker` frame fencing, IME composition quarantine, decoration compaction and caching, and read-only RPC isolation.
+
+- [`f55a5bb`](https://github.com/udecode/plate/commit/f55a5bbacdf5c7373418ddfe40c049a1508185d2) by [@zbeyens](https://github.com/zbeyens) – Fix workspace sync, cohort persistence, checkpoint, MultiBuffer, transclusion, search, undo, diagnostics, and filesystem bridge edge cases:
+
+  - Roll back `server.updateDoc()` mutations when the updater throws and compensate multi-doc server storage writes when `commitBatch` is unavailable.
+  - Transmit delete tombstones when CloudSafe `maxSensitivity` is configured and clear transport-blocked latches on delete.
+  - Resolve cold-delete undo capture in storage + coordinator workspaces, generate per-instance cross-tab commit IDs with initial follower catchup, and preserve multi-doc projected reconnect suppression.
+  - Preserve handle summaries on transient transport disconnect, roll back failed create/merge projections, invalidate/revoke local skeleton views on edits and branch deletes, and emit `beforeEvict` across all editor teardown paths.
+  - Persist checkpoints before mutating memory, pin branch-referenced checkpoints during eviction, capture idle documents by default, and recreate deleted documents on restore.
+  - Clean up failed `createMultiBuffer()` allocations, guard disposed and multi-block transclusion writes, resolve search MultiBuffer hits by stable block ID, fence async undo/redo against intervening edits, fail closed on unlensed diagnostics fallback, and reject filesystem bridge path collisions.
+
+- [`a89a52f`](https://github.com/udecode/plate/commit/a89a52f90c3fe73a4de0b06faf47d7eb4fda0bd3) by [@zbeyens](https://github.com/zbeyens) – Harden `plitejs/workspace/query` sensitivity confinement and remove unshipped worker, multi-tab proxy, block-cache, hybrid-vector, and advanced live-view surfaces:
+
+  - Remove `createWorkspaceQueryWorkerHost`, `createWorkspaceQueryWorkerClient`, `mountMultiTabQueryStore`, `coordinatedWorkspaceQueryStore`, `fuseReciprocalRank`, `hybridSearchDocs`, `VectorIndexAdapter`, `storeBlocks` (`getDocumentSkeleton`, `hydrateBlocks`, `updateBlockHeightHints`), and `LiveQuerySpec` `pivot` / `schedule` / `groupedTopK` / `interval` stages
+  - Require atomic `SqliteQueryDriver.batch` on `createWorkspaceQueryStore`
+  - Bump query cache schema to v4, persist body-derived sensitivity across summary-only updates and workspace attaches, floor record visibility by parent document sensitivity, support `orderBy[].nulls` in `aggregateRecords`, fix `avg()` overflow handling, and add `LiveQueryAggregateSpec.maxGroups`
+
+- [`69e44a5`](https://github.com/udecode/plate/commit/69e44a52e2dc13d73f00e52bfaf1d532421c66f3) by [@zbeyens](https://github.com/zbeyens) – Split `plitejs/workspace` into domain subpaths, detach standalone workspace runtimes, and unify teardown and filesystem-bridge signatures.
+
+  - Move optional workspace domains into `plitejs/workspace/{context,diagnostics,fs,history,local,multibuffer,search,skeleton,transclusion}` and move federated external-mount helpers to `plitejs/sync/server`, keeping `createWorkspace`, graph/index/shape/transport primitives, and the always-on CloudSafe live-document frontmatter parser/evaluator on `plitejs/workspace` (cutting root exports from 354 to 64).
+  - Replace `workspace.branch()`, `workspace.openSkeleton()`, and `workspace.transaction()` with standalone `createWorkspaceBranch(workspace)` (`plitejs/workspace/history`) and `openDocumentSkeleton(workspace, idOrUrl, options?)` (`plitejs/workspace/skeleton`), and remove `WorkspaceErrorCode` `'transaction-aborted'`.
+  - Move `openWorkspace` and `coordinatedWorkspaceTransport` to `plitejs/workspace/local`, remove `coordinator` from `CreateWorkspaceOptions`, and add `attachWorkspaceCoordinator(workspace, coordinator, options?)` for pristine in-memory workspaces.
+  - Change `openWorkspaceFilesystemBridge(workspace, options)` to take `workspace` positionally (removing `workspace` and `TEditor` from `WorkspaceFilesystemBridgeOptions`), and rename `dispose()` to `destroy()` on `MultiBuffer`, `WorkspaceTransclusionController`, and `WorkspaceDiagnosticsConnection`.
+  - Privatize 11 internal transclusion constants/helpers (`DEFAULT_MAX_TRANSCLUSION_*`, `DEFAULT_TRANSCLUSION_PARAGRAPH_TYPE`, `DEFAULT_TRANSCLUSION_ROOT_SLOT`, `HARD_MAX_TRANSCLUSION_DEPTH`, `WORKSPACE_TRANSCLUSION_ORIGIN`, `extractTransclusionEdges`, `extractTransclusionSubgraph`, `isTransclusionRootKey`, `isValidTransclusionId`).
+
+  ```diff
+  - import { createWorkspace, openWorkspace, openWorkspaceFilesystemBridge, createMultiBuffer } from 'plitejs/workspace';
+  - const branch = ws.branch();
+  - const skel = await ws.openSkeleton(docId);
+  - const bridge = await openWorkspaceFilesystemBridge({ workspace: ws, fs, storage, codec });
+  - mb.dispose();
+  + import { createWorkspace } from 'plitejs/workspace';
+  + import { openWorkspace } from 'plitejs/workspace/local';
+  + import { createWorkspaceBranch } from 'plitejs/workspace/history';
+  + import { openDocumentSkeleton } from 'plitejs/workspace/skeleton';
+  + import { openWorkspaceFilesystemBridge } from 'plitejs/workspace/fs';
+  + import { createMultiBuffer } from 'plitejs/workspace/multibuffer';
+  + const branch = createWorkspaceBranch(ws);
+  + const skel = await openDocumentSkeleton(ws, docId);
+  + const bridge = await openWorkspaceFilesystemBridge(ws, { fs, storage, codec });
+  + mb.destroy();
+  ```
+
 ## 54.0.0-beta.40
 
 ### Patch Changes
