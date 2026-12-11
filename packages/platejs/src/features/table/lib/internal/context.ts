@@ -9,6 +9,7 @@ import type { TableCellElement } from '../BaseTablePlugin';
 import {
   compileTableGrid,
   getTableGridAnchorAt,
+  isSpanFreeTableGrid,
   type TableGrid,
   type TableGridAnchor,
 } from './grid';
@@ -32,6 +33,7 @@ type CachedTableContext = Readonly<{
 }>;
 
 const liveContextCache = new WeakMap<object, Map<string, CachedTableContext>>();
+const txContextCache = new WeakMap<object, Map<string, CachedTableContext>>();
 
 const isTransactionState = (state: object) =>
   'anchor' in state && 'changes' in state && 'refs' in state;
@@ -43,22 +45,31 @@ const createContext = (
 ): TableContext => {
   const anchorAt = (row: number, col: number) =>
     getTableGridAnchorAt(grid, row, col);
-  const relativeCellPath = (path: Path) => {
-    if (path.length === 2) return path;
-    if (path.length !== tablePath.length + 2) return undefined;
-    if (!tablePath.every((index, offset) => path[offset] === index)) {
-      return undefined;
-    }
-
-    return path.slice(tablePath.length);
-  };
+  const spanFree = isSpanFreeTableGrid(grid);
+  const tablePathLen = tablePath.length;
 
   return Object.freeze({
     anchorAt,
     anchorAtPath: (path: Path) => {
-      const relativePath = relativeCellPath(path);
+      let row: number;
+      let col: number;
 
-      return relativePath ? grid.byPath.get(relativePath.join(',')) : undefined;
+      if (path.length === 2) {
+        row = path[0];
+        col = path[1];
+      } else if (path.length === tablePathLen + 2) {
+        for (let offset = 0; offset < tablePathLen; offset += 1) {
+          if (path[offset] !== tablePath[offset]) return undefined;
+        }
+        row = path[tablePathLen];
+        col = path[tablePathLen + 1];
+      } else {
+        return undefined;
+      }
+
+      return spanFree
+        ? (anchorAt(row, col) ?? undefined)
+        : grid.anchorsByRow[row]?.[col];
     },
     anchorOf: (cell: TableCellElement) => {
       const direct = grid.byCell.get(cell);
@@ -100,29 +111,40 @@ export const createTableContext = (
 
   if (!table) return null;
 
-  if (!isTransactionState(state)) {
-    const cacheKey = `${root ?? ''}\u0000${tablePath.join(',')}`;
-    const cached = liveContextCache.get(state.runtime)?.get(cacheKey);
+  const cacheKey = `${root ?? ''}\u0000${tablePath.join(',')}`;
+  const inTx = isTransactionState(state);
 
-    if (cached?.table === table) return cached.context;
-    const context = createContext(
-      table,
-      tablePath,
-      compileTableGrid(state, tablePath, root)
-    );
-    const runtimeCache =
-      liveContextCache.get(state.runtime) ??
-      new Map<string, CachedTableContext>();
+  if (inTx) {
+    const txCached = txContextCache.get(state)?.get(cacheKey);
 
-    runtimeCache.set(cacheKey, Object.freeze({ context, table }));
-    liveContextCache.set(state.runtime, runtimeCache);
-
-    return context;
+    if (txCached?.table === table) return txCached.context;
   }
 
-  return createContext(
+  const liveCached = liveContextCache.get(state.runtime)?.get(cacheKey);
+
+  if (liveCached?.table === table) return liveCached.context;
+
+  const context = createContext(
     table,
     tablePath,
     compileTableGrid(state, tablePath, root)
   );
+  const entry = Object.freeze({ context, table });
+
+  if (inTx) {
+    const perTx =
+      txContextCache.get(state) ?? new Map<string, CachedTableContext>();
+
+    perTx.set(cacheKey, entry);
+    txContextCache.set(state, perTx);
+  } else {
+    const runtimeCache =
+      liveContextCache.get(state.runtime) ??
+      new Map<string, CachedTableContext>();
+
+    runtimeCache.set(cacheKey, entry);
+    liveContextCache.set(state.runtime, runtimeCache);
+  }
+
+  return context;
 };

@@ -128,6 +128,8 @@ const closeBoundsOverSpans = (
   context: TableContext,
   initialBounds: TableSelectionBounds
 ): TableSelectionBounds => {
+  if (!context.grid.hasSpans) return initialBounds;
+
   let bounds = initialBounds;
   const queue: Array<{ col: number; row: number }> = [];
   const enqueueAddedSlots = (
@@ -200,6 +202,31 @@ const getAnchorsWithinBounds = (
   context: TableContext,
   bounds: TableSelectionBounds
 ) => {
+  if (!context.grid.hasSpans && context.grid.problems.length === 0) {
+    const rowSpan = bounds.maxRow - bounds.minRow + 1;
+    const colSpan = bounds.maxCol - bounds.minCol + 1;
+    const anchors: TableGridAnchor[] = [];
+    let complete = true;
+
+    if (rowSpan > 0 && colSpan > 0) {
+      for (let row = bounds.minRow; row <= bounds.maxRow; row += 1) {
+        for (let col = bounds.minCol; col <= bounds.maxCol; col += 1) {
+          projectionSlotCount += 1;
+
+          const anchor = context.anchorAt(row, col);
+
+          if (!anchor) {
+            complete = false;
+          } else {
+            anchors.push(anchor);
+          }
+        }
+      }
+    }
+
+    return { anchors, complete };
+  }
+
   const anchors: TableGridAnchor[] = [];
   const seen = new Set<TableGridAnchor>();
   let complete = true;
@@ -220,6 +247,91 @@ const getAnchorsWithinBounds = (
   }
 
   return { anchors, complete };
+};
+
+const createSelectionView = ({
+  anchor,
+  anchors,
+  bounds,
+  cellEntries,
+  complete,
+  context,
+  focus,
+  lazyIndex,
+  resolveKey,
+  root,
+  selection,
+  selectsCells,
+  table,
+  tableKey,
+  tablePath,
+  version,
+}: Readonly<{
+  anchor: TableGridAnchor;
+  anchors: readonly TableGridAnchor[];
+  bounds: TableSelectionBounds;
+  cellEntries: ReadonlyArray<ElementEntry<TableCellElement>>;
+  complete: boolean;
+  context: TableContext;
+  focus: TableGridAnchor;
+  lazyIndex:
+    | ReturnType<TableSelectionState['runtime']['snapshot']>['index']
+    | null;
+  resolveKey: (cell: TableCellElement, path: Path) => NodeKey;
+  root?: string;
+  selection: GridCellSelection | NodeSelection | Range;
+  selectsCells: boolean;
+  table: Element;
+  tableKey: NodeKey;
+  tablePath: Path;
+  version: number;
+}>): TableSelectionView => {
+  let cachedKeys: readonly NodeKey[] | null = lazyIndex
+    ? null
+    : Object.freeze(cellEntries.map(([cell, path]) => resolveKey(cell, path)));
+  let cachedKeySet: Set<NodeKey> | null = null;
+
+  const getCellKeys = (): readonly NodeKey[] => {
+    if (cachedKeys) return cachedKeys;
+    const keys = new Array<NodeKey>(cellEntries.length);
+
+    for (let i = 0; i < cellEntries.length; i += 1) {
+      const path = cellEntries[i][1];
+
+      keys[i] =
+        lazyIndex?.keyAt(path) ??
+        failInvariant('Expected node key to be defined');
+    }
+    cachedKeys = Object.freeze(keys);
+
+    return cachedKeys;
+  };
+
+  return Object.freeze({
+    anchor,
+    anchors: Object.freeze(anchors),
+    bounds: Object.freeze(bounds),
+    get cellKeys() {
+      return getCellKeys();
+    },
+    cellEntries: Object.freeze(cellEntries),
+    complete,
+    context,
+    focus,
+    grid: context.grid,
+    hasCellKey: (key: NodeKey) => {
+      cachedKeySet ??= new Set(getCellKeys());
+
+      return cachedKeySet.has(key);
+    },
+    ...(root === undefined ? {} : { root }),
+    selection,
+    selectsCells,
+    table,
+    tableKey,
+    tablePath,
+    version,
+  });
 };
 
 export const selectTableBounds = (
@@ -356,22 +468,22 @@ export const readTableSelection = (
     const keyAt = (path: Path) =>
       state.key(root === undefined ? path : { offset: 0, path, root }) ??
       failInvariant('Expected node key to be defined');
-    const cellKeys = Object.freeze(cellEntries.map(([, path]) => keyAt(path)));
-    const cellKeySet = new Set(cellKeys);
 
     return publish(
-      Object.freeze({
+      createSelectionView({
         anchor,
-        anchors: Object.freeze(anchors),
-        bounds: Object.freeze(bounds),
-        cellKeys,
-        cellEntries: Object.freeze(cellEntries),
+        anchors,
+        bounds,
+        cellEntries,
         complete,
         context,
         focus,
-        grid: context.grid,
-        hasCellKey: (key: NodeKey) => cellKeySet.has(key),
-        ...(root === undefined ? {} : { root }),
+        lazyIndex:
+          root === undefined && !isTransactionState(state)
+            ? snapshot.index
+            : null,
+        resolveKey: (_cell, path) => keyAt(path),
+        root,
         selection: location,
         selectsCells: true,
         table,
@@ -461,18 +573,40 @@ export const readTableSelection = (
 
       return anchor ? [anchor] : [];
     };
-    const selected = new Set<TableGridAnchor>();
+    const allDirectCellPaths =
+      isSpanFree &&
+      location.paths.every((path) => path.length === tablePathLen + 2);
+    let anchors: TableGridAnchor[];
+    let selected: Set<TableGridAnchor> | null = null;
 
-    for (const path of location.paths) {
-      const anchors = anchorsForPath(path);
+    if (allDirectCellPaths) {
+      anchors = new Array<TableGridAnchor>(location.paths.length);
+      for (let i = 0; i < location.paths.length; i += 1) {
+        const path = location.paths[i];
+        const cellAnchor = context.anchorAt(
+          path[tablePathLen],
+          path[tablePathLen + 1]
+        );
 
-      if (anchors.length === 0) return publish(null);
-      anchors.forEach((anchor) => selected.add(anchor));
+        if (!cellAnchor) return publish(null);
+        anchors[i] = cellAnchor;
+      }
+    } else {
+      selected = new Set<TableGridAnchor>();
+      for (const path of location.paths) {
+        const pathAnchors = anchorsForPath(path);
+
+        if (pathAnchors.length === 0) return publish(null);
+        pathAnchors.forEach((cellAnchor) => selected?.add(cellAnchor));
+      }
+      anchors =
+        selected.size === totalCellCount
+          ? [...context.grid.anchors]
+          : Array.from(selected).sort(
+              (left, right) => left.order - right.order
+            );
     }
-    const anchors =
-      selected.size === totalCellCount
-        ? [...context.grid.anchors]
-        : Array.from(selected).sort((left, right) => left.order - right.order);
+
     const anchorCandidates = anchorsForPath(location.anchorPath);
     const focusCandidates = anchorsForPath(location.focusPath);
     const anchor = anchorCandidates[0];
@@ -491,7 +625,7 @@ export const readTableSelection = (
           return (
             c.complete &&
             c.anchors.length === anchors.length &&
-            c.anchors.every((x) => selected.has(x))
+            c.anchors.every((x) => selected?.has(x) ?? false)
           );
         })();
     const cellEntries = anchors.map((cell): ElementEntry<TableCellElement> => [
@@ -501,22 +635,22 @@ export const readTableSelection = (
     const keyAt = (path: Path) =>
       state.key(root === undefined ? path : { offset: 0, path, root }) ??
       failInvariant('Expected node key to be defined');
-    const cellKeys = Object.freeze(cellEntries.map(([, path]) => keyAt(path)));
-    const cellKeySet = new Set(cellKeys);
 
     return publish(
-      Object.freeze({
+      createSelectionView({
         anchor,
-        anchors: Object.freeze(anchors),
-        bounds: Object.freeze(bounds),
-        cellKeys,
-        cellEntries: Object.freeze(cellEntries),
+        anchors,
+        bounds,
+        cellEntries,
         complete,
         context,
         focus,
-        grid: context.grid,
-        hasCellKey: (key: NodeKey) => cellKeySet.has(key),
-        ...(root === undefined ? {} : { root }),
+        lazyIndex:
+          root === undefined && !isTransactionState(state)
+            ? snapshot.index
+            : null,
+        resolveKey: (_cell, path) => keyAt(path),
+        root,
         selection: location,
         selectsCells:
           anchors.length > 1 ||
@@ -791,22 +925,22 @@ export const readTableSelection = (
   const keyAt = (path: Path) =>
     state.key(root === undefined ? path : { offset: 0, path, root }) ??
     failInvariant('Expected node key to be defined');
-  const cellKeys = Object.freeze(cellEntries.map(([, path]) => keyAt(path)));
-  const cellKeySet = new Set(cellKeys);
 
   return publish(
-    Object.freeze({
+    createSelectionView({
       anchor,
-      anchors: Object.freeze(anchors),
-      bounds: Object.freeze(bounds),
-      cellKeys,
-      cellEntries: Object.freeze(cellEntries),
+      anchors,
+      bounds,
+      cellEntries,
       complete,
       context,
       focus,
-      grid: context.grid,
-      hasCellKey: (key: NodeKey) => cellKeySet.has(key),
-      ...(root === undefined ? {} : { root }),
+      lazyIndex:
+        root === undefined && !isTransactionState(state)
+          ? snapshot.index
+          : null,
+      resolveKey: (_cell, path) => keyAt(path),
+      root,
       selection,
       selectsCells: anchors.length > 1,
       table,
@@ -941,10 +1075,20 @@ export const getTableSelectionNeighbor = (
   direction: TableSelectionNeighborDirection
 ): TableGridAnchor | null => {
   if (direction === 'next' || direction === 'previous') {
-    return (
-      context.grid.anchors[anchor.order + (direction === 'next' ? 1 : -1)] ??
-      null
-    );
+    const nextOrder = anchor.order + (direction === 'next' ? 1 : -1);
+
+    if (!context.grid.hasSpans && context.grid.problems.length === 0) {
+      const total = context.grid.height * context.grid.width;
+
+      if (nextOrder < 0 || nextOrder >= total) return null;
+
+      return context.anchorAt(
+        Math.floor(nextOrder / context.grid.width),
+        nextOrder % context.grid.width
+      );
+    }
+
+    return context.grid.anchors[nextOrder] ?? null;
   }
   const row =
     direction === 'above'

@@ -605,7 +605,8 @@ function measureViewport(view: Window) {
   if (!viewport) return;
 
   const state = getViewportState(view);
-  const width = view.document.documentElement.clientWidth;
+  const width =
+    viewport.width > 0 ? viewport.width * viewport.scale : view.innerWidth;
 
   if (rotated(width, state.viewportWidth)) {
     state.viewportWidth = width;

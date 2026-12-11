@@ -41,7 +41,13 @@ import {
   UngroupIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, type NodeKey, SelectionApi } from 'platejs';
+import {
+  defineIndex,
+  ElementApi,
+  type NodeKey,
+  RangeApi,
+  SelectionApi,
+} from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
@@ -53,6 +59,7 @@ import {
   TextAlignPlugin,
   UnderlinePlugin,
   useEditor,
+  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   usePluginStore,
@@ -1909,6 +1916,51 @@ function TableFloatingToolbarBase({
     hasToolbarAccess && selected && selectedCellCount === 1;
   const isExpandedSelectionPending = hasToolbarAccess && selectedCellCount > 1;
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
+  const [prevToolbarState, setPrevToolbarState] = React.useState({
+    expanded: isExpandedSelectionPending,
+    open: isToolbarOpen,
+    single: isSingleCellToolbarOpen,
+  });
+  const [retainedDuringExpand, setRetainedDuringExpand] = React.useState(false);
+  const [expandedReady, setExpandedReady] = React.useState(false);
+
+  if (
+    prevToolbarState.open !== isToolbarOpen ||
+    prevToolbarState.single !== isSingleCellToolbarOpen ||
+    prevToolbarState.expanded !== isExpandedSelectionPending
+  ) {
+    const transitionedFromSingleToExpanded =
+      prevToolbarState.single && isExpandedSelectionPending;
+
+    setPrevToolbarState({
+      expanded: isExpandedSelectionPending,
+      open: isToolbarOpen,
+      single: isSingleCellToolbarOpen,
+    });
+    if (!isToolbarOpen || !isExpandedSelectionPending) {
+      if (retainedDuringExpand) setRetainedDuringExpand(false);
+      if (expandedReady) setExpandedReady(false);
+    } else if (transitionedFromSingleToExpanded && !retainedDuringExpand) {
+      setRetainedDuringExpand(true);
+    }
+  }
+
+  React.useEffect(() => {
+    if (!isExpandedSelectionPending) return undefined;
+
+    const timeoutId = globalThis.setTimeout(() => {
+      setExpandedReady(true);
+    }, TABLE_MULTI_SELECTION_TOOLBAR_DELAY_MS);
+
+    return () => {
+      globalThis.clearTimeout(timeoutId);
+    };
+  }, [isExpandedSelectionPending]);
+
+  const showToolbarContent =
+    isSingleCellToolbarOpen ||
+    (isExpandedSelectionPending && (expandedReady || retainedDuringExpand));
+  const effectiveSingleCell = isSingleCellToolbarOpen || !expandedReady;
 
   React.useEffect(() => {
     const store = getTableToolbarDismissalStore(editor);
@@ -1940,49 +1992,17 @@ function TableFloatingToolbarBase({
       open={isToolbarOpen}
     >
       <FloatingPopoverAnchor element={children as React.ReactElement} />
-      {isSingleCellToolbarOpen && (
+      {showToolbarContent && (
         <TableFloatingToolbarContent
           {...props}
           barRef={barRef}
           onOverlayOpenChange={onOverlayOpenChange}
-          singleCell
-          tableNodeKey={tableNodeKey}
-        />
-      )}
-      {isExpandedSelectionPending && (
-        <DelayedExpandedSelectionTableFloatingToolbarContent
-          {...props}
-          barRef={barRef}
-          onOverlayOpenChange={onOverlayOpenChange}
+          singleCell={effectiveSingleCell}
           tableNodeKey={tableNodeKey}
         />
       )}
     </FloatingPopover>
   );
-}
-
-function DelayedExpandedSelectionTableFloatingToolbarContent(
-  props: React.ComponentProps<typeof FloatingPopoverContent> & {
-    barRef: React.RefObject<HTMLDivElement | null>;
-    onOverlayOpenChange: (open: boolean) => void;
-    tableNodeKey: NodeKey;
-  }
-) {
-  const [isReady, setIsReady] = React.useState(false);
-
-  React.useEffect(() => {
-    const timeoutId = globalThis.setTimeout(() => {
-      setIsReady(true);
-    }, TABLE_MULTI_SELECTION_TOOLBAR_DELAY_MS);
-
-    return () => {
-      globalThis.clearTimeout(timeoutId);
-    };
-  }, []);
-
-  if (!isReady) return null;
-
-  return <TableFloatingToolbarContent {...props} />;
 }
 
 const ALIGN_ITEMS = [
@@ -2191,9 +2211,30 @@ function TableFloatingToolbarContent({
   const canDeleteCol = !lockState.columnDeleteLocked;
   const canDeleteTable = !lockState.tableContainsLocked;
 
-  if (!element) return null;
+  const [tableRtl, setTableRtl] = React.useState(() => {
+    const dom = editor.api.dom.resolveDOMNode(tableNodeKey);
+    const dir = dom?.closest('[dir]')?.getAttribute('dir');
 
-  const tableRtl = isElementRtl(editor.api.dom.resolveDOMNode(element));
+    return dir === 'rtl';
+  });
+
+  React.useEffect(() => {
+    const dom = editor.api.dom.resolveDOMNode(tableNodeKey);
+
+    if (!dom) return undefined;
+
+    const frameId = globalThis.requestAnimationFrame(() => {
+      const nextRtl = isElementRtl(dom);
+
+      setTableRtl((prev) => (prev === nextRtl ? prev : nextRtl));
+    });
+
+    return () => {
+      globalThis.cancelAnimationFrame(frameId);
+    };
+  }, [editor, tableNodeKey]);
+
+  if (!element) return null;
 
   return (
     <FloatingPopoverContent
@@ -2258,8 +2299,8 @@ function TableFloatingToolbarContent({
 
               <DropdownMenuPortal>
                 <TableBordersDropdownMenuContent
+                  element={element}
                   lockState={lockState}
-                  rtl={tableRtl}
                 />
               </DropdownMenuPortal>
             </DropdownMenu>
@@ -2590,14 +2631,18 @@ const VERTICAL_ALIGN_ITEMS = [
 
 function TableVerticalAlignDropdownMenu() {
   const editor = useEditor();
-  const verticalAlign = useEditorSelector((innerEditor) => {
-    const cells = innerEditor.plugin(TablePlugin).read.selection()?.cells ?? [];
-    const first = cells[0]?.[0].verticalAlign ?? 'top';
+  const verticalAlign = useEditorSelector(
+    (innerEditor) => {
+      const cells =
+        innerEditor.plugin(TablePlugin).read.selection()?.cells ?? [];
+      const first = cells[0]?.[0].verticalAlign ?? 'top';
 
-    return cells.every(([cell]) => (cell.verticalAlign ?? 'top') === first)
-      ? first
-      : null;
-  });
+      return cells.every(([cell]) => (cell.verticalAlign ?? 'top') === first)
+        ? first
+        : null;
+    },
+    { dependsOn: ['selection', 'properties', 'structure'] }
+  );
   const current =
     VERTICAL_ALIGN_ITEMS.find((item) => item.value === verticalAlign) ??
     VERTICAL_ALIGN_ITEMS[0];
@@ -2855,14 +2900,15 @@ function TableOptionsDropdownMenu({
 }
 
 function TableBordersDropdownMenuContent({
+  element,
   lockState,
-  rtl,
   ...props
 }: React.ComponentProps<typeof DropdownMenuContent> & {
+  element: TableElementNode;
   lockState: TableLockState;
-  rtl: boolean;
 }) {
   const editor = useEditor();
+  const rtl = isElementRtl(editor.api.dom.resolveDOMNode(element));
   const left = rtl ? 'right' : 'left';
   const right = rtl ? 'left' : 'right';
   const borderStates = useEditorSelector(
@@ -3542,6 +3588,34 @@ export function TableElement(
   );
 }
 
+const PASSIVE_TABLE_WRAPPERS = Object.freeze([
+  Object.freeze({
+    attrs: Object.freeze({ 'data-table-wrapper': 'true' }),
+    className: TABLE_PASSIVE_WRAPPER_CLASS,
+    tag: 'div' as const,
+  }),
+  Object.freeze({
+    attrs: Object.freeze({
+      'data-table-passive': 'true',
+    }),
+    className: 'me-0 table h-px w-full table-fixed border-collapse',
+    tag: 'table' as const,
+  }),
+  Object.freeze({
+    className: 'min-w-full',
+    tag: 'tbody' as const,
+  }),
+]);
+
+const PASSIVE_TABLE_DEFAULT_DOM_SPEC = Object.freeze({
+  attrs: Object.freeze({
+    'data-node-selection-highlight': 'self',
+  }),
+  className: TABLE_PASSIVE_CONTAINER_BASE_CLASS,
+  tag: 'div' as const,
+  wrappers: PASSIVE_TABLE_WRAPPERS,
+});
+
 TableElement.domSpec = ({
   editor,
   element,
@@ -3561,6 +3635,18 @@ TableElement.domSpec = ({
     stickyHeader,
     striped,
   } = element;
+
+  if (
+    borderStyle === undefined &&
+    density === undefined &&
+    layout === undefined &&
+    !marginLeft &&
+    stickyColumn !== true &&
+    stickyHeader !== true &&
+    striped !== true
+  ) {
+    return PASSIVE_TABLE_DEFAULT_DOM_SPEC;
+  }
 
   if (stickyHeader === true) {
     const repeatHeaderRows = countSafeLeadingHeaderRows(element.children);
@@ -3592,24 +3678,7 @@ TableElement.domSpec = ({
       : TABLE_PASSIVE_CONTAINER_BASE_CLASS,
     style: marginLeft ? { paddingInlineStart: marginLeft } : undefined,
     tag: 'div',
-    wrappers: [
-      {
-        attrs: { 'data-table-wrapper': 'true' },
-        className: TABLE_PASSIVE_WRAPPER_CLASS,
-        tag: 'div',
-      },
-      {
-        attrs: {
-          'data-table-passive': 'true',
-        },
-        className: 'me-0 table h-px w-full table-fixed border-collapse',
-        tag: 'table',
-      },
-      {
-        className: 'min-w-full',
-        tag: 'tbody',
-      },
-    ],
+    wrappers: PASSIVE_TABLE_WRAPPERS,
   };
 };
 
@@ -4508,7 +4577,10 @@ function usePassiveTableDom(
       const syncAndCheck = () => {
         onStoreChange();
       };
-      const stopCommit = editor.subscribeCommit(syncAndCheck);
+      const stopCommit = editor.subscribeCommit(({ changed }) => {
+        if (!changed.has('structure')) return;
+        syncAndCheck();
+      });
       const stopRemount = subscribePassiveTableDomMount(
         editor,
         tableNodeKey,
@@ -4557,35 +4629,16 @@ function usePassiveTableDom(
   return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
 }
 
-const hasTableInNodes = (
-  nodes: readonly unknown[],
-  tableType: string
-): boolean => {
-  for (const node of nodes) {
-    if (!node || typeof node !== 'object' || !('children' in node)) continue;
-    const el = node as { children: readonly unknown[]; type?: unknown };
-
-    if (el.type === tableType) return true;
-    if (el.children.length > 0 && hasTableInNodes(el.children, tableType)) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const hasAnyTableNode = (editor: ReturnType<typeof useEditor>): boolean => {
-  const tableType = editor.plugin(TablePlugin).schema?.type;
-
-  if (!tableType) return false;
-
-  return hasTableInNodes(editor.read.children(), tableType);
-};
+const hasTableByTypeIndex = defineIndex<boolean>('table:has-tables', {
+  compute: (ctx, tableType) =>
+    tableType.length > 0 && ctx.nodes.byType(tableType).length > 0,
+  keyed: true,
+});
 
 export function TableActiveOverlay() {
-  const hasTables = useEditorSelector(hasAnyTableNode, {
-    dependsOn: ['structure', 'authored'],
-  });
+  const editor = useEditor();
+  const tableType = editor.plugin(TablePlugin).schema?.type ?? '';
+  const hasTables = useEditorIndex(hasTableByTypeIndex, tableType);
 
   if (!hasTables) return null;
 
@@ -4605,13 +4658,37 @@ function ActiveTableOverlay() {
         const authoredView = authored.installed ? authored.read.view() : null;
         const nextAuthoredPreview =
           authoredView !== null && 'preview' in authoredView;
+        const sel = innerEditor.read.selection();
 
-        if (innerEditor.read.selection() === null) {
+        if (sel === null) {
           return {
             authoredPreview: nextAuthoredPreview,
             selectedCellCount: 0,
             selectedTableKey: null,
           };
+        }
+
+        if (SelectionApi.isText(sel) && RangeApi.isCollapsed(sel)) {
+          const tableEntry = innerEditor.read.nodes.above({
+            at: sel.anchor,
+            type: TablePlugin,
+          });
+
+          if (!tableEntry) {
+            return {
+              authoredPreview: nextAuthoredPreview,
+              selectedCellCount: 0,
+              selectedTableKey: null,
+            };
+          }
+
+          if (sel.anchor.path.length >= tableEntry[1].length + 2) {
+            return {
+              authoredPreview: nextAuthoredPreview,
+              selectedCellCount: 1,
+              selectedTableKey: innerEditor.key(tableEntry[0]) ?? null,
+            };
+          }
         }
 
         const view = innerEditor.plugin(TablePlugin).read.selection();

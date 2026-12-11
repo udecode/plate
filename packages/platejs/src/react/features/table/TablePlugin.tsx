@@ -624,16 +624,33 @@ const syncAppliedTableAttrs = (
   );
 };
 
+const EDGE_ATTR_BY_MASK: ReadonlyArray<string | undefined> = Object.freeze([
+  undefined,
+  'top',
+  'bottom',
+  'top bottom',
+  'start',
+  'top start',
+  'bottom start',
+  'top bottom start',
+  'end',
+  'top end',
+  'bottom end',
+  'top bottom end',
+  'start end',
+  'top start end',
+  'bottom start end',
+  'top bottom start end',
+]);
+
 function TableSelectionAttributesSync({
   editableRef,
 }: Readonly<{ editableRef: React.RefObject<HTMLDivElement | null> }>) {
   const view = useEditorContext();
-  const [syncTick, setSyncTick] = React.useState(0);
   const appliedRef = React.useRef<Map<HTMLElement, AppliedTableSelectionAttrs>>(
     new Map()
   );
   const missingDomRef = React.useRef(false);
-  const syncObserverRef = React.useRef<() => void>(() => {});
 
   const clearApplied = React.useCallback(() => {
     const applied = appliedRef.current;
@@ -645,7 +662,6 @@ function TableSelectionAttributesSync({
       }
       applied.clear();
     }
-    syncObserverRef.current();
   }, []);
 
   const syncSelectionAttributes = React.useCallback((): boolean => {
@@ -655,7 +671,9 @@ function TableSelectionAttributesSync({
       !selection ||
       (RangeApi.isRange(selection) && RangeApi.isCollapsed(selection))
     ) {
-      clearApplied();
+      if (appliedRef.current.size > 0 || missingDomRef.current) {
+        clearApplied();
+      }
 
       return false;
     }
@@ -663,7 +681,9 @@ function TableSelectionAttributesSync({
     const tableView = readInternalSelection(view);
 
     if (!tableView?.selectsCells) {
-      clearApplied();
+      if (appliedRef.current.size > 0 || missingDomRef.current) {
+        clearApplied();
+      }
 
       return false;
     }
@@ -674,7 +694,6 @@ function TableSelectionAttributesSync({
       tableView.selection.paths.every((selectedPath) =>
         PathApi.equals(selectedPath, tableView.tablePath)
       );
-    const anchorPath = tableView.tablePath.concat(tableView.anchor.path);
     const selectedAnchors = tableView.complete
       ? null
       : new Set(tableView.anchors);
@@ -723,31 +742,54 @@ function TableSelectionAttributesSync({
       return false;
     };
 
+    const tableEl = resolveTableDomNode(view, editable, tableView.tableKey);
+    const htmlTable =
+      tableEl instanceof HTMLTableElement
+        ? tableEl
+        : (tableEl?.querySelector<HTMLTableElement>('table') ?? null);
+    const tableRows =
+      !tableView.grid.hasSpans &&
+      htmlTable !== null &&
+      htmlTable.rows.length === tableView.grid.height
+        ? htmlTable.rows
+        : null;
+    const expectedWidth = tableView.grid.width;
+
     const nextApplied = new Map<HTMLElement, AppliedTableSelectionAttrs>();
     let missingDom = false;
+    const { anchors } = tableView;
 
-    for (let index = 0; index < tableView.cellEntries.length; index++) {
-      const [, cellPath] = tableView.cellEntries[index];
-      const cellKey = tableView.cellKeys[index];
-      const cellEl = resolveTableDomNode(view, editable, cellKey);
+    for (let index = 0; index < anchors.length; index += 1) {
+      const cellAnchor = anchors[index];
+      let cellEl: HTMLElement | null = null;
+
+      if (tableRows) {
+        const tr = tableRows[cellAnchor.row];
+
+        if (tr && tr.cells.length === expectedWidth) {
+          cellEl = tr.cells[cellAnchor.col] ?? null;
+        }
+      }
+      if (!cellEl) {
+        cellEl = resolveTableDomNode(view, editable, tableView.cellKeys[index]);
+      }
 
       if (!cellEl) {
         missingDom = true;
         continue;
       }
 
-      const isAnchor = PathApi.equals(cellPath, anchorPath);
-      const cellAnchor = tableView.anchors[index];
+      const isAnchor = cellAnchor === tableView.anchor;
       let edges: string | undefined;
 
-      if (!isTableBlockSelection && cellAnchor) {
-        const parts: string[] = [];
+      if (!isTableBlockSelection) {
+        const mask =
+          (hasEdge(cellAnchor, 'top') ? 1 : 0) |
+          (hasEdge(cellAnchor, 'bottom') ? 2 : 0) |
+          (hasEdge(cellAnchor, 'start') ? 4 : 0) |
+          (hasEdge(cellAnchor, 'end') ? 8 : 0);
 
-        if (hasEdge(cellAnchor, 'top')) parts.push('top');
-        if (hasEdge(cellAnchor, 'bottom')) parts.push('bottom');
-        if (hasEdge(cellAnchor, 'start')) parts.push('start');
-        if (hasEdge(cellAnchor, 'end')) parts.push('end');
-        if (parts.length > 0) edges = parts.join(' ');
+        edges = EDGE_ATTR_BY_MASK[mask];
       }
 
       nextApplied.set(cellEl, {
@@ -757,7 +799,7 @@ function TableSelectionAttributesSync({
       });
     }
 
-    const hasExpandedCellSelection = tableView.cellEntries.length > 1;
+    const hasExpandedCellSelection = anchors.length > 1;
     const hasMultiRowSelection =
       !isTableBlockSelection &&
       tableView.complete &&
@@ -769,8 +811,6 @@ function TableSelectionAttributesSync({
       hasExpandedCellSelection ||
       hasMultiRowSelection
     ) {
-      const tableEl = resolveTableDomNode(view, editable, tableView.tableKey);
-
       if (tableEl) {
         nextApplied.set(tableEl, {
           ...(isTableBlockSelection ? { blockSelected: true } : {}),
@@ -789,17 +829,23 @@ function TableSelectionAttributesSync({
       tableView.bounds.minCol === 0 &&
       tableView.bounds.maxCol === tableView.grid.width - 1
     ) {
-      const rowNode = tableView.table.children[tableView.bounds.minRow];
-      const rowKey = rowNode ? view.key(rowNode) : null;
+      let rowEl: HTMLElement | null = tableRows
+        ? (tableRows[tableView.bounds.minRow] ?? null)
+        : null;
 
-      if (rowNode && rowKey) {
-        const rowEl = resolveTableDomNode(view, editable, rowKey);
+      if (!rowEl) {
+        const rowNode = tableView.table.children[tableView.bounds.minRow];
+        const rowKey = rowNode ? view.key(rowNode) : null;
 
-        if (rowEl) {
-          nextApplied.set(rowEl, { rowSelected: true });
-        } else {
-          missingDom = true;
+        if (rowNode && rowKey) {
+          rowEl = resolveTableDomNode(view, editable, rowKey);
         }
+      }
+
+      if (rowEl) {
+        nextApplied.set(rowEl, { rowSelected: true });
+      } else {
+        missingDom = true;
       }
     }
 
@@ -815,48 +861,27 @@ function TableSelectionAttributesSync({
     }
     appliedRef.current = nextApplied;
     missingDomRef.current = missingDom;
-    syncObserverRef.current();
 
     return missingDom;
   }, [clearApplied, editableRef, view]);
 
   useIsomorphicLayoutEffect(() => {
-    let domObserver: MutationObserver | null = null;
-    let observedRoot: HTMLDivElement | null = null;
+    let disposed = false;
+    let pendingResync = false;
 
-    const syncObserver = () => {
-      const editable = editableRef.current;
-      const needsWatch =
-        (appliedRef.current.size > 0 || missingDomRef.current) &&
-        editable !== null;
-
-      if (!needsWatch) {
-        domObserver?.disconnect();
-        observedRoot = null;
-        return;
-      }
-      if (observedRoot === editable && domObserver) return;
-      domObserver?.disconnect();
-      if (typeof MutationObserver === 'undefined') return;
-      domObserver = new MutationObserver(() => {
-        if (missingDomRef.current) {
-          syncSelectionAttributes();
-          return;
-        }
-        if (appliedRef.current.size === 0) return;
-        for (const element of appliedRef.current.keys()) {
-          if (!element.isConnected) {
-            syncSelectionAttributes();
-            return;
-          }
-        }
+    const scheduleResync = () => {
+      if (pendingResync || disposed) return;
+      pendingResync = true;
+      queueMicrotask(() => {
+        pendingResync = false;
+        if (disposed) return;
+        syncSelectionAttributes();
       });
-      domObserver.observe(editable, { childList: true, subtree: true });
-      observedRoot = editable;
     };
 
-    syncObserverRef.current = syncObserver;
-    syncSelectionAttributes();
+    if (syncSelectionAttributes()) {
+      scheduleResync();
+    }
 
     const stopCommit = view.subscribeCommit((commit) => {
       if (
@@ -873,28 +898,43 @@ function TableSelectionAttributesSync({
         missingDom ||
         (appliedRef.current.size > 0 && commit.changed.has('structure'))
       ) {
-        setSyncTick((tick) => tick + 1);
+        scheduleResync();
       }
     });
     const stopScope = subscribeEditorDOMScope(view, () => {
-      syncSelectionAttributes();
+      if (
+        appliedRef.current.size > 0 ||
+        missingDomRef.current ||
+        view.read.selection() !== null
+      ) {
+        syncSelectionAttributes();
+      }
     });
 
     return () => {
-      syncObserverRef.current = () => {};
-      domObserver?.disconnect();
+      disposed = true;
       stopCommit();
       stopScope();
       clearApplied();
       clearTableClipboardSelectionBridge(view);
     };
-  }, [clearApplied, editableRef, syncSelectionAttributes, view]);
+  }, [clearApplied, syncSelectionAttributes, view]);
 
   useIsomorphicLayoutEffect(() => {
-    if (syncTick > 0) {
+    if (missingDomRef.current) {
       syncSelectionAttributes();
+      return;
     }
-  }, [syncSelectionAttributes, syncTick]);
+    const applied = appliedRef.current;
+
+    if (applied.size === 0) return;
+    for (const element of applied.keys()) {
+      if (!element.isConnected) {
+        syncSelectionAttributes();
+        return;
+      }
+    }
+  });
 
   return null;
 }

@@ -90,6 +90,8 @@ import {
   getTableColumnSizes,
   getTableSpanIndex,
   isTableColumnSizes,
+  stampCleanTableStructure,
+  summarizeTableStructure,
   type TableGridAnchor,
 } from './internal/grid';
 import {
@@ -506,9 +508,6 @@ const initialState: TablePluginState = {
 const MAX_IMPORTED_TABLE_CONSTRAINT_WORK = 10_000;
 const TABLE_WIDTH_CONSTRAINT_EPSILON = 0.001;
 
-const CLEAN_TABLE_BY_ROW = new WeakMap<Element, Element>();
-const PROVEN_CLEAN_TABLES = new WeakSet<Element>();
-
 const isSpanFreeCleanNode = (node: unknown): boolean => {
   if (!ElementApi.isElement(node)) return true;
   if ('authored' in node) return false;
@@ -554,100 +553,7 @@ const isSpanFreeCleanPlanOperations = (
   return true;
 };
 
-const getPreviousCleanTable = (table: Element): Element | undefined => {
-  const r0 = table.children[0];
-  const r1 = table.children[1];
-
-  return (
-    (ElementApi.isElement(r0) ? CLEAN_TABLE_BY_ROW.get(r0) : undefined) ??
-    (ElementApi.isElement(r1) ? CLEAN_TABLE_BY_ROW.get(r1) : undefined)
-  );
-};
-
-const recordCleanRectangularTable = (table: Element) => {
-  const r0 = table.children[0];
-  const r1 = table.children[1];
-
-  if (!ElementApi.isElement(r0) || !ElementApi.isElement(r1)) return;
-  CLEAN_TABLE_BY_ROW.set(r0, table);
-  CLEAN_TABLE_BY_ROW.set(r1, table);
-};
-
-const matchesCleanRectangularTable = (
-  previous: Element,
-  current: Element,
-  isContent: (node: Node) => boolean
-): boolean => {
-  if (previous === current) return true;
-  if ('authored' in current) return false;
-
-  const prevRows = previous.children;
-  const nextRows = current.children;
-
-  if (prevRows.length !== nextRows.length) return false;
-
-  let changedRowIndex = -1;
-
-  for (let r = 0; r < nextRows.length; r += 1) {
-    if (prevRows[r] !== nextRows[r]) {
-      if (changedRowIndex !== -1) return false;
-      changedRowIndex = r;
-    }
-  }
-
-  if (changedRowIndex === -1) return true;
-
-  const prevRow = prevRows[changedRowIndex];
-  const nextRow = nextRows[changedRowIndex];
-
-  if (
-    !ElementApi.isElement(prevRow) ||
-    !ElementApi.isElement(nextRow) ||
-    'authored' in nextRow ||
-    !isContent(nextRow) ||
-    prevRow.children.length !== nextRow.children.length
-  ) {
-    return false;
-  }
-
-  const prevCells = prevRow.children as readonly TableCellElement[];
-  const nextCells = nextRow.children as readonly TableCellElement[];
-
-  for (let c = 0; c < nextCells.length; c += 1) {
-    const prevCell = prevCells[c];
-    const nextCell = nextCells[c];
-
-    if (prevCell === nextCell) continue;
-    if (
-      !ElementApi.isElement(nextCell) ||
-      'authored' in nextCell ||
-      !isContent(nextCell) ||
-      nextCell.type !== prevCell.type ||
-      (nextCell.colSpan !== undefined && nextCell.colSpan !== 1) ||
-      (nextCell.rowSpan !== undefined && nextCell.rowSpan !== 1)
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
-const hasAuthoredTableStructure = (table: Element): boolean => {
-  if ('authored' in table) return true;
-
-  for (const row of table.children) {
-    if (!ElementApi.isElement(row)) continue;
-    if ('authored' in row) return true;
-    for (const cell of row.children) {
-      if (ElementApi.isElement(cell) && 'authored' in cell) return true;
-    }
-  }
-
-  return false;
-};
-
-const isCleanRectangularTable = (
+const isCleanContentRectangularTable = (
   table: Element,
   isContent: (node: Node) => boolean
 ): boolean => {
@@ -2598,13 +2504,15 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
         }
         if (result.operations.length === 0) return false;
 
+        const beforeSummary = summarizeTableStructure(tableContext.table);
         const canStampCleanOutput =
           intent.kind !== 'remove-table' &&
           !isAuthoredProposeActive(activeEditor) &&
           tableContext.grid.problems.length === 0 &&
-          !tableContext.grid.hasSpans &&
-          (PROVEN_CLEAN_TABLES.has(tableContext.table) ||
-            !hasAuthoredTableStructure(tableContext.table)) &&
+          !beforeSummary.hasSpans &&
+          !beforeSummary.hasInvalidSpan &&
+          !beforeSummary.hasAuthored &&
+          beforeSummary.isRectangular &&
           isSpanFreeCleanPlanOperations(result.operations);
 
         applyTableMutationPlan(tx, result, {
@@ -2622,8 +2530,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             nextTable.type === tableContext.table.type &&
             !('authored' in nextTable)
           ) {
-            PROVEN_CLEAN_TABLES.add(nextTable);
-            recordCleanRectangularTable(nextTable);
+            stampCleanTableStructure(nextTable);
           }
         }
 
@@ -4807,31 +4714,17 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
           if (node.type === tableType) {
             const table = node;
-
-            if (PROVEN_CLEAN_TABLES.has(table)) {
-              return;
-            }
-
-            const previousClean = getPreviousCleanTable(table);
+            const summary = summarizeTableStructure(table);
 
             if (
-              previousClean &&
-              matchesCleanRectangularTable(
-                previousClean,
-                table,
-                tx.nodes.isContent
-              )
+              summary.allValidRows &&
+              summary.allValidCells &&
+              summary.isRectangular &&
+              !summary.hasSpans &&
+              !summary.hasInvalidSpan &&
+              (!summary.hasAuthored ||
+                isCleanContentRectangularTable(table, tx.nodes.isContent))
             ) {
-              PROVEN_CLEAN_TABLES.add(table);
-              recordCleanRectangularTable(table);
-              return;
-            }
-
-            if (isCleanRectangularTable(table, tx.nodes.isContent)) {
-              if (!hasAuthoredTableStructure(table)) {
-                PROVEN_CLEAN_TABLES.add(table);
-                recordCleanRectangularTable(table);
-              }
               return;
             }
 

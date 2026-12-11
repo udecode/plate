@@ -441,6 +441,20 @@ const rangeEdges = (range: Range): readonly [Point, Point, boolean] => {
     : [range.anchor, range.focus, false];
 };
 
+const CANONICAL_SELECTIONS = new WeakSet<object>();
+
+const mintSelection = <T extends EditorSelection>(selection: T): T => {
+  Object.freeze(selection);
+  CANONICAL_SELECTIONS.add(selection);
+
+  return selection;
+};
+
+const isCanonicalSelection = (value: unknown): value is EditorSelection =>
+  typeof value === 'object' &&
+  value !== null &&
+  CANONICAL_SELECTIONS.has(value);
+
 const sharesGridParent = (anchorCellPath: Path, focusCellPath: Path) =>
   anchorCellPath.length >= 3 &&
   focusCellPath.length === anchorCellPath.length &&
@@ -474,7 +488,7 @@ export const SelectionApi = Object.freeze({
       assertNamedDocumentRootKey(input.root);
     }
 
-    return Object.freeze({
+    return mintSelection({
       anchorCellPath: Object.freeze(anchorCellPath),
       focusCellPath: Object.freeze(focusCellPath),
       kind: 'grid',
@@ -482,6 +496,8 @@ export const SelectionApi = Object.freeze({
     });
   },
   isGrid(value: unknown): value is GridCellSelection {
+    if (isCanonicalSelection(value)) return value.kind === 'grid';
+
     return (
       isPlainObject(value) &&
       hasOnlyKeys(value, ['anchorCellPath', 'focusCellPath', 'kind', 'root']) &&
@@ -496,6 +512,8 @@ export const SelectionApi = Object.freeze({
     );
   },
   isMultiRange(value: unknown): value is MultiRangeSelection {
+    if (isCanonicalSelection(value)) return value.kind === 'multi-range';
+
     if (
       !isPlainObject(value) ||
       !hasOnlyKeys(value, ['kind', 'primaryIndex', 'ranges']) ||
@@ -534,6 +552,8 @@ export const SelectionApi = Object.freeze({
     return true;
   },
   isNode(value: unknown): value is NodeSelection {
+    if (isCanonicalSelection(value)) return value.kind === 'node';
+
     return (
       isPlainObject(value) &&
       hasOnlyKeys(value, [
@@ -561,6 +581,8 @@ export const SelectionApi = Object.freeze({
     );
   },
   isRecord(value: unknown): value is RecordSelection {
+    if (isCanonicalSelection(value)) return value.kind === 'record';
+
     return (
       isPlainObject(value) &&
       hasOnlyKeys(value, ['anchorId', 'focusId', 'ids', 'kind', 'recordSet']) &&
@@ -574,6 +596,7 @@ export const SelectionApi = Object.freeze({
     );
   },
   isSelection(value: unknown): value is EditorSelection {
+    if (isCanonicalSelection(value)) return true;
     if (!isPlainObject(value) || typeof value.kind !== 'string') return false;
     if (value.kind === 'node') return SelectionApi.isNode(value);
     if (value.kind === 'text') return SelectionApi.isText(value);
@@ -584,6 +607,8 @@ export const SelectionApi = Object.freeze({
     return false;
   },
   isText(value: unknown): value is TextSelection {
+    if (isCanonicalSelection(value)) return value.kind === 'text';
+
     return (
       isPlainObject(value) &&
       hasOnlyKeys(value, ['affinity', 'anchor', 'focus', 'kind', 'marks']) &&
@@ -712,7 +737,7 @@ export const SelectionApi = Object.freeze({
 
     if (primaryIndex === -1) primaryIndex = 0;
 
-    return Object.freeze({
+    return mintSelection({
       kind: 'multi-range',
       primaryIndex,
       ranges: Object.freeze(merged.map(toRange) as [Range, Range, ...Range[]]),
@@ -765,14 +790,14 @@ export const SelectionApi = Object.freeze({
       );
     }
 
-    return Object.freeze({
+    return mintSelection({
       anchorPath,
       focusPath,
       kind: 'node',
       mode,
       paths: canonicalPaths,
       ...(options.root === undefined ? {} : { root: options.root }),
-    }) as NodeSelection;
+    } as NodeSelection);
   },
   records(
     recordSet: RecordSetHandle | string,
@@ -820,7 +845,7 @@ export const SelectionApi = Object.freeze({
       );
     }
 
-    return Object.freeze({
+    return mintSelection({
       anchorId,
       focusId,
       ids: canonicalIds,
@@ -830,6 +855,18 @@ export const SelectionApi = Object.freeze({
   },
   root(selection: Range | Selection): NamedRootKey | undefined {
     if (!selection) return undefined;
+
+    if (isCanonicalSelection(selection)) {
+      if (selection.kind === 'record') return undefined;
+      if (selection.kind === 'node' || selection.kind === 'grid') {
+        return selection.root;
+      }
+      if (selection.kind === 'multi-range') {
+        return selection.ranges[0].anchor.root;
+      }
+
+      return selection.anchor.root;
+    }
 
     if (SelectionApi.isRecord(selection)) {
       return undefined;
@@ -953,7 +990,7 @@ export const SelectionApi = Object.freeze({
       }
     }
 
-    return Object.freeze({
+    return mintSelection({
       ...(affinity === undefined ? {} : { affinity }),
       anchor,
       focus,

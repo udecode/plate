@@ -163,33 +163,74 @@ const findNewNodes = (
 const pathKeyOf = (path: readonly number[]) =>
   path.length === 0 ? '' : path.join(',');
 
-const resolvePostEditSplicePlacement = (
-  runs: ReadonlyArray<
-    Readonly<{
-      delta: number;
-      index: number;
-      order: number;
-      path: Path;
-      removeCount: number;
-    }>
-  >,
-  targetOrder: number
-): Readonly<{ index: number; path: Path }> => {
-  const target = runs[targetOrder];
+const isDisjointSiblingParents = (
+  runs: ReadonlyArray<Readonly<{ path: Path }>>
+): boolean => {
+  if (runs.length <= 1) return true;
 
-  if (runs.length <= 1) {
-    return { index: target.index, path: target.path };
+  const firstPath = runs[0].path;
+  const depth = firstPath.length;
+
+  if (depth === 0) return false;
+
+  const parentDepth = depth - 1;
+  let prevIndex = firstPath[parentDepth];
+  let seen: Set<number> | null = null;
+
+  for (let i = 1; i < runs.length; i += 1) {
+    const { path } = runs[i];
+
+    if (path.length !== depth) return false;
+    for (let d = 0; d < parentDepth; d += 1) {
+      if (path[d] !== firstPath[d]) return false;
+    }
+
+    const childIndex = path[parentDepth];
+
+    if (seen) {
+      if (seen.has(childIndex)) return false;
+      seen.add(childIndex);
+    } else if (childIndex > prevIndex) {
+      prevIndex = childIndex;
+    } else if (childIndex === prevIndex) {
+      return false;
+    } else {
+      seen = new Set<number>();
+      for (let j = 0; j < i; j += 1) seen.add(runs[j].path[parentDepth]);
+      if (seen.has(childIndex)) return false;
+      seen.add(childIndex);
+    }
   }
 
+  return true;
+};
+
+type SpliceRunMeta = Readonly<{
+  delta: number;
+  index: number;
+  order: number;
+  parentKey: string;
+  path: Path;
+  removeCount: number;
+}>;
+
+const resolvePostEditSplicePlacement = (
+  runsByParent: ReadonlyMap<string, readonly SpliceRunMeta[]>,
+  target: SpliceRunMeta
+): Readonly<{ index: number; path: Path }> => {
   let shiftedPath: number[] | null = null;
 
   for (let depth = 0; depth < target.path.length; depth += 1) {
-    const ancestorKey = pathKeyOf(target.path.slice(0, depth));
+    const ancestorRuns = runsByParent.get(
+      depth === 0 ? '' : pathKeyOf(target.path.slice(0, depth))
+    );
+
+    if (!ancestorRuns) continue;
+
     const childIndex = target.path[depth];
     let shift = 0;
 
-    for (const other of runs) {
-      if (pathKeyOf(other.path) !== ancestorKey) continue;
+    for (const other of ancestorRuns) {
       if (other.index + other.removeCount <= childIndex) {
         shift += other.delta;
       }
@@ -201,17 +242,18 @@ const resolvePostEditSplicePlacement = (
     }
   }
 
-  const targetParentKey = pathKeyOf(target.path);
+  const sameParentRuns = runsByParent.get(target.parentKey);
   let indexShift = 0;
 
-  for (const other of runs) {
-    if (other.order === target.order) continue;
-    if (pathKeyOf(other.path) !== targetParentKey) continue;
-    if (
-      other.index < target.index ||
-      (other.index === target.index && other.order < target.order)
-    ) {
-      indexShift += other.delta;
+  if (sameParentRuns && sameParentRuns.length > 1) {
+    for (const other of sameParentRuns) {
+      if (other.order === target.order) continue;
+      if (
+        other.index < target.index ||
+        (other.index === target.index && other.order < target.order)
+      ) {
+        indexShift += other.delta;
+      }
     }
   }
 
@@ -379,11 +421,16 @@ export const replaceChildSplices = <
     removeCount: r.removeCount,
     sources: r.children,
   }));
-  const normalizedRuns = normalizeChildRuns(
-    (path) => getParentChildren(editor, path) as readonly JsonNode[],
-    candidateRuns,
-    (left, right) => ({ sources: [...left.sources, ...right.sources] })
-  );
+  const candidateDisjoint = isDisjointSiblingParents(candidateRuns);
+  const normalizedRuns =
+    candidateDisjoint &&
+    candidateRuns.every((r) => r.removeCount !== r.children.length)
+      ? candidateRuns
+      : normalizeChildRuns(
+          (path) => getParentChildren(editor, path) as readonly JsonNode[],
+          candidateRuns,
+          (left, right) => ({ sources: [...left.sources, ...right.sources] })
+        );
 
   if (normalizedRuns.length === 0) {
     if (newSelection !== undefined) {
@@ -407,27 +454,62 @@ export const replaceChildSplices = <
     path: r.path,
     removeCount: r.removeCount,
   }));
-  const runMeta = finalRuns.map((r, order) => ({
-    delta: r.children.length - r.removeCount,
-    index: r.index,
-    order,
-    path: r.path,
-    removeCount: r.removeCount,
-  }));
   const storedCopies: Array<{ path: Path; source: Descendant }> = [];
+  const disjointFinal =
+    candidateDisjoint || isDisjointSiblingParents(normalizedRuns);
 
-  for (let i = 0; i < normalizedRuns.length; i += 1) {
-    if (finalRuns[i].children.length === 0) continue;
-    const placement = resolvePostEditSplicePlacement(runMeta, i);
-    const scanned = findNewNodes(
-      owner,
-      normalizedRuns[i].sources,
-      placement.path,
-      placement.index
-    );
+  if (disjointFinal) {
+    for (let i = 0; i < normalizedRuns.length; i += 1) {
+      if (finalRuns[i].children.length === 0) continue;
+      const scanned = findNewNodes(
+        owner,
+        normalizedRuns[i].sources,
+        normalizedRuns[i].path,
+        normalizedRuns[i].index
+      );
 
-    if (scanned.hasExistingKeys) hasExistingKeys = true;
-    storedCopies.push(...scanned.found);
+      if (scanned.hasExistingKeys) hasExistingKeys = true;
+      storedCopies.push(...scanned.found);
+    }
+  } else {
+    const runsByParent = new Map<string, SpliceRunMeta[]>();
+    const runMeta: SpliceRunMeta[] = new Array(finalRuns.length);
+
+    for (let order = 0; order < finalRuns.length; order += 1) {
+      const r = finalRuns[order];
+      const parentKey = pathKeyOf(r.path);
+      const meta: SpliceRunMeta = {
+        delta: r.children.length - r.removeCount,
+        index: r.index,
+        order,
+        parentKey,
+        path: r.path,
+        removeCount: r.removeCount,
+      };
+
+      runMeta[order] = meta;
+      const list = runsByParent.get(parentKey);
+
+      if (list) list.push(meta);
+      else runsByParent.set(parentKey, [meta]);
+    }
+
+    for (let i = 0; i < normalizedRuns.length; i += 1) {
+      if (finalRuns[i].children.length === 0) continue;
+      const placement = resolvePostEditSplicePlacement(
+        runsByParent,
+        runMeta[i]
+      );
+      const scanned = findNewNodes(
+        owner,
+        normalizedRuns[i].sources,
+        placement.path,
+        placement.index
+      );
+
+      if (scanned.hasExistingKeys) hasExistingKeys = true;
+      storedCopies.push(...scanned.found);
+    }
   }
   const apply = () =>
     applyBuiltDocumentChange(
