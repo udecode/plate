@@ -1261,7 +1261,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
               <CardTitle className="text-sm">{props.title}</CardTitle>
             ) : null}
             {props.description ? (
-              <CardDescription className="text-xs max-sm:group-data-[compact-cards=true]/tier-grid:truncate">
+              <CardDescription className="text-xs max-sm:group-data-[compact-cards=true]/tier-grid:truncate sm:group-data-[compact-cards=true]/tier-grid:min-h-[2lh]">
                 {props.description}
               </CardDescription>
             ) : null}

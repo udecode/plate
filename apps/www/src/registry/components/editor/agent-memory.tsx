@@ -1833,7 +1833,7 @@ export function MemoryPanelSheet({
           <Lightbulb />
           <span className="hidden sm:inline">Memory</span>
           {pendingCount > 0 && (
-            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-neutral-950 tabular-nums">
+            <span className="rounded-full bg-secondary px-1.5 text-xs leading-4 font-medium text-secondary-foreground tabular-nums">
               {pendingCount}
             </span>
           )}
