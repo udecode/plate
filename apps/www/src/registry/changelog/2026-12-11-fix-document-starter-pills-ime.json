@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-fix-document-starter-pills-ime",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-fix-document-starter-pills-ime.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Reset blank-document starter pills after prevented input or cancelled IME composition",
+  "targets": [
+    {
+      "name": "document-starter-pills",
+      "files": [
+        "apps/www/src/registry/components/editor/document-starter-pills.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-document-starter-pills-reset-blank-after-prevented-bcf7d608",
+      "kind": "fix",
+      "summary": "Reset blank-document starter pills after prevented input or cancelled IME composition",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["document-starter-pills"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-fix-document-starter-pills-ime",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

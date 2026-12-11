@@ -94,6 +94,10 @@ export const registryStaticFeatures: Registry['items'] = [
         path: 'components/editor/field-static.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/word-field-format.ts',
+        type: 'registry:lib',
+      },
     ],
     meta: {
       docs: [{ route: '/docs/field', title: 'Field' }],
@@ -1010,6 +1014,10 @@ export const registryFeatures: Registry['items'] = [
       {
         path: 'components/editor/field.tsx',
         type: 'registry:component',
+      },
+      {
+        path: 'components/editor/word-field-format.ts',
+        type: 'registry:lib',
       },
     ],
     name: 'field',

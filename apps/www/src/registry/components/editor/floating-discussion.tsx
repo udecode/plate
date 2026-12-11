@@ -30,6 +30,7 @@ import {
 import {
   announceCommentThreadAction,
   compareDiscussionOrder,
+  DiscussionBlockTrigger,
   type DiscussionOrderKey,
   DiscussionSlots,
   SuggestionDiscussionCard,
@@ -58,7 +59,11 @@ const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
-export { announceCommentThreadAction, useRegisterCommentsPanel };
+export {
+  announceCommentThreadAction,
+  DiscussionBlockTrigger,
+  useRegisterCommentsPanel,
+};
 
 type PendingComment = NonNullable<ReturnType<typeof usePendingComment>>;
 
@@ -994,6 +999,19 @@ export const FloatingDiscussionSlots = {
   ...DiscussionSlots,
   afterEditable: FloatingDiscussion,
 } satisfies typeof CommentsPlugin.slots;
+
+const DiscussionRoot =
+  FloatingDiscussionSlots.wrapRoot as React.ComponentType<React.PropsWithChildren>;
+
+export function FloatingDiscussionRuntime({
+  editableRef,
+}: EditableSiblingProps) {
+  return (
+    <DiscussionRoot>
+      <FloatingDiscussion editableRef={editableRef} />
+    </DiscussionRoot>
+  );
+}
 
 export const FloatingDiscussionKit = [
   ...CommentKit,

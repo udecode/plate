@@ -53,7 +53,10 @@
     },
     {
       "name": "field",
-      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/field.tsx",
+        "apps/www/src/registry/components/editor/word-field-format.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

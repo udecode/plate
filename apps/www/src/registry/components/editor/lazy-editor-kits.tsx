@@ -1,0 +1,666 @@
+'use client';
+
+import { defineInputRule, matchDelimitedInline } from 'platejs';
+import { useAuthoredGroups } from 'platejs/authored/react';
+import { CalloutPlugin } from 'platejs/callout/react';
+import {
+  CommentsPlugin,
+  useActiveCommentIds,
+  useOpenCommentThreadIds,
+  usePendingComment,
+} from 'platejs/comments/react';
+import { DatePlugin } from 'platejs/date/react';
+import { DetailsPlugin, DetailsSummaryPlugin } from 'platejs/details/react';
+import { MarkdownPlugin } from 'platejs/markdown';
+import { MathRules } from 'platejs/math';
+import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
+import { ImageRules, MediaEmbedRules } from 'platejs/media';
+import {
+  AudioPlugin,
+  FilePlugin,
+  ImagePlugin,
+  MediaEmbedPlugin,
+  VideoPlugin,
+} from 'platejs/media/react';
+import {
+  definePlugin,
+  type EditableSiblingProps,
+  EditorElement,
+  type EditorElementProps,
+  type RenderNodeWrapperDescriptor,
+  type RenderNodeWrapperProps,
+  toReactPlugin,
+  useEditor,
+  usePath,
+  type WrapRootProps,
+} from 'platejs/react';
+import {
+  TableCellPlugin,
+  TablePlugin,
+  TableRowPlugin,
+} from 'platejs/table/react';
+import {
+  type ComponentProps,
+  type ComponentType,
+  createContext,
+  type PropsWithChildren,
+  type ReactNode,
+  Suspense,
+  useContext,
+  useEffect,
+} from 'react';
+import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
+import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
+import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+
+import type { AiBlockRefreshProvider as RegistryAiBlockRefreshProvider } from '@/registry/components/editor/ai-block';
+import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin';
+import {
+  InlineCombobox,
+  InlineComboboxContent,
+  InlineComboboxEmpty,
+  InlineComboboxGroup,
+  InlineComboboxItem,
+  useInlineComboboxMatch,
+  useInlineComboboxQuery,
+} from '@/registry/components/editor/inline-combobox';
+import {
+  barFallback,
+  boxFallback,
+  COMMENT_DECORATION_ATTRIBUTES,
+  createFloatingToolbarGuard,
+  createRetryableLoader,
+  createTableActiveOverlayGuard,
+  type LazyComponentLoader,
+  lazyElement as createLazyElement,
+  useLatch,
+} from '@/registry/components/editor/lazy-kit-helpers';
+import { MediaPreviewPlugin } from '@/registry/components/editor/media-preview-dialog';
+import { MediaUrlPlugin } from '@/registry/components/editor/media-url-dialog';
+
+const BASE_REMARK_PLUGINS = [
+  remarkMath,
+  remarkGfm,
+  remarkCjkFriendly,
+  remarkCjkFriendlyGfmStrikethrough,
+] as const;
+
+const EMOJI_QUERY_PATTERN = /^[\p{L}\p{N}_+\-:]$/u;
+const EMOJI_SHORTCODE_PATTERN = /^[\p{L}\p{N}_+-]+$/u;
+
+type EmojiDataModule = typeof import('@/registry/lib/emoji-data');
+type AiBlockRefreshConfig = Omit<
+  ComponentProps<typeof RegistryAiBlockRefreshProvider>,
+  'children'
+>;
+
+export function createLazyStandardKits<
+  const TRemarkPluginName extends string = 'remarkEmojiLoader',
+>(
+  lazyLoader: LazyComponentLoader,
+  options?: { remarkEmojiPluginName?: TRemarkPluginName }
+) {
+  const lazyEl = <P extends EditorElementProps<any>>(
+    load: () => Promise<{ default: ComponentType<P> }>,
+    fallback: (props: P) => ReactNode
+  ) => createLazyElement(load, fallback, lazyLoader);
+
+  // ---- Math ----
+  const loadMathModule = createRetryableLoader(
+    () => import('@/registry/components/editor/math')
+  );
+  const MathKit = [
+    InlineEquationPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof InlineEquationPlugin>>(
+        () =>
+          loadMathModule().then((m) => ({ default: m.InlineEquationElement })),
+        (props) => (
+          <EditorElement {...props} as="span" className="inline-block px-1">
+            {props.children}
+          </EditorElement>
+        )
+      ),
+      inputRules: [MathRules.markdown({ variant: '$' })],
+    }),
+    EquationPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof EquationPlugin>>(
+        () => loadMathModule().then((m) => ({ default: m.EquationElement })),
+        barFallback('my-1', 'h-10 rounded-sm bg-muted/40')
+      ),
+      inputRules: [MathRules.markdown({ on: 'break', variant: '$$' })],
+    }),
+  ];
+
+  // ---- Media ----
+  const MediaKit = [
+    ImagePlugin.configure({
+      component: lazyEl<EditorElementProps<typeof ImagePlugin>>(
+        () =>
+          import('@/registry/components/editor/media-image').then((m) => ({
+            default: m.ImageElement,
+          })),
+        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
+      ),
+      inputRules: [ImageRules.autoImage({ variant: 'paste' })],
+    }),
+    MediaPreviewPlugin,
+    MediaUrlPlugin,
+    MediaEmbedPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof MediaEmbedPlugin>>(
+        () =>
+          import('@/registry/components/editor/media-embed').then((m) => ({
+            default: m.MediaEmbedElement,
+          })),
+        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
+      ),
+      inputRules: [MediaEmbedRules.autoEmbed({ variant: 'paste' })],
+    }),
+    VideoPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof VideoPlugin>>(
+        () =>
+          import('@/registry/components/editor/media-video').then((m) => ({
+            default: m.VideoElement,
+          })),
+        barFallback('py-2', 'h-32 rounded-sm bg-muted/40')
+      ),
+    }),
+    AudioPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof AudioPlugin>>(
+        () =>
+          import('@/registry/components/editor/media-audio').then((m) => ({
+            default: m.AudioElement,
+          })),
+        barFallback('py-2', 'h-12 rounded-sm bg-muted/40')
+      ),
+    }),
+    FilePlugin.configure({
+      component: lazyEl<EditorElementProps<typeof FilePlugin>>(
+        () =>
+          import('@/registry/components/editor/media-file').then((m) => ({
+            default: m.FileElement,
+          })),
+        barFallback('py-1', 'h-10 rounded-sm bg-muted/40')
+      ),
+    }),
+  ];
+
+  // ---- Table ----
+  const loadTableModule = createRetryableLoader(
+    () => import('@/registry/components/editor/table')
+  );
+  const TableActiveOverlayGuard = createTableActiveOverlayGuard(
+    () => loadTableModule().then((m) => ({ default: m.TableActiveOverlay })),
+    lazyLoader
+  );
+  const TableKit = [
+    TablePlugin.configure({
+      component: lazyEl<EditorElementProps<typeof TablePlugin>>(
+        () => loadTableModule().then((m) => ({ default: m.TableElement })),
+        (props) => (
+          <EditorElement {...props} className="my-2 overflow-x-auto">
+            <table className="w-full border-collapse">
+              <tbody>{props.children}</tbody>
+            </table>
+          </EditorElement>
+        )
+      ),
+      initialState: { defaultTableWidth: null },
+      slots: { afterEditable: TableActiveOverlayGuard },
+    }),
+    TableRowPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof TableRowPlugin>>(
+        () => loadTableModule().then((m) => ({ default: m.TableRowElement })),
+        (props) => (
+          <EditorElement {...props} as="tr">
+            {props.children}
+          </EditorElement>
+        )
+      ),
+    }),
+    TableCellPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof TableCellPlugin>>(
+        () => loadTableModule().then((m) => ({ default: m.TableCellElement })),
+        (props) => (
+          <EditorElement {...props} as="td" className="border p-2">
+            {props.children}
+          </EditorElement>
+        )
+      ),
+    }),
+  ];
+
+  // ---- Callout, Date, Details ----
+  const CalloutKit = [
+    CalloutPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof CalloutPlugin>>(
+        () =>
+          import('@/registry/components/editor/callout').then((m) => ({
+            default: m.CalloutElement,
+          })),
+        boxFallback('my-1 rounded-sm bg-muted/50 p-4')
+      ),
+    }),
+  ];
+
+  const DateKit = [
+    DatePlugin.configure({
+      component: lazyEl<EditorElementProps<typeof DatePlugin>>(
+        () =>
+          import('@/registry/components/editor/date').then((m) => ({
+            default: m.DateElement,
+          })),
+        (props) => (
+          <EditorElement
+            {...props}
+            as="span"
+            className="inline-block rounded-sm bg-muted px-1 text-muted-foreground"
+          >
+            {props.element.value || 'Date'}
+            {props.children}
+          </EditorElement>
+        )
+      ),
+    }),
+  ];
+
+  const loadDetailsModule = createRetryableLoader(
+    () => import('@/registry/components/editor/details')
+  );
+  const DetailsKit = [
+    DetailsSummaryPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof DetailsSummaryPlugin>>(
+        () =>
+          loadDetailsModule().then((m) => ({
+            default: m.DetailsSummaryElement,
+          })),
+        boxFallback('font-medium')
+      ),
+    }),
+    DetailsPlugin.configure({
+      component: lazyEl<EditorElementProps<typeof DetailsPlugin>>(
+        () => loadDetailsModule().then((m) => ({ default: m.DetailsElement })),
+        boxFallback('my-1 pl-6')
+      ),
+    }),
+  ] as const;
+
+  // ---- Floating Toolbar ----
+  const FloatingToolbarGuard = createFloatingToolbarGuard(
+    () =>
+      import('@/registry/components/editor/floating-toolbar-buttons').then(
+        (m) => ({
+          default: m.FloatingToolbarPlugin.slots.caret as ComponentType,
+        })
+      ),
+    lazyLoader
+  );
+  const FloatingToolbarKit = [
+    definePlugin('floatingToolbar', {
+      slots: { caret: FloatingToolbarGuard },
+    }),
+  ] as const;
+
+  // ---- Floating Discussion ----
+  const loadFloatingDiscussion = createRetryableLoader(
+    () => import('@/registry/components/editor/floating-discussion')
+  );
+  const LazyFloatingDiscussionRuntime = lazyLoader(() =>
+    loadFloatingDiscussion().then((m) => ({
+      default: m.FloatingDiscussionRuntime,
+    }))
+  );
+  const LazyDiscussionBlockTrigger = lazyLoader(() =>
+    loadFloatingDiscussion().then((m) => ({
+      default: m.DiscussionBlockTrigger,
+    }))
+  );
+  const DiscussionActiveContext = createContext(false);
+
+  function DiscussionRootGuard({ children }: WrapRootProps) {
+    const openThreadIds = useOpenCommentThreadIds();
+    const activeCommentIds = useActiveCommentIds();
+    const pending = usePendingComment();
+    const authoredGroups = useAuthoredGroups();
+    const hasItems =
+      openThreadIds.length > 0 ||
+      activeCommentIds.length > 0 ||
+      Boolean(pending) ||
+      authoredGroups.length > 0;
+    const activated = useLatch(hasItems);
+
+    return (
+      <DiscussionActiveContext.Provider value={activated}>
+        {children}
+      </DiscussionActiveContext.Provider>
+    );
+  }
+
+  function DiscussionBlockTriggerSlot({
+    editor,
+  }: {
+    editor: RenderNodeWrapperProps<typeof CommentsPlugin>['editor'];
+  }) {
+    const path = usePath();
+    const blockKey = editor.key(path);
+
+    if (!blockKey) return null;
+
+    return (
+      <Suspense fallback={null}>
+        <LazyDiscussionBlockTrigger blockKey={blockKey} />
+      </Suspense>
+    );
+  }
+
+  function DiscussionBlock({
+    children,
+    editor,
+  }: RenderNodeWrapperProps<typeof CommentsPlugin>) {
+    const activated = useContext(DiscussionActiveContext);
+
+    return (
+      <div className="flex w-full justify-between">
+        <div className="w-full min-w-0">{children}</div>
+        <div
+          className="shrink-0 select-none md:relative md:start-0 md:size-0"
+          contentEditable={false}
+        >
+          {activated && <DiscussionBlockTriggerSlot editor={editor} />}
+        </div>
+      </div>
+    );
+  }
+
+  const DiscussionBlockSlot: RenderNodeWrapperDescriptor<
+    typeof CommentsPlugin
+  > = {
+    component: DiscussionBlock,
+    match: ({ renderPath }) => renderPath.length === 1,
+  };
+
+  function FloatingDiscussionGuard({ editableRef }: EditableSiblingProps) {
+    const activated = useContext(DiscussionActiveContext);
+
+    if (!activated) return null;
+
+    return (
+      <Suspense fallback={null}>
+        <LazyFloatingDiscussionRuntime editableRef={editableRef} />
+      </Suspense>
+    );
+  }
+
+  const FloatingDiscussionKit = [
+    CommentsPlugin.configure({
+      decorate: { attributes: COMMENT_DECORATION_ATTRIBUTES },
+      slots: {
+        afterEditable: FloatingDiscussionGuard,
+        wrapNode: DiscussionBlockSlot,
+        wrapRoot: DiscussionRootGuard,
+      },
+    }),
+  ];
+
+  // ---- Markdown (lazy remark-emoji) ----
+  function LazyRemarkEmojiLoader({ children }: WrapRootProps) {
+    const editor = useEditor();
+
+    useEffect(() => {
+      let cancelled = false;
+      const load = () => {
+        import('remark-emoji')
+          .then((mod) => {
+            if (cancelled) return;
+            const markdown = editor.plugin(MarkdownPlugin);
+            if (!markdown.installed) return;
+            if (markdown.store.get().remarkPlugins.includes(mod.default)) {
+              return;
+            }
+            markdown.store.set((prev) => ({
+              ...prev,
+              remarkPlugins: [...prev.remarkPlugins, mod.default],
+            }));
+          })
+          .catch(() => {});
+      };
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        const idleId = window.requestIdleCallback(load, { timeout: 2500 });
+
+        return () => {
+          cancelled = true;
+          window.cancelIdleCallback(idleId);
+        };
+      }
+
+      const timeoutId = setTimeout(load, 1500);
+
+      return () => {
+        cancelled = true;
+        clearTimeout(timeoutId);
+      };
+    }, [editor]);
+
+    return <>{children}</>;
+  }
+
+  const MarkdownKit = [
+    MarkdownPlugin.configure({
+      initialState: { remarkPlugins: [...BASE_REMARK_PLUGINS] },
+    }),
+    definePlugin(
+      (options?.remarkEmojiPluginName ??
+        'remarkEmojiLoader') as TRemarkPluginName,
+      {
+        slots: { wrapRoot: LazyRemarkEmojiLoader },
+      }
+    ),
+  ];
+
+  // ---- Emoji ----
+  let loadedEmojiData: EmojiDataModule | null = null;
+  const loadEmojiData = createRetryableLoader(() =>
+    import('@/registry/lib/emoji-data').then((mod) => {
+      loadedEmojiData = mod;
+      return mod;
+    })
+  );
+
+  const LazyEmojiComboboxResults = lazyLoader(() =>
+    loadEmojiData().then((emojiData) => {
+      const EmojiComboboxResults = () => {
+        const query = useInlineComboboxQuery();
+        const { results, status } = emojiData.useEmojiSearch(query || null);
+
+        return (
+          <InlineComboboxContent aria-busy={status === 'loading' || undefined}>
+            <InlineComboboxEmpty
+              role={status === 'loading' ? 'status' : undefined}
+            >
+              {status === 'loading'
+                ? 'Loading emoji…'
+                : status === 'failed'
+                  ? 'Emoji unavailable'
+                  : 'No results'}
+            </InlineComboboxEmpty>
+
+            <InlineComboboxGroup>
+              {results.map((emoji) => (
+                <InlineComboboxItem
+                  className="gap-2"
+                  key={emoji.emoji}
+                  onClick={() => {
+                    emojiData.recordFrequentEmoji({
+                      emoji: emoji.emoji,
+                      label: emoji.label,
+                      shortcode: emoji.shortcodes[0],
+                    });
+                  }}
+                  onSelect={(tx) => {
+                    tx.text.insert(emoji.emoji);
+                  }}
+                >
+                  <span className="shrink-0">{emoji.emoji}</span>
+                  <span className="truncate">{emoji.label}</span>
+                  {emoji.shortcodes[0] ? (
+                    <span className="ms-auto shrink-0 font-mono text-xs text-muted-foreground">
+                      :{emoji.shortcodes[0]}:
+                    </span>
+                  ) : null}
+                </InlineComboboxItem>
+              ))}
+            </InlineComboboxGroup>
+          </InlineComboboxContent>
+        );
+      };
+
+      return { default: EmojiComboboxResults };
+    })
+  );
+
+  const lazyEmojiShortcodeRule = defineInputRule({
+    target: 'insertText',
+    trigger: ':',
+    resolve: (context) => {
+      const match = matchDelimitedInline(context, {
+        boundaryRe: /\s/,
+        close: ':',
+        open: ':',
+        requireClosingDelimiter: false,
+      });
+      if (!match || !EMOJI_SHORTCODE_PATTERN.test(match.content)) {
+        return undefined;
+      }
+      if (!loadedEmojiData) {
+        void loadEmojiData().catch(() => {});
+        return undefined;
+      }
+      const emoji = loadedEmojiData.findExactShortcodeEmoji(match.content);
+      return emoji ? { deleteRange: match.deleteRange, emoji } : undefined;
+    },
+    apply: ({ tx }, match) => {
+      tx.text.delete({ at: match.deleteRange });
+      tx.text.insert(match.emoji.emoji);
+      loadedEmojiData?.recordFrequentEmoji(match.emoji);
+      return undefined;
+    },
+  });
+
+  function LazyEmojiComboboxBody() {
+    const match = useInlineComboboxMatch();
+    const query = useInlineComboboxQuery();
+
+    useEffect(() => {
+      if (match) {
+        void loadEmojiData().catch(() => {});
+      }
+    }, [match]);
+
+    if (!match || !query) return null;
+
+    return (
+      <Suspense
+        fallback={
+          <InlineComboboxContent aria-busy="true">
+            <InlineComboboxEmpty role="status">
+              Loading emoji…
+            </InlineComboboxEmpty>
+          </InlineComboboxContent>
+        }
+      >
+        <LazyEmojiComboboxResults />
+      </Suspense>
+    );
+  }
+
+  function EmojiComboboxGuard({ editableRef }: EditableSiblingProps) {
+    return (
+      <InlineCombobox
+        editableRef={editableRef}
+        hideWhenNoValue
+        queryPattern={EMOJI_QUERY_PATTERN}
+        trigger=":"
+      >
+        <LazyEmojiComboboxBody />
+      </InlineCombobox>
+    );
+  }
+
+  const EmojiKit = [
+    definePlugin('emoji', {
+      editOnly: true,
+      inputRules: [lazyEmojiShortcodeRule],
+      slots: { afterEditable: EmojiComboboxGuard },
+    }),
+  ];
+
+  // ---- AI Block ----
+  const AiBlockRefreshConfigContext = createContext<AiBlockRefreshConfig>({});
+
+  function AiBlockRefreshProvider({
+    children,
+    ...config
+  }: PropsWithChildren<AiBlockRefreshConfig>) {
+    return (
+      <AiBlockRefreshConfigContext.Provider value={config}>
+        {children}
+      </AiBlockRefreshConfigContext.Provider>
+    );
+  }
+
+  const AiBlockPlugin = toReactPlugin(BaseAiBlockPlugin);
+  const LazyAiBlockElement = lazyLoader(() =>
+    import('@/registry/components/editor/ai-block').then((m) => {
+      const AiBlockWithProvider = ({
+        config,
+        ...props
+      }: EditorElementProps<typeof AiBlockPlugin> & {
+        config: AiBlockRefreshConfig;
+      }) => (
+        <m.AiBlockRefreshProvider {...config}>
+          <m.AiBlockElement {...props} />
+        </m.AiBlockRefreshProvider>
+      );
+
+      return { default: AiBlockWithProvider };
+    })
+  );
+
+  function AiBlockElementShell(
+    props: EditorElementProps<typeof AiBlockPlugin>
+  ) {
+    const config = useContext(AiBlockRefreshConfigContext);
+
+    return (
+      <Suspense
+        fallback={
+          <EditorElement {...props} className="my-2 rounded-md border p-3">
+            {props.children}
+          </EditorElement>
+        }
+      >
+        <LazyAiBlockElement {...props} config={config} />
+      </Suspense>
+    );
+  }
+
+  const AiBlockKit = [
+    AiBlockPlugin.configure({ component: AiBlockElementShell }),
+  ] as const;
+
+  return {
+    AiBlockKit,
+    AiBlockRefreshProvider,
+    CalloutKit,
+    DateKit,
+    DetailsKit,
+    EmojiKit,
+    FloatingDiscussionKit,
+    FloatingToolbarKit,
+    MarkdownKit,
+    MathKit,
+    MediaKit,
+    TableActiveOverlayGuard,
+    TableKit,
+  };
+}

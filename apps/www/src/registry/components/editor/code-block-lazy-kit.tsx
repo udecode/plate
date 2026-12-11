@@ -1,0 +1,70 @@
+'use client';
+
+import { CodeBlockRules } from 'platejs';
+import {
+  CodeBlockPlugin,
+  CodeHighlightPlugin,
+  EditorElement,
+  type EditorElementProps,
+} from 'platejs/react';
+import * as React from 'react';
+
+import { resolveCodeBlockLanguage } from './code-block-languages';
+import {
+  type LazyComponentLoader,
+  createRetryableLoader,
+} from './lazy-kit-helpers';
+
+const loadDiagramCodeBlockRuntime = createRetryableLoader(
+  () => import('./code-block-diagram-runtime')
+);
+
+export function createLazyCodeBlockKit(
+  options: { lazy?: LazyComponentLoader } = {}
+) {
+  const lazy = options.lazy ?? React.lazy;
+  const LazyDiagramCodeBlockElement = lazy(() =>
+    loadDiagramCodeBlockRuntime().then((m) => ({
+      default: m.DiagramCodeBlockElement,
+    }))
+  );
+
+  function LazyCodeBlockElementShell(
+    props: EditorElementProps<typeof CodeBlockPlugin>
+  ) {
+    return (
+      <React.Suspense
+        fallback={
+          <EditorElement {...props} className="py-1">
+            <pre
+              className="overflow-x-auto rounded-md bg-muted/50 p-4 font-mono text-sm leading-[normal] [tab-size:2]"
+              spellCheck={false}
+            >
+              <code>{props.children}</code>
+            </pre>
+          </EditorElement>
+        }
+      >
+        <LazyDiagramCodeBlockElement {...props} />
+      </React.Suspense>
+    );
+  }
+
+  return [
+    CodeBlockPlugin.configure({
+      component: LazyCodeBlockElementShell,
+      inputRules: [
+        CodeBlockRules.markdown({
+          normalizeLanguage: resolveCodeBlockLanguage,
+          on: 'space',
+        }),
+        CodeBlockRules.markdown({
+          normalizeLanguage: resolveCodeBlockLanguage,
+          on: 'break',
+        }),
+      ],
+      shortcuts: { toggle: { keys: 'mod+alt+digit8' } },
+    }),
+    CodeHighlightPlugin,
+  ];
+}

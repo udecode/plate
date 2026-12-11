@@ -844,7 +844,7 @@ const footnoteMatchBand = (
   return null;
 };
 
-function FootnoteComboboxContent() {
+export function FootnoteComboboxContent() {
   const { read: footnoteApi } = useEditor().plugin(FootnotePlugin);
   const numbering = usePluginStore(FootnotePlugin, (state) => state.numbering);
   const numberingFormat = usePluginStore(

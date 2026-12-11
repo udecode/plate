@@ -2,6 +2,8 @@ import { BaseFieldPlugin, fillsField } from 'platejs/field';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
+import { formatWordFieldFallback } from './word-field-format';
+
 const optionLabel = (
   options:
     | ReadonlyArray<Readonly<{ label: string; value: string }>>
@@ -68,13 +70,7 @@ export function FieldElementStatic(
   } else if (typeof wordInstruction === 'string' && wordInstruction.trim()) {
     const trimmed = wordInstruction.trim();
     const keyword = trimmed.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
-    const argument = trimmed
-      .slice(keyword.length)
-      .trim()
-      .split(/\s+\\/u, 1)[0]
-      ?.trim();
-    shown =
-      keyword === 'PAGE' || keyword === 'NUMPAGES' ? '#' : argument || keyword;
+    shown = formatWordFieldFallback(trimmed, keyword, value);
   }
 
   return (

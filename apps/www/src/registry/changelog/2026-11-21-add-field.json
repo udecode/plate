@@ -19,13 +19,19 @@
   "targets": [
     {
       "name": "field",
-      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/field.tsx",
+        "apps/www/src/registry/components/editor/word-field-format.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },
     {
       "name": "field-static",
-      "files": ["apps/www/src/registry/components/editor/field-static.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/field-static.tsx",
+        "apps/www/src/registry/components/editor/word-field-format.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

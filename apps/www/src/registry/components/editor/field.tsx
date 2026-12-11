@@ -56,6 +56,8 @@ import {
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
+import { formatWordFieldFallback } from './word-field-format';
+
 // Dimmed text on a suggestion's tint falls below 4.5:1, so it stays opaque there.
 const CHIP_NOTE =
   'text-xs opacity-70 [[data-editor-authored-change]>*>&]:opacity-100';
@@ -369,23 +371,6 @@ const saveAnswer = (
     editor.plugin(FieldPlugin).read.field(fieldId)?.node.value,
     value
   );
-
-const formatWordFieldFallback = (
-  instruction: string,
-  keyword: string,
-  value: unknown
-): string => {
-  if (typeof value === 'string' && value.trim().length > 0) return value;
-  if (keyword === 'PAGE' || keyword === 'NUMPAGES') return '#';
-
-  const argument = instruction
-    .slice(keyword.length)
-    .trim()
-    .split(/\s+\\/u, 1)[0]
-    ?.trim();
-
-  return argument || keyword;
-};
 
 const describeWordField = (instruction: string, keyword: string): string => {
   if (keyword === 'PAGE') return 'Page number (updates per page)';
