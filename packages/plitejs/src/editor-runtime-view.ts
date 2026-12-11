@@ -3891,7 +3891,7 @@ const notifyEditorHistoryCoordinatorListeners = (owner: object) => {
   }
 };
 
-const canBindEditorHistoryCoordinator = (editor: Editor): boolean => {
+export const canBindEditorHistoryCoordinator = (editor: Editor): boolean => {
   if (
     !hasEditorRuntime(editor) ||
     getEditorViewLens(editor) !== undefined ||

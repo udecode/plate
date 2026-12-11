@@ -891,7 +891,11 @@ export const runSessionHistoryReplay = ({
                 releaseAdmitted();
                 if (withdrawal.status === 'skipped') {
                   if (singleStep) {
-                    resolve(SKIPPED_HISTORY_RESULT);
+                    resolve(
+                      withdrawal.cascade
+                        ? SKIPPED_HISTORY_RESULT
+                        : SKIPPED_NO_CASCADE_HISTORY_RESULT
+                    );
                     return;
                   }
                   if (!withdrawal.cascade) {

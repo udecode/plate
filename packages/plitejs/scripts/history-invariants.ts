@@ -304,6 +304,45 @@ const cases: CaseEntry[] = [
       assert.equal(editor.read.history.pending(), null);
       markReached('lens:pending-confined');
 
+      // INV-1g: revert MUST check per-entry lens confinement before session-effect checks
+      // so cancelling hidden edits cannot strip owner undos and hidden session steps cannot leak.
+      editor.update({ author: 'hidden-cancel', history: 'new-batch' }, (tx) => {
+        tx.text.insert('+', { at: { offset: 8, path: [1, 0] } });
+      });
+      editor.update({ author: 'hidden-cancel', history: 'new-batch' }, (tx) => {
+        tx.text.delete({
+          at: {
+            anchor: { offset: 8, path: [1, 0] },
+            focus: { offset: 9, path: [1, 0] },
+          },
+        });
+      });
+      const undosBeforeHiddenRevert = editor.read.history().undos.length;
+      assert.deepEqual(
+        publicSensitivityLens.api.history.revert({
+          author: 'hidden-cancel',
+          kind: 'author',
+        }),
+        { reason: 'read-only', status: 'blocked' }
+      );
+      assert.equal(editor.read.history().undos.length, undosBeforeHiddenRevert);
+      // Hidden root session step matched by stepIds MUST return 'read-only', not 'session-effect-unsupported'.
+      blockRootSession = false;
+      assert.deepEqual(
+        editor.api.history.record(sessionEffect, 'hidden-sess'),
+        { status: 'recorded' }
+      );
+      const hiddenSessId = editor.read.history.entries('undo')[0]?.id ?? '';
+      assert.ok(hiddenSessId.length > 0);
+      assert.deepEqual(
+        publicSensitivityLens.api.history.revert({
+          kind: 'stepIds',
+          stepIds: [hiddenSessId],
+        }),
+        { reason: 'read-only', status: 'blocked' }
+      );
+      markReached('lens:revert-blocks-cancelling-hidden-and-session-oracle');
+
       editor.destroy();
     },
   },
@@ -610,6 +649,29 @@ const cases: CaseEntry[] = [
       assert.deepEqual(outcome2, { status: 'applied' });
       assert.equal(readBlockText(editor, 0), 'Init');
       markReached('firstWrite:skipped-cascades');
+
+      // INV-4b: singleStep (HistoryCoordinator) MUST preserve cascade: false on firstWrite withdrawal.
+      const coordFw = createHistoryCoordinator();
+      const detachFw = coordFw.attach('fw-doc', editor);
+      editor.update({ history: 'new-batch' }, (tx) => {
+        tx.text.insert(' keep', { at: { offset: 4, path: [0, 0] } });
+      });
+      const fwCoord = deferred<EditorEffectHistoryReplayResult<string>>();
+      assert.deepEqual(
+        editor.api.history.record(sess, 'w-coord', {
+          firstWrite: fwCoord.promise,
+        }),
+        { status: 'recorded' }
+      );
+      const coordUndoPromise = coordFw.undo();
+      fwCoord.resolve({ cascade: false, reason: 'timeout', status: 'skipped' });
+      const coordOutcome = await coordUndoPromise;
+      assert.equal(coordOutcome.status, 'skipped');
+      assert.equal(readBlockText(editor, 0), 'Init keep');
+      assert.equal(coordFw.canUndo(), true);
+      detachFw();
+      coordFw.destroy();
+      markReached('coordinator:single-step-firstWrite-no-cascade');
 
       editor.destroy();
     },
@@ -930,6 +992,72 @@ const cases: CaseEntry[] = [
       assert.equal(coordMount.canUndo(), false);
       markReached('coordinator:ensureMounted-cancelled-on-clear');
 
+      // INV-D4: replayingKey isolation across clear(key) + failed session head retention + findByEditorId priority.
+      const sessFail = defineEffect<string>({
+        history: 'session',
+        invert: (v) => v,
+        key: 'history-inv.coord-sess-fail',
+      });
+      const ed1 = createEditor({
+        id: 'inv-coord-ed1',
+        initialValue: [paragraph('E1')],
+        plugins: [history()],
+      });
+      const ed2Errors: unknown[] = [];
+      const ed2 = createEditor({
+        id: 'inv-coord-ed2',
+        initialValue: [paragraph('E2')],
+        lifecycleErrorSink: (error) => {
+          ed2Errors.push(error);
+        },
+        plugins: [history()],
+      });
+      const ed1Gate = deferred<EditorEffectHistoryReplayResult<string>>();
+      let ed2ShouldFail = true;
+      ed1.api.history.register(sessFail, {
+        replay: () => ed1Gate.promise,
+      });
+      ed2.api.history.register(sessFail, {
+        replay: (value) => {
+          if (ed2ShouldFail) throw new Error('transient-session-failure');
+          return { status: 'applied', value };
+        },
+      });
+      const coordIso = createHistoryCoordinator();
+      const lensOfEd2 = createEditorView(ed2, {
+        lens: createSensitivityLens({ clearance: { level: 'public' } }),
+      });
+      // Attaching confined lens before owner must not hijack findByEditorId(owner.id).
+      const dLens = coordIso.attach('lens-first', lensOfEd2);
+      const d1Iso = coordIso.attach('doc-1', ed1);
+      const d2Iso = coordIso.attach('doc-2', ed2);
+      ed1.api.history.record(sessFail, 's1');
+      ed2.api.history.record(sessFail, 's2');
+      coordIso.setActive('doc-1');
+      const p1 = coordIso.undo();
+      coordIso.clear('doc-1');
+      coordIso.setActive('doc-2');
+      // Failed session undo keeps head in editor AND in coordinator (retries cleanly once fixed).
+      const failedRes = await coordIso.undo({ editorId: ed2.id });
+      assert.equal(failedRes.status, 'failed');
+      assert.equal(ed2Errors.length, 1);
+      assert.equal(ed2.read.history.hasUndo(), true);
+      assert.equal(coordIso.canUndo({ editorId: ed2.id }), true);
+      ed1Gate.resolve({ status: 'applied', value: 's1' });
+      const p1Res = await p1;
+      assert.equal(p1Res.status, 'skipped');
+      ed2ShouldFail = false;
+      const retryRes = await coordIso.undo({ editorId: ed2.id });
+      assert.equal(retryRes.status, 'applied');
+      assert.equal(coordIso.canUndo({ editorId: ed2.id }), false);
+      d2Iso();
+      d1Iso();
+      dLens();
+      coordIso.destroy();
+      ed1.destroy();
+      ed2.destroy();
+      markReached('coordinator:replayingKey-isolation-and-failed-session-head');
+
       coordMount.destroy();
       coordinator.destroy();
       editorA.destroy();
@@ -1140,6 +1268,7 @@ if (!caseArg) {
     'lens:read-replay-parity',
     'lens:reclassification-hides-deeper-entries',
     'lens:pending-confined',
+    'lens:revert-blocks-cancelling-hidden-and-session-oracle',
     'owners:single-pass-flush-and-lifo',
     'owners:dispose-and-readmit',
     'matchEntry:enforced-at-index-0-skip-mode',
@@ -1148,12 +1277,14 @@ if (!caseArg) {
     'session:cascade-rechecks-matchEntry',
     'firstWrite:skipped-no-cascade',
     'firstWrite:skipped-cascades',
+    'coordinator:single-step-firstWrite-no-cascade',
     'coordinator:view-confinement-enforced',
     'companion:preflight-and-roundtrip',
     'companion:dropped-async-fenced',
     'coordinator:symmetric-attach-refcount',
     'coordinator:clear-key-cancels-scoped-actions',
     'coordinator:ensureMounted-cancelled-on-clear',
+    'coordinator:replayingKey-isolation-and-failed-session-head',
     'settledParts:filters-retained-records',
     'selective:suggesting-card-paste-redo-reject-schema',
     'calibration:all-laws',

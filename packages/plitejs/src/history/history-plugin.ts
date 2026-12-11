@@ -1758,6 +1758,18 @@ const createHistoryPlugin = <
 
         if (matchedIndices.length === 0) return EMPTY_HISTORY_RESULT;
 
+        const lensSession = getViewLensSession(editor);
+
+        if (lensSession) {
+          for (const index of matchedIndices) {
+            if (
+              !isHistoryEntryConfinedToLens(editor, lensSession, entries[index])
+            ) {
+              return Object.freeze({ reason: 'read-only', status: 'blocked' });
+            }
+          }
+        }
+
         for (const index of matchedIndices) {
           if (
             entries[index].batch.effects.some(
@@ -1846,8 +1858,6 @@ const createHistoryPlugin = <
 
           return FAILED_HISTORY_RESULT;
         }
-
-        const lensSession = getViewLensSession(editor);
 
         if (
           lensSession &&

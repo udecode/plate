@@ -11,7 +11,10 @@ import {
   settleMountedEditorHistoryInput,
   withCoordinatorHistoryReplayContext,
 } from '../core/public-state';
-import { registerEditorHistoryCoordinator } from '../editor-runtime-view';
+import {
+  canBindEditorHistoryCoordinator,
+  registerEditorHistoryCoordinator,
+} from '../editor-runtime-view';
 import type {
   AnyEditor,
   Editor,
@@ -110,8 +113,10 @@ export function createHistoryCoordinator(
   let destroyed = false;
   let mutationEpoch = 0;
   let clearAllEpoch = 0;
+  let provisionalClearEpoch = 0;
   let pauseRepeatAfterReveal = false;
   let replayingKey: string | null = null;
+  let replayingRunId = 0;
   let inFlightNode: TimelineNode | null = null;
   let inFlightRemoved = false;
   let nextSeq = 0;
@@ -128,6 +133,10 @@ export function createHistoryCoordinator(
   const clearRun = (runId: number) => {
     if (activeRunId !== runId) return false;
     activeRunId = 0;
+    if (replayingRunId === runId) {
+      replayingKey = null;
+      replayingRunId = 0;
+    }
     inFlightNode = null;
     inFlightRemoved = false;
     busy = false;
@@ -145,12 +154,28 @@ export function createHistoryCoordinator(
     const key = focusOrder.findLast((k) => attached.has(k));
     return key !== undefined ? (attached.get(key) ?? null) : null;
   };
-  const findByEditorId = (editorId: string): Attachment | null =>
-    [...attached.values()].find(
-      (item) =>
-        item.editor.id === editorId ||
+  const findByEditorId = (editorId: string): Attachment | null => {
+    let bindableOwnerMatch: Attachment | null = null;
+    let confinedExactMatch: Attachment | null = null;
+    for (const item of attached.values()) {
+      const bindable = canBindEditorHistoryCoordinator(item.editor);
+      if (bindable && item.editor.id === editorId) return item;
+      if (
+        bindable &&
+        !bindableOwnerMatch &&
         getEditorRuntimeOwner(item.editor).id === editorId
-    ) ?? null;
+      ) {
+        bindableOwnerMatch = item;
+      } else if (
+        !bindable &&
+        !confinedExactMatch &&
+        item.editor.id === editorId
+      ) {
+        confinedExactMatch = item;
+      }
+    }
+    return bindableOwnerMatch ?? confinedExactMatch;
+  };
   const reconcileKey = (
     key: string,
     live?: Readonly<{
@@ -263,31 +288,40 @@ export function createHistoryCoordinator(
     trim(undos);
     reconcileLive(item);
     pauseRepeatAfterReveal = false;
-    const provisionalStepId = observeCommitProvisionalFirstWrite(
-      commit,
-      (end) => {
-        if (destroyed) return;
-        const current = attached.get(item.key);
-        if (!current || current.editor !== item.editor) return;
-        const wasProvisional = provisionalFirstWrites.delete(stepId);
-        if (end === 'confirmed') {
-          if (wasProvisional) {
-            pauseRepeatAfterReveal = false;
-            clearOtherRedos(item.key);
-            redos = [];
-            mutationEpoch += 1;
-          }
-          notify();
-          return;
+    const startClearAll = clearAllEpoch;
+    const startKeyClear = keyClearEpochs.get(item.key) ?? 0;
+    const startProvisionalClear = provisionalClearEpoch;
+    let provisionalStepId: string | null = null;
+    provisionalStepId = observeCommitProvisionalFirstWrite(commit, (end) => {
+      if (destroyed) return;
+      const current = attached.get(item.key);
+      if (!current || current.editor !== item.editor) return;
+      const wasProvisional =
+        provisionalStepId !== null &&
+        provisionalFirstWrites.delete(provisionalStepId);
+      const stillEligible =
+        wasProvisional ||
+        (clearAllEpoch === startClearAll &&
+          (keyClearEpochs.get(item.key) ?? 0) === startKeyClear &&
+          provisionalClearEpoch === startProvisionalClear);
+      if (end === 'confirmed') {
+        if (stillEligible) {
+          pauseRepeatAfterReveal = false;
+          clearOtherRedos(item.key);
+          redos = [];
+          mutationEpoch += 1;
         }
-        reconcileLive(current);
         notify();
+        return;
       }
-    );
+      reconcileLive(current);
+      notify();
+    });
     if (provisionalStepId !== null) {
       provisionalFirstWrites.set(provisionalStepId, item.key);
     } else {
       provisionalFirstWrites.clear();
+      provisionalClearEpoch += 1;
       clearOtherRedos(item.key);
       redos = [];
     }
@@ -379,6 +413,7 @@ export function createHistoryCoordinator(
       node.action.scopeKey !== undefined &&
       (keyClearEpochs.get(node.action.scopeKey) ?? 0) !== keyClear);
   const startEditorReplay = (
+    runId: number,
     target: Attachment,
     direction: 'redo' | 'undo',
     replayOptions?: HistoryReplayOptions,
@@ -387,7 +422,10 @@ export function createHistoryCoordinator(
   ): Promise<StepOutcome> =>
     startEditorHistoryReplay({
       clearReplaying: () => {
-        replayingKey = null;
+        if (replayingRunId === runId) {
+          replayingKey = null;
+          replayingRunId = 0;
+        }
       },
       direction,
       editor: target.editor,
@@ -396,6 +434,7 @@ export function createHistoryCoordinator(
       replayOptions,
       setReplaying: () => {
         replayingKey = target.key;
+        replayingRunId = runId;
       },
     });
   const runAction = (node: ActionNode, direction: 'redo' | 'undo') =>
@@ -439,6 +478,15 @@ export function createHistoryCoordinator(
       });
     }
     const src = direction === 'undo' ? undos : redos;
+    if (status !== 'applied' && status !== 'skipped' && status !== 'empty') {
+      if (picked.kind === 'editor') {
+        reconcileLive(picked.target);
+      } else {
+        const idx = src.indexOf(picked.node);
+        if (idx !== -1) src.splice(idx, 1);
+      }
+      return settle(runId, direction, 'failed', picked.node?.entry);
+    }
     const idx = picked.node ? src.indexOf(picked.node) : -1;
     if (idx !== -1) src.splice(idx, 1);
     if (status === 'skipped' || status === 'empty') {
@@ -469,9 +517,6 @@ export function createHistoryCoordinator(
       }
       if (picked.node) return 'continue';
       return Object.freeze({ status: 'empty' });
-    }
-    if (status !== 'applied') {
-      return settle(runId, direction, 'failed', picked.node?.entry);
     }
     let settledNode: TimelineNode = picked.node as TimelineNode;
     if (picked.kind === 'editor') {
@@ -582,6 +627,7 @@ export function createHistoryCoordinator(
           return {
             ...next,
             promise: startEditorReplay(
+              runId,
               next.target,
               direction,
               replayOptions,
@@ -654,6 +700,7 @@ export function createHistoryCoordinator(
             continue;
           }
           const outcome = await startEditorReplay(
+            runId,
             mountedTarget,
             direction,
             replayOptions,
@@ -826,6 +873,7 @@ export function createHistoryCoordinator(
           ),
         dispatchFromEditable: (direction, ctx) => {
           if (destroyed) return false;
+          if (busy) return true;
           if (!ctx.editorId) touchFocus(key);
           const opts = ctx.editorId ? { editorId: ctx.editorId } : undefined;
           withCoordinatorHistoryReplayContext(
@@ -906,6 +954,7 @@ export function createHistoryCoordinator(
       if (destroyed) return action.id ?? '';
       pauseRepeatAfterReveal = false;
       provisionalFirstWrites.clear();
+      provisionalClearEpoch += 1;
       clearOtherRedos();
       const { clearRedos, id } = recordCoordinatorAction<
         ActionNode,

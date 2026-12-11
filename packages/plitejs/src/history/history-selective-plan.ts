@@ -454,15 +454,15 @@ export const readRevertRoots = (
 
     for (const index of matchedIndices) {
       if (
-        entries[index].batch.effects.some(
-          (effect) => getEffectTypeRuntime(effect.type).history === 'session'
-        )
+        lensSession &&
+        !isHistoryEntryConfinedToLens(editor, lensSession, entries[index])
       ) {
         return 'blocked';
       }
       if (
-        lensSession &&
-        !isHistoryEntryConfinedToLens(editor, lensSession, entries[index])
+        entries[index].batch.effects.some(
+          (effect) => getEffectTypeRuntime(effect.type).history === 'session'
+        )
       ) {
         return 'blocked';
       }

@@ -29,7 +29,7 @@ const outcome = result.status === "pending" ? await result.settled : result;
 editor.update({ history: "skip" }).text.insert("draft");
 ```
 
-`maxDepth` defaults to `100` and `newBatchDelay` defaults to `500` milliseconds. Document batches apply synchronously and return `{ status: "applied" }` or `{ status: "empty" }`. A batch with a live-session effect returns `{ status: "pending", settled }` while its async owner finishes; editing, selection, and collaboration continue during that wait.
+`maxDepth` defaults to `100` and `newBatchDelay` defaults to `500` milliseconds. Document batches apply synchronously and return `{ status: "applied" }`, `{ status: "empty" }`, `{ status: "blocked", reason }`, `{ status: "busy" }`, or `{ status: "failed" }`. A batch with a live-session effect returns `{ status: "pending", settled }` while its async owner finishes; editing, selection, and collaboration continue during that wait.
 
 Control grouping per update with `editor.update({ history: "isolate" | "skip" | "merge" | "new-batch" }, fn)` or inside a transaction with `tx.history.isolate()`, `tx.history.skip()`, `tx.history.merge()`, and `tx.history.newBatch()`.
 
@@ -75,7 +75,7 @@ function DatabaseSurface({ databaseId }: { databaseId: string }) {
 }
 ```
 
-`useGlobalHistoryShortcuts` stacks mounted scopes in LIFO order with focus and pointer promotion (so a drawer or side peek supersedes the background editor automatically and never leaks into it), and respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`, `select`), nested editable hosts, ARIA/Radix blocking overlays, IME composition, read-only views, and Shadow DOM / iframe `ownerDocument` isolation. Use `data-editor-history="surface"` on detached panels or toolbars outside `scope` (native inputs inside them keep browser undo; add `data-editor-history-editor={editor.id}` when multiple editors share a document), `data-editor-history="text"` on text controls recorded in session history, and `data-editor-history="ignore"` to opt a subtree out (`allowOutsideScope`, `allowTextTarget`, and `blockWhen` remain available for custom predicates). Route an embedded widget's undo through `useForeignSurface` (`mode: "host"` with optional `matchTopEntry`, or `mode: "local"` with custom `undo`/`redo`).
+`useGlobalHistoryShortcuts` stacks mounted scopes in LIFO order with focus and pointer promotion (so a drawer or side peek supersedes the background editor automatically and never leaks into it), and respects `useForeignSurface` boundaries, native form controls (`input`, `textarea`, `select`), nested editable hosts, ARIA/Radix blocking overlays, IME composition, read-only views, and Shadow DOM / iframe `ownerDocument` isolation. Use `data-editor-history="surface"` on detached panels or toolbars outside `scope` (native inputs inside them keep browser undo; add `data-editor-history-editor={editor.id}` when multiple editors share a document), `data-editor-history="text"` on text controls recorded in session history, and `data-editor-history="ignore"` to opt a subtree out (`allowInOverlay`, `allowOutsideScope`, `allowTextTarget`, `blockWhen`, `enabled`, `filter`, `focusPolicy`, and `targetDocument` remain available for custom routing). Route an embedded widget's undo through `useForeignSurface` (`mode: "host"` with optional `matchTopEntry`, or `mode: "local"` with custom `undo`/`redo`).
 
 ## External session history
 
@@ -227,6 +227,8 @@ const historyCoordinator = createHistoryCoordinator({
     await navigateToDocument(key);
     return "revealed";
   },
+  id: "workspace-history",
+  maxRetainedBytes: 4 * 1024 * 1024,
   maxRetainedEditors: 24,
   onStep: ({ direction, entry, status }) => {
     if (status === "applied" && entry.kind === "action" && entry.label) {

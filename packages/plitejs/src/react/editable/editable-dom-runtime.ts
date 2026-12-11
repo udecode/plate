@@ -2444,6 +2444,8 @@ export class EditableDOMRuntime {
     const { history } = replayEditor.api as { history?: HistoryApi };
 
     if (!history) {
+      onStarted?.(false);
+
       return { reason: 'not-installed', status: 'unavailable' };
     }
 

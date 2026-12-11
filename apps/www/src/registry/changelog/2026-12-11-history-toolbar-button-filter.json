@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-11-history-toolbar-button-filter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-11-history-toolbar-button-filter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-11",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Forward filter and onMissingParent options in UndoToolbarButton and RedoToolbarButton",
+  "targets": [
+    {
+      "name": "history-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/history-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-11-history-toolbar-forward-filter-onmissingparent-options-c00851af",
+      "kind": "fix",
+      "summary": "Forward filter and onMissingParent options in UndoToolbarButton and RedoToolbarButton",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["history-toolbar-button"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-11",
+          "entry": "2026-12-11-history-toolbar-button-filter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

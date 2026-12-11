@@ -13,12 +13,16 @@ const UNDO_KEYS = 'mod+z';
 
 export function RedoToolbarButton({
   editor,
+  filter,
   focusPolicy,
+  onMissingParent,
   root,
   ...props
 }: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
   const { canRedo, pending, redo } = useEditorHistory(
-    editor ? { editor, focusPolicy } : { focusPolicy, root }
+    editor
+      ? { editor, filter, focusPolicy, onMissingParent }
+      : { filter, focusPolicy, onMissingParent, root }
   );
   const buttonProps = { tooltip: 'Redo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, REDO_KEYS);
@@ -38,12 +42,16 @@ export function RedoToolbarButton({
 
 export function UndoToolbarButton({
   editor,
+  filter,
   focusPolicy,
+  onMissingParent,
   root,
   ...props
 }: React.ComponentProps<typeof ToolbarButton> & UseEditorHistoryOptions) {
   const { canUndo, pending, undo } = useEditorHistory(
-    editor ? { editor, focusPolicy } : { focusPolicy, root }
+    editor
+      ? { editor, filter, focusPolicy, onMissingParent }
+      : { filter, focusPolicy, onMissingParent, root }
   );
   const buttonProps = { tooltip: 'Undo', ...props };
   const shortcutProps = useShortcutProps(buttonProps, UNDO_KEYS);
