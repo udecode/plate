@@ -11,9 +11,9 @@ description: 运行 Plate Business 核心可组合安全内核，提供线上脱
 
 - **脱敏与作用域镜头同步（`redaction`、`scoped-lens`、`raster-redaction`）：** 覆盖只读/建议/编辑 WebSocket 协作者的线上级部分树与子块文本脱敏、授权令牌切换围栏、光标屏蔽、写入约束与纯 TypeScript PNG 像素级烧毁。
 - **分享与评论治理（`doc-share`、`comments`）：** 角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出门禁、零泄露命名版本历史、评论引用过滤与内部伦理隔离墙。
-- **审批、治理与锁定（`approvals`、`governance`）：** 修订版锁定审批与签名回执、CODEOWNERS 法定人数、职责分离、内容时效验证、服务端锁权限门禁与 21 CFR Part 11 追加写审计链。
-- **工作区查询、文件与同步（`workspace-query`、`workspace-blobs`、`workspace-sync`）：** FTS5/JSON1 查询 ACL 与签名游标、`blob:<sha256>` 上传隔离与零去重探测、Workspace Shape ACL、分支重构锁与本地 E2EE 密钥纪元校验。
-- **发布源、打印、幻灯片与护栏（`docs-feed`、`print-chrome`、`deck`、`guardrails`）：** 零泄露 `/llms.txt` 与 `.md` 源、Print Chrome 密级页眉页脚与行号锁、查看者水印、幻灯片脱敏及抗绕过合规护栏。
+- **审批与锁定（`approvals`）：** 修订版锁定审批、签名比对回执、职责分离与服务端锁权限门禁。
+- **工作区查询（`workspace-query`）：** FTS5/JSON1 查询 ACL、签名游标与 `k`-匿名性聚合防推断守卫。
+- **洁净导出入口（`export-clean`）：** 独立 `security-kernel/export-clean` 导出入口，按需加载 Markdown/HTML/DOCX 序列化而不拖重核心同步 Worker。
 - **共享基础层（`stores`、`ssrf`、`webhooks`、`canonical`）：** PostgreSQL / Cloudflare D1 WORM SHA-256 审计存储、防 SSRF/3xx 跳转守卫、Standard Webhooks 验签助手与规范化 JSON 编码。
 
 ## 组合扩展示例

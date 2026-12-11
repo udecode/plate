@@ -1,6 +1,6 @@
 ---
 title: Security Kernel
-description: Run the core composable Plate Business security kernel for wire redaction, scoped-lens sync, doc share, approvals, guardrails, workspace ACLs, and audit chains.
+description: Run the core composable Plate Business security kernel for wire redaction, scoped-lens sync, doc share, approvals, workspace query ACLs, and audit chains.
 ---
 
 <BusinessModuleInfo name="security-kernel" />
@@ -11,9 +11,9 @@ description: Run the core composable Plate Business security kernel for wire red
 
 - **Redaction & scoped-lens sync (`redaction`, `scoped-lens`, `raster-redaction`):** Wire-level `projectRead` and single-room `lens` partial-tree and sub-block text masking for live `read`, `suggest`, and `edit` WebSocket peers, grant-transition token fencing, presence coordinate masking, write confinement, and pure-TypeScript PNG pixel burning with metadata chunk stripping.
 - **Sharing & comment governance (`doc-share`, `comments`):** Role-scoped share link ACLs, suggest-only Commenter admission fencing, active peer eviction on link revocation, server-enforced export blocks, zero-oracle Named Version History, redacted comment quote filtering, and internal ethical walls.
-- **Approvals, governance & locks (`approvals`, `governance`):** Revision-pinned approvals with single-use signed receipts, CODEOWNERS quorum checks, separation of duties, Verified freshness TTLs, lock and unlock authority checks on `SyncServerOptions.onAdmit`, and 21 CFR Part 11 append-only chains.
-- **Workspace query, blobs & sync (`workspace-query`, `workspace-blobs`, `workspace-sync`):** Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards, `blob:<sha256>` ACLs and upload quarantine with zero cross-tenant dedup oracles and legal-hold GC protection, Workspace Shape ACL filtering, branch review inbox refactor locks, and local E2EE `KeyEpochRecord` enforcement.
-- **Feeds, print, decks & guardrails (`docs-feed` / `print-chrome` / `deck` / `guardrails`):** Zero-oracle `/llms.txt` and `.md` feeds, Print Chrome classification header/footer and legal line-number locks, viewer watermarks, redacted slide deck projection, and evasion-resistant compliance guardrails.
+- **Approvals & locks (`approvals`):** Revision-pinned approvals with single-use signed receipts, signed `.docx`/change-request comparison receipts, separation of duties, and lock/unlock authority checks on `SyncServerOptions.onAdmit`.
+- **Workspace query (`workspace-query`):** Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards.
+- **Clean document export (`export-clean`):** Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers.
 - **Shared primitives (`stores`, `ssrf`, `webhooks`, `canonical`):** PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding.
 
 ## Composing extensions

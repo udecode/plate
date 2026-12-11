@@ -9,9 +9,9 @@ description: 通过 withVerticalSecurity(policy) 扩展安全内核，覆盖条�
 
 ## 包含的策略模块
 
-- **治理与法务：** `playbooks`、`procedures`、`templates`（案件隔离墙、条款锁、Stop-Step 流程、固定条款保护与顺序签署封签）。
-- **本地优先知识库与 Git：** `markdown-vault`、`gitsync`、`e2ee-recovery`（`CloudSafe` Frontmatter 门禁、目录权威锁、Git 合并前密钥扫描与 M-of-N 受托人恢复）。
-- **语音、音频与发布：** `doc-audio`、`voice-compliance`、`citations`、`emailpress`、`format-transfer`（TTS 前脱敏与缓存重投影、双端同意与零音频销毁、引文语料溯源、付费墙隔离与风格迁移防金丝雀泄漏）。
+- **治理、护栏与法务：** `governance`、`guardrails`、`playbooks`、`procedures`、`templates`（CODEOWNERS 法定人数与 21 CFR Part 11 审计链、抗绕过合规护栏、案件隔离墙、条款锁、Stop-Step 流程、固定条款保护与顺序签署封签）。
+- **本地优先同步、文件、知识库与 Git：** `workspace-sync`、`workspace-blobs`、`markdown-vault`、`gitsync`、`e2ee-recovery`（Workspace Shape ACL、分支重构锁、本地 E2EE 密钥纪元、`blob:<sha256>` 上传隔离与防去重探测、`CloudSafe` Frontmatter 门禁、目录权威锁、Git 合并前密钥扫描与 M-of-N 受托人恢复）。
+- **语音、音频与发布：** `docs-feed`、`print-chrome`、`deck`、`doc-audio`、`voice-compliance`、`citations`、`emailpress`、`format-transfer`（零泄露 `/llms.txt` 源、Print Chrome 密级页眉页脚与水印、幻灯片脱敏、TTS 前脱敏与缓存重投影、双端同意与零音频销毁、引文语料溯源、付费墙隔离与风格迁移防金丝雀泄漏）。
 - **画布、连接器与迁移：** `board-canvas`、`smart-chips`、`workspace-migration`（白板叠层隔离、按查看者隔离 OAuth 密钥库与写回 ACL、批量迁移隔离与自动 DLP 标记）。
 - **工作区图谱、AI 区块与手写：** `synced-components`、`sources`、`tabs`、`agent-access-grant`、`ai-blocks`、`ink-loop`（多根同步组件与标签页 ACL、按页智能体授权、AI Block 注入防护与修订锁定手写审阅门禁）。
 
