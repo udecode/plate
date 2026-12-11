@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.49
+
+### Patch Changes
+
+- [`8749612`](https://github.com/udecode/plate/commit/8749612066eefae21229b004741c39404c38a775) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `createDatabaseRuntime` to `platejs/database` for transport-agnostic per-database FIFO mutation queuing, optimistic snapshot patching, cell and structural undo/redo replay, abort reconciliation, and queue-head autofill revalidation.
+  - Enforce single-deadline admission queuing in `createDatabaseHistory().createAction` and add queue-head `revalidate` support to `createDatabaseAutoUpdateController` commits.
+
 ## 54.0.0-beta.48
 
 ## 54.0.0-beta.47

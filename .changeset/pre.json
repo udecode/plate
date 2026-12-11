@@ -282,6 +282,7 @@
     "platejs-copilot-streaming",
     "platejs-database-autofill-auto-update",
     "platejs-database-entrypoint",
+    "platejs-database-runtime",
     "platejs-database-views-calculate-autofill",
     "platejs-date-html-utc",
     "platejs-declarative-dom-spec",
