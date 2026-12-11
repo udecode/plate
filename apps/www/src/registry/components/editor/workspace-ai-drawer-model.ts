@@ -968,6 +968,9 @@ export const TABLE_SEPARATOR_ROW_RE =
   /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/gm;
 export const HORIZONTAL_RULE_LINE_RE = /^\s*(?:[-*_]\s*){3,}$/gm;
 export const TABLE_ALIGNMENT_TOKEN_RE = /(?:^|\s):?-{3,}:?(?=\s|$)/g;
+const SNIPPET_BLOCK_PREFIX_RE = /^\s*(?:#{1,6}(?=\s|$)|>+\s?|\*\s+)/gm;
+const SNIPPET_ESCAPE_OR_SYNTAX_RE =
+  /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])|(\|+)|([`~]+)|(?<![\p{L}\p{N}])(?:\*+|_+)(?=\S)|(?<=\S)(?:\*+|_+)(?![\p{L}\p{N}])/gu;
 
 /** Strips raw Markdown syntax and table-alignment separator dashes from plain excerpts. */
 export const sanitizePlainSnippet = (raw: string): string =>
@@ -975,8 +978,14 @@ export const sanitizePlainSnippet = (raw: string): string =>
     .replaceAll(TABLE_SEPARATOR_ROW_RE, ' ')
     .replaceAll(HORIZONTAL_RULE_LINE_RE, ' ')
     .replaceAll(/```[^\n]*/g, ' ')
-    .replaceAll(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replaceAll(/[#>*_`|~]+/g, ' ')
+    .replaceAll(/\\\r?\n/g, ' ')
+    .replaceAll(/(?<!\\)!?\[((?:\\.|[^\]])*)\]\([^)]*\)/g, '$1')
+    .replaceAll(SNIPPET_BLOCK_PREFIX_RE, ' ')
+    .replaceAll(
+      SNIPPET_ESCAPE_OR_SYNTAX_RE,
+      (_match, escaped: string | undefined, spaced: string | undefined) =>
+        escaped ?? (spaced ? ' ' : '')
+    )
     .replaceAll(TABLE_ALIGNMENT_TOKEN_RE, ' ')
     .replaceAll(/\s+/g, ' ')
     .trim();
