@@ -130,36 +130,52 @@ const resolvePartialSliceRange = (
 ): readonly [number, number] | null => {
   if (copied.sliceRange) {
     const [rawStart, rawEnd] = copied.sliceRange;
+    const isFresh =
+      copied.sourceText === undefined
+        ? copy.text.slice(rawStart, rawEnd) === copied.text
+        : copied.sourceText.slice(rawStart, rawEnd) === copied.text;
 
-    if (copy.text.slice(rawStart, rawEnd) === copied.text) {
-      return [rawStart, rawEnd];
-    }
-    if (copied.sourceText !== undefined) {
-      const alignment = diffInkCopy(copy, {
-        text: copied.sourceText,
-        ...(liveSourceVoids === undefined ? {} : { voids: liveSourceVoids }),
-      });
-      const mapAt = (off: number) => {
-        const s = alignment?.stretches.find(
-          (x) => off >= x.bStart && off <= x.bStart + x.length
-        );
-
-        return s ? s.aStart + (off - s.bStart) : null;
-      };
-      const start = mapAt(rawStart);
-      const end = mapAt(rawEnd);
-
+    if (isFresh) {
       if (
-        start !== null &&
-        end !== null &&
-        end >= start &&
-        copy.text.slice(start, end) === copied.text
+        (copied.sourceText === undefined || copied.sourceText === copy.text) &&
+        copy.text.slice(rawStart, rawEnd) === copied.text
       ) {
-        return [start, end];
+        return [rawStart, rawEnd];
       }
-    }
+      if (copied.sourceText !== undefined) {
+        const alignment = diffInkCopy(copy, {
+          text: copied.sourceText,
+          ...(liveSourceVoids === undefined ? {} : { voids: liveSourceVoids }),
+        });
+        const mapStart = (off: number) => {
+          const s = alignment?.stretches.find(
+            (x) => off >= x.bStart && off < x.bStart + x.length
+          );
 
-    return null;
+          return s ? s.aStart + (off - s.bStart) : null;
+        };
+        const mapEnd = (off: number) => {
+          const s = alignment?.stretches.find(
+            (x) => off > x.bStart && off <= x.bStart + x.length
+          );
+
+          return s ? s.aStart + (off - s.bStart) : null;
+        };
+        const start = mapStart(rawStart);
+        const end = mapEnd(rawEnd);
+
+        if (
+          start !== null &&
+          end !== null &&
+          end >= start &&
+          copy.text.slice(start, end) === copied.text
+        ) {
+          return [start, end];
+        }
+      }
+
+      return null;
+    }
   }
 
   for (let from = 0; from <= copy.text.length - copied.text.length;) {
@@ -337,10 +353,29 @@ export const collectSelectedInkBlocks = (
     }
   }
 
-  const withMeta = (block: InkClipboardBlockRef): InkSelectedClipboardBlock => {
+  const withMeta = (
+    block: InkClipboardBlockRef,
+    targetText = block.text
+  ): InkSelectedClipboardBlock => {
     const ranged = rangeMetaById.get(block.id);
 
-    if (ranged) return { ...block, ...ranged };
+    if (ranged) {
+      const matchingRange =
+        ranged.sliceRange &&
+        ranged.sourceText.slice(ranged.sliceRange[0], ranged.sliceRange[1]) ===
+          targetText
+          ? ranged.sliceRange
+          : undefined;
+
+      return {
+        ...block,
+        ...(matchingRange ? { sliceRange: matchingRange } : {}),
+        sourceText: ranged.sourceText,
+        ...(ranged.sourceVoids !== undefined
+          ? { sourceVoids: ranged.sourceVoids }
+          : {}),
+      };
+    }
     const liveNode = state.nodes.byId?.(block.id)?.node;
 
     if (!liveNode) return block;
@@ -355,7 +390,7 @@ export const collectSelectedInkBlocks = (
 
   const fromSlice = collectLowestInkBlocks(sliceContent, state.schema);
 
-  if (fromSlice.length > 0) return fromSlice.map(withMeta);
+  if (fromSlice.length > 0) return fromSlice.map((block) => withMeta(block));
   if (!at) return [];
 
   const sourceNodes = SelectionApi.isNode(at)
@@ -371,14 +406,17 @@ export const collectSelectedInkBlocks = (
   const sliceFragments = collectLeafInkNodes(sliceContent, state.schema, false);
 
   return sliceFragments.length === sourceBlocks.length
-    ? sourceBlocks.map((block, index) => ({
-        ...withMeta(block),
-        text: sliceFragments[index].text,
-        ...(sliceFragments[index].voids !== undefined
-          ? { voids: sliceFragments[index].voids }
-          : {}),
-      }))
-    : sourceBlocks.map(withMeta);
+    ? sourceBlocks.map((block, index) => {
+        const fragment = sliceFragments[index];
+        const { voids: _sourceVoids, ...base } = withMeta(block, fragment.text);
+
+        return {
+          ...base,
+          text: fragment.text,
+          ...(fragment.voids !== undefined ? { voids: fragment.voids } : {}),
+        };
+      })
+    : sourceBlocks.map((block) => withMeta(block));
 };
 
 export const buildInkClipboardPayloadFromBlocks = (

@@ -69,6 +69,7 @@ import {
   writeEncodedMark,
 } from './inkCodec.internal';
 import {
+  flushPendingConvergedInkReconcile,
   hasPendingInkLifecycle,
   type LifecycleTx,
   reconcileInkLifecycle,
@@ -821,6 +822,8 @@ export const BaseInkPlugin = definePlugin('ink', {
         commit.tags.includes('history-isolate')
       ) {
         scheduleConvergedInkReconcile(editor, commit, isInkWriteBlocked);
+      } else {
+        flushPendingConvergedInkReconcile(editor, isInkWriteBlocked);
       }
     },
     transactionChange: ({ after, before, change, changed, editor, tx }) => {

@@ -70,11 +70,15 @@ type IndexedBlock = Readonly<{
   from: number;
   id: string;
   node: Node;
+  path: Path;
   to: number;
 }>;
 
 const pendingLifecycles = new WeakMap<object, LifecycleOp[]>();
-const pendingRemoteCandidates = new WeakMap<object, Set<string>>();
+const pendingRemoteCandidates = new WeakMap<
+  object,
+  { ids: Set<string>; scheduled: boolean }
+>();
 
 const asNode = (n: unknown): Node | undefined =>
   ElementApi.isElement(n) || TextApi.isText(n) ? n : undefined;
@@ -93,7 +97,7 @@ const lowestBlockAt = (
     const id = idOf(node);
 
     if (node && id && ElementApi.isElement(node) && !schema.isInline(node)) {
-      return { from: entry.from, id, node, to: entry.to };
+      return { from: entry.from, id, node, path: entry.path, to: entry.to };
     }
   }
 
@@ -115,6 +119,12 @@ const findOpenedTextBlockId = (
   excludeId: string,
   schema: Schema
 ): string | undefined => {
+  const atEnd = lowestBlockAt(index, to, schema);
+
+  if (atEnd && atEnd.id !== excludeId && isTextBlock(schema, atEnd.node)) {
+    return atEnd.id;
+  }
+
   let openedId: string | undefined;
 
   index.elementsOpeningIn(from, to, (raw) => {
@@ -524,7 +534,7 @@ export const recordInkTransactionChange = ({
       const end = at + tokenSizeOf(n);
 
       if (isTextBlock(tx.schema, n) && s.toA < end) {
-        merged = { from: at, id, node: n, to: end };
+        merged = { from: at, id, node: n, path: [], to: end };
       } else if (end <= s.toA) {
         emitRemove(id);
       }
@@ -974,7 +984,6 @@ const reconcileRemoteCandidates = (
       readEffectiveDigitized(editor, digitized, id) !== undefined;
 
     if (ops.length > 0) {
-      if (!tx) return true;
       const wm = toWorkingMark(decoded, rec.points, copies, isDigitized);
 
       if (!wm) continue;
@@ -988,12 +997,9 @@ const reconcileRemoteCandidates = (
           splitStart: s.splitAt,
         });
       }
-      if (
-        wm.changed &&
-        !wm.dropped &&
-        wm.blocks.length > 0 &&
-        encodeAndWriteWorkingMark(tx, wm)
-      ) {
+      if (!wm.changed || wm.dropped || wm.blocks.length === 0) continue;
+      if (!tx) return true;
+      if (encodeAndWriteWorkingMark(tx, wm)) {
         for (const cid of copiesOf(rec) ?? []) supersededCopies.add(cid);
       }
     } else if (
@@ -1014,6 +1020,79 @@ const reconcileRemoteCandidates = (
   }
 
   return supersededCopies.size > 0;
+};
+
+const enqueuePendingRemoteReconcile = (
+  editor: Editor,
+  candidates: ReadonlySet<string>,
+  isWriteBlocked: (editor: RuntimeAnyEditor) => boolean
+): void => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+  let state = pendingRemoteCandidates.get(owner);
+
+  if (candidates.size > 0) {
+    if (!state) {
+      state = { ids: new Set(), scheduled: false };
+      pendingRemoteCandidates.set(owner, state);
+    }
+    for (const id of candidates) state.ids.add(id);
+  }
+  if (!state || state.ids.size === 0 || state.scheduled) return;
+
+  state.scheduled = true;
+  queueMicrotask(() => {
+    const current = pendingRemoteCandidates.get(owner);
+
+    if (!current) return;
+    current.scheduled = false;
+    if (current.ids.size === 0) {
+      pendingRemoteCandidates.delete(owner);
+
+      return;
+    }
+    if (isWriteBlocked(editor)) return;
+
+    const batch = [...current.ids];
+
+    pendingRemoteCandidates.delete(owner);
+    try {
+      const hasWork = editor.read((view) =>
+        reconcileRemoteCandidates(
+          editor,
+          view.value(),
+          view.nodes.byId,
+          view.schema,
+          batch
+        )
+      );
+
+      if (!hasWork) return;
+      editor.update.result((tx) => {
+        tx.tags.add('history-skip');
+        reconcileRemoteCandidates(
+          editor,
+          tx.value(),
+          tx.nodes.byId,
+          tx.schema,
+          batch,
+          tx
+        );
+      });
+    } catch {
+      // Editor may have been destroyed before the microtask ran.
+    }
+  });
+};
+
+export const flushPendingConvergedInkReconcile = (
+  editor: Editor,
+  isWriteBlocked: (editor: RuntimeAnyEditor) => boolean
+): void => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+
+  if (pendingRemoteCandidates.has(owner)) {
+    enqueuePendingRemoteReconcile(editor, new Set(), isWriteBlocked);
+  }
 };
 
 export const scheduleConvergedInkReconcile = (
@@ -1049,6 +1128,7 @@ export const scheduleConvergedInkReconcile = (
     commit.changed.hasAny('structure')
   ) {
     const { schema } = editor.read;
+    const isStructure = commit.changed.hasAny('structure');
     const collectIdx = (
       idx: ReturnType<typeof readCommitRootIndex>,
       from: number,
@@ -1059,11 +1139,42 @@ export const scheduleConvergedInkReconcile = (
       if (to > from) addBlock(lowestBlockAt(idx, to - 1, schema)?.id);
       idx.elementsOpeningIn(from, to, (raw) => addBlock(idOf(asNode(raw))));
     };
+    const addPrecedingSiblings = (
+      idx: ReturnType<typeof readCommitRootIndex>,
+      pos: number,
+      root: string | undefined
+    ) => {
+      if (!idx) return;
+      const seenAnchors = new Set<string>();
+
+      for (const probe of pos > 0 ? [pos, pos - 1] : [pos]) {
+        const anchor = lowestBlockAt(idx, probe, schema);
+
+        if (!anchor || anchor.path.length === 0 || seenAnchors.has(anchor.id)) {
+          continue;
+        }
+        seenAnchors.add(anchor.id);
+
+        const siblings = childrenAtParent(afterDoc, anchor.path, root);
+        const anchorIndex = anchor.path.at(-1);
+
+        if (!siblings || anchorIndex === undefined) continue;
+        for (let step = 0; step <= 8 && anchorIndex - step >= 0; step += 1) {
+          addBlock(idOf(siblings[anchorIndex - step]));
+        }
+      }
+    };
 
     visitDocumentChangeSections(commit.changes, (s) => {
       if (s.kind === 'properties') return;
+      const aIdx = readCommitRootIndex(afterDoc, s.root);
+
       collectIdx(readCommitRootIndex(beforeDoc, s.root), s.fromA, s.toA);
-      collectIdx(readCommitRootIndex(afterDoc, s.root), s.fromB, s.toB);
+      collectIdx(aIdx, s.fromB, s.toB);
+      if (isStructure) {
+        addPrecedingSiblings(aIdx, s.fromB, s.root);
+        if (s.toB > s.fromB) addPrecedingSiblings(aIdx, s.toB, s.root);
+      }
     });
   }
 
@@ -1082,49 +1193,5 @@ export const scheduleConvergedInkReconcile = (
     if (copyRec && typeof copyRec.block === 'string') addBlock(copyRec.block);
   }
 
-  if (candidates.size === 0) return;
-
-  const owner = getInternalEditorRuntimeOwner(editor);
-  const existing = pendingRemoteCandidates.get(owner);
-
-  if (existing) {
-    for (const id of candidates) existing.add(id);
-
-    return;
-  }
-
-  pendingRemoteCandidates.set(owner, candidates);
-  queueMicrotask(() => {
-    const batch = pendingRemoteCandidates.get(owner);
-
-    pendingRemoteCandidates.delete(owner);
-    if (!batch || batch.size === 0 || isWriteBlocked(editor)) return;
-
-    try {
-      const hasWork = editor.read((state) =>
-        reconcileRemoteCandidates(
-          editor,
-          state.value(),
-          state.nodes.byId,
-          state.schema,
-          batch
-        )
-      );
-
-      if (!hasWork) return;
-      editor.update.result((tx) => {
-        tx.tags.add('history-skip');
-        reconcileRemoteCandidates(
-          editor,
-          tx.value(),
-          tx.nodes.byId,
-          tx.schema,
-          batch,
-          tx
-        );
-      });
-    } catch {
-      // Editor may have been destroyed before the microtask ran.
-    }
-  });
+  enqueuePendingRemoteReconcile(editor, candidates, isWriteBlocked);
 };
