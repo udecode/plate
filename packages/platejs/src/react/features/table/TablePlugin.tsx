@@ -793,7 +793,6 @@ function TableSelectionAttributesSync({
         continue;
       }
 
-      const isAnchor = cellAnchor === tableView.anchor;
       let edges: string | undefined;
 
       if (!isTableBlockSelection) {
@@ -807,7 +806,6 @@ function TableSelectionAttributesSync({
       }
 
       nextApplied.set(cellEl, {
-        ...(isAnchor ? { caretColor: true } : {}),
         cellSelected: true,
         ...(edges ? { edges } : {}),
       });
@@ -819,21 +817,29 @@ function TableSelectionAttributesSync({
       tableView.complete &&
       hasExpandedCellSelection &&
       tableView.bounds.maxRow > tableView.bounds.minRow;
+    const caretTarget = htmlTable ?? tableEl;
 
-    if (
-      isTableBlockSelection ||
-      hasExpandedCellSelection ||
-      hasMultiRowSelection
-    ) {
-      if (tableEl) {
-        nextApplied.set(tableEl, {
-          ...(isTableBlockSelection ? { blockSelected: true } : {}),
-          ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
-          ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
-        });
-      } else {
-        missingDom = true;
+    if (tableEl) {
+      const tableAttrs: AppliedTableSelectionAttrs = {
+        ...(isTableBlockSelection ? { blockSelected: true } : {}),
+        ...(caretTarget === tableEl ? { caretColor: true } : {}),
+        ...(hasExpandedCellSelection ? { expandedSelection: true } : {}),
+        ...(hasMultiRowSelection ? { multiRowSelection: true } : {}),
+      };
+
+      if (
+        tableAttrs.blockSelected ||
+        tableAttrs.caretColor ||
+        tableAttrs.expandedSelection ||
+        tableAttrs.multiRowSelection
+      ) {
+        nextApplied.set(tableEl, tableAttrs);
       }
+      if (caretTarget && caretTarget !== tableEl) {
+        nextApplied.set(caretTarget, { caretColor: true });
+      }
+    } else {
+      missingDom = true;
     }
 
     if (
