@@ -932,6 +932,7 @@
     "plitejs-unknown-element-attributes-type",
     "plitejs-unknown-records-tolerance",
     "plitejs-unsync-undo-focus",
+    "plitejs-v4-carrier-and-diff-fixes",
     "plitejs-v4-rebase-and-mouseup-selection-import",
     "plitejs-v4-rebase-id-collision-and-records-view",
     "plitejs-v4-rebase-parity-and-id-preservation",
