@@ -4536,6 +4536,58 @@ const checkRelapseInvariants = () => {
         composed
       );
     }
+
+    // Relapse Guard 36: History/replay remove_node absorbs descendant text
+    // edits instead of escalating target-deleted, while bare sync rebase still
+    // escalates.
+    {
+      const containerBase: JsonEditorValue = {
+        children: [
+          p('keep', 'stay'),
+          {
+            children: [
+              {
+                children: [p('cell_p', 'ab')],
+                id: 'cell1',
+                type: 'tableCell',
+              },
+            ],
+            id: 'row1',
+            type: 'tableRow',
+          },
+        ],
+      };
+      const remRow: readonly V4Step[] = [{ id: 'row1', op: 'remove_node' }];
+      const peerInsert: readonly V4Step[] = [
+        { offset: 1, op: 'insert_text', target: 'cell_p', text: 'X' },
+      ];
+      const peerDelete: readonly V4Step[] = [
+        { length: 1, offset: 0, op: 'delete_text', target: 'cell_p' },
+      ];
+
+      for (const policy of ['history', 'replay'] as const) {
+        for (const peerEdit of [peerInsert, peerDelete]) {
+          const res = rebaseV4Changes(containerBase, peerEdit, remRow, {
+            policy,
+          });
+
+          assert.equal(res.ok, true, `expected ${policy} rebase to converge`);
+          if (res.ok) {
+            assert.deepEqual(res.aPrime, []);
+            assert.deepEqual(res.bPrime, remRow);
+            assert.deepEqual(
+              applyV4Steps(applyV4Steps(containerBase, peerEdit), res.bPrime),
+              applyV4Steps(applyV4Steps(containerBase, remRow), res.aPrime)
+            );
+          }
+        }
+      }
+
+      const bare = rebaseV4Changes(containerBase, peerInsert, remRow);
+
+      assert.equal(bare.ok, false);
+      if (!bare.ok) assert.equal(bare.reason, 'target-deleted');
+    }
   }
 };
 
@@ -5167,5 +5219,5 @@ const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=35 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=36 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

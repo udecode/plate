@@ -2126,7 +2126,10 @@ export const transformV4StepPair = (
         if (
           options?.policy &&
           !remIsA &&
-          (other.op === 'set_props' || other.op === 'format_text')
+          (other.op === 'set_props' ||
+            other.op === 'format_text' ||
+            other.op === 'delete_text' ||
+            (other.op === 'insert_text' && other.target !== rem.id))
         ) {
           return okPair([], [rem]);
         }
