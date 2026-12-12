@@ -183,6 +183,7 @@ export const differences = (from, minus, coveredBy) =>
  * }} options Baseline comparison options.
  */
 export function enforceBaseline({
+  base = process.env.PLATE_BASELINE_BASE || 'HEAD',
   coveredBy,
   describe = (key) => key,
   file,
@@ -193,9 +194,9 @@ export function enforceBaseline({
   newFindingsHelp,
   root = repoRoot,
   rules,
+  writeIfUnchanged = true,
 }) {
   const old = readBaseline(file, root);
-  const base = process.env.PLATE_BASELINE_BASE || 'HEAD';
   const resolved = spawnSync(
     'git',
     ['rev-parse', '--verify', '--quiet', `${base}^{commit}`],
@@ -330,6 +331,9 @@ export function enforceBaseline({
       ];
     })
   );
+  if (!writeIfUnchanged && dropped === 0 && downgraded === 0) {
+    return 0;
+  }
   writeBaseline(file, lowered, root);
   console.info(
     downgraded > 0
