@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-12-diff-auto-scroll-active-change",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-12-diff-auto-scroll-active-change.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-12",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Scroll active change into view on DocumentDiff mount and pin diff controls in ArtifactSandboxPane",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-12-diff-scroll-active-change-into-c99da52f",
+      "kind": "fix",
+      "summary": "Scroll active change into view on DocumentDiff mount and pin diff controls in ArtifactSandboxPane",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff", "artifact-sandbox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-12",
+          "entry": "2026-12-12-diff-auto-scroll-active-change",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

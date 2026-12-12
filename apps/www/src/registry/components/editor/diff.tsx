@@ -194,13 +194,119 @@ const closeOverRequired = (
 };
 
 const prefersReducedMotion = () =>
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  typeof window !== 'undefined' &&
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-const scrollToElement = (element: Element | null | undefined) => {
+const scrollToElement = (
+  element: Element | null | undefined,
+  behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+) => {
   element?.scrollIntoView({
-    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-    block: 'nearest',
+    behavior,
+    block: 'center',
+    inline: 'nearest',
   });
+};
+
+const findScrollParent = (element: Element): HTMLElement | null => {
+  let current = element.parentElement;
+
+  while (
+    current &&
+    current !== document.body &&
+    current !== document.documentElement
+  ) {
+    const { overflowY } = getComputedStyle(current);
+
+    if (
+      (overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay') &&
+      current.scrollHeight > current.clientHeight + 1
+    ) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+
+  return null;
+};
+
+const isVisibleWithin = (element: Element, container: HTMLElement) => {
+  const containerRect = container.getBoundingClientRect();
+  const targetRect = element.getBoundingClientRect();
+
+  if (targetRect.height <= 0) return false;
+  if (targetRect.height >= containerRect.height) {
+    return (
+      targetRect.top <= containerRect.top + 48 &&
+      targetRect.bottom >= containerRect.bottom - 48
+    );
+  }
+
+  return (
+    targetRect.top >= containerRect.top &&
+    targetRect.bottom <= containerRect.bottom
+  );
+};
+
+const scrollElementInContainer = (
+  element: Element,
+  container: HTMLElement,
+  behavior: ScrollBehavior
+) => {
+  const containerRect = container.getBoundingClientRect();
+  const targetRect = element.getBoundingClientRect();
+  const relativeTop = targetRect.top - containerRect.top + container.scrollTop;
+  const offset =
+    targetRect.height < container.clientHeight
+      ? (container.clientHeight - targetRect.height) / 2
+      : 24;
+  const maxScroll = Math.max(
+    0,
+    container.scrollHeight - container.clientHeight
+  );
+  const nextTop = Math.min(maxScroll, Math.max(0, relativeTop - offset));
+
+  if (behavior === 'smooth' && typeof container.scrollTo === 'function') {
+    container.scrollTo({ behavior: 'smooth', top: nextTop });
+  } else {
+    container.scrollTop = nextTop;
+  }
+};
+
+const scrollHunkGroups = (
+  groups: ReadonlyArray<readonly HTMLElement[]>,
+  {
+    behavior,
+    containOnly,
+    onlyIfHidden = false,
+  }: Readonly<{
+    behavior: ScrollBehavior;
+    containOnly: boolean;
+    onlyIfHidden?: boolean;
+  }>
+) => {
+  const scrolledContainers = new Set<HTMLElement>();
+
+  for (const group of groups) {
+    const target =
+      group.find((element) => element.getBoundingClientRect().height > 0) ??
+      group[0];
+
+    if (!target) continue;
+
+    const scrollParent = findScrollParent(target);
+
+    if (scrollParent) {
+      if (scrolledContainers.has(scrollParent)) continue;
+      scrolledContainers.add(scrollParent);
+      if (onlyIfHidden && isVisibleWithin(target, scrollParent)) continue;
+      scrollElementInContainer(target, scrollParent, behavior);
+    } else if (!containOnly) {
+      scrollToElement(target, behavior);
+    }
+  }
 };
 
 const textSides = {
@@ -2521,6 +2627,7 @@ export function DocumentDiff({
     /** Change id of each split hunk; inline hunks carry none. */
     ids: ReadonlyArray<string | null>;
     importedIds: ReadonlySet<string>;
+    scrollSource: 'mount' | 'user';
   }> | null>(null);
 
   const importedIds = result?.importedIds;
@@ -2640,6 +2747,7 @@ export function DocumentDiff({
               count,
               ids: collected.map(({ id }) => id),
               importedIds,
+              scrollSource: 'mount',
             }
           : null
       );
@@ -2658,14 +2766,32 @@ export function DocumentDiff({
         }
       }
     });
+
+    if (!hunks) return undefined;
+
+    const groups = hunksRef.current[hunks.active] ?? [];
+    const containOnly = hunks.scrollSource === 'mount';
+    const behavior: ScrollBehavior =
+      containOnly || prefersReducedMotion() ? 'auto' : 'smooth';
+
+    scrollHunkGroups(groups, { behavior, containOnly });
+
+    if (!containOnly) return undefined;
+
+    const frame = requestAnimationFrame(() => {
+      scrollHunkGroups(groups, {
+        behavior: 'auto',
+        containOnly: true,
+        onlyIfHidden: true,
+      });
+    });
+
+    return () => cancelAnimationFrame(frame);
   }, [hunks]);
 
   const activateHunk = (active: number) => {
     if (!hunks) return;
-    setHunks({ ...hunks, active });
-    for (const group of hunksRef.current[active] ?? []) {
-      scrollToElement(group[0]);
-    }
+    setHunks({ ...hunks, active, scrollSource: 'user' });
   };
 
   const navigateHunk = (direction: -1 | 1) => {
@@ -2801,12 +2927,12 @@ export function DocumentDiff({
 
   return (
     <div
-      className={cn('min-w-0 space-y-2 outline-none', className)}
+      className={cn('flex min-w-0 flex-col gap-2 outline-none', className)}
       data-slot="document-diff"
       ref={containerRef}
       tabIndex={-1}
     >
-      <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+      <div className="flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2">
         <span aria-live="polite" className="text-xs text-muted-foreground">
           {result?.error
             ? 'Comparison failed'
@@ -2879,116 +3005,121 @@ export function DocumentDiff({
         )}
       </div>
 
-      {result?.error ? (
-        <Alert
-          className="border-destructive/30"
-          data-slot="document-diff-error"
-          variant="destructive"
-        >
-          <TriangleAlertIcon />
-          <AlertTitle>Couldn&apos;t compare document versions</AlertTitle>
-          <AlertDescription className="gap-3">
-            <p
-              className="line-clamp-2 text-muted-foreground"
-              title={result.error}
-            >
-              This version couldn&apos;t be compared right now. Retry or return
-              to Edit.
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                className="text-foreground"
-                data-slot="document-diff-retry"
-                onClick={handleRetry}
-                size="sm"
-                type="button"
-                variant="outline"
+      <div
+        className="min-h-0 flex-1 space-y-2 overflow-y-auto"
+        data-slot="document-diff-body"
+      >
+        {result?.error ? (
+          <Alert
+            className="border-destructive/30"
+            data-slot="document-diff-error"
+            variant="destructive"
+          >
+            <TriangleAlertIcon />
+            <AlertTitle>Couldn&apos;t compare document versions</AlertTitle>
+            <AlertDescription className="gap-3">
+              <p
+                className="line-clamp-2 text-muted-foreground"
+                title={result.error}
               >
-                <RotateCcwIcon className="size-3.5" />
-                Retry
-              </Button>
-              {onBackToEdit ? (
+                This version couldn&apos;t be compared right now. Retry or
+                return to Edit.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   className="text-foreground"
-                  data-slot="document-diff-back"
-                  onClick={onBackToEdit}
+                  data-slot="document-diff-retry"
+                  onClick={handleRetry}
                   size="sm"
                   type="button"
-                  variant="ghost"
+                  variant="outline"
                 >
-                  Back to Edit
+                  <RotateCcwIcon className="size-3.5" />
+                  Retry
                 </Button>
-              ) : null}
-            </div>
-          </AlertDescription>
-        </Alert>
-      ) : comparison && committedEditor && isSplit ? (
-        <SplitDiffView
-          afterLabel={afterLabel}
-          beforeLabel={beforeLabel}
-          comparison={comparison}
-          contentClassName={contentClassName}
-          contextBlocks={context}
-          editor={committedEditor}
-          expanded={expanded}
-          onContainerRef={hunkContainerRef}
-          onExpand={expandFold}
-          onFoldRuns={reportFoldRuns}
-        />
-      ) : comparison && committedEditor ? (
-        <div
-          key="unified"
-          ref={setUnifiedContainer}
-          className={cn('relative', activeHunkClassName, foldClassName)}
-          data-inline-diff={comparison.id}
-        >
-          <EditorRoot
-            key={editorKeyOf(committedEditor)}
+                {onBackToEdit ? (
+                  <Button
+                    className="text-foreground"
+                    data-slot="document-diff-back"
+                    onClick={onBackToEdit}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Back to Edit
+                  </Button>
+                ) : null}
+              </div>
+            </AlertDescription>
+          </Alert>
+        ) : comparison && committedEditor && isSplit ? (
+          <SplitDiffView
+            afterLabel={afterLabel}
+            beforeLabel={beforeLabel}
+            comparison={comparison}
+            contentClassName={contentClassName}
+            contextBlocks={context}
             editor={committedEditor}
-            readOnly
-          >
-            <EditorContent
-              aria-label="Document diff"
-              className={cn(
-                diffContentClassName,
-                inlineDiffClassName,
-                contentClassName
-              )}
-            />
-          </EditorRoot>
-          <FoldButtons
+            expanded={expanded}
+            onContainerRef={hunkContainerRef}
             onExpand={expandFold}
-            rects={unifiedFoldRects}
-            side={0}
+            onFoldRuns={reportFoldRuns}
           />
-        </div>
-      ) : comparison ? (
-        <Diff
-          comparison={comparison}
-          onSelectionChange={handleSelectionChange}
-        />
-      ) : (
-        <p className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground">
-          Comparing documents…
-        </p>
-      )}
-
-      {showInspector && comparison && committedEditor && (
-        <details className="rounded-md border">
-          <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
-            Inspect structured diff ({changeCount}{' '}
-            {changeCount === 1 ? 'group' : 'groups'})
-          </summary>
-          <div className="border-t p-3">
-            <Diff
-              activeChangeId={activeChangeId}
-              comparison={comparison}
-              onSelectChange={selectChange}
-              onSelectionChange={handleSelectionChange}
+        ) : comparison && committedEditor ? (
+          <div
+            key="unified"
+            ref={setUnifiedContainer}
+            className={cn('relative', activeHunkClassName, foldClassName)}
+            data-inline-diff={comparison.id}
+          >
+            <EditorRoot
+              key={editorKeyOf(committedEditor)}
+              editor={committedEditor}
+              readOnly
+            >
+              <EditorContent
+                aria-label="Document diff"
+                className={cn(
+                  diffContentClassName,
+                  inlineDiffClassName,
+                  contentClassName
+                )}
+              />
+            </EditorRoot>
+            <FoldButtons
+              onExpand={expandFold}
+              rects={unifiedFoldRects}
+              side={0}
             />
           </div>
-        </details>
-      )}
+        ) : comparison ? (
+          <Diff
+            comparison={comparison}
+            onSelectionChange={handleSelectionChange}
+          />
+        ) : (
+          <p className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground">
+            Comparing documents…
+          </p>
+        )}
+
+        {showInspector && comparison && committedEditor && (
+          <details className="rounded-md border">
+            <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
+              Inspect structured diff ({changeCount}{' '}
+              {changeCount === 1 ? 'group' : 'groups'})
+            </summary>
+            <div className="border-t p-3">
+              <Diff
+                activeChangeId={activeChangeId}
+                comparison={comparison}
+                onSelectChange={selectChange}
+                onSelectionChange={handleSelectionChange}
+              />
+            </div>
+          </details>
+        )}
+      </div>
     </div>
   );
 }

@@ -773,7 +773,12 @@ export function ArtifactSandboxPane({
         />
       </header>
       <div
-        className="relative min-h-0 flex-1 overflow-auto bg-muted/40"
+        className={cn(
+          'relative min-h-0 flex-1 bg-muted/40',
+          tab === 'diff' && previousHtml !== undefined
+            ? 'overflow-hidden'
+            : 'overflow-auto'
+        )}
         data-slot="artifact-sandbox-body"
       >
         {refusal ? (
@@ -891,7 +896,7 @@ export function ArtifactSandboxPane({
               afterLabel="Current"
               before={toCodeDocument(previousHtml)}
               beforeLabel="Previous"
-              className="bg-background p-3"
+              className="h-full bg-background p-3"
               defaultView="unified"
               identity="authoritative"
               onBackToEdit={() => setTab('code')}
