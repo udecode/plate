@@ -62,6 +62,7 @@ export {
 } from 'plitejs/pagination/react';
 export {
   type PageBox,
+  type PageBoxMargins,
   PageOverlay,
   type PageOverlayAnchor,
   type PageOverlayProps,

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-12-page-vertical-ruler-scroll-sync",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-12-page-vertical-ruler-scroll-sync.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-12",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Sync PageVerticalRuler and PageRuler with active visible page scroll bounds via usePageBox",
+  "targets": [
+    {
+      "name": "page-ruler",
+      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-12-page-ruler-sync-pageverticalruler-pageruler-active-37436405",
+      "kind": "fix",
+      "summary": "Sync PageVerticalRuler and PageRuler with active visible page scroll bounds via usePageBox",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-12",
+          "entry": "2026-12-12-page-vertical-ruler-scroll-sync",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

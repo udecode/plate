@@ -21,6 +21,14 @@ const FIXED_WILL_CHANGE_RE =
   /\b(?:backdrop-filter|filter|perspective|transform)\b/;
 const OVERFLOW_CLIP_RE = /\b(?:auto|clip|hidden|scroll)\b/;
 
+/** Rendered margin thickness on each side of a page in viewport CSS pixels. */
+export type PageBoxMargins = Readonly<{
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}>;
+
 /**
  * Reactive viewport geometry for one page's rendered sheet and content box
  * (or the editable's inner content box in pageless mode).
@@ -30,6 +38,8 @@ export type PageBox = Readonly<{
   clipRect: ViewportRect | null;
   /** Rendered viewport rect of the page's inner content box (inside margins and header/footer). */
   contentRect: ViewportRect;
+  /** Rendered margin thickness on each side of the page in viewport CSS pixels. */
+  margins: PageBoxMargins;
   /** Active layout mode of the measured editor surface. */
   mode: 'paged' | 'pageless';
   /** Zero-based page index (`0` in pageless mode). */
@@ -54,8 +64,13 @@ export type UsePageBoxOptions = Readonly<{
   editableRef?: React.RefObject<HTMLElement | null>;
   /** Suspend observers and return `null` when `false`. Defaults to `true`. */
   enabled?: boolean;
-  /** Pin to a specific zero-based page index; omit to track the active selection page (falling back to `0`). */
-  pageIndex?: number;
+  /**
+   * Which page to measure: a zero-based page number pins that page, `'active'`
+   * (default) tracks the active selection page (falling back to `0`), and
+   * `'visible'` tracks the page with the largest visible overlap in the
+   * enclosing scroll area.
+   */
+  pageIndex?: number | 'active' | 'visible';
 }>;
 
 /** Which measured box a `PageOverlay` aligns and bounds itself to. */
@@ -78,8 +93,13 @@ export type PageOverlayProps = Readonly<{
   editableRef?: React.RefObject<HTMLElement | null>;
   /** Suspend measurement and render nothing when `false`. Defaults to `true`. */
   enabled?: boolean;
-  /** Pin to a specific zero-based page index; omit to track the active selection page (falling back to `0`). */
-  pageIndex?: number;
+  /**
+   * Which page to anchor to: a zero-based page number pins that page,
+   * `'active'` (default) tracks the active selection page (falling back to `0`),
+   * and `'visible'` tracks the page with the largest visible overlap in the
+   * enclosing scroll area.
+   */
+  pageIndex?: number | 'active' | 'visible';
   style?: React.CSSProperties;
 }> &
   Readonly<Record<`data-${string}`, string | undefined>>;
@@ -126,6 +146,13 @@ const isSameViewportRect = (
     a.width === b.width &&
     a.height === b.height);
 
+const isSamePageBoxMargins = (a: PageBoxMargins, b: PageBoxMargins): boolean =>
+  a === b ||
+  (a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom &&
+    a.left === b.left);
+
 const isSamePageBox = (a: PageBox | null, b: PageBox | null): boolean =>
   a === b ||
   (a !== null &&
@@ -135,11 +162,33 @@ const isSamePageBox = (a: PageBox | null, b: PageBox | null): boolean =>
     a.scaleX === b.scaleX &&
     a.scaleY === b.scaleY &&
     a.trapped === b.trapped &&
+    isSamePageBoxMargins(a.margins, b.margins) &&
     isSameViewportRect(a.pageRect, b.pageRect) &&
     isSameViewportRect(a.contentRect, b.contentRect) &&
     isSameViewportRect(a.clipRect, b.clipRect) &&
     isSameViewportRect(a.visiblePageRect, b.visiblePageRect) &&
     isSameViewportRect(a.visibleContentRect, b.visibleContentRect));
+
+const createPageBoxMargins = (
+  pageRect: ViewportRect,
+  contentRect: ViewportRect
+): PageBoxMargins =>
+  Object.freeze({
+    bottom: Math.max(0, pageRect.bottom - contentRect.bottom),
+    left: Math.max(0, contentRect.left - pageRect.left),
+    right: Math.max(0, pageRect.right - contentRect.right),
+    top: Math.max(0, contentRect.top - pageRect.top),
+  });
+
+const resolveConnectedEditable = (
+  primary: HTMLElement | null,
+  fallback: HTMLElement | null
+): HTMLElement | null => {
+  if (primary?.isConnected) return primary;
+  if (fallback?.isConnected) return fallback;
+
+  return primary ?? fallback;
+};
 
 const intersectViewportRect = (
   a: ViewportRect,
@@ -302,22 +351,32 @@ const measureClipRect = (
   return createViewportRect(left, top, right, bottom);
 };
 
-const findPageSurface = (
-  editable: HTMLElement,
-  pageIndex: number
-): Readonly<{
-  pageSurface: HTMLElement | null;
-  surfacesContainer: HTMLElement | null;
-}> => {
+const findPageSurfacesContainer = (
+  editable: HTMLElement
+): HTMLElement | null => {
   const shell = editable.closest<HTMLElement>(
     '[data-editor-pagination-shell="true"]'
   );
 
-  if (!shell) return { pageSurface: null, surfacesContainer: null };
-
-  const surfacesContainer = shell.querySelector<HTMLElement>(
-    ':scope > [data-editor-page-surfaces="true"]'
+  return (
+    shell?.querySelector<HTMLElement>(
+      ':scope > [data-editor-page-surfaces="true"]'
+    ) ?? null
   );
+};
+
+const findPageSurface = (
+  editable: HTMLElement,
+  pageIndex: number,
+  knownContainer?: HTMLElement | null
+): Readonly<{
+  pageSurface: HTMLElement | null;
+  surfacesContainer: HTMLElement | null;
+}> => {
+  const surfacesContainer =
+    knownContainer === undefined
+      ? findPageSurfacesContainer(editable)
+      : knownContainer;
   const pageSurface =
     surfacesContainer?.querySelector<HTMLElement>(
       `:scope > [data-editor-page-surface="true"][data-editor-page-index="${pageIndex}"]`
@@ -326,113 +385,213 @@ const findPageSurface = (
   return { pageSurface, surfacesContainer };
 };
 
-const measurePageBox = ({
+type SinglePageGeometry = Readonly<{
+  pageIndex: number;
+  pageRect: ViewportRect;
+  pageSurface: HTMLElement | null;
+  scaleX: number;
+  scaleY: number;
+}>;
+
+const measurePagedSheetGeometry = ({
   editable,
   layout,
   pageIndex,
+  surfacesContainer,
+}: Readonly<{
+  editable: HTMLElement;
+  layout: PageLayoutSnapshot;
+  pageIndex: number;
+  surfacesContainer: HTMLElement | null;
+}>): SinglePageGeometry | null => {
+  const page = layout.pages[pageIndex];
+
+  if (!page) return null;
+
+  const { pageSurface } = findPageSurface(
+    editable,
+    pageIndex,
+    surfacesContainer
+  );
+  const surfaceDomRect = pageSurface?.getBoundingClientRect();
+
+  if (surfaceDomRect && surfaceDomRect.width > 0 && surfaceDomRect.height > 0) {
+    const pageRect = createViewportRect(
+      surfaceDomRect.left,
+      surfaceDomRect.top,
+      surfaceDomRect.right,
+      surfaceDomRect.bottom
+    );
+
+    return {
+      pageIndex,
+      pageRect,
+      pageSurface,
+      scaleX: page.width > 0 ? normalizeScale(pageRect.width / page.width) : 1,
+      scaleY:
+        page.height > 0 ? normalizeScale(pageRect.height / page.height) : 1,
+    };
+  }
+
+  const containerDomRect = surfacesContainer?.getBoundingClientRect();
+
+  if (
+    containerDomRect &&
+    containerDomRect.width > 0 &&
+    containerDomRect.height > 0
+  ) {
+    const surfaceWidth = layout.pages.reduce(
+      (max, item) => Math.max(max, item.width),
+      page.width
+    );
+    const lastPage = layout.pages.at(-1);
+    const totalHeight = lastPage ? lastPage.top + lastPage.height : page.height;
+    const scaleX =
+      surfaceWidth > 0
+        ? normalizeScale(containerDomRect.width / surfaceWidth)
+        : 1;
+    const scaleY =
+      totalHeight > 0
+        ? normalizeScale(containerDomRect.height / totalHeight)
+        : scaleX;
+    const pageLeft =
+      containerDomRect.left + ((surfaceWidth - page.width) / 2) * scaleX;
+    const pageTop = containerDomRect.top + page.top * scaleY;
+
+    return {
+      pageIndex,
+      pageRect: createViewportRect(
+        pageLeft,
+        pageTop,
+        pageLeft + page.width * scaleX,
+        pageTop + page.height * scaleY
+      ),
+      pageSurface,
+      scaleX,
+      scaleY,
+    };
+  }
+
+  const editableDomRect = editable.getBoundingClientRect();
+
+  if (editableDomRect.width <= 0 || editableDomRect.height <= 0) {
+    return null;
+  }
+
+  const scaleX =
+    page.width > 0 ? normalizeScale(editableDomRect.width / page.width) : 1;
+  const scaleY =
+    editable.offsetHeight > 0
+      ? normalizeScale(editableDomRect.height / editable.offsetHeight)
+      : scaleX;
+  const pageTop = editableDomRect.top + page.top * scaleY;
+
+  return {
+    pageIndex,
+    pageRect: createViewportRect(
+      editableDomRect.left,
+      pageTop,
+      editableDomRect.left + page.width * scaleX,
+      pageTop + page.height * scaleY
+    ),
+    pageSurface,
+    scaleX,
+    scaleY,
+  };
+};
+
+const measurePageBox = ({
+  editable,
+  fallbackPageIndex,
+  layout,
+  pageIndex,
+  trackVisible,
   trap,
 }: Readonly<{
   editable: HTMLElement;
+  fallbackPageIndex: number;
   layout: PageLayoutSnapshot | null;
   pageIndex: number;
+  trackVisible: boolean;
   trap: HTMLElement | null;
-}>): PageBox | null => {
+}>): Readonly<{
+  box: PageBox | null;
+  pageSurface: HTMLElement | null;
+}> => {
   const doc = editable.ownerDocument;
   const view = doc.defaultView;
   const trapped = trap !== null;
 
   if (layout && layout.pages.length > 0) {
-    const page = layout.pages[pageIndex];
+    const clipRect = measureClipRect(editable, doc);
+    const surfacesContainer = findPageSurfacesContainer(editable);
+    let chosen: SinglePageGeometry | null = null;
 
-    if (!page) return null;
+    if (trackVisible) {
+      let bestOverlap = 0;
 
-    const { pageSurface, surfacesContainer } = findPageSurface(
-      editable,
-      pageIndex
-    );
-    let pageRect: ViewportRect | null = null;
-    let scaleX = 1;
-    let scaleY = 1;
+      for (let idx = 0; idx < layout.pages.length; idx += 1) {
+        const candidate = measurePagedSheetGeometry({
+          editable,
+          layout,
+          pageIndex: idx,
+          surfacesContainer,
+        });
 
-    const surfaceDomRect = pageSurface?.getBoundingClientRect();
+        if (!candidate) continue;
 
-    if (
-      surfaceDomRect &&
-      surfaceDomRect.width > 0 &&
-      surfaceDomRect.height > 0
-    ) {
-      pageRect = createViewportRect(
-        surfaceDomRect.left,
-        surfaceDomRect.top,
-        surfaceDomRect.right,
-        surfaceDomRect.bottom
-      );
-      scaleX = page.width > 0 ? normalizeScale(pageRect.width / page.width) : 1;
-      scaleY =
-        page.height > 0 ? normalizeScale(pageRect.height / page.height) : 1;
-    } else {
-      const containerDomRect = surfacesContainer?.getBoundingClientRect();
-
-      if (
-        containerDomRect &&
-        containerDomRect.width > 0 &&
-        containerDomRect.height > 0
-      ) {
-        const surfaceWidth = layout.pages.reduce(
-          (max, item) => Math.max(max, item.width),
-          page.width
-        );
-        const lastPage = layout.pages.at(-1);
-        const totalHeight = lastPage
-          ? lastPage.top + lastPage.height
-          : page.height;
-
-        scaleX =
-          surfaceWidth > 0
-            ? normalizeScale(containerDomRect.width / surfaceWidth)
-            : 1;
-        scaleY =
-          totalHeight > 0
-            ? normalizeScale(containerDomRect.height / totalHeight)
-            : scaleX;
-
-        const pageLeft =
-          containerDomRect.left + ((surfaceWidth - page.width) / 2) * scaleX;
-        const pageTop = containerDomRect.top + page.top * scaleY;
-
-        pageRect = createViewportRect(
-          pageLeft,
-          pageTop,
-          pageLeft + page.width * scaleX,
-          pageTop + page.height * scaleY
-        );
-      } else {
-        const editableDomRect = editable.getBoundingClientRect();
-
-        if (editableDomRect.width <= 0 || editableDomRect.height <= 0) {
-          return null;
+        if (!clipRect) {
+          if (idx === fallbackPageIndex || chosen === null) {
+            chosen = candidate;
+            if (idx === fallbackPageIndex) break;
+          }
+          continue;
         }
 
-        scaleX =
-          page.width > 0
-            ? normalizeScale(editableDomRect.width / page.width)
-            : 1;
-        scaleY =
-          editable.offsetHeight > 0
-            ? normalizeScale(editableDomRect.height / editable.offsetHeight)
-            : scaleX;
+        const overlap =
+          Math.min(candidate.pageRect.bottom, clipRect.bottom) -
+          Math.max(candidate.pageRect.top, clipRect.top);
 
-        const pageTop = editableDomRect.top + page.top * scaleY;
-
-        pageRect = createViewportRect(
-          editableDomRect.left,
-          pageTop,
-          editableDomRect.left + page.width * scaleX,
-          pageTop + page.height * scaleY
-        );
+        if (
+          overlap > bestOverlap + 0.5 ||
+          (overlap > 0 &&
+            Math.abs(overlap - bestOverlap) <= 0.5 &&
+            idx === fallbackPageIndex)
+        ) {
+          bestOverlap = overlap;
+          chosen = candidate;
+        }
       }
+
+      if (!chosen) {
+        const safeFallback = Math.max(
+          0,
+          Math.min(fallbackPageIndex, layout.pages.length - 1)
+        );
+
+        chosen = measurePagedSheetGeometry({
+          editable,
+          layout,
+          pageIndex: safeFallback,
+          surfacesContainer,
+        });
+      }
+    } else {
+      chosen = measurePagedSheetGeometry({
+        editable,
+        layout,
+        pageIndex,
+        surfacesContainer,
+      });
     }
 
+    if (!chosen) return { box: null, pageSurface: null };
+
+    const page = layout.pages[chosen.pageIndex];
+
+    if (!page) return { box: null, pageSurface: null };
+
+    const { pageRect, scaleX, scaleY } = chosen;
     const contentLeft = pageRect.left + page.contentRect.left * scaleX;
     const contentTop = pageRect.top + page.contentRect.top * scaleY;
     const contentRect = createViewportRect(
@@ -441,28 +600,31 @@ const measurePageBox = ({
       contentLeft + page.contentRect.width * scaleX,
       contentTop + page.contentRect.height * scaleY
     );
-    const clipRect = measureClipRect(editable, doc);
 
-    return Object.freeze({
-      clipRect,
-      contentRect,
-      mode: 'paged' as const,
-      pageIndex,
-      pageRect,
-      scaleX,
-      scaleY,
-      trapped,
-      visibleContentRect: intersectViewportRect(contentRect, clipRect),
-      visiblePageRect: intersectViewportRect(pageRect, clipRect),
-    });
+    return {
+      box: Object.freeze({
+        clipRect,
+        contentRect,
+        margins: createPageBoxMargins(pageRect, contentRect),
+        mode: 'paged' as const,
+        pageIndex: chosen.pageIndex,
+        pageRect,
+        scaleX,
+        scaleY,
+        trapped,
+        visibleContentRect: intersectViewportRect(contentRect, clipRect),
+        visiblePageRect: intersectViewportRect(pageRect, clipRect),
+      }),
+      pageSurface: chosen.pageSurface,
+    };
   }
 
-  if (pageIndex !== 0) return null;
+  if (!trackVisible && pageIndex !== 0) return { box: null, pageSurface: null };
 
   const editableDomRect = editable.getBoundingClientRect();
 
   if (editableDomRect.width <= 0 || editableDomRect.height <= 0) {
-    return null;
+    return { box: null, pageSurface: null };
   }
 
   const trapDomRect = trap ? trap.getBoundingClientRect() : null;
@@ -506,18 +668,22 @@ const measurePageBox = ({
   );
   const clipRect = measureClipRect(editable, doc);
 
-  return Object.freeze({
-    clipRect,
-    contentRect,
-    mode: 'pageless' as const,
-    pageIndex: 0,
-    pageRect,
-    scaleX,
-    scaleY,
-    trapped,
-    visibleContentRect: intersectViewportRect(contentRect, clipRect),
-    visiblePageRect: intersectViewportRect(pageRect, clipRect),
-  });
+  return {
+    box: Object.freeze({
+      clipRect,
+      contentRect,
+      margins: createPageBoxMargins(pageRect, contentRect),
+      mode: 'pageless' as const,
+      pageIndex: 0,
+      pageRect,
+      scaleX,
+      scaleY,
+      trapped,
+      visibleContentRect: intersectViewportRect(contentRect, clipRect),
+      visiblePageRect: intersectViewportRect(pageRect, clipRect),
+    }),
+    pageSurface: null,
+  };
 };
 
 const usePageBoxMeasurement = (
@@ -525,7 +691,10 @@ const usePageBoxMeasurement = (
 ): PageBoxMeasurement => {
   const editor = useEditor();
   const enabled = options?.enabled ?? true;
-  const explicitPageIndex = options?.pageIndex;
+  const pageTarget = options?.pageIndex ?? 'active';
+  const explicitPageIndex =
+    typeof pageTarget === 'number' ? pageTarget : undefined;
+  const trackVisible = pageTarget === 'visible';
   const resolvedEditableRef = useResolvedEditableRef(options?.editableRef);
   const fallbackEditable = useEditorEditableElement(editor);
   const layout = usePageLayout(resolvedEditableRef);
@@ -550,16 +719,18 @@ const usePageBoxMeasurement = (
     resolvedEditableRef
   );
 
+  const fallbackPageIndex = activeLocation?.pageIndex ?? 0;
   const targetPageIndex =
-    explicitPageIndex !== undefined
-      ? explicitPageIndex
-      : (activeLocation?.pageIndex ?? 0);
+    explicitPageIndex !== undefined ? explicitPageIndex : fallbackPageIndex;
 
   const [measurement, setMeasurement] =
     useState<PageBoxMeasurement>(EMPTY_MEASUREMENT);
 
   useLayoutEffect(() => {
-    const editable = resolvedEditableRef.current ?? fallbackEditable;
+    const editable = resolveConnectedEditable(
+      resolvedEditableRef.current,
+      fallbackEditable
+    );
 
     if (!enabled || !editable) {
       setMeasurement((current) =>
@@ -574,22 +745,26 @@ const usePageBoxMeasurement = (
     const doc = editable.ownerDocument;
     const view = doc.defaultView;
     let resizeObserver: ResizeObserver | null = null;
+    let observedEditable: HTMLElement | null = null;
     let observedTrap: HTMLElement | null = null;
     let observedSurface: HTMLElement | null = null;
 
     const disconnectResize = () => {
       resizeObserver?.disconnect();
       resizeObserver = null;
+      observedEditable = null;
       observedTrap = null;
       observedSurface = null;
     };
 
     const attachResize = (
+      currentEditable: HTMLElement,
       trap: HTMLElement | null,
       pageSurface: HTMLElement | null
     ) => {
       if (
         resizeObserver &&
+        observedEditable === currentEditable &&
         observedTrap === trap &&
         observedSurface === pageSurface
       ) {
@@ -597,18 +772,19 @@ const usePageBoxMeasurement = (
       }
 
       disconnectResize();
+      observedEditable = currentEditable;
       observedTrap = trap;
       observedSurface = pageSurface;
 
       if (typeof ResizeObserver !== 'function') return;
 
       resizeObserver = new ResizeObserver(sync);
-      resizeObserver.observe(editable);
+      resizeObserver.observe(currentEditable);
       if (pageSurface) resizeObserver.observe(pageSurface);
       if (trap) resizeObserver.observe(trap);
 
       for (
-        let parent = editable.parentElement;
+        let parent = currentEditable.parentElement;
         parent && parent !== doc.body && parent !== doc.documentElement;
         parent = parent.parentElement
       ) {
@@ -621,7 +797,10 @@ const usePageBoxMeasurement = (
     };
 
     function sync() {
-      const currentEditable = resolvedEditableRef.current ?? fallbackEditable;
+      const currentEditable = resolveConnectedEditable(
+        resolvedEditableRef.current,
+        fallbackEditable
+      );
 
       if (!currentEditable) {
         setMeasurement((current) =>
@@ -634,18 +813,17 @@ const usePageBoxMeasurement = (
       }
 
       const trap = findOutermostFixedTrap(currentEditable);
-      const { pageSurface } = layout
-        ? findPageSurface(currentEditable, targetPageIndex)
-        : { pageSurface: null };
-
-      attachResize(trap, pageSurface);
-
-      const nextBox = measurePageBox({
+      const { box: nextBox, pageSurface } = measurePageBox({
         editable: currentEditable,
+        fallbackPageIndex,
         layout,
         pageIndex: targetPageIndex,
+        trackVisible,
         trap,
       });
+
+      attachResize(currentEditable, trap, pageSurface);
+
       const nextPortalTarget =
         nextBox && trap ? resolvePortalTarget(currentEditable) : null;
 
@@ -676,7 +854,7 @@ const usePageBoxMeasurement = (
         });
       }
 
-      const { surfacesContainer } = findPageSurface(editable, targetPageIndex);
+      const surfacesContainer = findPageSurfacesContainer(editable);
 
       if (surfacesContainer) {
         mutationObserver.observe(surfacesContainer, { childList: true });
@@ -692,7 +870,15 @@ const usePageBoxMeasurement = (
       view?.removeEventListener('resize', sync);
       view?.removeEventListener('scroll', sync, true);
     };
-  }, [enabled, fallbackEditable, layout, resolvedEditableRef, targetPageIndex]);
+  }, [
+    enabled,
+    fallbackEditable,
+    fallbackPageIndex,
+    layout,
+    resolvedEditableRef,
+    targetPageIndex,
+    trackVisible,
+  ]);
 
   return measurement;
 };

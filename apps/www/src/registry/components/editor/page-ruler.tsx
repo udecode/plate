@@ -16,7 +16,11 @@ import {
   pageSettingsCodec,
   paginationPageField,
 } from 'platejs/pagination';
-import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
+import {
+  PaginationPlugin,
+  usePageBox,
+  usePageLayout,
+} from 'platejs/pagination/react';
 import {
   IndentPlugin,
   useEditor,
@@ -657,6 +661,10 @@ export function PageRuler({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const layout = usePageLayout();
+  const pageBox = usePageBox({
+    enabled: Boolean(layout && layout.pages.length > 0),
+    pageIndex: 'visible',
+  });
   const [internalUnit, setInternalUnit] = React.useState<RulerUnit>('in');
   const unit = controlledUnit ?? internalUnit;
   const snapPx = snapPxOverride ?? getDefaultRulerSnapPx(unit);
@@ -800,7 +808,7 @@ export function PageRuler({
       const fallbackScale =
         zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
 
-      if (!bar || !editable) {
+      if (!bar || (!editable && !pageBox)) {
         setGeometry((prev) =>
           prev.scale === fallbackScale && prev.trackLeftPx === null
             ? prev
@@ -814,22 +822,33 @@ export function PageRuler({
       }
 
       const barRect = bar.getBoundingClientRect();
-      const editableRect = editable.getBoundingClientRect();
+      const editableRect = editable?.getBoundingClientRect() ?? null;
       const basePageWidth =
         layout.pages[Math.min(activePageIndex, layout.pages.length - 1)]
           ?.width ??
         layout.pages[0]?.width ??
         816;
-      const hasDomRect = editableRect.width > 0 && barRect.width > 0;
-      const nextScale =
-        hasDomRect && basePageWidth > 0
-          ? Math.max(0.1, Math.min(4, editableRect.width / basePageWidth))
+      const activePageBox =
+        pageBox && pageBox.pageRect.width > 0 && barRect.width > 0
+          ? pageBox
+          : null;
+      const activeEditableRect =
+        editableRect && editableRect.width > 0 && barRect.width > 0
+          ? editableRect
+          : null;
+      const hasEditableRect = activeEditableRect !== null;
+      const hasDomRect = activePageBox !== null || hasEditableRect;
+      const sheetLeft = activePageBox
+        ? activePageBox.pageRect.left
+        : (activeEditableRect?.left ?? 0);
+      const nextScale = activePageBox
+        ? Math.max(0.1, Math.min(4, activePageBox.scaleX))
+        : activeEditableRect && basePageWidth > 0
+          ? Math.max(0.1, Math.min(4, activeEditableRect.width / basePageWidth))
           : fallbackScale;
-      const nextTrackLeft = hasDomRect
-        ? editableRect.left - barRect.left
-        : null;
+      const nextTrackLeft = hasDomRect ? sheetLeft - barRect.left : null;
       const scrollEl = scrollContainerRef?.current;
-      const scrollRect = scrollEl?.getBoundingClientRect();
+      const scrollRect = scrollEl?.getBoundingClientRect() ?? pageBox?.clipRect;
       const nextGuideBottom =
         scrollRect && scrollRect.bottom > barRect.bottom
           ? scrollRect.bottom
@@ -856,12 +875,12 @@ export function PageRuler({
       );
 
       // Resolve active page index and active band (table cell / multi-column / page).
-      let resolvedPageIdx = 0;
+      let resolvedPageIdx = pageBox?.pageIndex ?? 0;
       const targetEl = paragraph.targetBlockKey
         ? editor.api.dom.resolveDOMNode(paragraph.targetBlockKey)
         : null;
 
-      if (targetEl && hasDomRect) {
+      if (targetEl && hasEditableRect && editableRect) {
         const blockRect = targetEl.getBoundingClientRect();
         const blockY = (blockRect.top - editableRect.top) / nextScale;
         const matchedIdx = layout.pages.findIndex(
@@ -896,14 +915,14 @@ export function PageRuler({
             0,
             Math.min(
               page.width,
-              (cellRect.left - editableRect.left) / nextScale + padLeft
+              (cellRect.left - sheetLeft) / nextScale + padLeft
             )
           );
           const cellRight = Math.max(
             cellLeft + 24,
             Math.min(
               page.width,
-              (cellRect.right - editableRect.left) / nextScale - padRight
+              (cellRect.right - sheetLeft) / nextScale - padRight
             )
           );
 
@@ -920,7 +939,7 @@ export function PageRuler({
 
       if (page.columns && page.columns.length > 1 && targetEl && hasDomRect) {
         const blockRect = targetEl.getBoundingClientRect();
-        const blockX = (blockRect.left - editableRect.left) / nextScale + 2;
+        const blockX = (blockRect.left - sheetLeft) / nextScale + 2;
         const col =
           page.columns.find(
             (candidate) =>
@@ -973,6 +992,7 @@ export function PageRuler({
     activePageIndex,
     editor,
     layout,
+    pageBox,
     paragraph.tableCellKey,
     paragraph.targetBlockKey,
     scrollContainerRef,
@@ -1132,8 +1152,9 @@ export function PageRuler({
 
     const barRect = barRef.current?.getBoundingClientRect();
     const editableRect = editor.api.dom.editable()?.getBoundingClientRect();
-    const dragScale =
-      barRect && editableRect && editableRect.width > 0 && pageWidthPx > 0
+    const dragScale = pageBox
+      ? Math.max(0.1, Math.min(4, pageBox.scaleX))
+      : barRect && editableRect && editableRect.width > 0 && pageWidthPx > 0
         ? Math.max(0.1, Math.min(4, editableRect.width / pageWidthPx))
         : scale;
     const startClientX = event.clientX;
@@ -1431,8 +1452,9 @@ export function PageRuler({
     cleanupDragRef.current?.();
 
     const editableRect = editor.api.dom.editable()?.getBoundingClientRect();
-    const dragScale =
-      editableRect && editableRect.width > 0 && pageWidthPx > 0
+    const dragScale = pageBox
+      ? Math.max(0.1, Math.min(4, pageBox.scaleX))
+      : editableRect && editableRect.width > 0 && pageWidthPx > 0
         ? Math.max(0.1, Math.min(4, editableRect.width / pageWidthPx))
         : scale;
     const startClientX = event.clientX;
@@ -2049,21 +2071,20 @@ type VerticalHandle = 'bottom-margin' | 'top-margin';
 const getVerticalHandleLabel = (handle: VerticalHandle) =>
   handle === 'top-margin' ? 'Top margin' : 'Bottom margin';
 
-type VerticalGeometry = Readonly<{
-  clipHeight: number;
-  clipTop: number;
-  pageIndex: number;
-  pageTop: number;
+type VerticalHostBounds = Readonly<{
+  rootBottom: number;
+  rootHeight: number;
   rootLeft: number;
   rootTop: number;
-  scale: number;
+  scrollBottom: number | null;
+  scrollTop: number | null;
 }>;
 
 /**
- * Vertical page ruler for paged layouts: shades the active page's top and
- * bottom margins, draws in/cm ticks, and drags or keys the top and bottom
- * margin handles into `paginationPageField`. Position it inside a relative
- * container that overlays the editor's scroll area.
+ * Vertical page ruler for paged layouts: subscribes to the active visible
+ * page's live `PageBox` (`pageRect`, rendered top/bottom `margins`, `clipRect`,
+ * and `scaleY`), moves with the page as the viewport scrolls, and drags or
+ * keys top and bottom margins into `paginationPageField`.
  */
 export function PageVerticalRuler({
   className,
@@ -2077,10 +2098,16 @@ export function PageVerticalRuler({
   const readOnly = useEditorReadOnly();
   const layout = usePageLayout();
   const paginationInstalled = editor.plugin(PaginationPlugin).installed;
+  const pageBox = usePageBox({
+    enabled: Boolean(paginationInstalled && layout && layout.pages.length > 0),
+    pageIndex: 'visible',
+  });
   const snapPx = snapPxOverride ?? getDefaultRulerSnapPx(unit);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const cleanupDragRef = React.useRef<(() => void) | null>(null);
-  const [geometry, setGeometry] = React.useState<VerticalGeometry | null>(null);
+  const [hostBounds, setHostBounds] = React.useState<VerticalHostBounds | null>(
+    null
+  );
   const [drag, setDrag] = React.useState<Readonly<{
     handle: VerticalHandle;
     marginPx: number;
@@ -2088,98 +2115,68 @@ export function PageVerticalRuler({
   }> | null>(null);
 
   React.useLayoutEffect(() => {
-    if (!layout || layout.pages.length === 0) return undefined;
+    if (!paginationInstalled || !layout || layout.pages.length === 0) {
+      return undefined;
+    }
 
-    const measure = () => {
+    const measureHost = () => {
       const root = rootRef.current;
-      const editable = editor.api.dom.editable();
 
-      if (!root || !editable) {
-        setGeometry((prev) => (prev === null ? prev : null));
+      if (!root) {
+        setHostBounds((prev) => (prev === null ? prev : null));
         return;
       }
 
       const rootRect = root.getBoundingClientRect();
-      const editableRect = editable.getBoundingClientRect();
-      const basePageWidth = layout.pages[0]?.width ?? 816;
-      const fallbackScale =
-        zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
-      const nextScale =
-        editableRect.width > 0 && basePageWidth > 0
-          ? Math.max(0.1, Math.min(4, editableRect.width / basePageWidth))
-          : fallbackScale;
-      const scrollEl = scrollContainerRef?.current ?? editor.api.dom.scroll();
-      const clipRect = scrollEl?.getBoundingClientRect() ?? rootRect;
-      const clipTopPx = Math.max(clipRect.top, rootRect.top);
-      const clipBottomPx =
-        rootRect.height > 0
-          ? Math.min(clipRect.bottom, rootRect.bottom)
-          : clipRect.bottom;
-      let pageIndex = 0;
-      let bestOverlap = Number.NEGATIVE_INFINITY;
-
-      layout.pages.forEach((page, idx) => {
-        const top = editableRect.top + page.top * nextScale;
-        const overlap =
-          Math.min(top + page.height * nextScale, clipBottomPx) -
-          Math.max(top, clipTopPx);
-
-        if (overlap > bestOverlap + 0.5) {
-          bestOverlap = overlap;
-          pageIndex = idx;
-        }
-      });
-
-      const page = layout.pages[pageIndex];
-      const next: VerticalGeometry = {
-        clipHeight: Math.max(0, clipBottomPx - clipTopPx),
-        clipTop: clipTopPx - rootRect.top,
-        pageIndex,
-        pageTop: editableRect.top + (page?.top ?? 0) * nextScale - rootRect.top,
+      const scrollRect =
+        scrollContainerRef?.current?.getBoundingClientRect() ?? null;
+      const measuredScrollRect =
+        scrollRect && (scrollRect.width > 0 || scrollRect.height > 0)
+          ? scrollRect
+          : null;
+      const next: VerticalHostBounds = {
+        rootBottom: rootRect.bottom,
+        rootHeight: rootRect.height,
         rootLeft: rootRect.left,
         rootTop: rootRect.top,
-        scale: nextScale,
+        scrollBottom: measuredScrollRect ? measuredScrollRect.bottom : null,
+        scrollTop: measuredScrollRect ? measuredScrollRect.top : null,
       };
 
-      setGeometry((prev) =>
+      setHostBounds((prev) =>
         prev &&
-        prev.pageIndex === next.pageIndex &&
-        Math.abs(prev.scale - next.scale) < 1e-4 &&
-        Math.abs(prev.pageTop - next.pageTop) < 0.5 &&
-        Math.abs(prev.clipTop - next.clipTop) < 0.5 &&
-        Math.abs(prev.clipHeight - next.clipHeight) < 0.5 &&
+        Math.abs(prev.rootTop - next.rootTop) < 0.5 &&
+        Math.abs(prev.rootBottom - next.rootBottom) < 0.5 &&
+        Math.abs(prev.rootHeight - next.rootHeight) < 0.5 &&
         Math.abs(prev.rootLeft - next.rootLeft) < 0.5 &&
-        Math.abs(prev.rootTop - next.rootTop) < 0.5
+        prev.scrollTop === next.scrollTop &&
+        prev.scrollBottom === next.scrollBottom
           ? prev
           : next
       );
     };
 
-    let rafId: number | null = null;
-    const scheduleMeasure = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        measure();
-      });
-    };
+    measureHost();
 
-    measure();
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measureHost)
+        : null;
 
-    const unsubscribe = subscribeRulerObservers({
-      bar: rootRef.current,
-      editable: editor.api.dom.editable(),
-      measure,
-      scheduleMeasure,
-      scrollContainer:
-        scrollContainerRef?.current ?? editor.api.dom.scroll() ?? null,
-    });
+    if (observer) {
+      if (rootRef.current) observer.observe(rootRef.current);
+      if (scrollContainerRef?.current) {
+        observer.observe(scrollContainerRef.current);
+      }
+    }
+
+    window.addEventListener('resize', measureHost, { passive: true });
 
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      unsubscribe();
+      observer?.disconnect();
+      window.removeEventListener('resize', measureHost);
     };
-  }, [editor, layout, scrollContainerRef, zoomProp]);
+  }, [layout, pageBox, paginationInstalled, scrollContainerRef]);
 
   React.useEffect(
     () => () => {
@@ -2188,16 +2185,20 @@ export function PageVerticalRuler({
     []
   );
 
+  const activePageIndex =
+    layout && layout.pages.length > 0
+      ? Math.max(0, Math.min(pageBox?.pageIndex ?? 0, layout.pages.length - 1))
+      : 0;
   const page =
     layout && layout.pages.length > 0
-      ? (layout.pages[
-          Math.min(geometry?.pageIndex ?? 0, layout.pages.length - 1)
-        ] ?? null)
+      ? (layout.pages[activePageIndex] ?? null)
       : null;
 
   if (!layout || !page || !paginationInstalled) return null;
 
-  const scale = geometry?.scale ?? 1;
+  const fallbackScale =
+    zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
+  const scale = pageBox ? pageBox.scaleY : fallbackScale;
   const pageHeightPx = page.height;
   const topMarginPx = page.contentRect.top;
   const bottomMarginPx = Math.max(
@@ -2209,6 +2210,46 @@ export function PageVerticalRuler({
     drag?.handle === 'bottom-margin' ? drag.marginPx : bottomMarginPx;
   const ticks = buildRulerTicks(pageHeightPx, shownTop, unit);
   const majorPx = unit === 'cm' ? RULER_PX_PER_CM : RULER_PX_PER_INCH;
+
+  // In a real browser (non-zero host height), wait for live `pageBox` geometry
+  // instead of painting a viewport-pinned fallback track at y=0.
+  const waitingForPageBox =
+    pageBox === null && Boolean(hostBounds && hostBounds.rootHeight > 0);
+  const rootTop = hostBounds?.rootTop ?? 0;
+  const rootBottom = hostBounds?.rootBottom ?? 0;
+  const rootHeight = hostBounds?.rootHeight ?? 0;
+  const rawClipTop = hostBounds?.scrollTop ?? pageBox?.clipRect?.top ?? rootTop;
+  const rawClipBottom =
+    hostBounds?.scrollBottom ?? pageBox?.clipRect?.bottom ?? rootBottom;
+  const clipTopViewport =
+    rootHeight > 0 ? Math.max(rawClipTop, rootTop) : rawClipTop;
+  const clipBottomViewport =
+    rootHeight > 0 ? Math.min(rawClipBottom, rootBottom) : rawClipBottom;
+  const hasViewportClip =
+    hostBounds !== null &&
+    (rootHeight > 0 ||
+      hostBounds.scrollTop !== null ||
+      pageBox?.clipRect !== null);
+  const viewportTopPx = hasViewportClip ? clipTopViewport - rootTop : 0;
+  const viewportHeightPx = hasViewportClip
+    ? Math.max(0, clipBottomViewport - clipTopViewport)
+    : 0;
+  const trackTopPx = pageBox ? pageBox.pageRect.top - clipTopViewport : 0;
+  const trackHeightPx = pageBox
+    ? pageBox.pageRect.height
+    : pageHeightPx * scale;
+  const topMarginZoneHeightPx =
+    drag?.handle === 'top-margin'
+      ? drag.marginPx * scale
+      : pageBox
+        ? pageBox.margins.top
+        : shownTop * scale;
+  const bottomMarginZoneHeightPx =
+    drag?.handle === 'bottom-margin'
+      ? drag.marginPx * scale
+      : pageBox
+        ? pageBox.margins.bottom
+        : shownBottom * scale;
 
   const clampMargin = (handle: VerticalHandle, rawPx: number, free = false) =>
     clampRulerMarginPx({
@@ -2340,7 +2381,9 @@ export function PageVerticalRuler({
     const valuePx = handle === 'top-margin' ? shownTop : shownBottom;
     const otherPx = handle === 'top-margin' ? shownBottom : shownTop;
     const edgePx =
-      handle === 'top-margin' ? shownTop : pageHeightPx - shownBottom;
+      handle === 'top-margin'
+        ? topMarginZoneHeightPx
+        : Math.max(0, trackHeightPx - bottomMarginZoneHeightPx);
 
     return (
       <div
@@ -2364,7 +2407,7 @@ export function PageVerticalRuler({
         onMouseDown={(event) => event.preventDefault()}
         onPointerDown={(event) => beginDrag(handle, event)}
         role="slider"
-        style={{ top: `${edgePx * scale}px` }}
+        style={{ top: `${edgePx}px` }}
         tabIndex={readOnly ? -1 : 0}
         title={`${getVerticalHandleLabel(handle)} (${formatRulerMeasurement(valuePx, unit)})`}
       >
@@ -2379,15 +2422,13 @@ export function PageVerticalRuler({
     );
   };
 
-  const guideViewportY =
-    drag && geometry
-      ? geometry.rootTop +
-        geometry.pageTop +
-        (drag.handle === 'top-margin'
-          ? drag.marginPx
-          : pageHeightPx - drag.marginPx) *
-          scale
-      : null;
+  const guideViewportY = drag
+    ? (pageBox?.pageRect.top ?? rootTop) +
+      (drag.handle === 'top-margin'
+        ? drag.marginPx
+        : pageHeightPx - drag.marginPx) *
+        scale
+    : null;
 
   return (
     <div
@@ -2396,7 +2437,9 @@ export function PageVerticalRuler({
         'pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-5 select-none md:flex print:hidden',
         className
       )}
+      data-page-index={String(activePageIndex)}
       data-ruler-dragging={drag?.handle}
+      data-ruler-scale={String(Math.round(scale * 1000) / 1000)}
       data-ruler-unit={unit}
       data-slot="page-vertical-ruler"
       ref={rootRef}
@@ -2406,66 +2449,68 @@ export function PageVerticalRuler({
         className="absolute inset-x-0 overflow-hidden"
         data-slot="page-vertical-ruler-viewport"
         style={
-          geometry
+          hasViewportClip
             ? {
-                height: `${geometry.clipHeight}px`,
-                top: `${geometry.clipTop}px`,
+                height: `${viewportHeightPx}px`,
+                top: `${viewportTopPx}px`,
               }
             : { inset: 0 }
         }
       >
-        <div
-          className="pointer-events-auto absolute inset-x-0 border-r border-border/80 bg-background dark:bg-card"
-          data-slot="page-vertical-ruler-track"
-          style={{
-            height: `${pageHeightPx * scale}px`,
-            top: `${(geometry?.pageTop ?? 0) - (geometry?.clipTop ?? 0)}px`,
-          }}
-        >
+        {!waitingForPageBox && (
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-0 bg-muted/80 dark:bg-muted/45"
-            data-slot="page-vertical-ruler-top-margin-zone"
-            style={{ height: `${shownTop * scale}px` }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 bg-muted/80 dark:bg-muted/45"
-            data-slot="page-vertical-ruler-bottom-margin-zone"
-            style={{ height: `${shownBottom * scale}px` }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            data-slot="page-vertical-ruler-ticks"
+            className="pointer-events-auto absolute inset-x-0 border-y border-r border-border/80 bg-background dark:bg-card"
+            data-slot="page-vertical-ruler-track"
+            style={{
+              height: `${trackHeightPx}px`,
+              top: `${trackTopPx}px`,
+            }}
           >
-            {ticks.map((tick, index) => (
-              <div
-                key={`${tick.kind}-${index}`}
-                className="absolute right-0 -translate-y-1/2"
-                style={{ top: `${tick.xPx * scale}px` }}
-              >
-                {tick.label && (
-                  <span className="absolute top-1/2 right-[11px] -translate-y-1/2 text-[9px] leading-none font-medium text-muted-foreground tabular-nums">
-                    {tick.label}
-                  </span>
-                )}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 bg-muted/80 dark:bg-muted/45"
+              data-slot="page-vertical-ruler-top-margin-zone"
+              style={{ height: `${topMarginZoneHeightPx}px` }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 bg-muted/80 dark:bg-muted/45"
+              data-slot="page-vertical-ruler-bottom-margin-zone"
+              style={{ height: `${bottomMarginZoneHeightPx}px` }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              data-slot="page-vertical-ruler-ticks"
+            >
+              {ticks.map((tick, index) => (
                 <div
-                  className={cn(
-                    'h-px bg-border/90',
-                    tick.kind === 'major'
-                      ? 'w-2 bg-muted-foreground/45'
-                      : tick.kind === 'half'
-                        ? 'w-1.5 bg-muted-foreground/35'
-                        : 'w-1'
+                  key={`${tick.kind}-${index}`}
+                  className="absolute right-0 -translate-y-1/2"
+                  style={{ top: `${tick.xPx * scale}px` }}
+                >
+                  {tick.label && (
+                    <span className="absolute top-1/2 right-[11px] -translate-y-1/2 text-[9px] leading-none font-medium text-muted-foreground tabular-nums">
+                      {tick.label}
+                    </span>
                   )}
-                />
-              </div>
-            ))}
+                  <div
+                    className={cn(
+                      'h-px bg-border/90',
+                      tick.kind === 'major'
+                        ? 'w-2 bg-muted-foreground/45'
+                        : tick.kind === 'half'
+                          ? 'w-1.5 bg-muted-foreground/35'
+                          : 'w-1'
+                    )}
+                  />
+                </div>
+              ))}
+            </div>
+            {handleSlider('top-margin')}
+            {handleSlider('bottom-margin')}
           </div>
-          {handleSlider('top-margin')}
-          {handleSlider('bottom-margin')}
-        </div>
+        )}
       </div>
 
       {drag &&
@@ -2478,7 +2523,7 @@ export function PageVerticalRuler({
             data-ruler-guide={drag.handle}
             data-slot="page-vertical-ruler-guide"
             style={{
-              left: `${geometry?.rootLeft ?? 0}px`,
+              left: `${hostBounds?.rootLeft ?? 0}px`,
               top: `${guideViewportY}px`,
             }}
           >
