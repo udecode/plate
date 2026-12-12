@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.53
+
+### Patch Changes
+
+- [`e4652ee`](https://github.com/udecode/plate/commit/e4652ee349419de9e094ed335222dfec3ae0c2aa) by [@zbeyens](https://github.com/zbeyens) – Support structured rate-limit retry hints (`{ retryAfterMs }` and HTTP `Retry-After`), `{ token, expiresAt }` reuse, and in-flight token coalescing in `webSocketTransport` (`SyncTokenResult`) so transient HTTP `429`/`503` token responses back off cleanly without reconnect storms.
+
 ## 54.0.0-beta.52
 
 ### Patch Changes
