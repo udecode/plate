@@ -380,3 +380,29 @@ export {
   WorkspaceError,
 } from 'plitejs/workspace';
 export type * from 'plitejs/workspace';
+export {
+  isSafeImportLinkUrl,
+  isSafeImportMediaUrl,
+  type SafeImportLinkUrlOptions,
+  type SafeImportMediaUrlOptions,
+  sanitizeImportDocument,
+  type SanitizeImportDocumentOptions,
+  type SanitizeImportDocumentResult,
+} from './import-sanitize';
+export {
+  createLocalWorkspaceStore,
+  createLocalWriteQueue,
+  type LocalWorkspaceStorageAdapter,
+  type LocalWorkspaceStorageKey,
+  type LocalWorkspaceStore,
+  type LocalWorkspaceStoreOptions,
+  type LocalWriteQueue,
+  type LocalWriteQueueOptions,
+} from './local-store';
+export {
+  mergeIdentifiedList3Way,
+  type MergeIdentifiedList3WayOptions,
+  mergeRecordMap3Way,
+  type MergeRecordMap3WayOptions,
+  type MergeRecordMapConflictContext,
+} from './state-merge';
