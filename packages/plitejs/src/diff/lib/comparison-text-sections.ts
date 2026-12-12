@@ -1,4 +1,4 @@
-import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+import { DiffOp } from 'diff-match-patch-ts';
 
 import { DocumentIndex } from '../../core/change/document-index';
 import { jsonEqual, type JsonRecord } from '../../core/change/json';
@@ -13,6 +13,7 @@ import {
   type JsonToken,
 } from '../../core/change/tokens';
 import type { PropertyModification } from '../../core/change/transform';
+import { wordDiff } from './comparison-internal';
 
 type FlatUnit =
   | Readonly<{ kind: 'char'; char: string }>
@@ -56,10 +57,6 @@ type KeptSpan = Readonly<{
 type RootChangeSectionJson = RootChangeJson[number];
 
 const MAX_FINE_TEXT_LENGTH = 16_384;
-
-const dmp = new DiffMatchPatch();
-
-dmp.Diff_Timeout = 0.2;
 
 const isFlatInlineChildren = (nodes: readonly JsonNode[]) =>
   nodes.every(
@@ -424,9 +421,7 @@ const diffCharPairs = (
   beforeText: string,
   afterText: string
 ): Array<readonly [number, number]> => {
-  const chunks = dmp.diff_main(beforeText, afterText);
-
-  dmp.diff_cleanupSemantic(chunks);
+  const chunks = wordDiff([beforeText], [afterText]);
   const pairs: Array<readonly [number, number]> = [];
   let bAt = 0;
   let aAt = 0;

@@ -1,4 +1,4 @@
-import { DiffMatchPatch, DiffOp } from 'diff-match-patch-ts';
+import { DiffOp } from 'diff-match-patch-ts';
 
 import { jsonEqual } from '../../core/change/json';
 import { storedElementIdOf } from '../../core/stored-element-id';
@@ -12,11 +12,11 @@ import {
 } from './comparison-index';
 import {
   assertComparisonActive,
-  COMPARISON_WORD,
   mergeGroups,
   spanKey,
   stableStringify,
   uniqueSpans,
+  wordDiff,
   yieldComparisonWork,
 } from './comparison-internal';
 import type {
@@ -72,16 +72,6 @@ const MAX_APPROXIMATE_WINDOW_WORK = 24_000;
 const MAX_DIRECT_WINDOW_DISAMBIGUATIONS = 128;
 const MAX_WINDOW = 4;
 const YIELD_INTERVAL = 4096;
-
-const MAX_TOKEN_CODE = 0xff_ff;
-const TEXT_TOKEN = new RegExp(
-  String.raw`${COMPARISON_WORD.source}|\s+|.`,
-  'gsu'
-);
-
-const dmp = new DiffMatchPatch();
-
-dmp.Diff_Timeout = 0.2;
 
 const compareNodeOrder = (
   left: ComparisonIndexNode,
@@ -576,60 +566,6 @@ const hasMovedMatchedAncestor = (
   }
 
   return false;
-};
-
-const semanticDiff = (beforeText: string, afterText: string) => {
-  const chunks = dmp.diff_main(beforeText, afterText);
-
-  dmp.diff_cleanupSemantic(chunks);
-
-  return chunks;
-};
-
-// Each distinct word, whitespace run or other character becomes one UTF-16
-// code unit, so the diff never splits a word and its semantic cleanup folds a
-// one-token gap, such as a space, between two rewritten words.
-const wordDiff = (
-  beforeSegments: readonly string[],
-  afterSegments: readonly string[]
-) => {
-  const tokens: string[] = [];
-  const codes = new Map<string, string>();
-  const encode = (texts: readonly string[]) => {
-    let encoded = '';
-
-    for (const text of texts) {
-      for (const [token] of text.matchAll(TEXT_TOKEN)) {
-        let code = codes.get(token);
-
-        if (code === undefined) {
-          if (tokens.length > MAX_TOKEN_CODE) return null;
-          code = String.fromCharCode(tokens.length);
-          tokens.push(token);
-          codes.set(token, code);
-        }
-        encoded += code;
-      }
-    }
-
-    return encoded;
-  };
-  const beforeCodes = encode(beforeSegments);
-  const afterCodes = encode(afterSegments);
-
-  if (beforeCodes === null || afterCodes === null) {
-    return semanticDiff(beforeSegments.join(''), afterSegments.join(''));
-  }
-
-  return semanticDiff(beforeCodes, afterCodes).map(([operation, codesText]) => {
-    let text = '';
-
-    for (let at = 0; at < codesText.length; at += 1) {
-      text += tokens[codesText.charCodeAt(at)];
-    }
-
-    return [operation, text] as const;
-  });
 };
 
 const segmentEdges = (texts: readonly string[]) => {
