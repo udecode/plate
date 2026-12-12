@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-12-fix-clean-room-base-ui-and-es2017-installs",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-12-fix-clean-room-base-ui-and-es2017-installs.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-12",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Base UI overlay props, ES2017 BigInt compatibility, and lock style typing for clean-room installs",
+  "targets": [
+    {
+      "name": "lock",
+      "files": ["apps/www/src/registry/components/editor/lock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-studio",
+      "files": ["apps/www/src/registry/components/editor/book-studio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sheets",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sheets-plugin.ts",
+        "apps/www/src/registry/components/editor/artifact-sheets.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-12-lock-fix-base-ui-overlay-215ab029",
+      "kind": "fix",
+      "summary": "Fix Base UI overlay props, ES2017 BigInt compatibility, and lock style typing for clean-room installs",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "lock",
+        "agent-artifact-workspace",
+        "editor-prompt",
+        "book-studio",
+        "records",
+        "artifact-sheets"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-12",
+          "entry": "2026-12-12-fix-clean-room-base-ui-and-es2017-installs",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

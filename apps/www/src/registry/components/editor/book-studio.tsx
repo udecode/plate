@@ -4286,7 +4286,6 @@ function BookReader({
             align="start"
             className={cn('w-56 p-3', dark && 'dark')}
             data-book-portal="true"
-            onCloseAutoFocus={(event) => event.preventDefault()}
           >
             <form
               className="flex items-center gap-2"
@@ -4410,7 +4409,6 @@ function BookReader({
               align="end"
               className={cn('w-80 p-1', dark && 'dark')}
               data-book-portal="true"
-              onCloseAutoFocus={(event) => event.preventDefault()}
             >
               <p className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">
                 Tracked suggestions — accept or reject inline.
@@ -4450,7 +4448,6 @@ function BookReader({
               align="end"
               className={cn('w-[22rem] p-0', dark && 'dark')}
               data-book-portal="true"
-              onCloseAutoFocus={(event) => event.preventDefault()}
             >
               <div className="p-2">
                 <Input
@@ -4571,7 +4568,6 @@ function BookReader({
               align="end"
               className={cn('w-64 p-1', dark && 'dark')}
               data-book-portal="true"
-              onCloseAutoFocus={(event) => event.preventDefault()}
             >
               <div className="flex items-center justify-between gap-2 border-b px-2 py-2 sm:hidden">
                 <span className="text-xs text-muted-foreground">View</span>
@@ -5047,8 +5043,6 @@ function BookReader({
           className={cn('w-[380px] gap-0 p-0 sm:max-w-[380px]', dark && 'dark')}
           data-book-portal="true"
           side="left"
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onOpenAutoFocus={(event) => event.preventDefault()}
         >
           <SheetHeader className="border-b">
             <SheetTitle className="font-serif text-lg font-normal">

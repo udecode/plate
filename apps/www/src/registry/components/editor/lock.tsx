@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  type DecorationAttributes,
   ElementApi,
   RangeApi,
   SelectionApi,
@@ -492,7 +493,7 @@ export const createLockKit = (options: LockKitOptions = {}) => {
           className: LOCK_CONTENT_CLASS,
           style: {
             '--lock-corner-icon': LOCKED_BLOCK_ICON_IMAGE,
-          } as React.CSSProperties,
+          } as NonNullable<DecorationAttributes['style']>,
         },
       },
       slots: {

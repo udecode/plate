@@ -2396,7 +2396,6 @@ export function AgentArtifactWorkspace({
                       </PopoverTrigger>
                       <PopoverContent
                         align="end"
-                        collisionPadding={12}
                         className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
                       >
                         <ArtifactDesignInspector
@@ -2434,7 +2433,6 @@ export function AgentArtifactWorkspace({
                     </PopoverTrigger>
                     <PopoverContent
                       align="end"
-                      collisionPadding={12}
                       className={
                         renderShare
                           ? 'w-[min(26rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0'

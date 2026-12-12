@@ -16,14 +16,6 @@ import {
 import * as React from 'react';
 
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
@@ -36,6 +28,14 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
@@ -793,7 +793,7 @@ export function PromptComposer({
               >
                 <div className="flex min-w-0 items-center gap-1">
                   <DropdownMenu modal={false}>
-                    <DropdownMenuTrigger asChild>
+                    <DropdownMenuTrigger>
                       <InputGroupButton
                         aria-label="Insert files, context, commands, or skills"
                         className="extend-touch-target rounded-lg max-sm:size-9 pointer-coarse:size-9"
@@ -807,15 +807,13 @@ export function PromptComposer({
                     <DropdownMenuContent
                       align="start"
                       className="w-56"
-                      side="top"
-                      sideOffset={8}
-                      onCloseAutoFocus={(event) => {
+                      onFinalFocus={(event) => {
                         const trigger = pendingInsertRef.current;
 
                         if (!trigger) return;
 
-                        // Radix would refocus the `+` button and close the
-                        // inline menu the trigger character opens.
+                        // Refocusing the `+` button would close the inline menu
+                        // the trigger character opens.
                         event.preventDefault();
                         pendingInsertRef.current = null;
                         window.requestAnimationFrame(() => {
@@ -824,6 +822,8 @@ export function PromptComposer({
                           });
                         });
                       }}
+                      side="top"
+                      sideOffset={8}
                     >
                       <DropdownMenuItem
                         onSelect={() => inputRef.current?.click()}

@@ -722,7 +722,7 @@ importers:
         specifier: ^2.1.1
         version: 2.1.1
       csstype:
-        specifier: 3.2.3
+        specifier: ^3.2.3
         version: 3.2.3
       dequal:
         specifier: 2.0.3
@@ -846,7 +846,7 @@ importers:
   packages/plitejs:
     dependencies:
       csstype:
-        specifier: 3.2.3
+        specifier: ^3.2.3
         version: 3.2.3
     devDependencies:
       '@babel/core':

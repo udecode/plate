@@ -167,12 +167,16 @@ const DECIMAL_CALC_ARITHMETIC: CalcSumArithmetic<FormulaScalar> = {
 
 const DECIMAL_SUM_REDUCER = createSumReducer(DECIMAL_CALC_ARITHMETIC);
 
+const BIGINT_ZERO = BigInt(0);
+const BIGINT_ONE = BigInt(1);
+const BIGINT_TWO = BigInt(2);
+
 function divScaledHalfUp(total: bigint, count: bigint): bigint {
-  const neg = total < 0n;
+  const neg = total < BIGINT_ZERO;
   const abs = neg ? -total : total;
   const q = abs / count;
   const rem = abs % count;
-  const rounded = rem * 2n >= count ? q + 1n : q;
+  const rounded = rem * BIGINT_TWO >= count ? q + BIGINT_ONE : q;
   return neg ? -rounded : rounded;
 }
 
@@ -185,7 +189,7 @@ function recomputeColumnSummary(
 ): LedgerColumnSummary {
   const dataStartRow = sheet.hasHeaderRow ? 1 : 0;
   let count = 0;
-  let sum = 0n;
+  let sum = BIGINT_ZERO;
   let min: bigint | null = null;
   let max: bigint | null = null;
   let numericCount = 0;

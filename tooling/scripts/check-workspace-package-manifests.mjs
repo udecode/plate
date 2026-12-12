@@ -301,6 +301,16 @@ export const validateWorkspacePackageManifests = (
       }
     }
 
+    if (packageJson.name === 'platejs' || packageJson.name === 'plitejs') {
+      const csstypeRange = packageJson.dependencies?.csstype;
+
+      if (csstypeRange && /^\d/u.test(csstypeRange)) {
+        offenders.push(
+          `${packageLabel}: dependencies.csstype must be a semver range (for example "^${csstypeRange}"), not an exact pin "${csstypeRange}", so it deduplicates with @types/react's csstype range`
+        );
+      }
+    }
+
     if (packageJson.name !== 'platejs' && packageJson.name !== 'plitejs') {
       const pliteDeclaration = [
         ['dependencies', packageJson.dependencies?.plitejs],

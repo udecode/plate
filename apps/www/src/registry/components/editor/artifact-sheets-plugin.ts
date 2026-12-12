@@ -335,13 +335,19 @@ export const MAX_SHEET_DATABASE_ROWS = 500;
 
 type Rational = { d: bigint; n: bigint };
 
+const BIGINT_ZERO = BigInt(0);
+const BIGINT_ONE = BigInt(1);
+const BIGINT_NEG_ONE = BigInt(-1);
+const BIGINT_TWO = BigInt(2);
+const BIGINT_TEN = BigInt(10);
+
 class FormulaError extends Error {
   override name = 'FormulaError';
 }
 
 const assertRationalBounds = ({ d, n }: Rational): Rational => {
-  const absN = n < 0n ? -n : n;
-  const absD = d < 0n ? -d : d;
+  const absN = n < BIGINT_ZERO ? -n : n;
+  const absD = d < BIGINT_ZERO ? -d : d;
   if (
     absN.toString().length > MAX_RATIONAL_DIGITS ||
     absD.toString().length > MAX_RATIONAL_DIGITS
@@ -352,15 +358,15 @@ const assertRationalBounds = ({ d, n }: Rational): Rational => {
 };
 
 const gcd = (a: bigint, b: bigint): bigint => {
-  let x = a < 0n ? -a : a;
-  let y = b < 0n ? -b : b;
-  while (y !== 0n) [x, y] = [y, x % y];
-  return x === 0n ? 1n : x;
+  let x = a < BIGINT_ZERO ? -a : a;
+  let y = b < BIGINT_ZERO ? -b : b;
+  while (y !== BIGINT_ZERO) [x, y] = [y, x % y];
+  return x === BIGINT_ZERO ? BIGINT_ONE : x;
 };
 
 const reduce = ({ d, n }: Rational): Rational => {
-  if (d === 0n) throw new FormulaError('Division by zero');
-  const sign = d < 0n ? -1n : 1n;
+  if (d === BIGINT_ZERO) throw new FormulaError('Division by zero');
+  const sign = d < BIGINT_ZERO ? BIGINT_NEG_ONE : BIGINT_ONE;
   const divisor = gcd(n, d);
   return assertRationalBounds({
     d: (sign * d) / divisor,
@@ -382,7 +388,7 @@ const parseDecimal = (text: string): Rational => {
   }
   const n = BigInt(`${match[2]}${fraction}`);
   return reduce({
-    d: 10n ** BigInt(fraction.length),
+    d: BIGINT_TEN ** BigInt(fraction.length),
     n: match[1] ? -n : n,
   });
 };
@@ -394,15 +400,15 @@ const fromNumber = (value: number): Rational => {
 };
 
 const toRoundedNumber = ({ d, n }: Rational, places = 2): number => {
-  const scale = 10n ** BigInt(places);
+  const scale = BIGINT_TEN ** BigInt(places);
   const scaled = n * scale;
-  const negative = scaled < 0n;
+  const negative = scaled < BIGINT_ZERO;
   const magnitude = negative ? -scaled : scaled;
   let quotient = magnitude / d;
-  if ((magnitude % d) * 2n >= d) quotient += 1n;
+  if ((magnitude % d) * BIGINT_TWO >= d) quotient += BIGINT_ONE;
   const digits = quotient.toString().padStart(places + 1, '0');
   const text = `${digits.slice(0, -places)}.${digits.slice(-places)}`;
-  return Number(negative && quotient !== 0n ? `-${text}` : text);
+  return Number(negative && quotient !== BIGINT_ZERO ? `-${text}` : text);
 };
 
 const normalizeKey = (value: string) =>

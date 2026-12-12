@@ -630,7 +630,15 @@ assert(
 );
 
 const JSX_PRAGMA_RE = /@(?:jsxRuntime|jsx\s+jsx)\b/;
+const RADIX_ONLY_OVERLAY_PROP_RE =
+  /\b(onCloseAutoFocus|onOpenAutoFocus|collisionPadding)\s*=/g;
+const BIGINT_LITERAL_RE = /(?<![A-Za-z0-9_$.])\d+n\b/;
+const COMMENTS_AND_STRINGS_RE =
+  /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g;
 const publicHyperscriptViolations: string[] = [];
+const radixOnlyOverlayPropViolations: string[] = [];
+const bigintLiteralViolations: string[] = [];
+const checkedBuyerCompatFiles = new Set<string>();
 
 for (const item of normalizedRegistry.items) {
   if (item.meta?.registry !== false) {
@@ -661,6 +669,33 @@ for (const item of normalizedRegistry.items) {
         publicHyperscriptViolations.push(
           `${item.name}:${file.path} uses a JSX pragma (stripped by shadcn add on install)`
         );
+      }
+      if (!checkedBuyerCompatFiles.has(file.path)) {
+        checkedBuyerCompatFiles.add(file.path);
+        const codeOnly = source.replace(COMMENTS_AND_STRINGS_RE, ' ');
+        if (!file.path.startsWith('bases/radix/')) {
+          const matchedProps = [
+            ...new Set(
+              Array.from(
+                codeOnly.matchAll(RADIX_ONLY_OVERLAY_PROP_RE),
+                (m) => m[1]
+              )
+            ),
+          ];
+          if (matchedProps.length > 0) {
+            radixOnlyOverlayPropViolations.push(
+              `${item.name}:${file.path} passes Radix-only overlay prop(s) ${matchedProps.join(', ')}`
+            );
+          }
+        }
+        if (
+          (file.path.endsWith('.ts') || file.path.endsWith('.tsx')) &&
+          BIGINT_LITERAL_RE.test(codeOnly)
+        ) {
+          bigintLiteralViolations.push(
+            `${item.name}:${file.path} uses BigInt literal syntax (fails create-next-app default ES2017 target; use BigInt(...) instead)`
+          );
+        }
       }
     }
   }
@@ -843,6 +878,22 @@ assert(
   [
     'Expected public registry items to avoid @platejs/test and JSX pragmas (shadcn CLI strips leading JSX pragmas on install). Use plain Plate Value JSON arrays instead:',
     ...publicHyperscriptViolations,
+  ].join('\n')
+);
+
+assert(
+  radixOnlyOverlayPropViolations.length === 0,
+  [
+    'Expected shared public registry items (outside bases/radix/) to avoid Radix-only overlay props (`onCloseAutoFocus`, `onOpenAutoFocus`, `collisionPadding`) so Base UI (`base-nova`) installs typecheck cleanly. Use `@/registry/components/editor/dropdown-menu` (`onFinalFocus`) or omit Radix-only props:',
+    ...radixOnlyOverlayPropViolations,
+  ].join('\n')
+);
+
+assert(
+  bigintLiteralViolations.length === 0,
+  [
+    'Expected public registry TypeScript files to use `BigInt(...)` instead of BigInt literals (`0n`) so clean-room Next.js apps with default `"target": "ES2017"` typecheck cleanly:',
+    ...bigintLiteralViolations,
   ].join('\n')
 );
 
