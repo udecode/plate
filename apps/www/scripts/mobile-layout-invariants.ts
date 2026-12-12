@@ -554,7 +554,7 @@ const checkMobileSourceInvariants = (
       ) {
         hasFitWiring = true;
       }
-      if (exprText === 'resolveEffectiveDomZoom') {
+      if (exprText === 'resolveEffectiveDomZoom' || exprText === 'usePageBox') {
         callsResolveEffectiveDomZoom = true;
       }
     }
@@ -688,9 +688,9 @@ const checkMobileSourceInvariants = (
     violations.push({
       caseId: 'paper-status-bar-effective-zoom:docs-status-bar',
       detail:
-        'DocsStatusBar computes page offsets from raw app zoom instead of reading fitted DOM zoom via resolveEffectiveDomZoom.',
+        'DocsStatusBar computes page offsets from raw app zoom instead of reading fitted DOM page geometry via usePageBox or resolveEffectiveDomZoom.',
       file: normalized,
-      fix: 'Resolve effective zoom from [data-editor-zoom] with resolveEffectiveDomZoom so 390px fitted Paged sheets report accurate page numbers.',
+      fix: 'Read visible page geometry via usePageBox or resolve effective zoom from [data-editor-zoom] with resolveEffectiveDomZoom so 390px fitted Paged sheets report accurate page numbers.',
       law: 'PAPER-STATUS-BAR-EFFECTIVE-ZOOM',
       line: 1,
     });
