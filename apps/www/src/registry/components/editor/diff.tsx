@@ -261,7 +261,7 @@ const scrollElementInContainer = (
   const offset =
     targetRect.height < container.clientHeight
       ? (container.clientHeight - targetRect.height) / 2
-      : 24;
+      : Math.min(relativeTop, 48);
   const maxScroll = Math.max(
     0,
     container.scrollHeight - container.clientHeight
