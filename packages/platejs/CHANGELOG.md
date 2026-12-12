@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.52
+
+### Patch Changes
+
+- [`84c6b20`](https://github.com/udecode/plate/commit/84c6b2080e1752f2449fb96c825e4693ab9c6717) by [@zbeyens](https://github.com/zbeyens) – Expose rendered viewport `margins` (`PageBoxMargins`) and `pageIndex: 'visible'` scroll tracking on `usePageBox` and `PageOverlay` in `platejs/pagination/react`.
+
 ## 54.0.0-beta.51
 
 ## 54.0.0-beta.50

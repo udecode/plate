@@ -1,5 +1,13 @@
 # plite
 
+## 54.0.0-beta.52
+
+### Patch Changes
+
+- [`bb9e6e1`](https://github.com/udecode/plate/commit/bb9e6e1d1cae4fa9161ebaeba504821cfa4252c3) by [@zbeyens](https://github.com/zbeyens) –
+  - Update `HistoryJSON` serialization format to version 9 using canonical V4 change steps without legacy positional replay fields.
+  - Fix inline `join_nodes` undo data loss after history restore, shared-state redo register stability, workspace undo immutable record rebasing, and set-valued property preservation across rebases.
+
 ## 54.0.0-beta.51
 
 ### Patch Changes
