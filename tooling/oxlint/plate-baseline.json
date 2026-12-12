@@ -286,7 +286,157 @@
   },
   "plate/no-existence-only-test": {},
   "plate/no-fixed-sleep": {},
+  "plate/no-hookless-use-function": {
+    "packages/platejs/src/react/features/database/DatabasePlugin.ts": [
+      "const useNoDatabase: (databaseId: string) => DatabaseData = () => ({",
+      "const useNoDatabaseList: () => readonly DatabaseSummary[] = () =>"
+    ]
+  },
   "plate/no-list-landing-copy": {},
+  "plate/no-low-value-comments": {
+    "apps/www/src/lib/toc.ts": [
+      "// Helper function to flatten nested items into flat structure with depth"
+    ],
+    "apps/www/src/registry/components/editor/agent-memory.tsx": [
+      "/* ------------------------------------------------------------------------ */",
+      "/* ------------------------------------------------------------------------ */",
+      "/* ------------------------------------------------------------------------ */",
+      "/* ------------------------------------------------------------------------ */",
+      "/* ------------------------------------------------------------------------ */",
+      "/* ------------------------------------------------------------------------ */"
+    ],
+    "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
+      "// ---- AI Block ----",
+      "// ---- Callout, Date, Details ----",
+      "// ---- Emoji ----",
+      "// ---- Floating Discussion ----",
+      "// ---- Floating Toolbar ----",
+      "// ---- Markdown (lazy remark-emoji) ----",
+      "// ---- Math ----",
+      "// ---- Media ----",
+      "// ---- Table ----"
+    ],
+    "packages/platejs/src/features/database/records/autofill/autofill-01.ts": [
+      "// --- Auto-increment ID columns ---"
+    ],
+    "packages/platejs/src/features/database/records/autofill/autofill-02.ts": [
+      "// --- Conditional Color & Filtering ---",
+      "// --- Place property & Map projection ---",
+      "// --- Reactive AI Autofill Engine ---",
+      "// --- Safe URL validation ---"
+    ],
+    "packages/platejs/src/features/database/records/autofill/autofill-04.ts": [
+      "// --- Multi-Source Linked Views, Feed, and Dashboard Projections ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-02.ts": [
+      "// --- AST Evaluator ---",
+      "// --- Lexer & Recursive-Descent Parser ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-03.ts": [
+      "// --- Ledger Table Evaluator ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-06.ts": [
+      "// --- OWASP Spreadsheet CSV Sanitizer ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-07.ts": [
+      "// --- Obsidian Bases `.base` Parser & Evaluator ---",
+      "// --- Zero-Dep Bounded YAML & Basic TOML Parser ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-08.ts": [
+      "// --- Relational Tables, Two-Way Back-Links, Bounded DAG Rollups & Multi-Sheet Workbooks ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-10.ts": [
+      "// --- Multi-Sheet Workbook Evaluator ---"
+    ],
+    "packages/platejs/src/features/database/records/records/records-12.ts": [
+      "// --- Multi-View Dataviz Engine (UTC Dates, Ledger Adapter, Timeline, Calendar, Gallery, Pivot, SVG Charts) ---"
+    ],
+    "packages/platejs/src/lib/plugin/BasePlugin.ts": [
+      "// -----------------------------------------------------------------------------"
+    ],
+    "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
+      "// -----------------------------------------------------------------------------"
+    ],
+    "packages/platejs/src/workspace/migrator/migrator-06.ts": [
+      "// --- Notion Adapter ---"
+    ],
+    "packages/platejs/src/workspace/migrator/migrator-07.ts": [
+      "// --- Evernote .enex Adapter (Two-Pass Safe XML + Pure-TS MD5 Resource Binding) ---",
+      "// --- Logseq Adapter ---",
+      "// --- Obsidian Adapter ---"
+    ],
+    "packages/platejs/src/workspace/migrator/migrator-08.ts": [
+      "// --- Confluence HTML / Storage Format Adapter ---",
+      "// --- Pure-TS Hardened .docx Adapter ---"
+    ],
+    "packages/platejs/src/workspace/supertags/supertags-05.ts": [
+      "// --- Bounded deterministic inline /= formula parser & evaluator ---"
+    ],
+    "packages/platejs/src/workspace/supertags/supertags-06.ts": [
+      "// --- Two-world field redaction across SupertagDocumentRecord, EditorDocumentValue, and FTS5 ---"
+    ],
+    "packages/plitejs/scripts/outline-folding-hoisting-invariants.ts": [
+      "// --- Suite 1: FoldingRegions bit-packing, sanitization, parent pointers, 50k scale ---",
+      "// --- Suite 2: HeightMap folded-interval parity, signed-gap fix, zero-rebuild fast path ---",
+      "// --- Suite 3: EditorLens blocks.hoist, composed write guards, section bounds, #13 lift, HoistController ---",
+      "// --- Suite 4: FoldController transaction mapping, id-gain migration, non-empty-doc, decoration source ---",
+      "// --- Suite 5: revealTarget contribution, root-isolated DOMCoverage.revealRange, #33 revealSearchMatch ---"
+    ],
+    "packages/plitejs/scripts/workspace-ivm-invariants.ts": [
+      "// --- Independent Batch Reference Oracle (never calls ivm/* operators) ---",
+      "// --- Invariant 1: Differential Random Mutation Fuzzing vs Independent Batch Oracle ---",
+      "// --- Invariant 2: Exact Shewchuk Summation (Cancellation + 1e308 Overflow Recovery) ---",
+      "// --- Invariant 3: Native FTS5 fields, orderBy, offset, and Recursive CTE queryHierarchy ---",
+      "// --- Invariant 4: Revocation & Rebuild Failure Fencing ---",
+      "// --- Invariant 5: Deterministic O(delta) Work Counts & 100k-Record Scale Proof ---"
+    ],
+    "packages/plitejs/src/core/branch-merge.ts": [
+      "// --- Tree / Text / Property / Root cell-level conflict detection & closure ---"
+    ],
+    "packages/plitejs/src/telemetry/memory-governor.ts": [
+      "// --- Canonical MemoryGovernor Host Registry ---"
+    ],
+    "packages/plitejs/src/telemetry/ring-buffer.ts": [
+      "// --- Active-sink synchronous scope routing ---",
+      "// --- Canonical Host Registry ---"
+    ],
+    "packages/plitejs/src/testing/sim/oracles.ts": [
+      "// --- #48 First-Class Existence-Oracle & Work-Count Budget Oracles ---"
+    ],
+    "packages/plitejs/src/workspace/fs/fs-bridge-reconcile-disk.ts": [
+      "// --- Disk changed: check CloudSafe fail-closed BEFORE admitting newly private disk snapshots ---"
+    ],
+    "packages/plitejs/src/workspace/fs/fs-bridge-reconcile.ts": [
+      "// --- Existing tracked file: determine which side(s) changed ---"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/aggregate.ts": [
+      "// --- Exact Overflow-Safe Shewchuk Floating-Point Expansion Accumulator ---",
+      "// --- Grouping Algebra, Key Encoding, and Aggregate Comparator ---",
+      "// --- Reusable Incremental Metric Accumulator Bucket ---",
+      "// --- Stateful Incremental Multi-Key Aggregate Operator ---"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/operators.ts": [
+      "// --- Stateful Hash Join (Inner & Left Outer, Scalar & Multi-Key Array FKs) ---",
+      "// --- Stateful Incremental Order-Statistic Sort + Top-K Window Operator ---"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/plan-normalize.ts": [
+      "// --- Aggregate stage ---",
+      "// --- Project stage ---",
+      "// --- Top-level orderBy, limit, offset ---"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/plan.ts": [
+      "// --- Compiled Live Query Execution Pipeline ---",
+      "// --- Terminal: Multi-key Aggregate or Flat SortTopK ---"
+    ],
+    "packages/plitejs/src/workspace/query/ivm/values.ts": [
+      "// --- Three explicit SQLite value comparators ---"
+    ],
+    "packages/plitejs/src/workspace/server/submit.ts": [
+      "// --- PHASE 1: Validate & prepare ALL creates, deletes, and edits ---",
+      "// --- PHASE 2A: Commit durable storage BEFORE mutating live server memory ---",
+      "// --- PHASE 2B: Apply ALL prepared edits/creates/deletes atomically in memory ---"
+    ]
+  },
   "plate/no-one-off-editor-type": {
     "packages/cli/src/generate.ts": ["type CompiledEditor = Readonly<{"],
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
@@ -412,7 +562,132 @@
     ]
   },
   "plate/no-plite-jsdoc": {},
+  "plate/no-polling-loop-in-tests": {},
   "plate/no-raised-test-timeout": {},
+  "plate/no-raw-resize-observer": {
+    "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx": [
+      "const observer = new ResizeObserver(update);",
+      "const observer = new ResizeObserver(update);"
+    ],
+    "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx": [
+      "const resize = new ResizeObserver(pin);"
+    ],
+    "apps/www/src/registry/components/editor/agent-canvas.tsx": [
+      "const observer = new ResizeObserver(([entry]) => {"
+    ],
+    "apps/www/src/registry/components/editor/ai-caret.tsx": [
+      "typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;"
+    ],
+    "apps/www/src/registry/components/editor/artifact-ux.tsx": [
+      "const resize = new ResizeObserver(schedule);"
+    ],
+    "apps/www/src/registry/components/editor/board.tsx": [
+      "const observer = new ResizeObserver(closeIfWide);"
+    ],
+    "apps/www/src/registry/components/editor/book-studio.tsx": [
+      "const observer = new ResizeObserver(update);"
+    ],
+    "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx": [
+      "? new ResizeObserver(scheduleMeasure)"
+    ],
+    "apps/www/src/registry/components/editor/callout.tsx": [
+      "const observer = new ResizeObserver(() => alignCalloutIcon(body, icon));"
+    ],
+    "apps/www/src/registry/components/editor/citation.tsx": [
+      "const observer = new ResizeObserver(() => recomputePositions());"
+    ],
+    "apps/www/src/registry/components/editor/comment-thread.tsx": [
+      "const resize = new ResizeObserver(() => pin(false));"
+    ],
+    "apps/www/src/registry/components/editor/database-views.tsx": [
+      "const observer = new ResizeObserver(([entry]) => {"
+    ],
+    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
+      "? new ResizeObserver(runMeasure)",
+      "const observer = new ResizeObserver(update);"
+    ],
+    "apps/www/src/registry/components/editor/details.tsx": [
+      "const observer = new ResizeObserver(place);"
+    ],
+    "apps/www/src/registry/components/editor/diff.tsx": [
+      "const observer = new ResizeObserver(() => {"
+    ],
+    "apps/www/src/registry/components/editor/dnd.tsx": [
+      "? new ResizeObserver(syncPosition)"
+    ],
+    "apps/www/src/registry/components/editor/find.tsx": [
+      "? new ResizeObserver(syncHeight)",
+      "resizeObserver = new ResizeObserver(sync);"
+    ],
+    "apps/www/src/registry/components/editor/fixed-toolbar.tsx": [
+      "const resizeObserver = new ResizeObserver(measure);"
+    ],
+    "apps/www/src/registry/components/editor/floating-discussion.tsx": [
+      "const observer = new ResizeObserver(layout);",
+      "const observer = new ResizeObserver(schedule);"
+    ],
+    "apps/www/src/registry/components/editor/ink-dock.tsx": [
+      ": new ResizeObserver(applyWidth);",
+      "typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);"
+    ],
+    "apps/www/src/registry/components/editor/live-block.tsx": [
+      "const observer = new ResizeObserver(update);",
+      "const observer = new ResizeObserver(update);"
+    ],
+    "apps/www/src/registry/components/editor/media-image.tsx": [
+      "const observer = new ResizeObserver(update);"
+    ],
+    "apps/www/src/registry/components/editor/mention.tsx": [
+      "const resizeObserver = new ResizeObserver(sync);"
+    ],
+    "apps/www/src/registry/components/editor/page-ruler.tsx": [
+      "? new ResizeObserver(measureHost)",
+      "? new ResizeObserver(scheduleMeasure)"
+    ],
+    "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx": [
+      "typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;"
+    ],
+    "apps/www/src/registry/components/editor/table.tsx": [
+      "const resizeObserver = new ResizeObserver(() => sync());"
+    ],
+    "apps/www/src/registry/components/editor/toc.tsx": [
+      "const observer = new ResizeObserver(measure);"
+    ],
+    "packages/platejs/src/pagination/react/PageOverlay.tsx": [
+      "resizeObserver = new ResizeObserver(sync);"
+    ],
+    "packages/platejs/src/pagination/react/PaginationPlugin.tsx": [
+      "const observer = new ResizeObserver(update);",
+      "const observer = new ResizeObserver(update);"
+    ],
+    "packages/platejs/src/react/features/board/boardView.internal.ts": [
+      "const resizeObserver = new ResizeObserver(camera.measure);"
+    ],
+    "packages/platejs/src/react/features/ink/inkStrokeText.internal.tsx": [
+      "const observer = new ResizeObserver(repaint);"
+    ],
+    "packages/platejs/src/react/features/ink/inkWatch.internal.ts": [
+      "return new ResizeObserver((entries) => {"
+    ],
+    "packages/platejs/src/react/features/table/useTableSurface.ts": [
+      "const observer = new ResizeObserver(measure);",
+      "resizeObserver = new ResizeObserver(scheduleMeasure);"
+    ],
+    "packages/plitejs/src/pagination/react/chrome-insets.ts": [
+      "? new ResizeObserver(() => {"
+    ],
+    "packages/plitejs/src/pagination/react/layout-controller.ts": [
+      "? new ResizeObserver(() => {",
+      "? new ResizeObserver((entries) => {"
+    ],
+    "packages/plitejs/src/react/components/editable-text-blocks.tsx": [
+      "foldHostResizeObserverRef.current ??= new ResizeObserver((entries) => {",
+      "placeholderResizeObserverRef.current = new ResizeObserver(measure);"
+    ],
+    "packages/plitejs/src/react/range-geometry.ts": [
+      "? new window.ResizeObserver(rewalk)"
+    ]
+  },
   "plate/no-relative-plite-source": {},
   "plate/no-resolved-point-equals": {},
   "plate/no-schema-placement-copy": {},
@@ -486,5 +761,92 @@
   },
   "plate/no-ts-suppression": {},
   "plate/no-unjustified-prevent-default": {},
-  "plate/no-wall-clock-bound": {}
+  "plate/no-unreasoned-state-sync": {
+    "apps/www/src/registry/components/editor/ai-caret.tsx": [
+      "setEditableRect(null);",
+      "setLabelSize((current) =>"
+    ],
+    "apps/www/src/registry/components/editor/book-studio.tsx": [
+      "setPulse({ from: before.total, to: pageCount });"
+    ],
+    "apps/www/src/registry/components/editor/diff.tsx": [
+      "setHunks((current) =>"
+    ],
+    "apps/www/src/registry/components/editor/find.tsx": [
+      "setPortalState(null);"
+    ],
+    "apps/www/src/registry/components/editor/floating-discussion.tsx": [
+      "if (top !== undefined) setPlaced(true);"
+    ],
+    "apps/www/src/registry/components/editor/floating-popover.tsx": [
+      "setHostRoot(resolveOverlayPortalContainer(hostRef.current));"
+    ],
+    "apps/www/src/registry/components/editor/inline-combobox.tsx": [
+      "setPortalRoot((prev) => (prev === nextRoot ? prev : nextRoot));"
+    ],
+    "apps/www/src/registry/components/editor/mention.tsx": [
+      "setAsyncState({ status: 'idle' });"
+    ],
+    "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx": [
+      "setLabelSize((current) =>",
+      "setPortalTarget(null);"
+    ],
+    "apps/www/src/registry/components/editor/slash.tsx": [
+      "setHint(null);",
+      "setRefused("
+    ],
+    "packages/platejs/src/pagination/react/PageOverlay.tsx": [
+      "setMeasurement((current) =>"
+    ],
+    "packages/platejs/src/react/components/NodeSelection.tsx": [
+      "setTargetRevision((revision) => revision + 1);"
+    ],
+    "packages/platejs/src/react/features/combobox/useCombobox.ts": [
+      "setOwner(nextOwner);"
+    ],
+    "packages/platejs/src/react/features/ink/InkHoverCard.internal.tsx": [
+      "setHovered(null);"
+    ],
+    "packages/plitejs/src/pagination/react/surface.tsx": [
+      "setMountedHost(currentHost);"
+    ]
+  },
+  "plate/no-unscoped-has": {
+    "apps/www/src/registry/components/editor/book-studio.tsx": [
+      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:block',",
+      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:clear-both',",
+      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:h-1.5',",
+      "\"[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:content-['']\","
+    ],
+    "apps/www/src/registry/components/editor/column.tsx": [
+      "'[:root:has([data-editor-dragging])_&]:pointer-events-none'"
+    ]
+  },
+  "plate/no-wall-clock-bound": {},
+  "plate/require-suppression-reason": {
+    "apps/www/src/registry/components/editor/agent-chat.tsx": [
+      "// eslint-disable-next-line @next/next/no-img-element"
+    ],
+    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
+      "// oxlint-disable-next-line unicorn/require-post-message-target-origin"
+    ],
+    "packages/platejs/src/docx/internal/xmlWriter.ts": [
+      "// eslint-disable-next-line no-control-regex"
+    ],
+    "packages/platejs/src/react/utils/pipeHandler.internal.ts": [
+      "// oxlint-disable-next-line typescript/no-deprecated"
+    ],
+    "packages/plitejs/src/core/state-view.ts": [
+      "// oxlint-disable-next-line typescript/no-unnecessary-type-assertion"
+    ],
+    "packages/plitejs/src/pagination/react/surface.tsx": [
+      "// oxlint-disable-next-line react-hooks/exhaustive-deps"
+    ],
+    "packages/plitejs/src/react/components/plite.tsx": [
+      "// oxlint-disable-next-line react-hooks/exhaustive-deps"
+    ],
+    "packages/plitejs/src/react/hooks/use-plite-history.ts": [
+      "// eslint-disable-next-line react-hooks/exhaustive-deps"
+    ]
+  }
 }

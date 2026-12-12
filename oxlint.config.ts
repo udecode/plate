@@ -694,12 +694,14 @@ const config = defineConfig({
       files: ['**/*.{cjs,cts,js,jsx,mjs,mjsx,mts,ts,tsx}'],
       rules: {
         'plate/exception-format': 'error',
+        'plate/require-suppression-reason': 'error',
       },
     },
     {
       files: ['apps/**/*.{cts,mts,ts,tsx}', 'packages/**/*.{cts,mts,ts,tsx}'],
       rules: {
         'plate/no-annotated-inferred-callback': 'error',
+        'plate/no-low-value-comments': 'error',
       },
     },
     {
@@ -742,6 +744,7 @@ const config = defineConfig({
       rules: {
         'plate/no-existence-only-test': 'error',
         'plate/no-only-or-unconditional-skip': 'error',
+        'plate/no-polling-loop-in-tests': 'error',
         'plate/no-snapshot': 'error',
       },
     },
@@ -797,6 +800,10 @@ const config = defineConfig({
       rules: {
         'plate/no-clone-on-value-change': 'error',
         'plate/no-dom-window-timer': 'error',
+        'plate/no-hookless-use-function': 'error',
+        'plate/no-raw-resize-observer': 'error',
+        'plate/no-unreasoned-state-sync': 'error',
+        'plate/no-unscoped-has': 'error',
         'plate/no-unscoped-heavy-selector': 'error',
       },
     },

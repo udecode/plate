@@ -3348,6 +3348,601 @@ const noCloneOnValueChange = {
   },
 };
 
+const HAS_COMBINATOR = /[\s>+~]/u;
+const HAS_NARROWING = /[.#[]|^[a-z]/iu;
+const HAS_ROOT_COMPOUND = /^(?:html|body|:root)(?![\w-])/iu;
+const HAS_GROUP_PREFIX = /(?:^|:)(?:group|peer)-$/u;
+const HAS_ANCESTOR_PREFIX = /(?:^|:)in-$/u;
+const HAS_ATTR_PREFIX = /(?:^|:)(?:data|aria)-$/u;
+const HAS_QUOTED = /(["'])(?:\\.|(?!\1).)*\1/gu;
+const HAS_VARIANT_END = /^(?:\/[\w-]+)?:/u;
+
+const extractVariantGroups = (token) => {
+  const groups = [];
+  let depth = 0;
+  let start = -1;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (ch === '[') {
+      if (depth === 0) start = i + 1;
+      depth += 1;
+    } else if (ch === ']' && depth > 0) {
+      depth -= 1;
+      if (depth === 0 && HAS_VARIANT_END.test(token.slice(i + 1))) {
+        groups.push({
+          group: token.slice(start, i),
+          prefix: token.slice(0, start - 1),
+        });
+      }
+    }
+  }
+  return groups;
+};
+
+const closingParenIndex = (selector, open) => {
+  let depth = 0;
+  for (let i = open; i < selector.length; i += 1) {
+    if (selector[i] === '(') {
+      depth += 1;
+    } else if (selector[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return selector.length;
+};
+
+const isWrapperSubject = (selector, from) => {
+  let depth = 0;
+  for (let i = from; i < selector.length; i += 1) {
+    const ch = selector[i] ?? '';
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      if (depth === 0) return true;
+      depth -= 1;
+    } else if (depth > 0) continue;
+    else if (ch === ',') return true;
+    else if (HAS_COMBINATOR.test(ch)) {
+      const next = selector.slice(i).trimStart()[0];
+      if (
+        /\s/u.test(ch) &&
+        (next === undefined || next === ')' || next === ',')
+      ) {
+        continue;
+      }
+      return false;
+    }
+  }
+  return true;
+};
+
+const extractHasCompounds = (selector) => {
+  const compounds = [];
+  let idx = selector.indexOf(':has(');
+  while (idx !== -1) {
+    let compound = '';
+    let depth = 0;
+    let subjectEnd = closingParenIndex(selector, idx + ':has'.length) + 1;
+    let skippingBranch = false;
+    for (let pos = idx - 1; pos >= 0; pos -= 1) {
+      const ch = selector[pos] ?? '';
+      if (ch === ')') depth += 1;
+      else if (ch === '(') {
+        if (depth > 0) depth -= 1;
+        else {
+          if (!isWrapperSubject(selector, subjectEnd)) break;
+          skippingBranch = false;
+          subjectEnd = closingParenIndex(selector, pos) + 1;
+        }
+      } else if (depth === 0 && ch === ',') {
+        skippingBranch = true;
+        continue;
+      } else if (depth === 0 && !skippingBranch && HAS_COMBINATOR.test(ch)) {
+        break;
+      }
+      if (!skippingBranch) compound = ch + compound;
+    }
+    compounds.push(compound);
+    idx = selector.indexOf(':has(', idx + 1);
+  }
+  return compounds;
+};
+
+const stripNotWrappers = (compound) => {
+  let out = '';
+  for (let i = 0; i < compound.length; i += 1) {
+    if (!compound.startsWith(':not(', i)) {
+      out += compound[i];
+      continue;
+    }
+    let depth = 0;
+    for (i += ':not'.length; i < compound.length; i += 1) {
+      if (compound[i] === '(') {
+        depth += 1;
+      } else if (compound[i] === ')') {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+    }
+  }
+  return out;
+};
+
+const findUnscopedHasVariants = (text) => {
+  if (!text.toLowerCase().includes(':has(')) return [];
+  const offenders = [];
+  for (const token of text.split(/\s+/u)) {
+    for (const { group, prefix } of extractVariantGroups(token)) {
+      if (HAS_ATTR_PREFIX.test(prefix)) continue;
+      const relative = group
+        .toLowerCase()
+        .replace(HAS_QUOTED, '""')
+        .replaceAll('_', ' ');
+      const owner = HAS_GROUP_PREFIX.test(prefix) ? '.group' : '.self';
+      const selector = HAS_ANCESTOR_PREFIX.test(prefix)
+        ? `:is(${relative.replaceAll('&', '*')}) .self`
+        : relative.includes('&')
+          ? relative.replaceAll('&', owner)
+          : `${owner}:is(${relative})`;
+      const unscoped = extractHasCompounds(selector).some((compound) => {
+        const anchor = stripNotWrappers(compound);
+        return !HAS_NARROWING.test(anchor) || HAS_ROOT_COMPOUND.test(anchor);
+      });
+      if (unscoped) offenders.push(`[${group}]`);
+    }
+  }
+  return offenders;
+};
+
+const noUnscopedHas = {
+  create(context) {
+    const check = (node, text) => {
+      for (const variant of findUnscopedHasVariants(text)) {
+        context.report({
+          data: { variant },
+          messageId: 'unscopedHas',
+          node,
+        });
+      }
+    };
+    return {
+      Literal(node) {
+        if (typeof node.value === 'string') check(node, node.value);
+      },
+      TemplateElement(node) {
+        check(node, node.value.cooked ?? node.value.raw);
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow Tailwind arbitrary variants with an unanchored or root-anchored :has().',
+    },
+    messages: {
+      unscopedHas:
+        'Anchor `:has()` in {{variant}} to a class, attribute, id, or tag below the document root (baselined in this file: {{baselined}}). Unanchored `:has()` forces Blink to invalidate styles across ancestors on every DOM edit.',
+    },
+    type: 'problem',
+  },
+};
+
+const RESIZE_GLOBAL_HOSTS = new Set(['globalThis', 'self', 'window']);
+
+const isResizeObserverCtor = (callee) => {
+  if (callee?.type === 'Identifier') return callee.name === 'ResizeObserver';
+  if (
+    callee?.type === 'MemberExpression' &&
+    callee.object?.type === 'Identifier' &&
+    RESIZE_GLOBAL_HOSTS.has(callee.object.name)
+  ) {
+    return memberName(callee) === 'ResizeObserver';
+  }
+  return false;
+};
+
+const noRawResizeObserver = {
+  create(context) {
+    return {
+      NewExpression(node) {
+        if (!isResizeObserverCtor(node.callee)) return;
+        context.report({
+          messageId: 'rawResizeObserver',
+          node: node.callee,
+        });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow per-component `new ResizeObserver(...)` construction in UI/editor code.',
+    },
+    messages: {
+      rawResizeObserver:
+        'Avoid constructing `new ResizeObserver` directly (baselined in this file: {{baselined}}). Batch resize observations through a shared observer so layout updates flush before paint instead of landing one frame late.',
+    },
+    type: 'problem',
+  },
+};
+
+const EFFECT_HOOKS = new Set(['useEffect', 'useLayoutEffect']);
+const STATE_HOOKS = new Set(['useReducer', 'useState']);
+
+const callHookName = (callee) => {
+  if (callee?.type === 'Identifier') return callee.name;
+  if (
+    callee?.type === 'MemberExpression' &&
+    callee.object?.type === 'Identifier' &&
+    callee.object.name === 'React'
+  ) {
+    return memberName(callee);
+  }
+  return null;
+};
+
+const walkSameFunctionScope = (node, visit) => {
+  if (!node || typeof node !== 'object') return;
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'range' || key === 'loc') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item && typeof item === 'object' && !isFunction(item)) {
+          walkSameFunctionScope(item, visit);
+        }
+      }
+    } else if (value && typeof value === 'object' && !isFunction(value)) {
+      walkSameFunctionScope(value, visit);
+    }
+  }
+};
+
+const noUnreasonedStateSync = {
+  create(context) {
+    const scopeSetters = [];
+    const enterFn = () => scopeSetters.push(new Set());
+    const exitFn = () => scopeSetters.pop();
+
+    return {
+      ArrowFunctionExpression: enterFn,
+      'ArrowFunctionExpression:exit': exitFn,
+      CallExpression(node) {
+        const hookName = callHookName(node.callee);
+        if (!hookName || !EFFECT_HOOKS.has(hookName)) return;
+        const callback = node.arguments[0];
+        if (!isFunction(callback)) return;
+        const setters = scopeSetters.at(-1);
+        if (!setters || setters.size === 0) return;
+        let syncedSetter = null;
+        walkSameFunctionScope(callback.body, (child) => {
+          if (syncedSetter) return;
+          if (
+            child.type === 'CallExpression' &&
+            child.callee?.type === 'Identifier' &&
+            setters.has(child.callee.name)
+          ) {
+            syncedSetter = child.callee;
+          }
+        });
+        if (syncedSetter) {
+          context.report({
+            data: { hook: hookName, setter: syncedSetter.name },
+            messageId: 'stateSync',
+            node: syncedSetter,
+          });
+        }
+      },
+      FunctionDeclaration: enterFn,
+      'FunctionDeclaration:exit': exitFn,
+      FunctionExpression: enterFn,
+      'FunctionExpression:exit': exitFn,
+      VariableDeclarator(node) {
+        if (
+          node.id?.type !== 'ArrayPattern' ||
+          node.init?.type !== 'CallExpression'
+        ) {
+          return;
+        }
+        const hookName = callHookName(node.init.callee);
+        if (!hookName || !STATE_HOOKS.has(hookName)) return;
+        const setter = node.id.elements[1];
+        if (setter?.type === 'Identifier') {
+          scopeSetters.at(-1)?.add(setter.name);
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow synchronous React setState/dispatch calls directly inside useEffect/useLayoutEffect bodies.',
+    },
+    messages: {
+      stateSync:
+        'Synchronous `{{setter}}()` inside `{{hook}}` causes a redundant render pass (baselined in this file: {{baselined}}). Derive the value during render, update it in the event handler, or subscribe to an external store.',
+    },
+    type: 'problem',
+  },
+};
+
+const HOOK_NAME_RE = /^use(?:[A-Z]|$)/u;
+
+const isHookCallExpr = (node) => {
+  if (node?.type !== 'CallExpression') return false;
+  const { callee } = node;
+  if (callee?.type === 'Identifier') return HOOK_NAME_RE.test(callee.name);
+  if (callee?.type === 'MemberExpression') {
+    const prop = memberName(callee);
+    return typeof prop === 'string' && HOOK_NAME_RE.test(prop);
+  }
+  return false;
+};
+
+const bodyCallsAnyHook = (body) => {
+  let found = false;
+  const scan = (node) => {
+    if (found || !node || typeof node !== 'object') return;
+    if (isHookCallExpr(node)) {
+      found = true;
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'parent' || key === 'range' || key === 'loc') continue;
+      if (Array.isArray(value)) {
+        for (const item of value) scan(item);
+      } else if (value && typeof value === 'object') {
+        scan(value);
+      }
+    }
+  };
+  scan(body);
+  return found;
+};
+
+const noHooklessUseFunction = {
+  create(context) {
+    const check = (id, fn) => {
+      if (
+        !id ||
+        id.type !== 'Identifier' ||
+        !/^use[A-Z]/u.test(id.name) ||
+        !fn?.body
+      ) {
+        return;
+      }
+      if (!bodyCallsAnyHook(fn.body)) {
+        context.report({
+          data: { name: id.name },
+          messageId: 'hooklessUse',
+          node: id,
+        });
+      }
+    };
+    return {
+      FunctionDeclaration(node) {
+        check(node.id, node);
+      },
+      VariableDeclarator(node) {
+        if (isFunction(node.init)) {
+          check(node.id, node.init);
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow `use*` functions that call no React hooks, which confuse the React Compiler.',
+    },
+    messages: {
+      hooklessUse:
+        '`{{name}}` starts with `use` but calls no hooks (baselined in this file: {{baselined}}). Rename it to a plain helper so the React Compiler and Rules of Hooks do not treat it as a hook.',
+    },
+    type: 'problem',
+  },
+};
+
+const COMMENT_DIRECTIVE_RE =
+  /^\s*(?:oxlint-|eslint-|@ts-|biome-|prettier-|istanbul\b|v8\b|c8\b|webpack|vite|rollup|@vitest|@jest|TODO\b|FIXME\b|NOTE\b|HACK\b|XXX\b|Copyright\b|SPDX-)/iu;
+const DIVIDER_COMMENT_RE =
+  /^(?:[-=*─━═~#/+]{4,}\s*[^a-zA-Z0-9]*|[-=*─━═]{3,}\s+.+?\s+[-=*─━═]{3,})$/u;
+const AAA_NARRATOR_RE =
+  /^(?:arrange|act|assert|given|when|then|step\s+\d+)\s*[:.]?$/iu;
+const FILLER_NARRATOR_RE =
+  /^(?:helper\s+(?:function|method)\s+to\b|return\s+the\s+result\b|initialize\s+variables?\b|import\s+dependencies\b|define\s+constants?\b)/iu;
+
+const noLowValueComments = {
+  create(context) {
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          if (comment.type === 'Block' && comment.value.startsWith('*')) {
+            continue;
+          }
+          const trimmed = comment.value.trim();
+          if (
+            !trimmed ||
+            COMMENT_DIRECTIVE_RE.test(trimmed) ||
+            trimmed.includes('http://') ||
+            trimmed.includes('https://')
+          ) {
+            continue;
+          }
+          if (
+            DIVIDER_COMMENT_RE.test(trimmed) ||
+            AAA_NARRATOR_RE.test(trimmed) ||
+            FILLER_NARRATOR_RE.test(trimmed)
+          ) {
+            context.report({
+              messageId: 'lowValue',
+              node: comment,
+            });
+          }
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow visual divider banners and narrator comments that restate the code.',
+    },
+    messages: {
+      lowValue:
+        'Remove divider or narrator comment (baselined in this file: {{baselined}}). Keep comments only for non-obvious reasons, invariants, or external quirks.',
+    },
+    type: 'problem',
+  },
+};
+
+const TS_SUPPRESSION_RE = /^\s*@(ts-expect-error|ts-ignore)\b(.*)$/su;
+
+const requireSuppressionReason = {
+  create(context) {
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          const disable = DISABLE_DIRECTIVE.exec(comment.value);
+          if (disable) {
+            const rest = disable[2].trim();
+            if (/\bplate\//u.test(rest)) continue;
+            const reasonIdx = rest.indexOf('--');
+            const reason =
+              reasonIdx === -1 ? '' : rest.slice(reasonIdx + 2).trim();
+            if (reason.length < 3) {
+              context.report({
+                messageId: 'missingDisableReason',
+                node: comment,
+              });
+            }
+            continue;
+          }
+
+          const tsMatch = TS_SUPPRESSION_RE.exec(comment.value);
+          if (tsMatch) {
+            const reason = tsMatch[2].replace(/^[\s:—–-]+/u, '').trim();
+            if (reason.length < 3) {
+              context.report({
+                data: { directive: `@${tsMatch[1]}` },
+                messageId: 'missingTsReason',
+                node: comment,
+              });
+            }
+          }
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require every lint disable and TypeScript suppression comment to state why.',
+    },
+    messages: {
+      missingDisableReason:
+        'Lint suppression needs a reason after `--` (baselined in this file: {{baselined}}), e.g. `// oxlint-disable-next-line <rule> -- <why>`.',
+      missingTsReason:
+        '`{{directive}}` needs a short reason explaining why the error is expected (baselined in this file: {{baselined}}).',
+    },
+    type: 'problem',
+  },
+};
+
+const POLLING_SLEEP_CALLEES = new Set([
+  'delay',
+  'nextTick',
+  'requestAnimationFrame',
+  'setImmediate',
+  'setTimeout',
+  'sleep',
+  'wait',
+  'waitAfterFrame',
+  'waitForTimeout',
+  'waitMs',
+  'yieldNow',
+]);
+
+const isPollingAwait = (node) => {
+  if (node?.type !== 'AwaitExpression') return false;
+  let awaited = false;
+  const scanAwait = (child) => {
+    if (awaited || !child || typeof child !== 'object') return;
+    if (
+      child.type === 'DoWhileStatement' ||
+      child.type === 'ForStatement' ||
+      child.type === 'WhileStatement'
+    ) {
+      return;
+    }
+    if (child.type === 'CallExpression') {
+      const name =
+        child.callee?.type === 'Identifier'
+          ? child.callee.name
+          : memberName(child.callee);
+      if (name && POLLING_SLEEP_CALLEES.has(name)) {
+        awaited = true;
+        return;
+      }
+      if (
+        child.callee?.type === 'MemberExpression' &&
+        child.callee.object?.type === 'Identifier' &&
+        child.callee.object.name === 'Promise' &&
+        memberName(child.callee) === 'resolve'
+      ) {
+        awaited = true;
+        return;
+      }
+    }
+    for (const [key, value] of Object.entries(child)) {
+      if (key === 'parent' || key === 'range' || key === 'loc') continue;
+      if (Array.isArray(value)) {
+        for (const item of value) scanAwait(item);
+      } else if (value && typeof value === 'object') {
+        scanAwait(value);
+      }
+    }
+  };
+  scanAwait(node.argument);
+  return awaited;
+};
+
+const noPollingLoopInTests = {
+  create(context) {
+    const checkLoop = (node) => {
+      let offender = null;
+      walkSameFunctionScope(node.body, (child) => {
+        if (offender) return;
+        if (isPollingAwait(child)) {
+          offender = child;
+        }
+      });
+      if (offender) {
+        context.report({
+          messageId: 'pollingLoop',
+          node: offender,
+        });
+      }
+    };
+    return {
+      DoWhileStatement: checkLoop,
+      ForStatement: checkLoop,
+      WhileStatement: checkLoop,
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Disallow polling loops in tests that spin on sleep, setTimeout, rAF, or Promise.resolve.',
+    },
+    messages: {
+      pollingLoop:
+        'Do not spin-poll with timer or frame waits inside a loop (baselined in this file: {{baselined}}). Await the condition, event, or milestone directly.',
+    },
+    type: 'problem',
+  },
+};
+
 export { noAsNever };
 
 export default {
@@ -3383,10 +3978,18 @@ export default {
       noExistenceOnlyTest
     ),
     'no-fixed-sleep': withBaseline('no-fixed-sleep', noFixedSleep),
+    'no-hookless-use-function': withBaseline(
+      'no-hookless-use-function',
+      noHooklessUseFunction
+    ),
     'no-inline-hydration-flag': noInlineHydrationFlag,
     'no-list-landing-copy': withBaseline(
       'no-list-landing-copy',
       noListLandingCopy
+    ),
+    'no-low-value-comments': withBaseline(
+      'no-low-value-comments',
+      noLowValueComments
     ),
     'no-one-off-editor-type': withBaseline(
       'no-one-off-editor-type',
@@ -3401,9 +4004,17 @@ export default {
       noParametersTypeof
     ),
     'no-plite-jsdoc': withBaseline('no-plite-jsdoc', noPliteJsdoc),
+    'no-polling-loop-in-tests': withBaseline(
+      'no-polling-loop-in-tests',
+      noPollingLoopInTests
+    ),
     'no-raised-test-timeout': withBaseline(
       'no-raised-test-timeout',
       noRaisedTestTimeout
+    ),
+    'no-raw-resize-observer': withBaseline(
+      'no-raw-resize-observer',
+      noRawResizeObserver
     ),
     'no-raw-root-lookup': noRawRootLookup,
     'no-relative-plite-source': withBaseline(
@@ -3437,6 +4048,11 @@ export default {
       'no-unjustified-prevent-default',
       noUnjustifiedPreventDefault
     ),
+    'no-unreasoned-state-sync': withBaseline(
+      'no-unreasoned-state-sync',
+      noUnreasonedStateSync
+    ),
+    'no-unscoped-has': withBaseline('no-unscoped-has', noUnscopedHas),
     'no-unscoped-heavy-selector': noUnscopedHeavySelector,
     'no-wall-clock-bound': withBaseline(
       'no-wall-clock-bound',
@@ -3444,5 +4060,9 @@ export default {
     ),
     'plite-example-history': pliteExampleHistory,
     'radix-state-variant': radixStateVariant,
+    'require-suppression-reason': withBaseline(
+      'require-suppression-reason',
+      requireSuppressionReason
+    ),
   },
 };
