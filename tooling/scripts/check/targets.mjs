@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 
 import {
   entrypointDags,
@@ -374,29 +374,243 @@ export const wwwBuildAffected = (files) =>
     return false;
   });
 
-const PRIVATE_TEMPLATE_TYPECHECK_PREFIXES = [
-  'packages/plitejs/src/authored/',
-  'packages/plitejs/src/diff/',
-  'packages/platejs/src/authored/',
-  'packages/platejs/src/react/authored/',
-  'packages/platejs/src/diff/',
-  'packages/platejs/src/features/comments/',
-  'packages/platejs/src/react/features/comments/',
-  'packages/platejs/src/suggestion/',
-  'packages/platejs/src/comment/',
-];
-const PRIVATE_TEMPLATE_MIRRORED_REGISTRY =
-  /^apps\/www\/src\/registry\/(?:components\/editor\/(?:comment|diff|discussion|floating-discussion|suggestion)|lib\/inline-suggestion)/u;
-export const privateTemplatesTypecheckAffected = (files) =>
-  files.some(
-    (file) =>
-      !TEST.test(file) &&
-      !file.includes('/__tests__/') &&
-      (PRIVATE_TEMPLATE_TYPECHECK_PREFIXES.some((prefix) =>
-        file.startsWith(prefix)
-      ) ||
-        PRIVATE_TEMPLATE_MIRRORED_REGISTRY.test(file))
+const PRIVATE_TEMPLATE_NAMES = ['space', 'paper', 'agent'];
+const BASE_CONSUMER_ENTRYPOINTS = new Set([
+  'core',
+  'dom',
+  'internal',
+  'react',
+  'react-core',
+  'root',
+  'static',
+]);
+const TEMPLATE_SKIP_DIRS = new Set([
+  '.expo',
+  '.git',
+  '.next',
+  '.open-next',
+  '.wrangler',
+  'coverage',
+  'dist',
+  'node_modules',
+  'tmp',
+]);
+const TEMPLATE_CODE_RE = /\.[cm]?[jt]sx?$/u;
+const TEMPLATE_PACKAGE_IMPORT_RE =
+  /(?:\bfrom\s+|\bimport\s*\(\s*)['"]((?:platejs|plitejs)(?:\/[^'"]+)?)['"]/gu;
+
+const readPrivateTemplateManifest = (name) => {
+  const manifestPath = join(
+    root,
+    'private-apps',
+    name,
+    'tooling',
+    'sync-manifest.json'
   );
+  if (!existsSync(manifestPath)) return null;
+  return JSON.parse(readFileSync(manifestPath, 'utf-8'));
+};
+
+const manifestExternalSyncPrefixes = (manifest) => {
+  if (!manifest) return [];
+  const prefixes = [];
+  for (const mod of manifest.businessModules ?? []) {
+    prefixes.push(`business/src/registry/${mod}/`);
+  }
+  if (manifest.edgeGuard) {
+    prefixes.push('private-apps/shared/edge-guard/');
+  }
+  for (const slice of manifest.proSlices ?? []) {
+    const sliceName = typeof slice === 'string' ? slice : slice.name;
+    prefixes.push(`api/pro/registry/${sliceName}/`);
+  }
+  return [...new Set(prefixes)];
+};
+
+const walkTemplateFiles = (dir, out = []) => {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (TEMPLATE_SKIP_DIRS.has(entry.name)) continue;
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkTemplateFiles(abs, out);
+    } else if (entry.isFile() && TEMPLATE_CODE_RE.test(entry.name)) {
+      out.push(abs);
+    }
+  }
+  return out;
+};
+
+const expandConsumerSubpaths = (rawSpecifiers) => {
+  const plateEps = entrypointDags.platejs.entrypoints;
+  const pliteEps = entrypointDags.plitejs.entrypoints;
+  const subpaths = new Set();
+  const plateQueue = [];
+  const pliteQueue = [];
+
+  const enqueuePlate = (ep) => {
+    if (!ep || BASE_CONSUMER_ENTRYPOINTS.has(ep)) return;
+    const key = `platejs:${ep}`;
+    if (subpaths.has(key)) return;
+    subpaths.add(key);
+    plateQueue.push(ep);
+  };
+  const enqueuePlite = (ep) => {
+    if (!ep || BASE_CONSUMER_ENTRYPOINTS.has(ep)) return;
+    const key = `plitejs:${ep}`;
+    if (subpaths.has(key)) return;
+    subpaths.add(key);
+    pliteQueue.push(ep);
+  };
+
+  for (const spec of rawSpecifiers) {
+    if (spec.startsWith('platejs/')) {
+      enqueuePlate(spec.slice('platejs/'.length));
+    } else if (spec.startsWith('plitejs/')) {
+      enqueuePlite(spec.slice('plitejs/'.length));
+    }
+  }
+
+  while (plateQueue.length > 0) {
+    const ep = plateQueue.pop();
+    const meta = plateEps[ep];
+    if (!meta) continue;
+    for (const dep of meta.dependencies ?? []) enqueuePlate(dep);
+    for (const ext of meta.externalDependencies ?? []) {
+      if (ext.startsWith('plitejs/')) {
+        enqueuePlite(ext.slice('plitejs/'.length));
+      }
+    }
+  }
+  while (pliteQueue.length > 0) {
+    const ep = pliteQueue.pop();
+    const meta = pliteEps[ep];
+    if (!meta) continue;
+    for (const dep of meta.dependencies ?? []) enqueuePlite(dep);
+  }
+  return subpaths;
+};
+
+let templateConsumerIndexCache;
+const getTemplateConsumerIndex = () => {
+  if (templateConsumerIndexCache) return templateConsumerIndexCache;
+  const index = new Map();
+  for (const name of PRIVATE_TEMPLATE_NAMES) {
+    const manifest = readPrivateTemplateManifest(name);
+    if (!manifest) continue;
+    const templateDir = join(root, 'private-apps', name);
+    const webRoot = manifest.webDir
+      ? join(templateDir, manifest.webDir)
+      : templateDir;
+    const rawSpecifiers = new Set();
+    for (const srcRel of manifest.sourceRoots ?? ['src']) {
+      for (const file of walkTemplateFiles(join(templateDir, srcRel))) {
+        if (TEST.test(file) || file.includes('/__tests__/')) continue;
+        const text = readFileSync(file, 'utf-8');
+        for (const match of text.matchAll(TEMPLATE_PACKAGE_IMPORT_RE)) {
+          rawSpecifiers.add(match[1]);
+        }
+      }
+    }
+    const mirroredFiles = new Set();
+    for (const uiRel of manifest.uiSync?.paths ?? ['src/registry']) {
+      for (const file of walkTemplateFiles(join(templateDir, uiRel))) {
+        if (TEST.test(file)) continue;
+        mirroredFiles.add(relative(webRoot, file).replaceAll('\\', '/'));
+      }
+    }
+    index.set(name, {
+      externalPrefixes: manifestExternalSyncPrefixes(manifest),
+      manifest,
+      mirroredFiles,
+      subpaths: expandConsumerSubpaths(rawSpecifiers),
+    });
+  }
+  templateConsumerIndexCache = index;
+  return index;
+};
+
+const wwwMirroredCandidates = (file) => {
+  const baseMatch = /^apps\/www\/src\/registry\/bases\/[^/]+\/(.+)$/u.exec(
+    file
+  );
+  if (baseMatch) {
+    const rest = baseMatch[1];
+    if (rest.startsWith('components/')) return [`src/registry/${rest}`];
+    if (rest.startsWith('ui/')) {
+      const uiRest = rest.slice('ui/'.length);
+      return [`src/registry/ui/${uiRest}`, `src/components/ui/${uiRest}`];
+    }
+    return [];
+  }
+  if (file.startsWith('apps/www/src/components/ui/')) {
+    const uiRest = file.slice('apps/www/src/components/ui/'.length);
+    return [`src/registry/ui/${uiRest}`, `src/components/ui/${uiRest}`];
+  }
+  if (file.startsWith('apps/www/src/registry/')) {
+    return [`src/registry/${file.slice('apps/www/src/registry/'.length)}`];
+  }
+  return [];
+};
+
+export const templateSharedPathsFor = (name) => {
+  const manifest = readPrivateTemplateManifest(name);
+  return [
+    'private-apps/shared/template-sync/',
+    ...manifestExternalSyncPrefixes(manifest),
+  ];
+};
+
+export const templateOwnedAffected = (name) => (files) => {
+  const prefixes = [`private-apps/${name}/`, ...templateSharedPathsFor(name)];
+  return files.some((file) =>
+    prefixes.some((prefix) => file.startsWith(prefix))
+  );
+};
+
+export const privateTemplateConsumersAffected = (files) => {
+  const index = getTemplateConsumerIndex();
+  if (index.size === 0) return [];
+  const matched = new Set();
+  for (const file of files) {
+    if (PROSE.test(file) || TEST.test(file) || file.includes('/__tests__/')) {
+      continue;
+    }
+    if (file === 'private-apps/shared/template-sync/check-consumers.mjs') {
+      for (const name of index.keys()) matched.add(name);
+      continue;
+    }
+    if (file.startsWith('packages/platejs/src/')) {
+      const ep = classifyPackageFile('platejs', join(root, file));
+      if (ep && !BASE_CONSUMER_ENTRYPOINTS.has(ep)) {
+        const key = `platejs:${ep}`;
+        for (const [name, entry] of index) {
+          if (entry.subpaths.has(key)) matched.add(name);
+        }
+      }
+      continue;
+    }
+    if (file.startsWith('packages/plitejs/src/')) {
+      const ep = classifyPackageFile('plitejs', join(root, file));
+      if (ep && !BASE_CONSUMER_ENTRYPOINTS.has(ep)) {
+        const key = `plitejs:${ep}`;
+        for (const [name, entry] of index) {
+          if (entry.subpaths.has(key)) matched.add(name);
+        }
+      }
+      continue;
+    }
+    const candidates = wwwMirroredCandidates(file);
+    if (candidates.length > 0) {
+      for (const [name, entry] of index) {
+        if (candidates.some((cand) => entry.mirroredFiles.has(cand))) {
+          matched.add(name);
+        }
+      }
+    }
+  }
+  return PRIVATE_TEMPLATE_NAMES.filter((name) => matched.has(name));
+};
 
 const TEMPLATE_SCHEMA_COMPAT_PLITE_CORE_RE =
   /^packages\/plitejs\/src\/core\/(?:schema-compiler\/|schema-|editor-schema|persisted-|document-admission|document-shape|element-id|stored-element-id|reserved-element-id|json-fingerprint|canonical-digest|record-schema|record-policy|plugin|initial-value|root-ownership|value-codec)/u;

@@ -10,16 +10,11 @@ import {
   touches,
 } from './affected.mjs';
 import {
-  privateTemplatesTypecheckAffected,
+  privateTemplateConsumersAffected,
+  templateOwnedAffected,
   templateSchemaCompatAffected,
+  templateSharedPathsFor,
 } from './targets.mjs';
-
-const TEMPLATE_SHARED_PATHS = [
-  'private-apps/shared/edge-guard/',
-  'api/pro/registry/collab-do/',
-  'api/pro/registry/doc-share/',
-  'business/src/registry/security-kernel/',
-];
 
 export const steps = [
   {
@@ -730,7 +725,7 @@ export const steps = [
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches('private-apps/space/', ...TEMPLATE_SHARED_PATHS),
+    affected: templateOwnedAffected('space'),
     key: [],
     filesOnly: true,
   },
@@ -782,7 +777,9 @@ export const steps = [
           file === 'packages/platejs/tsdown.config.mts' ||
           file === 'tooling/config/tsdown.config.ts' ||
           file === 'tooling/config/direct-package.config.mts' ||
-          TEMPLATE_SHARED_PATHS.some((prefix) => file.startsWith(prefix)) ||
+          templateSharedPathsFor('space').some((prefix) =>
+            file.startsWith(prefix)
+          ) ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/')) &&
@@ -799,7 +796,7 @@ export const steps = [
     fix: 'Fix private-apps/paper type/test errors and rerun pnpm check private-paper',
     invariant:
       'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches('private-apps/paper/', ...TEMPLATE_SHARED_PATHS),
+    affected: templateOwnedAffected('paper'),
     key: [],
     filesOnly: true,
   },
@@ -811,19 +808,7 @@ export const steps = [
     fix: 'Fix private-apps/agent type/test errors and rerun pnpm check private-agent',
     invariant:
       'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
-    affected: touches(
-      'private-apps/agent/',
-      'private-apps/shared/edge-guard/',
-      'api/pro/registry/agent-starter/',
-      'api/pro/registry/collab-do/',
-      'api/pro/registry/doc-share/',
-      'api/pro/registry/live-blocks/',
-      'api/pro/registry/mcp-apps/',
-      'api/pro/registry/agent-runtime/',
-      'api/pro/registry/deep-research/',
-      'business/src/registry/security-kernel/',
-      'business/src/registry/agent-security/'
-    ),
+    affected: templateOwnedAffected('agent'),
     key: [],
     filesOnly: true,
   },
@@ -844,15 +829,16 @@ export const steps = [
     filesOnly: true,
   },
   {
-    name: 'private-templates-typecheck',
+    name: 'private-template-consumers',
     cores: 2,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
-    run: `sh -c 'cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && cd ../agent && node tooling/sync-plate.mjs --local --no-build --packages-only && { (cd ../paper && bun run typecheck) & p1=$!; (bun run typecheck) & p2=$!; wait "$p1"; s1=$?; wait "$p2"; s2=$?; [ "$s1" -eq 0 ] && [ "$s2" -eq 0 ]; }'`,
-    fix: 'Sync private-apps/paper and private-apps/agent against changed authored/diff types or mirrored registry components and rerun pnpm check private-templates-typecheck',
+    run: 'node private-apps/shared/template-sync/check-consumers.mjs space paper agent',
+    scopedRun: 'node private-apps/shared/template-sync/check-consumers.mjs',
+    fix: 'Sync affected private-apps/{space,paper,agent} consumers against changed Plate subpaths or mirrored registry files and rerun pnpm check private-template-consumers',
     invariant:
-      'private-apps/paper and private-apps/agent typecheck against local Plate authored, diff, comment, and suggestion types.',
-    affected: privateTemplatesTypecheckAffected,
+      'Every private template (Space, Paper, Agent) whose imported Plate/Plite subpaths or mirrored registry files changed typechecks against local Plate packages.',
+    affected: privateTemplateConsumersAffected,
     key: [],
     filesOnly: true,
   },

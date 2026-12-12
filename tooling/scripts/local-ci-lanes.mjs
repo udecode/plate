@@ -56,7 +56,7 @@ const NON_GATING_STEPS = new Set([
   'private-plate-verify',
   'private-pro-workbench',
   'private-space',
-  'private-templates-typecheck',
+  'private-template-consumers',
   'removed-api-teaching',
   'skill-mirrors',
   'step-reads',
