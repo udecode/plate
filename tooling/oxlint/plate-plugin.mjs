@@ -3943,6 +3943,721 @@ const noPollingLoopInTests = {
   },
 };
 
+const EFFECT_CLEANUP_HOOKS = new Set([
+  'useEffect',
+  'useIsomorphicLayoutEffect',
+  'useLayoutEffect',
+]);
+
+const DOM_OBSERVER_CTORS = new Set([
+  'IntersectionObserver',
+  'MutationObserver',
+  'PerformanceObserver',
+  'ResizeObserver',
+]);
+
+const GLOBAL_HOST_NAMES = new Set(['document', 'globalThis', 'self', 'window']);
+
+const walkAstDeep = (node, visit) => {
+  if (!node || typeof node !== 'object') return;
+  if (visit(node) === false) return;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'parent' || key === 'range' || key === 'loc') continue;
+    if (Array.isArray(value)) {
+      for (const item of value) walkAstDeep(item, visit);
+    } else if (value && typeof value === 'object') {
+      walkAstDeep(value, visit);
+    }
+  }
+};
+
+const stripTsWrappers = (node) => {
+  let cur = node;
+  while (
+    cur &&
+    (cur.type === 'ChainExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSSatisfiesExpression' ||
+      cur.type === 'TSTypeAssertion')
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+};
+
+const observerCtorName = (node) => {
+  const expr = stripTsWrappers(node);
+  if (expr?.type !== 'NewExpression') return null;
+  const callee = stripTsWrappers(expr.callee);
+  if (callee?.type === 'Identifier' && DOM_OBSERVER_CTORS.has(callee.name)) {
+    return callee.name;
+  }
+  if (
+    callee?.type === 'MemberExpression' &&
+    callee.object?.type === 'Identifier' &&
+    GLOBAL_HOST_NAMES.has(callee.object.name)
+  ) {
+    const prop = memberName(callee);
+    if (prop && DOM_OBSERVER_CTORS.has(prop)) return prop;
+  }
+  return null;
+};
+
+const collectEffectReturnBodies = (callback) => {
+  const cleanupFns = [];
+  const localFnBodies = new Map();
+  walkSameFunctionScope(callback.body, (child) => {
+    if (child.type === 'FunctionDeclaration' && child.id?.name) {
+      localFnBodies.set(child.id.name, child.body);
+    }
+    if (
+      child.type === 'VariableDeclarator' &&
+      child.id?.type === 'Identifier' &&
+      isFunction(child.init)
+    ) {
+      localFnBodies.set(child.id.name, child.init.body);
+    }
+  });
+  walkSameFunctionScope(callback.body, (child) => {
+    if (child.type !== 'ReturnStatement' || !child.argument) return;
+    const arg = stripTsWrappers(child.argument);
+    if (isFunction(arg)) {
+      cleanupFns.push(arg.body);
+    } else if (arg?.type === 'Identifier' && localFnBodies.has(arg.name)) {
+      cleanupFns.push(localFnBodies.get(arg.name));
+    }
+  });
+  return { cleanupFns, localFnBodies };
+};
+
+const effectObserverNeedsDisconnect = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        const hookName = callHookName(node.callee);
+        if (!hookName || !EFFECT_CLEANUP_HOOKS.has(hookName)) return;
+        const callback = node.arguments[0];
+        if (!isFunction(callback)) return;
+
+        const observers = new Map();
+        walkSameFunctionScope(callback.body, (child) => {
+          if (
+            child.type === 'VariableDeclarator' &&
+            child.id?.type === 'Identifier' &&
+            child.init
+          ) {
+            const ctor = observerCtorName(child.init);
+            if (ctor) {
+              observers.set(child.id.name, {
+                ctor,
+                escaped: false,
+                node: stripTsWrappers(child.init),
+                observed: false,
+                released: false,
+              });
+            }
+          }
+        });
+        if (observers.size === 0) return;
+
+        walkAstDeep(callback.body, (child) => {
+          if (child.type === 'CallExpression') {
+            const callee = stripTsWrappers(child.callee);
+            if (callee?.type === 'MemberExpression') {
+              const obj = stripTsWrappers(callee.object);
+              const prop = memberName(callee);
+              if (obj?.type === 'Identifier' && observers.has(obj.name)) {
+                const entry = observers.get(obj.name);
+                if (prop === 'observe') entry.observed = true;
+                else if (prop === 'disconnect' || prop === 'unobserve') {
+                  entry.released = true;
+                }
+              }
+            }
+            for (const arg of child.arguments ?? []) {
+              const unwrapped = stripTsWrappers(arg);
+              if (
+                unwrapped?.type === 'Identifier' &&
+                observers.has(unwrapped.name)
+              ) {
+                observers.get(unwrapped.name).escaped = true;
+              }
+            }
+          } else if (child.type === 'AssignmentExpression') {
+            const right = stripTsWrappers(child.right);
+            if (right?.type === 'Identifier' && observers.has(right.name)) {
+              observers.get(right.name).escaped = true;
+            }
+          }
+        });
+
+        for (const entry of observers.values()) {
+          if (entry.observed && !entry.released && !entry.escaped) {
+            context.report({
+              data: { ctor: entry.ctor },
+              messageId: 'missingDisconnect',
+              node: entry.node,
+            });
+          }
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require DOM observers created inside React effects to call disconnect() or unobserve() on cleanup.',
+    },
+    messages: {
+      missingDisconnect:
+        '`new {{ctor}}()` calls `.observe()` inside an effect without disconnecting on cleanup (baselined in this file: {{baselined}}). Return a cleanup calling `.disconnect()` so detached nodes and callbacks do not leak.',
+    },
+    type: 'problem',
+  },
+};
+
+const isRafCallee = (callee, targetName) => {
+  const c = stripTsWrappers(callee);
+  if (c?.type === 'Identifier') return c.name === targetName;
+  if (
+    c?.type === 'MemberExpression' &&
+    c.object?.type === 'Identifier' &&
+    GLOBAL_HOST_NAMES.has(c.object.name)
+  ) {
+    return memberName(c) === targetName;
+  }
+  return false;
+};
+
+const effectRafLoopNeedsCancel = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        const hookName = callHookName(node.callee);
+        if (!hookName || !EFFECT_CLEANUP_HOOKS.has(hookName)) return;
+        const callback = node.arguments[0];
+        if (!isFunction(callback)) return;
+
+        const { cleanupFns, localFnBodies } =
+          collectEffectReturnBodies(callback);
+        let hasCancelOrGuardCleanup = false;
+        for (const body of cleanupFns) {
+          walkAstDeep(body, (child) => {
+            if (hasCancelOrGuardCleanup) return false;
+            if (
+              child.type === 'CallExpression' &&
+              isRafCallee(child.callee, 'cancelAnimationFrame')
+            ) {
+              hasCancelOrGuardCleanup = true;
+              return false;
+            }
+            if (
+              child.type === 'AssignmentExpression' &&
+              child.left?.type === 'Identifier' &&
+              child.right?.type === 'Literal' &&
+              typeof child.right.value === 'boolean'
+            ) {
+              hasCancelOrGuardCleanup = true;
+              return false;
+            }
+            return undefined;
+          });
+        }
+        if (hasCancelOrGuardCleanup) return;
+
+        let offender = null;
+        walkSameFunctionScope(callback.body, (child) => {
+          if (offender) return;
+          if (
+            child.type !== 'CallExpression' ||
+            !isRafCallee(child.callee, 'requestAnimationFrame')
+          ) {
+            return;
+          }
+          const arg = stripTsWrappers(child.arguments[0]);
+          let fnName = null;
+          let fnBody = null;
+          if (arg?.type === 'Identifier' && localFnBodies.has(arg.name)) {
+            fnName = arg.name;
+            fnBody = localFnBodies.get(arg.name);
+          } else if (
+            arg?.type === 'FunctionExpression' &&
+            arg.id?.type === 'Identifier'
+          ) {
+            fnName = arg.id.name;
+            fnBody = arg.body;
+          }
+          if (!fnName || !fnBody) return;
+
+          let reschedulesSelf = false;
+          walkAstDeep(fnBody, (inner) => {
+            if (reschedulesSelf) return false;
+            if (
+              inner.type === 'CallExpression' &&
+              isRafCallee(inner.callee, 'requestAnimationFrame')
+            ) {
+              const innerArg = stripTsWrappers(inner.arguments[0]);
+              if (innerArg?.type === 'Identifier' && innerArg.name === fnName) {
+                reschedulesSelf = true;
+                return false;
+              }
+            }
+            return undefined;
+          });
+          if (reschedulesSelf) offender = child;
+        });
+
+        if (offender) {
+          context.report({
+            messageId: 'uncancelledRafLoop',
+            node: offender,
+          });
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require self-rescheduling requestAnimationFrame loops inside React effects to cancel on cleanup.',
+    },
+    messages: {
+      uncancelledRafLoop:
+        'Self-rescheduling `requestAnimationFrame` loop inside an effect has no `cancelAnimationFrame` or boolean cancellation cleanup (baselined in this file: {{baselined}}). Cancel the loop in the effect cleanup.',
+    },
+    type: 'problem',
+  },
+};
+
+const extractListenerOptions = (optNode) => {
+  const expr = stripTsWrappers(optNode);
+  if (!expr) {
+    return { capture: false, hasSignal: false, once: false, passive: null };
+  }
+  if (expr.type === 'Literal' && typeof expr.value === 'boolean') {
+    return {
+      capture: expr.value,
+      hasSignal: false,
+      once: false,
+      passive: null,
+    };
+  }
+  if (expr.type !== 'ObjectExpression') {
+    return { capture: null, hasSignal: false, once: false, passive: 'opaque' };
+  }
+  let capture = false;
+  let hasSignal = false;
+  let once = false;
+  let passive = null;
+  for (const prop of expr.properties ?? []) {
+    if (prop.type === 'SpreadElement') {
+      return { capture: null, hasSignal: true, once: false, passive: true };
+    }
+    const key =
+      prop.key?.type === 'Identifier'
+        ? prop.key.name
+        : prop.key?.type === 'Literal'
+          ? String(prop.key.value)
+          : null;
+    if (key === 'signal') hasSignal = true;
+    else if (key === 'once' && prop.value?.type === 'Literal') {
+      once = prop.value.value === true;
+    } else if (key === 'capture') {
+      capture =
+        prop.value?.type === 'Literal' ? Boolean(prop.value.value) : null;
+    } else if (key === 'passive') {
+      passive =
+        prop.value?.type === 'Literal' ? Boolean(prop.value.value) : true;
+    }
+  }
+  return { capture, hasSignal, once, passive };
+};
+
+const listenerTargetKey = (node) => {
+  const expr = stripTsWrappers(node);
+  if (!expr) return null;
+  if (expr.type === 'Identifier') return expr.name;
+  if (expr.type === 'MemberExpression') {
+    const obj = listenerTargetKey(expr.object);
+    const prop = memberName(expr);
+    if (obj && prop) {
+      if ((obj === 'window' || obj === 'globalThis') && prop === 'document') {
+        return 'document';
+      }
+      return `${obj}.${prop}`;
+    }
+  }
+  return null;
+};
+
+const effectListenerCleanupMismatch = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        const hookName = callHookName(node.callee);
+        if (!hookName || !EFFECT_CLEANUP_HOOKS.has(hookName)) return;
+        const callback = node.arguments[0];
+        if (!isFunction(callback)) return;
+
+        const { cleanupFns } = collectEffectReturnBodies(callback);
+        const adds = [];
+        const removes = [];
+        let hasAbortCleanup = false;
+        let hasOpaqueCleanupCall = false;
+
+        walkSameFunctionScope(callback.body, (child) => {
+          if (child.type !== 'CallExpression') return;
+          const callee = stripTsWrappers(child.callee);
+          if (callee?.type !== 'MemberExpression') return;
+          if (memberName(callee) !== 'addEventListener') return;
+          const eventArg = stripTsWrappers(child.arguments[0]);
+          if (
+            eventArg?.type !== 'Literal' ||
+            typeof eventArg.value !== 'string'
+          ) {
+            return;
+          }
+          const handlerArg = stripTsWrappers(child.arguments[1]);
+          const opts = extractListenerOptions(child.arguments[2]);
+          if (opts.once || opts.hasSignal) return;
+          adds.push({
+            capture: opts.capture,
+            eventName: eventArg.value,
+            handler: handlerArg,
+            node: child,
+            target: listenerTargetKey(callee.object),
+          });
+        });
+        if (adds.length === 0) return;
+
+        for (const body of cleanupFns) {
+          walkAstDeep(body, (child) => {
+            if (child.type !== 'CallExpression') return;
+            const callee = stripTsWrappers(child.callee);
+            if (callee?.type === 'MemberExpression') {
+              const prop = memberName(callee);
+              if (prop === 'abort') hasAbortCleanup = true;
+              else if (prop === 'removeEventListener') {
+                const eventArg = stripTsWrappers(child.arguments[0]);
+                if (
+                  eventArg?.type === 'Literal' &&
+                  typeof eventArg.value === 'string'
+                ) {
+                  removes.push({
+                    capture: extractListenerOptions(child.arguments[2]).capture,
+                    eventName: eventArg.value,
+                    handler: stripTsWrappers(child.arguments[1]),
+                    node: child,
+                    target: listenerTargetKey(callee.object),
+                  });
+                }
+              }
+            } else if (callee?.type === 'Identifier') {
+              hasOpaqueCleanupCall = true;
+            }
+          });
+        }
+        if (hasAbortCleanup) return;
+
+        for (const add of adds) {
+          if (isFunction(add.handler)) {
+            context.report({
+              data: { event: add.eventName },
+              messageId: 'inlineListener',
+              node: add.node,
+            });
+            continue;
+          }
+          if (add.handler?.type !== 'Identifier' || !add.target) continue;
+
+          const sameEventRemoves = removes.filter(
+            (rem) =>
+              rem.eventName === add.eventName &&
+              (rem.target === add.target || !rem.target)
+          );
+          const exactMatch = sameEventRemoves.find(
+            (rem) =>
+              rem.handler?.type === 'Identifier' &&
+              rem.handler.name === add.handler.name &&
+              (add.capture === null ||
+                rem.capture === null ||
+                rem.capture === add.capture)
+          );
+          if (exactMatch) continue;
+
+          const captureMismatch = sameEventRemoves.find(
+            (rem) =>
+              rem.handler?.type === 'Identifier' &&
+              rem.handler.name === add.handler.name &&
+              add.capture !== null &&
+              rem.capture !== null &&
+              rem.capture !== add.capture
+          );
+          if (captureMismatch) {
+            context.report({
+              data: { event: add.eventName },
+              messageId: 'captureMismatch',
+              node: captureMismatch.node,
+            });
+            continue;
+          }
+
+          if (
+            sameEventRemoves.length === 0 &&
+            !hasOpaqueCleanupCall &&
+            (GLOBAL_HOST_NAMES.has(add.target) ||
+              add.target.endsWith('.current') ||
+              add.target.startsWith('window.') ||
+              add.target.startsWith('document.'))
+          ) {
+            context.report({
+              data: { event: add.eventName },
+              messageId: 'missingRemove',
+              node: add.node,
+            });
+          }
+        }
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Catch addEventListener leaks, inline unremovable handlers, and capture mismatches inside React effects.',
+    },
+    messages: {
+      captureMismatch:
+        '`removeEventListener("{{event}}")` capture flag does not match `addEventListener` (baselined in this file: {{baselined}}). Pass the same capture option to remove the listener.',
+      inlineListener:
+        'Inline function passed to `addEventListener("{{event}}")` without `{ once: true }` or `{ signal }` cannot be removed on cleanup (baselined in this file: {{baselined}}). Bind the handler to a constant or pass an AbortController signal.',
+      missingRemove:
+        '`addEventListener("{{event}}")` inside an effect has no matching `removeEventListener` cleanup (baselined in this file: {{baselined}}). Remove the listener in the returned cleanup or pass `{ signal }`.',
+    },
+    type: 'problem',
+  },
+};
+
+const INTL_EXPENSIVE_CTORS = new Set([
+  'Collator',
+  'DateTimeFormat',
+  'DisplayNames',
+  'ListFormat',
+  'NumberFormat',
+  'PluralRules',
+  'RelativeTimeFormat',
+  'Segmenter',
+]);
+
+const isIntlCachedContext = (node) => {
+  let child = node;
+  let cur = node.parent;
+  while (cur && !isFunctionValue(cur)) {
+    if (
+      cur.type === 'AssignmentExpression' &&
+      cur.right === child &&
+      (cur.operator === '??=' || cur.operator === '||=')
+    ) {
+      return true;
+    }
+    if (
+      cur.type === 'CallExpression' &&
+      cur.callee?.type === 'MemberExpression' &&
+      memberName(cur.callee) === 'set' &&
+      cur.arguments.includes(child)
+    ) {
+      return true;
+    }
+    if (
+      cur.type === 'LogicalExpression' &&
+      (cur.operator === '??' || cur.operator === '||') &&
+      cur.right === child
+    ) {
+      return true;
+    }
+    if (cur.type === 'IfStatement') {
+      let hasCacheOp = false;
+      walkSameFunctionScope(cur, (inner) => {
+        if (hasCacheOp) return;
+        if (
+          inner.type === 'CallExpression' &&
+          inner.callee?.type === 'MemberExpression' &&
+          (memberName(inner.callee) === 'set' ||
+            memberName(inner.callee) === 'get' ||
+            memberName(inner.callee) === 'has')
+        ) {
+          hasCacheOp = true;
+        }
+      });
+      if (hasCacheOp) return true;
+    }
+    if (
+      cur.type === 'ExpressionStatement' &&
+      cur.parent?.type === 'BlockStatement' &&
+      cur.parent.parent?.type === 'TryStatement' &&
+      cur.parent.parent.block === cur.parent
+    ) {
+      return true;
+    }
+    child = cur;
+    cur = cur.parent;
+  }
+  if (cur && isFunctionValue(cur) && cur.parent?.type === 'CallExpression') {
+    const hookName = callHookName(cur.parent.callee);
+    if (hookName === 'useMemo') return true;
+  }
+  return false;
+};
+
+const jsHoistIntl = {
+  create(context) {
+    return {
+      NewExpression(node) {
+        const callee = stripTsWrappers(node.callee);
+        if (
+          callee?.type !== 'MemberExpression' ||
+          callee.object?.type !== 'Identifier' ||
+          callee.object.name !== 'Intl'
+        ) {
+          return;
+        }
+        const ctor = memberName(callee);
+        if (!ctor || !INTL_EXPENSIVE_CTORS.has(ctor)) return;
+
+        let insideFnOrLoop = false;
+        for (let cur = node.parent; cur; cur = cur.parent) {
+          if (
+            isFunctionValue(cur) ||
+            cur.type === 'ForStatement' ||
+            cur.type === 'ForInStatement' ||
+            cur.type === 'ForOfStatement' ||
+            cur.type === 'WhileStatement' ||
+            cur.type === 'DoWhileStatement'
+          ) {
+            insideFnOrLoop = true;
+            break;
+          }
+        }
+        if (!insideFnOrLoop) return;
+        if (isIntlCachedContext(node)) return;
+
+        context.report({
+          data: { ctor },
+          messageId: 'hoistIntl',
+          node,
+        });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require expensive Intl.* formatter/segmenter instances to be hoisted or cached instead of allocated per call or render.',
+    },
+    messages: {
+      hoistIntl:
+        '`new Intl.{{ctor}}()` allocates locale tables on every call (baselined in this file: {{baselined}}). Hoist it to module scope, cache by locale/options in a Map, or memoize with `useMemo`.',
+    },
+    type: 'suggestion',
+  },
+};
+
+const PASSIVE_SCROLL_EVENTS = new Set([
+  'mousewheel',
+  'touchmove',
+  'touchstart',
+  'wheel',
+]);
+
+const fnCallsPreventDefault = (fnNode) => {
+  if (!isFunctionValue(fnNode)) return false;
+  let found = false;
+  walkSameFunctionScope(fnNode.body, (child) => {
+    if (found) return;
+    if (
+      child.type === 'CallExpression' &&
+      child.callee?.type === 'MemberExpression' &&
+      memberName(child.callee) === 'preventDefault'
+    ) {
+      found = true;
+    }
+  });
+  return found;
+};
+
+const findLocalHandlerFn = (identNode) => {
+  const { name } = identNode;
+  for (let cur = identNode.parent; cur; cur = cur.parent) {
+    if (cur.type !== 'BlockStatement' && cur.type !== 'Program') continue;
+    for (const stmt of cur.body ?? []) {
+      if (stmt.type === 'FunctionDeclaration' && stmt.id?.name === name) {
+        return stmt;
+      }
+      if (stmt.type === 'VariableDeclaration') {
+        for (const decl of stmt.declarations ?? []) {
+          if (decl.id?.type === 'Identifier' && decl.id.name === name) {
+            return isFunction(decl.init) ? decl.init : null;
+          }
+        }
+      }
+    }
+  }
+  return null;
+};
+
+const clientPassiveEventListeners = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = stripTsWrappers(node.callee);
+        if (
+          callee?.type !== 'MemberExpression' ||
+          memberName(callee) !== 'addEventListener'
+        ) {
+          return;
+        }
+        const eventArg = stripTsWrappers(node.arguments[0]);
+        if (
+          eventArg?.type !== 'Literal' ||
+          typeof eventArg.value !== 'string' ||
+          !PASSIVE_SCROLL_EVENTS.has(eventArg.value)
+        ) {
+          return;
+        }
+        const opts = extractListenerOptions(node.arguments[2]);
+        if (opts.passive !== null) return;
+
+        const handlerArg = stripTsWrappers(node.arguments[1]);
+        let resolvedFn = null;
+        if (isFunction(handlerArg)) {
+          resolvedFn = handlerArg;
+        } else if (handlerArg?.type === 'Identifier') {
+          resolvedFn = findLocalHandlerFn(handlerArg);
+        }
+        if (!resolvedFn) return;
+        if (fnCallsPreventDefault(resolvedFn)) return;
+
+        context.report({
+          data: { event: eventArg.value },
+          messageId: 'missingPassive',
+          node,
+        });
+      },
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        'Require `{ passive: true }` on wheel/touch listeners that do not call `preventDefault()`.',
+    },
+    messages: {
+      missingPassive:
+        '`addEventListener("{{event}}")` blocks compositor scrolling without `{ passive: true }` (baselined in this file: {{baselined}}). Pass `{ passive: true }` when the handler never calls `preventDefault()`.',
+    },
+    type: 'suggestion',
+  },
+};
+
 export { noAsNever };
 
 export default {
@@ -3950,11 +4665,28 @@ export default {
     name: 'plate',
   },
   rules: {
+    'client-passive-event-listeners': withBaseline(
+      'client-passive-event-listeners',
+      clientPassiveEventListeners
+    ),
     'editable-own-dom-tree': withBaseline(
       'editable-own-dom-tree',
       editableOwnDOMTree
     ),
+    'effect-listener-cleanup-mismatch': withBaseline(
+      'effect-listener-cleanup-mismatch',
+      effectListenerCleanupMismatch
+    ),
+    'effect-observer-needs-disconnect': withBaseline(
+      'effect-observer-needs-disconnect',
+      effectObserverNeedsDisconnect
+    ),
+    'effect-raf-loop-needs-cancel': withBaseline(
+      'effect-raf-loop-needs-cancel',
+      effectRafLoopNeedsCancel
+    ),
     'exception-format': exceptionFormat,
+    'js-hoist-intl': withBaseline('js-hoist-intl', jsHoistIntl),
     'mock-spreads-module': withBaseline(
       'mock-spreads-module',
       mockSpreadsModule

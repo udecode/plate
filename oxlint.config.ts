@@ -798,6 +798,11 @@ const config = defineConfig({
       ],
       excludeFiles: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
       rules: {
+        'plate/client-passive-event-listeners': 'error',
+        'plate/effect-listener-cleanup-mismatch': 'error',
+        'plate/effect-observer-needs-disconnect': 'error',
+        'plate/effect-raf-loop-needs-cancel': 'error',
+        'plate/js-hoist-intl': 'error',
         'plate/no-clone-on-value-change': 'error',
         'plate/no-dom-window-timer': 'error',
         'plate/no-hookless-use-function': 'error',

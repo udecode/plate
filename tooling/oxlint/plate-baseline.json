@@ -1,4 +1,16 @@
 {
+  "plate/client-passive-event-listeners": {
+    "apps/www/src/registry/components/editor/fixed-toolbar.tsx": [
+      "doc.addEventListener('touchstart', reset, true);"
+    ],
+    "apps/www/src/registry/components/editor/floating-popover.tsx": [
+      "doc.addEventListener('touchmove', onTouchMove, true);",
+      "doc.addEventListener('touchstart', onTouchStart);"
+    ],
+    "apps/www/src/registry/components/editor/toolbar-overlay.tsx": [
+      "doc.addEventListener('touchmove', onTouchMove, true);"
+    ]
+  },
   "plate/editable-own-dom-tree": {
     "packages/plitejs/src/react/editable/android-composition.ts": [
       "const root = ReactEditor.editable(editor);",
@@ -117,6 +129,18 @@
     ],
     "packages/plitejs/src/react/editable/view-caret-restore.ts": [
       "const runtime = getMountedEditableDOMRuntime(view);"
+    ]
+  },
+  "plate/effect-listener-cleanup-mismatch": {},
+  "plate/effect-observer-needs-disconnect": {},
+  "plate/effect-raf-loop-needs-cancel": {},
+  "plate/js-hoist-intl": {
+    "apps/www/src/registry/examples/values/field-submit-value.ts": [
+      "return new Intl.DateTimeFormat(locale, {",
+      "return new Intl.NumberFormat(lease.locale, {"
+    ],
+    "packages/plitejs/src/workspace/query/fts-text.ts": [
+      "const seg = new Intl.Segmenter(locale, { granularity: 'word' });"
     ]
   },
   "plate/mock-spreads-module": {},
