@@ -148,17 +148,10 @@ const splitDiffClassName = [
 ].join(' ');
 
 const activeHunkClassName = [
-  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-2',
-  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-primary',
-  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-inset',
-  '[&_[data-diff-active-hunk=true]]:box-decoration-clone',
-  '[&_[data-diff-active-hunk=true][data-diff-active-part=start]]:shadow-[inset_2px_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
-  '[&_[data-diff-active-hunk=true][data-diff-active-part=middle]]:shadow-[inset_0_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
-  '[&_[data-diff-active-hunk=true][data-diff-active-part=end]]:shadow-[inset_-2px_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
-  '[&_[data-editor-node=text][data-diff-active-hunk=true]]:mx-0.5',
-  '[&_[data-editor-node=text][data-diff-active-hunk=true]]:px-1',
-  '[&_[data-diff-kind][data-diff-active-hunk=true]:not([data-diff-active-part])]:mx-0.5',
-  '[&_[data-diff-kind][data-diff-active-hunk=true]:not([data-diff-active-part])]:px-1',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-2',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-primary',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-inset',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:box-decoration-clone',
 ].join(' ');
 
 const diffEditorBaseClassName =
@@ -294,6 +287,11 @@ const scrollHunkGroups = (
 
   for (const group of groups) {
     const target =
+      group.find(
+        (element) =>
+          element.getBoundingClientRect().height > 0 &&
+          (element.textContent?.trim().length ?? 0) > 0
+      ) ??
       group.find((element) => element.getBoundingClientRect().height > 0) ??
       group[0];
 
@@ -1807,6 +1805,7 @@ const useFoldLayout = (
     expanded: ReadonlySet<string> | null;
     layoutKey: unknown;
     onFoldRuns: (runs: readonly FoldRun[]) => void;
+    onLayout?: () => void;
     rowsOf: (contents: readonly HTMLElement[]) => readonly FoldRow[];
   }>
 ) => {
@@ -1825,7 +1824,7 @@ const useFoldLayout = (
     if (!contents) return undefined;
 
     const layout = () => {
-      const { align, onFoldRuns, rowsOf } = optionsRef.current;
+      const { align, onFoldRuns, onLayout, rowsOf } = optionsRef.current;
       const rows = rowsOf(contents);
       const runs = foldRunsOf(rows, contextBlocks);
 
@@ -1836,6 +1835,7 @@ const useFoldLayout = (
 
       setRects((current) => (sameFoldRects(current, next) ? current : next));
       onFoldRuns(runs);
+      onLayout?.();
     };
 
     layoutRef.current = layout;
@@ -1910,6 +1910,282 @@ function FoldButtons({
       []
     )
   );
+}
+
+type ActiveOutlineRect = Readonly<{
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+}>;
+
+const emptyOutlineRects: readonly ActiveOutlineRect[] = [];
+const emptyPaneOutlineRects: ReadonlyArray<readonly ActiveOutlineRect[]> = [];
+
+const sameOutlineRects = (
+  left: ReadonlyArray<readonly ActiveOutlineRect[]>,
+  right: ReadonlyArray<readonly ActiveOutlineRect[]>
+) =>
+  left.length === right.length &&
+  left.every(
+    (pane, paneIndex) =>
+      pane.length === right[paneIndex].length &&
+      pane.every(
+        (rect, index) =>
+          Math.abs(rect.left - right[paneIndex][index].left) < 0.5 &&
+          Math.abs(rect.top - right[paneIndex][index].top) < 0.5 &&
+          Math.abs(rect.width - right[paneIndex][index].width) < 0.5 &&
+          Math.abs(rect.height - right[paneIndex][index].height) < 0.5
+      )
+  );
+
+const isBlockOrDecoratedElement = (element: HTMLElement) =>
+  element.matches(
+    '[data-editor-node=element]:not([data-editor-inline]), [data-diff-block-kind]'
+  ) || element.hasAttribute('data-editor-authored-url-before');
+
+const collectTextNodes = (elements: readonly HTMLElement[]): Text[] => {
+  const nodes: Text[] = [];
+  const seen = new Set<Text>();
+
+  for (const element of elements) {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let current = walker.nextNode();
+
+    while (current) {
+      const textNode = current as Text;
+
+      if (textNode.data.length > 0 && !seen.has(textNode)) {
+        seen.add(textNode);
+        nodes.push(textNode);
+      }
+      current = walker.nextNode();
+    }
+  }
+
+  return nodes;
+};
+
+// Measures active inline hunk text via `Range.getClientRects()`, trims leading/
+// trailing whitespace and newlines, and merges tokens on each visual line into
+// one continuous box so syntax-highlighted tokens and wrapped lines outline
+// cleanly with zero layout shift.
+const measureHunkOverlayRects = (
+  container: HTMLElement,
+  elements: readonly HTMLElement[]
+): ActiveOutlineRect[] => {
+  if (
+    elements.length === 0 ||
+    elements.some(isBlockOrDecoratedElement) ||
+    typeof document.createRange !== 'function'
+  ) {
+    return [];
+  }
+
+  const textNodes = collectTextNodes(elements);
+
+  if (textNodes.length === 0) return [];
+
+  let firstNode = -1;
+  let firstOffset = 0;
+  let lastNode = -1;
+  let lastOffset = 0;
+
+  for (let nodeIndex = 0; nodeIndex < textNodes.length; nodeIndex += 1) {
+    const text = textNodes[nodeIndex].data;
+
+    for (let index = 0; index < text.length; index += 1) {
+      if (/[^\s\u200B\uFEFF]/.test(text[index])) {
+        if (firstNode < 0) {
+          firstNode = nodeIndex;
+          firstOffset = index;
+        }
+        lastNode = nodeIndex;
+        lastOffset = index + 1;
+      }
+    }
+  }
+
+  const hasVisibleText = firstNode >= 0;
+  const startNodeIndex = hasVisibleText ? firstNode : 0;
+  const endNodeIndex = hasVisibleText ? lastNode : textNodes.length - 1;
+  const containerRect = container.getBoundingClientRect();
+  const originLeft = containerRect.left + container.clientLeft;
+  const originTop = containerRect.top + container.clientTop;
+  const hasWidthClamp = container.clientWidth > 4;
+  const clipLeft = hasWidthClamp ? 2 : Number.NEGATIVE_INFINITY;
+  const clipRight = hasWidthClamp
+    ? container.clientWidth - 2
+    : Number.POSITIVE_INFINITY;
+  const rawRects: Array<{
+    bottom: number;
+    left: number;
+    right: number;
+    top: number;
+  }> = [];
+  const range = document.createRange();
+  let atLineStart = false;
+
+  for (
+    let nodeIndex = startNodeIndex;
+    nodeIndex <= endNodeIndex;
+    nodeIndex += 1
+  ) {
+    const textNode = textNodes[nodeIndex];
+    const sliceStart =
+      nodeIndex === startNodeIndex && hasVisibleText ? firstOffset : 0;
+    const sliceEnd =
+      nodeIndex === endNodeIndex && hasVisibleText
+        ? lastOffset
+        : textNode.data.length;
+
+    if (sliceEnd <= sliceStart) continue;
+
+    let cursor = sliceStart;
+
+    while (cursor < sliceEnd) {
+      const nlIndex = textNode.data.indexOf('\n', cursor);
+      const hasNewline = nlIndex !== -1 && nlIndex < sliceEnd;
+      let segStart = cursor;
+      let segEnd = hasNewline ? nlIndex : sliceEnd;
+
+      if (segEnd > segStart && textNode.data[segEnd - 1] === '\r') {
+        segEnd -= 1;
+      }
+
+      if (hasVisibleText && atLineStart) {
+        const segment = textNode.data.slice(segStart, segEnd);
+        const trimmedStart = segment.search(/[^\s\u200B\uFEFF]/);
+
+        if (trimmedStart < 0) {
+          segStart = segEnd;
+        } else {
+          segStart += trimmedStart;
+          atLineStart = false;
+        }
+      }
+
+      if (hasVisibleText && hasNewline && segEnd > segStart) {
+        while (
+          segEnd > segStart &&
+          /[\s\u200B\uFEFF]/.test(textNode.data[segEnd - 1])
+        ) {
+          segEnd -= 1;
+        }
+      }
+
+      if (segEnd > segStart) {
+        range.setStart(textNode, segStart);
+        range.setEnd(textNode, segEnd);
+
+        for (const rect of Array.from(range.getClientRects())) {
+          if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+
+          const left = Math.max(clipLeft, rect.left - originLeft);
+          const right = Math.min(clipRight, rect.right - originLeft);
+          const top = rect.top - originTop;
+          const bottom = rect.bottom - originTop;
+
+          if (right - left <= 0.5 || bottom - top <= 0.5) continue;
+          rawRects.push({ bottom, left, right, top });
+        }
+      }
+
+      if (hasNewline) {
+        atLineStart = true;
+        cursor = nlIndex + 1;
+      } else {
+        cursor = sliceEnd;
+      }
+    }
+  }
+
+  if (rawRects.length === 0) return [];
+
+  const lines: Array<{
+    bottom: number;
+    rects: Array<{ bottom: number; left: number; right: number; top: number }>;
+    top: number;
+  }> = [];
+
+  for (const rect of rawRects) {
+    const existing = lines.find((line) => {
+      const overlap =
+        Math.min(line.bottom, rect.bottom) - Math.max(line.top, rect.top);
+      const minHeight = Math.min(
+        line.bottom - line.top,
+        rect.bottom - rect.top
+      );
+
+      return overlap >= minHeight * 0.5;
+    });
+
+    if (existing) {
+      existing.top = Math.min(existing.top, rect.top);
+      existing.bottom = Math.max(existing.bottom, rect.bottom);
+      existing.rects.push(rect);
+    } else {
+      lines.push({ bottom: rect.bottom, rects: [rect], top: rect.top });
+    }
+  }
+
+  lines.sort((a, b) => a.top - b.top);
+
+  const merged: ActiveOutlineRect[] = [];
+
+  for (const line of lines) {
+    line.rects.sort((a, b) => a.left - b.left);
+
+    let current = { ...line.rects[0] };
+
+    for (let index = 1; index < line.rects.length; index += 1) {
+      const next = line.rects[index];
+
+      if (next.left <= current.right + 4) {
+        current.right = Math.max(current.right, next.right);
+        current.top = Math.min(current.top, next.top);
+        current.bottom = Math.max(current.bottom, next.bottom);
+      } else {
+        merged.push({
+          height: Math.round((current.bottom - current.top) * 2) / 2,
+          left: Math.round(current.left * 2) / 2,
+          top: Math.round(current.top * 2) / 2,
+          width: Math.round((current.right - current.left) * 2) / 2,
+        });
+        current = { ...next };
+      }
+    }
+
+    merged.push({
+      height: Math.round((current.bottom - current.top) * 2) / 2,
+      left: Math.round(current.left * 2) / 2,
+      top: Math.round(current.top * 2) / 2,
+      width: Math.round((current.right - current.left) * 2) / 2,
+    });
+  }
+
+  return merged;
+};
+
+function ActiveHunkOutlines({
+  rects,
+}: {
+  rects: readonly ActiveOutlineRect[];
+}) {
+  return rects.map((rect, index) => (
+    <div
+      key={index}
+      aria-hidden="true"
+      className="pointer-events-none absolute rounded-xs ring-2 ring-primary"
+      data-diff-active-outline="true"
+      style={{
+        height: rect.height,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+      }}
+    />
+  ));
 }
 
 // Hunks follow `comparison.changes`, each holding the outermost painted
@@ -2087,6 +2363,7 @@ const emptyPlugins: readonly PluginReference[] = [];
 const noFoldKeys: ReadonlySet<string> = new Set();
 
 function SplitDiffView({
+  activeOutlineRects,
   afterLabel,
   beforeLabel,
   comparison,
@@ -2097,7 +2374,9 @@ function SplitDiffView({
   onContainerRef,
   onExpand,
   onFoldRuns,
+  onLayout,
 }: {
+  activeOutlineRects: ReadonlyArray<readonly ActiveOutlineRect[]>;
   afterLabel: string;
   beforeLabel: string;
   comparison: Comparison;
@@ -2108,6 +2387,7 @@ function SplitDiffView({
   onContainerRef: React.RefCallback<HTMLDivElement>;
   onExpand: (key: string) => void;
   onFoldRuns: (runs: readonly FoldRun[]) => void;
+  onLayout?: () => void;
 }) {
   // The accepted preview is the original document and the proposed preview
   // the modified one, each with its own marks, types, URLs and structure.
@@ -2188,6 +2468,7 @@ function SplitDiffView({
     expanded,
     layoutKey: splitLayout,
     onFoldRuns,
+    onLayout,
     rowsOf: (contents) => splitRowsOf(contents, splitLayout),
   });
 
@@ -2246,6 +2527,9 @@ function SplitDiffView({
                   []
                 )
               )}
+              <ActiveHunkOutlines
+                rects={activeOutlineRects[side] ?? emptyOutlineRects}
+              />
               <FoldButtons onExpand={onExpand} rects={foldRects} side={side} />
             </div>
           </section>
@@ -2777,60 +3061,129 @@ export function DocumentDiff({
     }
   }, [committedEditor, comparison, hunkRoot, importedIds]);
 
+  const [activeOutlineRects, setActiveOutlineRects] = React.useState<
+    ReadonlyArray<readonly ActiveOutlineRect[]>
+  >(emptyPaneOutlineRects);
+  const measureActiveOutlinesRef = React.useRef<(() => void) | null>(null);
+  const notifyOutlineLayout = React.useCallback(() => {
+    measureActiveOutlinesRef.current?.();
+  }, []);
+
   React.useEffect(() => {
     hunksRef.current.forEach((hunk, index) => {
       const isActive = index === hunks?.active;
 
       for (const paneGroup of hunk) {
-        const segmentedSplit =
-          isActive &&
-          paneGroup.length > 1 &&
-          paneGroup.every((element) => element.hasAttribute('data-diff-kind'));
-
-        paneGroup.forEach((element, elementIndex) => {
+        for (const element of paneGroup) {
           if (isActive) {
             element.setAttribute('data-diff-active-hunk', 'true');
-            if (segmentedSplit) {
-              element.setAttribute(
-                'data-diff-active-part',
-                elementIndex === 0
-                  ? 'start'
-                  : elementIndex === paneGroup.length - 1
-                    ? 'end'
-                    : 'middle'
-              );
-            } else {
-              element.removeAttribute('data-diff-active-part');
-            }
           } else {
             element.removeAttribute('data-diff-active-hunk');
-            element.removeAttribute('data-diff-active-part');
+            element.removeAttribute('data-diff-active-overlay');
           }
-        });
+        }
       }
     });
 
-    if (!hunks) return undefined;
+    const activeGroups = hunks ? (hunksRef.current[hunks.active] ?? []) : [];
+    const getPaneContainers = (): Array<HTMLElement | null> => {
+      if (!hunkRoot) return [];
+      if (hunkRoot.hasAttribute('data-split-diff')) {
+        return diffPanes.map((pane) =>
+          hunkRoot.querySelector<HTMLElement>(
+            `[data-diff-pane="${pane}"] [data-slot="document-diff-pane-content"]`
+          )
+        );
+      }
+      return [hunkRoot];
+    };
 
-    const groups = hunksRef.current[hunks.active] ?? [];
+    const measureOutlines = () => {
+      if (!hunks || activeGroups.length === 0) {
+        setActiveOutlineRects((current) =>
+          current.length === 0 ? current : emptyPaneOutlineRects
+        );
+        return;
+      }
+
+      const paneContainers = getPaneContainers();
+      const nextRects = activeGroups.map((paneGroup, paneIndex) => {
+        const paneContainer = paneContainers[paneIndex];
+        const rects = paneContainer
+          ? measureHunkOverlayRects(paneContainer, paneGroup)
+          : [];
+
+        for (const element of paneGroup) {
+          if (rects.length > 0) {
+            element.setAttribute('data-diff-active-overlay', 'true');
+          } else {
+            element.removeAttribute('data-diff-active-overlay');
+          }
+        }
+
+        return rects;
+      });
+
+      setActiveOutlineRects((current) =>
+        sameOutlineRects(current, nextRects) ? current : nextRects
+      );
+    };
+
+    measureActiveOutlinesRef.current = measureOutlines;
+    measureOutlines();
+
+    if (!hunks) {
+      return () => {
+        measureActiveOutlinesRef.current = null;
+      };
+    }
+
     const containOnly = hunks.scrollSource === 'mount';
     const behavior: ScrollBehavior =
       containOnly || prefersReducedMotion() ? 'auto' : 'smooth';
 
-    scrollHunkGroups(groups, { behavior, containOnly });
+    scrollHunkGroups(activeGroups, { behavior, containOnly });
 
-    if (!containOnly) return undefined;
+    let mountFrame = 0;
 
-    const frame = requestAnimationFrame(() => {
-      scrollHunkGroups(groups, {
-        behavior: 'auto',
-        containOnly: true,
-        onlyIfHidden: true,
+    if (containOnly) {
+      mountFrame = requestAnimationFrame(() => {
+        scrollHunkGroups(activeGroups, {
+          behavior: 'auto',
+          containOnly: true,
+          onlyIfHidden: true,
+        });
+        measureOutlines();
       });
+    }
+
+    return () => {
+      measureActiveOutlinesRef.current = null;
+      cancelAnimationFrame(mountFrame);
+    };
+  }, [hunkRoot, hunks]);
+
+  React.useEffect(() => {
+    if (!hunkRoot) return undefined;
+
+    let frame = 0;
+    const handleScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        measureActiveOutlinesRef.current?.();
+      });
+    };
+
+    hunkRoot.addEventListener('scroll', handleScroll, {
+      capture: true,
+      passive: true,
     });
 
-    return () => cancelAnimationFrame(frame);
-  }, [hunks]);
+    return () => {
+      cancelAnimationFrame(frame);
+      hunkRoot.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [hunkRoot]);
 
   const activateHunk = (active: number) => {
     if (!hunks) return;
@@ -2915,6 +3268,7 @@ export function DocumentDiff({
     expanded,
     layoutKey: isSplit ? null : (hunkRoot ?? committedEditor ?? null),
     onFoldRuns: reportFoldRuns,
+    onLayout: notifyOutlineLayout,
     rowsOf: unifiedRowsOf,
   });
 
@@ -3097,6 +3451,7 @@ export function DocumentDiff({
           </Alert>
         ) : comparison && committedEditor && isSplit ? (
           <SplitDiffView
+            activeOutlineRects={activeOutlineRects}
             afterLabel={afterLabel}
             beforeLabel={beforeLabel}
             comparison={comparison}
@@ -3107,6 +3462,7 @@ export function DocumentDiff({
             onContainerRef={hunkContainerRef}
             onExpand={expandFold}
             onFoldRuns={reportFoldRuns}
+            onLayout={notifyOutlineLayout}
           />
         ) : comparison && committedEditor ? (
           <div
@@ -3129,6 +3485,9 @@ export function DocumentDiff({
                 )}
               />
             </EditorRoot>
+            <ActiveHunkOutlines
+              rects={activeOutlineRects[0] ?? emptyOutlineRects}
+            />
             <FoldButtons
               onExpand={expandFold}
               rects={unifiedFoldRects}
