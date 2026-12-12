@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { MATERIALIZED_PRIVATE_APP_RE } from './private-files.mjs';
+import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
@@ -338,6 +339,7 @@ export const scanTemplateLogoText = (file, source) => {
   }
   if (
     (file === 'private-apps/space/src/components/ui/icons.tsx' ||
+      file === 'private-apps/space/apps/web/src/components/ui/icons.tsx' ||
       file === 'private-apps/paper/src/components/ui/icons.tsx') &&
     !/\blogo\s*:\s*PlateProIcon\b/u.test(source)
   ) {
@@ -363,6 +365,7 @@ export const scanTemplateLogoText = (file, source) => {
   }
   if (
     (file === 'private-apps/space/src/routes/__root.tsx' ||
+      file === 'private-apps/space/apps/web/src/routes/__root.tsx' ||
       file === 'private-apps/paper/src/routes/__root.tsx') &&
     !source.includes("href: '/favicon.svg'")
   ) {
@@ -389,7 +392,7 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
   let filesChecked = 0;
 
   for (const app of ['space', 'paper']) {
-    const appDir = `private-apps/${app}`;
+    const appDir = templateWebRel(root, app);
     if (!existsSync(path.join(root, appDir))) continue;
 
     const legacyLogoIcon = `${appDir}/src/components/icons/LogoIcon.tsx`;
@@ -470,8 +473,8 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
   const paperExists = existsSync(path.join(root, 'private-apps/paper'));
   if (spaceExists && paperExists) {
     for (const asset of SHARED_TEMPLATE_BRAND_ASSETS) {
-      const spaceFile = path.join(root, 'private-apps/space', asset);
-      const paperFile = path.join(root, 'private-apps/paper', asset);
+      const spaceFile = templateWebAbs(root, 'space', asset);
+      const paperFile = templateWebAbs(root, 'paper', asset);
       if (!existsSync(spaceFile) || !existsSync(paperFile)) {
         findings.push({
           file: `private-apps/{space,paper}/${asset}`,
@@ -508,9 +511,10 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
       const agentIcon = readFileSync(agentIconAbs, 'utf-8');
       findings.push(...scanTemplateLogoText(agentIconRel, agentIcon));
       if (spaceExists) {
-        const spaceFavicon = path.join(
+        const spaceFavicon = templateWebAbs(
           root,
-          'private-apps/space/public/favicon.svg'
+          'space',
+          'public/favicon.svg'
         );
         if (
           existsSync(spaceFavicon) &&

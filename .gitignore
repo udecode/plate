@@ -172,13 +172,22 @@ packages/platejs/docs/
 /private-apps/*/src/server/plate-security/agent-security/
 /private-apps/*/src/server/plate-security/records-security/
 /private-apps/*/src/server/plate-security/vertical-security/
+/private-apps/*/apps/web/src/server/plate-security/security-kernel/
+/private-apps/*/apps/web/src/server/plate-security/agent-security/
+/private-apps/*/apps/web/src/server/plate-security/records-security/
+/private-apps/*/apps/web/src/server/plate-security/vertical-security/
 
 # Materialized on demand in monorepo worktrees from api/pro/registry/doc-share;
 # standalone buyer mirrors (plate-plus/{space,paper}) commit a flat copy via publish-templates.mjs.
 /private-apps/*/src/lib/doc-share/doc-share-store.ts
 /private-apps/*/src/lib/doc-share/doc-share-worker.ts
 /private-apps/*/src/lib/doc-share/README.md
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/apps/web/src/lib/doc-share/README.md
+/private-apps/*/packages/client-runtime/src/mobile-sync/
 
 # Materialized on demand in monorepo worktrees from private-apps/shared/edge-guard;
 # standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
 /private-apps/*/src/server/edge-guard/
+/private-apps/*/apps/web/src/server/edge-guard/

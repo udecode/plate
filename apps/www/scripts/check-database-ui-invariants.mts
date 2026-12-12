@@ -49,6 +49,11 @@ const ROOTS = [
     required: false,
   },
   {
+    dir: 'private-apps/space/apps/web/src/registry/components/editor',
+    omit: new Set<string>(),
+    required: false,
+  },
+  {
     dir: 'private-apps/agent/src/registry/components/editor',
     omit: new Set<string>(['database-static.tsx']),
     required: false,

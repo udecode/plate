@@ -166,6 +166,7 @@ const COMMENT_DISCUSSION_TEMPLATE_ROOTS = [
   'private-apps/agent/src/registry/components/editor',
   'private-apps/paper/src/registry/components/editor',
   'private-apps/space/src/registry/components/editor',
+  'private-apps/space/apps/web/src/registry/components/editor',
 ] as const;
 
 const FLOATING_DISCUSSION_FILES = new Set(
@@ -266,25 +267,32 @@ function isDocumentBodyAccess(node: ts.Node): boolean {
   );
 }
 
+function normalizeTemplateWebPath(normalizedPath: string): string {
+  return normalizedPath.replace(
+    /^private-apps\/([^/]+)\/apps\/web\//u,
+    'private-apps/$1/'
+  );
+}
+
 function isRegistryBaseAdapter(normalizedPath: string): boolean {
+  const canonical = normalizeTemplateWebPath(normalizedPath);
   return (
-    (/^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(
-      normalizedPath
-    ) &&
-      !normalizedPath.includes('/ui/')) ||
+    (/^apps\/www\/src\/registry\/bases\/[^/]+\/[^/]+\.tsx$/u.test(canonical) &&
+      !canonical.includes('/ui/')) ||
     /^private-apps\/(?:agent|paper|space)\/src\/registry\/components\/editor\/(?:context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u.test(
-      normalizedPath
+      canonical
     )
   );
 }
 
 function isRegistryEditorComponent(normalizedPath: string): boolean {
+  const canonical = normalizeTemplateWebPath(normalizedPath);
   return (
     /^(?:apps\/www|private-apps\/(?:agent|paper|space))\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
-      normalizedPath
+      canonical
     ) &&
-    !normalizedPath.endsWith('.spec.tsx') &&
-    !normalizedPath.endsWith('.test.tsx')
+    !canonical.endsWith('.spec.tsx') &&
+    !canonical.endsWith('.test.tsx')
   );
 }
 
@@ -298,7 +306,7 @@ export function checkUiOverlaySource(
   filePath: string,
   sourceText: string
 ): UiOverlayViolation[] {
-  const normalized = filePath.replaceAll('\\', '/');
+  const normalized = normalizeTemplateWebPath(filePath.replaceAll('\\', '/'));
 
   if (TW_ANIMATE_STYLESHEET_FILES.has(normalized)) {
     const violations: UiOverlayViolation[] = [];
@@ -1032,6 +1040,15 @@ export function checkUiOverlaySource(
   return violations;
 }
 
+function resolveTemplateRelIfMonorepo(rootDir: string, rel: string): string {
+  const m = rel.match(/^private-apps\/([^/]+)\/(.+)$/u);
+  if (m && !m[2].startsWith('apps/web/')) {
+    const webRel = `private-apps/${m[1]}/apps/web/${m[2]}`;
+    if (fs.existsSync(path.join(rootDir, webRel))) return webRel;
+  }
+  return rel;
+}
+
 function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   const files: string[] = [];
 
@@ -1040,6 +1057,7 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     'private-apps/agent/src/registry/components/editor',
     'private-apps/paper/src/registry/components/editor',
     'private-apps/space/src/registry/components/editor',
+    'private-apps/space/apps/web/src/registry/components/editor',
   ]) {
     const editorDir = path.join(rootDir, relDir);
     if (!fs.existsSync(editorDir)) continue;
@@ -1066,77 +1084,27 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     }
   }
 
-  for (const rel of HTML_EXPORT_CALLER_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
+  const pushIfExists = (set: Iterable<string>) => {
+    for (const rawRel of set) {
+      const rel = resolveTemplateRelIfMonorepo(rootDir, rawRel);
+      if (fs.existsSync(path.join(rootDir, rel))) {
+        files.push(rel);
+      }
     }
-  }
+  };
 
-  for (const rel of COMMENT_DRAFT_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of ZERO_PLATEJS_COMMENT_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of DISCUSSION_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of DISCUSSION_PANEL_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of UNIFIED_PORTAL_OVERLAY_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of FLOATING_RECT_HOOK_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of TW_ANIMATE_STYLESHEET_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of TOOLTIP_POINTER_EVENTS_NONE_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of RADIX_MENUBAR_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of EXTRA_SUGGESTION_THREAD_CALLER_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
-
-  for (const rel of FIXED_TOOLBAR_BLOCK_FILES) {
-    if (fs.existsSync(path.join(rootDir, rel))) {
-      files.push(rel);
-    }
-  }
+  pushIfExists(HTML_EXPORT_CALLER_FILES);
+  pushIfExists(COMMENT_DRAFT_FILES);
+  pushIfExists(ZERO_PLATEJS_COMMENT_FILES);
+  pushIfExists(DISCUSSION_FILES);
+  pushIfExists(DISCUSSION_PANEL_FILES);
+  pushIfExists(UNIFIED_PORTAL_OVERLAY_FILES);
+  pushIfExists(FLOATING_RECT_HOOK_FILES);
+  pushIfExists(TW_ANIMATE_STYLESHEET_FILES);
+  pushIfExists(TOOLTIP_POINTER_EVENTS_NONE_FILES);
+  pushIfExists(RADIX_MENUBAR_FILES);
+  pushIfExists(EXTRA_SUGGESTION_THREAD_CALLER_FILES);
+  pushIfExists(FIXED_TOOLBAR_BLOCK_FILES);
 
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
 }

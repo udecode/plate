@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { templateWebRel } from './template-layout.mjs';
+
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLATE_PRO_ICON_PATH = path.join(
   REPO_ROOT,
@@ -165,8 +167,9 @@ const main = async () => {
   const assets = await buildAssets();
 
   const targets = [
-    ...['private-apps/space', 'private-apps/paper'].flatMap((dir) =>
-      existsSync(path.join(REPO_ROOT, dir))
+    ...['space', 'paper'].flatMap((name) => {
+      const dir = templateWebRel(REPO_ROOT, name);
+      return existsSync(path.join(REPO_ROOT, dir))
         ? [
             [`${dir}/public/favicon.svg`, assets.adaptiveFaviconSvg],
             [`${dir}/public/favicon.ico`, assets.faviconIco],
@@ -178,8 +181,8 @@ const main = async () => {
             [`${dir}/public/assets/icons/logo.svg`, assets.logoSvg],
             [`${dir}/public/assets/logo.png`, assets.android512],
           ]
-        : []
-    ),
+        : [];
+    }),
     ...(existsSync(path.join(REPO_ROOT, 'private-apps/agent'))
       ? [['private-apps/agent/src/app/icon.svg', assets.adaptiveFaviconSvg]]
       : []),

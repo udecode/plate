@@ -328,6 +328,9 @@ export const steps = [
       'private-apps/space/src/registry/components/editor/block-list.tsx',
       'private-apps/space/src/registry/components/editor/block-list-static.tsx',
       'private-apps/space/src/registry/components/editor/block-menu.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/block-list.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/block-list-static.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/block-menu.tsx',
       'private-apps/paper/src/registry/components/editor/block-list.tsx',
       'private-apps/paper/src/registry/components/editor/block-list-static.tsx',
       'private-apps/paper/src/registry/components/editor/block-menu.tsx',
@@ -394,6 +397,11 @@ export const steps = [
       'private-apps/space/src/registry/components/editor/details.tsx',
       'private-apps/space/src/registry/components/editor/details-static.tsx',
       'private-apps/space/src/registry/components/editor/dnd.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/callout.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/callout-static.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/details.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/details-static.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/dnd.tsx',
       'private-apps/paper/src/registry/components/editor/callout.tsx',
       'private-apps/paper/src/registry/components/editor/callout-static.tsx',
       'private-apps/paper/src/registry/components/editor/details.tsx',
@@ -421,7 +429,7 @@ export const steps = [
           file === 'apps/www/src/registry/registry-features.ts' ||
           file.startsWith('packages/platejs/src/features/database/') ||
           file.startsWith('packages/platejs/src/react/features/database/') ||
-          /^(?:apps\/www|private-apps\/(?:space|agent))\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
+          /^(?:apps\/www|private-apps\/(?:space(?:\/apps\/web)?|agent))\/src\/registry\/components\/editor\/database(?:-[^/]+)?\.tsx?$/.test(
             file
           )
       ),
@@ -467,6 +475,12 @@ export const steps = [
       'private-apps/space/src/registry/components/editor/discussion.tsx',
       'private-apps/space/src/registry/components/editor/toolbar.tsx',
       'private-apps/space/src/registry/components/editor/tooltip.tsx',
+      'private-apps/space/apps/web/src/styles/globals.css',
+      'private-apps/space/apps/web/src/components/ui/tooltip.tsx',
+      'private-apps/space/apps/web/src/components/navbar/export-dialog.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/discussion.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/toolbar.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/tooltip.tsx',
       'private-apps/paper/src/styles/globals.css',
       'private-apps/paper/src/components/ui/tooltip.tsx',
       'private-apps/paper/src/components/navbar/export-dialog.tsx',

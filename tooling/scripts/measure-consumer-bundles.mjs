@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
+import { templateWebAbs, templateWebRel } from './template-layout.mjs';
+
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const METRICS_REL_PATH = 'tooling/scripts/ceo/consumer-bundle-metrics.json';
 const DOC_ROUTE_IDS = ['__root__', '/_main', '/_main/$documentId'];
@@ -195,9 +197,13 @@ export function detectStaleDist(
   );
 
   if (!packagesOnly) {
-    const serverAssets = path.join(
+    const spaceDistRel = templateWebRel(resolvedRoot, 'space', 'dist');
+    const serverAssets = templateWebAbs(
       resolvedRoot,
-      'private-apps/space/dist/server/assets'
+      'space',
+      'dist',
+      'server',
+      'assets'
     );
     if (existsSync(serverAssets)) {
       const manifestFile = readdirSync(serverAssets).find(
@@ -206,11 +212,11 @@ export function detectStaleDist(
       );
       if (manifestFile) {
         checkArtifact(
-          'private-apps/space/dist',
+          spaceDistRel,
           [path.join(serverAssets, manifestFile)],
-          [path.join(resolvedRoot, 'private-apps/space/src')],
+          [templateWebAbs(resolvedRoot, 'space', 'src')],
           [
-            path.join(resolvedRoot, 'private-apps/space/package.json'),
+            templateWebAbs(resolvedRoot, 'space', 'package.json'),
             path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
             path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
             path.join(resolvedRoot, 'packages/platejs/dist/react/index.js'),
@@ -652,18 +658,17 @@ export async function collectConsumerBundleMetrics(
 
   const spaceDoc = packagesOnly
     ? null
-    : await parseSpaceDocumentPreloads(
-        path.join(resolvedRoot, 'private-apps/space')
-      );
+    : await parseSpaceDocumentPreloads(templateWebAbs(resolvedRoot, 'space'));
 
   const vendorChunkCycles = packagesOnly
     ? []
-    : ['private-apps/space', 'private-apps/paper'].flatMap((appRel) =>
-        findClientChunkCycles(
+    : ['space', 'paper'].flatMap((appName) => {
+        const appRel = templateWebRel(resolvedRoot, appName);
+        return findClientChunkCycles(
           path.join(resolvedRoot, appRel, 'dist/client/assets'),
           { filter: (chunk) => CRITICAL_VENDOR_CHUNK_RE.test(chunk) }
-        ).map((cycle) => ({ app: appRel, cycle }))
-      );
+        ).map((cycle) => ({ app: `private-apps/${appName}`, cycle }));
+      });
 
   const forbiddenImports = [
     { data: pliteCore, entry: 'pliteCore' },

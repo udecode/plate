@@ -141,6 +141,7 @@ export const steps = [
       'packages/platejs/src/react/features/dnd/',
       'apps/www/src/registry/components/editor/dnd.tsx',
       'private-apps/space/src/registry/components/editor/dnd.tsx',
+      'private-apps/space/apps/web/src/registry/components/editor/dnd.tsx',
       'private-apps/paper/src/registry/components/editor/dnd.tsx',
       'private-apps/agent/src/registry/components/editor/dnd.tsx'
     ),
