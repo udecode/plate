@@ -407,7 +407,8 @@ export const steps = [
       'private-apps/agent/src/',
       'tooling/scripts/check-ui-slop.mjs',
       'tooling/scripts/check-ui-slop-void-flex.mjs',
-      'tooling/scripts/check-ui-slop.test.mjs'
+      'tooling/scripts/check-ui-slop.test.mjs',
+      'tooling/scripts/private-files.mjs'
     ),
     key: [],
   },
@@ -473,7 +474,8 @@ export const steps = [
       'private-apps/space/',
       'skills/plate/',
       'tooling/scripts/check-plate-brand.mjs',
-      'tooling/scripts/generate-template-logos.mjs'
+      'tooling/scripts/generate-template-logos.mjs',
+      'tooling/scripts/private-files.mjs'
     ),
     key: [],
   },

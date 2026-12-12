@@ -20,6 +20,10 @@ export const BRANCH = 'next';
 export const UPSTREAM = `refs/remotes/origin/${BRANCH}`;
 export const NULL_COMMIT = /^0+$/u;
 
+// Gitignored copies materialized on demand in private-apps/* by sync-plate.mjs.
+export const MATERIALIZED_PRIVATE_APP_RE =
+  /^private-apps\/[^/]+\/src\/(?:server\/(?:plate-security\/(?:security-kernel|agent-security|records-security|vertical-security)|edge-guard)(?:\/|$)|lib\/doc-share\/(?:doc-share-store\.ts|doc-share-worker\.ts|README\.md)$)/u;
+
 // git check-ignore dies on literal pathspec magic, so no call inherits
 // GIT_LITERAL_PATHSPECS.
 const { GIT_LITERAL_PATHSPECS: _literal, ...inherited } = process.env;

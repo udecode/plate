@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { findVoidChildrenInFlexGapContainers } from './check-ui-slop-void-flex.mjs';
+import { MATERIALIZED_PRIVATE_APP_RE } from './private-files.mjs';
 
 const SCAN_ROOTS = [
   'apps/www/src',
@@ -19,10 +20,6 @@ const SKIP_DIRS = new Set([
   'generated',
   'node_modules',
 ]);
-
-// Gitignored copies materialized on demand by private-apps/*/tooling/sync-plate.mjs.
-const MATERIALIZED_PRIVATE_APP_RE =
-  /^private-apps\/[^/]+\/src\/(?:server\/(?:plate-security\/security-kernel|edge-guard)(?:\/|$)|lib\/doc-share\/(?:doc-share-store\.ts|doc-share-worker\.ts|README\.md)$)/u;
 
 // Upstream shadcn style sheets synced verbatim by sync-shadcn.
 const SKIP_STYLE_SHEET_RE =

@@ -18,6 +18,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { MATERIALIZED_PRIVATE_APP_RE } from './private-files.mjs';
+
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
 const V2_CODENAME_RE = /\b(?:plate|space|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
@@ -155,10 +157,6 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/registry/examples', ext: /-demo\.tsx$/u },
   { dir: 'content/docs', ext: /\.mdx?$/u },
 ];
-
-// Gitignored copies materialized on demand by private-apps/*/tooling/sync-plate.mjs.
-const MATERIALIZED_PRIVATE_APP_RE =
-  /^private-apps\/[^/]+\/src\/(?:server\/(?:plate-security\/security-kernel|edge-guard)(?:\/|$)|lib\/doc-share\/(?:doc-share-store\.ts|doc-share-worker\.ts|README\.md)$)/u;
 
 const walkFiles = (root, relDir, extRe, out) => {
   const fullDir = path.join(root, relDir);
