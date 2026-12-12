@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.54
+
+### Patch Changes
+
+- [`2e6c48b`](https://github.com/udecode/plate/commit/2e6c48bdacd557f034b06cfdb679f85f27b58a60) by [@zbeyens](https://github.com/zbeyens) – Add `MediaGuardPlugin` to `platejs/media` for transaction-level media URL policy validation, empty-container refilling, local upload deferral, and capped abortable remote-image rehosting
+
 ## 54.0.0-beta.53
 
 ## 54.0.0-beta.52

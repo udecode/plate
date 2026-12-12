@@ -417,6 +417,7 @@
     "platejs-markdown-stream",
     "platejs-media-api-and-embed-parser",
     "platejs-media-docx-plaintext-fixes",
+    "platejs-media-guard",
     "platejs-media-preflight-keydown-and-structural-rules",
     "platejs-model-api-and-props",
     "platejs-model-lowering-safety",
