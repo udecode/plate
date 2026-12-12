@@ -1,4 +1,5 @@
 import type { PersistedDocument, Value } from '../core';
+import { deriveDocumentValue, readAttachedDocumentRecords } from '../facade';
 
 /** Options configuring `isSafeImportLinkUrl`. */
 export type SafeImportLinkUrlOptions = Readonly<{
@@ -465,10 +466,11 @@ export const sanitizeImportDocument = (
         )
       : undefined;
 
+  const rawRecords = readAttachedDocumentRecords(raw.document);
   const sanitizedRecords =
-    raw.document.records && isRecordObject(raw.document.records)
+    rawRecords && isRecordObject(rawRecords)
       ? (sanitizeRecordValue(
-          raw.document.records,
+          rawRecords,
           0,
           maxRecordDepth,
           options.blockedPathPrefixes,
@@ -479,12 +481,11 @@ export const sanitizeImportDocument = (
   return {
     document: {
       ...raw,
-      document: {
-        ...raw.document,
+      document: deriveDocumentValue(raw.document, {
         children,
-        ...(sanitizedRecords ? { records: sanitizedRecords } : {}),
+        records: sanitizedRecords,
         ...(sanitizedRoots ? { roots: sanitizedRoots } : {}),
-      },
+      }),
     },
     strippedMedia: stats.strippedMedia,
   };
