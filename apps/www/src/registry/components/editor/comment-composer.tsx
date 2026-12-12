@@ -63,7 +63,7 @@ function CommentLinkElement(props: EditorElementProps<typeof LinkPlugin>) {
           ? { href, rel: 'noopener noreferrer', target: '_blank' }
           : undefined),
       }}
-      className="font-medium text-primary underline decoration-primary/50 underline-offset-4 transition-colors hover:decoration-primary"
+      className="font-medium text-[var(--brand-active,var(--primary))] underline decoration-current/50 underline-offset-4 transition-colors hover:decoration-current dark:text-primary"
     >
       {props.children}
     </EditorElement>

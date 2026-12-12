@@ -77,6 +77,8 @@ import { getUserInitials } from '@/registry/components/editor/user-directory';
 
 export interface DocShareActor {
   actorId: string;
+  email?: string;
+  name?: string;
   role: DocShareRole;
 }
 
@@ -136,6 +138,12 @@ const TTL_PRESETS = [
 
 const isManager = (role: DocShareRole) => role === 'owner' || role === 'editor';
 
+const isStoredRole = (role: DocShareRole): role is DocShareStoredRole =>
+  role === 'owner' ||
+  role === 'editor' ||
+  role === 'commenter' ||
+  role === 'viewer';
+
 const describeShareAccess = (role: DocShareRole) => {
   if (isManager(role)) {
     return 'Invite people, create guest links, and manage sharing settings.';
@@ -175,6 +183,7 @@ export function DocumentShareDialog({
   children,
   docTitle,
   links,
+  loadingMembers = false,
   members,
   nowMs,
   onCreateLink,
@@ -194,6 +203,7 @@ export function DocumentShareDialog({
   children?: React.ReactElement;
   docTitle: string;
   links: readonly DocShareLinkRecord[];
+  loadingMembers?: boolean;
   members: readonly DocMemberRecord[];
   nowMs: number;
   onCreateLink?: (input: {
@@ -245,6 +255,7 @@ export function DocumentShareDialog({
         </DialogHeader>
         <ShareMembersSection
           actor={actor}
+          loadingMembers={loadingMembers}
           members={members}
           onMembersChange={onMembersChange}
           onMutateMember={onMutateMember}
@@ -275,12 +286,14 @@ export function DocumentShareDialog({
 
 function ShareMembersSection({
   actor,
+  loadingMembers = false,
   members,
   onMembersChange,
   onMutateMember,
   policy,
 }: {
   actor: DocShareActor;
+  loadingMembers?: boolean;
   members: readonly DocMemberRecord[];
   onMembersChange?: (members: DocMemberRecord[]) => void;
   onMutateMember?: (input: {
@@ -302,7 +315,26 @@ function ShareMembersSection({
     message: string;
   } | null>(null);
   const active = members.filter((m) => m.revokedAtMs === undefined);
-  const ownerCount = active.filter((m) => m.role === 'owner').length;
+  const seededActorMember: DocMemberRecord | null =
+    active.length === 0 &&
+    isStoredRole(actor.role) &&
+    Boolean(actor.actorId) &&
+    actor.actorId !== 'guest' &&
+    (actor.role === 'owner' || Boolean(actor.name || actor.email))
+      ? {
+          actorId: actor.actorId,
+          docId: policy.docId,
+          ...(actor.email ? { email: actor.email } : {}),
+          grantedAtMs: policy.updatedAtMs,
+          grantedBy: actor.actorId,
+          ...(actor.name ? { name: actor.name } : {}),
+          role: actor.role,
+          spaceId: policy.spaceId,
+          ...(policy.tenantId ? { tenantId: policy.tenantId } : {}),
+        }
+      : null;
+  const visibleMembers = seededActorMember ? [seededActorMember] : active;
+  const ownerCount = visibleMembers.filter((m) => m.role === 'owner').length;
   const canManage = isManager(actor.role);
 
   const mutate = async (
@@ -320,7 +352,7 @@ function ShareMembersSection({
       actorRole: actor.role,
       docId: policy.docId,
       existingMember:
-        active.find((m) => m.actorId === input.targetActorId) ?? null,
+        visibleMembers.find((m) => m.actorId === input.targetActorId) ?? null,
       existingOwnerCount: ownerCount,
       nowMs: Date.now(),
       spaceId: policy.spaceId,
@@ -378,7 +410,7 @@ function ShareMembersSection({
       setSubmitError({ actorId: '', message: 'Enter an email address.' });
       return;
     }
-    const existing = active.find((m) => m.email === address);
+    const existing = visibleMembers.find((m) => m.email === address);
     const ok = await mutate(
       {
         action: existing ? 'update' : 'invite',
@@ -441,93 +473,114 @@ function ShareMembersSection({
       {submitError?.actorId === '' && (
         <RefusalText>{submitError.message}</RefusalText>
       )}
-      <ul className="flex flex-col gap-1">
-        {active.map((member) => {
-          const isSoleOwner = member.role === 'owner' && ownerCount <= 1;
+      {visibleMembers.length > 0 ? (
+        <ul className="flex flex-col gap-1">
+          {visibleMembers.map((member) => {
+            const isSoleOwner = member.role === 'owner' && ownerCount <= 1;
 
-          return (
-            <li className="flex flex-col gap-1" key={member.actorId}>
-              <div className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground"
-                >
-                  {getUserInitials(
-                    member.name ?? member.email ?? member.actorId
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm">
-                    {member.name ?? member.email ?? member.actorId}
-                    {member.actorId === actor.actorId && (
-                      <span className="text-muted-foreground"> (you)</span>
+            return (
+              <li className="flex flex-col gap-1" key={member.actorId}>
+                <div className="flex items-center gap-2">
+                  <span
+                    aria-hidden
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground"
+                  >
+                    {getUserInitials(
+                      member.name ?? member.email ?? member.actorId
+                    )}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm">
+                      {member.name ?? member.email ?? member.actorId}
+                      {member.actorId === actor.actorId && (
+                        <span className="text-muted-foreground"> (you)</span>
+                      )}
+                    </div>
+                    {member.name && member.email && (
+                      <div className="truncate text-xs text-muted-foreground">
+                        {member.email}
+                      </div>
                     )}
                   </div>
-                  {member.name && member.email && (
-                    <div className="truncate text-xs text-muted-foreground">
-                      {member.email}
-                    </div>
+                  {isSoleOwner ? (
+                    <span className="shrink-0 px-2 text-xs font-medium text-muted-foreground">
+                      {DOC_SHARE_ROLE_LABELS[member.role]}
+                    </span>
+                  ) : (
+                    <Select
+                      disabled={!canManage || pending || loadingMembers}
+                      onValueChange={(next) => {
+                        if (!next) return;
+                        void mutate({
+                          action: 'update',
+                          targetActorId: member.actorId,
+                          targetRole: next as DocShareStoredRole,
+                        });
+                      }}
+                      value={member.role}
+                    >
+                      <SelectTrigger
+                        aria-label={`Role for ${member.name ?? member.actorId}`}
+                        size="sm"
+                      >
+                        <SelectValue>
+                          {DOC_SHARE_ROLE_LABELS[member.role]}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MEMBER_ROLES.map((r) => (
+                          <SelectItem key={r} value={r}>
+                            {DOC_SHARE_ROLE_LABELS[r]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  {canManage && !isSoleOwner && (
+                    <Button
+                      aria-label={`Remove ${member.name ?? member.actorId}`}
+                      className="size-8"
+                      disabled={pending || loadingMembers}
+                      onClick={() => {
+                        void mutate({
+                          action: 'remove',
+                          targetActorId: member.actorId,
+                        });
+                      }}
+                      size="icon"
+                      variant="ghost"
+                    >
+                      <XIcon />
+                    </Button>
                   )}
                 </div>
-                {isSoleOwner ? (
-                  <span className="shrink-0 px-2 text-xs font-medium text-muted-foreground">
-                    {DOC_SHARE_ROLE_LABELS[member.role]}
-                  </span>
-                ) : (
-                  <Select
-                    disabled={!canManage || pending}
-                    onValueChange={(next) => {
-                      if (!next) return;
-                      void mutate({
-                        action: 'update',
-                        targetActorId: member.actorId,
-                        targetRole: next as DocShareStoredRole,
-                      });
-                    }}
-                    value={member.role}
-                  >
-                    <SelectTrigger
-                      aria-label={`Role for ${member.name ?? member.actorId}`}
-                      size="sm"
-                    >
-                      <SelectValue>
-                        {DOC_SHARE_ROLE_LABELS[member.role]}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MEMBER_ROLES.map((r) => (
-                        <SelectItem key={r} value={r}>
-                          {DOC_SHARE_ROLE_LABELS[r]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                {submitError?.actorId === member.actorId && (
+                  <RefusalText>{submitError.message}</RefusalText>
                 )}
-                {canManage && !isSoleOwner && (
-                  <Button
-                    aria-label={`Remove ${member.name ?? member.actorId}`}
-                    className="size-8"
-                    disabled={pending}
-                    onClick={() => {
-                      void mutate({
-                        action: 'remove',
-                        targetActorId: member.actorId,
-                      });
-                    }}
-                    size="icon"
-                    variant="ghost"
-                  >
-                    <XIcon />
-                  </Button>
-                )}
-              </div>
-              {submitError?.actorId === member.actorId && (
-                <RefusalText>{submitError.message}</RefusalText>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+              </li>
+            );
+          })}
+        </ul>
+      ) : loadingMembers ? (
+        <ul
+          aria-busy="true"
+          className="flex flex-col gap-1"
+          data-slot="document-share-members-loading"
+        >
+          <li className="flex items-center gap-2 py-0.5">
+            <span
+              aria-hidden
+              className="size-7 shrink-0 animate-pulse rounded-full border border-border bg-muted"
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="h-3.5 w-32 animate-pulse rounded bg-muted" />
+              <span className="h-3 w-44 animate-pulse rounded bg-muted/70" />
+            </div>
+            <span className="h-3.5 w-12 shrink-0 animate-pulse rounded bg-muted" />
+            <span className="sr-only">Loading people with access...</span>
+          </li>
+        </ul>
+      ) : null}
     </section>
   );
 }
