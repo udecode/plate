@@ -564,7 +564,7 @@ function InlineBlockViewerToolbar() {
   const previewUrl =
     item.meta?.src?.replace('?iframe=true', '') ??
     (item.meta?.isPro
-      ? siteConfig.links.spaceIframe.replace('?iframe=true', '')
+      ? siteConfig.links.spaceIframe.replace(/\?(?:embed=1|iframe=true)$/, '')
       : `/blocks/${item.name}`);
   const proCtaHref =
     item.meta?.descriptionSrc ?? siteConfig.links.spaceTemplate;

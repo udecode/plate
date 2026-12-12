@@ -4,7 +4,7 @@ export const siteConfig = {
   links: {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',
-    spaceIframe: 'https://space.platejs.org/templates/product-spec?embed=1',
+    spaceIframe: 'https://space.platejs.org/?embed=1',
     spaceTemplate: '/pricing',
     profile: 'https://github.com/zbeyens',
     twitter: 'https://twitter.com/zbeyens',

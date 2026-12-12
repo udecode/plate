@@ -26,25 +26,25 @@ export const TEMPLATE_DEMOS: Record<TemplateAppId, TemplateDemoInfo> = {
   },
   paper: {
     darkImage: '/images/templates/paper-dark.png',
-    demoHref: 'https://paper.platejs.org/templates/project-proposal',
+    demoHref: 'https://paper.platejs.org',
     embedOrigin: 'https://paper.platejs.org',
-    embedUrl: 'https://paper.platejs.org/templates/project-proposal?embed=1',
+    embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'paper',
     lightImage: '/images/templates/paper-light.png',
     name: 'Paper',
     shortName: 'Paper',
-    windowTitle: 'paper.platejs.org/templates/project-proposal',
+    windowTitle: 'paper.platejs.org',
   },
   space: {
     darkImage: '/images/templates/space-dark.png',
-    demoHref: 'https://space.platejs.org/templates/product-spec',
+    demoHref: 'https://space.platejs.org',
     embedOrigin: 'https://space.platejs.org',
-    embedUrl: 'https://space.platejs.org/templates/product-spec?embed=1',
+    embedUrl: 'https://space.platejs.org/?embed=1',
     id: 'space',
     lightImage: '/images/templates/space-light.png',
     name: 'Plate Space',
     shortName: 'Space',
-    windowTitle: 'space.platejs.org/templates/product-spec',
+    windowTitle: 'space.platejs.org',
   },
 };
 
@@ -73,28 +73,28 @@ export const TEMPLATE_SPOTLIGHTS: Record<
 > = {
   ai: {
     app: 'space',
-    demoHref: 'https://space.platejs.org/editor',
+    demoHref: 'https://space.platejs.org',
     description:
       'Try inline Ask AI commands, slash menus, and a docked Workspace AI panel inside the full Space template.',
-    embedUrl: 'https://space.platejs.org/editor?embed=1',
+    embedUrl: 'https://space.platejs.org/?embed=1',
     id: 'ai',
     title: 'See AI editing live in Plate Space',
   },
   comment: {
     app: 'paper',
-    demoHref: 'https://paper.platejs.org/templates/technical-spec',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Try anchored margin comments alongside paginated layout and tracked review inside the Paper template.',
-    embedUrl: 'https://paper.platejs.org/templates/technical-spec?embed=1',
+    embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'comment',
     title: 'See margin comments live in Paper',
   },
   docx: {
     app: 'paper',
-    demoHref: 'https://paper.platejs.org/templates/project-proposal',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Try paginated editing paired with lossless DOCX round-trip and print-accurate PDF export in the Paper template.',
-    embedUrl: 'https://paper.platejs.org/templates/project-proposal?embed=1',
+    embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'docx',
     title: 'See DOCX and PDF workflows live in Paper',
   },
@@ -109,10 +109,10 @@ export const TEMPLATE_SPOTLIGHTS: Record<
   },
   pagination: {
     app: 'paper',
-    demoHref: 'https://paper.platejs.org/templates/project-proposal',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Try native DOM page breaks, a live margin ruler, headers and footers, and zoom controls inside the Paper template.',
-    embedUrl: 'https://paper.platejs.org/templates/project-proposal?embed=1',
+    embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'pagination',
     title: 'See native DOM pagination live in Paper',
   },
@@ -127,19 +127,19 @@ export const TEMPLATE_SPOTLIGHTS: Record<
   },
   suggestion: {
     app: 'paper',
-    demoHref: 'https://paper.platejs.org/templates/technical-spec',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Try multi-author tracked suggestions, inline redlines, and accept/reject controls inside the Paper template.',
-    embedUrl: 'https://paper.platejs.org/templates/technical-spec?embed=1',
+    embedUrl: 'https://paper.platejs.org/?embed=1',
     id: 'suggestion',
     title: 'See tracked suggestions live in Paper',
   },
   sync: {
     app: 'space',
-    demoHref: 'https://space.platejs.org/templates/product-spec',
+    demoHref: 'https://space.platejs.org',
     description:
       'See how Plate Space pairs nested pages, slash commands, and Cloudflare Durable Object real-time sync in one self-hosted template.',
-    embedUrl: 'https://space.platejs.org/templates/product-spec?embed=1',
+    embedUrl: 'https://space.platejs.org/?embed=1',
     id: 'sync',
     title: 'See collaborative workspace sync in Plate Space',
   },

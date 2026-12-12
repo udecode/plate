@@ -322,7 +322,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'available',
     cloneCommand: 'git clone https://github.com/plate-plus/space.git',
-    demoHref: 'https://space.platejs.org/templates/product-spec',
+    demoHref: 'https://space.platejs.org',
     description:
       'Notion-style collaborative workspace template on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
@@ -333,7 +333,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'available',
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
-    demoHref: 'https://paper.platejs.org/templates/project-proposal',
+    demoHref: 'https://paper.platejs.org',
     description:
       'Paginated document and review workspace template on Plate with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',

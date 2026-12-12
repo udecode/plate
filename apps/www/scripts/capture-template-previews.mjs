@@ -18,13 +18,13 @@ const OUT_DIR = join(ROOT, 'apps', 'www', 'public', 'images', 'templates');
 const TARGETS = [
   {
     name: 'space',
-    readyText: 'Product Spec',
-    url: 'https://space.platejs.org/templates/product-spec?embed=1',
+    readyText: 'Welcome to Space',
+    url: 'https://space.platejs.org/?embed=1',
   },
   {
     name: 'paper',
     readyText: 'Project Proposal',
-    url: 'https://paper.platejs.org/templates/project-proposal?embed=1',
+    url: 'https://paper.platejs.org/?embed=1',
   },
   {
     name: 'agent',
