@@ -496,11 +496,11 @@ export function SuggestionDiscussionCard({
             </AvatarFallback>
           </Avatar>
         )}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-none font-semibold">
+        <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="min-w-0 truncate text-sm leading-5 font-semibold">
             {user?.name ?? group.authorId}
           </span>
-          <span className="shrink-0 text-xs leading-none text-muted-foreground/80 tabular-nums">
+          <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
             {formatCommentDate(createdAt)}
           </span>
         </div>
