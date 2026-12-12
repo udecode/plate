@@ -1582,7 +1582,8 @@ export const transformV4StepPair = (
   doc: DocSnapshotIndex,
   a: V4Step,
   b: V4Step,
-  options?: V4RebaseOptions
+  options?: V4RebaseOptions,
+  bWinsInsertTie = false
 ): V4PairTransform => {
   if (
     options?.deduplicateEqualRestores &&
@@ -3009,7 +3010,7 @@ export const transformV4StepPair = (
       b.node.children.length === 0 &&
       a.node.children.length > 0;
 
-    if (posA < posB || (posA === posB && !bIsEmptyWrapper)) {
+    if (posA < posB || (posA === posB && !bIsEmptyWrapper && !bWinsInsertTie)) {
       return okPair([a], [{ ...b, to: placeWithIndex(b.to, posB + 1) }]);
     }
 
@@ -3166,6 +3167,7 @@ const transformStateStepArrays = (
     let curB: readonly V4Step[] = [bStep];
     let rowSatisfied = false;
     const nextA: V4Step[] = [];
+    let bBeforeRemovedSlots: Set<string> | undefined;
 
     for (let ai = 0; ai < curA.length; ai += 1) {
       const aStep = getDefined(curA[ai]);
@@ -3183,9 +3185,29 @@ const transformStateStepArrays = (
       }
       if (isLastA) assertCreatedIdsAvailable(colState.idMap, aStep);
 
+      const singleB = curB.length === 1 ? getDefined(curB[0]) : null;
+      const replaceSlotKey =
+        bBeforeRemovedSlots &&
+        singleB &&
+        aStep.op === 'insert_node' &&
+        !('offset' in aStep.to) &&
+        singleB.op === 'insert_node' &&
+        !('offset' in singleB.to) &&
+        containerKeyOfPlace(aStep.to) === containerKeyOfPlace(singleB.to) &&
+        aStep.to.index === singleB.to.index
+          ? `${containerKeyOfPlace(aStep.to)}:${aStep.to.index}`
+          : null;
+      const bWinsInsertTie =
+        replaceSlotKey !== null &&
+        bBeforeRemovedSlots?.has(replaceSlotKey) === true;
+
+      if (bWinsInsertTie && replaceSlotKey !== null) {
+        bBeforeRemovedSlots?.delete(replaceSlotKey);
+      }
+
       const res =
-        curB.length === 1
-          ? transformV4StepPair(colDoc, aStep, getDefined(curB[0]), options)
+        singleB !== null
+          ? transformV4StepPair(colDoc, aStep, singleB, options, bWinsInsertTie)
           : transformStateStepArrays(
               isLastA ? colState : cloneMutableV4State(colState),
               [aStep],
@@ -3199,6 +3221,38 @@ const transformStateStepArrays = (
         ('hadSatisfied' in res && res.hadSatisfied)
       ) {
         rowSatisfied = true;
+      }
+      if (
+        aStep.op === 'remove_node' &&
+        singleB &&
+        singleB.op === 'insert_node' &&
+        !('offset' in singleB.to)
+      ) {
+        const removedLoc = colDoc.elements.get(aStep.id);
+
+        if (removedLoc && removedLoc.inlineOffset === null) {
+          const removedContainer =
+            removedLoc.parentId === null
+              ? containerKeyOfRoot(removedLoc.root)
+              : containerKeyOfElement(removedLoc.parentId);
+
+          if (
+            containerKeyOfPlace(singleB.to) === removedContainer &&
+            singleB.to.index === removedLoc.index
+          ) {
+            (bBeforeRemovedSlots ??= new Set()).add(
+              `${removedContainer}:${removedLoc.index}`
+            );
+          }
+        }
+      } else if (
+        bBeforeRemovedSlots &&
+        (aStep.op === 'insert_node' ||
+          aStep.op === 'move_node' ||
+          aStep.op === 'split_node' ||
+          aStep.op === 'join_nodes')
+      ) {
+        bBeforeRemovedSlots = undefined;
       }
       nextA.push(...res.aPrime);
       curB = res.bPrime;
@@ -5353,21 +5407,19 @@ export function rebaseV4Changes(
               base,
               new Set([...aCreated, ...bCreated])
             );
-            const mintFresh = (id: string, tag: string) => {
+            const mintFresh = (id: string) => {
+              const dot = id.indexOf('.');
+              const scope = dot > 0 ? id.slice(0, dot) : id;
               let n = 1;
 
-              while (allUsed.has(`${id}.${tag}${n}`)) n += 1;
-              const fresh = `${id}.${tag}${n}`;
+              while (allUsed.has(`${scope}.${n}`)) n += 1;
+              const fresh = `${scope}.${n}`;
 
               allUsed.add(fresh);
               return fresh;
             };
-            const renameB = new Map(
-              colliding.map((id) => [id, mintFresh(id, 'rb')])
-            );
-            const renameA = new Map(
-              colliding.map((id) => [id, mintFresh(id, 'ra')])
-            );
+            const renameB = new Map(colliding.map((id) => [id, mintFresh(id)]));
+            const renameA = new Map(colliding.map((id) => [id, mintFresh(id)]));
             const retryRes = runCoreV4Diamond(
               base,
               effectiveDocA,

@@ -959,7 +959,8 @@ const flattenV4Source = (v4: V4Source): readonly V4Step[] | null => {
             cur.after,
             extractV4Between(cur.after, cur.before, {
               isSetValued: cur.isSetValued,
-            })
+            }),
+            { lookup: sparseSnapshotLookup(cur.after, cur.before) }
           )
         : extractV4Between(cur.before, cur.after, {
             isSetValued: cur.isSetValued,
@@ -2407,6 +2408,69 @@ const createSparseDocLookup = (
   };
 };
 
+const sparseSnapshotLookup = (
+  baseValue: JsonEditorValue,
+  otherValue: JsonEditorValue
+): ValueIdLookup => {
+  let localMap: Map<string, ValueElementLocation> | null = null;
+
+  return (id) => {
+    if (localMap === null) {
+      const built = new Map<string, ValueElementLocation>();
+      const collectIds = (
+        root: string,
+        node: JsonNode,
+        path: readonly number[]
+      ) => {
+        if (!isElementNode(node)) return;
+        if (typeof node.id === 'string' && node.id.length > 0) {
+          built.set(node.id, { path, root });
+        }
+        for (let i = 0; i < node.children.length; i += 1) {
+          const child = node.children[i];
+
+          if (child) collectIds(root, child, [...path, i]);
+        }
+      };
+
+      const visitRoot = (root: string) => {
+        if (
+          root === 'main'
+            ? isSameLazyRoot(baseValue, otherValue, 'children')
+            : isSameLazyRoot(baseValue.roots, otherValue.roots, root)
+        ) {
+          return;
+        }
+        const hasOther =
+          root === 'main' ||
+          Boolean(otherValue.roots && Object.hasOwn(otherValue.roots, root));
+
+        if (!hasOther) return;
+        const baseIdx = valueRootIndex(baseValue, root);
+        const otherIdx = valueRootIndex(otherValue, root);
+
+        for (const [fromBase, toBase] of baseIdx.changedChildren(otherIdx)) {
+          for (let topIdx = fromBase; topIdx < toBase; topIdx += 1) {
+            const topNode = baseIdx.child(topIdx);
+
+            if (topNode) collectIds(root, topNode, [topIdx]);
+          }
+        }
+      };
+
+      visitRoot('main');
+      if (baseValue.roots !== otherValue.roots && baseValue.roots) {
+        for (const root of visitRootNames(baseValue.roots)) {
+          visitRoot(root);
+        }
+      }
+      localMap = built;
+    }
+
+    return localMap.get(id) ?? null;
+  };
+};
+
 const sparseBoundLookupForChange = (
   change: DocumentChange,
   value: JsonEditorValue
@@ -3312,7 +3376,10 @@ export const rebaseDocumentChange = (
     }
   }
   if (implicitRoots !== null) {
-    rebaseBase = { ...value, roots: implicitRoots };
+    rebaseBase = withValueRecords(
+      { ...value, roots: implicitRoots },
+      getValueRecords(value)
+    );
   }
 
   let res;
