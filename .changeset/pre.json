@@ -512,6 +512,7 @@
     "platejs-viewport-rect-clip-scope",
     "platejs-vscode-markdown-paste",
     "platejs-worker-transport",
+    "platejs-workspace-ai-client",
     "platejs-workspace-blobs",
     "platejs-workspace-ivm-queries",
     "platejs-workspace-local-store",
