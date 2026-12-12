@@ -299,6 +299,32 @@ const FRESH_ENV = {
   PLITE_PROOF_FORCE_BUILD: '1',
 };
 
+const DEFAULT_STEP_TIMEOUT_MS = 30 * 60_000;
+
+const resolveStepTimeoutMs = (step) => {
+  if (typeof step.timeoutMs === 'number' && step.timeoutMs > 0) {
+    return step.timeoutMs;
+  }
+  const envVal = Number(process.env.PLATE_STEP_TIMEOUT_MS);
+  return Number.isFinite(envVal) && envVal > 0
+    ? envVal
+    : DEFAULT_STEP_TIMEOUT_MS;
+};
+
+const killStepGroup = (child, signal) => {
+  if (!child.pid) return;
+  try {
+    if (process.platform !== 'win32') process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // Child already exited.
+    }
+  }
+};
+
 const runStep = (
   step,
   command,
@@ -315,6 +341,7 @@ const runStep = (
     : {};
   const child = spawn('bash', ['-o', 'pipefail', '-c', command], {
     cwd: root,
+    detached: process.platform !== 'win32',
     env: {
       ...process.env,
       ...freshEnv,
@@ -328,11 +355,28 @@ const runStep = (
   const unwatch = watchMemory(child.pid, {
     stopped: (text) => appendFileSync(log, `\n[check] ${step.name} ${text}\n`),
   });
+  const timeoutMs = resolveStepTimeoutMs(step);
+  let timedOut = false;
+  let forceKillTimer = null;
+  const stepTimer = setTimeout(() => {
+    timedOut = true;
+    appendFileSync(
+      log,
+      `\n[check] ${step.name} timed out after ${Math.round(timeoutMs / 1000)}s; terminating process group.\n`
+    );
+    killStepGroup(child, 'SIGTERM');
+    forceKillTimer = setTimeout(() => killStepGroup(child, 'SIGKILL'), 5000);
+    forceKillTimer.unref();
+  }, timeoutMs);
+  stepTimer.unref();
+
   return new Promise((resolveStep) => {
     const finish = (code) => {
       if (!running.delete(child)) return;
+      clearTimeout(stepTimer);
+      if (forceKillTimer) clearTimeout(forceKillTimer);
       unwatch();
-      let status = code;
+      let status = timedOut ? 124 : code;
       if (status === 0 && watch && step.unchangedFiles() !== before) {
         appendFileSync(
           log,
@@ -345,6 +389,7 @@ const runStep = (
         elapsedMs,
         seconds: Math.round(elapsedMs / 1000),
         status,
+        timedOut,
       });
     };
     child.once('error', (error) => {
@@ -723,7 +768,7 @@ const main = async () => {
   // the group reaches each of them; this passes on one sent to this process.
   const stop = (signal) => {
     interrupted ||= 128 + osConstants.signals[signal];
-    for (const child of running) child.kill(signal);
+    for (const child of running) killStepGroup(child, signal);
   };
   const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'];
   for (const signal of signals) process.on(signal, stop);

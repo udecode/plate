@@ -1,8 +1,16 @@
 #!/usr/bin/env node
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { parse } from '@babel/parser';
@@ -13,14 +21,226 @@ import {
   lineIdentity,
   readBaseline,
 } from './finding-baseline.mjs';
+import { privatePaths } from './private-files.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '../..');
 const BASELINE = 'tooling/scripts/check-react-compiler-contract-baseline.json';
 const RENDER_STATE_READ = 'render-state-read';
+const COMPILER_BAILOUT = 'react-compiler-bailout';
 const registryRoot = 'apps/www/src/registry/';
 const copiedUiRoot = 'apps/www/src/registry/components/editor/';
+const registryHooksRoot = 'apps/www/src/registry/hooks/';
 const skippedManifestRoots = ['apps/www/public/', 'docs/transplant/'];
 const exactReactVersion = '19.2.8';
+const TEST_FILE_RE =
+  /(?:\.(?:spec|test)\.[cm]?[jt]sx?|-test-support\.[cm]?[jt]sx?)$/u;
+
+let cachedCompilerRuntime = null;
+const loadReactCompilerRuntime = () => {
+  if (cachedCompilerRuntime) return cachedCompilerRuntime;
+  const rootRequire = createRequire(resolve(repoRoot, 'package.json'));
+  const plitePkg = resolve(repoRoot, 'packages/plitejs/package.json');
+  const babelRequire = existsSync(plitePkg)
+    ? createRequire(plitePkg)
+    : rootRequire;
+  const babel = babelRequire('@babel/core');
+  const compiler = rootRequire('babel-plugin-react-compiler');
+  const babelVersion = babel.version ?? 'unknown';
+  const compilerVersion =
+    rootRequire('babel-plugin-react-compiler/package.json').version ??
+    'unknown';
+  cachedCompilerRuntime = { babel, babelVersion, compiler, compilerVersion };
+  return cachedCompilerRuntime;
+};
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+
+const resolveBailoutCachePath = () => {
+  try {
+    const common = execFileSync(
+      'git',
+      ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+      { cwd: repoRoot, encoding: 'utf-8' }
+    ).trim();
+    if (common) {
+      return resolve(common, 'plate-cache/react-compiler-bailouts.json');
+    }
+  } catch {
+    // Fall back to workspace node_modules cache outside git checkouts.
+  }
+  return resolve(
+    repoRoot,
+    'node_modules/.cache/plate-react-compiler-bailouts.json'
+  );
+};
+
+const collectNoMemoLineRanges = (source, file) => {
+  if (!source.includes('use no memo') && !source.includes('use no forget')) {
+    return [];
+  }
+  const ast = parseReactSource(source, file);
+  const ranges = [];
+  if (
+    ast.program?.directives?.some(
+      (d) =>
+        d.value?.value === 'use no memo' || d.value?.value === 'use no forget'
+    )
+  ) {
+    return [[1, Number.POSITIVE_INFINITY]];
+  }
+  walk(ast, (node) => {
+    const directives = node.body?.directives;
+    if (
+      Array.isArray(directives) &&
+      directives.some(
+        (d) =>
+          d.value?.value === 'use no memo' || d.value?.value === 'use no forget'
+      ) &&
+      node.loc
+    ) {
+      ranges.push([node.loc.start.line, node.loc.end.line]);
+    }
+  });
+  return ranges;
+};
+
+export function auditReactCompilerBailouts(source, file = 'fixture.tsx') {
+  if (
+    (!file.startsWith(copiedUiRoot) && !file.startsWith(registryHooksRoot)) ||
+    TEST_FILE_RE.test(file)
+  ) {
+    return [];
+  }
+  const optOutRanges = collectNoMemoLineRanges(source, file);
+  if (
+    optOutRanges.some(
+      ([start, end]) => start === 1 && end === Number.POSITIVE_INFINITY
+    )
+  ) {
+    return [];
+  }
+  const { babel, compiler } = loadReactCompilerRuntime();
+  const isTsx = file.endsWith('.tsx') || file.endsWith('.jsx');
+  const issues = [];
+  babel.transformSync(source, {
+    ast: false,
+    babelrc: false,
+    code: false,
+    configFile: false,
+    filename: file,
+    parserOpts: {
+      plugins: isTsx
+        ? [
+            'decorators-legacy',
+            'importAttributes',
+            'jsx',
+            ['typescript', { isTSX: true }],
+          ]
+        : ['decorators-legacy', 'importAttributes', 'typescript'],
+      sourceType: 'module',
+    },
+    plugins: [
+      [
+        compiler,
+        {
+          logger: {
+            logEvent(_filename, event) {
+              if (
+                event.kind !== 'CompileError' &&
+                event.kind !== 'PipelineError'
+              ) {
+                return;
+              }
+              const loc = event.detail?.loc?.start ?? event.fnLoc?.start;
+              const line = loc?.line ?? 1;
+              if (
+                optOutRanges.some(
+                  ([start, end]) => line >= start && line <= end
+                )
+              ) {
+                return;
+              }
+              const column = loc?.column === undefined ? 1 : loc.column + 1;
+              const reason = String(
+                event.detail?.reason ?? event.data ?? event.kind
+              ).replaceAll(/\s+/gu, ' ');
+              issues.push({
+                column,
+                file,
+                identity: lineIdentity(source, line),
+                line,
+                reason: `React Compiler bailout: ${reason}`,
+                rule: COMPILER_BAILOUT,
+              });
+            },
+          },
+          target: '19',
+        },
+      ],
+    ],
+  });
+  return issues;
+}
+
+function auditCachedRegistryBailouts(registryFiles) {
+  const targets = registryFiles.filter(
+    (file) =>
+      (file.startsWith(copiedUiRoot) || file.startsWith(registryHooksRoot)) &&
+      !TEST_FILE_RE.test(file)
+  );
+  const hidden = privatePaths(repoRoot, targets);
+  const publicTargets = targets.filter((file) => !hidden.has(file));
+
+  const { babelVersion, compilerVersion } = loadReactCompilerRuntime();
+  const cachePath = resolveBailoutCachePath();
+  let cache = { babelVersion, compilerVersion, files: {} };
+  try {
+    const raw = JSON.parse(readFileSync(cachePath, 'utf-8'));
+    if (
+      raw?.babelVersion === babelVersion &&
+      raw?.compilerVersion === compilerVersion &&
+      raw?.files &&
+      typeof raw.files === 'object'
+    ) {
+      cache = raw;
+    }
+  } catch {
+    // Cache miss or corrupt cache rebuilds cleanly below.
+  }
+
+  let dirty = false;
+  const issues = [];
+  const nextFiles = {};
+  for (const file of publicTargets) {
+    const source = readFileSync(resolve(repoRoot, file), 'utf-8');
+    const hash = sha256(source);
+    const hit = cache.files[file];
+    if (hit && hit.sha256 === hash && Array.isArray(hit.issues)) {
+      nextFiles[file] = hit;
+      issues.push(...hit.issues);
+    } else {
+      const fileIssues = auditReactCompilerBailouts(source, file);
+      nextFiles[file] = { issues: fileIssues, sha256: hash };
+      issues.push(...fileIssues);
+      dirty = true;
+    }
+  }
+
+  if (dirty) {
+    try {
+      mkdirSync(dirname(cachePath), { recursive: true });
+      const tmp = `${cachePath}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(
+        tmp,
+        `${JSON.stringify({ babelVersion, compilerVersion, files: nextFiles })}\n`
+      );
+      renameSync(tmp, cachePath);
+    } catch {
+      // Cache persistence is best-effort; audit results remain authoritative.
+    }
+  }
+  return issues;
+}
 
 const getMemberName = (node) => {
   if (
@@ -650,6 +870,7 @@ function auditReactCompilerContract() {
       file
     )
   );
+  const bailoutIssues = auditCachedRegistryBailouts(registryFiles);
   const manifestFiles = collectFiles('-g', 'package.json').filter(
     (file) => !skippedManifestRoots.some((root) => file.startsWith(root))
   );
@@ -695,7 +916,7 @@ function auditReactCompilerContract() {
 
   return {
     fileCount: registryFiles.length + manifestFiles.length + 4,
-    issues: [...registryIssues, ...textIssues],
+    issues: [...registryIssues, ...bailoutIssues, ...textIssues],
   };
 }
 
@@ -704,8 +925,9 @@ const formatIssue = (issue) =>
 
 function runAudit() {
   const { fileCount, issues } = auditReactCompilerContract();
-  const reads = issues.filter((issue) => issue.rule === RENDER_STATE_READ);
-  const failures = issues.filter((issue) => issue.rule !== RENDER_STATE_READ);
+  const baselinedRules = new Set([RENDER_STATE_READ, COMPILER_BAILOUT]);
+  const baselined = issues.filter((issue) => baselinedRules.has(issue.rule));
+  const failures = issues.filter((issue) => !baselinedRules.has(issue.rule));
 
   if (failures.length > 0) {
     console.error('React Compiler contract audit failed:');
@@ -719,10 +941,17 @@ function runAudit() {
     process.exit(1);
   }
 
-  const known = readBaseline(BASELINE)[RENDER_STATE_READ] ?? {};
+  const baselineData = readBaseline(BASELINE);
+  const unknown = baselined.filter(
+    (issue) => !baselineData[issue.rule]?.[issue.file]?.includes(issue.identity)
+  );
   process.exitCode = enforceBaseline({
     file: BASELINE,
-    found: { [RENDER_STATE_READ]: {}, ...groupFindings(reads) },
+    found: {
+      [COMPILER_BAILOUT]: {},
+      [RENDER_STATE_READ]: {},
+      ...groupFindings(baselined),
+    },
     lowerCommand: 'node tooling/scripts/check-react-compiler-contract.mjs',
     mode: process.argv.includes('--check')
       ? 'check'
@@ -730,14 +959,12 @@ function runAudit() {
         ? 'init'
         : 'lower',
     newFindingsHelp: [
-      'New render-time reads of editor or plugin state in copied UI:',
-      ...reads
-        .filter((issue) => !known[issue.file]?.includes(issue.identity))
-        .map(formatIssue),
-      'Invariant: React Compiler caches reads on receiver+args, so copied UI components must read editor/plugin/store state via selector hooks instead of during render.',
-      'Fix: use a selector hook (or move the read into an event handler/effect) and rerun node tooling/scripts/check-react-compiler-contract.mjs --check.',
+      'New React Compiler contract findings in shipped registry UI/hooks:',
+      ...unknown.map(formatIssue),
+      'Invariant: shipped registry components and hooks must compile cleanly under React Compiler without render-time reads or silent bailouts (use explicit "use no memo" only for justified opt-outs).',
+      'Fix: resolve the render read or compiler bailout and rerun node tooling/scripts/check-react-compiler-contract.mjs --check.',
     ].join('\n'),
-    rules: [RENDER_STATE_READ],
+    rules: [RENDER_STATE_READ, COMPILER_BAILOUT],
   });
   if (process.exitCode === 0) {
     console.log(`React Compiler contract audit passed (${fileCount} files).`);
