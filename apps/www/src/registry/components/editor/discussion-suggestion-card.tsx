@@ -477,10 +477,7 @@ export function SuggestionDiscussionCard({
   })();
 
   return (
-    <article
-      className="relative flex flex-col"
-      data-suggestion-review={group.id}
-    >
+    <article className="relative" data-suggestion-review={group.id}>
       <header className="flex min-h-6 items-center gap-2">
         {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
           <PlateAiIcon
@@ -532,7 +529,7 @@ export function SuggestionDiscussionCard({
 
       <div className="relative mt-1 mb-1 flex flex-col gap-1.5 ps-7 text-sm">
         {descriptions.map((description, index) => (
-          <p className="text-muted-foreground" key={`${index}:${description}`}>
+          <p className="text-foreground" key={`${index}:${description}`}>
             {description}
           </p>
         ))}

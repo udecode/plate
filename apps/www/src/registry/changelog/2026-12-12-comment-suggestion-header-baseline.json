@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Align comment and suggestion card headers onto one inline baseline with full muted-foreground timestamp contrast",
+  "summary": "Align comment and suggestion card headers, body contrast, and reply spacing onto one shared baseline",
   "targets": [
     {
       "name": "comment",
@@ -44,7 +44,7 @@
     {
       "id": "2026-12-12-comment-align-suggestion-card-headers-fc986010",
       "kind": "fix",
-      "summary": "Align comment and suggestion card headers onto one inline baseline with full muted-foreground timestamp contrast",
+      "summary": "Align comment and suggestion card headers onto one inline baseline with full muted-foreground timestamp contrast, primary foreground suggestion descriptions, and matched reply-divider spacing.",
       "details": [],
       "migrationNotes": [],
       "targets": ["comment", "discussion"],
