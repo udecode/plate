@@ -157,6 +157,9 @@ const activeHunkClassName = [
 const diffEditorBaseClassName =
   'min-h-28 p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
 
+const diffEditorFramelessClassName =
+  'min-h-full outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+
 const diffContentClassName = `rounded-md border ${diffEditorBaseClassName}`;
 
 const effectLabels: Record<ComparisonEffect['kind'], string> = {
@@ -2568,6 +2571,8 @@ type DocumentDiffProps = (
     /** Initial `Changes only` mode when uncontrolled. Defaults to `false`. */
     defaultCollapseUnchanged?: boolean;
     defaultView?: 'split' | 'unified';
+    /** Initial scroll offset restored on the diff body once content mounts. */
+    initialScrollTop?: number;
     /** Called when the user clicks Back to Edit from a comparison error state. */
     onBackToEdit?: () => void;
     onCollapseUnchangedChange?: (collapsed: boolean) => void;
@@ -2581,8 +2586,14 @@ type DocumentDiffProps = (
     /** Isolated schema and render plugins (omit live sync or suggestion-toast kits). */
     plugins?: readonly PluginReference[];
     schema?: CreateEditorOptions['schema'];
+    /** Scroll the first change into view on mount. Defaults to `true`. */
+    scrollOnMount?: boolean;
     showInspector?: boolean;
+    /** Extra classes applied only to the Unified document content surface. */
+    unifiedContentClassName?: string;
     userId?: string;
+    /** `'frameless'` renders a pinned control bar over an unbordered document canvas. */
+    variant?: 'framed' | 'frameless';
     /** Controlled view mode; pair it with `onViewChange`. */
     view?: 'split' | 'unified';
   }>;
@@ -2626,6 +2637,7 @@ export function DocumentDiff({
   defaultCollapseUnchanged = false,
   defaultView = 'unified',
   identity,
+  initialScrollTop,
   onBackToEdit,
   onCollapseUnchangedChange,
   onRetry,
@@ -2633,8 +2645,11 @@ export function DocumentDiff({
   onViewChange,
   plugins = emptyPlugins,
   schema,
+  scrollOnMount = true,
   showInspector = false,
+  unifiedContentClassName,
   userId = 'diff',
+  variant = 'framed',
   view: controlledView,
 }: DocumentDiffProps) {
   const [uncontrolledView, setUncontrolledView] = React.useState(defaultView);
@@ -3139,20 +3154,25 @@ export function DocumentDiff({
     }
 
     const containOnly = hunks.scrollSource === 'mount';
+    const shouldScroll = !containOnly || scrollOnMount;
     const behavior: ScrollBehavior =
       containOnly || prefersReducedMotion() ? 'auto' : 'smooth';
 
-    scrollHunkGroups(activeGroups, { behavior, containOnly });
+    if (shouldScroll) {
+      scrollHunkGroups(activeGroups, { behavior, containOnly });
+    }
 
     let mountFrame = 0;
 
     if (containOnly) {
       mountFrame = requestAnimationFrame(() => {
-        scrollHunkGroups(activeGroups, {
-          behavior: 'auto',
-          containOnly: true,
-          onlyIfHidden: true,
-        });
+        if (scrollOnMount) {
+          scrollHunkGroups(activeGroups, {
+            behavior: 'auto',
+            containOnly: true,
+            onlyIfHidden: true,
+          });
+        }
         measureOutlines();
       });
     }
@@ -3161,7 +3181,24 @@ export function DocumentDiff({
       measureActiveOutlinesRef.current = null;
       cancelAnimationFrame(mountFrame);
     };
-  }, [hunkRoot, hunks]);
+  }, [hunkRoot, hunks, scrollOnMount]);
+
+  const bodyElRef = React.useRef<HTMLDivElement | null>(null);
+  const appliedInitialScrollRef = React.useRef(false);
+
+  React.useLayoutEffect(() => {
+    if (
+      appliedInitialScrollRef.current ||
+      initialScrollTop === undefined ||
+      !hunkRoot ||
+      !bodyElRef.current
+    ) {
+      return;
+    }
+    appliedInitialScrollRef.current = true;
+    bodyElRef.current.scrollTop = initialScrollTop;
+    measureActiveOutlinesRef.current?.();
+  }, [hunkRoot, initialScrollTop]);
 
   React.useEffect(() => {
     if (!hunkRoot) return undefined;
@@ -3322,14 +3359,27 @@ export function DocumentDiff({
           onSelectionChange(changeIds, comparison)
       : undefined;
 
+  const isFrameless = variant === 'frameless';
+
   return (
     <div
-      className={cn('flex min-w-0 flex-col gap-2 outline-none', className)}
+      className={cn(
+        'flex min-w-0 flex-col outline-none',
+        isFrameless ? 'min-h-0 flex-1' : 'gap-2',
+        className
+      )}
       data-slot="document-diff"
+      data-variant={variant}
       ref={containerRef}
       tabIndex={-1}
     >
-      <div className="flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2">
+      <div
+        className={cn(
+          'flex shrink-0 flex-wrap items-center justify-between gap-2',
+          isFrameless ? 'min-h-9 border-b bg-muted/20 px-3 py-1.5' : 'min-h-8'
+        )}
+        data-slot="document-diff-header"
+      >
         <span aria-live="polite" className="text-xs text-muted-foreground">
           {result?.error
             ? 'Comparison failed'
@@ -3343,7 +3393,10 @@ export function DocumentDiff({
           <div className="flex flex-wrap items-center gap-2">
             <div
               aria-label="Diff view mode"
-              className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
+              className={cn(
+                'inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5',
+                isFrameless && 'h-7'
+              )}
               data-slot="document-diff-view-toggle"
               role="group"
             >
@@ -3351,7 +3404,10 @@ export function DocumentDiff({
                 <button
                   key={mode}
                   aria-pressed={diffView === mode}
-                  className="inline-flex h-6.5 shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
+                  className={cn(
+                    'inline-flex shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs',
+                    isFrameless ? 'h-6' : 'h-6.5'
+                  )}
                   data-state={diffView === mode ? 'on' : 'off'}
                   onClick={() => changeView(mode)}
                   type="button"
@@ -3365,6 +3421,7 @@ export function DocumentDiff({
               foldRuns.length > 0 && (
                 <Button
                   aria-pressed={collapsed}
+                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
                   data-slot="document-diff-collapse-toggle"
                   data-state={collapsed ? 'on' : 'off'}
                   onClick={() => changeCollapsed(!collapsed)}
@@ -3379,6 +3436,7 @@ export function DocumentDiff({
               <div className="flex items-center gap-1">
                 <Button
                   aria-label="Previous inline change"
+                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
                   onClick={() => navigateHunk(-1)}
                   size="sm"
                   variant="outline"
@@ -3390,6 +3448,7 @@ export function DocumentDiff({
                 </span>
                 <Button
                   aria-label="Next inline change"
+                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
                   onClick={() => navigateHunk(1)}
                   size="sm"
                   variant="outline"
@@ -3403,67 +3462,75 @@ export function DocumentDiff({
       </div>
 
       <div
-        className="min-h-0 flex-1 space-y-2 overflow-y-auto"
+        className={cn(
+          'min-h-0 flex-1 overflow-y-auto',
+          isFrameless ? 'overflow-x-hidden' : 'space-y-2'
+        )}
         data-slot="document-diff-body"
+        ref={bodyElRef}
       >
         {result?.error ? (
-          <Alert
-            className="border-destructive/30"
-            data-slot="document-diff-error"
-            variant="destructive"
-          >
-            <TriangleAlertIcon />
-            <AlertTitle>Couldn&apos;t compare document versions</AlertTitle>
-            <AlertDescription className="gap-3">
-              <p
-                className="line-clamp-2 text-muted-foreground"
-                title={result.error}
-              >
-                This version couldn&apos;t be compared right now. Retry or
-                return to Edit.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  className="text-foreground"
-                  data-slot="document-diff-retry"
-                  onClick={handleRetry}
-                  size="sm"
-                  type="button"
-                  variant="outline"
+          <div className={isFrameless ? 'p-3' : undefined}>
+            <Alert
+              className="border-destructive/30"
+              data-slot="document-diff-error"
+              variant="destructive"
+            >
+              <TriangleAlertIcon />
+              <AlertTitle>Couldn&apos;t compare document versions</AlertTitle>
+              <AlertDescription className="gap-3">
+                <p
+                  className="line-clamp-2 text-muted-foreground"
+                  title={result.error}
                 >
-                  <RotateCcwIcon className="size-3.5" />
-                  Retry
-                </Button>
-                {onBackToEdit ? (
+                  This version couldn&apos;t be compared right now. Retry or
+                  return to Edit.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     className="text-foreground"
-                    data-slot="document-diff-back"
-                    onClick={onBackToEdit}
+                    data-slot="document-diff-retry"
+                    onClick={handleRetry}
                     size="sm"
                     type="button"
-                    variant="ghost"
+                    variant="outline"
                   >
-                    Back to Edit
+                    <RotateCcwIcon className="size-3.5" />
+                    Retry
                   </Button>
-                ) : null}
-              </div>
-            </AlertDescription>
-          </Alert>
+                  {onBackToEdit ? (
+                    <Button
+                      className="text-foreground"
+                      data-slot="document-diff-back"
+                      onClick={onBackToEdit}
+                      size="sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      Back to Edit
+                    </Button>
+                  ) : null}
+                </div>
+              </AlertDescription>
+            </Alert>
+          </div>
         ) : comparison && committedEditor && isSplit ? (
-          <SplitDiffView
-            activeOutlineRects={activeOutlineRects}
-            afterLabel={afterLabel}
-            beforeLabel={beforeLabel}
-            comparison={comparison}
-            contentClassName={contentClassName}
-            contextBlocks={context}
-            editor={committedEditor}
-            expanded={expanded}
-            onContainerRef={hunkContainerRef}
-            onExpand={expandFold}
-            onFoldRuns={reportFoldRuns}
-            onLayout={notifyOutlineLayout}
-          />
+          <div className={isFrameless ? 'p-3' : undefined}>
+            <SplitDiffView
+              activeOutlineRects={activeOutlineRects}
+              afterLabel={afterLabel}
+              beforeLabel={beforeLabel}
+              comparison={comparison}
+              contentClassName={contentClassName}
+              contextBlocks={context}
+              editor={committedEditor}
+              expanded={expanded}
+              onContainerRef={hunkContainerRef}
+              onExpand={expandFold}
+              onFoldRuns={reportFoldRuns}
+              onLayout={notifyOutlineLayout}
+            />
+          </div>
         ) : comparison && committedEditor ? (
           <div
             key="unified"
@@ -3479,9 +3546,12 @@ export function DocumentDiff({
               <EditorContent
                 aria-label="Document diff"
                 className={cn(
-                  diffContentClassName,
+                  isFrameless
+                    ? diffEditorFramelessClassName
+                    : diffContentClassName,
                   inlineDiffClassName,
-                  contentClassName
+                  contentClassName,
+                  unifiedContentClassName
                 )}
               />
             </EditorRoot>
@@ -3495,31 +3565,42 @@ export function DocumentDiff({
             />
           </div>
         ) : comparison ? (
-          <Diff
-            comparison={comparison}
-            onSelectionChange={handleSelectionChange}
-          />
+          <div className={isFrameless ? 'p-3' : undefined}>
+            <Diff
+              comparison={comparison}
+              onSelectionChange={handleSelectionChange}
+            />
+          </div>
         ) : (
-          <p className="min-h-28 rounded-md border p-3 text-sm text-muted-foreground">
+          <p
+            className={cn(
+              'min-h-28 text-sm text-muted-foreground',
+              isFrameless
+                ? cn('p-3', unifiedContentClassName)
+                : 'rounded-md border p-3'
+            )}
+          >
             Comparing documents…
           </p>
         )}
 
         {showInspector && comparison && committedEditor && (
-          <details className="rounded-md border">
-            <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
-              Inspect structured diff ({changeCount}{' '}
-              {changeCount === 1 ? 'group' : 'groups'})
-            </summary>
-            <div className="border-t p-3">
-              <Diff
-                activeChangeId={activeChangeId}
-                comparison={comparison}
-                onSelectChange={selectChange}
-                onSelectionChange={handleSelectionChange}
-              />
-            </div>
-          </details>
+          <div className={isFrameless ? 'p-3 pt-0' : undefined}>
+            <details className="rounded-md border">
+              <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
+                Inspect structured diff ({changeCount}{' '}
+                {changeCount === 1 ? 'group' : 'groups'})
+              </summary>
+              <div className="border-t p-3">
+                <Diff
+                  activeChangeId={activeChangeId}
+                  comparison={comparison}
+                  onSelectChange={selectChange}
+                  onSelectionChange={handleSelectionChange}
+                />
+              </div>
+            </details>
+          </div>
         )}
       </div>
     </div>

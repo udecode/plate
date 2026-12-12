@@ -925,6 +925,9 @@ export function AgentArtifactWorkspace({
     onPanelModeChange?.(mode);
   };
   const [paneMode, setPaneMode] = React.useState<'diff' | 'edit'>('edit');
+  const artifactPaneRef = React.useRef<HTMLElement>(null);
+  const paneScrollTopRef = React.useRef<Record<string, number>>({});
+  const [diffInitialScrollTop, setDiffInitialScrollTop] = React.useState(0);
   const [docs, setDocs] = React.useState<
     Readonly<Record<string, EditorDocumentValue>>
   >(() =>
@@ -1217,6 +1220,39 @@ export function AgentArtifactWorkspace({
   }, [allArtifacts, docs]);
   const active =
     allArtifacts.find((item) => item.id === activeId) ?? allArtifacts[0];
+  const changePaneMode = (next: 'diff' | 'edit') => {
+    if (next === paneMode) return;
+    const scroller =
+      paneMode === 'edit'
+        ? artifactPaneRef.current?.querySelector<HTMLElement>(
+            ':scope > [data-slot="editor-container"]'
+          )
+        : artifactPaneRef.current?.querySelector<HTMLElement>(
+            '[data-slot="document-diff-body"]'
+          );
+    const scrollTop =
+      scroller?.scrollTop ?? paneScrollTopRef.current[active.id] ?? 0;
+
+    paneScrollTopRef.current[active.id] = scrollTop;
+    if (next === 'diff') {
+      setDiffInitialScrollTop(scrollTop);
+    }
+    setPaneMode(next);
+  };
+
+  React.useLayoutEffect(() => {
+    if (paneMode !== 'edit') return;
+    const saved = paneScrollTopRef.current[active.id];
+
+    if (saved === undefined) return;
+    const container = artifactPaneRef.current?.querySelector<HTMLElement>(
+      ':scope > [data-slot="editor-container"]'
+    );
+
+    if (container) {
+      container.scrollTop = saved;
+    }
+  }, [active.id, paneMode]);
 
   if (!active) return null;
 
@@ -2046,7 +2082,11 @@ export function AgentArtifactWorkspace({
               data-artifact-node={FRAME_ID}
             >
               <ArtifactContent
-                className={layout === 'inline' ? 'px-4 py-3 ps-9' : undefined}
+                className={
+                  layout === 'inline'
+                    ? 'px-4 py-3 ps-9'
+                    : ARTIFACT_CANVAS_PADDING
+                }
                 title={active.title}
               />
             </div>
@@ -2319,7 +2359,7 @@ export function AgentArtifactWorkspace({
                         aria-pressed={paneMode === 'edit'}
                         className={SEGMENT}
                         data-state={paneMode === 'edit' ? 'on' : 'off'}
-                        onClick={() => setPaneMode('edit')}
+                        onClick={() => changePaneMode('edit')}
                         type="button"
                       >
                         <PencilIcon className="size-3.5" />
@@ -2330,7 +2370,7 @@ export function AgentArtifactWorkspace({
                         aria-pressed={paneMode === 'diff'}
                         className={SEGMENT}
                         data-state={paneMode === 'diff' ? 'on' : 'off'}
-                        onClick={() => setPaneMode('diff')}
+                        onClick={() => changePaneMode('diff')}
                         type="button"
                       >
                         <GitBranchIcon className="size-3.5" />
@@ -2846,8 +2886,13 @@ export function AgentArtifactWorkspace({
                   </section>
                 ) : layout === 'split' ? (
                   <section
+                    ref={artifactPaneRef}
                     aria-label={active.title}
-                    className={cn(stagePaneClass, hasStageOverride && 'hidden')}
+                    className={cn(
+                      stagePaneClass,
+                      '@container',
+                      hasStageOverride && 'hidden'
+                    )}
                     data-slot="agent-artifact-pane"
                     data-state={paneMode}
                   >
@@ -2883,14 +2928,14 @@ export function AgentArtifactWorkspace({
                         </EditorContainer>
                       </>
                     ) : (
-                      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-                        <TurnDiff
-                          after={docs[active.id] ?? active.document}
-                          before={baselines[active.id] ?? active.document}
-                          onBackToEdit={() => setPaneMode('edit')}
-                          plugins={diffPlugins}
-                        />
-                      </div>
+                      <TurnDiff
+                        after={docs[active.id] ?? active.document}
+                        before={baselines[active.id] ?? active.document}
+                        designClassName={getArtifactDesignClasses(designRecord)}
+                        initialScrollTop={diffInitialScrollTop}
+                        onBackToEdit={() => changePaneMode('edit')}
+                        plugins={diffPlugins}
+                      />
                     )}
                   </section>
                 ) : null}
@@ -3250,6 +3295,8 @@ function TierPicker({
   );
 }
 
+const ARTIFACT_CANVAS_PADDING = 'px-5 py-5 @xl:px-10 @xl:py-8 @xl:ps-14';
+
 const ARTIFACT_TYPOGRAPHY =
   'text-[15px] leading-7 [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5';
 
@@ -3264,7 +3311,7 @@ function ArtifactContent({
     <EditorContent
       aria-label={title}
       className={cn(
-        'min-h-full px-5 py-5 ps-11 outline-none sm:px-10 sm:py-8 sm:ps-14 **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25',
+        'min-h-full outline-none **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25',
         ARTIFACT_TYPOGRAPHY,
         TRACKED_COLORS,
         className
@@ -3276,11 +3323,15 @@ function ArtifactContent({
 function TurnDiff({
   after,
   before,
+  designClassName,
+  initialScrollTop,
   onBackToEdit,
   plugins,
 }: {
   after: EditorDocumentValue;
   before: EditorDocumentValue;
+  designClassName?: string;
+  initialScrollTop?: number;
   onBackToEdit?: () => void;
   plugins: readonly PluginReference[];
 }) {
@@ -3299,8 +3350,12 @@ function TurnDiff({
       contentClassName={ARTIFACT_TYPOGRAPHY}
       defaultView="unified"
       identity="reconcile"
+      initialScrollTop={initialScrollTop}
       onBackToEdit={onBackToEdit}
       plugins={plugins}
+      scrollOnMount={false}
+      unifiedContentClassName={cn(ARTIFACT_CANVAS_PADDING, designClassName)}
+      variant="frameless"
     />
   );
 }
@@ -3385,46 +3440,54 @@ function VersionPreviewPane({
           </Button>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        {compare ? (
-          <div className="flex flex-col gap-2">
-            {designDiffs.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {designDiffs.map((diff) => (
-                  <span
-                    key={`${diff.targetId}:${diff.token}`}
-                    className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground"
-                    data-slot="artifact-design-diff-badge"
-                  >
-                    {diff.token}
-                    <span className="line-through">{diff.before}</span>→
-                    <span className="font-medium text-emerald-700 dark:text-emerald-300">
-                      {diff.after}
-                    </span>
+      {compare ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {designDiffs.length > 0 ? (
+            <div className="flex shrink-0 flex-wrap gap-1.5 border-b px-3 py-1.5">
+              {designDiffs.map((diff) => (
+                <span
+                  key={`${diff.targetId}:${diff.token}`}
+                  className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                  data-slot="artifact-design-diff-badge"
+                >
+                  {diff.token}
+                  <span className="line-through">{diff.before}</span>→
+                  <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                    {diff.after}
                   </span>
-                ))}
-              </div>
-            ) : null}
-            <DocumentDiff
-              after={
-                projectAuthoredDocument(againstSnapshot, {
-                  projection: 'proposed',
-                }).document
-              }
-              afterLabel={againstLabel}
-              before={
-                projectAuthoredDocument(snapshot, { projection: 'proposed' })
-                  .document
-              }
-              beforeLabel={`v${checkpoint.version}`}
-              contentClassName={ARTIFACT_TYPOGRAPHY}
-              defaultView="unified"
-              identity="reconcile"
-              onBackToEdit={onExit}
-              plugins={plugins}
-            />
-          </div>
-        ) : (
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <DocumentDiff
+            after={
+              projectAuthoredDocument(againstSnapshot, {
+                projection: 'proposed',
+              }).document
+            }
+            afterLabel={againstLabel}
+            before={
+              projectAuthoredDocument(snapshot, { projection: 'proposed' })
+                .document
+            }
+            beforeLabel={`v${checkpoint.version}`}
+            contentClassName={ARTIFACT_TYPOGRAPHY}
+            defaultView="unified"
+            identity="reconcile"
+            onBackToEdit={onExit}
+            plugins={plugins}
+            scrollOnMount={false}
+            unifiedContentClassName={cn(
+              ARTIFACT_CANVAS_PADDING,
+              getArtifactDesignClasses(
+                readArtifactDesignRecord(againstSnapshot, FRAME_ID)
+              )
+            )}
+            variant="frameless"
+          />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
           <AgentArtifactWorkspaceStatic
             artifact={{
               ...artifact,
@@ -3440,8 +3503,8 @@ function VersionPreviewPane({
             permissionTier={checkpoint.permissionTier}
             projection="proposed"
           />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
