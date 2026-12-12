@@ -4,13 +4,15 @@ import {
 } from '../../causal/step-closure';
 import { canonicalDocumentDigest } from '../../core/canonical-digest';
 import {
-  type DocumentChange,
-  documentChangeBetween,
+  bindV4DocumentChange,
+  createV4DocumentChange,
+  hasAuthoritativeV4Source,
+  DocumentChange,
+  getInternalDocumentChangeRecords,
+  getV4Steps,
 } from '../../core/change/document-change';
 import { cloneJson } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
-import type { JsonEditorValue } from '../../core/change/tokens';
-import { applyV4Steps } from '../../core/change/v4/apply';
 import { extractV4Between } from '../../core/change/v4/extract';
 import { rebaseV4Changes } from '../../core/change/v4/rebase';
 import type { V4Step } from '../../core/change/v4/types';
@@ -19,6 +21,11 @@ import {
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
+import {
+  getValueRecords,
+  recordOpsBetween,
+  transformRecordOps,
+} from '../../core/record-store';
 import { schemaSetValuedResolver } from '../../core/schema-compiler/properties';
 import type {
   Editor,
@@ -37,8 +44,10 @@ import {
 type MutableDocRecord = {
   afterDoc: EditorDocumentValue;
   beforeDoc: EditorDocumentValue;
+  change: DocumentChange;
   docId: DocId;
   incarnation: number;
+  inverse: DocumentChange;
 };
 
 type MutableCreatedRecord = {
@@ -124,9 +133,26 @@ export const summarizeEntry = (
     txid: entry.txid,
   });
 
+const detachChangeForReplay = (change: DocumentChange): DocumentChange => {
+  if (change.empty) return DocumentChange.empty;
+  const steps = getV4Steps(change);
+
+  if (steps) {
+    const records = getInternalDocumentChangeRecords(change);
+
+    return createV4DocumentChange(steps, {
+      authoritative: hasAuthoritativeV4Source(change),
+      ...(records.size > 0 ? { records } : {}),
+    });
+  }
+
+  return DocumentChange.fromJSON(change.toJSON());
+};
+
 const computeRebasedDocChange = (
   fromDoc: EditorDocumentValue,
   toDoc: EditorDocumentValue,
+  targetChange: DocumentChange,
   currentDoc: EditorDocumentValue,
   isSetValued: DocumentSetPropertyResolver,
   mode: HistoryMissingParentPolicy
@@ -141,17 +167,40 @@ const computeRebasedDocChange = (
     canonicalDocumentDigest(currentDoc) === canonicalDocumentDigest(fromDoc)
   ) {
     return {
-      change: documentChangeBetween(currentDoc, toDoc, { isSetValued }),
+      change: detachChangeForReplay(targetChange),
       ok: true,
     };
   }
+
+  const targetRecords = getInternalDocumentChangeRecords(targetChange);
+  const transformedRecords =
+    targetRecords.size > 0
+      ? transformRecordOps(
+          recordOpsBetween(
+            getValueRecords(fromDoc),
+            getValueRecords(currentDoc)
+          ),
+          targetRecords
+        )
+      : null;
+
+  if (transformedRecords && transformedRecords.unequal.length > 0) {
+    return { ok: false, reason: 'record-conflict' };
+  }
+
+  const survivingRecords =
+    transformedRecords && transformedRecords.second.size > 0
+      ? transformedRecords.second
+      : undefined;
 
   let concurrentSteps;
   let targetSteps;
 
   try {
     concurrentSteps = extractV4Between(fromDoc, currentDoc, { isSetValued });
-    targetSteps = extractV4Between(fromDoc, toDoc, { isSetValued });
+    targetSteps =
+      getV4Steps(targetChange) ??
+      extractV4Between(fromDoc, toDoc, { isSetValued });
   } catch {
     return { ok: false, reason: 'rebase-extract-failed' };
   }
@@ -160,6 +209,7 @@ const computeRebasedDocChange = (
     computeAfter: false,
     deduplicateEqualRestores: true,
     insertTieBreak: 'a',
+    isSetValued,
   });
 
   if (!rebased.ok) {
@@ -179,10 +229,27 @@ const computeRebasedDocChange = (
     }
 
     if (liveness.appliedSteps.length === 0) {
-      return {
-        change: documentChangeBetween(currentDoc, currentDoc, { isSetValued }),
-        ok: true,
-      };
+      if (!survivingRecords) {
+        return {
+          change: DocumentChange.empty,
+          ok: true,
+        };
+      }
+
+      try {
+        return {
+          change: bindV4DocumentChange(
+            createV4DocumentChange([], {
+              authoritative: false,
+              records: survivingRecords,
+            }),
+            currentDoc
+          ),
+          ok: true,
+        };
+      } catch {
+        return { ok: false, reason: rebased.reason };
+      }
     }
 
     // Re-rebase surviving live steps across `concurrentSteps` so text offsets
@@ -195,6 +262,7 @@ const computeRebasedDocChange = (
         computeAfter: false,
         deduplicateEqualRestores: true,
         insertTieBreak: 'a',
+        isSetValued,
       }
     );
     let rebasedSurviving: V4Step[];
@@ -212,6 +280,7 @@ const computeRebasedDocChange = (
             computeAfter: false,
             deduplicateEqualRestores: true,
             insertTieBreak: 'a',
+            isSetValued,
           }
         );
 
@@ -228,18 +297,22 @@ const computeRebasedDocChange = (
     if (!deduped.ok) {
       return { ok: false, reason: deduped.reason };
     }
-    if (deduped.steps.length === 0) {
+    if (deduped.steps.length === 0 && !survivingRecords) {
       return {
-        change: documentChangeBetween(currentDoc, currentDoc, { isSetValued }),
+        change: DocumentChange.empty,
         ok: true,
       };
     }
 
     try {
-      const nextDoc = applyV4Steps(currentDoc, deduped.steps);
-
       return {
-        change: documentChangeBetween(currentDoc, nextDoc, { isSetValued }),
+        change: bindV4DocumentChange(
+          createV4DocumentChange(deduped.steps, {
+            authoritative: false,
+            ...(survivingRecords ? { records: survivingRecords } : {}),
+          }),
+          currentDoc
+        ),
         ok: true,
       };
     } catch {
@@ -265,21 +338,22 @@ const computeRebasedDocChange = (
   if (!deduped.ok) {
     return { ok: false, reason: deduped.reason };
   }
-  if (deduped.steps.length === 0) {
+  if (deduped.steps.length === 0 && !survivingRecords) {
     return {
-      change: documentChangeBetween(currentDoc, currentDoc, { isSetValued }),
+      change: DocumentChange.empty,
       ok: true,
     };
   }
 
   try {
-    const nextDoc = applyV4Steps(
-      currentDoc as JsonEditorValue,
-      deduped.steps
-    ) as EditorDocumentValue;
-
     return {
-      change: documentChangeBetween(currentDoc, nextDoc, { isSetValued }),
+      change: bindV4DocumentChange(
+        createV4DocumentChange(deduped.steps, {
+          authoritative: false,
+          ...(survivingRecords ? { records: survivingRecords } : {}),
+        }),
+        currentDoc
+      ),
       ok: true,
     };
   } catch {
@@ -308,6 +382,8 @@ export const executeUndoEntries = async <
         Readonly<{
           afterDoc: EditorDocumentValue;
           beforeDoc: EditorDocumentValue;
+          change: DocumentChange;
+          inverse: DocumentChange;
         }>
       >;
       createdLiveSnapshots: ReadonlyMap<DocId, EditorDocumentValue>;
@@ -557,6 +633,8 @@ export const executeUndoEntries = async <
     Readonly<{
       afterDoc: EditorDocumentValue;
       beforeDoc: EditorDocumentValue;
+      change: DocumentChange;
+      inverse: DocumentChange;
     }>
   >();
   const createdInBranch = new Set<DocId>();
@@ -598,9 +676,11 @@ export const executeUndoEntries = async <
         const isSetValued = schemaSetValuedResolver(compiled);
         const fromDoc = direction === 'undo' ? mod.afterDoc : mod.beforeDoc;
         const toDoc = direction === 'undo' ? mod.beforeDoc : mod.afterDoc;
+        const targetChange = direction === 'undo' ? mod.inverse : mod.change;
         const rebased = computeRebasedDocChange(
           fromDoc,
           toDoc,
+          targetChange,
           currentDoc,
           isSetValued,
           mode
@@ -619,18 +699,40 @@ export const executeUndoEntries = async <
           continue;
         }
 
+        let appliedChange: DocumentChange = DocumentChange.empty;
+        let appliedInverse: DocumentChange = DocumentChange.empty;
+
         if (!rebased.change.empty) {
-          stagedEditor.update((tx) => {
-            tx.changes.apply(rebased.change);
+          const unsub = stagedEditor.subscribeCommit((commit) => {
+            appliedChange = detachChangeForReplay(commit.changes);
+            appliedInverse = detachChangeForReplay(commit.inverseChanges);
           });
+
+          try {
+            stagedEditor.update((tx) => {
+              tx.changes.apply(rebased.change);
+            });
+          } finally {
+            unsub();
+          }
         }
         const nextDoc = cloneJson(stagedEditor.read.value());
 
         appliedModDocs.set(
           `${entry.id}:${mod.docId}`,
           direction === 'undo'
-            ? { afterDoc: currentDoc, beforeDoc: nextDoc }
-            : { afterDoc: nextDoc, beforeDoc: currentDoc }
+            ? {
+                afterDoc: currentDoc,
+                beforeDoc: nextDoc,
+                change: appliedInverse,
+                inverse: appliedChange,
+              }
+            : {
+                afterDoc: nextDoc,
+                beforeDoc: currentDoc,
+                change: appliedChange,
+                inverse: appliedInverse,
+              }
         );
       }
 

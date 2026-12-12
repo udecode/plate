@@ -214,9 +214,13 @@ if (listProblems.length > 0) {
   fail(`${LIST} needs an edit:\n${listProblems.join('\n')}`);
 }
 
-// Single-rebase-owner invariant: prevent new parallel v4 rebase modules from
-// landing under `uncounted` outside `rebaseOwners`.
-const REBASE_OWNER_FILE = /rebase/iu;
+// Single-rebase-owner invariant: prevent new parallel v4 rebase modules or
+// positional rebase resurrections from landing outside `rebaseOwners`.
+const REBASE_OWNER_FILE =
+  /(?:rebase|resolve-batch|carry-program|carried-run|carried-projection)/iu;
+const PARALLEL_REBASE_SYMBOL =
+  /\b(?:function\s+|(?:export\s+)?const\s+)(?:transformV4StepPair|rebaseV4\w*|resolveV4\w*(?:Steps|Batch|History|DocumentChange)\w*|rebasedPair|transformInDocument|transformInternalDocumentChange|carryReplay)\b/u;
+const FORBIDDEN_PAIR_TRANSFORM_REF = /\btransformV4StepPair\b/u;
 const allowedRebaseOwners = new Set(nowList.rebaseOwners);
 const nextRebaseOwners = new Set(nextList.rebaseOwners);
 const rebaseOwnerProblems = [
@@ -232,16 +236,36 @@ const rebaseOwnerProblems = [
       (file) =>
         `  ${file} is listed in rebaseOwners but does not exist. Drop its entry when the file is deleted.`
     ),
-  ...watchedNow
-    .filter(
-      (file) =>
-        REBASE_OWNER_FILE.test(path.basename(file)) &&
-        !allowedRebaseOwners.has(file)
-    )
-    .map(
-      (file) =>
+  ...watchedNow.flatMap((file) => {
+    if (allowedRebaseOwners.has(file)) return [];
+    const problems = [];
+    if (REBASE_OWNER_FILE.test(path.basename(file))) {
+      problems.push(
         `  ${file} looks like a rebase module outside rebaseOwners. Fold rebase logic into packages/plitejs/src/core/change/v4/rebase.ts instead of forking another rebase file.`
-    ),
+      );
+    }
+    const code = withoutComments(readFileSync(path.join(root, file), 'utf-8'));
+    const symMatch = code.match(PARALLEL_REBASE_SYMBOL);
+    if (symMatch) {
+      problems.push(
+        `  ${file} defines parallel rebase symbol "${symMatch[0].trim()}" outside rebaseOwners. Fold rebase logic into packages/plitejs/src/core/change/v4/rebase.ts.`
+      );
+    }
+    if (FORBIDDEN_PAIR_TRANSFORM_REF.test(code)) {
+      problems.push(
+        `  ${file} references transformV4StepPair outside rebaseOwners. Route multi-step rebasing through rebaseV4Changes.`
+      );
+    }
+    if (
+      /\bcreateMutableV4State\b/u.test(code) &&
+      /\brebaseV4Changes\b/u.test(code)
+    ) {
+      problems.push(
+        `  ${file} combines createMutableV4State with rebaseV4Changes outside rebaseOwners, forming a parallel rebase engine. Fold this policy into packages/plitejs/src/core/change/v4/rebase.ts.`
+      );
+    }
+    return problems;
+  }),
 ];
 
 if (rebaseOwnerProblems.length > 0) {

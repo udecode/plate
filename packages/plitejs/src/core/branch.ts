@@ -45,6 +45,7 @@ import { computeThreeWayBranchMerge } from './branch-merge';
 import {
   bindV4DocumentChange,
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   DocumentChange,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
@@ -52,13 +53,15 @@ import {
   getV4Steps,
 } from './change/document-change';
 import { cloneJson, isRecord, jsonEqual } from './change/json';
-import { applyV4RecordSteps } from './change/v4/apply';
+import type { JsonEditorValue } from './change/tokens';
+import { applyV4RecordSteps, applyV4Steps } from './change/v4/apply';
 import { extractV4Between } from './change/v4/extract';
 import { gridSchemaSpecOf } from './change/v4/grid';
 import {
   collectAllValueElementIds,
   remintIntroducedV4Steps,
 } from './change/v4/ids';
+import { invertV4Steps } from './change/v4/invert';
 import { rebaseV4Changes } from './change/v4/rebase';
 import {
   readRecordFieldWriteId,
@@ -486,6 +489,7 @@ const remintChangeForTarget = (
 
   return bindV4DocumentChange(
     createV4DocumentChange(allSteps, {
+      authoritative: hasAuthoritativeV4Source(change),
       ...(immutableOps.size > 0 ? { records: immutableOps } : {}),
     }),
     targetHead
@@ -2073,9 +2077,90 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
                 }
               }
 
-              const treeParentSteps = extractV4Between(branchHead, landedDoc, {
-                isSetValued,
-              }).filter((s) => s.op !== 'patch_record');
+              const collectCarriedTreeSteps = (
+                changes: readonly DocumentChange[]
+              ): readonly V4Step[] | null => {
+                const out: V4Step[] = [];
+
+                for (const change of changes) {
+                  if (change.empty) continue;
+                  const steps = getV4Steps(change);
+
+                  if (!steps) return null;
+                  for (const s of steps) {
+                    if (s.op !== 'patch_record') out.push(s);
+                  }
+                }
+
+                return out;
+              };
+              const treeOnlyDoc = (doc: JsonEditorValue): JsonEditorValue => ({
+                children: doc.children,
+                ...(doc.roots ? { roots: doc.roots } : {}),
+              });
+              const localTreeSteps = collectCarriedTreeSteps(localChanges);
+              const parentTreeSteps = collectCarriedTreeSteps(parentChanges);
+              const landedTreeSteps = collectCarriedTreeSteps([landedChange]);
+              let treeParentSteps: readonly V4Step[] | null = null;
+              let initialParentAuthoritative =
+                localChanges.every(hasAuthoritativeV4Source) &&
+                parentChanges.every(hasAuthoritativeV4Source) &&
+                hasAuthoritativeV4Source(landedChange);
+
+              if (localTreeSteps && parentTreeSteps) {
+                if (parentTreeSteps.length > 0) {
+                  const treeRebase = rebaseV4Changes(
+                    base,
+                    localTreeSteps,
+                    parentTreeSteps,
+                    { computeAfter: false, gridSpec, isSetValued }
+                  );
+
+                  if (treeRebase.ok) {
+                    try {
+                      if (
+                        jsonEqual(
+                          treeOnlyDoc(
+                            applyV4Steps(branchHead, treeRebase.bPrime)
+                          ),
+                          treeOnlyDoc(landedDoc)
+                        )
+                      ) {
+                        treeParentSteps = treeRebase.bPrime;
+                      }
+                    } catch {
+                      treeParentSteps = null;
+                    }
+                  }
+                }
+                if (treeParentSteps === null && landedTreeSteps !== null) {
+                  try {
+                    const invLocal = invertV4Steps(base, localTreeSteps);
+                    const candidate = [
+                      ...invLocal,
+                      ...parentTreeSteps,
+                      ...landedTreeSteps,
+                    ];
+
+                    if (
+                      jsonEqual(
+                        treeOnlyDoc(applyV4Steps(branchHead, candidate)),
+                        treeOnlyDoc(landedDoc)
+                      )
+                    ) {
+                      treeParentSteps = candidate;
+                    }
+                  } catch {
+                    treeParentSteps = null;
+                  }
+                }
+              }
+              if (treeParentSteps === null) {
+                initialParentAuthoritative = false;
+                treeParentSteps = extractV4Between(branchHead, landedDoc, {
+                  isSetValued,
+                }).filter((s) => s.op !== 'patch_record');
+              }
               const initialParentSteps = [
                 ...treeParentSteps,
                 ...mutableParentSteps,
@@ -2220,6 +2305,9 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
                   rebasedWrites.push(
                     createV4DocumentChange(rebasedStepsOut, {
+                      authoritative:
+                        initialParentAuthoritative &&
+                        hasAuthoritativeV4Source(ch),
                       records: rebasedRecs.second,
                     })
                   );
@@ -2234,6 +2322,7 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
               if (rebaseFailed) {
                 const pendingDiff = createV4DocumentChange(initialParentSteps, {
+                  authoritative: initialParentAuthoritative,
                   records: initialParentRecords,
                 });
 

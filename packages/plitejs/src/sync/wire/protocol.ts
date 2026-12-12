@@ -60,10 +60,7 @@ export const SYNC_CLOSE = {
 } as const;
 
 /** Both ends rebase with these settings, the accepted change first. */
-export const SYNC_REBASE = {
-  crossedMoves: 'first-wins',
-  keepEqualInserts: true,
-} as const;
+export const SYNC_REBASE = {} as const;
 
 /**
  * About half the 8 MB a Durable Object's SQLite row holds, so an entry fits

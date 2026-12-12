@@ -7,33 +7,17 @@ import {
   type SnapshotInput,
   type Value,
 } from '..';
-import { carriesRun, type CarriedRun } from '../core/change/carried-run';
 import {
-  attachV4Steps,
   bindV4DocumentChange,
-  copyV4StepsMetadata,
-  createInternalDocumentChange,
+  createV4DocumentChange,
   documentChangeWritesOnlyElementProperties,
-  getInternalDocumentChangeClassificationEntries,
-  getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
-  getInternalDocumentRootChange,
   getV4RecordSteps,
   getV4Steps,
   mapDocumentChangeRecordSteps,
-  valueRootIndex,
   withoutRetainedRecordSets,
 } from '../core/change/document-change';
 import { jsonEqual } from '../core/change/json';
-import {
-  type ChangeFacts,
-  factsFromJSON,
-  factsToJSON,
-  NO_FACTS,
-  type RootFactsJson,
-  UNKNOWN_FACTS,
-} from '../core/change/record';
-import { RootChange, type RootChangeJson } from '../core/change/root-change';
 import { extractV4Between } from '../core/change/v4/extract';
 import {
   parseRecordSetMemberKey,
@@ -77,27 +61,21 @@ import { isDocumentRootKey } from '../internal/root-location';
 import { isObject } from '../utils/is-object';
 import type { Batch, History, HistoryJSON } from './history';
 import { withoutFrozenRedos } from './history-first-write';
-import { checkedCarryProgram, historyReplaySchemaOf } from './history-replay';
 import {
   freezeHistoryBatch,
   historyBatchStepId,
-  historyFactsOf,
   historyFallbackOf,
-  withHistoryFacts,
   withHistoryFallback,
-  withHistoryProgram,
   withHistoryStepId,
 } from './history-state';
 import {
   copyBatchMeta,
   historyAttributionOf,
-  historyCarriedOf,
   historyRestOf,
   historyStepOf,
   historyUnsettleOf,
   knownHistoryStepId,
   withHistoryAttribution,
-  withHistoryCarried,
   withHistoryRest,
   withHistoryStep,
   withHistoryUnsettle,
@@ -120,16 +98,6 @@ type HistoryBatchJSON = Readonly<{
   txId?: string;
   unsettle?: ReturnType<DocumentChange['toJSON']>;
   rest?: ReturnType<DocumentChange['toJSON']>;
-  record?: Readonly<Record<string, RootFactsJson>> | null;
-  carried?: ReadonlyArray<
-    Readonly<{
-      at: number;
-      landed?: number;
-      length: number;
-      root: string;
-      source: number;
-    }>
-  >;
   fallback?: Omit<HistoryBatchJSON, 'fallback' | 'id'>;
   id?: string;
 }>;
@@ -147,26 +115,6 @@ const copyHistorySchemaIdentity = (
   if (!identity) throw new Error('Invalid history schema identity.');
 
   return identity;
-};
-
-const encodeRecord = (facts: ChangeFacts | undefined) => {
-  const json = factsToJSON(facts ?? UNKNOWN_FACTS);
-
-  if (json.kind === 'unknown') return { record: null };
-
-  const roots = Object.entries(json.roots).filter(
-    ([, root]) => Object.keys(root).length > 0
-  );
-
-  return roots.length > 0 ? { record: Object.fromEntries(roots) } : {};
-};
-
-const decodeRecord = (input: Readonly<Record<string, unknown>>) => {
-  if (!Object.hasOwn(input, 'record')) return NO_FACTS;
-
-  return input.record === null
-    ? UNKNOWN_FACTS
-    : factsFromJSON({ kind: 'recorded', roots: input.record });
 };
 
 const collectRetainedNamedPuts = (
@@ -252,6 +200,8 @@ const ensureV4ChangeJson = (
   change: DocumentChange,
   base?: EditorDocumentValue
 ): ReturnType<DocumentChange['toJSON']> => {
+  let json: ReturnType<DocumentChange['toJSON']>;
+
   if (!change.empty && getV4Steps(change) === null && base !== undefined) {
     const compiled = getCompiledEditorSchema(editor);
     const isSetValued = compiled
@@ -261,19 +211,21 @@ const ensureV4ChangeJson = (
     const extracted = extractV4Between(base, change.apply(base), {
       isSetValued,
     });
-
-    attachV4Steps(
-      change,
+    const derivedSteps =
       explicitRegisters.length > 0
         ? [
             ...extracted.filter((step) => step.op !== 'patch_record'),
             ...explicitRegisters,
           ]
-        : extracted
-    );
-  }
+        : extracted;
 
-  const json = change.toJSON();
+    json = createV4DocumentChange(derivedSteps, {
+      authoritative: false,
+      records: getInternalDocumentChangeRecords(change),
+    }).toJSON();
+  } else {
+    json = change.toJSON();
+  }
 
   if (base !== undefined && !change.empty && Array.isArray(json.steps)) {
     const { immutable, mutableSteps } = collectRetainedNamedPuts(
@@ -320,7 +272,6 @@ const encodeBatch = (
 ): HistoryBatchJSON => {
   const unsettle = historyUnsettleOf(batch);
   const rest = historyRestOf(batch);
-  const carried = historyCarriedOf(batch);
   const restBase = base && unsettle ? unsettle.apply(base) : base;
 
   return {
@@ -342,14 +293,6 @@ const encodeBatch = (
       ? { unsettle: ensureV4ChangeJson(editor, unsettle, base) }
       : {}),
     ...(rest ? { rest: ensureV4ChangeJson(editor, rest, restBase) } : {}),
-    ...(carried
-      ? {
-          carried: carried.map(({ landed, ...run }) =>
-            landed === run.length ? run : { ...run, landed }
-          ),
-        }
-      : {}),
-    ...encodeRecord(historyFactsOf(batch)),
     ...(fallback
       ? { fallback: encodeBatch(editor, fallback, undefined, base) }
       : {}),
@@ -377,39 +320,9 @@ const encodeStep = (
   };
 };
 
-const isPosition = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-
-const decodeCarriedRuns = (value: unknown): readonly CarriedRun[] | null =>
-  Array.isArray(value) &&
-  value.length > 0 &&
-  value.every(
-    (run) =>
-      isObject(run) &&
-      Object.keys(run).length === (Object.hasOwn(run, 'landed') ? 5 : 4) &&
-      isPosition(run.at) &&
-      isPosition(run.length) &&
-      run.length > 0 &&
-      (!Object.hasOwn(run, 'landed') ||
-        (isPosition(run.landed) &&
-          run.landed > 0 &&
-          run.landed !== run.length)) &&
-      isPosition(run.source) &&
-      typeof run.root === 'string' &&
-      isDocumentRootKey(run.root)
-  )
-    ? value.map(({ at, landed, length, root, source }) => ({
-        at,
-        landed: landed ?? length,
-        length,
-        root,
-        source,
-      }))
-    : null;
-
 const isHistoryJSON = (value: unknown): value is HistoryJSON =>
   isObject(value) &&
-  value.version === 8 &&
+  value.version === 9 &&
   isHistorySchemaIdentity(value.schema) &&
   Array.isArray(value.redos) &&
   Array.isArray(value.undos);
@@ -444,152 +357,6 @@ const assertSchemaIdentity = (
       persisted
     )}, but the editor uses ${describeSchema(current)}.`
   );
-};
-
-const alignRootChangeToCarriedRuns = (
-  change: RootChange,
-  baseRoot: ReturnType<typeof valueRootIndex>,
-  afterRoot: ReturnType<typeof valueRootIndex>,
-  runs: readonly CarriedRun[]
-): RootChange | null => {
-  type KeptPiece = {
-    a0: number;
-    a1: number;
-    b0: number;
-    b1: number;
-    properties?: RootChangeJson[number]['properties'];
-  };
-  const kept: KeptPiece[] = [];
-  let cursorA = 0;
-  let cursorB = 0;
-
-  for (const section of change.toJSON()) {
-    if (section.replacement !== undefined) {
-      cursorA += section.length;
-      for (const token of section.replacement) {
-        cursorB += token.kind === 'text' ? token.text.length : 1;
-      }
-    } else if (section.properties !== undefined) {
-      kept.push({
-        a0: cursorA,
-        a1: cursorA + section.length,
-        b0: cursorB,
-        b1: cursorB + section.length,
-        properties: section.properties,
-      });
-      cursorA += section.length;
-      cursorB += section.length;
-    } else {
-      if (section.length > 0) {
-        kept.push({
-          a0: cursorA,
-          a1: cursorA + section.length,
-          b0: cursorB,
-          b1: cursorB + section.length,
-        });
-      }
-      cursorA += section.length;
-      cursorB += section.length;
-    }
-  }
-
-  let pieces = kept;
-
-  for (const run of runs) {
-    const nextPieces: typeof pieces = [];
-
-    for (const seg of pieces) {
-      const srcFrom = Math.max(seg.a0, run.source);
-      const srcTo = Math.min(seg.a1, run.source + run.length);
-      const dstFrom = Math.max(seg.b0, run.at);
-      const dstTo = Math.min(seg.b1, run.at + run.landed);
-      const cuts: Array<readonly [number, number]> = [];
-
-      if (srcTo > srcFrom) {
-        if (
-          baseRoot
-            .slice(srcFrom, srcTo)
-            .tokens.some((token) => token.kind === 'text')
-        ) {
-          return null;
-        }
-        cuts.push([srcFrom - seg.a0, srcTo - seg.a0]);
-      }
-      if (dstTo > dstFrom) {
-        if (
-          afterRoot
-            .slice(dstFrom, dstTo)
-            .tokens.some((token) => token.kind === 'text')
-        ) {
-          return null;
-        }
-        cuts.push([dstFrom - seg.b0, dstTo - seg.b0]);
-      }
-      if (cuts.length === 0) {
-        nextPieces.push(seg);
-        continue;
-      }
-      if (seg.properties !== undefined) {
-        continue;
-      }
-
-      cuts.sort((x, y) => x[0] - y[0]);
-      let off = 0;
-      const len = seg.a1 - seg.a0;
-
-      for (const [cutStart, cutEnd] of cuts) {
-        if (cutStart > off) {
-          nextPieces.push({
-            a0: seg.a0 + off,
-            a1: seg.a0 + cutStart,
-            b0: seg.b0 + off,
-            b1: seg.b0 + cutStart,
-          });
-        }
-        if (cutEnd > off) off = cutEnd;
-      }
-      if (len > off) {
-        nextPieces.push({
-          a0: seg.a0 + off,
-          a1: seg.a1,
-          b0: seg.b0 + off,
-          b1: seg.b1,
-        });
-      }
-    }
-    pieces = nextPieces;
-  }
-
-  const sections: Array<RootChangeJson[number]> = [];
-  let posA = 0;
-  let posB = 0;
-
-  for (const seg of pieces) {
-    if (seg.a0 > posA || seg.b0 > posB) {
-      sections.push({
-        length: seg.a0 - posA,
-        replacement: afterRoot.slice(posB, seg.b0).tokens,
-      });
-    }
-    if (seg.properties !== undefined) {
-      sections.push({
-        length: seg.a1 - seg.a0,
-        properties: seg.properties,
-      });
-    } else if (seg.a1 > seg.a0) {
-      sections.push({ length: seg.a1 - seg.a0 });
-    }
-    posA = seg.a1;
-    posB = seg.b1;
-  }
-  if (baseRoot.length > posA || afterRoot.length > posB) {
-    sections.push({
-      length: baseRoot.length - posA,
-      replacement: afterRoot.slice(posB).tokens,
-    });
-  }
-
-  return RootChange.fromJSON(sections);
 };
 
 const RETAINED_EMPTY_BATCHES = new WeakSet<object>();
@@ -637,21 +404,17 @@ const remintRestoredBatch = <V extends Value>(
     return batch;
   }
 
-  const next: Batch<V> = withHistoryCarried(
-    withHistoryRest(
-      withHistoryUnsettle(
-        freezeHistoryBatch({
-          ...batch,
-          change,
-        }),
-        unsettle
-      ),
-      rest
+  const next: Batch<V> = withHistoryRest(
+    withHistoryUnsettle(
+      freezeHistoryBatch({
+        ...batch,
+        change,
+      }),
+      unsettle
     ),
-    historyCarriedOf(batch)
+    rest
   );
 
-  withHistoryFacts(next, historyFactsOf(batch));
   const step = historyStepOf(batch);
 
   if (step) withHistoryStep(next, step);
@@ -688,24 +451,19 @@ const bindHistoryBatch = <V extends Value>(
     return batch;
   }
 
-  const rebound: Batch<V> = withHistoryCarried(
-    withHistoryRest(
-      withHistoryUnsettle(
-        freezeHistoryBatch({
-          ...batch,
-          change,
-        }),
-        unsettle
-      ),
-      rest
+  const rebound: Batch<V> = withHistoryRest(
+    withHistoryUnsettle(
+      freezeHistoryBatch({
+        ...batch,
+        change,
+      }),
+      unsettle
     ),
-    historyCarriedOf(batch)
+    rest
   );
-  const facts = historyFactsOf(batch);
   const step = historyStepOf(batch);
   const fallback = historyFallbackOf(batch);
 
-  withHistoryFacts(rebound, facts);
   if (step) withHistoryStep(rebound, step);
   if (fallback !== undefined) withHistoryFallback(rebound, fallback);
   if (RETAINED_EMPTY_BATCHES.has(batch)) RETAINED_EMPTY_BATCHES.add(rebound);
@@ -754,105 +512,8 @@ const checkBatch = <V extends Value>(
     }
     editor.read.schema.assertDocument(boundUnsettle.apply(value));
   }
-  const base = value;
-
   value = bound.change.apply(value);
-  let finalBound = bound;
-  const carriedRuns = historyCarriedOf(bound) ?? [];
-
-  if (carriedRuns.length > 0 && bound !== batch) {
-    const runsByRoot = new Map<string, CarriedRun[]>();
-
-    for (const run of carriedRuns) {
-      const list = runsByRoot.get(run.root);
-
-      if (list) list.push(run);
-      else runsByRoot.set(run.root, [run]);
-    }
-
-    let alignedRoots: Map<string, RootChange> | null = null;
-
-    for (const [root, rootRuns] of runsByRoot) {
-      const change = getInternalDocumentRootChange(bound.change, root);
-
-      if (!change) {
-        throw new Error('A history step carries a run its change does not.');
-      }
-      const baseRoot = valueRootIndex(base, root);
-      const afterRoot = valueRootIndex(value, root);
-      const aligned = alignRootChangeToCarriedRuns(
-        change,
-        baseRoot,
-        afterRoot,
-        rootRuns
-      );
-
-      if (aligned) {
-        if (!alignedRoots) {
-          alignedRoots = new Map(
-            getInternalDocumentChangeEntries(bound.change)
-          );
-        }
-        alignedRoots.set(root, aligned);
-      }
-    }
-
-    if (alignedRoots) {
-      const alignedDocChange = createInternalDocumentChange(alignedRoots, {
-        classifications: new Map(
-          getInternalDocumentChangeClassificationEntries(bound.change)
-        ),
-        createRoots: bound.change.createRoots,
-        deleteRoots: bound.change.deleteRoots,
-        records: getInternalDocumentChangeRecords(bound.change),
-      });
-
-      copyV4StepsMetadata(bound.change, alignedDocChange);
-
-      finalBound = copyBatchMeta(
-        bound,
-        freezeHistoryBatch({
-          ...bound,
-          change: alignedDocChange,
-        })
-      );
-    }
-  }
-
-  const finalCarried = historyCarriedOf(finalBound);
-
-  for (const run of finalCarried ?? []) {
-    const change = getInternalDocumentRootChange(finalBound.change, run.root);
-
-    if (
-      !change ||
-      !carriesRun(
-        change,
-        valueRootIndex(base, run.root),
-        valueRootIndex(value, run.root),
-        run
-      )
-    ) {
-      throw new Error('A history step carries a run its change does not.');
-    }
-  }
-
-  if (
-    recordPrograms &&
-    finalCarried?.length === 1 &&
-    !historyRestOf(finalBound) &&
-    !historyUnsettleOf(finalBound)
-  ) {
-    withHistoryProgram(
-      finalBound,
-      checkedCarryProgram(
-        historyReplaySchemaOf(editor),
-        base,
-        finalBound.change,
-        finalCarried[0]
-      )?.program
-    );
-  }
+  const finalBound = bound;
   editor.read.schema.assertDocument(value);
   assertSelectionSupported(
     editor,
@@ -1318,10 +979,9 @@ const decodeBatch = <V extends Value>(
     throw new Error('Invalid history batch JSON.');
   }
 
-  const carried =
-    input.carried === undefined ? undefined : decodeCarriedRuns(input.carried);
-
-  if (carried === null) throw new Error('Invalid history batch JSON.');
+  if (Object.hasOwn(input, 'carried')) {
+    throw new Error('Invalid history batch JSON.');
+  }
 
   const effects = input.effects.map((effect) => {
     if (!isObject(effect) || typeof effect.key !== 'string') {
@@ -1376,31 +1036,28 @@ const decodeBatch = <V extends Value>(
   );
   const mainChange = withoutRetainedRecordSets(rawChange, recordSets);
   const emptiedByRetention = !rawChange.empty && mainChange.empty;
-  const batch: Batch<V> = withHistoryCarried(
-    withHistoryRest(
-      withHistoryUnsettle(
-        {
-          change: mainChange,
-          effects,
-          selectionAfter,
-          ...(input.selectionAfterRoot
-            ? { selectionAfterRoot: input.selectionAfterRoot }
-            : {}),
-          selectionBefore,
-          ...(input.selectionBeforeRoot
-            ? { selectionBeforeRoot: input.selectionBeforeRoot }
-            : {}),
-        },
-        input.unsettle === undefined ? undefined : decode(input.unsettle)
-      ),
-      input.rest === undefined ? undefined : decode(input.rest)
+  const batch: Batch<V> = withHistoryRest(
+    withHistoryUnsettle(
+      {
+        change: mainChange,
+        effects,
+        selectionAfter,
+        ...(input.selectionAfterRoot
+          ? { selectionAfterRoot: input.selectionAfterRoot }
+          : {}),
+        selectionBefore,
+        ...(input.selectionBeforeRoot
+          ? { selectionBeforeRoot: input.selectionBeforeRoot }
+          : {}),
+      },
+      input.unsettle === undefined ? undefined : decode(input.unsettle)
     ),
-    carried
+    input.rest === undefined ? undefined : decode(input.rest)
   );
 
   const recorded = withHistoryAttribution(
     withHistoryStepId(
-      withHistoryFacts(batch, decodeRecord(input)),
+      batch,
       typeof input.id === 'string' ? input.id : undefined
     ),
     input.author !== undefined ||
@@ -1439,7 +1096,7 @@ export const decodeHistoryValue = <V extends Value>(
 ): History<V> => {
   if (!isHistoryJSON(json)) {
     throw new Error(
-      'Invalid history JSON or unsupported history version; expected version 8.'
+      'Invalid history JSON or unsupported history version; expected version 9.'
     );
   }
 
@@ -1545,7 +1202,6 @@ const normalizeRestoredBatch = <V extends Value>(
     direction === 'redo' && !nested ? historyFallbackOf(batch) : null;
   const prevUnsettle = historyUnsettleOf(batch);
   const prevRest = historyRestOf(batch);
-  const prevCarried = historyCarriedOf(batch);
 
   if (
     (prevUnsettle !== undefined && direction === 'redo') ||
@@ -1612,12 +1268,8 @@ const normalizeRestoredBatch = <V extends Value>(
 
   if (stepId !== undefined) withHistoryStepId(next, stepId);
   if (attribution !== undefined) withHistoryAttribution(next, attribution);
-  const facts = historyFactsOf(batch);
-
-  if (facts) withHistoryFacts(next, facts);
   if (unsettle) withHistoryUnsettle(next, unsettle);
   if (rest) withHistoryRest(next, rest);
-  if (prevCarried) withHistoryCarried(next, prevCarried);
   if (normalizedFallback) withHistoryFallback(next, normalizedFallback);
 
   return next;
@@ -1799,6 +1451,6 @@ export const encodeHistoryValue = <V extends Value>(
     undos: checked.undos.map((batch) =>
       encodeStep(editor, batch, undefined, checked.bases.get(batch))
     ),
-    version: 8,
+    version: 9,
   };
 };

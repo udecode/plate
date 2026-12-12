@@ -6,16 +6,15 @@ import type {
   Value,
 } from '../..';
 import {
-  attachLazyV4Steps,
-  attachV4Steps,
   createInternalDocumentChange,
   DocumentChange,
-  getAttachedV4Steps,
   getAuthoritativeV4Steps,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  hasV4StepsSource,
   isLoweredV4DocumentChange,
   isUnboundV4DocumentChange,
+  withDocumentChangeV4,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import { RootChange } from '../../core/change/root-change';
@@ -816,8 +815,13 @@ export const renewInsertedIds = (
         : null;
 
     if (!changed) {
-      if (!getAttachedV4Steps(change)) {
-        attachLazyV4Steps(change, before, change.apply(before), v4Options);
+      if (!hasV4StepsSource(change)) {
+        return withDocumentChangeV4(change, {
+          after: change.apply(before),
+          before,
+          isSetValued: v4Options?.isSetValued,
+          kind: 'snapshot',
+        });
       }
 
       return change;
@@ -827,17 +831,27 @@ export const renewInsertedIds = (
       createRoots: change.createRoots,
       deleteRoots: change.deleteRoots,
       records: getInternalDocumentChangeRecords(change),
+      ...(nextSteps
+        ? {
+            v4: {
+              ...(isLoweredV4DocumentChange(change)
+                ? { fromLoweredV4: true }
+                : {}),
+              kind: 'authoritative' as const,
+              steps: Object.freeze([...nextSteps]),
+            },
+          }
+        : {}),
     });
 
-    if (nextSteps) {
-      attachV4Steps(next, nextSteps, {
-        fromLoweredV4: isLoweredV4DocumentChange(change),
-      });
-    } else {
-      attachLazyV4Steps(next, before, next.apply(before), v4Options);
-    }
-
-    return next;
+    return nextSteps
+      ? next
+      : withDocumentChangeV4(next, {
+          after: next.apply(before),
+          before,
+          isSetValued: v4Options?.isSetValued,
+          kind: 'snapshot',
+        });
   }
 
   const json = change.toJSON();

@@ -259,8 +259,10 @@ export const createWorkspaceUndoManager = <
       modified: cohort.modified.map((item) => ({
         afterDoc: cloneJson(item.afterDoc),
         beforeDoc: cloneJson(item.beforeDoc),
+        change: item.change,
         docId: item.docId,
         incarnation: item.incarnation,
+        inverse: item.inverse,
       })),
       ...(cohort.origin !== undefined ? { origin: cohort.origin } : {}),
       timestamp: cohort.timestamp,
@@ -301,6 +303,14 @@ export const createWorkspaceUndoManager = <
         const prevDoc = topModifiedByDocId.get(nextDoc.docId);
 
         if (prevDoc) {
+          prevDoc.change = prevDoc.change.compose(
+            nextDoc.change,
+            prevDoc.beforeDoc
+          );
+          prevDoc.inverse = nextDoc.inverse.compose(
+            prevDoc.inverse,
+            nextDoc.afterDoc
+          );
           prevDoc.afterDoc = nextDoc.afterDoc;
         }
       }
@@ -499,10 +509,10 @@ export const createWorkspaceUndoManager = <
         );
 
         if (appliedPair) {
-          (mod as { afterDoc: EditorDocumentValue }).afterDoc =
-            appliedPair.afterDoc;
-          (mod as { beforeDoc: EditorDocumentValue }).beforeDoc =
-            appliedPair.beforeDoc;
+          mod.afterDoc = appliedPair.afterDoc;
+          mod.beforeDoc = appliedPair.beforeDoc;
+          mod.change = appliedPair.change;
+          mod.inverse = appliedPair.inverse;
         }
       }
 

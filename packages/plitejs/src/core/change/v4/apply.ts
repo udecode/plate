@@ -1249,17 +1249,32 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         loc.parent === null
           ? getRootChildren(state, loc.root)
           : (loc.parent.children as JsonNode[]);
+      const isInlineSplit =
+        loc.parent !== null && isTextBearingElement(loc.parent);
 
-      parentList.splice(loc.index + 1, 0, sibling);
-      indexNode(
-        state.idMap,
-        loc.root,
-        loc.parent,
-        loc.parentId,
-        sibling,
-        loc.index + 1
-      );
-      syncSiblingIndices(state.idMap, parentList, loc.index + 2);
+      if (isInlineSplit) {
+        parentList.splice(loc.index + 1, 0, { text: '' }, sibling);
+        indexNode(
+          state.idMap,
+          loc.root,
+          loc.parent,
+          loc.parentId,
+          sibling,
+          loc.index + 2
+        );
+        syncSiblingIndices(state.idMap, parentList, loc.index + 3);
+      } else {
+        parentList.splice(loc.index + 1, 0, sibling);
+        indexNode(
+          state.idMap,
+          loc.root,
+          loc.parent,
+          loc.parentId,
+          sibling,
+          loc.index + 1
+        );
+        syncSiblingIndices(state.idMap, parentList, loc.index + 2);
+      }
       return;
     }
 
@@ -1272,10 +1287,22 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
           `Missing v4 join_nodes target "${step.target}" or source "${step.source}".`
         );
       }
+      const midNode =
+        initialTargetLoc.parent !== null &&
+        isTextBearingElement(initialTargetLoc.parent) &&
+        initialSourceLoc.index === initialTargetLoc.index + 2
+          ? initialTargetLoc.parent.children[initialTargetLoc.index + 1]
+          : undefined;
+      const hasEmptyInlineSpacer =
+        midNode !== undefined &&
+        !isElementNode(midNode) &&
+        midNode.text.length === 0;
+
       if (
         initialTargetLoc.root !== initialSourceLoc.root ||
         initialTargetLoc.parent !== initialSourceLoc.parent ||
-        initialSourceLoc.index !== initialTargetLoc.index + 1
+        (initialSourceLoc.index !== initialTargetLoc.index + 1 &&
+          !hasEmptyInlineSpacer)
       ) {
         throw new Error(
           `v4 join_nodes requires "${step.source}" to immediately follow "${step.target}".`
@@ -1283,15 +1310,31 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
       }
 
       ensureRootMutable(state, initialTargetLoc.root);
-      const targetLoc = requireLocated(state, step.target, 'join_nodes');
       const sourceLoc = requireLocated(state, step.source, 'join_nodes');
+      const sourceNode = sourceLoc.node;
+      const rightChildren = sourceNode.children;
+      const parentIsTextBearing =
+        sourceLoc.parent !== null && isTextBearingElement(sourceLoc.parent);
+
+      removeLocated(state, sourceLoc);
+      if (hasEmptyInlineSpacer && !parentIsTextBearing) {
+        const liveTarget = requireLocated(state, step.target, 'join_nodes');
+
+        if (liveTarget.parent !== null) {
+          const parentList = liveTarget.parent.children as JsonNode[];
+
+          parentList.splice(liveTarget.index + 1, 1);
+          syncSiblingIndices(state.idMap, parentList, liveTarget.index + 1);
+        }
+      }
+
+      const targetLoc = requireLocated(state, step.target, 'join_nodes');
 
       if (
         isTextBearingElement(targetLoc.node) &&
-        isTextBearingElement(sourceLoc.node)
+        isTextBearingElement(sourceNode)
       ) {
         const leftChildren = targetLoc.node.children as JsonNode[];
-        const rightChildren = sourceLoc.node.children;
         const leftLast = leftChildren.at(-1);
         const rightFirst = rightChildren[0];
         let rightStartIndex = leftChildren.length;
@@ -1301,8 +1344,6 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
             leftChildren.push(rightChildren[i]);
           }
         };
-
-        removeLocated(state, sourceLoc);
 
         if (
           leftLast &&
@@ -1364,15 +1405,13 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         }
       } else {
         const oldTargetLen = targetLoc.node.children.length;
-        const movedChildren = sourceLoc.node.children;
 
-        removeLocated(state, sourceLoc);
         (targetLoc.node as { children: JsonNode[] }).children = [
           ...targetLoc.node.children,
-          ...movedChildren,
+          ...rightChildren,
         ];
-        for (let i = 0; i < movedChildren.length; i += 1) {
-          const child = movedChildren[i];
+        for (let i = 0; i < rightChildren.length; i += 1) {
+          const child = rightChildren[i];
 
           if (isElementNode(child)) {
             indexNode(

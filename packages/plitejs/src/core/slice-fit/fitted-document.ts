@@ -20,9 +20,7 @@ import {
 } from '../change/document-change';
 import type { DocumentIndex } from '../change/document-index';
 import type { Relocation } from '../change/lineage';
-import { historyFollowsAllFacts } from '../change/record';
 import { RootChange, type RootChangeSection } from '../change/root-change';
-import { sliceFacts } from '../change/slice-facts';
 import { PreparedTokenSlice, commonSuffixLength } from '../change/tokens';
 import { profileCoreDuration } from '../profiling';
 import { toPublicRoot } from '../public-root';
@@ -208,11 +206,6 @@ const landedMove = (
   return relocations.length > 0 ? { indexedAfter, relocations } : {};
 };
 
-const fittedFacts = (builder: ChangeDraft, change: DocumentChange) =>
-  historyFollowsAllFacts()
-    ? sliceFacts(change, (root) => builder.getIndex(root))
-    : undefined;
-
 const getNodeToken = (node: Descendant, kind: 'close' | 'open') => {
   if (kind === 'close') {
     return {
@@ -342,8 +335,6 @@ export const createFittedDocumentHelpers = <V extends Value>(
     }>,
     fitLanding?: FitLanding
   ) => {
-    const facts = diffsWholeValue ? undefined : fittedFacts(builder, rawChange);
-
     if (trustedCanonical) {
       const indexedAfter = trustedCanonical.createIndexes();
       const runtimeCandidates = new Map(
@@ -370,7 +361,6 @@ export const createFittedDocumentHelpers = <V extends Value>(
         })
       );
       const step = builder.applyTrustedCanonical(rawChange, {
-        facts,
         fit: stepFit,
         indexedAfter,
         origin: 'slice',
@@ -390,7 +380,6 @@ export const createFittedDocumentHelpers = <V extends Value>(
 
     const rawStep = builder.apply(rawChange, {
       classify: false,
-      facts,
       fit: stepFit,
       origin: 'slice',
       ...landedMove(builder, rawChange, fitLanding),

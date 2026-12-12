@@ -25,7 +25,6 @@ import {
   type JsonNode,
   nodeProps,
 } from '../tokens';
-import { canonicalJsonKey } from '../transform';
 import {
   applyV4StepToState,
   createMutableV4State,
@@ -60,23 +59,6 @@ const elementIdOf = (node: JsonNode): string | null =>
     ? node.id
     : null;
 
-const ancestorTypesOfElement = (
-  state: MutableV4State,
-  elementId: string
-): string[] => {
-  const ancestors: string[] = [];
-  let cursor = state.idMap.get(elementId)?.parent ?? null;
-
-  while (cursor) {
-    ancestors.push(typeof cursor.type === 'string' ? cursor.type : 'element');
-    const cursorId = elementIdOf(cursor);
-
-    cursor = cursorId ? (state.idMap.get(cursorId)?.parent ?? null) : null;
-  }
-
-  return ancestors;
-};
-
 const buildV4PropertyContext = (
   state: MutableV4State,
   elementId: string,
@@ -85,29 +67,25 @@ const buildV4PropertyContext = (
   placement: 'element' | 'text'
 ): DocumentPropertyContext => {
   const element = state.idMap.get(elementId)?.node;
-  const elementType =
+  const type =
     element && typeof element.type === 'string' ? element.type : 'element';
-  const elementAncestors = ancestorTypesOfElement(state, elementId);
-  const root = rootName === 'main' ? null : rootName;
+  const ancestors: string[] = [];
+  let cursor = state.idMap.get(elementId)?.parent ?? null;
 
-  if (placement === 'text') {
-    return Object.freeze({
-      ancestors: elementAncestors,
-      parent: elementType,
-      path,
-      placement: 'text',
-      root,
-      type: elementType,
-    });
+  while (cursor) {
+    ancestors.push(typeof cursor.type === 'string' ? cursor.type : 'element');
+    const cid = elementIdOf(cursor);
+
+    cursor = cid ? (state.idMap.get(cid)?.parent ?? null) : null;
   }
 
   return Object.freeze({
-    ancestors: elementAncestors,
-    parent: elementAncestors[0] ?? null,
+    ancestors,
+    parent: placement === 'text' ? type : (ancestors[0] ?? null),
     path,
-    placement: 'element',
-    root,
-    type: elementType,
+    placement,
+    root: rootName === 'main' ? null : rootName,
+    type,
   });
 };
 
@@ -124,7 +102,6 @@ export const propDeltaBetween = (
 
   for (const key of [...keys].sort()) {
     if (key === 'children' || key === 'text' || key === 'id') continue;
-
     const hadBefore = Object.hasOwn(before, key);
     const hasAfter = Object.hasOwn(after, key);
     const beforeVal = before[key];
@@ -147,11 +124,8 @@ export const propDeltaBetween = (
       continue;
     }
 
-    if (!hasAfter) {
-      unset.push(key);
-    } else {
-      set[key] = cloneJson(afterVal);
-    }
+    if (!hasAfter) unset.push(key);
+    else set[key] = cloneJson(afterVal);
   }
 
   return {
@@ -190,10 +164,6 @@ const collectAllIdsInValue = (value: JsonEditorValue): Set<string> => {
   return out;
 };
 
-/**
- * Strip descendants whose ids already exist in `liveIds` so an `insert_node`
- * does not collide with surviving elements that will subsequently move in.
- */
 const stripLiveDescendants = (
   node: JsonElementNode,
   liveIds: Readonly<{ has: (id: string) => boolean }>
@@ -205,17 +175,294 @@ const stripLiveDescendants = (
       children.push(cloneJson(child));
       continue;
     }
-
     const childId = elementIdOf(child);
 
     if (childId !== null && liveIds.has(childId)) continue;
     children.push(stripLiveDescendants(child, liveIds));
   }
 
-  return {
-    ...cloneJson(nodeProps(node)),
-    children,
+  return { ...cloneJson(nodeProps(node)), children };
+};
+
+type AlignedRun =
+  | Readonly<{ aStart: number; bStart: number; kind: 'equal'; len: number }>
+  | Readonly<{ kind: 'delete'; len: number }>
+  | Readonly<{ aStart: number; kind: 'insert'; len: number }>;
+
+const mergeAdjacentRuns = (runs: readonly AlignedRun[]): AlignedRun[] => {
+  const merged: AlignedRun[] = [];
+
+  for (const run of runs) {
+    const prev = merged.at(-1);
+
+    if (
+      prev?.kind === run.kind &&
+      (prev.kind !== 'equal' ||
+        (prev.bStart + prev.len === (run as typeof prev).bStart &&
+          prev.aStart + prev.len === (run as typeof prev).aStart)) &&
+      (prev.kind !== 'insert' ||
+        prev.aStart + prev.len === (run as typeof prev).aStart)
+    ) {
+      merged[merged.length - 1] = { ...prev, len: prev.len + run.len };
+    } else {
+      merged.push(run);
+    }
+  }
+
+  return merged;
+};
+
+const unitAnchorKey = (unit: V4TextUnit): string =>
+  unit.kind === 'char' ? unit.ch : `\u0000${elementIdOf(unit.node) ?? ''}`;
+
+const myersLinearAlign = (
+  bUnits: readonly V4TextUnit[],
+  aUnits: readonly V4TextUnit[],
+  eq: (bi: number, ai: number) => boolean,
+  maxD: number
+): AlignedRun[] => {
+  const out: AlignedRun[] = [];
+  const halfCap = Math.ceil(maxD / 2) + 2;
+  const vf = new Int32Array(2 * halfCap + 1);
+  const vb = new Int32Array(2 * halfCap + 1);
+
+  const splitByAnchor = (b0: number, b1: number, a0: number, a1: number) => {
+    const kGram = 8;
+
+    if (b1 - b0 < kGram || a1 - a0 < kGram) return null;
+    const bIndex = new Map<string, number>();
+
+    for (let i = b0; i <= b1 - kGram; i += 1) {
+      let sig = '';
+
+      for (let j = 0; j < kGram; j += 1) {
+        sig += unitAnchorKey(getDefined(bUnits[i + j]));
+      }
+      bIndex.set(sig, bIndex.has(sig) ? -1 : i);
+    }
+    let bestLen = 0;
+    let bestB = -1;
+    let bestA = -1;
+
+    for (let ai = a0; ai <= a1 - kGram; ai += 1) {
+      let sig = '';
+
+      for (let j = 0; j < kGram; j += 1) {
+        sig += unitAnchorKey(getDefined(aUnits[ai + j]));
+      }
+      const bi = bIndex.get(sig);
+
+      if (bi === undefined || bi < 0) continue;
+      let l = 0;
+
+      while (bi + l < b1 && ai + l < a1 && eq(bi + l, ai + l)) l += 1;
+      if (l < kGram) continue;
+      let back = 0;
+
+      while (
+        bi - back > b0 &&
+        ai - back > a0 &&
+        eq(bi - back - 1, ai - back - 1)
+      ) {
+        back += 1;
+      }
+      if (l + back > bestLen) {
+        bestLen = l + back;
+        bestB = bi - back;
+        bestA = ai - back;
+      }
+      ai += l - 1;
+    }
+
+    return bestLen >= kGram ? { aIdx: bestA, bIdx: bestB, len: bestLen } : null;
   };
+
+  const recurse = (bStart: number, b1: number, aStart: number, a1: number) => {
+    let b0 = bStart;
+    let a0 = aStart;
+    let pre = 0;
+
+    while (b0 + pre < b1 && a0 + pre < a1 && eq(b0 + pre, a0 + pre)) pre += 1;
+    if (pre > 0) {
+      out.push({ aStart: a0, bStart: b0, kind: 'equal', len: pre });
+      b0 += pre;
+      a0 += pre;
+    }
+
+    let suf = 0;
+
+    while (b1 - suf > b0 && a1 - suf > a0 && eq(b1 - 1 - suf, a1 - 1 - suf)) {
+      suf += 1;
+    }
+    const bTrimEnd = b1 - suf;
+    const aTrimEnd = a1 - suf;
+    const n = bTrimEnd - b0;
+    const m = aTrimEnd - a0;
+
+    if (n === 0 || m === 0) {
+      if (n > 0) out.push({ kind: 'delete', len: n });
+      if (m > 0) out.push({ aStart: a0, kind: 'insert', len: m });
+      if (suf > 0) {
+        out.push({
+          aStart: aTrimEnd,
+          bStart: bTrimEnd,
+          kind: 'equal',
+          len: suf,
+        });
+      }
+      return;
+    }
+
+    const delta = n - m;
+    const odd = (delta & 1) !== 0;
+    const limit = Math.min(Math.ceil((n + m) / 2), Math.ceil(maxD / 2));
+    const off = limit + 1;
+
+    vf[off + 1] = 0;
+    vb[off + 1] = 0;
+
+    let sx = -1;
+    let sy = -1;
+    let ex = -1;
+    let ey = -1;
+
+    for (let d = 0; d <= limit && sx === -1; d += 1) {
+      for (let k = -d; k <= d; k += 2) {
+        let x =
+          k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])
+            ? vf[off + k + 1]
+            : vf[off + k - 1] + 1;
+        let y = x - k;
+        const startX = x;
+        const startY = y;
+
+        while (x < n && y < m && eq(b0 + x, a0 + y)) {
+          x += 1;
+          y += 1;
+        }
+        vf[off + k] = x;
+
+        if (odd) {
+          const rk = delta - k;
+
+          if (rk >= -(d - 1) && rk <= d - 1 && x + vb[off + rk] >= n) {
+            sx = startX;
+            sy = startY;
+            ex = x;
+            ey = y;
+            break;
+          }
+        }
+      }
+      if (sx !== -1) break;
+
+      for (let rk = -d; rk <= d; rk += 2) {
+        let rx =
+          rk === -d || (rk !== d && vb[off + rk - 1] < vb[off + rk + 1])
+            ? vb[off + rk + 1]
+            : vb[off + rk - 1] + 1;
+        let ry = rx - rk;
+        const startRx = rx;
+        const startRy = ry;
+
+        while (rx < n && ry < m && eq(bTrimEnd - 1 - rx, aTrimEnd - 1 - ry)) {
+          rx += 1;
+          ry += 1;
+        }
+        vb[off + rk] = rx;
+
+        if (!odd) {
+          const fk = delta - rk;
+
+          if (fk >= -d && fk <= d && vf[off + fk] + rx >= n) {
+            sx = n - rx;
+            sy = m - ry;
+            ex = n - startRx;
+            ey = m - startRy;
+            break;
+          }
+        }
+      }
+    }
+
+    if (
+      sx === -1 ||
+      (sx === 0 && sy === 0 && ex === 0 && ey === 0) ||
+      (sx === n && sy === m && ex === n && ey === m)
+    ) {
+      const anchor = splitByAnchor(b0, bTrimEnd, a0, aTrimEnd);
+
+      if (anchor) {
+        recurse(b0, anchor.bIdx, a0, anchor.aIdx);
+        out.push({
+          aStart: anchor.aIdx,
+          bStart: anchor.bIdx,
+          kind: 'equal',
+          len: anchor.len,
+        });
+        recurse(
+          anchor.bIdx + anchor.len,
+          bTrimEnd,
+          anchor.aIdx + anchor.len,
+          aTrimEnd
+        );
+      } else {
+        if (n > 0) out.push({ kind: 'delete', len: n });
+        if (m > 0) out.push({ aStart: a0, kind: 'insert', len: m });
+      }
+    } else {
+      recurse(b0, b0 + sx, a0, a0 + sy);
+      if (ex > sx) {
+        out.push({
+          aStart: a0 + sy,
+          bStart: b0 + sx,
+          kind: 'equal',
+          len: ex - sx,
+        });
+      }
+      recurse(b0 + ex, bTrimEnd, a0 + ey, aTrimEnd);
+    }
+
+    if (suf > 0) {
+      out.push({ aStart: aTrimEnd, bStart: bTrimEnd, kind: 'equal', len: suf });
+    }
+  };
+
+  recurse(0, bUnits.length, 0, aUnits.length);
+
+  return mergeAdjacentRuns(out);
+};
+
+const slideEqualSplit = (
+  len1: number,
+  total: number,
+  canSlideRight: (t: number) => boolean,
+  canSlideLeft: (t: number) => boolean,
+  exactGain: (t: number) => number
+): number => {
+  let maxLeft = len1;
+
+  while (maxLeft < total && canSlideRight(maxLeft)) maxLeft += 1;
+  let minRight = len1;
+
+  while (minRight > 0 && canSlideLeft(minRight - 1)) minRight -= 1;
+
+  let score = 0;
+  let bestScore = 0;
+  let bestT = minRight;
+  let scoreAtOrig = 0;
+
+  for (let t = minRight; t < maxLeft; t += 1) {
+    if (t === len1) scoreAtOrig = score;
+    score += exactGain(t);
+    if (score > bestScore) {
+      bestScore = score;
+      bestT = t + 1;
+    }
+  }
+  if (maxLeft === len1) scoreAtOrig = score;
+
+  return bestScore <= scoreAtOrig ? len1 : bestT;
 };
 
 const extractTextElementDiff = (
@@ -246,58 +493,51 @@ const extractTextElementDiff = (
     }
   };
 
+  // Single text-leaf fast path avoids allocating V4TextUnit streams.
   if (
     beforeNode.children.length === 1 &&
     afterNode.children.length === 1 &&
     isTextNode(beforeNode.children[0]) &&
     isTextNode(afterNode.children[0])
   ) {
-    const bLeaf = beforeNode.children[0];
-    const aLeaf = afterNode.children[0];
-    const { text: bText, ...bMarks } = bLeaf;
-    const { text: aText, ...aMarks } = aLeaf;
+    const { text: bText, ...bMarks } = beforeNode.children[0];
+    const { text: aText, ...aMarks } = afterNode.children[0];
 
     if (jsonEqual(bMarks, aMarks)) {
       if (bText === aText) return;
-      let prefix = 0;
+      let pre = 0;
       const minLen = Math.min(bText.length, aText.length);
 
-      while (
-        prefix < minLen &&
-        bText.charCodeAt(prefix) === aText.charCodeAt(prefix)
-      ) {
-        prefix += 1;
+      while (pre < minLen && bText.charCodeAt(pre) === aText.charCodeAt(pre)) {
+        pre += 1;
       }
-
-      let suffix = 0;
+      let suf = 0;
 
       while (
-        suffix < minLen - prefix &&
-        bText.charCodeAt(bText.length - 1 - suffix) ===
-          aText.charCodeAt(aText.length - 1 - suffix)
+        suf < minLen - pre &&
+        bText.charCodeAt(bText.length - 1 - suf) ===
+          aText.charCodeAt(aText.length - 1 - suf)
       ) {
-        suffix += 1;
+        suf += 1;
       }
-
-      const delLen = bText.length - prefix - suffix;
+      const delLen = bText.length - pre - suf;
 
       if (delLen > 0) {
         steps.push({
           length: delLen,
-          offset: prefix,
+          offset: pre,
           op: 'delete_text',
           target: targetId,
         });
       }
-
-      const insText = aText.slice(prefix, aText.length - suffix);
+      const insText = aText.slice(pre, aText.length - suf);
 
       if (insText.length > 0) {
         steps.push({
           ...(Object.keys(aMarks).length > 0
             ? { marks: cloneJson(aMarks) }
             : {}),
-          offset: prefix,
+          offset: pre,
           op: 'insert_text',
           target: targetId,
           text: insText,
@@ -309,174 +549,11 @@ const extractTextElementDiff = (
       ) {
         pushFormat({}, aMarks, 0, 0);
       }
-
       return;
     }
 
     if (bText === aText) {
       pushFormat(bMarks, aMarks, 0, bText.length);
-
-      return;
-    }
-  }
-
-  const beforeChildren = beforeNode.children;
-  const afterChildren = afterNode.children;
-
-  if (
-    beforeChildren.length >= 2 &&
-    afterChildren.length >= 1 &&
-    beforeChildren.length + afterChildren.length <= 64
-  ) {
-    let bestBeforeIdx = -1;
-    let bestAfterIdx = -1;
-    let bestLen = 32;
-
-    for (let bi = 0; bi < beforeChildren.length; bi += 1) {
-      const bChild = getDefined(beforeChildren[bi]);
-
-      if (!isTextNode(bChild) || bChild.text.length <= bestLen) continue;
-      for (let ai = 0; ai < afterChildren.length; ai += 1) {
-        const aChild = getDefined(afterChildren[ai]);
-
-        if (!isTextNode(aChild) || aChild.text.length !== bChild.text.length) {
-          continue;
-        }
-        if (jsonEqual(bChild, aChild)) {
-          bestLen = bChild.text.length;
-          bestBeforeIdx = bi;
-          bestAfterIdx = ai;
-        }
-      }
-    }
-
-    if (bestBeforeIdx !== -1 && bestAfterIdx !== -1) {
-      const leftBefore = beforeChildren.slice(0, bestBeforeIdx);
-      const leftAfter = afterChildren.slice(0, bestAfterIdx);
-      const rightBefore = beforeChildren.slice(bestBeforeIdx + 1);
-      const rightAfter = afterChildren.slice(bestAfterIdx + 1);
-      const collectInlineIds = (nodes: readonly JsonNode[]) => {
-        const ids = new Set<string>();
-
-        for (const node of nodes) {
-          if (!isElementNode(node)) continue;
-          const id = elementIdOf(node);
-
-          if (id !== null) ids.add(id);
-        }
-
-        return ids;
-      };
-      const childStreamLen = (nodes: readonly JsonNode[]) =>
-        nodes.reduce(
-          (sum, child) => sum + (isElementNode(child) ? 1 : child.text.length),
-          0
-        );
-      // Move any direct inline child that crosses the preserved leaf first so
-      // it keeps its element identity instead of falling back to delete+insert.
-      const moveCrossed = (
-        from: JsonNode[],
-        toIds: ReadonlySet<string>,
-        move: (id: string, moved: JsonNode, count: number) => void
-      ) => {
-        let count = 0;
-
-        for (const id of collectInlineIds(from)) {
-          if (!toIds.has(id)) continue;
-          const idx = from.findIndex(
-            (child) => isElementNode(child) && elementIdOf(child) === id
-          );
-
-          if (idx === -1) continue;
-          const [moved] = from.splice(idx, 1);
-
-          move(id, moved, count);
-          count += 1;
-        }
-      };
-
-      moveCrossed(
-        leftBefore,
-        collectInlineIds(rightAfter),
-        (id, moved, count) => {
-          steps.push({
-            id,
-            op: 'move_node',
-            to: {
-              id: targetId,
-              offset: childStreamLen(leftBefore) + bestLen + count,
-            },
-          });
-          rightBefore.splice(count, 0, moved);
-        }
-      );
-      moveCrossed(rightBefore, collectInlineIds(leftAfter), (id, moved) => {
-        steps.push({
-          id,
-          op: 'move_node',
-          to: { id: targetId, offset: childStreamLen(leftBefore) },
-        });
-        leftBefore.push(moved);
-      });
-
-      const shiftSteps = (list: V4Step[], delta: number) => {
-        if (delta === 0) return list;
-
-        return list.map((step) => {
-          if (
-            step.op === 'insert_text' ||
-            step.op === 'delete_text' ||
-            step.op === 'format_text' ||
-            step.op === 'wrap_inline'
-          ) {
-            return { ...step, offset: step.offset + delta };
-          }
-          if (
-            (step.op === 'insert_node' || step.op === 'move_node') &&
-            'offset' in step.to &&
-            step.to.id === targetId
-          ) {
-            return {
-              ...step,
-              to: { id: step.to.id, offset: step.to.offset + delta },
-            };
-          }
-
-          return step;
-        });
-      };
-
-      if (!jsonEqual(leftBefore, leftAfter)) {
-        const leftSteps: V4Step[] = [];
-
-        extractTextElementDiff(
-          targetId,
-          { ...beforeNode, children: leftBefore },
-          { ...afterNode, children: leftAfter },
-          leftSteps,
-          isSetValuedForText,
-          liveIds,
-          movedInlineIds
-        );
-        steps.push(...leftSteps);
-      }
-
-      if (!jsonEqual(rightBefore, rightAfter)) {
-        const rightOffset = childStreamLen(leftAfter) + bestLen;
-        const rightSteps: V4Step[] = [];
-
-        extractTextElementDiff(
-          targetId,
-          { ...beforeNode, children: rightBefore },
-          { ...afterNode, children: rightAfter },
-          rightSteps,
-          isSetValuedForText,
-          liveIds,
-          movedInlineIds
-        );
-        steps.push(...shiftSteps(rightSteps, rightOffset));
-      }
-
       return;
     }
   }
@@ -520,6 +597,30 @@ const extractTextElementDiff = (
       ? left.node.id === (right as typeof left).node.id
       : left.ch === (right as typeof left).ch);
 
+  const sameExactUnit = (left: V4TextUnit, right: V4TextUnit): boolean =>
+    left.kind === right.kind &&
+    (left.kind === 'char'
+      ? left.ch === (right as typeof left).ch &&
+        jsonEqual(left.marks, (right as typeof left).marks)
+      : left.node.id === (right as typeof left).node.id);
+
+  const sameExactNodeUnits = (
+    a: readonly V4TextUnit[],
+    b: readonly V4TextUnit[]
+  ) =>
+    a.length === b.length &&
+    a.every((left, i) => {
+      const right = getDefined(b[i]);
+
+      return (
+        left.kind === right.kind &&
+        (left.kind === 'char'
+          ? left.ch === (right as typeof left).ch &&
+            jsonEqual(left.marks, (right as typeof left).marks)
+          : jsonEqual(left.node, (right as typeof left).node))
+      );
+    });
+
   const emitFormatRuns = (
     beforeStart: number,
     afterStart: number,
@@ -545,9 +646,7 @@ const extractTextElementDiff = (
       const start = i;
 
       i += 1;
-      while (i < count && jsonEqual(deltaAt(i), delta)) {
-        i += 1;
-      }
+      while (i < count && jsonEqual(deltaAt(i), delta)) i += 1;
       steps.push({
         ...delta,
         length: i - start,
@@ -558,170 +657,17 @@ const extractTextElementDiff = (
     }
   };
 
-  const sameExactUnit = (left: V4TextUnit, right: V4TextUnit): boolean =>
-    left.kind === right.kind &&
-    (left.kind === 'char'
-      ? left.ch === (right as typeof left).ch &&
-        jsonEqual(left.marks, (right as typeof left).marks)
-      : jsonEqual(left.node, (right as typeof left).node));
-
   let prefix = 0;
   const minLen = Math.min(beforeStream.units.length, afterStream.units.length);
 
   while (
     prefix < minLen &&
-    sameUnitChar(beforeStream.units[prefix], afterStream.units[prefix]) &&
-    !gainsAuthoredInsert(beforeStream.units[prefix], afterStream.units[prefix])
+    sameExactUnit(beforeStream.units[prefix], afterStream.units[prefix])
   ) {
     prefix += 1;
   }
 
   let suffix = 0;
-
-  while (
-    suffix < minLen - prefix &&
-    sameUnitChar(
-      beforeStream.units[beforeStream.units.length - 1 - suffix],
-      afterStream.units[afterStream.units.length - 1 - suffix]
-    ) &&
-    !gainsAuthoredInsert(
-      beforeStream.units[beforeStream.units.length - 1 - suffix],
-      afterStream.units[afterStream.units.length - 1 - suffix]
-    )
-  ) {
-    suffix += 1;
-  }
-
-  const marksKeyCache = new Map<JsonRecord, string>();
-  const marksKeyOf = (marks: JsonRecord): string => {
-    let key = marksKeyCache.get(marks);
-
-    if (key === undefined) {
-      key = canonicalJsonKey(marks);
-      marksKeyCache.set(marks, key);
-    }
-
-    return key;
-  };
-
-  const unitExactKey = (unit: V4TextUnit): string =>
-    unit.kind === 'char'
-      ? `c:${unit.ch}\0${marksKeyOf(unit.marks)}`
-      : `i:${canonicalJsonKey(unit.node)}`;
-
-  type MidLookups = {
-    afterExact: Set<string>;
-    afterCharVariantKeys: Map<string, Set<string>>;
-    afterCharVariants: Map<string, V4TextUnit[]>;
-    beforeExact: Set<string>;
-  };
-
-  let midLookups: MidLookups | null = null;
-
-  const addAfterMidUnit = (lookups: MidLookups, unit: V4TextUnit) => {
-    const key = unitExactKey(unit);
-
-    lookups.afterExact.add(key);
-    if (unit.kind === 'char') {
-      let seen = lookups.afterCharVariantKeys.get(unit.ch);
-      let variants = lookups.afterCharVariants.get(unit.ch);
-
-      if (!seen || !variants) {
-        seen = new Set<string>();
-        variants = [];
-        lookups.afterCharVariantKeys.set(unit.ch, seen);
-        lookups.afterCharVariants.set(unit.ch, variants);
-      }
-      if (!seen.has(key)) {
-        seen.add(key);
-        variants.push(unit);
-      }
-    }
-  };
-
-  const ensureMidLookups = (): MidLookups => {
-    if (midLookups !== null) return midLookups;
-    const lookups: MidLookups = {
-      afterCharVariantKeys: new Map(),
-      afterCharVariants: new Map(),
-      afterExact: new Set<string>(),
-      beforeExact: new Set<string>(),
-    };
-
-    const bEnd = beforeStream.units.length - suffix;
-    const aEnd = afterStream.units.length - suffix;
-
-    for (let i = prefix; i < bEnd; i += 1) {
-      lookups.beforeExact.add(unitExactKey(getDefined(beforeStream.units[i])));
-    }
-    for (let i = prefix; i < aEnd; i += 1) {
-      addAfterMidUnit(lookups, getDefined(afterStream.units[i]));
-    }
-    midLookups = lookups;
-
-    return lookups;
-  };
-
-  // Do not let a mark-mismatched boundary unit stay in prefix/suffix when the
-  // changed window contains an exact-mark match or a non-insert match for a
-  // boundary unit that gained an authored insert mark.
-  const hasMidExactMatch = (bUnit: V4TextUnit, aUnit: V4TextUnit): boolean => {
-    if (sameExactUnit(bUnit, aUnit)) return false;
-    const lookups = ensureMidLookups();
-
-    if (
-      lookups.beforeExact.has(unitExactKey(aUnit)) ||
-      lookups.afterExact.has(unitExactKey(bUnit))
-    ) {
-      return true;
-    }
-    if (bUnit.kind === 'char' && gainsAuthoredInsert(bUnit, aUnit)) {
-      const variants = lookups.afterCharVariants.get(bUnit.ch);
-
-      return variants
-        ? variants.some((u) => !gainsAuthoredInsert(bUnit, u))
-        : false;
-    }
-
-    return false;
-  };
-
-  while (
-    prefix > 0 &&
-    hasMidExactMatch(
-      getDefined(beforeStream.units[prefix - 1]),
-      getDefined(afterStream.units[prefix - 1])
-    )
-  ) {
-    prefix -= 1;
-    const lookups = ensureMidLookups();
-
-    lookups.beforeExact.add(
-      unitExactKey(getDefined(beforeStream.units[prefix]))
-    );
-    addAfterMidUnit(lookups, getDefined(afterStream.units[prefix]));
-  }
-
-  while (
-    suffix > 0 &&
-    hasMidExactMatch(
-      getDefined(beforeStream.units[beforeStream.units.length - suffix]),
-      getDefined(afterStream.units[afterStream.units.length - suffix])
-    )
-  ) {
-    suffix -= 1;
-    const lookups = ensureMidLookups();
-
-    lookups.beforeExact.add(
-      unitExactKey(
-        getDefined(beforeStream.units[beforeStream.units.length - 1 - suffix])
-      )
-    );
-    addAfterMidUnit(
-      lookups,
-      getDefined(afterStream.units[afterStream.units.length - 1 - suffix])
-    );
-  }
 
   while (
     suffix < minLen - prefix &&
@@ -739,38 +685,28 @@ const extractTextElementDiff = (
     afterStream.units.length - suffix
   );
 
-  // Preserve identity of any inline element moved within the same text-bearing
-  // parent instead of letting the changed window delete and re-insert it.
+  // Preserve identity of any inline element moved within the same text-bearing parent.
   if (deleteLen > 0 && insertSlice.length > 0) {
     const beforeInlinePos = new Map<string, number>();
 
     for (let i = prefix; i < prefix + deleteLen; i += 1) {
       const unit = beforeStream.units[i];
+      const id = unit?.kind === 'inline' ? elementIdOf(unit.node) : null;
 
-      if (unit?.kind === 'inline') {
-        const id = elementIdOf(unit.node);
-
-        if (id !== null && !movedInlineIds?.has(id)) {
-          beforeInlinePos.set(id, i);
-        }
-      }
+      if (id !== null && !movedInlineIds?.has(id)) beforeInlinePos.set(id, i);
     }
 
     if (beforeInlinePos.size > 0) {
       for (let i = 0; i < insertSlice.length; i += 1) {
         const unit = insertSlice[i];
+        const id = unit?.kind === 'inline' ? elementIdOf(unit.node) : null;
+        const bPos = id !== null ? beforeInlinePos.get(id) : undefined;
 
-        if (unit?.kind !== 'inline') continue;
-        const id = elementIdOf(unit.node);
-
-        if (id === null) continue;
-        const bPos = beforeInlinePos.get(id);
-
-        if (bPos === undefined) continue;
-        const aPos = prefix + i;
-
-        if (bPos !== aPos) {
-          const targetOffset = Math.min(aPos, beforeStream.units.length - 1);
+        if (id !== null && bPos !== undefined && bPos !== prefix + i) {
+          const targetOffset = Math.min(
+            prefix + i,
+            beforeStream.units.length - 1
+          );
 
           steps.push({
             id,
@@ -799,45 +735,32 @@ const extractTextElementDiff = (
             liveIds,
             nextMoved
           );
-
           return;
         }
       }
     }
   }
 
-  if (prefix > 0) {
-    emitFormatRuns(0, 0, prefix, 0);
-  }
-
   let handledInlineWrap = false;
-  const sameExactUnits = (a: readonly V4TextUnit[], b: readonly V4TextUnit[]) =>
-    a.length === b.length &&
-    a.every((unit, index) => sameExactUnit(unit, getDefined(b[index])));
 
   if (
     deleteLen > 0 &&
     insertSlice.length === 1 &&
     insertSlice[0]?.kind === 'inline' &&
-    isTextBearingElement(insertSlice[0].node)
+    isTextBearingElement(insertSlice[0].node) &&
+    sameExactNodeUnits(
+      toV4TextStream(insertSlice[0].node.children).units,
+      beforeStream.units.slice(prefix, prefix + deleteLen)
+    )
   ) {
-    const wrapper = insertSlice[0].node;
-
-    if (
-      sameExactUnits(
-        toV4TextStream(wrapper.children).units,
-        beforeStream.units.slice(prefix, prefix + deleteLen)
-      )
-    ) {
-      steps.push({
-        length: deleteLen,
-        node: { ...cloneJson(nodeProps(wrapper)), children: [] },
-        offset: prefix,
-        op: 'wrap_inline',
-        target: targetId,
-      });
-      handledInlineWrap = true;
-    }
+    steps.push({
+      length: deleteLen,
+      node: { ...cloneJson(nodeProps(insertSlice[0].node)), children: [] },
+      offset: prefix,
+      op: 'wrap_inline',
+      target: targetId,
+    });
+    handledInlineWrap = true;
   } else if (deleteLen === 1) {
     const candidate = beforeStream.units[prefix];
     const inlineId =
@@ -847,80 +770,169 @@ const extractTextElementDiff = (
 
     if (
       inlineId !== null &&
-      sameExactUnits(
+      sameExactNodeUnits(
         toV4TextStream((candidate as { node: JsonElementNode }).node.children)
           .units,
         insertSlice
       )
     ) {
-      steps.push({
-        id: inlineId,
-        op: 'unwrap_inline',
-        parent: targetId,
-      });
+      steps.push({ id: inlineId, op: 'unwrap_inline', parent: targetId });
       handledInlineWrap = true;
     }
   }
 
   if (!handledInlineWrap) {
-    // When a single replace would both delete and insert while matching
-    // characters survive inside the changed window (e.g. an AuthoredPlugin
-    // proposal editing multiple spans in one paragraph, or a concurrent insert
-    // plus deletion acceptance), align by character identity (breaking ties in
-    // favor of exact mark matches) so surviving text emits `format_text`
-    // instead of destructive `delete_text` + `insert_text`.
     const bMid = beforeStream.units.slice(prefix, prefix + deleteLen);
     const aMid = insertSlice;
-    const mLen = bMid.length;
-    const nLen = aMid.length;
-    let handledCharAlign = false;
+    const deletedInlineIds = new Set<string>();
 
-    const pushCharRun = (
+    const pushInsertSlice = (
       units: readonly V4TextUnit[],
       start: number,
       end: number,
-      offset: number
+      startOffset: number
     ): number => {
-      const first = getDefined(units[start]);
+      let cursor = startOffset;
 
-      if (first.kind !== 'char') return start;
-      const { marks } = first;
-      let text = first.ch;
-      let idx = start + 1;
+      for (let i = start; i < end;) {
+        const unit = getDefined(units[i]);
 
-      while (idx < end) {
-        const next = units[idx];
+        if (unit.kind === 'inline') {
+          const inlineId = elementIdOf(unit.node);
 
-        if (next?.kind !== 'char' || !jsonEqual(next.marks, marks)) break;
-        text += next.ch;
-        idx += 1;
+          steps.push(
+            inlineId !== null &&
+              liveIds?.has(inlineId) &&
+              !deletedInlineIds.has(inlineId)
+              ? {
+                  id: inlineId,
+                  op: 'move_node',
+                  to: { id: targetId, offset: cursor },
+                }
+              : {
+                  node: cloneJson(unit.node),
+                  op: 'insert_node',
+                  to: { id: targetId, offset: cursor },
+                }
+          );
+          cursor += 1;
+          i += 1;
+          continue;
+        }
+
+        const { marks } = unit;
+        let text = unit.ch;
+        let nextIdx = i + 1;
+
+        while (nextIdx < end) {
+          const next = units[nextIdx];
+
+          if (next?.kind !== 'char' || !jsonEqual(next.marks, marks)) break;
+          text += next.ch;
+          nextIdx += 1;
+        }
+        steps.push({
+          ...(Object.keys(marks).length > 0 ? { marks: cloneJson(marks) } : {}),
+          offset: cursor,
+          op: 'insert_text',
+          target: targetId,
+          text,
+        });
+        cursor += nextIdx - i;
+        i = nextIdx;
       }
-      steps.push({
-        ...(Object.keys(marks).length > 0 ? { marks: cloneJson(marks) } : {}),
-        offset,
-        op: 'insert_text',
-        target: targetId,
-        text,
-      });
 
-      return idx;
+      return cursor;
     };
 
-    const emitAlignedRuns = (
-      runs: ReadonlyArray<
-        | Readonly<{
-            aStart: number;
-            bStart: number;
-            kind: 'equal';
-            len: number;
-          }>
-        | Readonly<{ kind: 'delete'; len: number }>
-        | Readonly<{ aStart: number; kind: 'insert'; len: number }>
-      >
-    ) => {
-      let curOffset = prefix;
+    if (bMid.length > 0 && aMid.length > 0) {
+      const legalUnitEq = (bi: number, ai: number) =>
+        sameUnitChar(bMid[bi], aMid[ai]) &&
+        !gainsAuthoredInsert(bMid[bi], aMid[ai]);
+      const rawRuns = myersLinearAlign(bMid, aMid, legalUnitEq, 4096);
+      const tieBroken: AlignedRun[] = [];
+      let bCursor = 0;
 
-      for (const run of runs) {
+      for (let i = 0; i < rawRuns.length; i += 1) {
+        const run = getDefined(rawRuns[i]);
+
+        if (run.kind === 'equal') {
+          tieBroken.push(run);
+          bCursor = run.bStart + run.len;
+          continue;
+        }
+        const left =
+          tieBroken.at(-1)?.kind === 'equal'
+            ? (tieBroken.at(-1) as Extract<AlignedRun, { kind: 'equal' }>)
+            : null;
+        const right =
+          rawRuns[i + 1]?.kind === 'equal'
+            ? (rawRuns[i + 1] as Extract<AlignedRun, { kind: 'equal' }>)
+            : null;
+
+        if (!left && !right) {
+          tieBroken.push(run);
+          if (run.kind === 'delete') bCursor += run.len;
+          continue;
+        }
+        if (left) tieBroken.pop();
+        if (right) i += 1;
+
+        const len1 = left?.len ?? 0;
+        const total = len1 + (right?.len ?? 0);
+        const isInsert = run.kind === 'insert';
+        const b0 = left
+          ? left.bStart
+          : isInsert
+            ? getDefined(right).bStart
+            : bCursor;
+        const a0 = left
+          ? left.aStart
+          : isInsert
+            ? run.aStart
+            : getDefined(right).aStart;
+        const bShift = isInsert ? 0 : run.len;
+        const aShift = isInsert ? run.len : 0;
+        const bestT = slideEqualSplit(
+          len1,
+          total,
+          (t) => legalUnitEq(b0 + t, a0 + t),
+          (t) => legalUnitEq(b0 + bShift + t, a0 + aShift + t),
+          (t) =>
+            (sameExactUnit(getDefined(bMid[b0 + t]), getDefined(aMid[a0 + t]))
+              ? 1
+              : 0) -
+            (sameExactUnit(
+              getDefined(bMid[b0 + bShift + t]),
+              getDefined(aMid[a0 + aShift + t])
+            )
+              ? 1
+              : 0)
+        );
+
+        if (bestT > 0) {
+          tieBroken.push({ aStart: a0, bStart: b0, kind: 'equal', len: bestT });
+        }
+        tieBroken.push(
+          isInsert
+            ? { aStart: a0 + bestT, kind: 'insert', len: run.len }
+            : { kind: 'delete', len: run.len }
+        );
+        if (total - bestT > 0) {
+          tieBroken.push({
+            aStart: a0 + aShift + bestT,
+            bStart: b0 + bShift + bestT,
+            kind: 'equal',
+            len: total - bestT,
+          });
+        }
+        bCursor = b0 + bShift + total;
+      }
+
+      let curOffset = prefix;
+      let curB = 0;
+
+      for (const run of mergeAdjacentRuns(tieBroken)) {
         if (run.kind === 'equal') {
           emitFormatRuns(
             prefix + run.bStart,
@@ -929,10 +941,15 @@ const extractTextElementDiff = (
             curOffset
           );
           curOffset += run.len;
-          continue;
-        }
+          curB = run.bStart + run.len;
+        } else if (run.kind === 'delete') {
+          for (let d = 0; d < run.len; d += 1) {
+            const unit = bMid[curB + d];
+            const id = unit?.kind === 'inline' ? elementIdOf(unit.node) : null;
 
-        if (run.kind === 'delete') {
+            if (id !== null) deletedInlineIds.add(id);
+          }
+          curB += run.len;
           if (run.len > 0) {
             steps.push({
               length: run.len,
@@ -941,642 +958,22 @@ const extractTextElementDiff = (
               target: targetId,
             });
           }
-          continue;
-        }
-
-        let ai = run.aStart;
-        const aEnd = run.aStart + run.len;
-
-        while (ai < aEnd) {
-          const next = pushCharRun(aMid, ai, aEnd, curOffset);
-
-          if (next === ai) break;
-          curOffset += next - ai;
-          ai = next;
+        } else {
+          curOffset = pushInsertSlice(
+            aMid,
+            run.aStart,
+            run.aStart + run.len,
+            curOffset
+          );
         }
       }
-    };
-
-    if (
-      mLen > 0 &&
-      nLen > 0 &&
-      bMid.every((u) => u.kind === 'char') &&
-      aMid.every((u) => u.kind === 'char')
-    ) {
-      type AlignedRun =
-        | Readonly<{
-            aStart: number;
-            bStart: number;
-            kind: 'equal';
-            len: number;
-          }>
-        | Readonly<{ kind: 'delete'; len: number }>
-        | Readonly<{ aStart: number; kind: 'insert'; len: number }>;
-
-      const weightedCharDp = (
-        bBase: number,
-        m: number,
-        aBase: number,
-        n: number,
-        out: AlignedRun[],
-        forbidAuthoredInsert = false
-      ): boolean => {
-        const charWeight = 2 * Math.max(m, n) + 3;
-        const canMatch = (left: V4TextUnit, right: V4TextUnit) =>
-          sameUnitChar(left, right) &&
-          (!forbidAuthoredInsert || !gainsAuthoredInsert(left, right));
-        const matchBonus = (left: V4TextUnit, right: V4TextUnit) =>
-          sameExactUnit(left, right)
-            ? 2
-            : gainsAuthoredInsert(left, right)
-              ? 0
-              : 1;
-        const dp = new Int32Array((m + 1) * (n + 1));
-        const stride = n + 1;
-
-        for (let bi = m - 1; bi >= 0; bi -= 1) {
-          for (let ai = n - 1; ai >= 0; ai -= 1) {
-            const down = dp[(bi + 1) * stride + ai];
-            const right = dp[bi * stride + (ai + 1)];
-            let best = down >= right ? down : right;
-
-            if (canMatch(bMid[bBase + bi], aMid[aBase + ai])) {
-              const diag =
-                dp[(bi + 1) * stride + (ai + 1)] +
-                charWeight +
-                matchBonus(bMid[bBase + bi], aMid[aBase + ai]);
-
-              if (diag > best) best = diag;
-            }
-            dp[bi * stride + ai] = best;
-          }
-        }
-
-        if (Math.floor(dp[0] / charWeight) <= 0) return false;
-
-        let bi = 0;
-        let ai = 0;
-        const isDiag = () =>
-          bi < m &&
-          ai < n &&
-          canMatch(bMid[bBase + bi], aMid[aBase + ai]) &&
-          dp[bi * stride + ai] ===
-            dp[(bi + 1) * stride + (ai + 1)] +
-              charWeight +
-              matchBonus(bMid[bBase + bi], aMid[aBase + ai]);
-
-        while (bi < m || ai < n) {
-          if (isDiag()) {
-            const bStart = bi;
-            const aStart = ai;
-
-            while (isDiag()) {
-              bi += 1;
-              ai += 1;
-            }
-            out.push({
-              aStart: aBase + aStart,
-              bStart: bBase + bStart,
-              kind: 'equal',
-              len: bi - bStart,
-            });
-            continue;
-          }
-
-          let delCount = 0;
-
-          while (bi < m) {
-            if (ai < n && dp[bi * stride + ai] !== dp[(bi + 1) * stride + ai]) {
-              break;
-            }
-            if (isDiag()) break;
-            bi += 1;
-            delCount += 1;
-          }
-          if (delCount > 0) out.push({ kind: 'delete', len: delCount });
-
-          const insStart = ai;
-
-          while (ai < n) {
-            if (bi < m && dp[bi * stride + ai] !== dp[bi * stride + (ai + 1)]) {
-              break;
-            }
-            if (isDiag()) break;
-            ai += 1;
-          }
-          if (ai > insStart) {
-            out.push({
-              aStart: aBase + insStart,
-              kind: 'insert',
-              len: ai - insStart,
-            });
-          }
-        }
-
-        return true;
-      };
-
-      const mergeAdjacentRuns = (runs: readonly AlignedRun[]): AlignedRun[] => {
-        const merged: AlignedRun[] = [];
-
-        for (const run of runs) {
-          const prev = merged.at(-1);
-
-          if (
-            prev?.kind === run.kind &&
-            (prev.kind !== 'equal' ||
-              (prev.bStart + prev.len === (run as typeof prev).bStart &&
-                prev.aStart + prev.len === (run as typeof prev).aStart)) &&
-            (prev.kind !== 'insert' ||
-              prev.aStart + prev.len === (run as typeof prev).aStart)
-          ) {
-            merged[merged.length - 1] = { ...prev, len: prev.len + run.len };
-          } else {
-            merged.push(run);
-          }
-        }
-
-        return merged;
-      };
-
-      const myersLinearAlign = (
-        bStartInit: number,
-        bEndInit: number,
-        aStartInit: number,
-        aEndInit: number,
-        eq: (bi: number, ai: number) => boolean,
-        maxD: number,
-        out: AlignedRun[]
-      ): void => {
-        const halfCap = Math.ceil(maxD / 2) + 2;
-        const vf = new Int32Array(2 * halfCap + 1);
-        const vb = new Int32Array(2 * halfCap + 1);
-
-        const pushFallback = (
-          b0: number,
-          b1: number,
-          a0: number,
-          a1: number
-        ) => {
-          const bLen = b1 - b0;
-          const aLen = a1 - a0;
-
-          if (
-            bLen > 0 &&
-            aLen > 0 &&
-            bLen <= 256 &&
-            aLen <= 256 &&
-            weightedCharDp(b0, bLen, a0, aLen, out, true)
-          ) {
-            return;
-          }
-          if (bLen > 0) out.push({ kind: 'delete', len: bLen });
-          if (aLen > 0) out.push({ aStart: a0, kind: 'insert', len: aLen });
-        };
-
-        // Anchor split used only when edit distance exceeds `maxD` (>4096) so
-        // huge pastes/deletes still align surviving runs instead of collapsing.
-        const splitByAnchor = (
-          b0: number,
-          b1: number,
-          a0: number,
-          a1: number
-        ): Readonly<{ aIdx: number; bIdx: number; len: number }> | null => {
-          const kGram = 8;
-
-          if (b1 - b0 < kGram || a1 - a0 < kGram) return null;
-          const bIndex = new Map<string, number>();
-
-          for (let i = b0; i <= b1 - kGram; i += 1) {
-            let sig = '';
-
-            for (let j = 0; j < kGram; j += 1) {
-              sig += getDefined(bMid[i + j]).ch;
-            }
-            bIndex.set(sig, bIndex.has(sig) ? -1 : i);
-          }
-
-          let bestLen = 0;
-          let bestB = -1;
-          let bestA = -1;
-
-          for (let ai = a0; ai <= a1 - kGram; ai += 1) {
-            let sig = '';
-
-            for (let j = 0; j < kGram; j += 1) {
-              sig += getDefined(aMid[ai + j]).ch;
-            }
-            const bi = bIndex.get(sig);
-
-            if (bi === undefined || bi < 0) continue;
-            let l = 0;
-
-            while (bi + l < b1 && ai + l < a1 && eq(bi + l, ai + l)) l += 1;
-            if (l < kGram) continue;
-            let back = 0;
-
-            while (
-              bi - back > b0 &&
-              ai - back > a0 &&
-              eq(bi - back - 1, ai - back - 1)
-            ) {
-              back += 1;
-            }
-            const total = l + back;
-
-            if (total > bestLen) {
-              bestLen = total;
-              bestB = bi - back;
-              bestA = ai - back;
-            }
-            ai += l - 1;
-          }
-
-          return bestLen >= kGram
-            ? { aIdx: bestA, bIdx: bestB, len: bestLen }
-            : null;
-        };
-
-        const recurse = (
-          bStart: number,
-          b1: number,
-          aStart: number,
-          a1: number
-        ) => {
-          let b0 = bStart;
-          let a0 = aStart;
-          let pre = 0;
-
-          while (b0 + pre < b1 && a0 + pre < a1 && eq(b0 + pre, a0 + pre)) {
-            pre += 1;
-          }
-          if (pre > 0) {
-            out.push({ aStart: a0, bStart: b0, kind: 'equal', len: pre });
-            b0 += pre;
-            a0 += pre;
-          }
-
-          let suf = 0;
-
-          while (
-            b1 - suf > b0 &&
-            a1 - suf > a0 &&
-            eq(b1 - 1 - suf, a1 - 1 - suf)
-          ) {
-            suf += 1;
-          }
-          const bTrimEnd = b1 - suf;
-          const aTrimEnd = a1 - suf;
-          const n = bTrimEnd - b0;
-          const m = aTrimEnd - a0;
-
-          if (n === 0 || m === 0) {
-            pushFallback(b0, bTrimEnd, a0, aTrimEnd);
-            if (suf > 0) {
-              out.push({
-                aStart: aTrimEnd,
-                bStart: bTrimEnd,
-                kind: 'equal',
-                len: suf,
-              });
-            }
-            return;
-          }
-
-          const delta = n - m;
-          const odd = (delta & 1) !== 0;
-          const limit = Math.min(Math.ceil((n + m) / 2), Math.ceil(maxD / 2));
-          const off = limit + 1;
-
-          vf[off + 1] = 0;
-          vb[off + 1] = 0;
-
-          let snakeSX = -1;
-          let snakeSY = -1;
-          let snakeEX = -1;
-          let snakeEY = -1;
-
-          for (let d = 0; d <= limit && snakeSX === -1; d += 1) {
-            for (let k = -d; k <= d; k += 2) {
-              let x =
-                k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1])
-                  ? vf[off + k + 1]
-                  : vf[off + k - 1] + 1;
-              let y = x - k;
-              const sx = x;
-              const sy = y;
-
-              while (x < n && y < m && eq(b0 + x, a0 + y)) {
-                x += 1;
-                y += 1;
-              }
-              vf[off + k] = x;
-
-              if (odd) {
-                const rk = delta - k;
-
-                if (rk >= -(d - 1) && rk <= d - 1 && x + vb[off + rk] >= n) {
-                  snakeSX = sx;
-                  snakeSY = sy;
-                  snakeEX = x;
-                  snakeEY = y;
-                  break;
-                }
-              }
-            }
-            if (snakeSX !== -1) break;
-
-            for (let rk = -d; rk <= d; rk += 2) {
-              let revX =
-                rk === -d || (rk !== d && vb[off + rk - 1] < vb[off + rk + 1])
-                  ? vb[off + rk + 1]
-                  : vb[off + rk - 1] + 1;
-              let revY = revX - rk;
-              const sRevX = revX;
-              const sRevY = revY;
-
-              while (
-                revX < n &&
-                revY < m &&
-                eq(bTrimEnd - 1 - revX, aTrimEnd - 1 - revY)
-              ) {
-                revX += 1;
-                revY += 1;
-              }
-              vb[off + rk] = revX;
-
-              if (!odd) {
-                const fk = delta - rk;
-
-                if (fk >= -d && fk <= d && vf[off + fk] + revX >= n) {
-                  snakeSX = n - revX;
-                  snakeSY = m - revY;
-                  snakeEX = n - sRevX;
-                  snakeEY = m - sRevY;
-                  break;
-                }
-              }
-            }
-          }
-
-          if (
-            snakeSX === -1 ||
-            (snakeSX === 0 &&
-              snakeSY === 0 &&
-              snakeEX === 0 &&
-              snakeEY === 0) ||
-            (snakeSX === n && snakeSY === m && snakeEX === n && snakeEY === m)
-          ) {
-            const anchor = splitByAnchor(b0, bTrimEnd, a0, aTrimEnd);
-
-            if (anchor) {
-              recurse(b0, anchor.bIdx, a0, anchor.aIdx);
-              out.push({
-                aStart: anchor.aIdx,
-                bStart: anchor.bIdx,
-                kind: 'equal',
-                len: anchor.len,
-              });
-              recurse(
-                anchor.bIdx + anchor.len,
-                bTrimEnd,
-                anchor.aIdx + anchor.len,
-                aTrimEnd
-              );
-            } else {
-              pushFallback(b0, bTrimEnd, a0, aTrimEnd);
-            }
-          } else {
-            recurse(b0, b0 + snakeSX, a0, a0 + snakeSY);
-            if (snakeEX > snakeSX) {
-              out.push({
-                aStart: a0 + snakeSY,
-                bStart: b0 + snakeSX,
-                kind: 'equal',
-                len: snakeEX - snakeSX,
-              });
-            }
-            recurse(b0 + snakeEX, bTrimEnd, a0 + snakeEY, aTrimEnd);
-          }
-
-          if (suf > 0) {
-            out.push({
-              aStart: aTrimEnd,
-              bStart: bTrimEnd,
-              kind: 'equal',
-              len: suf,
-            });
-          }
-        };
-
-        recurse(bStartInit, bEndInit, aStartInit, aEndInit);
-      };
-
-      if (mLen <= 256 && nLen <= 256) {
-        const runs: AlignedRun[] = [];
-
-        if (weightedCharDp(0, mLen, 0, nLen, runs)) {
-          emitAlignedRuns(runs);
-          handledCharAlign = true;
-        }
-      } else {
-        // Long paragraphs (>256 units): maximize legal character matches first
-        // (`sameUnitChar && !gainsAuthoredInsert`) in linear space, then slide
-        // equal runs across adjacent inserts/deletes to prefer exact-mark ties
-        // without ever dropping surviving characters.
-        const legalCharEq = (bi: number, ai: number) =>
-          sameUnitChar(bMid[bi], aMid[ai]) &&
-          !gainsAuthoredInsert(bMid[bi], aMid[ai]);
-        const legalRuns: AlignedRun[] = [];
-
-        myersLinearAlign(0, mLen, 0, nLen, legalCharEq, 4096, legalRuns);
-
-        const tieBreakExactRuns = (
-          runs: readonly AlignedRun[]
-        ): AlignedRun[] => {
-          const out: AlignedRun[] = [];
-          let bCursor = 0;
-
-          for (let i = 0; i < runs.length; i += 1) {
-            const run = getDefined(runs[i]);
-
-            if (run.kind === 'equal') {
-              out.push(run);
-              bCursor = run.bStart + run.len;
-              continue;
-            }
-
-            const prev = out.at(-1);
-            const left = prev?.kind === 'equal' ? prev : null;
-            const nextRun = runs[i + 1];
-            const right = nextRun?.kind === 'equal' ? nextRun : null;
-
-            if (!left && !right) {
-              out.push(run);
-              if (run.kind === 'delete') bCursor += run.len;
-              continue;
-            }
-
-            if (left) out.pop();
-            if (right) i += 1;
-
-            const len1 = left?.len ?? 0;
-            const len2 = right?.len ?? 0;
-            const total = len1 + len2;
-
-            if (run.kind === 'insert') {
-              const bStart = left ? left.bStart : getDefined(right).bStart;
-              const leftA = left ? left.aStart : run.aStart;
-              const rightA = leftA + run.len;
-
-              let maxLeft = len1;
-
-              while (
-                maxLeft < total &&
-                legalCharEq(bStart + maxLeft, leftA + maxLeft)
-              ) {
-                maxLeft += 1;
-              }
-              let minRight = len1;
-
-              while (
-                minRight > 0 &&
-                legalCharEq(bStart + minRight - 1, rightA + minRight - 1)
-              ) {
-                minRight -= 1;
-              }
-
-              let score = 0;
-              let bestScore = 0;
-              let bestT = minRight;
-              let scoreAtOrig = 0;
-
-              for (let t = minRight; t < maxLeft; t += 1) {
-                if (t === len1) scoreAtOrig = score;
-                const bUnit = getDefined(bMid[bStart + t]);
-                const gain =
-                  (sameExactUnit(bUnit, getDefined(aMid[leftA + t])) ? 1 : 0) -
-                  (sameExactUnit(bUnit, getDefined(aMid[rightA + t])) ? 1 : 0);
-
-                score += gain;
-                if (score > bestScore) {
-                  bestScore = score;
-                  bestT = t + 1;
-                }
-              }
-              if (maxLeft === len1) scoreAtOrig = score;
-              if (bestScore <= scoreAtOrig) bestT = len1;
-
-              if (bestT > 0) {
-                out.push({
-                  aStart: leftA,
-                  bStart,
-                  kind: 'equal',
-                  len: bestT,
-                });
-              }
-              out.push({
-                aStart: leftA + bestT,
-                kind: 'insert',
-                len: run.len,
-              });
-              if (total - bestT > 0) {
-                out.push({
-                  aStart: rightA + bestT,
-                  bStart: bStart + bestT,
-                  kind: 'equal',
-                  len: total - bestT,
-                });
-              }
-              bCursor = bStart + total;
-            } else {
-              const leftB = left ? left.bStart : bCursor;
-              const rightB = leftB + run.len;
-              const aStart = left ? left.aStart : getDefined(right).aStart;
-
-              let maxLeft = len1;
-
-              while (
-                maxLeft < total &&
-                legalCharEq(leftB + maxLeft, aStart + maxLeft)
-              ) {
-                maxLeft += 1;
-              }
-              let minRight = len1;
-
-              while (
-                minRight > 0 &&
-                legalCharEq(rightB + minRight - 1, aStart + minRight - 1)
-              ) {
-                minRight -= 1;
-              }
-
-              let score = 0;
-              let bestScore = 0;
-              let bestT = minRight;
-              let scoreAtOrig = 0;
-
-              for (let t = minRight; t < maxLeft; t += 1) {
-                if (t === len1) scoreAtOrig = score;
-                const aUnit = getDefined(aMid[aStart + t]);
-                const gain =
-                  (sameExactUnit(getDefined(bMid[leftB + t]), aUnit) ? 1 : 0) -
-                  (sameExactUnit(getDefined(bMid[rightB + t]), aUnit) ? 1 : 0);
-
-                score += gain;
-                if (score > bestScore) {
-                  bestScore = score;
-                  bestT = t + 1;
-                }
-              }
-              if (maxLeft === len1) scoreAtOrig = score;
-              if (bestScore <= scoreAtOrig) bestT = len1;
-
-              if (bestT > 0) {
-                out.push({
-                  aStart,
-                  bStart: leftB,
-                  kind: 'equal',
-                  len: bestT,
-                });
-              }
-              out.push({ kind: 'delete', len: run.len });
-              if (total - bestT > 0) {
-                out.push({
-                  aStart: aStart + bestT,
-                  bStart: rightB + bestT,
-                  kind: 'equal',
-                  len: total - bestT,
-                });
-              }
-              bCursor = rightB + total;
-            }
-          }
-
-          return mergeAdjacentRuns(out);
-        };
-
-        const merged = tieBreakExactRuns(mergeAdjacentRuns(legalRuns));
-
-        if (merged.some((op) => op.kind === 'equal')) {
-          emitAlignedRuns(merged);
-          handledCharAlign = true;
-        }
-      }
-    }
-
-    if (!handledCharAlign) {
-      const deletedInlineIds = new Set<string>();
-
+    } else {
       if (deleteLen > 0) {
         for (let d = 0; d < deleteLen; d += 1) {
-          const deletedUnit = beforeStream.units[prefix + d];
+          const unit = beforeStream.units[prefix + d];
+          const id = unit?.kind === 'inline' ? elementIdOf(unit.node) : null;
 
-          if (deletedUnit?.kind === 'inline') {
-            const deletedId = elementIdOf(deletedUnit.node);
-
-            if (deletedId !== null) deletedInlineIds.add(deletedId);
-          }
+          if (id !== null) deletedInlineIds.add(id);
         }
         steps.push({
           length: deleteLen,
@@ -1585,68 +982,23 @@ const extractTextElementDiff = (
           target: targetId,
         });
       }
-
-      let cursor = prefix;
-      let i = 0;
-
-      while (i < insertSlice.length) {
-        const unit = getDefined(insertSlice[i]);
-
-        if (unit.kind === 'inline') {
-          const inlineId = elementIdOf(unit.node);
-
-          if (
-            inlineId !== null &&
-            liveIds?.has(inlineId) &&
-            !deletedInlineIds.has(inlineId)
-          ) {
-            steps.push({
-              id: inlineId,
-              op: 'move_node',
-              to: { id: targetId, offset: cursor },
-            });
-          } else {
-            steps.push({
-              node: cloneJson(unit.node),
-              op: 'insert_node',
-              to: { id: targetId, offset: cursor },
-            });
-          }
-          cursor += 1;
-          i += 1;
-          continue;
-        }
-
-        const next = pushCharRun(insertSlice, i, insertSlice.length, cursor);
-
-        cursor += next - i;
-        i = next;
+      if (insertSlice.length > 0) {
+        pushInsertSlice(insertSlice, 0, insertSlice.length, prefix);
       }
     }
   }
 
-  if (suffix > 0) {
-    emitFormatRuns(
-      beforeStream.units.length - suffix,
-      afterStream.units.length - suffix,
-      suffix,
-      afterStream.units.length - suffix
-    );
-  }
-
   const hasMarkedEmpty = (children: readonly JsonNode[]) =>
     children.some(
-      (child) =>
-        !isElementNode(child) &&
-        child.text.length === 0 &&
-        Object.keys(child).length > 1
+      (c) =>
+        !isElementNode(c) && c.text.length === 0 && Object.keys(c).length > 1
     );
 
   if (
     hasMarkedEmpty(beforeNode.children) ||
     hasMarkedEmpty(afterNode.children)
   ) {
-    const collectEmptyLeafMarks = (children: readonly JsonNode[]) => {
+    const collectEmpty = (children: readonly JsonNode[]) => {
       const byOffset = new Map<number, JsonRecord>();
       let cursor = 0;
 
@@ -1655,27 +1007,26 @@ const extractTextElementDiff = (
           const { text: _t, ...rest } = child;
 
           byOffset.set(cursor, rest);
-          continue;
+        } else {
+          cursor += isElementNode(child) ? 1 : child.text.length;
         }
-        cursor += isElementNode(child) ? 1 : child.text.length;
       }
 
       return byOffset;
     };
-    const beforeEmpty = collectEmptyLeafMarks(beforeNode.children);
-    const afterEmpty = collectEmptyLeafMarks(afterNode.children);
-    const noPriorSteps = steps.length === stepsBeforeDiff;
+    const beforeEmpty = collectEmpty(beforeNode.children);
+    const noPrior = steps.length === stepsBeforeDiff;
     const beforeLen = beforeStream.units.length;
     const afterLen = afterStream.units.length;
 
-    for (const [afterOffset, afterMarks] of afterEmpty) {
-      const beforeMarks = noPriorSteps
-        ? (beforeEmpty.get(afterOffset) ?? {})
-        : afterOffset <= prefix
+    for (const [afterOffset, afterMarks] of collectEmpty(afterNode.children)) {
+      const beforeMarks =
+        noPrior || afterOffset <= prefix
           ? (beforeEmpty.get(afterOffset) ?? {})
           : afterOffset >= afterLen - suffix
             ? (beforeEmpty.get(beforeLen - (afterLen - afterOffset)) ?? {})
             : {};
+
       pushFormat(beforeMarks, afterMarks, afterOffset, 0);
     }
   }
@@ -1705,18 +1056,6 @@ const indexForRootIfIndexed = (
   return undefined;
 };
 
-const shiftTopLevelPlace = (
-  place: V4Place,
-  offsets: ReadonlyMap<string, number>
-): V4Place => {
-  if (!('root' in place)) return place;
-  const offset = offsets.get(place.root) ?? 0;
-
-  return offset === 0
-    ? place
-    : { index: place.index + offset, root: place.root };
-};
-
 const shiftTopLevelSteps = (
   steps: readonly V4Step[],
   offsets: ReadonlyMap<string, number>
@@ -1724,10 +1063,18 @@ const shiftTopLevelSteps = (
   if (offsets.size === 0) return [...steps];
 
   return steps.map((step) => {
-    if (step.op === 'insert_node' || step.op === 'move_node') {
-      const shifted = shiftTopLevelPlace(step.to, offsets);
+    if (
+      (step.op === 'insert_node' || step.op === 'move_node') &&
+      'root' in step.to
+    ) {
+      const offset = offsets.get(step.to.root) ?? 0;
 
-      return shifted === step.to ? step : { ...step, to: shifted };
+      return offset === 0
+        ? step
+        : {
+            ...step,
+            to: { index: step.to.index + offset, root: step.to.root },
+          };
     }
 
     return step;
@@ -1743,17 +1090,13 @@ export const extractRegisterSteps = (
   const beforeStore = getValueRecords(before);
   const afterStore = getValueRecords(after);
   const steps: V4RecordStep[] = [];
-
   const beforeVer = getRecordSetVersion(beforeStore, V4_REGISTER_SET);
   const afterVer = getRecordSetVersion(afterStore, V4_REGISTER_SET);
 
   if (beforeVer !== afterVer) {
-    const regKeys = new Set([
-      ...recordSetIds(beforeVer),
-      ...recordSetIds(afterVer),
-    ]);
-
-    for (const key of [...regKeys].sort()) {
+    for (const key of [
+      ...new Set([...recordSetIds(beforeVer), ...recordSetIds(afterVer)]),
+    ].sort()) {
       const bEntry = readRecord(beforeVer, key);
       const aEntry = readRecord(afterVer, key);
 
@@ -1792,12 +1135,12 @@ export const extractRegisterSteps = (
   const afterMetaVer = getRecordSetVersion(afterStore, V4_RECORD_META_SET);
 
   if (beforeMetaVer !== afterMetaVer) {
-    const metaKeys = new Set([
-      ...recordSetIds(beforeMetaVer),
-      ...recordSetIds(afterMetaVer),
-    ]);
-
-    for (const metaKey of [...metaKeys].sort()) {
+    for (const metaKey of [
+      ...new Set([
+        ...recordSetIds(beforeMetaVer),
+        ...recordSetIds(afterMetaVer),
+      ]),
+    ].sort()) {
       const parsed = parseRecordMetaKey(metaKey);
 
       if (!parsed) continue;
@@ -1843,10 +1186,6 @@ const extractV4BetweenSparse = (
   const beforeRoots = new Set(visitRootNames(before.roots));
   const afterRoots = new Set(visitRootNames(after.roots));
   const allRoots = new Set<string>(['main', ...beforeRoots, ...afterRoots]);
-
-  // Only engage the sparse path when at least one root is indexed lazily or
-  // explicitly via options, avoiding extra DocumentIndex work on tiny raw JSON
-  // values.
   let hasIndexedRoot = false;
   const rootEntries = new Map<
     string,
@@ -1871,7 +1210,6 @@ const extractV4BetweenSparse = (
     if (beforeIndex || afterIndex) hasIndexedRoot = true;
     rootEntries.set(root, { afterIndex, beforeIndex, inAfter, inBefore });
   }
-
   if (!hasIndexedRoot) return null;
 
   const changedRoots: Array<
@@ -1899,18 +1237,16 @@ const extractV4BetweenSparse = (
     let { afterIndex, beforeIndex } = entry;
 
     if (!beforeIndex && afterIndex) {
-      const beforeArr = readDocumentRootChildren(before, root);
+      const arr = readDocumentRootChildren(before, root);
 
-      if (beforeArr) beforeIndex = DocumentIndex.fromValue(beforeArr);
+      if (arr) beforeIndex = DocumentIndex.fromValue(arr);
     } else if (beforeIndex && !afterIndex) {
-      const afterArr = readDocumentRootChildren(after, root);
+      const arr = readDocumentRootChildren(after, root);
 
-      if (afterArr) afterIndex = DocumentIndex.fromValue(afterArr);
+      if (arr) afterIndex = DocumentIndex.fromValue(arr);
     }
 
     if (!beforeIndex || !afterIndex) {
-      // Plain array root alongside indexed roots: skip cheaply if identical by
-      // reference, otherwise fall back to full extraction.
       const beforeArr = readDocumentRootChildren(before, root);
       const afterArr = readDocumentRootChildren(after, root);
 
@@ -1924,41 +1260,30 @@ const extractV4BetweenSparse = (
         });
         continue;
       }
-
       return null;
     }
 
     if (beforeIndex === afterIndex) continue;
-
     const ranges = beforeIndex.changedChildren(afterIndex);
 
     if (ranges.length === 0) continue;
 
-    const beforeSlices: Array<readonly JsonNode[]> = [];
-    const afterSlices: Array<readonly JsonNode[]> = [];
-    const offsets: number[] = [];
-
-    for (const [fromBefore, toBefore, fromAfter, toAfter] of ranges) {
-      const wholeBefore = fromBefore === 0 && toBefore === beforeIndex.size;
-      const wholeAfter = fromAfter === 0 && toAfter === afterIndex.size;
-
-      beforeSlices.push(
-        wholeBefore
-          ? beforeIndex.value
-          : beforeIndex.nodes.slice(fromBefore, toBefore)
-      );
-      afterSlices.push(
-        wholeAfter
+    changedRoots.push({
+      afterSlices: ranges.map((r) =>
+        r[2] === 0 && r[3] === afterIndex.size
           ? afterIndex.value
-          : afterIndex.nodes.slice(fromAfter, toAfter)
-      );
-      offsets.push(fromAfter);
-    }
-
-    changedRoots.push({ afterSlices, beforeSlices, offsets, root });
+          : afterIndex.nodes.slice(r[2], r[3])
+      ),
+      beforeSlices: ranges.map((r) =>
+        r[0] === 0 && r[1] === beforeIndex.size
+          ? beforeIndex.value
+          : beforeIndex.nodes.slice(r[0], r[1])
+      ),
+      offsets: ranges.map((r) => r[2]),
+      root,
+    });
   }
 
-  // Fast path: nothing in any tree changed (only records or no-op).
   if (
     changedRoots.length === 0 &&
     createdRoots.length === 0 &&
@@ -1967,126 +1292,116 @@ const extractV4BetweenSparse = (
     return extractRegisterSteps(before, after);
   }
 
-  // If every changed root has at most 1 range (the 99.9% case, including
-  // cross-root moves between two changed slices), build one mini before/after
-  // value with ONLY the changed slices and run the exact core extractor.
-  const singleRangeAll = changedRoots.every((r) => r.beforeSlices.length === 1);
-
-  if (singleRangeAll) {
+  if (changedRoots.every((r) => r.beforeSlices.length === 1)) {
+    // Fast single-leaf descent skips untouched siblings inside large containers (e.g. tables).
     if (
       createdRoots.length === 0 &&
       deletedRoots.length === 0 &&
       changedRoots.length === 1
     ) {
       const only = getDefined(changedRoots[0]);
-      const onlyBefore = getDefined(only.beforeSlices[0]);
-      const onlyAfter = getDefined(only.afterSlices[0]);
+      const onlyB = getDefined(only.beforeSlices[0]);
+      const onlyA = getDefined(only.afterSlices[0]);
 
-      if (onlyBefore.length === 1 && onlyAfter.length === 1) {
-        let beforeCur: JsonNode = getDefined(onlyBefore[0]);
-        let afterCur: JsonNode = getDefined(onlyAfter[0]);
-        const descendedPath: number[] = [getDefined(only.offsets[0])];
+      if (onlyB.length === 1 && onlyA.length === 1) {
+        let bCur: JsonNode = getDefined(onlyB[0]);
+        let aCur: JsonNode = getDefined(onlyA[0]);
+        const path: number[] = [getDefined(only.offsets[0])];
         const ancestors: string[] = [];
 
         while (
-          isElementNode(beforeCur) &&
-          isElementNode(afterCur) &&
-          !isTextBearingElement(beforeCur) &&
-          !isTextBearingElement(afterCur) &&
-          beforeCur.children.length === afterCur.children.length
+          isElementNode(bCur) &&
+          isElementNode(aCur) &&
+          !isTextBearingElement(bCur) &&
+          !isTextBearingElement(aCur) &&
+          bCur.children.length === aCur.children.length &&
+          elementIdOf(bCur) !== null &&
+          elementIdOf(bCur) === elementIdOf(aCur) &&
+          jsonEqual(nodeProps(bCur), nodeProps(aCur))
         ) {
-          const bId = elementIdOf(beforeCur);
+          let diffIdx = -1;
+          let diffs = 0;
 
-          if (bId === null || bId !== elementIdOf(afterCur)) break;
-          if (!jsonEqual(nodeProps(beforeCur), nodeProps(afterCur))) break;
-
-          let diffIndex = -1;
-          let diffCount = 0;
-
-          for (let i = 0; i < beforeCur.children.length; i += 1) {
-            if (beforeCur.children[i] !== afterCur.children[i]) {
-              diffIndex = i;
-              diffCount += 1;
-              if (diffCount > 1) break;
+          for (let i = 0; i < bCur.children.length; i += 1) {
+            if (bCur.children[i] !== aCur.children[i]) {
+              diffIdx = i;
+              diffs += 1;
+              if (diffs > 1) break;
             }
           }
-
-          if (diffCount !== 1 || diffIndex === -1) break;
-
+          if (diffs !== 1 || diffIdx === -1) break;
           ancestors.unshift(
-            typeof beforeCur.type === 'string' ? beforeCur.type : 'element'
+            typeof bCur.type === 'string' ? bCur.type : 'element'
           );
-          descendedPath.push(diffIndex);
-          beforeCur = getDefined(beforeCur.children[diffIndex]);
-          afterCur = getDefined(afterCur.children[diffIndex]);
+          path.push(diffIdx);
+          bCur = getDefined(bCur.children[diffIdx]);
+          aCur = getDefined(aCur.children[diffIdx]);
         }
 
-        if (
-          descendedPath.length > 1 &&
-          isElementNode(beforeCur) &&
-          isElementNode(afterCur) &&
-          isTextBearingElement(beforeCur) &&
-          isTextBearingElement(afterCur) &&
-          beforeCur.children.every(isTextNode) &&
-          afterCur.children.every(isTextNode)
-        ) {
-          const targetId = elementIdOf(beforeCur);
+        const targetId = isElementNode(bCur) ? elementIdOf(bCur) : null;
 
-          if (targetId !== null && targetId === elementIdOf(afterCur)) {
-            const { isSetValued } = options;
-            const rootVal = only.root === 'main' ? null : only.root;
-            const elemType =
-              typeof beforeCur.type === 'string' ? beforeCur.type : 'element';
-            const leafSteps: V4Step[] = [];
-            const elemCtx = isSetValued
-              ? Object.freeze({
-                  ancestors,
-                  parent: ancestors[0] ?? null,
-                  path: descendedPath,
-                  placement: 'element' as const,
-                  root: rootVal,
-                  type: elemType,
-                })
-              : null;
-            const propDelta = propDeltaBetween(
-              nodeProps(beforeCur),
-              nodeProps(afterCur),
-              isSetValued && elemCtx
-                ? (key) => isSetValued(beforeCur, key, elemCtx)
+        if (
+          path.length > 1 &&
+          targetId !== null &&
+          isElementNode(bCur) &&
+          isElementNode(aCur) &&
+          targetId === elementIdOf(aCur) &&
+          isTextBearingElement(bCur) &&
+          isTextBearingElement(aCur) &&
+          bCur.children.every(isTextNode) &&
+          aCur.children.every(isTextNode)
+        ) {
+          const { isSetValued } = options;
+          const rootVal = only.root === 'main' ? null : only.root;
+          const type = typeof bCur.type === 'string' ? bCur.type : 'element';
+          const leafSteps: V4Step[] = [];
+          const elemCtx = isSetValued
+            ? Object.freeze({
+                ancestors,
+                parent: ancestors[0] ?? null,
+                path,
+                placement: 'element' as const,
+                root: rootVal,
+                type,
+              })
+            : null;
+          const propDelta = propDeltaBetween(
+            nodeProps(bCur),
+            nodeProps(aCur),
+            isSetValued && elemCtx
+              ? (key) => isSetValued(bCur, key, elemCtx)
+              : undefined
+          );
+
+          if (!isEmptyPropDelta(propDelta)) {
+            leafSteps.push({ ...propDelta, id: targetId, op: 'set_props' });
+          }
+          if (!jsonEqual(bCur.children, aCur.children)) {
+            const sample = bCur.children.find(isTextNode);
+            const textCtx =
+              isSetValued && sample
+                ? Object.freeze({
+                    ancestors,
+                    parent: type,
+                    path: [...path, 0],
+                    placement: 'text' as const,
+                    root: rootVal,
+                    type,
+                  })
+                : null;
+
+            extractTextElementDiff(
+              targetId,
+              bCur,
+              aCur,
+              leafSteps,
+              isSetValued && sample && textCtx
+                ? (key) => isSetValued(sample, key, textCtx)
                 : undefined
             );
-
-            if (!isEmptyPropDelta(propDelta)) {
-              leafSteps.push({ ...propDelta, id: targetId, op: 'set_props' });
-            }
-
-            if (!jsonEqual(beforeCur.children, afterCur.children)) {
-              const sampleText = beforeCur.children.find(isTextNode);
-              const textCtx =
-                isSetValued && sampleText
-                  ? Object.freeze({
-                      ancestors,
-                      parent: elemType,
-                      path: [...descendedPath, 0],
-                      placement: 'text' as const,
-                      root: rootVal,
-                      type: elemType,
-                    })
-                  : null;
-
-              extractTextElementDiff(
-                targetId,
-                beforeCur,
-                afterCur,
-                leafSteps,
-                isSetValued && sampleText && textCtx
-                  ? (key) => isSetValued(sampleText, key, textCtx)
-                  : undefined
-              );
-            }
-
-            return [...leafSteps, ...extractRegisterSteps(before, after)];
           }
+
+          return [...leafSteps, ...extractRegisterSteps(before, after)];
         }
       }
     }
@@ -2109,43 +1424,40 @@ const extractV4BetweenSparse = (
         miniAfterRoots[item.root] = getDefined(item.afterSlices[0]);
       }
     }
-
     for (const root of createdRoots) {
       const entry = getDefined(rootEntries.get(root));
-      const nodes = entry.afterIndex
+
+      miniAfterRoots[root] = entry.afterIndex
         ? entry.afterIndex.value
         : (readNamedRootChildren(after.roots, root) ?? []);
-
-      miniAfterRoots[root] = nodes;
     }
-
     for (const root of deletedRoots) {
       const entry = getDefined(rootEntries.get(root));
-      const nodes = entry.beforeIndex
+
+      miniBeforeRoots[root] = entry.beforeIndex
         ? entry.beforeIndex.value
         : (readNamedRootChildren(before.roots, root) ?? []);
-
-      miniBeforeRoots[root] = nodes;
     }
 
-    const miniBefore: JsonEditorValue = {
-      children: beforeMain,
-      ...(Object.keys(miniBeforeRoots).length > 0
-        ? { roots: miniBeforeRoots }
-        : {}),
-    };
-    const miniAfter: JsonEditorValue = {
-      children: afterMain,
-      ...(Object.keys(miniAfterRoots).length > 0
-        ? { roots: miniAfterRoots }
-        : {}),
-    };
-
-    const treeSteps = extractV4BetweenCore(miniBefore, miniAfter, {
-      allowPartialJoins: options.allowPartialJoins,
-      isSetValued: options.isSetValued,
-      rootOffsets: offsets,
-    });
+    const treeSteps = extractV4BetweenCore(
+      {
+        children: beforeMain,
+        ...(Object.keys(miniBeforeRoots).length > 0
+          ? { roots: miniBeforeRoots }
+          : {}),
+      },
+      {
+        children: afterMain,
+        ...(Object.keys(miniAfterRoots).length > 0
+          ? { roots: miniAfterRoots }
+          : {}),
+      },
+      {
+        allowPartialJoins: options.allowPartialJoins,
+        isSetValued: options.isSetValued,
+        rootOffsets: offsets,
+      }
+    );
 
     return [
       ...shiftTopLevelSteps(treeSteps, offsets),
@@ -2153,27 +1465,21 @@ const extractV4BetweenSparse = (
     ];
   }
 
-  // Multi-range case (e.g. two disjoint blocks updated in one root): if no
-  // element ID crosses between ranges or roots, diff each range independently
-  // without reading untouched blocks between them.
   if (createdRoots.length === 0 && deletedRoots.length === 0) {
-    const allBeforeSets: Array<Set<string>> = [];
-    const allAfterSets: Array<Set<string>> = [];
+    const allB: Array<Set<string>> = [];
+    const allA: Array<Set<string>> = [];
 
     for (const item of changedRoots) {
       for (let k = 0; k < item.beforeSlices.length; k += 1) {
-        allBeforeSets.push(collectAllIds(getDefined(item.beforeSlices[k])));
-        allAfterSets.push(collectAllIds(getDefined(item.afterSlices[k])));
+        allB.push(collectAllIds(getDefined(item.beforeSlices[k])));
+        allA.push(collectAllIds(getDefined(item.afterSlices[k])));
       }
     }
-
-    const crossSliceOverlap = allBeforeSets.some((bIds, i) =>
-      allAfterSets.some(
-        (aIds, j) => i !== j && [...bIds].some((id) => aIds.has(id))
-      )
+    const overlap = allB.some((bIds, i) =>
+      allA.some((aIds, j) => i !== j && [...bIds].some((id) => aIds.has(id)))
     );
 
-    if (!crossSliceOverlap) {
+    if (!overlap) {
       const steps: V4Step[] = [];
       const toMini = (
         root: string,
@@ -2186,23 +1492,27 @@ const extractV4BetweenSparse = (
       for (const item of changedRoots) {
         for (let k = 0; k < item.beforeSlices.length; k += 1) {
           const offset = getDefined(item.offsets[k]);
-          const offsets = new Map<string, number>();
+          const offsets =
+            offset !== 0
+              ? new Map([[item.root, offset]])
+              : new Map<string, number>();
 
-          if (offset !== 0) offsets.set(item.root, offset);
-          const rangeSteps = extractV4BetweenCore(
-            toMini(item.root, getDefined(item.beforeSlices[k])),
-            toMini(item.root, getDefined(item.afterSlices[k])),
-            {
-              allowPartialJoins: options.allowPartialJoins,
-              isSetValued: options.isSetValued,
-              rootOffsets: offsets,
-            }
+          steps.push(
+            ...shiftTopLevelSteps(
+              extractV4BetweenCore(
+                toMini(item.root, getDefined(item.beforeSlices[k])),
+                toMini(item.root, getDefined(item.afterSlices[k])),
+                {
+                  allowPartialJoins: options.allowPartialJoins,
+                  isSetValued: options.isSetValued,
+                  rootOffsets: offsets,
+                }
+              ),
+              offsets
+            )
           );
-
-          steps.push(...shiftTopLevelSteps(rangeSteps, offsets));
         }
       }
-
       steps.push(...extractRegisterSteps(before, after));
 
       return steps;
@@ -2216,18 +1526,23 @@ export const extractV4Between = (
   before: JsonEditorValue,
   after: JsonEditorValue,
   options: ExtractV4Options = {}
-): readonly V4Step[] => {
-  const sparse = extractV4BetweenSparse(before, after, options);
-
-  if (sparse !== null) return sparse;
-
-  return [
+): readonly V4Step[] =>
+  extractV4BetweenSparse(before, after, options) ?? [
     ...extractV4BetweenCore(before, after, {
       allowPartialJoins: options.allowPartialJoins,
       isSetValued: options.isSetValued,
     }),
     ...extractRegisterSteps(before, after),
   ];
+
+const plainTextSignature = (node: JsonElementNode): string => {
+  let out = '';
+
+  for (const child of node.children) {
+    out += isElementNode(child) ? '\uFFFC' : child.text;
+  }
+
+  return out;
 };
 
 const extractV4BetweenCore = (
@@ -2250,9 +1565,7 @@ const extractV4BetweenCore = (
   const afterRoots = new Set(visitRootNames(after.roots));
 
   for (const root of [...afterRoots].sort()) {
-    if (!beforeRoots.has(root)) {
-      emit({ op: 'create_root', root });
-    }
+    if (!beforeRoots.has(root)) emit({ op: 'create_root', root });
   }
 
   const afterIds = collectAllIdsInValue(after);
@@ -2283,75 +1596,37 @@ const extractV4BetweenCore = (
     }
   }
 
+  const hasSurvivingDescendant = (node: JsonElementNode): boolean =>
+    node.children.some((child) => {
+      if (!isElementNode(child)) return false;
+      const cid = elementIdOf(child);
+
+      return (
+        (cid !== null && afterIds.has(cid)) || hasSurvivingDescendant(child)
+      );
+    });
+
   const hasUnpreservedEndMark = (
     source: JsonElementNode,
     target: JsonElementNode
   ): boolean => {
-    const sourceAuthored = source.authored;
-
-    if (!Array.isArray(sourceAuthored)) return false;
-
+    if (!Array.isArray(source.authored)) return false;
     const targetAuthored = Array.isArray(target.authored)
       ? target.authored
       : [];
 
-    return sourceAuthored.some(
-      (entry) =>
-        typeof entry === 'object' &&
-        entry !== null &&
-        (entry as Record<string, unknown>).kind === 'end' &&
-        !targetAuthored.some((other) => jsonEqual(entry, other))
+    return source.authored.some(
+      (e) =>
+        isRecord(e) &&
+        e.kind === 'end' &&
+        !targetAuthored.some((other) => jsonEqual(e, other))
     );
   };
 
-  const plainTextSignature = (node: JsonElementNode): string => {
-    let out = '';
+  const findNextDeadTextBlock = (fromId: string) => {
+    let cursor = state.idMap.get(fromId);
 
-    for (const child of node.children) {
-      out += isElementNode(child) ? '\uFFFC' : child.text;
-    }
-
-    return out;
-  };
-
-  const hasSurvivingInlineInRange = (
-    node: JsonElementNode,
-    from: number,
-    to: number
-  ): boolean => {
-    let off = 0;
-
-    for (const child of node.children) {
-      if (isElementNode(child)) {
-        if (off >= from && off < to) {
-          const cid = elementIdOf(child);
-
-          if (cid !== null && afterIds.has(cid)) return true;
-        }
-        off += 1;
-      } else {
-        off += child.text.length;
-      }
-    }
-
-    return false;
-  };
-
-  const findNextDeadTextBlock = (
-    fromId: string
-  ): Readonly<{
-    descended: boolean;
-    isDirectSibling: boolean;
-    next: JsonElementNode;
-    nextId: string;
-  }> | null => {
-    const startLoc = state.idMap.get(fromId);
-
-    if (!startLoc) return null;
-
-    let cursor = startLoc;
-
-    while (true) {
+    while (cursor) {
       const siblings = cursor.parent
         ? cursor.parent.children
         : cursor.root === 'main'
@@ -2360,7 +1635,7 @@ const extractV4BetweenCore = (
 
       if (cursor.index + 1 < siblings.length) {
         let candidate: JsonNode = siblings[cursor.index + 1];
-        let direct = cursor === startLoc;
+        let direct = cursor === state.idMap.get(fromId);
         let descended = false;
 
         while (
@@ -2372,11 +1647,9 @@ const extractV4BetweenCore = (
           descended = true;
           candidate = candidate.children[0];
         }
-
         if (!isElementNode(candidate) || !isTextBearingElement(candidate)) {
           return null;
         }
-
         const nextId = elementIdOf(candidate);
 
         if (
@@ -2389,13 +1662,36 @@ const extractV4BetweenCore = (
 
         return { descended, isDirectSibling: direct, next: candidate, nextId };
       }
-
       if (cursor.parentId === null) return null;
-      const parentLoc = state.idMap.get(cursor.parentId);
-
-      if (!parentLoc) return null;
-      cursor = parentLoc;
+      cursor = state.idMap.get(cursor.parentId);
     }
+
+    return null;
+  };
+
+  const moveAdjacentAndJoin = (targetId: string, sourceId: string) => {
+    const curLoc = getDefined(state.idMap.get(targetId));
+    const srcLoc = state.idMap.get(sourceId);
+
+    if (!srcLoc) return false;
+    const direct =
+      srcLoc.parentId === curLoc.parentId &&
+      srcLoc.root === curLoc.root &&
+      srcLoc.index === curLoc.index + 1;
+
+    if (!direct) {
+      emit({
+        id: sourceId,
+        op: 'move_node',
+        to:
+          curLoc.parentId !== null
+            ? { id: curLoc.parentId, index: curLoc.index + 1 }
+            : { index: curLoc.index + 1, root: curLoc.root },
+      });
+    }
+    emit({ op: 'join_nodes', source: sourceId, target: targetId });
+
+    return true;
   };
 
   const detectJoins = (nodes: readonly JsonNode[]) => {
@@ -2408,7 +1704,6 @@ const extractV4BetweenCore = (
         i += 1;
         continue;
       }
-
       const currentId = elementIdOf(current);
 
       if (
@@ -2419,50 +1714,45 @@ const extractV4BetweenCore = (
         const afterTarget = getDefined(afterById.get(currentId));
 
         if (isTextBearingElement(afterTarget)) {
-          const targetAfterSig = plainTextSignature(afterTarget);
-          let currentSig = plainTextSignature(current);
+          const targetSig = plainTextSignature(afterTarget);
+          let curSig = plainTextSignature(current);
 
           while (true) {
             const found = findNextDeadTextBlock(currentId);
 
             if (!found) break;
-
             const { descended, isDirectSibling, next, nextId } = found;
-            const curLoc = getDefined(state.idMap.get(currentId));
             const nextSig = plainTextSignature(next);
 
-            // Check exact single-step or chained joins (e.g. aa | bb | cc -> aabbcc).
+            // Exact single or chained join (e.g. aa | bb | cc -> aabbcc).
             if (
-              targetAfterSig.startsWith(currentSig) &&
-              targetAfterSig.startsWith(nextSig, currentSig.length) &&
+              targetSig.startsWith(curSig) &&
+              targetSig.startsWith(nextSig, curSig.length) &&
               (nextSig.length > 0 ||
                 (isDirectSibling && current.type === next.type))
             ) {
-              let matchedLen = currentSig.length + nextSig.length;
-              let chainValid = matchedLen === targetAfterSig.length;
-              const chain: Array<typeof found> = [found];
-              let chainTailId = nextId;
+              let matched = curSig.length + nextSig.length;
+              const chain = [found];
+              let tailId = nextId;
 
-              while (!chainValid && matchedLen < targetAfterSig.length) {
-                const more = findNextDeadTextBlock(chainTailId);
+              while (matched < targetSig.length) {
+                const more = findNextDeadTextBlock(tailId);
 
                 if (!more) break;
                 const moreSig = plainTextSignature(more.next);
 
                 if (
-                  !targetAfterSig.startsWith(moreSig, matchedLen) ||
+                  !targetSig.startsWith(moreSig, matched) ||
                   (moreSig.length === 0 &&
                     !(more.isDirectSibling && current.type === more.next.type))
                 ) {
                   break;
                 }
                 chain.push(more);
-                matchedLen += moreSig.length;
-                chainTailId = more.nextId;
-                if (matchedLen === targetAfterSig.length) chainValid = true;
+                matched += moreSig.length;
+                tailId = more.nextId;
               }
-
-              if (chainValid) {
+              if (matched === targetSig.length) {
                 let emittedAny = false;
 
                 for (const item of chain) {
@@ -2475,36 +1765,17 @@ const extractV4BetweenCore = (
                     itemLoc.root === latestLoc.root &&
                     itemLoc.index === latestLoc.index + 1;
 
-                  if (!directNow) {
-                    if (
-                      afterParentIdById.get(currentId) !== latestLoc.parentId
-                    ) {
-                      break;
-                    }
-                    emit({
-                      id: item.nextId,
-                      op: 'move_node',
-                      to:
-                        latestLoc.parentId !== null
-                          ? {
-                              id: latestLoc.parentId,
-                              index: latestLoc.index + 1,
-                            }
-                          : {
-                              index: latestLoc.index + 1,
-                              root: latestLoc.root,
-                            },
-                    });
+                  if (
+                    !directNow &&
+                    afterParentIdById.get(currentId) !== latestLoc.parentId
+                  ) {
+                    break;
                   }
-                  emit({
-                    op: 'join_nodes',
-                    source: item.nextId,
-                    target: currentId,
-                  });
-                  emittedAny = true;
+                  emittedAny =
+                    moveAdjacentAndJoin(currentId, item.nextId) || emittedAny;
                 }
                 if (emittedAny) {
-                  currentSig = plainTextSignature(
+                  curSig = plainTextSignature(
                     getDefined(state.idMap.get(currentId)).node
                   );
                   continue;
@@ -2512,132 +1783,103 @@ const extractV4BetweenCore = (
               }
             }
 
+            // Middle-insertion join (e.g. AA | BB -> AA!BB).
+            if (
+              !descended &&
+              curSig.length > 0 &&
+              nextSig.length > 0 &&
+              targetSig.length > curSig.length + nextSig.length &&
+              targetSig.startsWith(curSig) &&
+              targetSig.endsWith(nextSig) &&
+              !curSig.includes('\uFFFC') &&
+              !nextSig.includes('\uFFFC') &&
+              !targetSig.includes('\uFFFC') &&
+              !hasUnpreservedEndMark(next, afterTarget)
+            ) {
+              emit({
+                offset: curSig.length,
+                op: 'insert_text',
+                target: currentId,
+                text: targetSig.slice(
+                  curSig.length,
+                  targetSig.length - nextSig.length
+                ),
+              });
+              moveAdjacentAndJoin(currentId, nextId);
+              curSig = plainTextSignature(
+                getDefined(state.idMap.get(currentId)).node
+              );
+              continue;
+            }
+
+            // Partial join when explicitly requested (e.g. authored cross-block delete).
             if (
               options.allowPartialJoins &&
               !descended &&
-              currentSig.length > 0 &&
+              curSig.length > 0 &&
               nextSig.length > 0 &&
-              targetAfterSig.length > 0 &&
-              targetAfterSig.length < currentSig.length + nextSig.length &&
-              !currentSig.includes('\uFFFC') &&
+              targetSig.length > 0 &&
+              targetSig.length < curSig.length + nextSig.length &&
+              !curSig.includes('\uFFFC') &&
               !nextSig.includes('\uFFFC') &&
-              !targetAfterSig.includes('\uFFFC') &&
+              !targetSig.includes('\uFFFC') &&
               !hasUnpreservedEndMark(next, afterTarget)
             ) {
-              let prefixLen = 0;
-              const maxPrefix = Math.min(
-                currentSig.length,
-                targetAfterSig.length
-              );
+              let pLen = 0;
 
               while (
-                prefixLen < maxPrefix &&
-                currentSig.charCodeAt(prefixLen) ===
-                  targetAfterSig.charCodeAt(prefixLen)
+                pLen < Math.min(curSig.length, targetSig.length) &&
+                curSig.charCodeAt(pLen) === targetSig.charCodeAt(pLen)
               ) {
-                prefixLen += 1;
+                pLen += 1;
               }
-
-              let suffixLen = 0;
-              const maxSuffix = Math.min(nextSig.length, targetAfterSig.length);
+              let sLen = 0;
 
               while (
-                suffixLen < maxSuffix &&
-                nextSig.charCodeAt(nextSig.length - 1 - suffixLen) ===
-                  targetAfterSig.charCodeAt(
-                    targetAfterSig.length - 1 - suffixLen
-                  )
+                sLen < Math.min(nextSig.length, targetSig.length) &&
+                nextSig.charCodeAt(nextSig.length - 1 - sLen) ===
+                  targetSig.charCodeAt(targetSig.length - 1 - sLen)
               ) {
-                suffixLen += 1;
+                sLen += 1;
               }
-
               if (
-                prefixLen > 0 &&
-                suffixLen > 0 &&
-                prefixLen < currentSig.length &&
-                prefixLen < targetAfterSig.length &&
-                prefixLen + suffixLen >= targetAfterSig.length
+                pLen > 0 &&
+                sLen > 0 &&
+                pLen < curSig.length &&
+                pLen < targetSig.length &&
+                pLen + sLen >= targetSig.length
               ) {
-                const keepPrefix = prefixLen;
-                const keepSuffix = targetAfterSig.length - keepPrefix;
+                const keepSuffix = targetSig.length - pLen;
 
-                if (
-                  !hasSurvivingInlineInRange(
-                    curLoc.node,
-                    keepPrefix,
-                    currentSig.length
-                  ) &&
-                  !hasSurvivingInlineInRange(
-                    next,
-                    0,
-                    nextSig.length - keepSuffix
-                  )
-                ) {
+                emit({
+                  length: curSig.length - pLen,
+                  offset: pLen,
+                  op: 'delete_text',
+                  target: currentId,
+                });
+                if (keepSuffix < nextSig.length) {
                   emit({
-                    length: currentSig.length - keepPrefix,
-                    offset: keepPrefix,
+                    length: nextSig.length - keepSuffix,
+                    offset: 0,
                     op: 'delete_text',
-                    target: currentId,
+                    target: nextId,
                   });
-                  if (keepSuffix < nextSig.length) {
-                    emit({
-                      length: nextSig.length - keepSuffix,
-                      offset: 0,
-                      op: 'delete_text',
-                      target: nextId,
-                    });
-                  }
-                  if (!isDirectSibling) {
-                    emit({
-                      id: nextId,
-                      op: 'move_node',
-                      to:
-                        curLoc.parentId !== null
-                          ? { id: curLoc.parentId, index: curLoc.index + 1 }
-                          : { index: curLoc.index + 1, root: curLoc.root },
-                    });
-                  }
-                  emit({
-                    op: 'join_nodes',
-                    source: nextId,
-                    target: currentId,
-                  });
-                  currentSig = targetAfterSig;
                 }
+                moveAdjacentAndJoin(currentId, nextId);
+                curSig = targetSig;
               }
             }
-
             break;
           }
         }
       }
+      const refreshed = nodes[i];
 
-      if (i < nodes.length) {
-        const refreshed = nodes[i];
-
-        if (isElementNode(refreshed)) detectJoins(refreshed.children);
+      if (refreshed && isElementNode(refreshed)) {
+        detectJoins(refreshed.children);
       }
       i += 1;
     }
-  };
-
-  // 1. Remove elements in `before` that do not exist in `after` (top-down so
-  //    removing a dead container drops its dead descendants in one step, while
-  //    preserving any surviving descendants by skipping dead containers that
-  //    still hold live descendants until those descendants move out).
-  const hasSurvivingDescendant = (node: JsonElementNode): boolean => {
-    for (const child of node.children) {
-      if (!isElementNode(child)) continue;
-      const cid = elementIdOf(child);
-
-      if (
-        (cid !== null && afterIds.has(cid)) ||
-        hasSurvivingDescendant(child)
-      ) {
-        return true;
-      }
-    }
-    return false;
   };
 
   detectJoins(state.children);
@@ -2653,9 +1895,7 @@ const extractV4BetweenCore = (
       const id = elementIdOf(node);
 
       if (id !== null && !afterIds.has(id) && !hasSurvivingDescendant(node)) {
-        if (state.idMap.has(id)) {
-          emit({ id, op: 'remove_node' });
-        }
+        if (state.idMap.has(id)) emit({ id, op: 'remove_node' });
         continue;
       }
       if (isTextBearingElement(node) && id !== null && afterIds.has(id)) {
@@ -2678,12 +1918,8 @@ const extractV4BetweenCore = (
           }
           const inlineText = plainTextSignature(child);
 
-          if (inlineText.length > 0 && afterSig.includes(inlineText)) {
-            continue;
-          }
-          if (state.idMap.has(cid)) {
-            emit({ id: cid, op: 'remove_node' });
-          }
+          if (inlineText.length > 0 && afterSig.includes(inlineText)) continue;
+          if (state.idMap.has(cid)) emit({ id: cid, op: 'remove_node' });
         }
         continue;
       }
@@ -2711,131 +1947,122 @@ const extractV4BetweenCore = (
         state.idMap.has(currentId)
       ) {
         const stateLoc = getDefined(state.idMap.get(currentId));
-        const curSig = plainTextSignature(stateLoc.node);
-        const leftSig = plainTextSignature(current);
+        const next = targetNodes[i + 1];
 
-        if (isTextBearingElement(stateLoc.node)) {
-          const next = targetNodes[i + 1];
+        if (
+          isTextBearingElement(stateLoc.node) &&
+          next &&
+          isElementNode(next) &&
+          isTextBearingElement(next)
+        ) {
+          const nextId = elementIdOf(next);
 
-          if (next && isElementNode(next) && isTextBearingElement(next)) {
-            const nextId = elementIdOf(next);
+          if (nextId !== null && !state.idMap.has(nextId)) {
+            const curSig = plainTextSignature(stateLoc.node);
+            const leftSig = plainTextSignature(current);
+            const rightSig = plainTextSignature(next);
+            let splitAt = -1;
+            let restorePrefix = 0;
 
-            if (nextId !== null && !state.idMap.has(nextId)) {
-              const rightSig = plainTextSignature(next);
-              let splitAt = -1;
-              let restoreNextPrefixLen = 0;
+            if (
+              leftSig.length < curSig.length &&
+              rightSig.length > 0 &&
+              curSig === leftSig + rightSig
+            ) {
+              splitAt = leftSig.length;
+            } else if (
+              !curSig.includes('\uFFFC') &&
+              !rightSig.includes('\uFFFC') &&
+              curSig.length > 1 &&
+              curSig.length < leftSig.length + rightSig.length
+            ) {
+              let pLen = 0;
 
+              while (
+                pLen < Math.min(curSig.length, leftSig.length) &&
+                curSig.charCodeAt(pLen) === leftSig.charCodeAt(pLen)
+              ) {
+                pLen += 1;
+              }
+              let sLen = 0;
+
+              while (
+                sLen < Math.min(curSig.length, rightSig.length) &&
+                curSig.charCodeAt(curSig.length - 1 - sLen) ===
+                  rightSig.charCodeAt(rightSig.length - 1 - sLen)
+              ) {
+                sLen += 1;
+              }
               if (
-                leftSig.length < curSig.length &&
-                curSig.startsWith(leftSig) &&
-                rightSig.length > 0 &&
-                curSig === leftSig + rightSig
+                pLen > 0 &&
+                sLen > 0 &&
+                pLen < curSig.length &&
+                sLen < curSig.length &&
+                pLen + sLen === curSig.length
               ) {
-                splitAt = leftSig.length;
-              } else if (
-                !curSig.includes('\uFFFC') &&
-                !rightSig.includes('\uFFFC') &&
-                curSig.length > 1 &&
-                curSig.length < leftSig.length + rightSig.length
-              ) {
-                let prefixLen = 0;
-                const maxPrefix = Math.min(curSig.length, leftSig.length);
+                splitAt = pLen;
+                restorePrefix = rightSig.length - sLen;
+              }
+            }
 
-                while (
-                  prefixLen < maxPrefix &&
-                  curSig.charCodeAt(prefixLen) === leftSig.charCodeAt(prefixLen)
-                ) {
-                  prefixLen += 1;
-                }
+            if (splitAt !== -1) {
+              const beforeProps = nodeProps(stateLoc.node);
+              const splitProps: JsonRecord = {};
 
-                let suffixLen = 0;
-                const maxSuffix = Math.min(curSig.length, rightSig.length);
-
-                while (
-                  suffixLen < maxSuffix &&
-                  curSig.charCodeAt(curSig.length - 1 - suffixLen) ===
-                    rightSig.charCodeAt(rightSig.length - 1 - suffixLen)
-                ) {
-                  suffixLen += 1;
-                }
-
+              for (const [k, v] of Object.entries(nodeProps(next))) {
                 if (
-                  prefixLen > 0 &&
-                  suffixLen > 0 &&
-                  prefixLen < curSig.length &&
-                  suffixLen < curSig.length &&
-                  prefixLen + suffixLen === curSig.length
+                  k !== 'id' &&
+                  k !== 'children' &&
+                  !jsonEqual(beforeProps[k], v)
                 ) {
-                  splitAt = prefixLen;
-                  restoreNextPrefixLen = rightSig.length - suffixLen;
+                  splitProps[k] = cloneJson(v);
                 }
               }
+              emit({
+                at: splitAt,
+                id: currentId,
+                newId: nextId,
+                op: 'split_node',
+                ...(Object.keys(splitProps).length > 0
+                  ? { props: splitProps }
+                  : {}),
+              });
+              if (restorePrefix > 0) {
+                const nextUnits = toV4TextStream(next.children).units;
 
-              if (splitAt !== -1) {
-                const beforeProps = nodeProps(stateLoc.node);
-                const nextProps = nodeProps(next);
-                const splitProps: JsonRecord = {};
+                for (let cursor = 0; cursor < restorePrefix;) {
+                  const unit = nextUnits[cursor];
 
-                for (const [k, v] of Object.entries(nextProps)) {
-                  if (k === 'id' || k === 'children') continue;
-                  if (!jsonEqual(beforeProps[k], v)) {
-                    splitProps[k] = cloneJson(v);
+                  if (unit?.kind !== 'char') break;
+                  const { marks } = unit;
+                  let text = unit.ch;
+                  let end = cursor + 1;
+
+                  while (
+                    end < restorePrefix &&
+                    nextUnits[end]?.kind === 'char' &&
+                    jsonEqual((nextUnits[end] as typeof unit).marks, marks)
+                  ) {
+                    text += (nextUnits[end] as typeof unit).ch;
+                    end += 1;
                   }
-                }
-                emit({
-                  at: splitAt,
-                  id: currentId,
-                  newId: nextId,
-                  op: 'split_node',
-                  ...(Object.keys(splitProps).length > 0
-                    ? { props: splitProps }
-                    : {}),
-                });
-                if (restoreNextPrefixLen > 0) {
-                  const nextStream = toV4TextStream(next.children);
-                  let cursor = 0;
-
-                  while (cursor < restoreNextPrefixLen) {
-                    const unit = nextStream.units[cursor];
-
-                    if (unit?.kind !== 'char') break;
-                    const { marks } = unit;
-                    let text = unit.ch;
-                    let end = cursor + 1;
-
-                    while (end < restoreNextPrefixLen) {
-                      const nextUnit = nextStream.units[end];
-
-                      if (
-                        nextUnit?.kind !== 'char' ||
-                        !jsonEqual(nextUnit.marks, marks)
-                      ) {
-                        break;
-                      }
-                      text += nextUnit.ch;
-                      end += 1;
-                    }
-                    emit({
-                      ...(Object.keys(marks).length > 0
-                        ? { marks: cloneJson(marks) }
-                        : {}),
-                      offset: cursor,
-                      op: 'insert_text',
-                      target: nextId,
-                      text,
-                    });
-                    cursor = end;
-                  }
+                  emit({
+                    ...(Object.keys(marks).length > 0
+                      ? { marks: cloneJson(marks) }
+                      : {}),
+                    offset: cursor,
+                    op: 'insert_text',
+                    target: nextId,
+                    text,
+                  });
+                  cursor = end;
                 }
               }
             }
           }
         }
       }
-
-      if (!isTextBearingElement(current)) {
-        detectSplits(current.children);
-      }
+      if (!isTextBearingElement(current)) detectSplits(current.children);
     }
   };
 
@@ -2846,7 +2073,58 @@ const extractV4BetweenCore = (
     if (rootNodes) detectSplits(rootNodes);
   }
 
-  // 2. Reconcile each root and element top-down to match `after`.
+  const emitElementProps = (
+    id: string,
+    currentNode: JsonElementNode,
+    targetNode: JsonElementNode,
+    rootName: string,
+    path: readonly number[]
+  ) => {
+    const { isSetValued } = options;
+    const ctx = isSetValued
+      ? buildV4PropertyContext(state, id, rootName, path, 'element')
+      : null;
+    const delta = propDeltaBetween(
+      nodeProps(currentNode),
+      nodeProps(targetNode),
+      isSetValued && ctx
+        ? (key) => isSetValued(currentNode, key, ctx)
+        : undefined
+    );
+
+    if (!isEmptyPropDelta(delta)) emit({ ...delta, id, op: 'set_props' });
+  };
+
+  const emitTextDiff = (
+    id: string,
+    current: JsonElementNode,
+    target: JsonElementNode,
+    rootName: string,
+    nodePath: readonly number[],
+    liveIds?: ReadonlyMap<string, unknown>
+  ) => {
+    if (jsonEqual(current.children, target.children)) return;
+    const { isSetValued } = options;
+    const textSteps: V4Step[] = [];
+    const sample = current.children.find(isTextNode);
+    const ctx =
+      isSetValued && sample
+        ? buildV4PropertyContext(state, id, rootName, [...nodePath, 0], 'text')
+        : null;
+
+    extractTextElementDiff(
+      id,
+      current,
+      target,
+      textSteps,
+      isSetValued && sample && ctx
+        ? (key) => isSetValued(sample, key, ctx)
+        : undefined,
+      liveIds
+    );
+    for (const textStep of textSteps) emit(textStep);
+  };
+
   const reconcileElementList = (
     containerPlace: (index: number) => V4Place,
     parentId: string | null,
@@ -2856,7 +2134,7 @@ const extractV4BetweenCore = (
   ) => {
     const findDeadDirectChildAncestor = (
       loc: NonNullable<ReturnType<typeof state.idMap.get>>
-    ): Readonly<{ id: string; index: number }> | null => {
+    ) => {
       if (loc.root !== rootName) return null;
       let cur = loc;
 
@@ -2883,21 +2161,19 @@ const extractV4BetweenCore = (
       return null;
     };
 
-    const deferredDeadContainerIds = new Set<string>();
-    const pruneEmptiedDeadContainers = (extraDeadId: string | null) => {
-      const candidates = new Set(deferredDeadContainerIds);
+    const deferredDead = new Set<string>();
+    const pruneEmptiedDead = (extraId: string | null) => {
+      const candidates =
+        extraId !== null ? new Set([...deferredDead, extraId]) : deferredDead;
 
-      if (extraDeadId !== null) candidates.add(extraDeadId);
-      for (const deadId of candidates) {
+      for (const deadId of [...candidates]) {
         const deadLoc = state.idMap.get(deadId);
 
         if (!deadLoc) {
-          deferredDeadContainerIds.delete(deadId);
-          continue;
-        }
-        if (!hasSurvivingDescendant(deadLoc.node)) {
+          deferredDead.delete(deadId);
+        } else if (!hasSurvivingDescendant(deadLoc.node)) {
           emit({ id: deadId, op: 'remove_node' });
-          deferredDeadContainerIds.delete(deadId);
+          deferredDead.delete(deadId);
         }
       }
     };
@@ -2910,7 +2186,6 @@ const extractV4BetweenCore = (
       const targetNode = getDefined(targetNodes[targetIndex]);
 
       if (!isElementNode(targetNode)) continue;
-
       const targetId = elementIdOf(targetNode);
 
       if (targetId === null) {
@@ -2919,9 +2194,6 @@ const extractV4BetweenCore = (
 
       let existing = state.idMap.get(targetId);
 
-      // A text stream always keeps its text leaves, so no v4 step safely turns
-      // a text block into a block container or back without corrupting forward
-      // or inverted steps: that id is removed and reinserted.
       if (
         existing &&
         isTextBearingElement(existing.node) !== isTextBearingElement(targetNode)
@@ -2933,28 +2205,21 @@ const extractV4BetweenCore = (
       let rescuedDeadId: string | null = null;
 
       if (!existing) {
-        const insertIndex = targetIndex + deferredDeadContainerIds.size;
-        const stripped = stripLiveDescendants(targetNode, state.idMap);
-
         emit({
-          node: stripped,
+          node: stripLiveDescendants(targetNode, state.idMap),
           op: 'insert_node',
-          to: containerPlace(insertIndex),
+          to: containerPlace(targetIndex + deferredDead.size),
         });
       } else {
         const deadAncestor = findDeadDirectChildAncestor(existing);
 
         if (deadAncestor !== null) {
           rescuedDeadId = deadAncestor.id;
-          if (
-            deadAncestor.index ===
-            targetIndex + deferredDeadContainerIds.size
-          ) {
-            deferredDeadContainerIds.add(deadAncestor.id);
+          if (deadAncestor.index === targetIndex + deferredDead.size) {
+            deferredDead.add(deadAncestor.id);
           }
         }
-
-        const insertIndex = targetIndex + deferredDeadContainerIds.size;
+        const insertIndex = targetIndex + deferredDead.size;
         const sameParent =
           existing.root === rootName &&
           (existing.parent === null
@@ -2970,104 +2235,46 @@ const extractV4BetweenCore = (
         }
       }
 
-      const currentLoc = getDefined(state.idMap.get(targetId));
       const rootOffset =
         parentPath.length === 0 ? (options.rootOffsets?.get(rootName) ?? 0) : 0;
       const path = [...parentPath, targetIndex + rootOffset];
-      const { isSetValued } = options;
-      const elementPropContext = isSetValued
-        ? buildV4PropertyContext(state, targetId, rootName, path, 'element')
-        : null;
-      const propDelta = propDeltaBetween(
-        nodeProps(currentLoc.node),
-        nodeProps(targetNode),
-        isSetValued && elementPropContext
-          ? (key) => isSetValued(currentLoc.node, key, elementPropContext)
-          : undefined
+
+      emitElementProps(
+        targetId,
+        getDefined(state.idMap.get(targetId)).node,
+        targetNode,
+        rootName,
+        path
       );
 
-      if (!isEmptyPropDelta(propDelta)) {
-        emit({ ...propDelta, id: targetId, op: 'set_props' });
-      }
-
       if (isTextBearingElement(targetNode)) {
-        // First ensure any surviving inline elements that belong inside
-        // `targetNode` are present, and any dead inline children are removed.
-        const currentNode = getDefined(state.idMap.get(targetId)).node;
-
-        const emitTextDiff = (
-          id: string,
-          current: JsonElementNode,
-          target: JsonElementNode,
-          nodePath: readonly number[],
-          liveIds?: ReadonlyMap<string, unknown>
-        ) => {
-          if (jsonEqual(current.children, target.children)) return;
-          const textSteps: V4Step[] = [];
-          const sample = current.children.find(isTextNode);
-          const ctx =
-            isSetValued && sample
-              ? buildV4PropertyContext(
-                  state,
-                  id,
-                  rootName,
-                  [...nodePath, 0],
-                  'text'
-                )
-              : null;
-
-          extractTextElementDiff(
-            id,
-            current,
-            target,
-            textSteps,
-            isSetValued && sample && ctx
-              ? (key) => isSetValued(sample, key, ctx)
-              : undefined,
-            liveIds
-          );
-          for (const textStep of textSteps) emit(textStep);
-        };
-
-        emitTextDiff(targetId, currentNode, targetNode, path, state.idMap);
-
-        // Reconcile inline elements inside `targetNode` (props + text).
-        const inlineAfter = targetNode.children.filter(isElementNode);
-
-        for (const inlineTarget of inlineAfter) {
+        emitTextDiff(
+          targetId,
+          getDefined(state.idMap.get(targetId)).node,
+          targetNode,
+          rootName,
+          path,
+          state.idMap
+        );
+        for (const inlineTarget of targetNode.children.filter(isElementNode)) {
           const inlineId = elementIdOf(inlineTarget);
+          const inlineLoc = inlineId ? state.idMap.get(inlineId) : undefined;
 
-          if (!inlineId) continue;
-          const inlineLoc = state.idMap.get(inlineId);
-
-          if (!inlineLoc) continue;
-
+          if (!inlineId || !inlineLoc) continue;
           const inlinePath = [...path, inlineLoc.index];
-          const inlinePropContext = isSetValued
-            ? buildV4PropertyContext(
-                state,
-                inlineId,
-                rootName,
-                inlinePath,
-                'element'
-              )
-            : null;
-          const inlinePropDelta = propDeltaBetween(
-            nodeProps(inlineLoc.node),
-            nodeProps(inlineTarget),
-            isSetValued && inlinePropContext
-              ? (key) => isSetValued(inlineLoc.node, key, inlinePropContext)
-              : undefined
+
+          emitElementProps(
+            inlineId,
+            inlineLoc.node,
+            inlineTarget,
+            rootName,
+            inlinePath
           );
-
-          if (!isEmptyPropDelta(inlinePropDelta)) {
-            emit({ ...inlinePropDelta, id: inlineId, op: 'set_props' });
-          }
-
           emitTextDiff(
             inlineId,
             getDefined(state.idMap.get(inlineId)).node,
             inlineTarget,
+            rootName,
             inlinePath
           );
         }
@@ -3080,19 +2287,15 @@ const extractV4BetweenCore = (
           path
         );
       }
-
-      pruneEmptiedDeadContainers(rescuedDeadId);
+      pruneEmptiedDead(rescuedDeadId);
     }
 
-    // Remove any trailing dead elements left in this container.
     const containerList =
       parentId === null
         ? (readDocumentRootChildren(state, rootName) ?? [])
         : getDefined(state.idMap.get(parentId)).node.children;
     const targetIds = new Set(
-      targetNodes
-        .map((n) => elementIdOf(n))
-        .filter((id): id is string => id !== null)
+      targetNodes.map(elementIdOf).filter((id): id is string => id !== null)
     );
 
     for (const leftover of [...containerList]) {
@@ -3116,7 +2319,6 @@ const extractV4BetweenCore = (
     'main',
     []
   );
-
   for (const root of [...afterRoots].sort()) {
     const rootNodes = readNamedRootChildren(after.roots, root);
 
@@ -3130,19 +2332,13 @@ const extractV4BetweenCore = (
       );
     }
   }
-
-  // 3. Remove any remaining dead containers whose live descendants have moved out.
   for (const [id] of [...state.idMap]) {
     if (!afterIds.has(id) && state.idMap.has(id)) {
       emit({ id, op: 'remove_node' });
     }
   }
-
-  // 4. Delete roots removed in `after`.
   for (const root of [...beforeRoots].sort()) {
-    if (!afterRoots.has(root)) {
-      emit({ op: 'delete_root', root });
-    }
+    if (!afterRoots.has(root)) emit({ op: 'delete_root', root });
   }
 
   return steps;

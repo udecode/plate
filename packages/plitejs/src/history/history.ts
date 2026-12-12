@@ -49,8 +49,8 @@ export type HistoryJSON = Readonly<{
   redos: readonly unknown[];
   schema: EditorSchemaIdentity;
   undos: readonly unknown[];
-  /** 8 for every history this build saves (carrying v4 DocumentChangeJson). */
-  version: 8;
+  /** 9 for every history this build saves (carrying v4 DocumentChangeJson without positional carried runs). */
+  version: 9;
 }>;
 
 const isSelection = (value: unknown): value is Selection =>

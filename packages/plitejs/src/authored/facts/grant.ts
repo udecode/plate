@@ -1,6 +1,7 @@
 import {
   bindV4DocumentChange,
-  DocumentChange,
+  createV4DocumentChange,
+  type DocumentChange,
   getInternalDocumentChangeRecords,
   getV4RecordSteps,
   getV4Steps,
@@ -1042,7 +1043,10 @@ const compoundResidualChangeOf = (
     if (steps.length === 0) return composed;
 
     const residual = withDocumentChangeRecords(
-      bindV4DocumentChange(DocumentChange.fromJSON({ steps, version: 4 }), mid),
+      bindV4DocumentChange(
+        createV4DocumentChange(steps, { authoritative: false }),
+        mid
+      ),
       getInternalDocumentChangeRecords(composed)
     );
 
@@ -1297,10 +1301,8 @@ const replayCompoundAtHead = (
     const gridSpec = gridSchemaSpecOf(schema);
     const isSetValued = setValuedFromSchema(schema);
     const rebaseOpts = {
-      crossedMoves: 'first-wins' as const,
       gridSpec,
       isSetValued,
-      keepEqualInserts: true,
     };
 
     // Transport boundGap across W via two-sided v4 rebase (never invert W).

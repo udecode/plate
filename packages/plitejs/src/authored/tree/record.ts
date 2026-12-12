@@ -16,15 +16,6 @@ import {
 } from '../../core/change/document-index';
 import { type JsonRecord, jsonEqual } from '../../core/change/json';
 import {
-  type Carry,
-  type ChangeFacts,
-  composeRoot,
-  NO_ROOT_FACTS,
-  recorded as recordedChangeFacts,
-  type RootFacts,
-  sortedRootFacts,
-} from '../../core/change/record';
-import {
   applyPropertyModifications,
   mapRootChangePositionBackward,
   RootChange,
@@ -224,7 +215,6 @@ type RecordedTextStrike = Readonly<{
 type AuthoredRecordResult = Readonly<{
   anchorChange: (plainAfter: (root: string) => DocumentIndex) => DocumentChange;
   change: DocumentChange;
-  facts?: ChangeFacts;
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
   /**
    * Map a position in the plain draft after the last step into the recorded
@@ -754,7 +744,7 @@ const changesAlone = (
       !getInternalDocumentRootChange(other.change, root)
   );
 
-export const changesOnlyProperties = (step: RootChange) =>
+const changesOnlyProperties = (step: RootChange) =>
   step.sections.every((value, index) => index % 2 === 0 || value < 0);
 
 /**
@@ -1902,7 +1892,6 @@ const compositionLanding = (
 type RootFold = {
   breaks: readonly ProjectionBreak[];
   composed: RootChange | null;
-  facts: RootFacts;
   frameChange: RootChange | null;
   frameIndex: DocumentIndex | null;
   index: DocumentIndex;
@@ -2012,11 +2001,10 @@ const recordSteps = (
     input.deleteRoots.size === 0 &&
     input.followed.size === 0 &&
     input.steps.every(
-      (step) => step.origin === 'move' && step.facts.kind === 'recorded'
+      (step) => step.origin === 'move' && step.move?.role !== 'landing'
     );
   let storesMoves = canStoreMoves;
   let storedAnyMove = false;
-  let factsLost = !canStoreMoves;
   const foldOf = (root: string) => {
     let fold = folds.get(root);
 
@@ -2026,7 +2014,6 @@ const recordSteps = (
       fold = {
         breaks: [],
         composed: null,
-        facts: NO_ROOT_FACTS,
         frameChange: null,
         frameIndex: null,
         index: created
@@ -2072,18 +2059,9 @@ const recordSteps = (
   const foldIn = (
     fold: RootFold,
     change: RootChange | null,
-    reusing?: Readonly<{ root: string; step: DraftStep }>,
-    moveFacts?: RootFacts | null
+    reusing?: Readonly<{ root: string; step: DraftStep }>
   ) => {
     if (!change) return;
-    if (!factsLost) {
-      const nextFacts = moveFacts ?? NO_ROOT_FACTS;
-
-      if (!fold.composed) fold.facts = nextFacts;
-      else if (nextFacts !== NO_ROOT_FACTS || !changesOnlyProperties(change)) {
-        fold.facts = composeRoot(fold.composed, fold.facts, change, nextFacts);
-      }
-    }
     fold.index = reusing
       ? applyReusingStep(reusing.step, reusing.root, fold.index, change)
       : change.apply(fold.index);
@@ -2510,7 +2488,7 @@ const recordSteps = (
         let recorded: RootChange;
         let mapRecorded: PosMap = identity;
         let copies: readonly MovedCopy[] = [];
-        let moveFacts: RootFacts | null = null;
+        let storedMove = false;
 
         // A migration is not the writer's edit, and a created root is never
         // pending, so both apply as written.
@@ -2566,8 +2544,7 @@ const recordSteps = (
 
           recorded = result.change;
           mapRecorded = result.mapPosition;
-          ({ copies } = result);
-          moveFacts = result.facts;
+          ({ copies, storedMove } = result);
           fold.leftward = result.leftward;
           writtenPlain &&= result.writtenPlain;
           exactPlain &&=
@@ -2627,7 +2604,7 @@ const recordSteps = (
           }
         }
         if (storesMoves) {
-          if (moveFacts !== null) {
+          if (storedMove) {
             storedAnyMove = true;
           } else if (storedAnyMove) {
             throw new MixedMovesError(
@@ -2635,7 +2612,6 @@ const recordSteps = (
             );
           } else {
             storesMoves = false;
-            factsLost = true;
           }
         }
         fold.touched = true;
@@ -2645,12 +2621,7 @@ const recordSteps = (
         }
         const composedBefore = fold.composed;
 
-        foldIn(
-          fold,
-          recorded.empty ? null : recorded,
-          { root, step },
-          moveFacts
-        );
+        foldIn(fold, recorded.empty ? null : recorded, { root, step });
         if (carried && copies.length > 0) {
           foldIn(
             fold,
@@ -2834,14 +2805,10 @@ const recordSteps = (
 
   const changes = new Map<string, RootChange>();
   const indexedAfter = new Map<string, DocumentIndex>();
-  const told: Array<readonly [string, RootFacts]> = [];
 
   for (const [root, fold] of folds) {
     if (fold.composed && !fold.composed.empty) {
       changes.set(root, fold.composed);
-      if (!factsLost && fold.facts.carries.length > 0) {
-        told.push([root, fold.facts]);
-      }
     }
     if (!input.deleteRoots.has(root)) indexedAfter.set(root, fold.index);
   }
@@ -2867,11 +2834,10 @@ const recordSteps = (
       createRoots: input.createRoots,
       deleteRoots: input.deleteRoots,
     }),
-    ...(told.length > 0 ? { facts: recordedChangeFacts(told) } : {}),
     indexedAfter,
     mapPosition: (root, position, assoc, caret = true) =>
       folds.get(root)?.map(position, assoc, caret) ?? position,
-    exactPlain: exactPlain && told.length === 0,
+    exactPlain: exactPlain && !storedAnyMove,
     textStrike: recordedStrike === 'invalid' ? null : recordedStrike,
     writtenPlain,
   };
@@ -3420,12 +3386,12 @@ class RootRecorder {
       exactPlain = false;
     }
     const recorded = RootChange.create(this.index, this.sections());
-    const carries: Carry[] = [];
+    let storedMove = false;
     const copies = this.copies.map(
       ({ at, from, offset, stored, to }): MovedCopy => {
         const mapped = getDefined(recorded.mapPos(at, -1)) + offset;
 
-        if (stored) carries.push([mapped, from, to - from]);
+        if (stored) storedMove = true;
 
         return { at: mapped, from, to };
       }
@@ -3435,10 +3401,7 @@ class RootRecorder {
       change: recorded,
       copies,
       exactPlain,
-      facts:
-        carries.length > 0
-          ? sortedRootFacts({ carries, heirs: [], merges: [] })
-          : null,
+      storedMove,
       leftward:
         this.pieces.findLast((piece) => piece.kind === 'removed')?.leftward ??
         this.options.leftward,

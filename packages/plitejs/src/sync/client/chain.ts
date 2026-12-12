@@ -2,14 +2,13 @@ import {
   type ConflictRecords,
   DocumentChange,
   type DocumentChangeJson,
+  documentChangeBetween,
   getInternalDocumentChangeRecords,
   getV4Steps,
   rebaseDocumentChange,
   unequalRecordPuts,
-  valueRootIndex,
-  documentChangeBetween,
+  withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
-import { withInternalDocumentChangeStepFirstAt } from '../../core/change/replay-step-order';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import {
   isElementNode,
@@ -319,18 +318,12 @@ export const hiddenPast = (
 
 const locateElementInList = (
   nodes: readonly JsonNode[],
-  id: string,
-  root: string,
-  prefix: number[]
-): Readonly<{ node: JsonElementNode; path: number[]; root: string }> | null => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-
+  id: string
+): JsonElementNode | null => {
+  for (const node of nodes) {
     if (!isElementNode(node)) continue;
-    const path = [...prefix, i];
-
-    if (node.id === id) return { node, path, root };
-    const nested = locateElementInList(node.children, id, root, path);
+    if (node.id === id) return node;
+    const nested = locateElementInList(node.children, id);
 
     if (nested) return nested;
   }
@@ -341,13 +334,13 @@ const locateElementInList = (
 const locateElementById = (
   doc: JsonEditorValue,
   id: string
-): Readonly<{ node: JsonElementNode; path: number[]; root: string }> | null => {
-  const inMain = locateElementInList(doc.children, id, 'main', []);
+): JsonElementNode | null => {
+  const inMain = locateElementInList(doc.children, id);
 
   if (inMain) return inMain;
   if (!doc.roots) return null;
-  for (const [root, children] of Object.entries(doc.roots)) {
-    const found = locateElementInList(children, id, root, []);
+  for (const children of Object.values(doc.roots)) {
+    const found = locateElementInList(children, id);
 
     if (found) return found;
   }
@@ -355,7 +348,7 @@ const locateElementById = (
   return null;
 };
 
-const addStepFirstSpot = (
+const addSplitRightBiasSpot = (
   spots: Map<string, Set<number>>,
   id: string,
   offset: number
@@ -382,12 +375,7 @@ const hasSourceZeroInsert = (steps: readonly V4Step[], source: string) =>
         step.to.offset === 0)
   );
 
-/**
- * Track join-boundary insertion spots so history undo of a local `join_nodes`
- * keeps a concurrently inserted remote character at offset 0 of `join.source`
- * on the restored second block rather than pulling it into the first.
- */
-const updateStepFirstSpots = (
+const updateSplitRightBiasSpots = (
   spots: Map<string, Set<number>>,
   beforeDoc: JsonEditorValue,
   aSteps: readonly V4Step[] | null,
@@ -438,7 +426,7 @@ const updateStepFirstSpots = (
 
         for (const offset of existing) {
           if (step.at < offset) {
-            addStepFirstSpot(spots, step.newId, offset - step.at);
+            addSplitRightBiasSpot(spots, step.newId, offset - step.at);
           } else {
             keep.add(offset);
           }
@@ -447,16 +435,16 @@ const updateStepFirstSpots = (
         else spots.delete(step.id);
       }
     } else if (step.op === 'join_nodes') {
-      const targetInfo = locateElementById(curDoc, step.target);
+      const targetNode = locateElementById(curDoc, step.target);
 
-      if (targetInfo) {
-        const leftLen = elementStreamLength(targetInfo.node);
+      if (targetNode) {
+        const leftLen = elementStreamLength(targetNode);
         const moved = spots.get(step.source);
 
         if (moved) {
           spots.delete(step.source);
           for (const offset of moved) {
-            addStepFirstSpot(spots, step.target, leftLen + offset);
+            addSplitRightBiasSpot(spots, step.target, leftLen + offset);
           }
         }
         if (
@@ -464,7 +452,7 @@ const updateStepFirstSpots = (
           aSteps &&
           hasSourceZeroInsert(aSteps, step.source)
         ) {
-          addStepFirstSpot(spots, step.target, leftLen);
+          addSplitRightBiasSpot(spots, step.target, leftLen);
         }
       }
     } else if (
@@ -492,60 +480,6 @@ const updateStepFirstSpots = (
   }
 };
 
-const attachStepFirstAt = (
-  change: DocumentChange,
-  doc: JsonEditorValue,
-  spots: ReadonlyMap<string, ReadonlySet<number>>
-) => {
-  if (spots.size === 0 || change.empty) return change;
-
-  const byRoot = new Map<string, Set<number>>();
-
-  for (const [id, offsets] of spots) {
-    const located = locateElementById(doc, id);
-
-    if (!located) continue;
-
-    const docIndex = valueRootIndex(doc, located.root);
-
-    for (const streamOffset of offsets) {
-      let remaining = streamOffset;
-      let position: number | null = null;
-
-      for (let i = 0; i < located.node.children.length; i += 1) {
-        const child = located.node.children[i];
-
-        if (isElementNode(child)) {
-          if (remaining === 0) {
-            position = docIndex.nodeRange([...located.path, i]).from;
-            break;
-          }
-          remaining -= 1;
-        } else if (remaining <= child.text.length) {
-          position = docIndex.positionAt({
-            offset: remaining,
-            path: [...located.path, i],
-          });
-          break;
-        } else {
-          remaining -= child.text.length;
-        }
-      }
-
-      position ??= docIndex.nodeRange(located.path).to - 1;
-      let rootPositions = byRoot.get(located.root);
-
-      if (!rootPositions) {
-        rootPositions = new Set();
-        byRoot.set(located.root, rootPositions);
-      }
-      rootPositions.add(position);
-    }
-  }
-
-  return withInternalDocumentChangeStepFirstAt(change, byRoot);
-};
-
 export const crossChain = (
   change: DocumentChange,
   at: JsonEditorValue,
@@ -571,7 +505,7 @@ export const crossChain = (
   const next: SavedBatch[] = [];
   const dropped: number[] = [];
   const groupDrops = new Map<number, boolean>();
-  const stepFirstAtSpots = new Map<string, Set<number>>();
+  const splitRightBiasSpots = new Map<string, Set<number>>();
   const out = new Set(
     batches.flatMap((batch) => (isShown(batch) ? [] : [batch.seq]))
   );
@@ -687,8 +621,8 @@ export const crossChain = (
         !fits(carried.apply(before), rebasedB));
 
     if (rebase?.kind === 'pair' && rebasedB && rebasedA && !unfit) {
-      updateStepFirstSpots(
-        stepFirstAtSpots,
+      updateSplitRightBiasSpots(
+        splitRightBiasSpots,
         before,
         getV4Steps(carried),
         getV4Steps(own),
@@ -707,7 +641,7 @@ export const crossChain = (
       );
       carried = rebasedA;
     } else {
-      stepFirstAtSpots.clear();
+      splitRightBiasSpots.clear();
       next.push(
         leaving(
           carried.empty
@@ -729,7 +663,7 @@ export const crossChain = (
 
   return {
     batches: next,
-    carried: attachStepFirstAt(carried, before, stepFirstAtSpots),
+    carried: withDocumentChangeSplitRightBiasAt(carried, splitRightBiasSpots),
     dropped,
   };
 };

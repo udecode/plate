@@ -9,33 +9,26 @@ import {
   type AnchorHistoryRecovery,
   mapAnchorHistoryRecovery,
 } from '../core/anchor-state';
-import { landCarriedRuns } from '../core/change/carried-run';
 import {
-  attachLazyV4Compute,
+  documentChangeBetween,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
   hasV4StepsSource,
   isInternalRecordsOnlyChange,
   isInternalTextOnlyDocumentChange,
-  transformInternalDocumentChange,
-  valueRoot,
-  documentChangeBetween,
+  rebaseDocumentChange,
+  withDocumentChangeV4,
 } from '../core/change/document-change';
-import { jsonEqual, type JsonRecord } from '../core/change/json';
-import type { ChangeFacts } from '../core/change/record';
-import { hasInternalDocumentChangeStepFirstAt } from '../core/change/replay-step-order';
-import type { KeptWrap } from '../core/change/root-change';
-import { isElementNode, type JsonNode, nodeProps } from '../core/change/tokens';
-import { extractV4Between } from '../core/change/v4/extract';
+import { jsonEqual } from '../core/change/json';
+import type { DocumentSetPropertyResolver } from '../core/change/root-change';
 import { cloneFrozen } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { getEditorDocumentValue } from '../core/public-state';
 import { recordOpsToJson } from '../core/record-store';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
-import { alike } from '../core/stored-element-id';
 import { invertEffect } from '../core/transaction-values';
-import { countCoreWork, readCoreWork } from '../core/work';
+import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';
 import { type HistoryCarets, mapHistoryCarets } from './history-carets';
@@ -57,7 +50,6 @@ import { rebindLocalHistoryBranch } from './history-record-rebind';
 import {
   historyReplaySchemaOf,
   keepsUndoThrough,
-  projectedHistoryReplay,
   recordHistoryReplay,
   mapHistoryReplay,
   mapHistorySelection,
@@ -78,11 +70,8 @@ import {
   additionalRoot,
   copyBatchMeta,
   historyBatchStepId,
-  historyCarriedOf,
   historyDeleteBoundariesOf,
-  historyFactsOf,
   historyFallbackOf,
-  historyProgramOf,
   historyRefusalOf,
   historyRestOf,
   historyStepId,
@@ -92,9 +81,7 @@ import {
   omitPrimarySelectionRoot,
   withHistoryBatchParts,
   withHistoryDeleteBoundaries,
-  withHistoryFacts,
   withHistoryFallback,
-  withHistoryProgram,
   withHistoryRefusal,
   withHistoryStep,
   withHistoryStepId,
@@ -132,18 +119,14 @@ import {
 export {
   captureHistoryState,
   historyBatchStepId,
-  historyFactsOf,
   historyFallbackOf,
-  historyProgramOf,
   historyStepId,
   journalEntries,
   knownHistoryStepId,
   recordDroppedCause,
   restoreHistoryState,
   takeDroppedHistoryCauses,
-  withHistoryFacts,
   withHistoryFallback,
-  withHistoryProgram,
   withHistoryStateDraft,
   withHistoryStepId,
   withPublishedHistoryState,
@@ -164,11 +147,6 @@ export type HistoryBranch<V extends Value> = Readonly<{
   base: EditorDocumentValue<V>;
   batch: Batch<V>;
   carets: HistoryCarets | null;
-  /**
-   * A step on this branch carries a run, so each outside update maps on its
-   * own and a read of history never changes where its letters go.
-   */
-  carries: boolean;
   depth: number;
   group: HistoryBatchGroup | null;
   hasActiveTrack: boolean;
@@ -181,15 +159,9 @@ export type HistoryBranch<V extends Value> = Readonly<{
   kept: KeptRedo<V> | null;
 }>;
 
-type KeptRedo<V extends Value> =
-  | Readonly<{ branch: HistoryBranch<V>; kind: 'program' }>
-  | Readonly<{ kind: 'fallback'; plain: HistoryBranch<V> }>
-  | KeptWrapRedo<V>;
-
-type KeptWrapRedo<V extends Value> = Readonly<{
-  branch: HistoryBranch<V>;
-  kind: 'wrap';
-  wrap: KeptWrap;
+type KeptRedo<V extends Value> = Readonly<{
+  kind: 'fallback';
+  plain: HistoryBranch<V>;
 }>;
 
 export type ResolvedHistoryEntry<V extends Value> = Readonly<{
@@ -246,18 +218,6 @@ export const publish = <V extends Value>(
   patch: Partial<Omit<HistoryStore<V>, 'revision' | 'snapshot'>>
 ) => publishStore(editor, store, { ...patch, ...trimmedRedoOf(store, patch) });
 
-const outsideFallbackCount = <T>(run: () => T) => {
-  const fallbacks = readCoreWork().carriedFallbacks;
-  const result = run();
-
-  countCoreWork(
-    'carriedFallbacks',
-    fallbacks - readCoreWork().carriedFallbacks
-  );
-
-  return result;
-};
-
 export const freezeHistoryBatch = <V extends Value>(
   batch: Batch<V>
 ): Batch<V> => {
@@ -292,29 +252,24 @@ const replayedOf = <V extends Value>(batch: Batch<V>) => {
   const unsettle = historyUnsettleOf(batch);
 
   return {
-    carried: historyCarriedOf(batch),
-    program: historyProgramOf(batch),
     parts: rest && unsettle ? { rest, unsettle } : undefined,
   };
 };
 
-const attachHistoryLazyV4 = (
+const ensureHistoryV4Source = (
   change: DocumentChange,
-  getBase: () => EditorDocumentValue
-) => {
-  if (hasV4StepsSource(change)) return;
-  attachLazyV4Compute(
-    change,
-    () => {
-      const base = getBase();
+  getBase: () => EditorDocumentValue,
+  isSetValued?: DocumentSetPropertyResolver
+): DocumentChange => {
+  if (change.empty || hasV4StepsSource(change)) return change;
+  const base = getBase();
 
-      return extractV4Between(base, change.apply(base), {
-        isSetValued: (_node, key) => key === 'authored',
-      });
-    },
-    undefined,
-    { attached: false, authoritative: false }
-  );
+  return withDocumentChangeV4(change, {
+    after: change.apply(base),
+    before: base,
+    isSetValued,
+    kind: 'snapshot',
+  });
 };
 
 const branch = <V extends Value>(
@@ -334,21 +289,34 @@ const branch = <V extends Value>(
     change: replay.change,
     outside: null,
     track: null,
-  })
+  }),
+  isSetValued?: DocumentSetPropertyResolver
 ): HistoryBranch<V> => {
-  const unsettleChange = historyUnsettleOf(batch);
-  const restChange = historyRestOf(batch);
-  const carried = historyCarriedOf(batch);
-
-  attachHistoryLazyV4(replay.change, () => base);
-  if (unsettleChange) {
-    attachHistoryLazyV4(unsettleChange, () => base);
-  }
-  if (restChange) {
-    attachHistoryLazyV4(restChange, () =>
-      unsettleChange ? unsettleChange.apply(base) : base
-    );
-  }
+  const rawUnsettle = historyUnsettleOf(batch);
+  const rawRest = historyRestOf(batch);
+  const replayChange = ensureHistoryV4Source(
+    replay.change,
+    () => base,
+    isSetValued
+  );
+  const unsettleChange = rawUnsettle
+    ? ensureHistoryV4Source(rawUnsettle, () => base, isSetValued)
+    : undefined;
+  const restChange = rawRest
+    ? ensureHistoryV4Source(
+        rawRest,
+        () => (unsettleChange ? unsettleChange.apply(base) : base),
+        isSetValued
+      )
+    : undefined;
+  const nextReplay =
+    replayChange === replay.change
+      ? replay
+      : Object.freeze({ ...replay, change: replayChange });
+  const nextOrigin =
+    origin && origin.change === replay.change && replayChange !== replay.change
+      ? Object.freeze({ ...origin, change: replayChange })
+      : origin;
 
   return Object.freeze({
     anchorCeiling,
@@ -357,14 +325,8 @@ const branch = <V extends Value>(
       withHistoryDeleteBoundaries(
         withHistoryStep(
           withHistoryBatchParts(
-            withHistoryFacts(
-              withHistoryProgram(
-                freezeBatch({ ...batch, change: replay.change }),
-                replay.program
-              ),
-              replay.change === batch.change ? historyFactsOf(batch) : undefined
-            ),
-            { carried, rest: restChange, unsettle: unsettleChange }
+            freezeBatch({ ...batch, change: replayChange }),
+            { rest: restChange, unsettle: unsettleChange }
           ),
           identity
         ),
@@ -373,16 +335,15 @@ const branch = <V extends Value>(
       historyRefusalOf(batch)
     ),
     carets,
-    carries: replay.carried !== undefined || (next?.carries ?? false),
-    replay,
+    replay: nextReplay,
     depth: (next?.depth ?? 0) + 1,
     group,
-    hasActiveTrack: branchHasActiveTrack(origin, next, kept),
+    hasActiveTrack: branchHasActiveTrack(nextOrigin, next, kept),
     identity,
     kept,
     mappings,
     next,
-    origin,
+    origin: nextOrigin,
     recovery,
   });
 };
@@ -392,22 +353,12 @@ const withKeptBranch = <V extends Value>(
   change: (branch: HistoryBranch<V>) => HistoryBranch<V> | null
 ): KeptRedo<V> | null => {
   if (!kept) return null;
-  if (kept.kind === 'fallback') {
-    const plain = change(kept.plain);
+  const plain = change(kept.plain);
 
-    return plain === kept.plain
-      ? kept
-      : plain
-        ? Object.freeze({ ...kept, plain })
-        : null;
-  }
-
-  const mapped = change(kept.branch);
-
-  return mapped === kept.branch
+  return plain === kept.plain
     ? kept
-    : mapped
-      ? Object.freeze({ ...kept, branch: mapped })
+    : plain
+      ? Object.freeze({ ...kept, plain })
       : null;
 };
 
@@ -418,7 +369,6 @@ export const relinkBranchNode = <V extends Value>(
 ): HistoryBranch<V> =>
   Object.freeze({
     ...step,
-    carries: step.replay.carried !== undefined || (next?.carries ?? false),
     depth: (next?.depth ?? 0) + 1,
     hasActiveTrack: branchHasActiveTrack(step.origin, next, kept),
     kept,
@@ -465,7 +415,8 @@ const pushBranch = <V extends Value>(
   anchorCeiling = 0,
   identity: object = {},
   carets: HistoryCarets | null = null,
-  origin?: HistoryReplayOrigin<V> | null
+  origin?: HistoryReplayOrigin<V> | null,
+  isSetValued?: DocumentSetPropertyResolver
 ) =>
   branch(
     batchValue,
@@ -479,7 +430,8 @@ const pushBranch = <V extends Value>(
     identity,
     carets,
     null,
-    origin
+    origin,
+    isSetValued
   );
 
 export const addMapping = <V extends Value>(
@@ -492,18 +444,24 @@ export const addMapping = <V extends Value>(
   return Object.freeze({
     ...value,
     kept: withKeptBranch(value.kept, (other) => addMapping(other, entry)),
-    mappings: appendPendingMapping(value.mappings, entry, value.carries),
+    mappings: appendPendingMapping(value.mappings, entry),
   });
 };
 
 const yieldTo = <V extends Value>(
   change: DocumentChange,
   edit: DocumentChange,
-  base: EditorDocumentValue<V>
-) =>
-  transformInternalDocumentChange(change, edit, base, {
+  base: EditorDocumentValue<V>,
+  isSetValued?: DocumentSetPropertyResolver
+): DocumentChange => {
+  const res = rebaseDocumentChange(change, edit, base, {
+    bindAfter: true,
+    isSetValued,
     keepRecordWrites: true,
-  }).a;
+  });
+
+  return res.kind === 'pair' ? res.a : DocumentChange.empty;
+};
 
 export const crossingDropCount = (editor: AnyEditor) =>
   captureHistoryState(editor)?.crossingDrops ?? 0;
@@ -512,31 +470,20 @@ const mapHead = <V extends Value>(
   editor: Editor<V>,
   drops: DropSink,
   value: HistoryBranch<V>,
-  { anchor, readBack: reads }: ReplayRules,
+  { anchor }: ReplayRules,
   count = Number.POSITIVE_INFINITY
 ) => {
   if (!value.mappings) {
-    return {
-      head: value,
-      keptWrap: null,
-      projected: false,
-      projectedAfterReadBack: false,
-      readBack: false,
-    };
+    return { head: value };
   }
 
-  let keptWrap: KeptWrap | null = null;
   let mappedDocument = false;
-  let readBack = false;
-  let projected = false;
-  let projectedAfterReadBack = false;
   let batchBase = value.base;
   let outside = value.origin ? value.origin.outside : null;
   let batchValue = value.batch;
   let { replay } = value;
   let { next } = value;
   let { carets, recovery } = value;
-  let batchFacts = historyFactsOf(value.batch);
   const entries = journalEntries(value.mappings);
   const limit = Math.min(entries.length, count);
 
@@ -572,7 +519,6 @@ const mapHead = <V extends Value>(
         mapHistoryReplay(replaySchema, replay, batchBase, mapping, {
           anchor: anchor && mapping.anchors === true,
           canRemoveEmptyParent: next === null,
-          readBack: reads,
         }),
       mappingAfter: mapping.after,
       mappingChange: mapping.change,
@@ -587,11 +533,6 @@ const mapHead = <V extends Value>(
       replayDirection: replay.direction,
     });
 
-    batchFacts = undefined;
-    keptWrap ??= mapped.keptWrap;
-    projected ||= mapped.projected;
-    projectedAfterReadBack ||= readBack && mapped.projected;
-    readBack ||= mapped.readBack;
     const mappedBatchBase = mapping.after;
     const mappedNextBase = mapped.replay.record().after;
     ({ replay } = mapped);
@@ -600,13 +541,11 @@ const mapHead = <V extends Value>(
       after: mappedBatchBase,
       before: batchBase,
       change: mapping.change,
-      facts: mapping.crossing ?? null,
     };
     const nextEdge = {
       after: mappedNextBase,
       before: nextBase,
       change: mapped.rest,
-      facts: null,
     };
     const sides =
       replay.direction === 'undo'
@@ -624,7 +563,12 @@ const mapHead = <V extends Value>(
     const unsettle =
       parts?.unsettle ??
       (previousUnsettle &&
-        yieldTo(previousUnsettle, mapping.change, batchBase));
+        yieldTo(
+          previousUnsettle,
+          mapping.change,
+          batchBase,
+          replaySchema.isSetValued
+        ));
     const nextUnsettle = parts
       ? parts.unsettle
       : unsettle && !unsettle.empty
@@ -655,7 +599,7 @@ const mapHead = <V extends Value>(
               batchValue.selectionBeforeRoot ?? MAIN_ROOT_KEY
             ),
           }),
-          { carried: replay.carried, rest: parts?.rest, unsettle: nextUnsettle }
+          { rest: parts?.rest, unsettle: nextUnsettle }
         ),
         nextBoundaries
       ),
@@ -694,7 +638,7 @@ const mapHead = <V extends Value>(
     head: empty
       ? next
       : branch<V>(
-          withHistoryFacts(batchValue, batchFacts),
+          batchValue,
           batchBase,
           replay,
           next,
@@ -712,96 +656,23 @@ const mapHead = <V extends Value>(
           null,
           value.origin ? Object.freeze({ ...value.origin, outside }) : null
         ),
-    keptWrap,
-    projected,
-    projectedAfterReadBack,
-    readBack,
   };
 };
 
 const mapAnchored = <V extends Value>(
   editor: Editor<V>,
-  value: HistoryBranch<V>,
-  readBack: boolean
+  value: HistoryBranch<V>
 ) => {
   const drops: DropSink = [];
 
   try {
     return {
-      ...mapHead(editor, drops, value, { anchor: true, readBack }),
+      ...mapHead(editor, drops, value, { anchor: true }),
       drops,
     };
   } catch {
     return null;
   }
-};
-
-const resolveProgramHead = <V extends Value>(
-  editor: Editor<V>,
-  drops: DropSink,
-  value: HistoryBranch<V>,
-  readBack: boolean
-) => {
-  const attemptDrops: DropSink = [];
-  const mapped = mapHead(editor, attemptDrops, value, {
-    anchor: false,
-    readBack,
-  });
-  const { head: attempt } = mapped;
-  const fallbackReplay = projectedHistoryReplay(
-    historyReplaySchemaOf(editor),
-    value.replay,
-    value.base
-  );
-
-  if (
-    !attempt?.replay.program ||
-    attempt.identity !== value.identity ||
-    !fallbackReplay
-  ) {
-    drops.push(...attemptDrops);
-
-    return mapped;
-  }
-
-  const fallbackDrops: DropSink = [];
-  countCoreWork('historyBranchRebuilds');
-  const { head: fallback } = mapHead(
-    editor,
-    fallbackDrops,
-    branch<V>(
-      value.batch,
-      value.base,
-      fallbackReplay,
-      value.next,
-      value.mappings,
-      value.group,
-      value.recovery,
-      value.anchorCeiling,
-      value.identity,
-      value.carets,
-      null,
-      value.origin
-    ),
-    { anchor: false, readBack: false }
-  );
-
-  if (fallback?.identity !== value.identity) {
-    drops.push(...attemptDrops);
-
-    return mapped;
-  }
-  drops.push(...fallbackDrops);
-
-  return {
-    head: Object.freeze({
-      ...fallback,
-      kept: Object.freeze({ branch: attempt, kind: 'program' as const }),
-    }),
-    projected: mapped.projected,
-    projectedAfterReadBack: mapped.projectedAfterReadBack,
-    readBack: mapped.readBack,
-  };
 };
 
 const resolveHead = <V extends Value>(
@@ -814,54 +685,26 @@ const resolveHead = <V extends Value>(
   const earlier = value.kept?.kind === 'fallback' ? value.kept.plain : null;
   const current = earlier ? Object.freeze({ ...value, kept: null }) : value;
   const bestDrops: DropSink = [];
-  const {
-    head: best,
-    projected,
-    projectedAfterReadBack,
-    readBack: shaped,
-  } = resolveByRules(editor, bestDrops, current, true);
+  const { head: best } = resolveByRules(editor, bestDrops, current);
 
-  if (projectedAfterReadBack || (earlier && projected)) {
-    return resolveByRules(editor, drops, earlier ?? current, false).head;
-  }
   if (
     current.replay.direction !== 'redo' ||
     !best ||
     best.kept ||
     best.identity !== value.identity ||
-    (!earlier && !shaped)
+    !earlier
   ) {
     drops.push(...bestDrops);
 
     return best;
   }
 
-  const fallback = earlier ?? plainOf(editor, current);
-
-  if (shaped) {
-    try {
-      editor.read.schema.assertDocument(best.replay.change.apply(best.base));
-    } catch {
-      return resolveByRules(editor, drops, fallback, false).head;
-    }
-  }
   drops.push(...bestDrops);
 
   return Object.freeze({
     ...best,
-    kept: Object.freeze({ kind: 'fallback' as const, plain: fallback }),
+    kept: Object.freeze({ kind: 'fallback' as const, plain: earlier }),
   });
-};
-
-const plainOf = <V extends Value>(
-  editor: Editor<V>,
-  value: HistoryBranch<V>
-) => {
-  const { head } = outsideFallbackCount(() =>
-    resolveByRules(editor, [], value, false)
-  );
-
-  return head?.identity === value.identity ? head : value;
 };
 
 const sameInternalChange = (
@@ -904,12 +747,7 @@ const plainFallback = <V extends Value>(
 ) => {
   if (shown.kept?.kind !== 'fallback') return null;
 
-  const { head: plain } = resolveByRules(
-    editor,
-    drops,
-    shown.kept.plain,
-    false
-  );
+  const { head: plain } = resolveByRules(editor, drops, shown.kept.plain);
 
   return plain &&
     plain.identity === shown.identity &&
@@ -921,28 +759,12 @@ const plainFallback = <V extends Value>(
 const resolveByRules = <V extends Value>(
   editor: Editor<V>,
   drops: DropSink,
-  value: HistoryBranch<V>,
-  readBack: boolean
+  value: HistoryBranch<V>
 ): Readonly<{
   head: HistoryBranch<V> | null;
-  projected: boolean;
-  projectedAfterReadBack: boolean;
-  readBack: boolean;
 }> => {
   if (!value.mappings) {
-    return {
-      head: value,
-      projected: false,
-      projectedAfterReadBack: false,
-      readBack: false,
-    };
-  }
-  if (
-    value.replay.program &&
-    value.replay.direction === 'redo' &&
-    !value.kept
-  ) {
-    return resolveProgramHead(editor, drops, value, readBack);
+    return { head: value };
   }
 
   const anchorable =
@@ -950,43 +772,18 @@ const resolveByRules = <V extends Value>(
     value.replay.direction === 'redo' &&
     journalEntries(value.mappings).some(({ anchors }) => anchors);
   const anchored = value.kept
-    ? mapAnchored(
-        editor,
-        value.kept.kind === 'fallback' ? value.kept.plain : value.kept.branch,
-        readBack
-      )
+    ? mapAnchored(editor, value.kept.plain)
     : anchorable
-      ? mapAnchored(editor, value, readBack)
+      ? mapAnchored(editor, value)
       : null;
 
-  if (anchorable && anchored && !anchored.keptWrap) {
+  if (anchorable && anchored) {
     drops.push(...anchored.drops);
 
     return anchored;
   }
 
-  const wrap = value.kept
-    ? value.kept.kind === 'wrap'
-      ? value.kept.wrap
-      : null
-    : anchored?.keptWrap;
-  const attempt =
-    anchored?.head?.identity === value.identity ? anchored.head : null;
-  const kept: KeptRedo<V> | null =
-    attempt && wrap
-      ? Object.freeze({ branch: attempt, kind: 'wrap', wrap })
-      : attempt?.replay.program
-        ? Object.freeze({ branch: attempt, kind: 'program' })
-        : null;
-  const mapped = mapHead(editor, drops, value, {
-    anchor: false,
-    readBack: readBack && !kept,
-  });
-  const { head } = mapped;
-
-  return kept && head?.identity === value.identity
-    ? { ...mapped, head: Object.freeze({ ...head, kept }) }
-    : mapped;
+  return mapHead(editor, drops, value, { anchor: false });
 };
 
 export const resolveTop = <V extends Value>(
@@ -1020,13 +817,7 @@ const resolveCanonicalTop = <V extends Value>(
   const change = head.replay.change.compose(repair);
   const headRest = historyRestOf(head.batch);
   const headUnsettle = historyUnsettleOf(head.batch);
-  const headCarried = historyCarriedOf(head.batch);
   const rest = headRest?.compose(repair);
-  const carried =
-    headCarried &&
-    landCarriedRuns(headCarried, [
-      { after: repaired, before: target, change: repair },
-    ]);
   const undo = head.replay.direction === 'undo';
   const unmoved = {
     after: head.base,
@@ -1068,15 +859,12 @@ const resolveCanonicalTop = <V extends Value>(
             }
       ),
       {
-        carried,
         rest: undo ? (rest ?? headRest) : headRest,
         unsettle: headUnsettle,
       }
     ),
     head.base,
     recordHistoryReplay(schema, head.base, change, head.replay.direction, {
-      carried,
-      program: head.replay.program,
       parts:
         rest && headUnsettle ? { rest, unsettle: headUnsettle } : undefined,
     }),
@@ -1091,7 +879,6 @@ const resolveCanonicalTop = <V extends Value>(
       after: repaired,
       before: target,
       change: repair,
-      facts: null,
     }),
     head.anchorCeiling,
     head.identity,
@@ -1114,52 +901,20 @@ const shownBatches = <V extends Value>(
   drops: DropSink,
   value: HistoryBranch<V> | null
 ) => {
-  const attempt: DropSink = [];
-
-  try {
-    const batches = listBatches(editor, attempt, value, 'program');
-
-    drops.push(...attempt);
-
-    return batches;
-  } catch {
-    return listBatches(editor, drops, value, 'main');
-  }
-};
-
-const listBatches = <V extends Value>(
-  editor: Editor<V>,
-  drops: DropSink,
-  value: HistoryBranch<V> | null,
-  shows: 'main' | 'program'
-) => {
   const batches: Array<Batch<V>> = [];
   let current = resolveTop(editor, drops, value);
 
   while (current) {
-    const shown =
-      shows === 'program' && current.kept?.kind === 'program'
-        ? current.kept.branch
-        : current;
-
-    if (
-      shown !== current &&
-      !sameInternalChange(current.replay.change, shown.replay.change)
-    ) {
-      withHistoryFallback(shown.batch, current.batch);
-    }
-    if (shown.kept?.kind === 'fallback') {
-      const withFallback = shown;
+    if (current.kept?.kind === 'fallback') {
+      const withFallback = current;
 
       withHistoryFallback(
-        shown.batch,
-        () =>
-          outsideFallbackCount(() => plainFallback(editor, [], withFallback))
-            ?.batch ?? null
+        current.batch,
+        () => plainFallback(editor, [], withFallback)?.batch ?? null
       );
     }
-    batches.push(shown.batch);
-    current = resolveTop(editor, drops, shown.next);
+    batches.push(current.batch);
+    current = resolveTop(editor, drops, current.next);
   }
 
   return Object.freeze(batches.toReversed());
@@ -1196,7 +951,12 @@ export const resolveAll = <V extends Value>(
     current = current.next;
   }
 
-  const resolved = rebuildBranch(newest, Number.POSITIVE_INFINITY);
+  const resolved = rebuildBranch(
+    newest,
+    Number.POSITIVE_INFINITY,
+    null,
+    historyReplaySchemaOf(editor).isSetValued
+  );
 
   return {
     batches: shownBatches(editor, drops, resolved),
@@ -1208,7 +968,8 @@ export const resolveAll = <V extends Value>(
 export const rebuildBranch = <V extends Value>(
   entries: ReadonlyArray<ResolvedHistoryEntry<V>>,
   maxDepth: number,
-  tail: HistoryBranch<V> | null = null
+  tail: HistoryBranch<V> | null = null,
+  isSetValued?: DocumentSetPropertyResolver
 ) => {
   let value = tail;
 
@@ -1234,7 +995,8 @@ export const rebuildBranch = <V extends Value>(
       withKeptBranch(entry.kept, (other) =>
         clipBranch(other, maxDepth - index)
       ),
-      entry.origin
+      entry.origin,
+      isSetValued
     );
   }
 
@@ -1431,10 +1193,17 @@ export const settlePendingHistoryReplay = <V extends Value>(
         e.identity,
         e.carets,
         e.kept,
-        e.origin
+        e.origin,
+        historyReplaySchemaOf(editor).isSetValued
       ),
     rebaseOnto: (b, current) => rebaseOnto(editor, drops, b, current),
-    rebuildBranch,
+    rebuildBranch: (entries, maxDepth, tail = null) =>
+      rebuildBranch(
+        entries,
+        maxDepth,
+        tail,
+        historyReplaySchemaOf(editor).isSetValued
+      ),
     replayMappingChanges: () =>
       pending.replayMappings
         ? journalEntries(pending.replayMappings).map((m) => m.change)
@@ -1482,9 +1251,10 @@ const fromBatches = <V extends Value>(
   }
 
   let value: HistoryBranch<V> | null = null;
+  const replaySchema = historyReplaySchemaOf(editor);
   const replayOf = (batchValue: Batch<V>, from: EditorDocumentValue<V>) =>
     recordHistoryReplay(
-      historyReplaySchemaOf(editor),
+      replaySchema,
       from,
       batchValue.change,
       direction,
@@ -1522,11 +1292,13 @@ const fromBatches = <V extends Value>(
               identity,
               null,
               null,
-              null
+              null,
+              replaySchema.isSetValued
             ),
           })
         : null,
-      null
+      null,
+      replaySchema.isSetValued
     );
   }
 
@@ -1698,88 +1470,6 @@ export const peekHistoryReplayEntry = <V extends Value>(
   request?: number
 ) => peekResolvedEntry(editor, stack, resolveCanonicalTop, request);
 
-const unwrapsTo = (
-  after: EditorDocumentValue,
-  before: EditorDocumentValue,
-  props: Readonly<JsonRecord>
-) => {
-  if (!jsonEqual(after.records, before.records)) return false;
-
-  const roots = new Set([
-    MAIN_ROOT_KEY,
-    ...Object.keys(after.roots ?? {}),
-    ...Object.keys(before.roots ?? {}),
-  ]);
-  const changed = [...roots].filter(
-    (root) => !alike(valueRoot(after, root), valueRoot(before, root))
-  );
-
-  if (changed.length !== 1) return false;
-
-  const [root] = changed;
-  const equalFrom = (
-    left: readonly JsonNode[],
-    right: readonly JsonNode[],
-    from: number,
-    shift: number
-  ) =>
-    left.length - from === right.length - from - shift &&
-    left
-      .slice(from)
-      .every((node, index) => alike(node, right[from + shift + index]));
-  let left: readonly JsonNode[] = valueRoot(after, root);
-  let right: readonly JsonNode[] = valueRoot(before, root);
-
-  while (true) {
-    let at = 0;
-
-    while (at < left.length && alike(left[at], right[at])) at += 1;
-
-    const element = left[at];
-    const other = right[at];
-
-    if (!element || !isElementNode(element)) return false;
-
-    const held = element.children.length;
-
-    if (
-      alike(nodeProps(element), props) &&
-      element.children.every((child, index) =>
-        alike(child, right[at + index])
-      ) &&
-      equalFrom(left, right, at + 1, held - 1)
-    ) {
-      return true;
-    }
-    if (
-      !other ||
-      !isElementNode(other) ||
-      !alike(nodeProps(element), nodeProps(other)) ||
-      !equalFrom(left, right, at + 1, 0)
-    ) {
-      return false;
-    }
-    left = element.children;
-    right = other.children;
-  }
-};
-
-const keepsOnlyWrap = <V extends Value>(
-  current: EditorDocumentValue<V>,
-  head: HistoryBranch<V>,
-  kept: KeptWrapRedo<V>
-) => {
-  try {
-    return unwrapsTo(
-      kept.branch.replay.change.apply(current),
-      head.replay.change.apply(current),
-      kept.wrap.props
-    );
-  } catch {
-    return false;
-  }
-};
-
 export const attachKeptHistoryRedo = <V extends Value>(
   editor: Editor<V>,
   request: number
@@ -1789,26 +1479,12 @@ export const attachKeptHistoryRedo = <V extends Value>(
   const kept = head?.kept;
 
   if (!head || !kept) return null;
-  if (
-    kept.kind === 'wrap' &&
-    (head.next || !keepsOnlyWrap(getEditorDocumentValue(editor), head, kept))
-  ) {
-    setStore(
-      editor,
-      Object.freeze({ ...state, redos: Object.freeze({ ...head, kept: null }) })
-    );
-
-    return null;
-  }
 
   const runtime = getHistoryRuntime(editor);
   const causes = runtime.droppedCauses.length;
 
   runtime.keptRedoAttempts.set(request, {
-    attempt:
-      kept.kind === 'fallback'
-        ? Object.freeze({ ...head, kept: null })
-        : kept.branch,
+    attempt: Object.freeze({ ...head, kept: null }),
     drops: NO_DROPS,
   });
 
@@ -1953,7 +1629,8 @@ export const replaceUndoStep = <V extends Value>(
         tail,
         entry.replay.record().after,
         replay.record().after
-      )
+      ),
+      historyReplaySchemaOf(editor).isSetValued
     ),
   });
   for (const cause of found.causes) recordDroppedCause(editor, cause);
@@ -2111,7 +1788,8 @@ export const completeHistoryAction = <V extends Value>(
           resolved.anchorCeiling,
           resolved.identity,
           resolved.carets,
-          pushedOrigin
+          pushedOrigin,
+          historyReplaySchemaOf(editor).isSetValued
         ),
     [source]: nextSource,
   });
@@ -2120,7 +1798,6 @@ export const completeHistoryAction = <V extends Value>(
 const isTextOnlyMapping = (change: DocumentChange) =>
   change.createRoots.size === 0 &&
   change.deleteRoots.size === 0 &&
-  !hasInternalDocumentChangeStepFirstAt(change) &&
   isInternalTextOnlyDocumentChange(change);
 
 export const queueHistoryMapping = <V extends Value>(
@@ -2130,7 +1807,6 @@ export const queueHistoryMapping = <V extends Value>(
   skipped: Readonly<{
     absorbDeleted?: boolean;
     before: EditorDocumentValue<V>;
-    facts: ChangeFacts;
     isRestore?: boolean;
     otherWriter?: boolean;
     supersededEffectKeys?: ReadonlySet<string>;

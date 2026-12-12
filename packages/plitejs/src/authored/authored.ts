@@ -10,7 +10,6 @@ import { getBranchTrustedSource } from '../core/branch-host';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
-  attachV4Steps,
   createInternalDocumentChange,
   createRegisterDocumentChange,
   type DocumentChange,
@@ -23,11 +22,12 @@ import {
   getInternalDocumentRootChange,
   getV4RecordSteps,
   getV4Steps,
-  transformInternalDocumentChange,
+  hasAuthoritativeV4Source,
   valueRoot,
   valueRootIndex,
   valueRootNodes,
   withDocumentChangeRecords,
+  withDocumentChangeV4,
   documentChangeBetween,
 } from '../core/change/document-change';
 import {
@@ -160,7 +160,6 @@ import {
   tracksPlaces,
   uniquePropertiesOf,
 } from '../core/schema-compiler';
-import { registerSettlementTransformHost } from '../core/settlement-transform-host';
 import { isBoundToSharedRoom, readSyncWriterScope } from '../core/shared-room';
 import * as storedIds from '../core/stored-element-id';
 import { gridHoldersOf, gridRolesOf } from '../core/survival';
@@ -340,11 +339,7 @@ import {
   readAuthoredMarks,
   readMembers,
 } from './tree/marks';
-import {
-  changesOnlyProperties,
-  emptiedStruckLine,
-  recordAuthoredSteps,
-} from './tree/record';
+import { emptiedStruckLine, recordAuthoredSteps } from './tree/record';
 import { completeProposed, framedChild } from './tree/record-completion';
 import {
   changedSitesOf,
@@ -3510,7 +3505,6 @@ export const createAuthoredPlugin = (
           // One atomic step, so a refusal writes nothing and a read later in
           // the update sees the decided document.
           if (decided.settles) {
-            registerSettlementTransformHost(transformInternalDocumentChange);
             applyDocumentChange(owner, decided.change, {
               settles: 'content',
             });
@@ -5211,19 +5205,6 @@ export const createAuthoredPlugin = (
                 recorded.textStrike.root
                 ? recorded.textStrike
                 : null;
-            const onlySetsProperties = (
-              pass: Readonly<{ change: DocumentChange }> | null | undefined
-            ) =>
-              !pass ||
-              [...getInternalDocumentChangeEntries(pass.change)].every(
-                ([, root]) => changesOnlyProperties(root)
-              );
-            const facts = [relink, filled, owned, spares, shown].every(
-              onlySetsProperties
-            )
-              ? recorded.facts
-              : undefined;
-
             let finalRecords = records;
             const batchMeta = update ? state.batchMeta.get(update) : undefined;
             const currentMetaEntry =
@@ -5337,7 +5318,7 @@ export const createAuthoredPlugin = (
               later,
               finalRecords
             );
-            const finalChange =
+            let finalChange =
               ownRegisterSteps.length > 0
                 ? baseFinalChange.compose(
                     createRegisterDocumentChange(ownRegisterSteps)
@@ -5374,7 +5355,7 @@ export const createAuthoredPlugin = (
               deleted.length === 0 &&
               createdThenDeleted.size === 0 &&
               pureTextInput &&
-              getV4Steps(finalChange) === null
+              !hasAuthoritativeV4Source(finalChange)
             ) {
               // Plain text editing on an unprojected document writes the exact
               // same tree change as input.change; preserve its builder-recorded
@@ -5392,7 +5373,12 @@ export const createAuthoredPlugin = (
                 (step) => step.op !== 'patch_record'
               );
 
-              attachV4Steps(finalChange, [...contentStepsV4, ...registerSteps]);
+              finalChange = withDocumentChangeV4(finalChange, {
+                kind: hasAuthoritativeV4Source(input.change)
+                  ? 'authoritative'
+                  : 'heuristic',
+                steps: [...contentStepsV4, ...registerSteps],
+              });
             } else if (
               editing &&
               later.createRoots.size === 0 &&
@@ -5467,10 +5453,10 @@ export const createAuthoredPlugin = (
                         ...ownRegisterSteps,
                       ];
 
-                      attachV4Steps(finalChange, [
-                        ...partialSteps,
-                        ...registerSteps,
-                      ]);
+                      finalChange = withDocumentChangeV4(finalChange, {
+                        kind: 'heuristic',
+                        steps: [...partialSteps, ...registerSteps],
+                      });
                     }
                   } catch {
                     // Newly created blocks may not have minted ids until commitRecordedDraft.
@@ -5505,7 +5491,6 @@ export const createAuthoredPlugin = (
                     }),
                   }
                 : {}),
-              ...(facts ? { facts } : {}),
               indexedAfter,
               mapPosition,
               selection,
@@ -5520,7 +5505,7 @@ export const createAuthoredPlugin = (
             );
           }
 
-          const { facts: _facts, ...recorded } = recordOn(
+          const recorded = recordOn(
             covered.value,
             covered.projection,
             applyRecordOps(

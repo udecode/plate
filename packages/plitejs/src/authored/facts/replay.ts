@@ -1,5 +1,4 @@
 import {
-  attachHeuristicV4Steps,
   createInternalDocumentChange,
   type DocumentChange,
   getAttachedV4Steps,
@@ -11,6 +10,7 @@ import {
   mapInternalDocumentChangePosition,
   valueRootIndex,
   withDocumentChangeRecords,
+  withDocumentChangeV4,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
 import { jsonEqual } from '../../core/change/json';
@@ -553,12 +553,17 @@ export const decideForReplay = (
     )
   ) {
     try {
-      attachHeuristicV4Steps(
-        result.change,
-        extractV4Between(value, result.value, {
-          isSetValued: schemaSetValuedResolver(schema),
-        })
-      );
+      const steps = extractV4Between(value, result.value, {
+        isSetValued: schemaSetValuedResolver(schema),
+      });
+
+      return {
+        ...result,
+        change: withDocumentChangeV4(result.change, {
+          kind: 'heuristic',
+          steps: Object.freeze([...steps]),
+        }),
+      };
     } catch {
       // ignore
     }
@@ -1037,12 +1042,14 @@ export const keepingGapSpares = (
     !(getAttachedV4Steps(result) ?? getAuthoritativeV4Steps(result))
   ) {
     try {
-      attachHeuristicV4Steps(
-        result,
-        extractV4Between(head, result.apply(head), {
-          isSetValued: isAuthoredSetValued,
-        })
-      );
+      const steps = extractV4Between(head, result.apply(head), {
+        isSetValued: isAuthoredSetValued,
+      });
+
+      return withDocumentChangeV4(result, {
+        kind: 'heuristic',
+        steps: Object.freeze([...steps]),
+      });
     } catch {
       // ignore
     }

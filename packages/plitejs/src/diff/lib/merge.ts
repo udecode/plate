@@ -1,7 +1,7 @@
 import type { EditorStateSchemaApi, Value } from '../..';
 import {
-  attachV4Steps,
   DocumentChange,
+  withDocumentChangeV4,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import {
@@ -266,7 +266,11 @@ const compileVerifiedChange = <V extends Value>(
   });
   const change =
     steps !== null
-      ? attachV4Steps(baseChange, steps, { fromLoweredV4: true })
+      ? withDocumentChangeV4(baseChange, {
+          fromLoweredV4: true,
+          kind: 'heuristic',
+          steps: Object.freeze([...steps]),
+        })
       : baseChange;
 
   if (

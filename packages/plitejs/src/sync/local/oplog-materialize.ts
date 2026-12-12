@@ -8,12 +8,17 @@ import {
   DocumentChange,
   getV4RecordSteps,
   getV4Steps,
+  hasAuthoritativeV4Source,
 } from '../../core/change/document-change';
 import { cloneJson } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import { extractV4Between } from '../../core/change/v4/extract';
+import {
+  extractRegisterSteps,
+  extractV4Between,
+} from '../../core/change/v4/extract';
 import type { GridSchemaSpec } from '../../core/change/v4/grid';
+import type { V4Step } from '../../core/change/v4/types';
 import type { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import {
   applyRecordCrdtOp,
@@ -224,6 +229,28 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
     const appliedOrder = new Map<string, number>();
     let nextAppliedSeq = 0;
     const appliedLog: AppliedEntryRecord[] = [];
+    const appliedKeysInOrder: string[] = [];
+    const appliedDocStepsBySeq: Array<Readonly<{
+      authoritative: boolean;
+      steps: readonly V4Step[];
+    }> | null> = [];
+    const recordAppliedDocSteps = (key: string, change: DocumentChange) => {
+      appliedKeysInOrder.push(key);
+      if (change.empty) {
+        appliedDocStepsBySeq.push({ authoritative: true, steps: [] });
+        return;
+      }
+      const steps = getV4Steps(change);
+
+      appliedDocStepsBySeq.push(
+        steps
+          ? {
+              authoritative: hasAuthoritativeV4Source(change),
+              steps: steps.filter((s) => s.op !== 'patch_record'),
+            }
+          : null
+      );
+    };
 
     if (!stateCache.has('')) {
       stateCache.set('', cloneJson(doc));
@@ -289,6 +316,7 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
         }
         appliedFrontiers.add(entryKey);
         appliedOrder.set(entryKey, nextAppliedSeq);
+        recordAppliedDocSteps(entryKey, DocumentChange.empty);
         nextAppliedSeq += 1;
         if (trackAppliedRecords) {
           const emptyRec: AppliedEntryRecord = {
@@ -339,7 +367,11 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
             const remapped = remapV4StepsIds(rawSteps, remapIds);
 
             if (remapped !== rawSteps) {
-              rawChange = buildV4Change(remapped, rawChange.toJSON().records);
+              rawChange = buildV4Change(
+                remapped,
+                rawChange.toJSON().records,
+                hasAuthoritativeV4Source(rawChange)
+              );
             }
           }
         }
@@ -372,6 +404,7 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
         }
         appliedFrontiers.add(entryKey);
         appliedOrder.set(entryKey, nextAppliedSeq);
+        recordAppliedDocSteps(entryKey, DocumentChange.empty);
         nextAppliedSeq += 1;
         if (trackAppliedRecords) {
           const emptyRec: AppliedEntryRecord = {
@@ -395,6 +428,9 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
         remainingRevertKeys.length < targetRevertKeys.length
       ) {
         let workingDoc: JsonEditorValue = doc;
+        const partialDocSteps: V4Step[] = [];
+        let partialDocStepsComplete = true;
+        let partialDocStepsAuthoritative = true;
         const partialRecordSteps = [];
         const remainingRecords = [...remainingRevertKeys]
           .map((k) => appliedByKey.get(k))
@@ -420,16 +456,48 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
             (s) => s.op !== 'patch_record'
           );
           const filteredInvPlainRecords = filteredInv.toJSON().records;
+          const filteredInvAuthoritative =
+            hasAuthoritativeV4Source(filteredInv);
           const docOnlyInv = buildV4Change(
             filteredInvDocSteps,
-            filteredInvPlainRecords
+            filteredInvPlainRecords,
+            filteredInvAuthoritative
           );
-          const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
-            isSetValued,
-          }).filter((s) => s.op !== 'patch_record');
+          const recSeq = appliedOrder.get(formatOpId(rec.entry.id));
+          let bridgeSteps: readonly V4Step[] | null = null;
+          let bridgeAuthoritative = partialDocStepsAuthoritative;
+
+          if (recSeq !== undefined && partialDocStepsComplete) {
+            const carried: V4Step[] = [];
+            let complete = true;
+
+            for (let i = recSeq + 1; i < appliedDocStepsBySeq.length; i += 1) {
+              const s = appliedDocStepsBySeq[i];
+
+              if (s === null) {
+                complete = false;
+                break;
+              }
+              if (!s.authoritative) bridgeAuthoritative = false;
+              for (const step of s.steps) carried.push(step);
+            }
+            if (complete) {
+              for (const step of partialDocSteps) carried.push(step);
+              bridgeSteps = carried;
+            }
+          }
+
+          if (bridgeSteps === null) {
+            bridgeAuthoritative = false;
+            bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
+              isSetValued,
+            }).filter((s) => s.op !== 'patch_record');
+          }
           const bridgeChange =
             bridgeSteps.length > 0
-              ? createV4DocumentChange(bridgeSteps)
+              ? createV4DocumentChange(bridgeSteps, {
+                  authoritative: bridgeAuthoritative,
+                })
               : DocumentChange.empty;
           let candidateDocPart = docOnlyInv;
 
@@ -448,6 +516,10 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
             if (rebased.kind !== 'rebased') continue;
             candidateDocPart = rebased.change;
           }
+          const candidateAuthoritative =
+            (candidateDocPart.empty ||
+              hasAuthoritativeV4Source(candidateDocPart)) &&
+            filteredInvAuthoritative;
           const candidate = buildV4Change(
             [
               ...(getV4Steps(candidateDocPart) ?? []).filter(
@@ -455,7 +527,8 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
               ),
               ...filteredInvRecordSteps,
             ],
-            candidateDocPart.toJSON().records
+            candidateDocPart.toJSON().records,
+            candidateAuthoritative
           );
           const candSteps = getV4Steps(candidate) ?? [];
           const candRecords = candidate.toJSON().records;
@@ -474,7 +547,11 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
           ) {
             continue;
           }
-          const stepChange = buildV4Change(liveness.appliedSteps, candRecords);
+          const stepChange = buildV4Change(
+            liveness.appliedSteps,
+            candRecords,
+            candidateAuthoritative
+          );
 
           if (stepChange.empty) continue;
           const nextApplied = applyChangeWithDeterministicSalvage(
@@ -483,22 +560,49 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
           );
 
           workingDoc = nextApplied.document;
+          const appliedSteps = nextApplied.applied.empty
+            ? []
+            : getV4Steps(nextApplied.applied);
+
+          if (appliedSteps) {
+            if (
+              !nextApplied.applied.empty &&
+              !hasAuthoritativeV4Source(nextApplied.applied)
+            ) {
+              partialDocStepsAuthoritative = false;
+            }
+            for (const s of appliedSteps) {
+              if (s.op !== 'patch_record') partialDocSteps.push(s);
+            }
+          } else {
+            partialDocStepsComplete = false;
+            partialDocStepsAuthoritative = false;
+          }
           for (const rs of getV4RecordSteps(stepChange)) {
             partialRecordSteps.push(rs);
           }
         }
 
-        const partialDocSteps = extractV4Between(doc, workingDoc, {
-          isSetValued,
-        }).filter((s) => s.op !== 'patch_record');
+        const resolvedPartialDocSteps = partialDocStepsComplete
+          ? partialDocSteps
+          : extractV4Between(doc, workingDoc, {
+              isSetValued,
+            }).filter((s) => s.op !== 'patch_record');
         const partialPlainRecords = diffPlainRecords(
           doc,
           workingDoc,
           mutableRecordSets
         );
-        const combinedSteps = [...partialDocSteps, ...partialRecordSteps];
+        const combinedSteps = [
+          ...resolvedPartialDocSteps,
+          ...partialRecordSteps,
+        ];
 
-        rawChange = buildV4Change(combinedSteps, partialPlainRecords);
+        rawChange = buildV4Change(
+          combinedSteps,
+          partialPlainRecords,
+          partialDocStepsComplete && partialDocStepsAuthoritative
+        );
         partialRevertComputedOnLiveDoc = true;
       }
 
@@ -531,10 +635,59 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
           remintMap = reminted.idMap;
         }
 
-        const deltaSteps = extractV4Between(depDoc, doc, { isSetValued });
+        const depAnc =
+          entry.deps.length === 0 ||
+          (state.shallowRootState !== null &&
+            frontiersEqual(entry.deps, state.shallowRootState))
+            ? new Map<string, OplogEntry>()
+            : collectAncestors(entry.deps.map(formatOpId), subset);
+        let carriedDeltaSteps: V4Step[] | null = null;
+        let carriedAuthoritative = true;
+
+        if (depAnc.size <= appliedKeysInOrder.length) {
+          let isPrefix = true;
+
+          for (let i = 0; i < depAnc.size; i += 1) {
+            if (!depAnc.has(appliedKeysInOrder[i])) {
+              isPrefix = false;
+              break;
+            }
+          }
+          if (isPrefix) {
+            const carried: V4Step[] = [];
+            let complete = true;
+
+            for (let i = depAnc.size; i < appliedDocStepsBySeq.length; i += 1) {
+              const s = appliedDocStepsBySeq[i];
+
+              if (s === null) {
+                complete = false;
+                break;
+              }
+              if (!s.authoritative) carriedAuthoritative = false;
+              for (const step of s.steps) carried.push(step);
+            }
+            if (complete) {
+              const extractedRegs = extractRegisterSteps(depDoc, doc);
+
+              if (extractedRegs.length > 0) carriedAuthoritative = false;
+              for (const reg of extractedRegs) {
+                carried.push(reg);
+              }
+              carriedDeltaSteps = carried;
+            }
+          }
+        }
+
+        const deltaAuthoritative =
+          carriedDeltaSteps !== null && carriedAuthoritative;
+        const deltaSteps =
+          carriedDeltaSteps ?? extractV4Between(depDoc, doc, { isSetValued });
         const bridgeChange =
           deltaSteps.length > 0
-            ? createV4DocumentChange(deltaSteps)
+            ? createV4DocumentChange(deltaSteps, {
+                authoritative: deltaAuthoritative,
+              })
             : DocumentChange.empty;
 
         nextChange = reminted.change;
@@ -567,6 +720,7 @@ export const createOplogMaterializer = (ctx: OplogMaterializerDeps) => {
       }
       appliedFrontiers.add(entryKey);
       appliedOrder.set(entryKey, nextAppliedSeq);
+      recordAppliedDocSteps(entryKey, applied.applied);
       nextAppliedSeq += 1;
       const docWithRecords = applyMaterializedRecords(
         doc,

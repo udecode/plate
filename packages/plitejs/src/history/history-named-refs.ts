@@ -255,7 +255,7 @@ export const createNamedRecordRefChecker = (editor: Editor) => {
           const { kept } = current;
 
           if (kept) {
-            collectBranch(kept.kind === 'fallback' ? kept.plain : kept.branch);
+            collectBranch(kept.plain);
           }
         }
       };
@@ -268,11 +268,7 @@ export const createNamedRecordRefChecker = (editor: Editor) => {
         if (entry) {
           collectBatch(entry.batch);
           if (entry.kept) {
-            collectBranch(
-              entry.kept.kind === 'fallback'
-                ? entry.kept.plain
-                : entry.kept.branch
-            );
+            collectBranch(entry.kept.plain);
           }
         }
         if (undosAtClaim && undosAtClaim !== 'trimmed') {

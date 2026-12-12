@@ -37,7 +37,6 @@ import {
 } from './change/document-change';
 import { DocumentIndex, rootNodesOf } from './change/document-index';
 import { lazyRootOf } from './change/lazy-root';
-import type { ChangeFacts } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
 import { V4_REGISTER_SET, type V4RecordStep } from './change/v4/types';
 import { areLiveValuesEqual, cloneFrozen, cloneValue } from './clone';
@@ -146,8 +145,7 @@ export type TransactionSpecHost = Readonly<{
   applyDocumentChange: (
     editor: Editor,
     change: DocumentChange,
-    options?: ApplyDocumentChangeOptions,
-    facts?: ChangeFacts
+    options?: ApplyDocumentChangeOptions
   ) => void;
   applyDocumentChangeStep: (
     editor: Editor,

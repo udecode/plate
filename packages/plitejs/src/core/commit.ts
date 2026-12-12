@@ -27,31 +27,26 @@ import {
 } from '../internal/root-location';
 import { readCommitAnchors } from './anchor-state';
 import type { CompletedTextDeletion } from './change/builder';
-import type { CarriedRun } from './change/carried-run';
 import {
   getDocumentChangeAfterPaths,
   getDocumentChangeTouchedKeys,
 } from './change/classification';
 import {
-  attachLazyV4Steps,
   bindDocumentChangeNodeKeys,
-  createLazyInverseDocumentChange,
   type DocumentChange,
-  markDocumentChangeProjectionBase,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
+  getInternalDocumentRootChange,
   getV4RecordSteps,
   hasV4StepsSource,
   invertDocumentChangeWithMint,
-  isUnboundV4DocumentChange,
-  getInternalDocumentRootChange,
   valueRootIndex,
   valueRootNodes,
+  withDocumentChangeV4,
 } from './change/document-change';
 import type { DocumentIndex, NodeList } from './change/document-index';
 import { lazyRootOf, setLazyRoot } from './change/lazy-root';
-import { type ChangeFacts, NO_FACTS, UNKNOWN_FACTS } from './change/record';
 import type { JsonEditorValue } from './change/tokens';
 import { isInternalRecordSet } from './change/v4/types';
 import { getEditorRuntimeOwner } from './editor-runtime';
@@ -136,9 +131,7 @@ type CommitInput<V extends Value> = Omit<
   beforeValue: EditorDocumentValue<V>;
   completedTextDeletion?: CompletedTextDeletion | null;
   configurationChanged?: boolean;
-  carried?: readonly CarriedRun[];
   editor: Editor<V>;
-  facts?: ChangeFacts;
   groupingIntent?: HistoryGroupingIntent | null;
   reboundNodeKeys?: ReadonlySet<NodeKey> | 'all' | null;
   recreatedRoots?: ReadonlySet<RootKey>;
@@ -207,11 +200,6 @@ const EDITOR_COMMIT_UNSETTLES = new WeakMap<
   () => DocumentChange
 >();
 const EDITOR_COMMIT_RESTS = new WeakMap<EditorCommit, DocumentChange>();
-const EDITOR_COMMIT_CARRIED = new WeakMap<
-  EditorCommit,
-  readonly CarriedRun[]
->();
-const EDITOR_COMMIT_FACTS = new WeakMap<EditorCommit, ChangeFacts>();
 const EDITOR_COMMIT_ADMISSIONS = new WeakMap<
   EditorCommit,
   EditorCommitAdmission
@@ -369,20 +357,6 @@ export const getEditorCommitUnsettle = (
 export const getEditorCommitRest = (
   commit: EditorCommit
 ): DocumentChange | null => EDITOR_COMMIT_RESTS.get(commit) ?? null;
-
-/**
- * The runs the commit's change carried into an earlier sibling across closing
- * tokens, each from its source in the commit's base to where it landed.
- *
- * @internal
- */
-export const getEditorCommitCarriedRuns = (
-  commit: EditorCommit
-): readonly CarriedRun[] => EDITOR_COMMIT_CARRIED.get(commit) ?? [];
-
-/** @internal */
-export const getEditorCommitFacts = (commit: EditorCommit): ChangeFacts =>
-  EDITOR_COMMIT_FACTS.get(commit) ?? NO_FACTS;
 
 /** @internal */
 export const getEditorCommitAdmission = (
@@ -1776,10 +1750,8 @@ export const createEditorCommit = <V extends Value>(
     afterValue,
     beforeIndexAt,
     beforeValue,
-    carried,
     completedTextDeletion,
     editor,
-    facts = UNKNOWN_FACTS,
     configurationChanged = false,
     groupingIntent,
     reboundNodeKeys = null,
@@ -1794,9 +1766,24 @@ export const createEditorCommit = <V extends Value>(
     storedAnchors,
     ...body
   } = input;
+  const commitChanges =
+    !hasV4StepsSource(body.changes) && !body.changes.empty
+      ? withDocumentChangeV4(body.changes, {
+          after: afterValue,
+          before: beforeValue,
+          isSetValued:
+            (schemas?.after ?? getCompiledEditorSchema(editor))
+              ? schemaSetValuedResolver(
+                  schemas?.after ?? getCompiledEditorSchema(editor)
+                )
+              : undefined,
+          kind: 'snapshot',
+        })
+      : body.changes;
   const commit = {
     ...body,
     annotations: Object.freeze({ ...body.annotations }),
+    changes: commitChanges,
     dirtyStateKeys: Object.freeze([...body.dirtyStateKeys]),
     effects: Object.freeze([...body.effects]),
     previousVersion: versions.previousVersion,
@@ -1814,19 +1801,6 @@ export const createEditorCommit = <V extends Value>(
     version: versions.version,
   } as EditorCommit<V>;
 
-  if (!body.changes.empty) {
-    markDocumentChangeProjectionBase(beforeValue, body.changes);
-  }
-
-  if (!hasV4StepsSource(body.changes) && !body.changes.empty) {
-    const compiled = schemas?.after ?? getCompiledEditorSchema(editor);
-    const isSetValued = compiled
-      ? schemaSetValuedResolver(compiled)
-      : undefined;
-
-    attachLazyV4Steps(body.changes, beforeValue, afterValue, { isSetValued });
-  }
-
   Object.defineProperty(commit, 'changed', {
     configurable: false,
     enumerable: true,
@@ -1837,7 +1811,7 @@ export const createEditorCommit = <V extends Value>(
       beforeIndex: () => body.before.index,
       beforeIndexAt,
       before: beforeValue,
-      changes: body.changes,
+      changes: commitChanges,
       configurationChanged,
       recreatedRoots,
       rekeyedRoots,
@@ -1862,72 +1836,16 @@ export const createEditorCommit = <V extends Value>(
     configurable: false,
     enumerable: true,
     get: () => {
-      if (inverseChanges) return inverseChanges;
-
-      const forward = body.changes;
-      let canDeferInverse =
-        !forward.empty &&
-        !isUnboundV4DocumentChange(forward) &&
-        forward.createRoots.size === 0 &&
-        forward.deleteRoots.size === 0 &&
-        getInternalDocumentChangeRecords(forward).size === 0 &&
-        getV4RecordSteps(forward).length === 0;
-
-      if (canDeferInverse) {
-        const beforeRoots = beforeValue.roots;
-
-        for (const [root] of getInternalDocumentChangeEntries(forward)) {
-          if (
-            root !== 'main' &&
-            (!beforeRoots || !Object.hasOwn(beforeRoots, root))
-          ) {
-            canDeferInverse = false;
-            break;
-          }
-        }
-      }
-
-      if (!canDeferInverse) {
+      if (!inverseChanges) {
         inverseChanges = bindInverseNodeKeys(
-          invertDocumentChangeWithMint(forward, beforeValue, () =>
+          invertDocumentChangeWithMint(commitChanges, beforeValue, () =>
             capturedMint.next()
           ),
           beforeValue,
           editor,
           beforeIndexAt
         );
-
-        return inverseChanges;
       }
-
-      const capturedBeforeIndexes = new Map<RootKey, SnapshotIndex>();
-
-      for (const [root] of getInternalDocumentChangeEntries(forward)) {
-        const snapshotIndex = beforeIndexAt?.(root);
-
-        if (snapshotIndex) capturedBeforeIndexes.set(root, snapshotIndex);
-      }
-
-      const resolveCapturedBeforeIndex = (root: RootKey) =>
-        capturedBeforeIndexes.get(root);
-
-      inverseChanges = createLazyInverseDocumentChange({
-        after: afterValue,
-        before: beforeValue,
-        beforeIndexAt: resolveCapturedBeforeIndex,
-        forward,
-        materialize: (composedForward, capturedBefore, lookup) =>
-          bindInverseNodeKeys(
-            invertDocumentChangeWithMint(composedForward, capturedBefore, () =>
-              capturedMint.next()
-            ),
-            capturedBefore,
-            editor,
-            (lookup as
-              | ((root: RootKey) => SnapshotIndex | undefined)
-              | undefined) ?? resolveCapturedBeforeIndex
-          ),
-      });
 
       return inverseChanges;
     },
@@ -1956,8 +1874,6 @@ export const createEditorCommit = <V extends Value>(
     EDITOR_COMMIT_GROUPING_INTENTS.set(commit, groupingIntent);
   }
   if (admission) EDITOR_COMMIT_ADMISSIONS.set(commit, admission);
-  if (carried?.length) EDITOR_COMMIT_CARRIED.set(commit, carried);
-  if (facts !== NO_FACTS) EDITOR_COMMIT_FACTS.set(commit, facts);
   if (sessionRecordsBefore !== undefined || sessionRecordsAfter !== undefined) {
     EDITOR_COMMIT_SESSION_RECORDS.set(
       commit,

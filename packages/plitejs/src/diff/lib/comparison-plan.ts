@@ -1,12 +1,11 @@
 import type { EditorStateSchemaApi } from '../..';
 import {
-  attachLazyV4Steps,
-  attachV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   type DocumentChange,
   getInternalDocumentChangeEntries,
   isUnboundV4DocumentChange,
+  withDocumentChangeV4,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
 import { jsonEqual } from '../../core/change/json';
@@ -1111,16 +1110,23 @@ const walkPlan = (input: PlanInput): WalkedPlan => {
         const steps = extractV4Between(before, target, v4Options);
 
         if (jsonEqual(applyV4Steps(before, steps), target)) {
-          return attachV4Steps(selected, steps, { fromLoweredV4: true });
+          return withDocumentChangeV4(selected, {
+            fromLoweredV4: true,
+            kind: 'heuristic',
+            steps: Object.freeze([...steps]),
+          });
         }
       } catch {
         // Unextractable shapes fall back to lazy V4 steps.
       }
     }
 
-    attachLazyV4Steps(selected, before, target, v4Options);
-
-    return selected;
+    return withDocumentChangeV4(selected, {
+      after: target,
+      before,
+      isSetValued,
+      kind: 'snapshot',
+    });
   };
   const plan: WalkedPlan = Object.freeze({
     changes: cloneFrozen(

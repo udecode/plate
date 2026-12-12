@@ -653,109 +653,143 @@ const invertV4StepsSparsely = (
 
   const perStepInverses: V4Step[][] = [];
 
-  for (const step of steps) {
-    for (const id of referencedIdsOfStep(step)) {
-      if (!loadById(id)) return null;
+  if (steps.length > 1) {
+    const initialBlocks: Array<{ root: string; topIndex: number; id: string }> =
+      [];
+    const seenKeys = new Set<string>();
+
+    for (const step of steps) {
+      for (const id of referencedIdsOfStep(step)) {
+        const loc = lookup(id);
+
+        if (!loc || loc.path.length === 0) continue;
+        const topIndex = getDefined(loc.path[0]);
+        const key = `${loc.root}:${topIndex}`;
+
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          initialBlocks.push({ id, root: loc.root, topIndex });
+        }
+      }
     }
+    initialBlocks.sort((left, right) =>
+      left.root === right.root
+        ? left.topIndex - right.topIndex
+        : left.root.localeCompare(right.root)
+    );
+    for (const block of initialBlocks) {
+      loadById(block.id);
+    }
+  }
 
-    let inverse: V4Step[];
+  try {
+    for (const step of steps) {
+      for (const id of referencedIdsOfStep(step)) {
+        if (!loadById(id)) return null;
+      }
 
-    if (step.op === 'remove_node' || step.op === 'move_node') {
-      const loc = state.idMap.get(step.id);
+      let inverse: V4Step[];
 
-      if (!loc) return null;
-      if (loc.parent === null) {
-        if (rootShifted.has(loc.root)) return null;
-        const origIdx = originalTopIndex.get(step.id);
+      if (step.op === 'remove_node' || step.op === 'move_node') {
+        const loc = state.idMap.get(step.id);
 
-        if (origIdx === undefined) return null;
-        const curIdx = resolveCurrentTopIndex(loc.root, origIdx);
-        inverse =
-          step.op === 'remove_node'
-            ? [
-                {
-                  node: cloneJson(loc.node),
-                  op: 'insert_node',
-                  to: { index: curIdx, root: loc.root },
-                },
-              ]
-            : [
-                {
-                  id: step.id,
-                  op: 'move_node',
-                  to: { index: curIdx, root: loc.root },
-                },
-              ];
+        if (!loc) return null;
+        if (loc.parent === null) {
+          if (rootShifted.has(loc.root)) return null;
+          const origIdx = originalTopIndex.get(step.id);
+
+          if (origIdx === undefined) return null;
+          const curIdx = resolveCurrentTopIndex(loc.root, origIdx);
+          inverse =
+            step.op === 'remove_node'
+              ? [
+                  {
+                    node: cloneJson(loc.node),
+                    op: 'insert_node',
+                    to: { index: curIdx, root: loc.root },
+                  },
+                ]
+              : [
+                  {
+                    id: step.id,
+                    op: 'move_node',
+                    to: { index: curIdx, root: loc.root },
+                  },
+                ];
+        } else {
+          inverse = invertOneStep(state, step);
+        }
       } else {
         inverse = invertOneStep(state, step);
       }
-    } else {
-      inverse = invertOneStep(state, step);
-    }
 
-    perStepInverses.push(inverse);
+      perStepInverses.push(inverse);
 
-    if (steps.length === 1) break;
+      if (steps.length === 1) break;
 
-    if (step.op === 'insert_node' && 'root' in step.to) {
-      rootShifted.add(step.to.root);
-      const list = ensureRootList(step.to.root);
+      if (step.op === 'insert_node' && 'root' in step.to) {
+        rootShifted.add(step.to.root);
+        const list = ensureRootList(step.to.root);
 
-      applyV4StepToState(state, {
-        ...step,
-        to: {
-          index: Math.min(step.to.index, list.length),
-          root: step.to.root,
-        },
-      });
-    } else if (step.op === 'move_node' && 'root' in step.to) {
-      const srcLoc = state.idMap.get(step.id);
+        applyV4StepToState(state, {
+          ...step,
+          to: {
+            index: Math.min(step.to.index, list.length),
+            root: step.to.root,
+          },
+        });
+      } else if (step.op === 'move_node' && 'root' in step.to) {
+        const srcLoc = state.idMap.get(step.id);
 
-      if (srcLoc?.parent === null) rootShifted.add(srcLoc.root);
-      rootShifted.add(step.to.root);
-      const list = ensureRootList(step.to.root);
-      const sameRoot = srcLoc?.parent === null && srcLoc.root === step.to.root;
-      const maxIndex = sameRoot ? Math.max(0, list.length - 1) : list.length;
+        if (srcLoc?.parent === null) rootShifted.add(srcLoc.root);
+        rootShifted.add(step.to.root);
+        const list = ensureRootList(step.to.root);
+        const sameRoot =
+          srcLoc?.parent === null && srcLoc.root === step.to.root;
+        const maxIndex = sameRoot ? Math.max(0, list.length - 1) : list.length;
 
-      applyV4StepToState(state, {
-        ...step,
-        to: {
-          index: Math.min(step.to.index, maxIndex),
-          root: step.to.root,
-        },
-      });
-    } else {
-      if (step.op === 'remove_node') {
-        const loc = state.idMap.get(step.id);
+        applyV4StepToState(state, {
+          ...step,
+          to: {
+            index: Math.min(step.to.index, maxIndex),
+            root: step.to.root,
+          },
+        });
+      } else {
+        if (step.op === 'remove_node') {
+          const loc = state.idMap.get(step.id);
 
-        if (loc?.parent === null) {
-          const origIdx = originalTopIndex.get(step.id);
+          if (loc?.parent === null) {
+            const origIdx = originalTopIndex.get(step.id);
 
-          if (origIdx === undefined || rootShifted.has(loc.root)) {
-            rootShifted.add(loc.root);
-          } else {
-            recordTopShift(
-              loc.root,
-              resolveCurrentTopIndex(loc.root, origIdx),
-              -1
-            );
+            if (origIdx === undefined || rootShifted.has(loc.root)) {
+              rootShifted.add(loc.root);
+            } else {
+              recordTopShift(
+                loc.root,
+                resolveCurrentTopIndex(loc.root, origIdx),
+                -1
+              );
+            }
           }
+        } else if (step.op === 'move_node') {
+          const loc = state.idMap.get(step.id);
+
+          if (loc?.parent === null) rootShifted.add(loc.root);
+        } else if (step.op === 'split_node') {
+          const loc = state.idMap.get(step.id);
+
+          if (loc?.parent === null) rootShifted.add(loc.root);
+        } else if (step.op === 'join_nodes') {
+          const loc = state.idMap.get(step.source);
+
+          if (loc?.parent === null) rootShifted.add(loc.root);
         }
-      } else if (step.op === 'move_node') {
-        const loc = state.idMap.get(step.id);
-
-        if (loc?.parent === null) rootShifted.add(loc.root);
-      } else if (step.op === 'split_node') {
-        const loc = state.idMap.get(step.id);
-
-        if (loc?.parent === null) rootShifted.add(loc.root);
-      } else if (step.op === 'join_nodes') {
-        const loc = state.idMap.get(step.source);
-
-        if (loc?.parent === null) rootShifted.add(loc.root);
+        applyV4StepToState(state, step);
       }
-      applyV4StepToState(state, step);
     }
+  } catch {
+    return null;
   }
 
   return flattenInverses(steps, perStepInverses);
@@ -936,6 +970,48 @@ const flattenInverses = (
 };
 
 export { invertV4RecordSteps };
+
+/**
+ * Invert V4 steps using only the O(1) sparse path (without reading the whole
+ * document). Returns `null` if any step requires full mutable state.
+ */
+export const invertV4StepsIfSparse = (
+  before: JsonEditorValue,
+  steps: readonly V4Step[],
+  options?: Readonly<{
+    lookup?: ValueIdLookup;
+    mintWriteId?: () => string;
+  }>
+): readonly V4Step[] | null => {
+  if (steps.length === 0) return [];
+
+  const recordSteps: V4RecordStep[] = [];
+  const docSteps: V4Step[] = [];
+
+  for (const step of steps) {
+    if (step.op === 'patch_record') recordSteps.push(step);
+    else docSteps.push(step);
+  }
+
+  const sparse =
+    docSteps.length === 0
+      ? []
+      : invertV4StepsSparsely(before, docSteps, options?.lookup);
+
+  if (sparse === null) return null;
+
+  const invertedRegisters = invertV4RecordSteps(
+    getValueRecords(before),
+    recordSteps,
+    options?.mintWriteId
+  );
+
+  if (docSteps.length === 0) return invertedRegisters;
+
+  return invertedRegisters.length > 0
+    ? [...sparse, ...invertedRegisters]
+    : sparse;
+};
 
 export const invertV4Steps = (
   before: JsonEditorValue,

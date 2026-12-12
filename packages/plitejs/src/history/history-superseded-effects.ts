@@ -1,5 +1,4 @@
 import { DocumentChange, type EditorDocumentValue, type Value } from '..';
-import type { ChangeFacts } from '../core/change/record';
 import { mapEffect } from '../core/transaction-values';
 import type { Batch } from './history';
 import { copyBatchMeta } from './history-step-id';
@@ -12,7 +11,6 @@ export type SupersededPendingMapping<V extends Value> = Readonly<{
   otherWriter?: true;
   textOnly: boolean;
   anchors?: true;
-  crossing?: ChangeFacts;
   supersededEffectKeys?: ReadonlySet<string>;
 }>;
 
@@ -63,8 +61,7 @@ const collectSupersededEffectKeys = <V extends Value>(
 
 export const appendPendingMapping = <V extends Value>(
   previous: SupersededMappingJournal<V> | null,
-  entry: SupersededPendingMapping<V>,
-  carries: boolean
+  entry: SupersededPendingMapping<V>
 ): SupersededMappingJournal<V> => {
   const coalescedSuperseded =
     previous?.entry.change.empty &&
@@ -87,7 +84,6 @@ export const appendPendingMapping = <V extends Value>(
   }
 
   if (
-    !carries &&
     previous?.entry.textOnly &&
     entry.textOnly &&
     !previous.entry.isRestore &&
@@ -181,7 +177,6 @@ export const buildQueuedHistoryMapping = <V extends Value>(
   change: DocumentChange,
   skipped: Readonly<{
     absorbDeleted?: boolean;
-    facts: ChangeFacts;
     isRestore?: boolean;
     otherWriter?: boolean;
     supersededEffectKeys?: ReadonlySet<string>;

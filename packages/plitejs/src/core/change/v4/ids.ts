@@ -155,6 +155,12 @@ const remapV4StepIds = (
   }
 };
 
+export const remapV4StepsIds = (
+  steps: readonly V4Step[],
+  idMap: ReadonlyMap<string, string>
+): readonly V4Step[] =>
+  idMap.size === 0 ? steps : steps.map((step) => remapV4StepIds(step, idMap));
+
 /**
  * Remint element IDs introduced by `steps` when `forceAll` is true (e.g., for
  * sync-room actor scope admission) or when an introduced ID collides with an

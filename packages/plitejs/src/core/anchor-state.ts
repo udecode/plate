@@ -25,7 +25,6 @@ import {
   setLazyRoot,
 } from './change/lazy-root';
 import { getRangeEndpointAssociations } from './change/range-association';
-import { type CarryMap, carryMapOf, type FactedEdge } from './change/record';
 import { isElementNode, type JsonNode, type JsonPoint } from './change/tokens';
 import {
   locateV4StreamPointInIndex,
@@ -706,17 +705,19 @@ const mapRecoveryPosition = (
 export const mapAnchorHistoryRecovery = (
   recovery: AnchorHistoryRecovery | null,
   target: AnchorHistoryRecoveryTarget,
-  { after, before, change, facts }: FactedEdge<EditorDocumentValue>
+  {
+    after,
+    before,
+    change,
+  }: Readonly<{
+    after: EditorDocumentValue;
+    before: EditorDocumentValue;
+    change: DocumentChange;
+  }>
 ): AnchorHistoryRecovery | null => {
   if (!recovery || change.empty) return recovery;
 
   const values = new Int32Array(recovery.data);
-  const carryMaps = new Map<string, CarryMap | null>();
-  const carryMap = (root: string) => {
-    if (!carryMaps.has(root)) carryMaps.set(root, carryMapOf(facts, root));
-
-    return carryMaps.get(root) ?? null;
-  };
   const sourceDocuments = new Map<string, DocumentIndex>();
   const targetDocuments = new Map<string, DocumentIndex>();
   const targetNodes = new Map<string, Map<JsonNode, TargetNodeEntry>>();
@@ -818,30 +819,6 @@ export const mapAnchorHistoryRecovery = (
 
     return mapped;
   };
-  const carriedPath = (root: string, mode: number, position: number) => {
-    const carry = carryMap(root);
-
-    if (!carry) return null;
-    if (mode === RECOVERY_PATH_MODE_NODE) return carry.tokenAt(position);
-
-    const source = sourceDocument(root);
-    const boundary = source.childBoundaryAt(position);
-    const parent =
-      boundary && boundary.parentPath.length > 0
-        ? carry.tokenAt(source.nodeRange(boundary.parentPath).from)
-        : null;
-    const entry =
-      parent === null ? null : targetDocument(root).nodeStartingAt(parent);
-    const node = entry && targetDocument(root).node(entry.path);
-
-    return boundary &&
-      entry &&
-      node &&
-      isElementNode(node) &&
-      boundary.index <= node.children.length
-      ? targetDocument(root).childPosition(entry.path, boundary.index)
-      : null;
-  };
   const pathByIdentity = (
     root: string,
     mode: number,
@@ -933,9 +910,7 @@ export const mapAnchorHistoryRecovery = (
       const association =
         recoveryAssociation(flags) === RECOVERY_ASSOCIATION_BACKWARD ? -1 : 1;
       const mode = recoveryPathMode(flags);
-      const mapped =
-        carriedPath(root, mode, first) ??
-        pathByIdentity(root, mode, first, association);
+      const mapped = pathByIdentity(root, mode, first, association);
       const valid =
         mapped !== null &&
         (mode === RECOVERY_PATH_MODE_NODE
@@ -992,15 +967,8 @@ export const mapAnchorHistoryRecovery = (
       );
     }
 
-    const carry = carryMap(root);
-    const carriedFirst = carry?.gapAt(first, associations[0]) ?? null;
-    const carriedSecond =
-      kind === RECOVERY_KIND_RANGE
-        ? (carry?.gapAt(second, associations[1]) ?? null)
-        : null;
-    const endpointCarried = carriedFirst !== null || carriedSecond !== null;
     const replacement =
-      kind === RECOVERY_KIND_RANGE && !endpointCarried
+      kind === RECOVERY_KIND_RANGE
         ? mapDocumentRangeReplacement(
             change,
             root,
@@ -1010,14 +978,10 @@ export const mapAnchorHistoryRecovery = (
           )
         : null;
     const mappedFirst =
-      carriedFirst ??
-      replacement?.[0] ??
-      mapPointPosition(root, first, associations[0]);
+      replacement?.[0] ?? mapPointPosition(root, first, associations[0]);
     const mappedSecond =
       kind === RECOVERY_KIND_RANGE
-        ? (carriedSecond ??
-          replacement?.[1] ??
-          mapPointPosition(root, second, associations[1]))
+        ? (replacement?.[1] ?? mapPointPosition(root, second, associations[1]))
         : null;
     const firstPoint =
       mappedFirst === null

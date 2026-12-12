@@ -8,18 +8,23 @@ import {
   rootNodesOf,
 } from '../../core/change/document-index';
 import { jsonEqual } from '../../core/change/json';
-import { retractionOf } from '../../core/change/retraction';
 import {
+  applyPropertyModifications,
   propertyDeltaFromModifications,
   RootChange,
   type RootChangeSection,
   semanticPropertyModifications,
 } from '../../core/change/root-change';
 import {
+  isElementNode,
+  isTextNode,
   type JsonEditorValue,
   type JsonNode,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
+  tokensEqual,
 } from '../../core/change/tokens';
+import type { PropertyModification } from '../../core/change/transform';
 import type { ConstructionSlot } from '../../core/content-completion';
 import {
   elementSplitOutput,
@@ -692,17 +697,102 @@ const buildWaits = (
 const donationRetracts = (read: Node, built: Node, site: Site, pass: Pass) => {
   if (isText(read) || isText(built)) return false;
 
-  const index = DocumentIndex.fromValue([read as JsonNode]);
+  const base = DocumentIndex.fromValue([read as JsonNode]);
+  const change = RootChange.create(base, donation(base, [0], read, built));
   const outer = chainOf(site);
+  const modified = new Map<number, readonly PropertyModification[]>();
+  let from = 0;
 
-  return (
-    retractionOf(
-      index,
-      RootChange.create(index, donation(index, [0], read, built)),
-      (ancestors) =>
-        readEmptyText(pass.schema, [...ancestors, ...outer], site.root)
-    ) !== null
-  );
+  for (let i = 0; i < change.sections.length; i += 2) {
+    const length = change.sections[i];
+
+    if (change.sections[i + 1] === PROPERTY_SECTION_LENGTH) {
+      modified.set(from, change.data[i / 2] as readonly PropertyModification[]);
+    }
+    from += length;
+  }
+
+  const propsAt = (path: Path) => {
+    const { children: _children, ...props } = base.node(path);
+    const mods = modified.get(base.nodeRange(path).from);
+
+    return mods ? applyPropertyModifications(props, mods) : props;
+  };
+  const storesText = (insert: PreparedTokenSlice, position: number) => {
+    if (!insert.tokens.some((token) => token.kind === 'open')) return true;
+
+    const last = base.openContextAt(position).at(-1);
+    const parent = !last
+      ? []
+      : last.kind === 'element' && last.from < position && position < last.to
+        ? last.path
+        : last.path.slice(0, -1);
+
+    if (parent.length === 0) return false;
+
+    const node = base.node(parent);
+
+    if (isElementNode(node) && node.children.some(isTextNode)) return true;
+
+    const empty = readEmptyText(
+      pass.schema,
+      [
+        ...parent.map((_, depth) =>
+          propsAt(parent.slice(0, parent.length - depth))
+        ),
+        ...outer,
+      ],
+      site.root
+    );
+    const expected = empty && PreparedTokenSlice.fromNodes([empty as JsonNode]);
+
+    return (
+      !!expected &&
+      expected.tokens.length === insert.tokens.length &&
+      expected.tokens.every((token, at) =>
+        tokensEqual(token, insert.tokens[at])
+      )
+    );
+  };
+
+  from = 0;
+  for (let i = 0; i < change.sections.length; i += 2) {
+    const length = change.sections[i];
+    const inserted = change.sections[i + 1];
+
+    if (inserted !== -1 && base.size === 0) return false;
+    if (inserted >= 0) {
+      const insert =
+        (change.data[i / 2] as PreparedTokenSlice | null) ??
+        PreparedTokenSlice.empty;
+
+      if (
+        insert.tokens.some((token) =>
+          token.kind === 'text'
+            ? token.text.length > 0
+            : token.nodeKind !== 'text'
+        ) ||
+        !storesText(insert, from)
+      ) {
+        return false;
+      }
+
+      let depth = 0;
+
+      for (const token of length > 0
+        ? base.slice(from, from + length).tokens
+        : []) {
+        if (token.kind !== 'text' && token.nodeKind === 'element') {
+          if (token.kind === 'open') depth += 1;
+          else if ((depth -= 1) < 0) return false;
+        }
+      }
+      if (depth > 0) return false;
+    }
+    from += length;
+  }
+
+  return true;
 };
 
 const DONATED_ELEMENT_ID = '\u0000settle:donated-id';

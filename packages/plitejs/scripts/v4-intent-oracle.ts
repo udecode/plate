@@ -3,10 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { ChangeDraft } from '../src/core/change/builder';
 import {
-  attachHeuristicV4Steps,
-  attachV4Steps,
   bindV4DocumentChange,
-  createLazyInverseDocumentChange,
   createRegisterDocumentChange,
   createV4DocumentChange,
   DocumentChange,
@@ -16,7 +13,10 @@ import {
   getV4RecordSteps,
   getV4Steps,
   hasAuthoritativeV4Source,
+  hasV4StepsSource,
+  invertDocumentChangeWithMint,
   withDocumentChangeRecords,
+  withDocumentChangeV4,
 } from '../src/core/change/document-change';
 import {
   isElementNode,
@@ -29,20 +29,17 @@ import {
   elementStreamLength,
   isTextBearingElement,
 } from '../src/core/change/v4/apply';
-import {
-  type DeferredV4Op,
-  replayDeferredV4Ops,
-} from '../src/core/change/v4/builder-recorder';
 import { extractV4Between } from '../src/core/change/v4/extract';
-import { invertV4Steps } from '../src/core/change/v4/invert';
+import {
+  invertV4Steps,
+  invertV4StepsIfSparse,
+} from '../src/core/change/v4/invert';
 import {
   registerRootSourceIdLookup,
   registerValueIdLookup,
 } from '../src/core/change/v4/lower';
 import {
-  rebaseDocFreeV4Steps,
   rebaseV4Changes,
-  rebaseV4ForReplay,
   type V4RebaseResult,
 } from '../src/core/change/v4/rebase';
 import {
@@ -62,6 +59,7 @@ import {
   type V4RecordPropDelta,
   type V4Step,
 } from '../src/core/change/v4/types';
+import { diffProjectedDocuments } from '../src/core/document-equality';
 import { settleDraftTrack, trackDraftSpans } from '../src/core/draft-track';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
 import {
@@ -73,6 +71,9 @@ import {
 } from '../src/core/record-crdt';
 import { EMPTY_RECORD_STORE, recordPut } from '../src/core/record-store';
 import { readCoreWork, resetCoreWork } from '../src/core/work';
+import { compare, merge } from '../src/diff';
+import { getPreparedDiffPayload } from '../src/diff/lib/comparison-internal';
+import { comparisonPlanOf } from '../src/diff/lib/comparison-plan';
 import { History, history } from '../src/history';
 import {
   createEditor,
@@ -1610,18 +1611,14 @@ const runHistoryReplayFlagFuzz = (count: number) => {
       verifyProfile(label, base, aSteps, bSteps, afterA, afterB, opts);
     }
 
-    const replayRes = rebaseV4ForReplay(
-      base,
-      aSteps,
-      bSteps,
-      new Set(['main', 'aside']),
-      {
-        anchor: seed % 3 === 0,
-        aStepsAuthoritative: true,
-      }
-    );
+    const replayRes = rebaseV4Changes(base, aSteps, bSteps, {
+      aStepsAuthoritative: true,
+      anchor: seed % 3 === 0,
+      computeAfter: false,
+      policy: 'replay',
+    });
 
-    if (replayRes && replayRes.kind === 'steps') {
+    if (replayRes.ok) {
       checked += 1;
       converged += 1;
       const viaA = applyV4Steps(afterA, replayRes.bPrime);
@@ -1629,7 +1626,7 @@ const runHistoryReplayFlagFuzz = (count: number) => {
 
       if (!docsEqualWithIds(viaA, viaB)) {
         throw new Error(
-          `[rebaseV4ForReplay seed=${seed} padded=${usePadded}] TP-1 DIVERGENCE!\nA=${JSON.stringify(aSteps)}\nB=${JSON.stringify(bSteps)}\nbPrime=${JSON.stringify(replayRes.bPrime)}\naPrime=${JSON.stringify(replayRes.aPrime)}\nviaA=${JSON.stringify(viaA)}\nviaB=${JSON.stringify(viaB)}`
+          `[rebaseV4Changes policy=replay seed=${seed} padded=${usePadded}] TP-1 DIVERGENCE!\nA=${JSON.stringify(aSteps)}\nB=${JSON.stringify(bSteps)}\nbPrime=${JSON.stringify(replayRes.bPrime)}\naPrime=${JSON.stringify(replayRes.aPrime)}\nviaA=${JSON.stringify(viaA)}\nviaB=${JSON.stringify(viaB)}`
         );
       }
     }
@@ -1694,12 +1691,12 @@ const runShippedRoomTakeBackOracle = (fuzzCount: number) => {
       { offset: 5, op: 'insert_text', target: 'p2', text: '!' },
     ];
     const aliceChange = bindV4DocumentChange(
-      createV4DocumentChange(aliceSteps),
+      createV4DocumentChange(aliceSteps, { authoritative: true }),
       base
     );
     const afterAlice = aliceChange.apply(base);
     const bobChange = bindV4DocumentChange(
-      createV4DocumentChange(bobSteps),
+      createV4DocumentChange(bobSteps, { authoritative: true }),
       afterAlice
     );
     const head = bobChange.apply(afterAlice);
@@ -1740,16 +1737,18 @@ const runShippedRoomTakeBackOracle = (fuzzCount: number) => {
       children: [p('p1', 'hello'), p('p2', 'world')],
     };
     const aliceChange = bindV4DocumentChange(
-      createV4DocumentChange([
-        { offset: 0, op: 'insert_text', target: 'p1', text: 'A:' },
-      ]),
+      createV4DocumentChange(
+        [{ offset: 0, op: 'insert_text', target: 'p1', text: 'A:' }],
+        { authoritative: true }
+      ),
       base
     );
     const afterAlice = aliceChange.apply(base);
     const bobChange = bindV4DocumentChange(
-      createV4DocumentChange([
-        { offset: 7, op: 'insert_text', target: 'p1', text: '!' },
-      ]),
+      createV4DocumentChange(
+        [{ offset: 7, op: 'insert_text', target: 'p1', text: '!' }],
+        { authoritative: true }
+      ),
       afterAlice
     );
     const head = bobChange.apply(afterAlice);
@@ -1771,16 +1770,18 @@ const runShippedRoomTakeBackOracle = (fuzzCount: number) => {
   {
     const base: JsonEditorValue = { children: [p('p1', 'abcde')] };
     const delChange = bindV4DocumentChange(
-      createV4DocumentChange([
-        { length: 3, offset: 1, op: 'delete_text', target: 'p1' },
-      ]),
+      createV4DocumentChange(
+        [{ length: 3, offset: 1, op: 'delete_text', target: 'p1' }],
+        { authoritative: true }
+      ),
       base
     );
     const afterDel = delChange.apply(base);
     const insChange = bindV4DocumentChange(
-      createV4DocumentChange([
-        { offset: 1, op: 'insert_text', target: 'p1', text: 'X' },
-      ]),
+      createV4DocumentChange(
+        [{ offset: 1, op: 'insert_text', target: 'p1', text: 'X' }],
+        { authoritative: true }
+      ),
       afterDel
     );
     const head = insChange.apply(afterDel);
@@ -1843,12 +1844,12 @@ const runShippedRoomTakeBackOracle = (fuzzCount: number) => {
           };
 
     const aliceChange = bindV4DocumentChange(
-      createV4DocumentChange([aliceStep]),
+      createV4DocumentChange([aliceStep], { authoritative: true }),
       base
     );
     const afterAlice = aliceChange.apply(base);
     const bobChange = bindV4DocumentChange(
-      createV4DocumentChange([bobStep]),
+      createV4DocumentChange([bobStep], { authoritative: true }),
       afterAlice
     );
     const head = bobChange.apply(afterAlice);
@@ -3459,22 +3460,27 @@ const checkRelapseInvariants = () => {
       0,
       `pure patch_record computeAfter:true indexed ${workWithAfter} nodes`
     );
-    assert.equal(
-      rebaseDocFreeV4Steps(
-        [
-          {
-            marks: { bold: true },
-            offset: 0,
-            op: 'insert_text',
-            target: 'b0',
-            text: 'a',
-          },
-        ],
-        [{ offset: 0, op: 'insert_text', target: 'b0', text: 'b' }],
-        { keepEqualEdits: true }
-      ),
-      null,
-      'rebaseDocFreeV4Steps must return null when keepEqualEdits is true'
+    resetCoreWork();
+    const keepEqRes = rebaseV4Changes(
+      bigDoc,
+      [
+        {
+          marks: { bold: true },
+          offset: 0,
+          op: 'insert_text',
+          target: 'b0',
+          text: 'a',
+        },
+      ],
+      [{ offset: 0, op: 'insert_text', target: 'b0', text: 'b' }],
+      { computeAfter: false, keepEqualEdits: true }
+    );
+    const keepEqWork = readCoreWork().v4RebaseIndexedNodes;
+
+    assert.equal(keepEqRes.ok, true);
+    assert.ok(
+      keepEqWork > 0,
+      'keepEqualEdits: true must bypass doc-free fast path'
     );
   }
 
@@ -3612,34 +3618,26 @@ const checkRelapseInvariants = () => {
         writeId: 'w2',
       },
     ]);
-    const lazyInv = createLazyInverseDocumentChange({
-      after: guardBase,
-      before: guardBase,
-      forward: lazyForward,
-      materialize: () => {
-        const d = new ChangeDraft(guardBase);
+    const filteredRegChange = (() => {
+      const d = new ChangeDraft(guardBase);
 
-        d.insertText('main', [0, 0], 0, 'Z');
-        const withRegs = d.change.compose(lazyForward, guardBase);
+      d.insertText('main', [0, 0], 0, 'Z');
+      const withRegs = d.change.compose(lazyForward, guardBase);
 
-        return filterDocumentChangeRegisterKeys(
-          withRegs,
-          (key) => key === 'k1'
-        );
-      },
-    });
-    // Force ensureMaterializedState on the lazy inverse, then verify the
-    // RegisterCarrier override survives materialization and subsequent compose.
-    const materializedAfter = lazyInv.apply(guardBase);
-    const regSteps = getV4RecordSteps(lazyInv);
+      return filterDocumentChangeRegisterKeys(withRegs, (key) => key === 'k1');
+    })();
+    // Verify filtered register keys survive apply and subsequent compose.
+    const materializedAfter = filteredRegChange.apply(guardBase);
+    const regSteps = getV4RecordSteps(filteredRegChange);
 
     assert.equal(regSteps.length, 1);
     assert.equal(regSteps[0]?.id, 'k1');
     const composedSteps = getV4Steps(
-      lazyInv.compose(
-        createV4DocumentChange([
-          { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
-        ]),
+      filteredRegChange.compose(
+        createV4DocumentChange(
+          [{ offset: 0, op: 'insert_text', target: 'p1', text: '!' }],
+          { authoritative: true }
+        ),
         materializedAfter
       )
     );
@@ -3650,18 +3648,28 @@ const checkRelapseInvariants = () => {
       ['k1']
     );
 
-    // Crack #4: attachHeuristicV4Steps must never stamp authoritative.
-    const heurTarget = DocumentChange.between(guardBase, {
+    // Crack #4: heuristic V4 source must never stamp authoritative or mutate source.
+    const heurBase = DocumentChange.between(guardBase, {
       children: [p('p1', 'hello!')],
     });
     const extracted = extractV4Between(guardBase, {
       children: [p('p1', 'hello!')],
     });
+    const heurTarget = withDocumentChangeV4(heurBase, {
+      kind: 'heuristic',
+      steps: extracted,
+    });
 
-    attachHeuristicV4Steps(heurTarget, extracted);
     assert.equal(hasAuthoritativeV4Source(heurTarget), false);
     assert.equal(getAuthoritativeV4Steps(heurTarget), null);
     assert.deepEqual(getV4Steps(heurTarget), extracted);
+    const heurDirect = createV4DocumentChange(extracted, {
+      authoritative: false,
+    });
+
+    assert.equal(hasAuthoritativeV4Source(heurDirect), false);
+    assert.equal(getAuthoritativeV4Steps(heurDirect), null);
+    assert.deepEqual(getV4Steps(heurDirect), extracted);
 
     // Crack #5a: >256-unit paragraph must not align existing text onto authored:insert.
     const repeated = 'abcd '.repeat(64);
@@ -3773,8 +3781,8 @@ const checkRelapseInvariants = () => {
       );
     }
 
-    // Defect #3 regression: cross-step ID-fill slices, empty [k, k) slices,
-    // and thrown-op cache invalidation in replayDeferredV4Ops.
+    // Defect #3 regression: cross-step ID-fill slices must not expose dangling
+    // set_props targeting IDs absent from the slice's before-state.
     {
       const sliceBase: JsonEditorValue = { children: [p('sp0', 'hello')] };
       const sliceDraft = new ChangeDraft(sliceBase, {
@@ -3826,48 +3834,6 @@ const checkRelapseInvariants = () => {
 
       assert.ok(fullSliceV4 !== null);
       assert.deepEqual(applyV4Steps(sliceBase, fullSliceV4), sliceDraft.value);
-
-      // Empty [k, k) slices must always return [] even after cache.nextOp > k.
-      const ops: DeferredV4Op[] = [
-        (r) =>
-          r.appendRaw([
-            { offset: 0, op: 'insert_text', target: 'sp0', text: 'A' },
-          ]),
-        (r) =>
-          r.appendRaw([
-            { offset: 1, op: 'insert_text', target: 'sp0', text: 'B' },
-          ]),
-      ];
-
-      assert.deepEqual(replayDeferredV4Ops(ops, 0, 0), []);
-      assert.deepEqual(replayDeferredV4Ops(ops, 0, 2)?.length, 2);
-      assert.deepEqual(replayDeferredV4Ops(ops, 1, 1), []);
-      assert.deepEqual(replayDeferredV4Ops(ops, 2, 2), []);
-
-      // Throwing op must invalidate cache without retaining half-applied steps.
-      let shouldThrow = true;
-      const throwingOps: DeferredV4Op[] = [
-        (r) =>
-          r.appendRaw([
-            { offset: 0, op: 'insert_text', target: 'sp0', text: 'X' },
-          ]),
-        (r) => {
-          r.appendRaw([
-            { offset: 1, op: 'insert_text', target: 'sp0', text: 'Y' },
-          ]);
-          if (shouldThrow) throw new Error('boom');
-        },
-      ];
-
-      assert.throws(() => replayDeferredV4Ops(throwingOps, 0, 2), /boom/);
-      shouldThrow = false;
-      const recovered = replayDeferredV4Ops(throwingOps, 0, 2);
-
-      assert.equal(
-        recovered?.length,
-        2,
-        'thrown op must not leave duplicate half-applied steps in cache'
-      );
     }
 
     // Defect #4 regression: >256 single exact char across a 300-char shift must
@@ -3940,8 +3906,8 @@ const checkRelapseInvariants = () => {
       );
     }
 
-    // Defect #5 regression: attachV4Steps / attachHeuristicV4Steps without
-    // mergeRegisters must synchronize state.registers so getV4RecordSteps matches.
+    // Defect #5 regression: withDocumentChangeV4 returns a new immutable
+    // DocumentChange whose register steps stay synchronized without mutating the source.
     {
       const regChange = createRegisterDocumentChange([
         {
@@ -3959,31 +3925,682 @@ const checkRelapseInvariants = () => {
       const withReg = baseDraft.change.compose(regChange, guardBase);
 
       assert.equal(getV4RecordSteps(withReg).length, 1);
-      attachV4Steps(withReg, [
-        { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
-      ]);
+      const cleared = withDocumentChangeV4(withReg, {
+        kind: 'authoritative',
+        steps: [{ offset: 0, op: 'insert_text', target: 'p1', text: '!' }],
+      });
+
       assert.deepEqual(
-        getV4RecordSteps(withReg),
+        getV4RecordSteps(cleared),
         [],
-        'attachV4Steps overwrite without mergeRegisters must clear stale registers'
+        'withDocumentChangeV4 replacement must clear stale registers on the new change'
       );
-      attachHeuristicV4Steps(withReg, [
-        { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
-        {
-          action: 'put',
-          id: 'fresh_key',
-          op: 'patch_record',
-          record: { value: 2 },
-          recordSet: V4_REGISTER_SET,
-          writeId: 'w_fresh',
-        },
-      ]);
+      assert.equal(
+        getV4RecordSteps(withReg).length,
+        1,
+        'withDocumentChangeV4 must not mutate original DocumentChange'
+      );
+      const replaced = withDocumentChangeV4(withReg, {
+        kind: 'heuristic',
+        steps: [
+          { offset: 0, op: 'insert_text', target: 'p1', text: '!' },
+          {
+            action: 'put',
+            id: 'fresh_key',
+            op: 'patch_record',
+            record: { value: 2 },
+            recordSet: V4_REGISTER_SET,
+            writeId: 'w_fresh',
+          },
+        ],
+      });
+
       assert.deepEqual(
-        getV4RecordSteps(withReg).map((s) => s.id),
+        getV4RecordSteps(replaced).map((s) => s.id),
         ['fresh_key'],
-        'attachHeuristicV4Steps overwrite without mergeRegisters must sync new registers'
+        'withDocumentChangeV4 heuristic replacement must sync new registers'
+      );
+      assert.equal(hasAuthoritativeV4Source(replaced), false);
+    }
+  }
+
+  // 26. Unindexed multi-block root deletion plus untouched-sibling created-ID
+  //     collision under policy:'replay' must preserve untouched root siblings
+  //     for validateChildren and reject colliding IDs against untouched blocks.
+  {
+    const unindexedBase: JsonEditorValue = {
+      children: [
+        { children: [{ text: 'first' }], id: 'u0', type: 'paragraph' },
+        { children: [{ text: 'second' }], id: 'u1', type: 'paragraph' },
+        { children: [{ text: 'third' }], id: 'u2', type: 'paragraph' },
+      ],
+    };
+    const requireNonEmptyRoot = (
+      children: readonly JsonNode[],
+      root: string,
+      ancestors: readonly JsonNode[]
+    ) =>
+      ancestors.length === 0 && root === 'main' ? children.length > 0 : true;
+
+    const rootDelRes = rebaseV4Changes(
+      unindexedBase,
+      [{ offset: 0, op: 'insert_text', target: 'u1', text: '!' }],
+      [{ id: 'u0', op: 'remove_node' }],
+      {
+        aStepsAuthoritative: true,
+        computeAfter: false,
+        policy: 'replay',
+        replayValidation: { validateChildren: requireNonEmptyRoot },
+      }
+    );
+
+    assert.equal(
+      rootDelRes.ok,
+      true,
+      'unindexed multi-block root deletion must keep untouched siblings for root-non-empty validation'
+    );
+    if (rootDelRes.ok) {
+      const viaA = applyV4Steps(
+        applyV4Steps(unindexedBase, [
+          { offset: 0, op: 'insert_text', target: 'u1', text: '!' },
+        ]),
+        rootDelRes.bPrime
+      );
+      const viaB = applyV4Steps(
+        applyV4Steps(unindexedBase, [{ id: 'u0', op: 'remove_node' }]),
+        rootDelRes.aPrime
+      );
+
+      assert.equal(
+        docsEqualWithIds(viaA, viaB),
+        true,
+        'unindexed multi-block root deletion must converge under TP-1'
+      );
+      assert.equal(viaA.children.length, 2);
+    }
+
+    const largeUnindexedBase: JsonEditorValue = {
+      children: Array.from({ length: 40 }, (_, i) => ({
+        children: [{ text: `block-${i}` }],
+        id: `lb${i}`,
+        type: 'paragraph',
+      })),
+    };
+    const largeDelRes = rebaseV4Changes(
+      largeUnindexedBase,
+      [{ id: 'lb0', op: 'remove_node' }],
+      [{ id: 'lb1', op: 'remove_node' }],
+      {
+        aStepsAuthoritative: true,
+        computeAfter: false,
+        policy: 'replay',
+        replayValidation: { validateChildren: requireNonEmptyRoot },
+      }
+    );
+
+    assert.equal(
+      largeDelRes.ok,
+      true,
+      'gap-scoped multi-block root deletion must keep untouched gap siblings for root-non-empty validation'
+    );
+
+    assert.throws(
+      () =>
+        rebaseV4Changes(
+          unindexedBase,
+          [{ offset: 0, op: 'insert_text', target: 'u0', text: '!' }],
+          [
+            {
+              node: {
+                children: [{ text: 'dup' }],
+                id: 'u2',
+                type: 'paragraph',
+              },
+              op: 'insert_node',
+              to: { index: 0, root: 'main' },
+            },
+          ],
+          {
+            aStepsAuthoritative: true,
+            computeAfter: false,
+            policy: 'replay',
+          }
+        ),
+      /existing live/,
+      'unindexed policy:replay must reject created-ID collision against untouched sibling u2'
+    );
+    assert.throws(
+      () =>
+        rebaseV4Changes(
+          unindexedBase,
+          [{ offset: 0, op: 'insert_text', target: 'u0', text: '!' }],
+          [{ at: 2, id: 'u0', newId: 'u2', op: 'split_node' }],
+          {
+            aStepsAuthoritative: true,
+            computeAfter: false,
+            policy: 'replay',
+          }
+        ),
+      /existing live/,
+      'unindexed policy:replay must reject split_node newId collision against untouched sibling u2'
+    );
+
+    // Round 4 P0 regression #1: collapseSelfReinsertedSteps must pass
+    // isSetValued so set-valued props merge instead of becoming scalar overwrites.
+    {
+      const srBase: JsonEditorValue = {
+        children: [
+          {
+            children: [{ text: 'hi' }],
+            id: 'sr1',
+            tags: ['a'],
+            type: 'p',
+          },
+        ],
+      };
+      const srA: readonly V4Step[] = [
+        { id: 'sr1', op: 'remove_node' },
+        {
+          node: {
+            children: [{ text: 'hi' }],
+            id: 'sr1',
+            tags: ['a', 'b'],
+            type: 'p',
+          },
+          op: 'insert_node',
+          to: { index: 0, root: 'main' },
+        },
+      ];
+      const srB: readonly V4Step[] = [
+        { add: { tags: ['c'] }, id: 'sr1', op: 'set_props' },
+      ];
+      const srRes = rebaseV4Changes(srBase, srA, srB, {
+        isSetValued: (_node, key) => key === 'tags',
+        policy: 'history',
+      });
+
+      assert.equal(srRes.ok, true);
+      if (!srRes.ok) {
+        throw new Error('expected ok set-valued self-reinsert rebase');
+      }
+      const viaA = applyV4Steps(applyV4Steps(srBase, srA), srRes.bPrime);
+      const viaB = applyV4Steps(applyV4Steps(srBase, srB), srRes.aPrime);
+
+      assert.equal(
+        docsEqualWithIds(viaA, viaB),
+        true,
+        'set-valued self-reinsert rebase must converge'
+      );
+      const tags = (viaA.children[0] as JsonElementNode).tags as string[];
+
+      assert.deepEqual(
+        [...tags].sort(),
+        ['a', 'b', 'c'],
+        'collapseSelfReinsertedSteps must preserve concurrent set-valued add'
       );
     }
+
+    // Round 4 P0 regression #2: diffProjectedDocuments must pass
+    // schemaSetValuedResolver(schema) to extractV4Between.
+    {
+      const setSchema = defineEditorSchema('schema:v4-p0-set', {
+        elements: {
+          paragraph: { content: schema.content.text() },
+        },
+        id: 'v4-p0-set',
+        properties: [
+          schema.elementProperty('tags', property.set(property.string()), {
+            target: schemaTarget.types(['paragraph']),
+          }),
+        ],
+        root: schema.content.types(['paragraph'], {
+          default: { type: 'paragraph' },
+        }),
+        version: 1,
+      });
+      const setEditor = createEditor({
+        initialValue: [
+          {
+            children: [{ text: 'hi' }],
+            id: 'dp1',
+            tags: ['a'],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [setSchema],
+      });
+      const compiledSetSchema = getCompiledEditorSchema(setEditor);
+      const beforeDoc = {
+        children: [
+          {
+            children: [{ text: 'hi' }],
+            id: 'dp1',
+            tags: ['a'],
+            type: 'paragraph',
+          },
+        ],
+      };
+      const afterDoc = {
+        children: [
+          {
+            children: [{ text: 'hi' }],
+            id: 'dp1',
+            tags: ['a', 'b'],
+            type: 'paragraph',
+          },
+        ],
+      };
+      const diffChange = diffProjectedDocuments(
+        beforeDoc,
+        afterDoc,
+        compiledSetSchema
+      );
+      const diffSteps = getV4Steps(diffChange);
+
+      assert.ok(diffSteps !== null && diffSteps.length === 1);
+      assert.equal(diffSteps[0]?.op, 'set_props');
+      if (diffSteps[0]?.op === 'set_props') {
+        assert.deepEqual(diffSteps[0].add, { tags: ['b'] });
+        assert.equal(diffSteps[0].set, undefined);
+      }
+    }
+
+    // Relapse Guard 27: ChangeDraft empty-leaf mark writes use contextualized
+    // `this.isSetValued` so set-valued marks emit `add`/`remove` instead of `set`.
+    {
+      const emptyBase = {
+        children: [
+          {
+            children: [{ tags: ['a'], text: '' }],
+            id: 'ep1',
+            type: 'paragraph',
+          },
+        ],
+      };
+      const draft = new ChangeDraft(emptyBase, {
+        isSetValued: (_node, key) => key === 'tags',
+        recordV4: true,
+      });
+
+      draft.setNode('main', [0, 0], { tags: ['a', 'b'] }, { tags: ['a'] });
+      const steps = getAuthoritativeV4Steps(draft.change);
+
+      assert.ok(steps !== null && steps.length === 1);
+      assert.equal(steps[0]?.op, 'format_text');
+      if (steps[0]?.op === 'format_text') {
+        assert.deepEqual(steps[0].add, { tags: ['b'] });
+        assert.equal(steps[0].set, undefined);
+      }
+    }
+
+    // Relapse Guard 28: ChangeDraft heuristic `emitV4ScopedSliceDiff` (e.g.
+    // `replaceRoot`) must stamp non-authoritative V4 steps instead of
+    // laundering them as authoritative.
+    {
+      const sliceBase = {
+        children: [
+          { children: [{ text: 'alpha' }], id: 'sp1', type: 'paragraph' },
+          { children: [{ text: 'omega' }], id: 'sp2', type: 'paragraph' },
+        ],
+      };
+      const draft = new ChangeDraft(sliceBase, { recordV4: true });
+
+      draft.replaceRoot('main', [
+        { children: [{ text: 'beta' }], id: 'sp1', type: 'paragraph' },
+      ]);
+      assert.equal(
+        getAuthoritativeV4Steps(draft.change),
+        null,
+        'heuristic replaceRoot slice diff must not launder as authoritative'
+      );
+      const steps = getV4Steps(draft.change);
+
+      assert.ok(steps !== null && steps.length > 0);
+      assert.deepEqual(applyV4Steps(sliceBase, steps), draft.value);
+    }
+
+    // Relapse Guard 29: Selective history undo across a concurrent set-valued
+    // edit plumbs `isSetValued` into `rebaseV4Changes` so concurrent tag adds
+    // compose instead of clobbering each other.
+    {
+      const setPropSchema = defineEditorSchema('schema:oracle-selective-set', {
+        elements: {
+          paragraph: { content: schema.content.text() },
+        },
+        id: 'oracle-selective-set',
+        properties: [
+          schema.elementProperty('tags', property.set(property.string()), {
+            target: schemaTarget.types(['paragraph']),
+          }),
+        ],
+        root: schema.content.types(['paragraph'], {
+          default: { type: 'paragraph' },
+        }),
+        version: 1,
+      });
+      const ed = createEditor({
+        initialValue: [
+          {
+            children: [{ text: 'hi' }],
+            id: 'sel1',
+            tags: ['a'],
+            type: 'paragraph',
+          },
+        ],
+        plugins: [setPropSchema, history()],
+      });
+
+      ed.update({ author: 'alice', history: 'new-batch' }, (tx) => {
+        tx.nodes.set({ tags: ['a', 'b'] }, { at: [0] });
+      });
+      ed.update({ author: 'bob', history: 'new-batch' }, (tx) => {
+        tx.nodes.set({ tags: ['a', 'b', 'c'] }, { at: [0] });
+      });
+      const res = ed.api.history.undo({ authors: ['alice'] });
+
+      assert.equal(res.status, 'applied');
+      const tagsAfter = (ed.read.children()[0] as { tags?: string[] }).tags;
+
+      assert.deepEqual(tagsAfter, ['a', 'c']);
+    }
+
+    // Relapse Guard 30: Inline join_nodes across an empty inline spacer must
+    // neither delete trailing text nor lose merged inline children.
+    {
+      const splitInlineDoc: JsonEditorValue = {
+        children: [
+          {
+            children: [
+              { text: 'left ' },
+              { children: [{ text: 'a' }], id: 'l1', type: 'link' },
+              { text: '' },
+              { children: [{ text: 'bc' }], id: 'l2', type: 'link' },
+              { text: ' right' },
+            ],
+            id: 'p_in',
+            type: 'paragraph',
+          },
+        ],
+      };
+      const joined = applyV4Steps(splitInlineDoc, [
+        { op: 'join_nodes', source: 'l2', target: 'l1' },
+      ]);
+
+      assert.deepEqual(joined, {
+        children: [
+          {
+            children: [
+              { text: 'left ' },
+              { children: [{ text: 'abc' }], id: 'l1', type: 'link' },
+              { text: ' right' },
+            ],
+            id: 'p_in',
+            type: 'paragraph',
+          },
+        ],
+      });
+    }
+
+    // Relapse Guard 31: Lazy inverse pre-inverts registers once (stable writeId
+    // across getV4RecordSteps and getV4Steps) and invertV4StepsIfSparse does
+    // not burn mintWriteId on sparse bailout.
+    {
+      const baseWithWrap: JsonEditorValue = {
+        children: [
+          {
+            children: [p('w_p', 'hello')],
+            id: 'w_q',
+            type: 'blockquote',
+          },
+        ],
+      };
+      let minted = 0;
+      const mint = () => {
+        minted += 1;
+        return `mw_${minted}`;
+      };
+      const nonSparseSteps: readonly V4Step[] = [
+        { id: 'w_p', op: 'move_node', to: { index: 1, root: 'main' } },
+        { id: 'w_q', op: 'remove_node' },
+        {
+          action: 'put',
+          id: 'reg_a',
+          op: 'patch_record',
+          record: { value: 'v1' },
+          recordSet: V4_REGISTER_SET,
+          writeId: 'fw_1',
+        },
+      ];
+      const sparseAttempt = invertV4StepsIfSparse(
+        baseWithWrap,
+        nonSparseSteps,
+        { mintWriteId: mint }
+      );
+
+      assert.equal(sparseAttempt, null);
+      assert.equal(
+        minted,
+        0,
+        'invertV4StepsIfSparse must not burn mintWriteId when sparse inversion bails out'
+      );
+
+      const boundForward = bindV4DocumentChange(
+        createV4DocumentChange(nonSparseSteps, { authoritative: true }),
+        baseWithWrap
+      );
+      const lazyInv = invertDocumentChangeWithMint(
+        boundForward,
+        baseWithWrap,
+        mint
+      );
+      const regOnly = getV4RecordSteps(lazyInv);
+      const allInv = getV4Steps(lazyInv);
+
+      assert.equal(minted, 1, 'lazy inverse must mint register writeId once');
+      assert.ok(allInv !== null);
+      assert.equal(regOnly.length, 1);
+      assert.deepEqual(
+        allInv.filter((s) => s.op === 'patch_record'),
+        regOnly,
+        'lazy inverse getV4Steps and getV4RecordSteps must share the same register writeId'
+      );
+    }
+
+    // Relapse Guard 32: Real builder fallback must increment
+    // readV4BuilderFallbackDiffs() (non-vacuous check).
+    {
+      resetV4BuilderFallbackDiffs();
+      const fbBase: JsonEditorValue = {
+        children: [p('fb1', 'hello')],
+      };
+      const fallbackDraft = new ChangeDraft(fbBase);
+
+      fallbackDraft.splitChain('main', [
+        { path: [0, 0], position: 0, properties: { bold: true } },
+        { path: [0], position: 1, properties: { id: 'fb2', type: 'p' } },
+      ]);
+      assert.equal(readV4BuilderFallbackDiffs(), 0);
+      assert.ok(getV4Steps(fallbackDraft.change) !== null);
+      assert.equal(
+        readV4BuilderFallbackDiffs(),
+        1,
+        'builder fallback snapshot extraction must increment readV4BuilderFallbackDiffs()'
+      );
+      resetV4BuilderFallbackDiffs();
+    }
+
+    // Relapse Guard 33: Caught ChangeDraft validation error (out-of-bounds
+    // insertText) must not poison subsequent draft.change serialization.
+    {
+      const errBase: JsonEditorValue = { children: [p('e1', 'hi')] };
+      const errDraft = new ChangeDraft(errBase);
+
+      errDraft.insertText('main', [0, 0], 2, '!');
+      assert.throws(() => errDraft.insertText('main', [0, 0], 999, 'bad'));
+      const json = errDraft.change.toJSON();
+      const rebuilt = DocumentChange.fromJSON(json);
+
+      assert.deepEqual(rebuilt.apply(errBase), errDraft.value);
+    }
+
+    // Relapse Guard 34: DocumentChange.fromJSON & withDocumentChangeV4 isolate
+    // caller-supplied step arrays/objects, and snapshot invert against a
+    // different base value inverts against the passed value.
+    {
+      const rawJson = {
+        steps: [
+          { offset: 0, op: 'insert_text' as const, target: 'p1', text: 'A' },
+        ],
+        version: 4 as const,
+      };
+      const fromJson = DocumentChange.fromJSON(rawJson);
+
+      rawJson.steps[0].text = 'MUTATED';
+      rawJson.steps.push({
+        offset: 1,
+        op: 'insert_text',
+        target: 'p1',
+        text: 'B',
+      });
+      assert.deepEqual(getV4Steps(fromJson), [
+        { offset: 0, op: 'insert_text', target: 'p1', text: 'A' },
+      ]);
+
+      const mutableArr: V4Step[] = [
+        { offset: 0, op: 'insert_text', target: 'p1', text: 'X' },
+      ];
+      const wrapped = withDocumentChangeV4(fromJson, {
+        kind: 'authoritative',
+        steps: mutableArr,
+      });
+
+      mutableArr.push({
+        offset: 1,
+        op: 'insert_text',
+        target: 'p1',
+        text: 'Y',
+      });
+      assert.equal(getV4Steps(wrapped)?.length, 1);
+
+      const snapA: JsonEditorValue = { children: [p('s1', 'hello')] };
+      const snapB: JsonEditorValue = { children: [p('s1', 'hello!')] };
+      const snapAlt: JsonEditorValue = { children: [p('s1', 'world')] };
+      const snapChange = DocumentChange.between(snapA, snapB);
+      const invAlt = snapChange.invert(snapAlt);
+
+      assert.deepEqual(
+        applyV4Steps(snapChange.apply(snapAlt), getV4Steps(invAlt) ?? []),
+        snapAlt
+      );
+    }
+
+    // Relapse Guard 35: composing a `kind: 'none'` positional content change
+    // with `createRegisterDocumentChange` preserves `patch_record` steps across
+    // compose, apply, invert, and register filtering without falsely attaching
+    // content V4 steps.
+    {
+      const baseDoc: JsonEditorValue = { children: [p('r1', 'hello')] };
+      const afterText: JsonEditorValue = { children: [p('r1', 'hello!')] };
+      const contentOnly = withDocumentChangeV4(
+        DocumentChange.between(baseDoc, afterText),
+        { kind: 'none' }
+      );
+      const regStep: V4Step = {
+        action: 'put',
+        id: 'row-1',
+        op: 'patch_record',
+        record: { key: 'A', value: 1 },
+        recordSet: 'tpl.rows',
+        writeId: 'w-reg-35',
+      };
+      const composed = contentOnly.compose(
+        createRegisterDocumentChange([regStep])
+      );
+
+      assert.equal(hasV4StepsSource(composed), false);
+      assert.equal(getV4Steps(composed), null);
+      assert.deepEqual(getV4RecordSteps(composed), [regStep]);
+
+      const applied = composed.apply(baseDoc);
+      const inv = composed.invert(baseDoc);
+
+      assert.equal(hasV4StepsSource(inv), false);
+      assert.equal(getV4RecordSteps(inv).length, 1);
+      assert.equal(getV4RecordSteps(inv)[0]?.action, 'drop');
+
+      const reverted = inv.apply(applied);
+
+      assert.deepEqual(reverted.children, baseDoc.children);
+      assert.deepEqual(
+        filterDocumentChangeRegisterKeys(composed, () => true),
+        composed
+      );
+    }
+  }
+};
+
+const checkAsyncP0Invariants = async () => {
+  const editor = createEditor({
+    initialValue: [
+      { children: [{ text: 'hello world' }], id: 'cp1', type: 'paragraph' },
+    ],
+    plugins: [OracleEditorSchema],
+  });
+  const cmpBefore = {
+    children: [
+      { children: [{ text: 'hello world' }], id: 'cp1', type: 'paragraph' },
+    ],
+  };
+  const cmpAfter = {
+    children: [
+      {
+        children: [{ text: 'hello brave world' }],
+        id: 'cp1',
+        type: 'paragraph',
+      },
+    ],
+  };
+  const cmp = await compare({
+    after: cmpAfter,
+    before: cmpBefore,
+    identity: 'authoritative',
+    schema: editor.read.schema,
+  });
+  const cmpPlan = comparisonPlanOf(cmp, editor.read.schema);
+
+  assert.ok(cmpPlan !== null);
+  const cmpChange = cmpPlan.select('all', 'sections');
+  const cmpSteps = getV4Steps(cmpChange);
+
+  assert.equal(
+    hasAuthoritativeV4Source(cmpChange),
+    false,
+    'comparison-plan section diff must attach heuristic (non-authoritative) V4 steps'
+  );
+  assert.ok(cmpSteps !== null);
+  assert.deepEqual(applyV4Steps(cmpBefore, cmpSteps), cmpAfter);
+
+  const merged = await merge({
+    base: cmpBefore,
+    current: cmpBefore,
+    incoming: cmpAfter,
+    schema: editor.read.schema,
+  });
+
+  assert.equal(merged.kind, 'ready');
+  if (merged.kind === 'ready') {
+    const mergeChange = getPreparedDiffPayload(merged.diff)?.change;
+
+    assert.ok(mergeChange !== undefined);
+    const mergeSteps = getV4Steps(mergeChange);
+
+    assert.equal(
+      hasAuthoritativeV4Source(mergeChange),
+      false,
+      'merge compileVerifiedChange must attach heuristic (non-authoritative) V4 steps'
+    );
+    assert.ok(mergeSteps !== null);
+    assert.deepEqual(applyV4Steps(cmpBefore, mergeSteps), cmpAfter);
   }
 };
 
@@ -4540,6 +5157,7 @@ const t0 = performance.now();
 
 checkPinnedInvariants();
 checkRelapseInvariants();
+await checkAsyncP0Invariants();
 const matrix = checkExhaustive14x14Matrix();
 const fuzz = runFuzz(seedCount);
 const flagFuzz = runHistoryReplayFlagFuzz(flagFuzzCount);
@@ -4549,5 +5167,5 @@ const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=35 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

@@ -2,6 +2,7 @@ import { withAuthoredPreLiftedProposal } from '../../core/authored-runtime';
 import {
   type DocumentChange,
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   getV4Steps,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
@@ -231,7 +232,9 @@ export const registerMultiBufferGuards = <
       newIdMap,
       existingSourceIds
     );
-    const localChange = createV4DocumentChange(remappedSteps);
+    const localChange = createV4DocumentChange(remappedSteps, {
+      authoritative: hasAuthoritativeV4Source(ctx.change),
+    });
 
     if (localChange.empty) return undefined;
 

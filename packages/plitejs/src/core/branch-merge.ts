@@ -11,6 +11,7 @@ import { readNamedRootChildren } from '../internal/root-location';
 import {
   bindV4DocumentChange,
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   DocumentChange,
   getInternalDocumentChangeRecords,
   getV4RecordSteps,
@@ -162,6 +163,7 @@ const composeChangeList = (
 };
 
 type ExtractedSide = Readonly<{
+  authoritative: boolean;
   immutableOps: RecordOps;
   recordSteps: readonly V4RecordStep[];
   treeSteps: readonly V4Step[];
@@ -175,6 +177,7 @@ const extractSideChanges = (
   const treeSteps: V4Step[] = [];
   const recordSteps: V4RecordStep[] = [];
   const immutableOps: MutableRecordOps = new Map();
+  let authoritative = true;
 
   let cursor = base;
 
@@ -182,9 +185,13 @@ const extractSideChanges = (
     if (change.empty) continue;
 
     const nextCursor = change.apply(cursor);
+    const carriedSteps = getV4Steps(change);
     const steps =
-      getV4Steps(change) ??
-      extractV4Between(cursor, nextCursor, { isSetValued });
+      carriedSteps ?? extractV4Between(cursor, nextCursor, { isSetValued });
+
+    if (carriedSteps === null || !hasAuthoritativeV4Source(change)) {
+      authoritative = false;
+    }
 
     for (const step of steps) {
       if (step.op === 'patch_record') {
@@ -218,6 +225,7 @@ const extractSideChanges = (
   }
 
   return {
+    authoritative,
     immutableOps,
     recordSteps,
     treeSteps,
@@ -3114,42 +3122,39 @@ export const computeThreeWayBranchMerge = <V extends Value>(
 
   try {
     if (treeMerge.parentModified) {
-      let mergedTree: JsonEditorValue;
+      const baseToMerged: readonly V4Step[] =
+        treeMerge.diamondFinalParentSteps && treeMerge.survivingBranchSteps
+          ? [
+              ...treeMerge.survivingBranchSteps,
+              ...treeMerge.diamondFinalParentSteps,
+            ]
+          : [...treeMerge.survivingParentSteps, ...treeMerge.rebasedTreeSteps];
+      let sharedPrefix = 0;
 
-      if (treeMerge.diamondFinalParentSteps && treeMerge.survivingBranchSteps) {
-        const survivingBranchDoc =
-          treeMerge.survivingBranchSteps.length > 0
-            ? applyV4Steps(base, treeMerge.survivingBranchSteps)
-            : base;
-
-        mergedTree =
-          treeMerge.diamondFinalParentSteps.length > 0
-            ? applyV4Steps(
-                survivingBranchDoc,
-                treeMerge.diamondFinalParentSteps
-              )
-            : survivingBranchDoc;
-      } else {
-        const survivingParentDoc =
-          treeMerge.survivingParentSteps.length > 0
-            ? applyV4Steps(base, treeMerge.survivingParentSteps)
-            : base;
-
-        mergedTree =
-          treeMerge.rebasedTreeSteps.length > 0
-            ? applyV4Steps(survivingParentDoc, treeMerge.rebasedTreeSteps)
-            : survivingParentDoc;
+      while (
+        sharedPrefix < parentSide.treeSteps.length &&
+        sharedPrefix < baseToMerged.length &&
+        jsonEqual(
+          parentSide.treeSteps[sharedPrefix],
+          baseToMerged[sharedPrefix]
+        )
+      ) {
+        sharedPrefix += 1;
       }
-      const treeOnly = (doc: JsonEditorValue): JsonEditorValue => ({
-        children: doc.children,
-        ...(doc.roots ? { roots: doc.roots } : {}),
-      });
 
-      finalTreeSteps = extractV4Between(
-        treeOnly(parentHead),
-        treeOnly(mergedTree),
-        { isSetValued }
+      const prefixDoc =
+        sharedPrefix > 0
+          ? applyV4Steps(base, parentSide.treeSteps.slice(0, sharedPrefix))
+          : base;
+      const undoParentTail = invertV4Steps(
+        prefixDoc,
+        parentSide.treeSteps.slice(sharedPrefix)
       );
+
+      finalTreeSteps = [...undoParentTail, ...baseToMerged.slice(sharedPrefix)];
+      if (finalTreeSteps.length > 0) {
+        applyV4Steps(parentHead, finalTreeSteps);
+      }
     } else {
       if (treeMerge.rebasedTreeSteps.length > 0) {
         applyV4Steps(parentHead, treeMerge.rebasedTreeSteps);
@@ -3188,6 +3193,7 @@ export const computeThreeWayBranchMerge = <V extends Value>(
   }
 
   const rawChange = createV4DocumentChange(allV4Steps, {
+    authoritative: parentSide.authoritative && branchSide.authoritative,
     ...(hasImmutable ? { records: recordMerge.immutableOps } : {}),
   });
   const boundChange = bindV4DocumentChange(rawChange, parentHead);

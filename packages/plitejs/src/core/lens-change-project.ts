@@ -365,6 +365,7 @@ const replayLiftedAsAuthoredProposal = (
 
     if (liftedRecords) {
       const recordChange = createV4DocumentChange([], {
+        authoritative: true,
         records: liftedRecords,
       });
 

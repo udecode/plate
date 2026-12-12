@@ -1,5 +1,6 @@
 import type { Editor, Value } from '..';
 import { getEditorDocumentValue } from '../core/public-state';
+import { historyReplaySchemaOf } from './history-replay-schema';
 import {
   getStore,
   type HistoryBranch,
@@ -41,7 +42,12 @@ export const forgetHistoryStep = <V extends Value>(
     const remaining = rebaseOnto(
       editor,
       drops,
-      rebuildBranch(above, store.maxDepth, below),
+      rebuildBranch(
+        above,
+        store.maxDepth,
+        below,
+        historyReplaySchemaOf(editor).isSetValued
+      ),
       getEditorDocumentValue(editor)
     );
 

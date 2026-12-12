@@ -1,5 +1,6 @@
 import {
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   documentChangeBetween,
   getInternalDocumentChangeRecords,
   getV4Steps,
@@ -646,7 +647,11 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           );
           const combined = createV4DocumentChange(
             [...nonMutableSteps, ...mutableSteps],
-            filteredRecs.size > 0 ? { records: filteredRecs } : {}
+            {
+              authoritative:
+                mutableSteps.length === 0 && hasAuthoritativeV4Source(rawDelta),
+              ...(filteredRecs.size > 0 ? { records: filteredRecs } : {}),
+            }
           );
 
           if (combined.empty) return;
@@ -672,7 +677,9 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             ? withDocumentChangeRecords(rawDelta, filteredRecs)
             : rawDelta;
         const mutableDelta =
-          mutableSteps.length > 0 ? createV4DocumentChange(mutableSteps) : null;
+          mutableSteps.length > 0
+            ? createV4DocumentChange(mutableSteps, { authoritative: false })
+            : null;
 
         if (baseDelta.empty && !mutableDelta) return;
         applyingRemote = true;

@@ -31,14 +31,6 @@ import {
   withoutRetainedRecordSets,
 } from '../core/change/document-change';
 import {
-  type ChangeFacts,
-  composeFacts,
-  flipFacts,
-  UNKNOWN_FACTS,
-} from '../core/change/record';
-import {
-  getEditorCommitCarriedRuns,
-  getEditorCommitFacts,
   getEditorCommitRest,
   getEditorCommitStartedAt,
   historyReplayClaim,
@@ -100,7 +92,6 @@ import {
   applyHistoryAction,
   buildOppositeReplayBatch,
   canMergeNativeHistory,
-  carriedBack,
   collectSupersededEffectKeys,
   commitChangesHistoryTopStep,
   prepareHistoryBatch,
@@ -148,7 +139,7 @@ import {
   withPreFlushedHistorySession,
 } from './history-owners';
 import { recordLocalHistoryRecordWriteIds } from './history-record-rebind';
-import { checkedCarryProgram, historyReplaySchemaOf } from './history-replay';
+import { historyReplaySchemaOf } from './history-replay';
 import { cloneSelection, readHistoricSelection } from './history-selection';
 import {
   hasOrphanedVerdictDrop,
@@ -184,7 +175,6 @@ import {
   crossingDropCount,
   dropHistoryHead,
   dropPendingHistoryReplayEntry,
-  historyFactsOf,
   historyStepId,
   knownHistoryStepId,
   markPendingHistoryReplayEdited,
@@ -199,13 +189,10 @@ import {
   restoreHistoryState,
   settlePendingHistoryReplay,
   takeDroppedHistoryCauses,
-  withHistoryFacts,
-  withHistoryProgram,
   withHistoryStateDraft,
   withPublishedHistoryState,
 } from './history-state';
 import {
-  historyCarriedOf,
   historyRefusalOf,
   historyRestOf,
   type HistoryStepAttribution,
@@ -213,7 +200,6 @@ import {
   matchesHistoryScopeFilter,
   sameHistoryMergeScope,
   stepAttributionOf,
-  withHistoryCarried,
   withHistoryRest,
   withHistoryUnsettle,
 } from './history-step-id';
@@ -380,11 +366,6 @@ const createHistoryPlugin = <
 
       return cachedInverse;
     };
-    const facts = getEditorCommitFacts(commit);
-    const inverseFacts = (change: DocumentChange) =>
-      cachedInverse !== undefined && change === cachedInverse
-        ? flipFacts(facts)
-        : undefined;
     const effects = commit.effects.filter(
       (effect) => getEffectTypeRuntime(effect.type).history !== 'skip'
     );
@@ -607,7 +588,6 @@ const createHistoryPlugin = <
           editor,
           effects,
           getInverse,
-          inverseFacts,
           kept,
           rest: selectiveAction.rest,
           unsettle: selectiveAction.unsettle,
@@ -712,7 +692,6 @@ const createHistoryPlugin = <
         editor,
         effects,
         getInverse,
-        inverseFacts,
         kept,
         rest: historyRestOf(batch),
         unsettle: historyUnsettleOf(batch),
@@ -785,7 +764,6 @@ const createHistoryPlugin = <
             absorbDeleted:
               !otherWriter && commit.tags.includes(HISTORY_ABSORB_DELETED_TAG),
             before,
-            facts,
             isRestore,
             otherWriter,
             supersededEffectKeys,
@@ -816,7 +794,6 @@ const createHistoryPlugin = <
         if (supersededEffectKeys) {
           queueHistoryMapping(editor, DocumentChange.empty, after, {
             before,
-            facts,
             otherWriter: isForeignHistoryWriterCommit(commit),
             supersededEffectKeys,
           });
@@ -848,32 +825,9 @@ const createHistoryPlugin = <
     const partedBatch = parts?.change
       ? { ...prepared.batch, change: parts.change }
       : prepared.batch;
-    const carried = carriedBack(
-      getEditorCommitCarriedRuns(commit),
-      partedBatch.change,
-      after
-    );
-    const checked =
-      !parts && carried?.carried.length === 1
-        ? checkedCarryProgram(
-            historyReplaySchemaOf(editor),
-            after,
-            partedBatch.change,
-            carried.carried[0]
-          )
-        : undefined;
-    const preparedBatch = withHistoryCarried(
-      withHistoryRest(
-        withHistoryUnsettle(
-          withHistoryFacts(
-            withHistoryProgram(partedBatch, checked?.program),
-            inverseFacts(partedBatch.change)
-          ),
-          parts?.unsettle
-        ),
-        parts?.rest
-      ),
-      checked ? [checked.run] : carried?.carried
+    const preparedBatch = withHistoryRest(
+      withHistoryUnsettle(partedBatch, parts?.unsettle),
+      parts?.rest
     );
     const takesBackCommit =
       preparedBatch.change === inverse &&
@@ -899,10 +853,7 @@ const createHistoryPlugin = <
       commit.tags.includes('history-isolate') ||
       activeUpdateIds.some(updateIsolatesHistory);
     const explicitPush =
-      commit.tags.includes('history-push') ||
-      settles ||
-      isolate ||
-      carried !== null;
+      commit.tags.includes('history-push') || settles || isolate;
     const textInput =
       commit.tags.includes('native-text-input') ||
       commit.tags.includes('dom-text-input');
@@ -963,7 +914,6 @@ const createHistoryPlugin = <
       ) &&
       !lastEntry.group?.closed &&
       !historyUnsettleOf(lastEntry.batch) &&
-      !historyCarriedOf(lastEntry.batch) &&
       !lastEntryHasSessionEffect &&
       sessionEffects.length === 0 &&
       !explicitPush &&
@@ -1019,8 +969,6 @@ const createHistoryPlugin = <
 
       const { selectionAfterRoot: _selectionAfterRoot, ...previousBatch } =
         lastEntry.batch;
-      const factsOf = (batch: Batch): ChangeFacts =>
-        historyFactsOf(batch) ?? UNKNOWN_FACTS;
       const mergedBatch = {
         ...previousBatch,
         change: collapseHistoryRegisterSteps(
@@ -1042,14 +990,13 @@ const createHistoryPlugin = <
       const previousRecovery = mapAnchorHistoryRecovery(
         lastEntry.recovery,
         'after',
-        { after, before: lastEntry.base, change: changes, facts: null }
+        { after, before: lastEntry.base, change: changes }
       );
       const currentRecovery = anchorCapture?.recovery
         ? mapAnchorHistoryRecovery(anchorCapture.recovery, 'before', {
             after: lastEntry.batch.change.apply(toChangeValue(lastEntry.base)),
             before: lastEntry.base,
             change: lastEntry.batch.change,
-            facts: null,
           })
         : null;
       const mergedRecovery = mergeAnchorHistoryRecovery(
@@ -1058,16 +1005,7 @@ const createHistoryPlugin = <
         lastEntry.anchorCeiling
       );
 
-      const mergedFacts = composeFacts(
-        preparedBatch.change,
-        factsOf(preparedBatch),
-        lastEntry.batch.change,
-        factsOf(lastEntry.batch)
-      );
-
-      const joined = withHistoryFacts(mergedBatch, mergedFacts);
-
-      replaceHistoryHead(editor, joined, after, {
+      replaceHistoryHead(editor, mergedBatch, after, {
         anchorCeiling: lastEntry.anchorCeiling,
         attribution: commitAttribution,
         carets: mergeHistoryCarets(
@@ -1144,7 +1082,6 @@ const createHistoryPlugin = <
     if (
       isolate ||
       settles ||
-      carried !== null ||
       preparedBatch.effects.length > 0 ||
       activeUpdateIds.some(updateBreaksAutomaticHistory)
     ) {

@@ -115,7 +115,6 @@ import {
   type DraftStep,
   type DraftStepMove,
   type DraftStepSource,
-  reconcileRootChangeWithoutIdMutation,
 } from './change/builder';
 import {
   classifyDocumentChangeRoot,
@@ -131,6 +130,7 @@ import {
   createInternalDocumentChange,
   createRegisterDocumentChange,
   DocumentChange,
+  getDocumentChangeSplitRightBiasAt,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
@@ -139,10 +139,12 @@ import {
   getV4RecordSteps,
   isInternalRecordsOnlyChange,
   isUnboundV4DocumentChange,
+  rebaseDocumentChange,
   valueRoot,
   valueRootIndex,
   valueRootNodes,
   withDocumentChangeRecords,
+  withDocumentChangeSplitRightBiasAt,
   withoutRetainedRecordSets,
 } from './change/document-change';
 import {
@@ -154,15 +156,9 @@ import {
 import { cloneJson, isRecord, jsonEqual } from './change/json';
 import { copyRoot, lazyRootOf, visitRootNames } from './change/lazy-root';
 import {
-  type ChangeFacts,
-  historyFollowsAllFacts,
-  UNKNOWN_FACTS,
-} from './change/record';
-import {
-  getInternalDocumentChangeStepFirstAt,
-  withInternalDocumentChangeStepFirstAt,
-} from './change/replay-step-order';
-import type { RootChange } from './change/root-change';
+  type DocumentSetPropertyResolver,
+  RootChange,
+} from './change/root-change';
 import {
   type JsonEditorValue,
   type JsonNode,
@@ -204,7 +200,6 @@ import {
   ignoreEditorDraftGuardRefusals,
   isEditorDraftView,
   type PositionMap,
-  recordedCarriedRuns,
   runEditorDraftGuards,
 } from './document-recorder';
 import {
@@ -416,7 +411,6 @@ import {
   settleShown,
   valueSite,
 } from './set-root';
-import { transformRegisteredSettlementChange } from './settlement-transform-host';
 import { isBoundToSharedRoom } from './shared-room';
 import { withoutPasteLossNotes } from './slice-landing';
 import {
@@ -2099,7 +2093,7 @@ export const commitRecordedDraft = (
     carried,
     writtenLanding,
     plain,
-    plainSteps,
+    plainSteps: _plainSteps,
     storedToWritten,
     typed,
   }: Readonly<{
@@ -2132,10 +2126,6 @@ export const commitRecordedDraft = (
         return written === null ? null : mapPosition(root, written, assoc);
       }
     : null;
-  const recordedRuns =
-    mapPosition && plainSteps
-      ? recordedCarriedRuns(plainSteps.steps, mapPosition, plainSteps.toStored)
-      : [];
 
   if (plain) carryDraftNodeKeys(editor, snapshot, recorded, plain);
 
@@ -2205,9 +2195,6 @@ export const commitRecordedDraft = (
       snapshot.builder.restoreChangeRevision(previousBuilder.changeRevision);
     }
   }
-  if (plainSteps && plainSteps.steps.length > 0 && !recorded.facts) {
-    snapshot.publishesUnknownFacts = true;
-  }
   const applyRecorded = () => {
     const resumed = resumes ? snapshot.builder.resume(checkpoint) : null;
 
@@ -2220,11 +2207,9 @@ export const commitRecordedDraft = (
     applyTransactionSpecDocumentChangeStep(
       editor,
       snapshot.builder.apply(change, {
-        ...(recorded.facts ? { facts: recorded.facts } : {}),
         ...(recorded.indexedAfter
           ? { indexedAfter: recorded.indexedAfter }
           : {}),
-        ...(recordedRuns.length > 0 ? { carried: recordedRuns } : {}),
       }),
       { notifyTransactionListeners: false }
     );
@@ -2432,7 +2417,6 @@ export const runEditorDocumentRecorder = (editor: Editor) => {
     return;
   }
   if (snapshot.activeChange.change.empty) {
-    if (steps.length > 0) snapshot.publishesUnknownFacts = true;
     return;
   }
 
@@ -5213,7 +5197,8 @@ const reachesTakeBack = (
 const advanceSettlementSplit = (
   snapshot: TransactionSnapshot,
   step: DocumentChangeStep,
-  settles: ApplyDocumentChangeOptions['settles']
+  settles: ApplyDocumentChangeOptions['settles'],
+  isSetValued?: DocumentSetPropertyResolver
 ): SettlementSplit | undefined => {
   const split = snapshot.settlementSplit;
 
@@ -5244,12 +5229,16 @@ const advanceSettlementSplit = (
 
     // The take-back and the edit are two edits even where they match, so a
     // re-inserted struck leaf never takes over a leaf the update inserted.
-    const { a, b } = transformRegisteredSettlementChange(
-      carried.takeBack,
-      edit,
-      before,
-      { keepEqualEdits: true, keepRecordWrites: true }
-    );
+    const rebased = rebaseDocumentChange(carried.takeBack, edit, before, {
+      bindAfter: true,
+      isSetValued,
+      keepEqualEdits: true,
+      keepRecordWrites: true,
+    });
+
+    if (rebased.kind !== 'pair') return false;
+
+    const { a, b } = rebased;
 
     carried = {
       rest: b.invert(carried.unsettled).compose(carried.rest),
@@ -5478,10 +5467,13 @@ export const applyTransactionSpecDocumentChangeStep = (
     });
   }
 
+  const schema = getEditorSchema(editor);
+
   snapshot.settlementSplit = advanceSettlementSplit(
     snapshot,
     step,
-    options.settles
+    options.settles,
+    (node, key, context) => schema.isSetValuedProperty(node, key, context)
   );
 
   const before = step.before as EditorDocumentValue;
@@ -6105,8 +6097,7 @@ export const assertChangeDoesNotMutateElementId = (
 export const applyDocumentChange = (
   editor: Editor,
   change: DocumentChange,
-  options: ApplyDocumentChangeOptions = {},
-  facts?: ChangeFacts
+  options: ApplyDocumentChangeOptions = {}
 ) => {
   const snapshot = getTransactionSnapshot(editor);
 
@@ -6114,8 +6105,9 @@ export const applyDocumentChange = (
     throw new Error('Document changes require an active transaction draft.');
   }
 
-  const stepFirstAt = getInternalDocumentChangeStepFirstAt(change);
-  if (stepFirstAt) snapshot.stepFirstAt = stepFirstAt;
+  const splitRightBiasAt = getDocumentChangeSplitRightBiasAt(change);
+
+  if (splitRightBiasAt) snapshot.splitRightBiasAt = splitRightBiasAt;
 
   const bound = isUnboundV4DocumentChange(change)
     ? bindV4DocumentChange(change, snapshot.builder.value)
@@ -6123,23 +6115,16 @@ export const applyDocumentChange = (
   if (!options.checkedProposeOnlyRoot) {
     assertProposeOnlyStepRoot(editor, bound);
   }
-  const step = snapshot.builder.applyCanonical(bound, facts);
+  const step = snapshot.builder.applyCanonical(bound);
 
   applyTransactionSpecDocumentChangeStep(editor, step, options);
 };
 
-/**
- * Apply a change no command wrote, such as a peer's, with the facts its
- * shape allows once history follows every recorded change, and unknown facts
- * until then. `touchesNodes` says the change's source wrote or dropped a
- * node, which a change that shows letters alone cannot then claim.
- *
- * @internal
- */
+/** @internal */
 export const applyUnnamedDocumentChange = (
   editor: Editor,
   change: DocumentChange,
-  touchesNodes?: boolean
+  _touchesNodes?: boolean
 ) => {
   const builder = getTransactionSnapshot(editor)?.builder;
   const bound =
@@ -6147,14 +6132,7 @@ export const applyUnnamedDocumentChange = (
       ? bindV4DocumentChange(change, builder.value)
       : change;
 
-  applyDocumentChange(
-    editor,
-    bound,
-    {},
-    builder && historyFollowsAllFacts()
-      ? builder.unnamedFacts(bound, { touchesNodes })
-      : undefined
-  );
+  applyDocumentChange(editor, bound);
 };
 
 const notifyListeners = (
@@ -7226,10 +7204,10 @@ const runEditorTransactionBody = <R>(
                   snapshot.previousVersion + 1
                 );
 
-            if (snapshot.stepFirstAt) {
-              withInternalDocumentChangeStepFirstAt(
+            if (snapshot.splitRightBiasAt) {
+              withDocumentChangeSplitRightBiasAt(
                 canonicalChanges,
-                snapshot.stepFirstAt
+                snapshot.splitRightBiasAt
               );
             }
             const change = createEditorCommit(
@@ -7245,17 +7223,10 @@ const runEditorTransactionBody = <R>(
                   canonicalChanges
                 ),
                 admission: admitted,
-                carried:
-                  canonicalChanges === snapshot.builder.change
-                    ? snapshot.builder.carriedRuns()
-                    : [],
                 completedTextDeletion,
                 configurationChanged: Boolean(
                   pluginPublication?.configurationChanged
                 ),
-                facts: snapshot.publishesUnknownFacts
-                  ? UNKNOWN_FACTS
-                  : snapshot.builder.factsFor(canonicalChanges),
                 groupingIntent: snapshot.groupingIntent ?? null,
                 schemas: pluginPublication?.schemas ?? {
                   after: getCompiledEditorSchema(editor),
@@ -8618,9 +8589,10 @@ export const replaceTransformedSnapshot = (
           continue;
         }
 
-        const rootChange = reconcileRootChangeWithoutIdMutation(
+        const rootChange = RootChange.betweenWhole(
           builder.getIndex(root),
-          nextChildren
+          DocumentIndex.fromValue(nextChildren),
+          { preserveElementIds: true }
         );
 
         if (rootChange.empty) continue;

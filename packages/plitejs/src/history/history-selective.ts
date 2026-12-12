@@ -17,11 +17,8 @@ import {
   documentChangeBetween,
   getInternalDocumentChangeRecords,
   getV4Steps,
+  hasAuthoritativeV4Source,
   isInternalTextOnlyDocumentChange,
-  isSameLazyDocumentValue,
-  peekAttachedV4Steps,
-  peekLazyInverseSource,
-  valueRootIndex,
 } from '../core/change/document-change';
 import { jsonEqual } from '../core/change/json';
 import { visitRootNames } from '../core/change/lazy-root';
@@ -107,85 +104,12 @@ export const extractDeleteBoundaries = (
     return undefined;
   }
 
-  const lazy = peekLazyInverseSource(change);
-
-  if (lazy && isSameLazyDocumentValue(lazy.after, base)) {
-    const forwardSteps = peekAttachedV4Steps(lazy.forward);
-
-    if (forwardSteps !== null) {
-      if (
-        forwardSteps.length === 0 ||
-        !forwardSteps.some((step) => step.op === 'delete_text')
-      ) {
-        return undefined;
-      }
-
-      if (forwardSteps.length === 1) {
-        const [step] = forwardSteps;
-
-        if (step.op === 'delete_text' && step.length > 0) {
-          let targetNode: JsonElementNode | null = null;
-
-          lazy.forward.iterChangedRanges((root, fromA) => {
-            if (targetNode) return;
-            const index = valueRootIndex(lazy.before, root ?? 'main');
-
-            for (const entry of index.openContextAt(fromA)) {
-              if (entry.kind !== 'element') continue;
-              const candidate = index.node(entry.path);
-
-              if (isElementNode(candidate) && candidate.id === step.target) {
-                targetNode = candidate;
-                break;
-              }
-            }
-          });
-          const foundTarget = targetNode as JsonElementNode | null;
-
-          if (
-            foundTarget &&
-            foundTarget.children.length === 1 &&
-            isTextNode(foundTarget.children[0])
-          ) {
-            const fullText = foundTarget.children[0].text;
-            let canonicalOffset = step.offset;
-
-            // Match extractV4Between's prefix-maximal diff offset so peer
-            // restore deduplication aligns on repeated characters (e.g. "aab").
-            while (
-              canonicalOffset + step.length < fullText.length &&
-              fullText[canonicalOffset] ===
-                fullText[canonicalOffset + step.length]
-            ) {
-              canonicalOffset += 1;
-            }
-
-            const deletedText = fullText.slice(
-              canonicalOffset,
-              canonicalOffset + step.length
-            );
-
-            if (deletedText.length === step.length) {
-              return Object.freeze([
-                Object.freeze({
-                  adjacentAfter: '',
-                  adjacentBefore: '',
-                  offset: canonicalOffset,
-                  target: step.target,
-                  text: deletedText,
-                }),
-              ]);
-            }
-          }
-        }
-      }
-    }
-  }
-
   let steps: readonly V4Step[];
 
   try {
-    steps = extractV4Between(base, change.apply(base), { isSetValued });
+    steps =
+      getV4Steps(change) ??
+      extractV4Between(base, change.apply(base), { isSetValued });
   } catch {
     return undefined;
   }
@@ -226,7 +150,8 @@ const advanceDeleteBoundaries = (
   let editSteps: readonly V4Step[];
 
   try {
-    editSteps = extractV4Between(base, editAfter, { isSetValued });
+    editSteps =
+      getV4Steps(edit) ?? extractV4Between(base, editAfter, { isSetValued });
   } catch {
     return boundaries;
   }
@@ -354,8 +279,10 @@ const tryDeduplicatePeerTextRestore = (
   let stepSteps: readonly V4Step[];
 
   try {
-    editSteps = extractV4Between(base, editAfter, { isSetValued });
-    stepSteps = extractV4Between(base, stepAfter, { isSetValued });
+    editSteps =
+      getV4Steps(edit) ?? extractV4Between(base, editAfter, { isSetValued });
+    stepSteps =
+      getV4Steps(step) ?? extractV4Between(base, stepAfter, { isSetValued });
   } catch {
     return null;
   }
@@ -624,6 +551,7 @@ const tryDeduplicatePeerTextRestore = (
         ? DocumentChange.empty
         : bindV4DocumentChange(
             createV4DocumentChange(nextStepSteps, {
+              authoritative: hasAuthoritativeV4Source(step),
               records: getInternalDocumentChangeRecords(step),
             }),
             editAfter
@@ -711,7 +639,8 @@ const rebaseStepsOverForward = (
   forwardAfter: JsonEditorValue,
   forwardSteps: readonly V4Step[],
   candidateSteps: readonly V4Step[],
-  mode: HistoryMissingParentPolicy
+  mode: HistoryMissingParentPolicy,
+  isSetValued: DocumentSetPropertyResolver
 ):
   | Readonly<{
       missingParents: readonly string[];
@@ -735,6 +664,7 @@ const rebaseStepsOverForward = (
     deduplicateEqualRestores: true,
     formatConflictWinner: 'a',
     insertTieBreak: 'b',
+    isSetValued,
   });
 
   if (res.ok) {
@@ -778,6 +708,7 @@ const rebaseStepsOverForward = (
         deduplicateEqualRestores: true,
         formatConflictWinner: 'a',
         insertTieBreak: 'b',
+        isSetValued,
       }
     );
 
@@ -800,6 +731,7 @@ const rebaseStepsOverForward = (
         deduplicateEqualRestores: true,
         formatConflictWinner: 'a',
         insertTieBreak: 'b',
+        isSetValued,
       });
 
       if (singleRes.ok) {
@@ -856,9 +788,11 @@ const detectDeletedParentRefusal = (
   let steps: readonly V4Step[];
 
   try {
-    steps = extractV4Between(beforeDoc, change.apply(beforeDoc), {
-      isSetValued,
-    });
+    steps =
+      getV4Steps(change) ??
+      extractV4Between(beforeDoc, change.apply(beforeDoc), {
+        isSetValued,
+      });
   } catch {
     return null;
   }
@@ -898,9 +832,11 @@ const detectDeletedParentRefusal = (
     let mappedSteps: readonly V4Step[];
 
     try {
-      mappedSteps = extractV4Between(afterDoc, mappedChange.apply(afterDoc), {
-        isSetValued,
-      });
+      mappedSteps =
+        getV4Steps(mappedChange) ??
+        extractV4Between(afterDoc, mappedChange.apply(afterDoc), {
+          isSetValued,
+        });
     } catch {
       return null;
     }
@@ -953,7 +889,6 @@ export const mapSelectiveHistoryMapping = <
     direction: 'redo' | 'undo';
     record: () => Readonly<{ after: EditorDocumentValue<V> }>;
   }>,
-  K,
 >(
   params: Readonly<{
     batchBase: EditorDocumentValue<V>;
@@ -963,9 +898,6 @@ export const mapSelectiveHistoryMapping = <
     isRestore: boolean;
     isSetValued: DocumentSetPropertyResolver;
     mapDefault: () => Readonly<{
-      keptWrap: K | null;
-      projected: boolean;
-      readBack: boolean;
       replay: R;
       rest: DocumentChange;
     }>;
@@ -984,9 +916,6 @@ export const mapSelectiveHistoryMapping = <
   }>
 ): Readonly<{
   mapped: Readonly<{
-    keptWrap: K | null;
-    projected: boolean;
-    readBack: boolean;
     replay: R;
     rest: DocumentChange;
   }>;
@@ -1027,9 +956,6 @@ export const mapSelectiveHistoryMapping = <
       : null;
 
   let mapped: Readonly<{
-    keptWrap: K | null;
-    projected: boolean;
-    readBack: boolean;
     replay: R;
     rest: DocumentChange;
   }>;
@@ -1057,17 +983,11 @@ export const mapSelectiveHistoryMapping = <
       : deduped.b.apply(mappingAfter);
 
     mapped = {
-      keptWrap: null,
-      projected: false,
-      readBack: false,
       replay: recordDedupReplay(mappingAfter, deduped.b, dedupedAfter),
       rest: deduped.a,
     };
   } else if (isForeignRootDeleteConflict) {
     mapped = {
-      keptWrap: null,
-      projected: false,
-      readBack: false,
       replay: recordDedupReplay(
         mappingAfter,
         DocumentChange.empty,
@@ -1351,6 +1271,7 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
       deduplicateEqualRestores: true,
       formatConflictWinner: 'a',
       insertTieBreak: 'b',
+      isSetValued,
     });
 
     if (!res.ok) return null;
@@ -1480,6 +1401,7 @@ export const rebaseSalvagedRefusalChange = <V extends Value>(
   try {
     const change = bindV4DocumentChange(
       createV4DocumentChange(liveness.appliedSteps, {
+        authoritative: false,
         records: salvagedRecords,
       }),
       currentDoc
@@ -1573,7 +1495,8 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       forwardAfter,
       forwardSteps,
       steps,
-      mode
+      mode,
+      isSetValued
     );
 
     if (!rebased.ok) return rebased;
@@ -1590,7 +1513,8 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       extra.after,
       extra.steps,
       steps,
-      mode
+      mode,
+      isSetValued
     );
 
     if (!rebased.ok) return rebased;
@@ -1655,6 +1579,7 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
   try {
     const change = bindV4DocumentChange(
       createV4DocumentChange(liveness.appliedSteps, {
+        authoritative: hasAuthoritativeV4Source(entry.batch.change),
         records: rebasedRecords,
       }),
       currentDoc
@@ -1746,8 +1671,9 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
 
       if (forwardSteps.length === 0) continue;
       if (curUnsettleSteps.length === 0) {
-        const nextUnsettled =
-          createV4DocumentChange(forwardSteps).apply(curUnsettledDoc);
+        const nextUnsettled = createV4DocumentChange(forwardSteps, {
+          authoritative: false,
+        }).apply(curUnsettledDoc);
 
         unsettledForwards.push({
           after: nextUnsettled,
@@ -1767,6 +1693,7 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
           deduplicateEqualRestores: true,
           formatConflictWinner: 'a',
           insertTieBreak: 'b',
+          isSetValued,
         }
       );
 
@@ -1775,7 +1702,9 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
       const nextUnsettled =
         diamond.aPrime.length === 0
           ? curUnsettledDoc
-          : createV4DocumentChange(diamond.aPrime).apply(curUnsettledDoc);
+          : createV4DocumentChange(diamond.aPrime, {
+              authoritative: false,
+            }).apply(curUnsettledDoc);
 
       unsettledForwards.push({
         after: nextUnsettled,
@@ -1795,7 +1724,8 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
         fwd.after,
         fwd.steps,
         restSteps,
-        mode
+        mode,
+        isSetValued
       );
 
       if (!rebased.ok) return { unsettle: unsettleOutcome.change };
@@ -1820,6 +1750,7 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
         ? DocumentChange.empty
         : bindV4DocumentChange(
             createV4DocumentChange(liveness.appliedSteps, {
+              authoritative: hasAuthoritativeV4Source(rawRest),
               records: restRecords,
             }),
             finalUnsettledDoc

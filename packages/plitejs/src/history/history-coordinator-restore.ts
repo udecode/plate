@@ -7,7 +7,6 @@ import {
   getV4RecordSteps,
   getV4Steps,
 } from '../core/change/document-change';
-import { UNKNOWN_FACTS } from '../core/change/record';
 import type { RootChange } from '../core/change/root-change';
 import { isTextNode, type JsonNode } from '../core/change/tokens';
 import { collectElementIds, touchedIdsOfSteps } from '../core/change/v4/ids';
@@ -54,7 +53,7 @@ const touchedTopLevelIndices = (
 
   for (let i = 0, posA = 0; i < rc.sections.length; i += 2) {
     const lenA = rc.sections[i];
-    if (rc.sections[i + 1] >= 0) {
+    if (rc.sections[i + 1] !== -1) {
       const to = posA + lenA;
       for (let idx = 0, start = 0; idx < ends.length; idx += 1) {
         const end = ends[idx];
@@ -212,7 +211,7 @@ export const reconcileCoordinatorRestoredHistory = <V extends Value>({
           buildQueuedHistoryMapping(
             targetBase,
             stepDiff,
-            { facts: UNKNOWN_FACTS, otherWriter: true },
+            { otherWriter: true },
             ops.isTextOnlyMapping(stepDiff)
           )
         );

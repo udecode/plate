@@ -10,7 +10,6 @@ import type {
 } from '../../interfaces';
 import { ElementApi, NodeApi, RangeApi, SelectionApi } from '../../interfaces';
 import { getDefined } from '../../internal/get-defined';
-import { reconcileRootChangeWithoutIdMutation } from '../change/builder';
 import {
   DocumentChange,
   createInternalDocumentChange,
@@ -857,7 +856,11 @@ const compileSliceFitter = <V extends Value>(
       options.target.kind === 'root' &&
       candidate.from === 0 &&
       candidate.to === document.length
-        ? reconcileRootChangeWithoutIdMutation(document, inputSlice.content)
+        ? RootChange.betweenWhole(
+            document,
+            DocumentIndex.fromValue(inputSlice.content),
+            { preserveElementIds: true }
+          )
         : RootChange.create(document, [
             ...plain.properties,
             ...plain.changes.map(({ from, insert, to }) => ({

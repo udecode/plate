@@ -1,6 +1,7 @@
 import { canonicalJsonString } from '../../core/canonical-digest';
 import {
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   DocumentChange,
   getV4RecordSteps,
   getV4Steps,
@@ -77,19 +78,27 @@ export const buildV4Change = (
   steps: readonly V4Step[],
   jsonRecords?: Readonly<
     Record<string, Readonly<Record<string, string | null>>>
-  >
+  >,
+  authoritative = true
 ): DocumentChange => {
   const hasRecords =
     jsonRecords !== undefined && Object.keys(jsonRecords).length > 0;
 
   if (steps.length === 0 && !hasRecords) return DocumentChange.empty;
-  if (!hasRecords) return createV4DocumentChange(steps);
+  if (!hasRecords) return createV4DocumentChange(steps, { authoritative });
 
-  return DocumentChange.fromJSON({
-    ...(steps.length > 0 ? { steps: [...steps] } : {}),
-    records: jsonRecords,
-    version: 4,
-  });
+  const records = new Map<string, Map<string, string | null>>();
+
+  for (const [setName, entries] of Object.entries(jsonRecords)) {
+    const bucket = new Map<string, string | null>();
+
+    for (const [key, value] of Object.entries(entries)) {
+      bucket.set(key, value);
+    }
+    if (bucket.size > 0) records.set(setName, bucket);
+  }
+
+  return createV4DocumentChange(steps, { authoritative, records });
 };
 
 export const diffPlainRecords = (
@@ -496,11 +505,12 @@ export const applyChangeWithDeterministicSalvage = (
       return { applied: DocumentChange.empty, document: doc };
     }
 
+    const authoritative = hasAuthoritativeV4Source(change);
     let cur = doc;
     const keptSteps = [];
 
     for (const step of steps) {
-      const single = createV4DocumentChange([step]);
+      const single = createV4DocumentChange([step], { authoritative });
 
       try {
         cur = single.apply(cur);
@@ -530,7 +540,9 @@ export const applyChangeWithDeterministicSalvage = (
             };
 
             try {
-              cur = createV4DocumentChange([clampedStep]).apply(cur);
+              cur = createV4DocumentChange([clampedStep], {
+                authoritative,
+              }).apply(cur);
               keptSteps.push(clampedStep);
               continue;
             } catch {
@@ -545,7 +557,7 @@ export const applyChangeWithDeterministicSalvage = (
     return {
       applied:
         keptSteps.length > 0
-          ? createV4DocumentChange(keptSteps)
+          ? createV4DocumentChange(keptSteps, { authoritative })
           : DocumentChange.empty,
       document: cur,
     };
@@ -576,7 +588,11 @@ export const remintCollidingIdsForEntry = (
   }
 
   return {
-    change: buildV4Change(reminted.steps, change.toJSON().records),
+    change: buildV4Change(
+      reminted.steps,
+      change.toJSON().records,
+      hasAuthoritativeV4Source(change)
+    ),
     idMap: reminted.idMap,
   };
 };

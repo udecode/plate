@@ -11,6 +11,7 @@ import { hasAuthoredRuntime } from './authored-runtime';
 import {
   DocumentChange,
   createV4DocumentChange,
+  hasAuthoritativeV4Source,
   getInternalDocumentChangeRecords,
   getV4RecordSteps,
   getV4Steps,
@@ -1736,6 +1737,7 @@ export const liftProjectedDocumentChange = (
   }
 
   return createV4DocumentChange([...liftedTreeSteps, ...liftedRecordSteps], {
+    authoritative: hasAuthoritativeV4Source(projectedChange),
     records: liftedRecordOps,
   });
 };

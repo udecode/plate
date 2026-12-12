@@ -1,7 +1,6 @@
 import type { DocumentChange } from '../core/change/document-change';
 import type { NodeList } from '../core/change/document-index';
 import type { JsonRecord } from '../core/change/json';
-import type { ReadBack } from '../core/change/read-back';
 import type { JsonEditorValue, JsonNode } from '../core/change/tokens';
 import { getEditorSchema } from '../core/editor-runtime';
 import { constructCanonicalDocumentChange } from '../core/representation';
@@ -116,8 +115,6 @@ export const replayTransformOptions = (
   schema: HistoryReplaySchema,
   rules: Readonly<{
     anchor: boolean;
-    carriesLift?: boolean;
-    readBack: (ReadBack & { projected: boolean }) | null;
   }>
 ) => ({
   isSetValued: schema.isSetValued,
@@ -125,14 +122,12 @@ export const replayTransformOptions = (
   replay: {
     anchor: rules.anchor,
     canContain: schema.canContain,
-    carriesLift: rules.carriesLift,
     pieceProps: (
       element: JsonNode,
       parent: readonly number[],
       root: string,
       nodes: NodeList
     ) => schema.pieceProps(element, [...parent, 0], root, nodes),
-    readBack: rules.readBack,
     validateChildren: schema.validateChildren,
   },
 });

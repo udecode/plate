@@ -24,7 +24,10 @@ import {
   type RecordStore,
   recordOpsBetween,
 } from './record-store';
-import type { CompiledEditorSchema } from './schema-compiler';
+import {
+  type CompiledEditorSchema,
+  schemaSetValuedResolver,
+} from './schema-compiler';
 
 export const areRecordStoresEqual = (
   left: RecordStore,
@@ -70,7 +73,12 @@ export const diffProjectedDocuments = (
   after: EditorDocumentValue,
   schema?: CompiledEditorSchema | null
 ): DocumentChange => {
-  const treeSteps = extractV4Between(before, after);
+  const isSetValued = schema ? schemaSetValuedResolver(schema) : undefined;
+  const treeSteps = extractV4Between(
+    before,
+    after,
+    isSetValued ? { isSetValued } : undefined
+  );
   const beforeRecords = getValueRecords(before);
   const afterRecords = getValueRecords(after);
   const rawRecordOps = recordOpsBetween(beforeRecords, afterRecords);
@@ -170,6 +178,7 @@ export const diffProjectedDocuments = (
   }
 
   const change = createV4DocumentChange(allSteps, {
+    authoritative: false,
     records: immutableOps.size > 0 ? immutableOps : NO_RECORD_OPS,
   });
 

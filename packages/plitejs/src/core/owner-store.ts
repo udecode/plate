@@ -398,7 +398,7 @@ export type TransactionSnapshot = {
   previousSnapshot: EditorSnapshot | null;
   previousVersion: number;
   protectedInlineSpacerPaths: Map<string, Path[]>;
-  publishesUnknownFacts?: true;
+  splitRightBiasAt?: ReadonlyMap<string, ReadonlySet<number>>;
   reason: 'replace' | null;
   /** The records the transaction started from. */
   records: RecordStore;
@@ -426,7 +426,6 @@ export type TransactionSnapshot = {
   skipCorrections: boolean;
   stagedSharedFields: Map<string, StagedSharedField>;
   stagedSpeculativeActions?: unknown[];
-  stepFirstAt?: ReadonlyMap<string, ReadonlySet<number>>;
   slotForks: SlotForkRecord[];
   tags: Set<EditorUpdateTag>;
   textInsertIntentDepth?: number;

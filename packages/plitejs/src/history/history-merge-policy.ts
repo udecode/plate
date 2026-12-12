@@ -266,14 +266,12 @@ export const isMappingUnjoinable = (
   group: HistoryBatchGroup | null,
   mapping: Readonly<{
     change: DocumentChange;
-    crossing?: unknown;
     supersededEffectKeys?: unknown;
   }>
 ): boolean =>
   Boolean(
     group &&
     !retainMappedCompositionGroup(group) &&
-    !mapping.crossing &&
     !mapping.supersededEffectKeys &&
     !isInternalRecordsOnlyChange(mapping.change)
   );

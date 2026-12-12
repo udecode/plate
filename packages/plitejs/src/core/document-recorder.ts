@@ -5,11 +5,9 @@ import type {
   Selection,
 } from '../interfaces/editor';
 import type { Range } from '../interfaces/range';
-import { carriedRunsOf, type DraftStep } from './change/builder';
-import type { CarriedRun } from './change/carried-run';
+import type { DraftStep } from './change/builder';
 import type { DocumentChange } from './change/document-change';
 import type { DocumentIndex } from './change/document-index';
-import type { ChangeFacts } from './change/record';
 import type { BlockWindow } from './change/window';
 import type { CommandProjection } from './command-document';
 import type { CompositionStamp } from './composition-stamp';
@@ -67,7 +65,6 @@ export type EditorDocumentRecorder = (
   bookmarks?: readonly Selection[];
   change: DocumentChange;
   deleteGrouping?: RecordedDeleteGroupingInput | null;
-  facts?: ChangeFacts;
   /** The commit starts an undo step that no later commit joins. */
   historyBoundary?: true;
   indexedAfter?: ReadonlyMap<string, DocumentIndex>;
@@ -87,40 +84,6 @@ export type PositionMap = (
   position: number,
   assoc: -1 | 1
 ) => number | null;
-
-/** @internal */
-export const recordedCarriedRuns = (
-  steps: readonly DraftStep[],
-  writtenToRecorded: PositionMap,
-  startToRecordedStart: PositionMap = (_root, position) => position
-): readonly CarriedRun[] =>
-  carriedRunsOf(steps).flatMap((run): CarriedRun[] => {
-    const source = startToRecordedStart(run.root, run.source, 1);
-    const sourceEnd = startToRecordedStart(
-      run.root,
-      run.source + run.length,
-      -1
-    );
-    const at = writtenToRecorded(run.root, run.at, 1);
-    const end = writtenToRecorded(run.root, run.at + run.landed, -1);
-
-    return source === null ||
-      sourceEnd === null ||
-      at === null ||
-      end === null ||
-      sourceEnd <= source ||
-      end <= at
-      ? []
-      : [
-          {
-            at,
-            landed: end - at,
-            length: sourceEnd - source,
-            root: run.root,
-            source,
-          },
-        ];
-  });
 
 /**
  * A command frame's draft: `mapPosition` maps a position of `stored` to what

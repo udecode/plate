@@ -1,4 +1,5 @@
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
+import type { DocumentSetPropertyResolver } from '../root-change';
 import type { JsonNode } from '../tokens';
 import type { GridSchemaSpec } from './grid';
 import {
@@ -18,6 +19,7 @@ export type V4EscalationReason =
   | 'not-adjacent'
   | 'root-conflict'
   | 'root-content-diverged'
+  | 'schema-invalid'
   | 'target-deleted';
 
 export type V4StepOutcome = 'applied' | 'satisfied';
@@ -39,12 +41,27 @@ export type V4TextStep = Extract<
   { op: 'delete_text' | 'format_text' | 'insert_text' }
 >;
 
+export type ValidateReplayChildren = (
+  children: readonly JsonNode[],
+  root: string,
+  ancestors: readonly JsonNode[]
+) => boolean;
+
 export type V4RebaseOptions = Readonly<{
+  absorbDeleted?: boolean;
+  anchor?: boolean;
+  aSplitNewIds?: ReadonlySet<string>;
+  aStepsAuthoritative?: boolean;
+  aWrappersWithExtraChildren?: ReadonlySet<string>;
+  bSplitAnchorAfter?: ReadonlyMap<string, string>;
+  bSplitNewIds?: ReadonlySet<string>;
+  bWrappersWithExtraChildren?: ReadonlySet<string>;
   canRemoveEmptyParent?: boolean;
   computeAfter?: boolean;
   deduplicateEqualInserts?: boolean;
   deduplicateEqualRestores?: boolean;
   dropBOnTargetDeleted?: boolean;
+  exact?: boolean;
   formatConflictWinner?: 'a' | 'b';
   gridSpec?: GridSchemaSpec | null;
   historyInsertedIds?: ReadonlySet<string>;
@@ -52,10 +69,23 @@ export type V4RebaseOptions = Readonly<{
   historyRejoinOnMove?: boolean;
   historyRemovedIds?: ReadonlySet<string>;
   historyRemoveOverMove?: boolean;
+  historyRightBiasSplits?: ReadonlySet<string>;
+  splitRightBiasAt?: ReadonlyMap<string, ReadonlySet<number>>;
+  historySplitTailTargets?: ReadonlySet<string>;
+  historyUnwrapNeighbors?: ReadonlyMap<
+    string,
+    Readonly<{ nextIds: readonly string[]; prevIds: readonly string[] }>
+  >;
   insertTieBreak?: 'a' | 'b';
+  isSetValued?: DocumentSetPropertyResolver;
   keepEqualEdits?: boolean;
+  policy?: 'history' | 'replay';
   preservePeerTextInRemoved?: boolean;
   rejoinMoveTargetContainers?: ReadonlySet<string>;
+  replayValidation?: Readonly<{
+    canContain?: (parent: JsonNode, child: JsonNode) => boolean;
+    validateChildren?: ValidateReplayChildren;
+  }>;
   satisfyEmptyJoinRemove?: boolean;
   splitOverlappingInlineWrap?: Readonly<{
     canContain?: (parent: JsonNode, child: JsonNode) => boolean;

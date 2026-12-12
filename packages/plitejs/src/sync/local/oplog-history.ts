@@ -10,6 +10,7 @@ import {
   documentChangeBetween,
   getV4RecordSteps,
   getV4Steps,
+  hasAuthoritativeV4Source,
 } from '../../core/change/document-change';
 import { cloneJson, isRecord, jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
@@ -21,6 +22,7 @@ import {
   readRecordFieldWriteId,
   readRecordWriteId,
 } from '../../core/change/v4/record-steps';
+import type { V4Step } from '../../core/change/v4/types';
 import { getValueRecords, recordStoreToJson } from '../../core/record-store';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import { rebaseOver, SYNC_REBASE } from '../wire/protocol';
@@ -631,10 +633,65 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
         return Object.freeze({ status: 'empty' });
       }
 
+      const logIndexByOpKey = new Map<string, number>();
+      const docStepsByLogIndex: Array<Readonly<{
+        authoritative: boolean;
+        steps: readonly V4Step[];
+      }> | null> = materialized.appliedLog.map((rec, idx) => {
+        logIndexByOpKey.set(formatOpId(rec.entry.id), idx);
+        if (rec.appliedChange.empty) {
+          return { authoritative: true, steps: [] };
+        }
+        const steps = getV4Steps(rec.appliedChange);
+
+        return steps
+          ? {
+              authoritative: hasAuthoritativeV4Source(rec.appliedChange),
+              steps: steps.filter((s) => s.op !== 'patch_record'),
+            }
+          : null;
+      });
+
       let workingDoc: JsonEditorValue = state.currentDocument;
+      const appliedDocSteps: V4Step[] = [];
+      let appliedDocStepsAuthoritative = true;
       const appliedRecordSteps = [];
       const revertedOps: OpId[] = [];
       const skippedOps: OpId[] = [];
+
+      const collectBridgeDocSteps = (
+        rec: (typeof targetRecords)[number]
+      ): Readonly<{ authoritative: boolean; steps: readonly V4Step[] }> => {
+        const recIdx = logIndexByOpKey.get(formatOpId(rec.entry.id));
+
+        if (recIdx !== undefined) {
+          const out: V4Step[] = [];
+          let complete = true;
+          let authoritative = appliedDocStepsAuthoritative;
+
+          for (let i = recIdx + 1; i < docStepsByLogIndex.length; i += 1) {
+            const entry = docStepsByLogIndex[i];
+
+            if (entry === null) {
+              complete = false;
+              break;
+            }
+            if (!entry.authoritative) authoritative = false;
+            for (const s of entry.steps) out.push(s);
+          }
+          if (complete) {
+            for (const s of appliedDocSteps) out.push(s);
+            return { authoritative, steps: out };
+          }
+        }
+
+        return {
+          authoritative: false,
+          steps: extractV4Between(rec.afterDoc, workingDoc, {
+            isSetValued,
+          }).filter((s) => s.op !== 'patch_record'),
+        };
+      };
 
       for (const rec of targetRecords) {
         if (rec.appliedChange.empty) {
@@ -659,16 +716,19 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
           (s) => s.op !== 'patch_record'
         );
         const filteredPlainRecords = filteredInverse.toJSON().records;
+        const filteredInverseAuthoritative =
+          hasAuthoritativeV4Source(filteredInverse);
         const docOnlyInverse = buildV4Change(
           filteredDocSteps,
-          filteredPlainRecords
+          filteredPlainRecords,
+          filteredInverseAuthoritative
         );
-        const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
-          isSetValued,
-        }).filter((s) => s.op !== 'patch_record');
+        const bridge = collectBridgeDocSteps(rec);
         const bridgeChange =
-          bridgeSteps.length > 0
-            ? createV4DocumentChange(bridgeSteps)
+          bridge.steps.length > 0
+            ? createV4DocumentChange(bridge.steps, {
+                authoritative: bridge.authoritative,
+              })
             : DocumentChange.empty;
 
         let candidateDocPart = docOnlyInverse;
@@ -717,7 +777,8 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
               if (rawLiveness.appliedSteps.length > 0 || rawRecords) {
                 const survivingChange = buildV4Change(
                   rawLiveness.appliedSteps,
-                  rawRecords
+                  rawRecords,
+                  filteredInverseAuthoritative
                 );
                 const reRebased = rebaseOver(
                   [bridgeChange],
@@ -753,6 +814,10 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
           }
         }
 
+        const candidateAuthoritative =
+          (candidateDocPart.empty ||
+            hasAuthoritativeV4Source(candidateDocPart)) &&
+          filteredInverseAuthoritative;
         const candidateChange = buildV4Change(
           [
             ...(getV4Steps(candidateDocPart) ?? []).filter(
@@ -760,7 +825,8 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
             ),
             ...filteredRecordSteps,
           ],
-          candidateDocPart.toJSON().records
+          candidateDocPart.toJSON().records,
+          candidateAuthoritative
         );
 
         const candidateSteps = getV4Steps(candidateChange) ?? [];
@@ -797,7 +863,8 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
 
         const stepChange = buildV4Change(
           liveness.appliedSteps,
-          candidateRecords
+          candidateRecords,
+          candidateAuthoritative
         );
 
         if (stepChange.empty) {
@@ -810,6 +877,10 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
 
           validateDocument(nextWorking as EditorDocumentValue);
           workingDoc = nextWorking;
+          if (!candidateAuthoritative) appliedDocStepsAuthoritative = false;
+          for (const s of liveness.appliedSteps) {
+            if (s.op !== 'patch_record') appliedDocSteps.push(s);
+          }
           for (const rs of getV4RecordSteps(stepChange)) {
             appliedRecordSteps.push(rs);
           }
@@ -826,21 +897,20 @@ export const createOplogHistoryController = (deps: OplogHistoryDeps) => {
         }
       }
 
-      const docOnlySteps = extractV4Between(state.currentDocument, workingDoc, {
-        isSetValued,
-      }).filter((s) => s.op !== 'patch_record');
       const netPlainRecords = diffPlainRecords(
         state.currentDocument,
         workingDoc,
         mutableRecordSets
       );
-      const netSteps = [...docOnlySteps, ...appliedRecordSteps];
+      const netSteps = [...appliedDocSteps, ...appliedRecordSteps];
       const netChange =
         netSteps.length > 0 || netPlainRecords !== undefined
-          ? buildV4Change(netSteps, netPlainRecords)
-          : documentChangeBetween(state.currentDocument, workingDoc, {
-              isSetValued,
-            });
+          ? buildV4Change(
+              netSteps,
+              netPlainRecords,
+              appliedDocStepsAuthoritative
+            )
+          : DocumentChange.empty;
 
       if (netChange.empty) {
         return Object.freeze({ status: 'empty' });

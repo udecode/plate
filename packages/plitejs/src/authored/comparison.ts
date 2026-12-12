@@ -1,7 +1,5 @@
 import { isAuthoredPreview } from '../core/authored-runtime';
 import {
-  attachHeuristicV4Steps,
-  attachLazyV4Steps,
   bindV4DocumentChange,
   createInternalDocumentChange,
   DocumentChange,
@@ -10,6 +8,7 @@ import {
   getInternalDocumentRootChange,
   isUnboundV4DocumentChange,
   valueRoot,
+  withDocumentChangeV4,
 } from '../core/change/document-change';
 import {
   DocumentIndex,
@@ -284,16 +283,23 @@ const buildUnitChange = (
       const steps = extractV4Between(before, target, v4Options);
 
       if (jsonEqual(applyV4Steps(before, steps), target)) {
-        return attachHeuristicV4Steps(selected, steps, { fromLoweredV4: true });
+        return withDocumentChangeV4(selected, {
+          fromLoweredV4: true,
+          kind: 'heuristic',
+          steps: Object.freeze([...steps]),
+        });
       }
     } catch {
       // Unextractable shapes fall back to lazy V4 steps.
     }
   }
 
-  attachLazyV4Steps(selected, before, target, v4Options);
-
-  return selected;
+  return withDocumentChangeV4(selected, {
+    after: target,
+    before,
+    isSetValued: v4Options?.isSetValued,
+    kind: 'snapshot',
+  });
 };
 
 const openElementIdsInRange = (
@@ -1298,16 +1304,23 @@ const rebaseDisjointChange = (
       const steps = extractV4Between(accValue, target, v4Options);
 
       if (jsonEqual(applyV4Steps(accValue, steps), target)) {
-        return attachHeuristicV4Steps(rebased, steps, { fromLoweredV4: true });
+        return withDocumentChangeV4(rebased, {
+          fromLoweredV4: true,
+          kind: 'heuristic',
+          steps: Object.freeze([...steps]),
+        });
       }
     } catch {
       // Unextractable shapes fall back to lazy V4 steps.
     }
   }
 
-  attachLazyV4Steps(rebased, accValue, target, v4Options);
-
-  return rebased;
+  return withDocumentChangeV4(rebased, {
+    after: target,
+    before: accValue,
+    isSetValued: v4Options.isSetValued,
+    kind: 'snapshot',
+  });
 };
 
 const unitRestatesOwnChanges = <V extends Value>(
@@ -2516,9 +2529,12 @@ const wholeGridChange = <V extends Value>(
 
   const v4Options = { isSetValued: schemaSetValuedResolver(compiled) };
 
-  attachLazyV4Steps(next, before, next.apply(before), v4Options);
-
-  return next;
+  return withDocumentChangeV4(next, {
+    after: next.apply(before),
+    before,
+    isSetValued: v4Options.isSetValued,
+    kind: 'snapshot',
+  });
 };
 
 const changesMarkedIn = (value: JsonEditorValue, facts: ReviewFacts) => {

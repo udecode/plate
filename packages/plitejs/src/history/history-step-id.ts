@@ -4,9 +4,6 @@ import type {
   HistoryScopeFilter,
   Value,
 } from '..';
-import type { CarriedRun } from '../core/change/carried-run';
-import type { CarryProgram } from '../core/change/carry-program';
-import type { ChangeFacts } from '../core/change/record';
 import { MAIN_ROOT_KEY } from '../core/public-root';
 import { fillRandomBytes } from '../core/reserved-element-id';
 import { isDocumentRootKey } from '../internal/root-location';
@@ -101,12 +98,9 @@ type StepIdentityMeta = {
 type BatchFallback = Batch | null | (() => Batch | null);
 
 type BatchMeta = {
-  carried?: readonly CarriedRun[];
   deleteBoundaries?: readonly HistoryDeleteBoundary[];
-  facts?: ChangeFacts;
   fallback?: BatchFallback;
   identity?: object;
-  program?: CarryProgram;
   refusal?: HistoryEntryRefusal;
   rest?: DocumentChange;
   unsettle?: DocumentChange;
@@ -221,29 +215,6 @@ export const historyBatchStepId = (batch: Batch) => {
   return historyStepId(step);
 };
 
-export const withHistoryFacts = <B extends Batch>(
-  batch: B,
-  facts: ChangeFacts | undefined
-): B => {
-  if (facts) ensureBatchMeta(batch).facts = facts;
-
-  return batch;
-};
-
-export const historyFactsOf = (batch: Batch) => BATCH_META.get(batch)?.facts;
-
-export const withHistoryProgram = <B extends Batch>(
-  batch: B,
-  program: CarryProgram | undefined
-): B => {
-  if (program) ensureBatchMeta(batch).program = program;
-
-  return batch;
-};
-
-export const historyProgramOf = (batch: Batch) =>
-  BATCH_META.get(batch)?.program;
-
 export const withHistoryFallback = <B extends Batch>(
   batch: B,
   fallback: BatchFallback
@@ -308,45 +279,15 @@ export const withHistoryRest = <B extends Batch>(
 
 export const historyRestOf = (batch: Batch) => BATCH_META.get(batch)?.rest;
 
-export const withHistoryCarried = <B extends Batch>(
-  batch: B,
-  carried: readonly CarriedRun[] | undefined
-): B => {
-  if (carried === undefined) {
-    const meta = BATCH_META.get(batch);
-
-    if (meta) delete meta.carried;
-    return batch;
-  }
-
-  const frozen =
-    Object.isFrozen(carried) && carried.every((run) => Object.isFrozen(run))
-      ? carried
-      : Object.freeze(
-          carried.map((run) =>
-            Object.isFrozen(run) ? run : Object.freeze({ ...run })
-          )
-        );
-
-  ensureBatchMeta(batch).carried = frozen;
-
-  return batch;
-};
-
-export const historyCarriedOf = (batch: Batch) =>
-  BATCH_META.get(batch)?.carried;
-
 export const withHistoryBatchParts = <B extends Batch>(
   batch: B,
   parts: Readonly<{
-    carried?: readonly CarriedRun[];
     rest?: DocumentChange;
     unsettle?: DocumentChange;
   }>
 ): B => {
   if ('unsettle' in parts) withHistoryUnsettle(batch, parts.unsettle);
   if ('rest' in parts) withHistoryRest(batch, parts.rest);
-  if ('carried' in parts) withHistoryCarried(batch, parts.carried);
 
   return batch;
 };

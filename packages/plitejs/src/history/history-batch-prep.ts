@@ -16,23 +16,15 @@ import {
   stageAnchorHistoryRecovery,
 } from '../core/anchor-state';
 import {
-  type CarriedRun,
-  carriesRun,
-  invertCarriedRun,
-} from '../core/change/carried-run';
-import {
   collapseDocumentElementPropertyWrites,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
   getInternalDocumentChangeRootKeys,
-  getInternalDocumentRootChange,
   hasV4RecordSteps,
   isInternalDocumentChangeNoop,
-  valueRootIndex,
   withoutRetainedRecordSets,
 } from '../core/change/document-change';
 import { copyRoot } from '../core/change/lazy-root';
-import type { ChangeFacts } from '../core/change/record';
 import {
   getEditorCommitAdmission,
   getEditorCommitRest,
@@ -65,7 +57,6 @@ import {
 } from '../core/state-handles';
 import { invertEffect } from '../core/transaction-values';
 import { restoreHistoryCarets } from '../core/view-carets';
-import { countCoreWork } from '../core/work';
 import { getSelection } from '../interfaces/editor';
 import type { Batch } from './history';
 import { historyCaretViews } from './history-carets';
@@ -74,11 +65,7 @@ import {
   type HistoryBatchGroup,
   isSameHistoryPath,
 } from './history-merge-policy';
-import {
-  historyReplaySchemaOf,
-  invertedCarryProgram,
-  mapHistorySelection,
-} from './history-replay';
+import { historyReplaySchemaOf, mapHistorySelection } from './history-replay';
 import {
   cloneSelection,
   restoreHistoricSelection,
@@ -86,20 +73,8 @@ import {
   shouldRestoreHistoricSelection,
 } from './history-selection';
 import { filterRebasedImmutableRecords } from './history-selective';
-import {
-  historyFactsOf,
-  historyProgramOf,
-  peekHistoryEntry,
-  peekHistoryReplayEntry,
-  withHistoryFacts,
-  withHistoryProgram,
-} from './history-state';
-import {
-  historyCarriedOf,
-  withHistoryCarried,
-  withHistoryRest,
-  withHistoryUnsettle,
-} from './history-step-id';
+import { peekHistoryEntry, peekHistoryReplayEntry } from './history-state';
+import { withHistoryRest, withHistoryUnsettle } from './history-step-id';
 import {
   COMMIT_ENTRIES,
   COMMIT_STEPS,
@@ -192,15 +167,11 @@ const consumeHistoryBatch = <V extends Value>(
   const caretRoot = getSelection(getEditorRuntimeOwner(editor))
     ? getCurrentSelectionRoot(editor)
     : undefined;
-  const facts = historyFactsOf(batch);
 
   applyDocumentChange(
     getEditorRuntimeOwner(editor),
-    keptHistoryChange(editor, batch.change),
-    {},
-    facts
+    keptHistoryChange(editor, batch.change)
   );
-  if (facts?.kind === 'recorded') countCoreWork('factedReplays');
   for (const effect of batch.effects) {
     emitAnyEditorEffect(
       getEditorRuntimeOwner(editor),
@@ -429,24 +400,6 @@ export const settledParts = (
     : { unsettle: keptUnsettle };
 };
 
-export const carriedBack = (
-  runs: readonly CarriedRun[],
-  takeBack: DocumentChange,
-  after: EditorDocumentValue
-) => {
-  const carried = runs.flatMap((run) => {
-    const inverse = invertCarriedRun(run);
-    const change = getInternalDocumentRootChange(takeBack, run.root);
-    const base = valueRootIndex(after, run.root);
-
-    return change && carriesRun(change, base, change.apply(base), inverse)
-      ? [inverse]
-      : [];
-  });
-
-  return carried.length > 0 ? { carried } : null;
-};
-
 /** The change from the commit's document that takes back its admission. */
 const admissionTakeBack = (commit: EditorCommit) => {
   const admitted = getEditorCommitAdmission(commit);
@@ -470,7 +423,6 @@ const redoWithoutSettlement = (
 
 export const buildOppositeReplayBatch = ({
   after,
-  base,
   batch,
   before,
   commit,
@@ -478,13 +430,12 @@ export const buildOppositeReplayBatch = ({
   editor,
   effects,
   getInverse,
-  inverseFacts,
   kept,
   rest,
   unsettle,
 }: Readonly<{
   after: EditorDocumentValue;
-  base: EditorDocumentValue;
+  base?: EditorDocumentValue;
   batch: Batch;
   before: EditorDocumentValue;
   commit: EditorCommit;
@@ -492,7 +443,6 @@ export const buildOppositeReplayBatch = ({
   editor: Editor;
   effects: readonly EditorEffect[];
   getInverse: () => DocumentChange;
-  inverseFacts: (change: DocumentChange) => ChangeFacts | undefined;
   kept: (change: DocumentChange) => DocumentChange;
   rest?: DocumentChange;
   unsettle?: DocumentChange;
@@ -536,44 +486,18 @@ export const buildOppositeReplayBatch = ({
     (unsettled
       ? redoWithoutSettlement(editor, getInverse(), unsettled.change, after)
       : getInverse());
-  const program = historyProgramOf(batch);
-  const carried = historyCarriedOf(batch);
-  const inverted =
-    program && !redoParts
-      ? invertedCarryProgram(
-          historyReplaySchemaOf(editor),
-          program,
-          base,
-          after,
-          change
-        )
-      : undefined;
-  const oppositeCarried = inverted
-    ? [inverted.run]
-    : carried
-      ? carriedBack(carried, change, after)?.carried
-      : undefined;
   const oppositeChange = redoParts?.change ?? change;
-  const oppositeBatch = withHistoryCarried(
-    withHistoryRest(
-      withHistoryUnsettle(
-        withHistoryFacts(
-          withHistoryProgram(
-            {
-              ...batch,
-              ...redone,
-              change: oppositeChange,
-              effects: effects.toReversed().map(invertEffect),
-            },
-            inverted?.program
-          ),
-          inverseFacts(change)
-        ),
-        redoParts?.unsettle
-      ),
-      redoParts?.rest
+  const oppositeBatch = withHistoryRest(
+    withHistoryUnsettle(
+      {
+        ...batch,
+        ...redone,
+        change: oppositeChange,
+        effects: effects.toReversed().map(invertEffect),
+      },
+      redoParts?.unsettle
     ),
-    oppositeCarried
+    redoParts?.rest
   );
 
   return { oppositeBatch, oppositeChange, unsettled };

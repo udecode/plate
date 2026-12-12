@@ -37,8 +37,6 @@ import {
 } from './history-replay';
 import {
   copyBatchMeta,
-  historyCarriedOf,
-  historyProgramOf,
   historyRestOf,
   historyUnsettleOf,
 } from './history-step-id';
@@ -479,9 +477,7 @@ export const rebindLocalHistoryBranch = <
     reboundChange,
     head.replay.direction,
     {
-      carried: historyCarriedOf(head.batch),
       parts: rest && unsettle ? { rest, unsettle } : undefined,
-      program: historyProgramOf(head.batch),
     }
   );
 
