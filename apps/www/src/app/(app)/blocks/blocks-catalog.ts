@@ -151,7 +151,7 @@ const SLICE_BLOCK_COPY: Record<
     category: 'governance',
     description:
       'Author reusable agent skills, schedule tracked-change tasks with tool approvals, and manage project memory and thread forks.',
-    sliceName: 'agent-automations',
+    sliceName: 'agent-runtime',
     title: 'Agent skills, tasks & memory',
   },
   'agent-starter-demo': {
@@ -288,7 +288,6 @@ const SLICE_BLOCK_COPY: Record<
     description:
       'Locked templates with typed variables, conditional clauses, status pills, reusable building blocks, intake forms, and mail-merge.',
     previewHeight: 'compact',
-    sliceName: 'templates',
     title: 'Locked templates & intake',
   },
   'workspace-migrator-demo': {
@@ -433,7 +432,7 @@ const CONCEPT_DEMOS: readonly Block[] = [
   {
     category: 'demos',
     description:
-      'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
+      'Turn shorthand call notes into a tracked spec. Bold anchors stay, and wikilinks and backlinks appear.',
     docHref: '/docs/pro/slices/doc-voice',
     slug: 'meeting-to-spec-demo',
     tier: 'Business',
@@ -442,7 +441,7 @@ const CONCEPT_DEMOS: readonly Block[] = [
   {
     category: 'demos',
     description:
-      'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
+      'Review tracked suggestions on mobile. Swipe right to accept, left to reject.',
     docHref: '/docs/pro/slices/legal-redlines',
     slug: 'mobile-diff-demo',
     tier: 'Pro',

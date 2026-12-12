@@ -1,13 +1,13 @@
 ---
 title: Database Block
-description: Self-host structured database views, exact-decimal formulas, AI Autofill, linked views, CSV/XLSX table I/O, row automations, and supertag .base JSON1 queries on D1 or Postgres.
+description: Self-host structured database views, exact-decimal formulas, AI Autofill, linked views, CSV/XLSX table I/O, row automations, and supertag .base JSON1 queries on Cloudflare D1.
 ---
 
 <ProSliceInfo name="database-block" />
 
 ## What it includes
 
-- **Records & multi-view engine:** Ten database views (table/board/timeline/calendar/gallery/pivot/chart/dashboard/feed/map) with an exact-decimal formula engine, auto-ID sequences, sandboxed SVG chart and map endpoints, and D1 or Postgres handlers.
+- **Records & multi-view engine:** Twelve database views (table/board/cards/list/timeline/calendar/gallery/pivot/chart/dashboard/feed/map) with an exact-decimal formula engine, auto-ID sequences, sandboxed SVG chart and map endpoints, and D1 or in-memory handlers.
 - **Portals, automations, table I/O & AI Autofill:** Role-scoped database portals, event-driven row automations with signed webhook hooks, CSV/XLSX/Airtable import and export handlers, and reactive AI Autofill with multi-source linked views.
 - **Workspace supertags & `.base` queries:** Atomic single-row D1 storage for typed workspace records (`tags_json`), SQLite/D1 JSON1 filtering with keyset cursor pagination, bounded `/=` inline formulas, and `/button` actions ready for Business guards.
 
@@ -22,7 +22,7 @@ Deploy on Cloudflare Workers with `deploy-database-block-worker.mjs` from the `p
 
 ## Private reference included
 
-Installing or syncing copies `@lib/database/README.md` with D1 and Postgres schemas, formula operator bounds, portal and webhook configuration, table I/O endpoints, and `.base` JSON1 query contracts.
+Installing or syncing copies `@lib/database/README.md` with the installed file map, exported D1 schema constant names, Worker route prefixes, dependencies, and the `deploy-database-block-worker.mjs --check` command.
 
 ## Pairing Business pack
 

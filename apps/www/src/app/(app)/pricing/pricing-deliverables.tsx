@@ -214,7 +214,7 @@ const COPY = {
         },
         'security-kernel': {
           description:
-            'Core `createPlateSecurity(policy, ...extensions)` kernel for wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, governance, workspace query/blobs/sync, docs-feed, print-chrome, deck, and guardrails. Space and Paper vendor Core alone.',
+            'Core `createPlateSecurity(policy, ...extensions)` kernel (~0.8 MB source, zero third-party sync deps) for wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, workspace-query, and standalone export-clean. Space and Paper vendor Core alone.',
           title: 'Security Kernel (Core)',
         },
         'security-proof': {
@@ -224,7 +224,7 @@ const COPY = {
         },
         'vertical-security': {
           description:
-            'Composable `withVerticalSecurity(policy)` extension on Core for playbooks, procedures, templates, markdown vaults, GitSync, E2EE recovery, doc audio, citations, EmailPress, format transfer, boards, smart chips, voice compliance, migration, synced components, sources, tabs, AI blocks, and Ink-Loop.',
+            'Composable `withVerticalSecurity(policy)` extension on Core for governance, guardrails, playbooks, procedures, templates, workspace sync/blobs, vaults, GitSync, E2EE recovery, docs-feed, print-chrome, decks, doc audio, citations, EmailPress, format transfer, boards, smart chips, voice compliance, migration, graph ACLs, AI blocks, and Ink-Loop.',
           title: 'Vertical Security Pack',
         },
         verify: {

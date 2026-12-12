@@ -478,7 +478,7 @@ export const PRO_SLICES = [
       '@lib/connectors/workspace-migrator-worker.ts',
       '@lib/connectors/README.md',
     ],
-    infra: 'Cloudflare Workers + D1 + KV/R2 + OAuth credentials',
+    infra: 'Cloudflare Workers + D1 + R2 + OAuth credentials',
     name: 'connectors',
     outcome: 'platform',
     registryDependencies: ['@plate/smart-chip', '@plate/workspace-migrator'],
@@ -489,7 +489,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/records-demo',
     description:
-      'Structured data pack combining table, board, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map views, an exact-decimal formula engine, AI Autofill, linked views, CSV/XLSX table I/O, and supertag .base JSON1 queries with cursor pagination on D1 or Postgres.',
+      'Structured data pack combining 12 views (table, board, cards, list, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map), an exact-decimal formula engine, AI Autofill, linked views, CSV/XLSX table I/O, and supertag .base JSON1 queries with cursor pagination on Cloudflare D1.',
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/autofill-views-worker.ts',
@@ -505,7 +505,7 @@ export const PRO_SLICES = [
       '@lib/database/workspace-types-worker.ts',
       '@lib/database/README.md',
     ],
-    infra: 'Cloudflare Worker (D1) or Postgres + DO room',
+    infra: 'Cloudflare Worker (D1) + DO room',
     name: 'database-block',
     outcome: 'data',
     registryDependencies: [
@@ -685,7 +685,7 @@ export const PRO_SLICES = [
       '@lib/legal-redlines/playbook-workspace.ts',
       '@lib/legal-redlines/README.md',
     ],
-    infra: 'Cloudflare Worker / DO sub-rooms or Node.js + D1/KV',
+    infra: 'Cloudflare Worker / DO sub-rooms or Node.js',
     name: 'legal-redlines',
     outcome: 'governance',
     registryDependencies: ['@plate/diff', '@plate/suggestion-review-bar'],
@@ -921,7 +921,7 @@ export const PRO_SKILL_COUNT = PRO_SKILLS.length;
 export const BUSINESS_MODULES = [
   {
     description:
-      'Core composable createPlateSecurity(policy, ...extensions) kernel covering wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, governance, workspace query/blobs/sync, docs-feed, print-chrome, deck, guardrails, and shared stores, SSRF, webhooks, and canonical helpers. Space and Paper vendor Core alone.',
+      'Core composable createPlateSecurity(policy, ...extensions) kernel (~0.8 MB source, zero third-party sync deps) covering wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, workspace-query, standalone export-clean, and shared stores, SSRF, webhooks, and canonical helpers. Space and Paper vendor Core alone.',
     docHref: '/docs/business/security-kernel',
     files: [
       'src/server/plate-security/security-kernel/index.ts',
@@ -963,7 +963,7 @@ export const BUSINESS_MODULES = [
   },
   {
     description:
-      'Composable withVerticalSecurity(policy) extension on Core covering playbooks, procedures, templates, markdown-vault, gitsync, e2ee-recovery, doc-audio, citations, emailpress, format-transfer, board-canvas, smart-chips, voice-compliance, workspace-migration, synced-components, sources, tabs, agent-access-grant, ai-blocks, and ink-loop.',
+      'Composable withVerticalSecurity(policy) extension on Core covering governance, guardrails, playbooks, procedures, templates, workspace-sync, workspace-blobs, markdown-vault, gitsync, e2ee-recovery, docs-feed, print-chrome, deck, doc-audio, citations, emailpress, format-transfer, board-canvas, smart-chips, voice-compliance, workspace-migration, synced-components, sources, tabs, agent-access-grant, ai-blocks, and ink-loop.',
     docHref: '/docs/business/vertical-security',
     files: [
       'src/server/plate-security/vertical-security/index.ts',
@@ -986,7 +986,10 @@ export const BUSINESS_MODULES = [
     ],
     infra: 'Self-hosted Cloudflare Worker / Playwright / Typst (zero egress)',
     name: 'compliance-pdf',
-    registryDependencies: ['@plate-business/security-kernel'],
+    registryDependencies: [
+      '@plate-business/security-kernel',
+      '@plate-business/vertical-security',
+    ],
     title: 'Compliance PDF Worker',
   },
   {

@@ -51,13 +51,13 @@ export const PRO_SLICE_COPY_CN: Readonly<Record<ProSliceName, ProSliceCopyCn>> =
     connectors: {
       description:
         '外部集成套件，包含实时智能卡片 OAuth 连接器（GitHub、Linear、HubSpot 与 Salesforce，支持受控写回与 Webhook 验签），以及支持 Notion、Confluence、GitBook 与 Mintlify 的批量工作区迁移与 R2 资源转存 Worker。',
-      infra: 'Cloudflare Workers + D1 + KV/R2 + OAuth 凭据',
+      infra: 'Cloudflare Workers + D1 + R2 + OAuth 凭据',
       title: '智能卡片连接器与工作区迁移器',
     },
     'database-block': {
       description:
-        '结构化数据套件，整合表格、看板、时间线、日历、画廊、透视、图表、仪表盘、动态与地图视图、精确小数公式引擎、AI 自动填充、多源关联视图、CSV/XLSX 表格导入导出，以及基于 D1/Postgres 的超级标签 .base JSON1 查询与游标分页。',
-      infra: 'Cloudflare Worker（D1）或 Postgres + DO 房间',
+        '结构化数据套件，整合 12 种视图（表格、看板、卡片、列表、时间线、日历、画廊、透视、图表、仪表盘、动态与地图）、精确小数公式引擎、AI 自动填充、多源关联视图、CSV/XLSX 表格导入导出，以及基于 Cloudflare D1 的超级标签 .base JSON1 查询与游标分页。',
+      infra: 'Cloudflare Worker（D1）+ DO 房间',
       title: '数据库区块、记录与超级标签',
     },
     deck: {
@@ -100,7 +100,7 @@ export const PRO_SLICE_COPY_CN: Readonly<Record<ProSliceName, ProSliceCopyCn>> =
     'legal-redlines': {
       description:
         '法务审阅套件，整合受众分级文档投影、PII 检测与交易对手子房间、带无标记 DOCX 重锚定与 SHA-256 红线回执的版本化条款手册，以及 Word .docx 修订导入与审阅助手。',
-      infra: 'Cloudflare Worker / DO 子房间或 Node.js + D1/KV',
+      infra: 'Cloudflare Worker / DO 子房间或 Node.js',
       title: '分级披露、条款手册与 Word 红线',
     },
     'live-blocks': {
@@ -181,7 +181,7 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
   },
   'security-kernel': {
     description:
-      '核心可组合 createPlateSecurity(policy, ...extensions) 内核，覆盖线上与作用域镜头脱敏、光栅图像脱敏、doc-share、评论、审批、治理、工作区查询/文件/同步、docs-feed、print-chrome、deck、护栏及公共存储/SSRF/Webhook 辅助层。Space 与 Paper 仅需核心包。',
+      '核心可组合 createPlateSecurity(policy, ...extensions) 内核（约 0.8 MB 源码，同步 Worker 零第三方依赖），覆盖线上与作用域镜头脱敏、光栅图像脱敏、doc-share、评论、审批、工作区查询、独立 export-clean 入口及公共存储/SSRF/Webhook 辅助层。Space 与 Paper 仅需核心包。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     title: '安全内核（核心）',
   },
@@ -193,7 +193,7 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
   },
   'vertical-security': {
     description:
-      '基于核心内核的可组合 withVerticalSecurity(policy) 扩展，覆盖条款手册、流程、模板、Markdown 知识库、GitSync、E2EE 恢复、文档音频、引文、EmailPress、风格迁移、白板、智能卡片、语音合规、工作区迁移、同步组件、来源、标签页、按页 AI 授权、AI 区块与 Ink-Loop。',
+      '基于核心内核的可组合 withVerticalSecurity(policy) 扩展，覆盖治理、合规护栏、条款手册、流程、模板、工作区同步与文件、Markdown 知识库、GitSync、E2EE 恢复、docs-feed、print-chrome、幻灯片、文档音频、引文、EmailPress、风格迁移、白板、智能卡片、语音合规、工作区迁移、同步组件、来源、标签页、按页 AI 授权、AI 区块与 Ink-Loop。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     title: '垂直场景安全包',
   },

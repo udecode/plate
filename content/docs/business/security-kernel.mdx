@@ -5,7 +5,7 @@ description: Run the core composable Plate Business security kernel for wire red
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` is the Core pack of Plate Business, installed into `src/server/plate-security/security-kernel/`. Instantiate `createPlateSecurity(policy, ...extensions)` once and compose optional extension packs (`@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/vertical-security`) only for the features your app runs. **Plate Space** and **Paper** vendor Core alone.
+`@plate-business/security-kernel` is the Core pack of Plate Business (~0.8 MB raw TypeScript source, zero third-party npm dependencies on core sync Workers), installed into `src/server/plate-security/security-kernel/`. Instantiate `createPlateSecurity(policy, ...extensions)` once and compose optional extension packs (`@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/vertical-security`) only for the features your app runs. **Plate Space** and **Paper** vendor Core alone.
 
 ## Included Core modules
 
@@ -14,7 +14,7 @@ description: Run the core composable Plate Business security kernel for wire red
 - **Approvals & locks (`approvals`):** Revision-pinned approvals with single-use signed receipts, signed `.docx`/change-request comparison receipts, separation of duties, and lock/unlock authority checks on `SyncServerOptions.onAdmit`.
 - **Workspace query (`workspace-query`):** Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards.
 - **Clean document export (`export-clean`):** Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers.
-- **Shared primitives (`stores`, `ssrf`, `webhooks`, `canonical`):** PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding.
+- **Shared helpers (`stores`, `ssrf`, `webhooks`, `canonical`):** PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding.
 
 ## Composing extensions
 
@@ -52,7 +52,7 @@ Omit `withAgentSecurity(...)` (and any other extension arguments) when running C
 
 - [Agent Security (`@plate-business/agent-security`)](/docs/business/agent-security): `withAgentSecurity(policy)` for agent starter, workspace artifacts, composer, context chips, memory, automations, deep research, live blocks, and MCP Apps.
 - [Records Security (`@plate-business/records-security`)](/docs/business/records-security): `withRecordsSecurity(policy)` for records field ACLs, relations, portals, row automations, table I/O, enrichment firewall, and supertag schemas.
-- [Vertical Security (`@plate-business/vertical-security`)](/docs/business/vertical-security): `withVerticalSecurity(policy)` for legal playbooks/procedures/templates, vaults/GitSync/E2EE recovery, voice and audio, publishing (`citations`/`emailpress`/`format-transfer`), boards and smart chips, migration, synced graph/tabs, and page AI grants/Ink-Loop.
+- [Vertical Security (`@plate-business/vertical-security`)](/docs/business/vertical-security): `withVerticalSecurity(policy)` for governance and guardrails, legal playbooks/procedures/templates, workspace sync and blobs, vaults/GitSync/E2EE recovery, publishing (`docs-feed`/`print-chrome`/`deck`/`citations`/`emailpress`/`format-transfer`), voice and audio, boards and smart chips, migration, and graph/AI-block/Ink-Loop ACLs.
 
 ## Private reference included
 

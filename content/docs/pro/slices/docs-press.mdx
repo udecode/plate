@@ -23,12 +23,11 @@ Deploy on Cloudflare Workers with `deploy-docs-press-worker.mjs` from the `plate
 
 ## Private reference included
 
-Installing or syncing copies `@lib/press/README.md` with Page Chrome routes, Gotenberg container hardening, Typst font packaging, citation endpoints, Building Block approval APIs, and Resend configuration.
+Installing or syncing copies `@lib/press/README.md` with the installed file map, Worker route prefixes (Docs Press and Page Chrome, Citations, Format Blocks, and EmailPress), dependencies, and the `deploy-docs-press-worker.mjs --check` command.
 
 ## Pairing Business packs
 
-- [`@plate-business/security-kernel`](/docs/business/security-kernel) (Core): `docs-feed` zero-oracle `/llms.txt` feeds and `print-chrome` classification headers, line-number locks, and viewer watermarks.
-- [`@plate-business/vertical-security`](/docs/business/vertical-security): `citations` corpus grounding, `format-transfer` canary-bleed refusal and org block locks, and `emailpress` paywall and broadcast isolation.
+- [`@plate-business/vertical-security`](/docs/business/vertical-security) (composed onto [`@plate-business/security-kernel`](/docs/business/security-kernel)): `docs-feed` zero-oracle `/llms.txt` feeds, `print-chrome` classification headers, line-number locks, and viewer watermarks, `citations` corpus grounding, `format-transfer` canary-bleed refusal and org block locks, and `emailpress` paywall and broadcast isolation.
 - [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf): zero-network redacted PDF/A-2b exports with signed attestations.
 
 ## Related
