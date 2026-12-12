@@ -201,6 +201,7 @@ const toCodeDocument = (html: string): EditorDocumentValue => ({
   children: [
     {
       children: [{ text: html }],
+      id: 'sandbox-source',
       language: 'html',
       type: 'codeBlock',
     },

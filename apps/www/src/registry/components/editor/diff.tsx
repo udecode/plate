@@ -1185,7 +1185,10 @@ type PaintedNode = Readonly<{
 }>;
 
 type SplitPaint = Readonly<{
-  blocks: ReadonlyMap<string, Readonly<{ hunkId: string; kind: DiffKind }>>;
+  blocks: ReadonlyMap<
+    string,
+    Readonly<{ effectId: string; hunkId: string; kind: DiffKind }>
+  >;
   texts: ReadonlyMap<string, readonly Decoration[]>;
   topLevel: ReadonlyArray<Readonly<{ id: string | null; span: number[] }>>;
 }>;
@@ -1240,7 +1243,10 @@ const paintSplitSide = (
       )
     )
   );
-  const blocks = new Map<string, { hunkId: string; kind: DiffKind }>();
+  const blocks = new Map<
+    string,
+    { effectId: string; hunkId: string; kind: DiffKind }
+  >();
   const texts = new Map<string, Decoration[]>();
   let position = 0;
 
@@ -1269,6 +1275,7 @@ const paintSplitSide = (
 
         decorations.push({
           attributes: {
+            'data-diff-effect-id': span.effectId,
             'data-diff-hunk-id': span.hunkId,
             'data-diff-kind': span.kind,
             'data-diff-side': pane,
@@ -1292,7 +1299,11 @@ const paintSplitSide = (
 
         coveredHere.add(span);
         if (!painted || diffKindRank[span.kind] < diffKindRank[painted.kind]) {
-          blocks.set(key, { hunkId: span.hunkId, kind: span.kind });
+          blocks.set(key, {
+            effectId: span.effectId,
+            hunkId: span.hunkId,
+            kind: span.kind,
+          });
         }
       }
 
@@ -1393,6 +1404,7 @@ const createSplitDiffHighlight = () => {
               ? {
                   ...props,
                   'data-diff-block-kind': block.kind,
+                  'data-diff-effect-id': block.effectId,
                   'data-diff-hunk-id': block.hunkId,
                   'data-diff-side': painted.pane,
                 }
@@ -1938,24 +1950,30 @@ const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
   );
 
   const raw = comparison.changes
-    .map(({ id }) => ({
-      id,
-      panes: painted.map((elements) =>
-        elements.filter((element) => {
-          if (element.getAttribute('data-diff-hunk-id') !== id) return false;
+    .flatMap(({ effects, id }) =>
+      effects.map((effect) => ({
+        id,
+        panes: painted.map((elements) =>
+          elements.filter((element) => {
+            if (element.getAttribute('data-diff-effect-id') !== effect.id) {
+              return false;
+            }
 
-          for (
-            let ancestor = element.parentElement;
-            ancestor && ancestor !== container;
-            ancestor = ancestor.parentElement
-          ) {
-            if (ancestor.getAttribute('data-diff-hunk-id') === id) return false;
-          }
+            for (
+              let ancestor = element.parentElement;
+              ancestor && ancestor !== container;
+              ancestor = ancestor.parentElement
+            ) {
+              if (ancestor.getAttribute('data-diff-effect-id') === effect.id) {
+                return false;
+              }
+            }
 
-          return true;
-        })
-      ),
-    }))
+            return true;
+          })
+        ),
+      }))
+    )
     .filter(({ panes }) => panes.some((group) => group.length > 0));
 
   const merged: Array<{ id: string; panes: HTMLElement[][] }> = [];
