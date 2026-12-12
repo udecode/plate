@@ -623,6 +623,7 @@ export const steps = [
         'apps/www/source.config.ts',
         'apps/www/src/app/(app)/account/account-catalog.ts',
         'apps/www/src/app/api/',
+        'apps/www/src/components/',
         'apps/www/src/lib/pricing.ts',
         'content/docs/',
         'docs/development/agent-skills.md',
@@ -652,7 +653,7 @@ export const steps = [
       files.some(
         (file) =>
           /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
-          /^private-apps\/(?:agent|paper|space)\/src\/.*\.(?:css|tsx?)$/u.test(
+          /^private-apps\/(?:agent|paper|space)\/(?:apps\/web\/)?src\/.*\.(?:css|tsx?)$/u.test(
             file
           )
       ),

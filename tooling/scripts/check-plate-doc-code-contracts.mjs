@@ -24,6 +24,42 @@ export { extractJavaScriptCodeFences };
 const repoRoot = resolve(import.meta.dirname, '../..');
 const skippedDocsDirectoryNames = new Set(['changelog', 'releases']);
 const markdownFilePattern = /\.mdx?$/;
+const docPlaceholderCommentPattern =
+  /\/\/\s*(?:your\s+\w+\s+here|TODO\b|FIXME\b)/iu;
+const brokenInlineTripleBacktickPattern = /(?<!`)`\s*```\s*`(?!`)/u;
+
+function auditProseInlineFences(source, file, issues) {
+  const lines = source.split(/\r?\n/);
+  let openFence = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!openFence) {
+        openFence = { char: marker[0], length: marker.length };
+      } else if (
+        marker[0] === openFence.char &&
+        marker.length >= openFence.length &&
+        line.trim().slice(marker.length).trim() === ''
+      ) {
+        openFence = null;
+      }
+      continue;
+    }
+    if (openFence) continue;
+    const match = brokenInlineTripleBacktickPattern.exec(line);
+    if (match) {
+      issues.push({
+        column: match.index + 1,
+        file,
+        line: index + 1,
+        reason:
+          'single-backtick inline triple-backtick fence breaks CommonMark; rephrase ("a triple-backtick fence") or use four-backtick delimiters',
+      });
+    }
+  }
+}
 
 export function auditPlateDocCode(
   source,
@@ -32,7 +68,21 @@ export function auditPlateDocCode(
 ) {
   const issues = [];
 
+  auditProseInlineFences(source, file, issues);
+
   for (const fence of extractJavaScriptCodeFences(source)) {
+    const fenceLines = fence.code.split(/\r?\n/);
+    for (let index = 0; index < fenceLines.length; index += 1) {
+      const match = docPlaceholderCommentPattern.exec(fenceLines[index]);
+      if (!match) continue;
+      issues.push({
+        column: match.index + 1,
+        file,
+        line: fence.line + index,
+        reason:
+          'placeholder comment in docs code fence; write a complete runnable snippet or use "// ...otherPlugins," when an omission is obvious',
+      });
+    }
     let ast;
 
     try {
