@@ -148,14 +148,17 @@ const splitDiffClassName = [
 ].join(' ');
 
 const activeHunkClassName = [
-  '[&_[data-diff-active-hunk=true]]:ring-2',
-  '[&_[data-diff-active-hunk=true]]:ring-primary',
-  '[&_[data-diff-active-hunk=true]]:ring-inset',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-2',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-primary',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-part])]:ring-inset',
   '[&_[data-diff-active-hunk=true]]:box-decoration-clone',
+  '[&_[data-diff-active-hunk=true][data-diff-active-part=start]]:shadow-[inset_2px_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
+  '[&_[data-diff-active-hunk=true][data-diff-active-part=middle]]:shadow-[inset_0_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
+  '[&_[data-diff-active-hunk=true][data-diff-active-part=end]]:shadow-[inset_-2px_2px_0_var(--primary),inset_0_-2px_0_var(--primary)]',
   '[&_[data-editor-node=text][data-diff-active-hunk=true]]:mx-0.5',
   '[&_[data-editor-node=text][data-diff-active-hunk=true]]:px-1',
-  '[&_[data-diff-kind][data-diff-active-hunk=true]]:mx-0.5',
-  '[&_[data-diff-kind][data-diff-active-hunk=true]]:px-1',
+  '[&_[data-diff-kind][data-diff-active-hunk=true]:not([data-diff-active-part])]:mx-0.5',
+  '[&_[data-diff-kind][data-diff-active-hunk=true]:not([data-diff-active-part])]:px-1',
 ].join(' ');
 
 const diffEditorBaseClassName =
@@ -2776,12 +2779,34 @@ export function DocumentDiff({
 
   React.useEffect(() => {
     hunksRef.current.forEach((hunk, index) => {
-      for (const element of hunk.flat()) {
-        if (index === hunks?.active) {
-          element.setAttribute('data-diff-active-hunk', 'true');
-        } else {
-          element.removeAttribute('data-diff-active-hunk');
-        }
+      const isActive = index === hunks?.active;
+
+      for (const paneGroup of hunk) {
+        const segmentedSplit =
+          isActive &&
+          paneGroup.length > 1 &&
+          paneGroup.every((element) => element.hasAttribute('data-diff-kind'));
+
+        paneGroup.forEach((element, elementIndex) => {
+          if (isActive) {
+            element.setAttribute('data-diff-active-hunk', 'true');
+            if (segmentedSplit) {
+              element.setAttribute(
+                'data-diff-active-part',
+                elementIndex === 0
+                  ? 'start'
+                  : elementIndex === paneGroup.length - 1
+                    ? 'end'
+                    : 'middle'
+              );
+            } else {
+              element.removeAttribute('data-diff-active-part');
+            }
+          } else {
+            element.removeAttribute('data-diff-active-hunk');
+            element.removeAttribute('data-diff-active-part');
+          }
+        });
       }
     });
 
