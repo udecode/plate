@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.57
+
+### Patch Changes
+
+- [`ff6dc44`](https://github.com/udecode/plate/commit/ff6dc4441700db20984e32dd74cdac07b566146d) by [@zbeyens](https://github.com/zbeyens) – Expose ResizeObserver-measured `effectiveScale` (`pageRect.width / pageWidthPx`) on `PageBox` from `usePageBox` in `platejs/pagination/react` and track ancestor zoom mutations and surface resizes cleanly.
+
+- [`7a35ec9`](https://github.com/udecode/plate/commit/7a35ec930a25237900643280ab0869ecf2e16787) by [@zbeyens](https://github.com/zbeyens) – Add local workspace store queue, 3-way unpersisted state merge, and bounded import sanitizer helpers to `platejs/workspace`
+
 ## 54.0.0-beta.56
 
 ### Patch Changes
