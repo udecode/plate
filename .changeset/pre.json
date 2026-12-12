@@ -907,6 +907,7 @@
     "plitejs-sync-refusal",
     "plitejs-sync-room-spares-ids",
     "plitejs-sync-server-run",
+    "plitejs-sync-transport-rate-limit-backoff",
     "plitejs-sync-wake-promotion",
     "plitejs-sync-welcome-presence",
     "plitejs-table-one-pending-change",
