@@ -276,7 +276,8 @@
       "happy-dom": "20.11.15"
     },
     "patchedDependencies": {
-      "mdast-util-find-and-replace@3.0.2": "patches/mdast-util-find-and-replace@3.0.2.patch"
+      "mdast-util-find-and-replace@3.0.2": "patches/mdast-util-find-and-replace@3.0.2.patch",
+      "@ui-sdk/core@0.1.0-beta.24": "patches/@ui-sdk__core@0.1.0-beta.24.patch"
     }
   },
   "patchedDependencies": {

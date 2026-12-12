@@ -1,0 +1,91 @@
+diff --git a/dist/components/combobox/combobox-api.js b/dist/components/combobox/combobox-api.js
+index f95fe5918a62039b09dc051db2dbca0e75127669..99ee127019e51c8aaac8b36783a66028aa3e7970 100644
+--- a/dist/components/combobox/combobox-api.js
++++ b/dist/components/combobox/combobox-api.js
+@@ -596,7 +596,7 @@ function comboboxApiBody(context) {
+     inputElement,
+     highlightOnOpen: (target) => pendingHighlight = target
+   });
+-  announceResults({
++  context.onDestroy(announceResults({
+     store,
+     query: filterQuery,
+     count: () => listbox.count(),
+@@ -605,7 +605,7 @@ function comboboxApiBody(context) {
+     silent: () => elements(context, "status").length > 0,
+     empty: () => elements(context, "empty").length > 0,
+     announcement: () => options().announcement
+-  });
++  }));
+   const api = {
+     id,
+     ...kit,
+diff --git a/dist/components/select/select-api.js b/dist/components/select/select-api.js
+index 204df3992381b7f96ed0bed95e8abe339f32797a..5662f071da2267ff30f2abcf1bb0912165ca4e51 100644
+--- a/dist/components/select/select-api.js
++++ b/dist/components/select/select-api.js
+@@ -369,7 +369,7 @@ function selectApiBody(context) {
+     searchElement,
+     popupKeyDown: (event) => popup.keydown(event)
+   });
+-  announceResults({
++  context.onDestroy(announceResults({
+     store,
+     query: filterQuery,
+     count: () => listbox.count(),
+@@ -378,7 +378,7 @@ function selectApiBody(context) {
+     silent: () => elements(context, "status").length > 0,
+     empty: () => elements(context, "empty").length > 0,
+     announcement: () => options().announcement
+-  });
++  }));
+   function alignedAnchor(content) {
+     const trigger = triggerElement();
+     if (!trigger || popup.opener() === "touch") {
+diff --git a/dist/foundation/lists/autocomplete-core.js b/dist/foundation/lists/autocomplete-core.js
+index 6f958ba5f0b9487216cfaf27a5c3d9bfa9247737..a76b4c523e91df2c25c9f1fc87f941c1996b9236 100644
+--- a/dist/foundation/lists/autocomplete-core.js
++++ b/dist/foundation/lists/autocomplete-core.js
+@@ -143,7 +143,7 @@ function createAutocompleteCore(context, config) {
+     autoMode = mode;
+     queueMicrotask(() => settle(false, { reason: "imperative" }));
+   });
+-  announceResults({
++  context.onDestroy(announceResults({
+     store,
+     query: config.query,
+     count: () => listbox.count(),
+@@ -152,7 +152,7 @@ function createAutocompleteCore(context, config) {
+     silent: () => elements(context, "status").length > 0,
+     empty: () => elements(context, "empty").length > 0,
+     announcement: () => options().announcement
+-  });
++  }));
+   return {
+     listbox,
+     itemProps,
+diff --git a/dist/foundation/lists/listbox-search.js b/dist/foundation/lists/listbox-search.js
+index 5a80ea77edcb9c1fd668ba0743bdc9c5139d0ff8..bae5f0138ade7324715c8d0a97c4beb67f1c9ede 100644
+--- a/dist/foundation/lists/listbox-search.js
++++ b/dist/foundation/lists/listbox-search.js
+@@ -116,7 +116,7 @@ function announceResults({
+     }
+     waiting = change.loading;
+   };
+-  store.subscribe(() => {
++  const unsubscribe = store.subscribe(() => {
+     const next = query();
+     const nowLoading = loading();
+     const typed = next !== previousQuery;
+@@ -129,6 +129,11 @@ function announceResults({
+     clearTimeout(timer);
+     timer = setTimeout(say, ANNOUNCE_DELAY);
+   });
++  return () => {
++    clearTimeout(timer);
++    timer = void 0;
++    unsubscribe();
++  };
+ }
+ function createLoadMore({
+   count,

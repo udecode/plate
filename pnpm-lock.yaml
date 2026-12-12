@@ -8,6 +8,9 @@ overrides:
   happy-dom: 20.11.15
 
 patchedDependencies:
+  '@ui-sdk/core@0.1.0-beta.24':
+    hash: mwu55gampsfbpttda5ir7y2ony
+    path: patches/@ui-sdk__core@0.1.0-beta.24.patch
   mdast-util-find-and-replace@3.0.2:
     hash: ewimfvsv36p72fygig33i2mi6q
     path: patches/mdast-util-find-and-replace@3.0.2.patch
@@ -331,10 +334,10 @@ importers:
         version: 3.34.0(react@19.2.8)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24
+        version: 0.1.0-beta.24(patch_hash=mwu55gampsfbpttda5ir7y2ony)
       '@ui-sdk/react':
         specifier: 0.1.0-beta.24
-        version: 0.1.0-beta.24(@types/react@19.2.7)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+        version: 0.1.0-beta.24(@types/react@19.2.7)(@ui-sdk/core@0.1.0-beta.24(patch_hash=mwu55gampsfbpttda5ir7y2ony))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@viz-js/viz':
         specifier: 3.31.0
         version: 3.31.0
@@ -5592,7 +5595,6 @@ packages:
 
   bun@1.4.4:
     resolution: {integrity: sha512-hj0ASdG6PNjLZGFAXktWb3Uaj/dcv/1wCsIttoEXADNIQBsGjTr+5uLKYbrDkuc7NT0Tkj4yPIqJI2jDxXdvVg==}
-    cpu: [arm64, x64]
     os: [darwin, linux, android, freebsd, win32]
     hasBin: true
 
@@ -14472,11 +14474,11 @@ snapshots:
     dependencies:
       '@typescript/old': typescript@6.0.2
 
-  '@ui-sdk/core@0.1.0-beta.24': {}
+  '@ui-sdk/core@0.1.0-beta.24(patch_hash=mwu55gampsfbpttda5ir7y2ony)': {}
 
-  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.7)(@ui-sdk/core@0.1.0-beta.24)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
+  '@ui-sdk/react@0.1.0-beta.24(@types/react@19.2.7)(@ui-sdk/core@0.1.0-beta.24(patch_hash=mwu55gampsfbpttda5ir7y2ony))(react-dom@19.2.8(react@19.2.8))(react@19.2.8)':
     dependencies:
-      '@ui-sdk/core': 0.1.0-beta.24
+      '@ui-sdk/core': 0.1.0-beta.24(patch_hash=mwu55gampsfbpttda5ir7y2ony)
       react: 19.2.8
       react-dom: 19.2.8(react@19.2.8)
     optionalDependencies:
