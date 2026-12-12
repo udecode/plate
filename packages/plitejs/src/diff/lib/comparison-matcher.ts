@@ -16,7 +16,6 @@ import {
   spanKey,
   stableStringify,
   uniqueSpans,
-  wordDiff,
   yieldComparisonWork,
 } from './comparison-internal';
 import type {
@@ -26,6 +25,7 @@ import type {
   ComparisonEffect,
   ComparisonSpan,
 } from './comparison-types';
+import { wordDiff } from './comparison-word-diff';
 
 type PrimaryRelation = Readonly<{
   after: readonly number[];

@@ -13,7 +13,7 @@ import {
   type JsonToken,
 } from '../../core/change/tokens';
 import type { PropertyModification } from '../../core/change/transform';
-import { wordDiff } from './comparison-internal';
+import { wordDiff } from './comparison-word-diff';
 
 type FlatUnit =
   | Readonly<{ kind: 'char'; char: string }>
