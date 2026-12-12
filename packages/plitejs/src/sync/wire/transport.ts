@@ -36,11 +36,21 @@ import {
   type SyncHello,
   type SyncServerMessage,
 } from './protocol';
+import {
+  createTokenCoordinator,
+  FIRST_RECONNECT_MS,
+  LAST_RECONNECT_MS,
+  RATE_LIMIT_RECONNECT_MS,
+  type ResolvedTokenOutcome,
+  type SyncTokenResult,
+  type SyncTokenSource,
+} from './token';
 
 export {
   bindTransportClock,
   getTransportClock,
   type SyncClock,
+  type SyncTokenResult,
   systemClock,
   uuidForClock,
 };
@@ -81,25 +91,15 @@ export type SyncTransport = Readonly<{
   connect: (peer: SyncPeer) => SyncLink;
 }>;
 
-/**
- * Value returned by `WebSocketTransportOptions.token`.
- * Return a token string to connect or reauthenticate, or `{ stop: 'auth' | 'room' }`
- * to halt reconnects with `SyncStatus.stoppedReason` `'auth'` or `'room'`.
- * Throwing or rejecting signals a transient failure and retries with backoff.
- */
-export type SyncTokenResult = string | Readonly<{ stop: 'auth' | 'room' }>;
-
 export type SocketTransportOptions = Readonly<{
   /** Optional local ceiling on reassembled inbound chunked messages (bytes). */
   maxDocumentBytes?: number;
-  token?: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
+  token?: SyncTokenSource;
 }>;
 
 const ANSWER_DEADLINES = [5000, 10_000, 20_000];
 const LAST_TRY = ANSWER_DEADLINES.length - 1;
 const LAST_RESEND_DEADLINE = 300_000;
-const FIRST_RECONNECT = 250;
-const LAST_RECONNECT = 10_000;
 const PONG_DEADLINE_MS = 5000;
 
 const frameDeadline = (tries: number) =>
@@ -335,24 +335,13 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
   return valid ? (message as SyncServerMessage) : null;
 };
 
-const readTokenStop = (value: unknown): 'room' | 'unauthorized' | null => {
-  if (typeof value !== 'object' || value === null || !('stop' in value)) {
-    return null;
-  }
-
-  const { stop } = value as { stop?: unknown };
-
-  if (stop === 'auth') return 'unauthorized';
-  if (stop === 'room') return 'room';
-
-  return null;
-};
-
 export const socketTransport = (
   dial: Dial,
   clock: SyncClock = systemClock,
   options?: SocketTransportOptions
 ): SyncTransport => {
+  const tokenCoordinator = createTokenCoordinator(options?.token, clock);
+
   const transport: SyncTransport = {
     connect: (peer) => {
       let socket: ReturnType<Dial> | null = null;
@@ -363,8 +352,10 @@ export const socketTransport = (
       let frameTries = 0;
       let peerAbortRetries = 0;
       let helloTries = 0;
-      let reconnectDelay = FIRST_RECONNECT;
+      let reconnectDelay = FIRST_RECONNECT_MS;
       let rateLimited = false;
+      let resolvingToken = false;
+      let tokenFromCache = false;
       let dialAttempt = 0;
       let currentToken: string | undefined;
       let lastScheduledExpiresAt: number | null = null;
@@ -519,13 +510,44 @@ export const socketTransport = (
         sendHello(false);
       };
 
-      const redial = () => {
+      const applyRateLimitDelay = (explicitMs: number | null): number => {
+        rateLimited = true;
+        if (explicitMs !== null) {
+          reconnectDelay = Math.max(reconnectDelay, RATE_LIMIT_RECONNECT_MS);
+
+          return Math.max(explicitMs, tokenCoordinator.remainingCooldownMs());
+        }
+
+        const delay = Math.max(reconnectDelay, RATE_LIMIT_RECONNECT_MS);
+
+        reconnectDelay = Math.min(delay * 2, LAST_RECONNECT_MS);
+        tokenCoordinator.recordCooldown(delay);
+
+        return Math.max(delay, tokenCoordinator.remainingCooldownMs());
+      };
+
+      const scheduleReconnect = (delayMs: number) => {
         if (ended) return;
         cancelReconnect();
+        cancelReconnect = clock.wait(delayMs, () => {
+          if (!ended) start();
+        });
+      };
+
+      const redial = (explicitDelayMs?: number) => {
+        if (ended) return;
+        const cooldownMs = tokenCoordinator.remainingCooldownMs();
+
+        if (explicitDelayMs !== undefined) {
+          scheduleReconnect(Math.max(explicitDelayMs, cooldownMs));
+
+          return;
+        }
+
         const delay = reconnectDelay * (0.5 + clock.random() / 2);
 
-        reconnectDelay = Math.min(reconnectDelay * 2, LAST_RECONNECT);
-        cancelReconnect = clock.wait(delay, start);
+        reconnectDelay = Math.min(reconnectDelay * 2, LAST_RECONNECT_MS);
+        scheduleReconnect(Math.max(delay, cooldownMs));
       };
 
       const stopWithRefusal = (reason: 'room' | 'size' | 'unauthorized') => {
@@ -534,6 +556,8 @@ export const socketTransport = (
         dialAttempt += 1;
         open = false;
         welcomed = false;
+        resolvingToken = false;
+        tokenFromCache = false;
         capabilitiesRetried = false;
         lastScheduledExpiresAt = null;
         cancelHello();
@@ -554,57 +578,103 @@ export const socketTransport = (
         peer.receive({ reason, type: 'refused' });
       };
 
-      const resolveReauthToken = async (
-        tokenSource:
-          | string
-          | (() => Promise<SyncTokenResult> | SyncTokenResult),
-        attempt: number
+      const retryWithFreshToken = () => {
+        if (ended) return;
+        const current = socket;
+
+        dialAttempt += 1;
+        open = false;
+        welcomed = false;
+        resolvingToken = false;
+        tokenFromCache = false;
+        capabilitiesRetried = false;
+        socket = null;
+        lastScheduledExpiresAt = null;
+        cancelHello();
+        cancelFrame();
+        cancelPong();
+        cancelReauth();
+        cancelStable();
+        resetChunkers();
+        try {
+          current?.close();
+        } catch {
+          // Ignore close throws while retrying with a fresh token.
+        }
+        start(true);
+      };
+
+      const scheduleReauthRetry = (
+        attempt: number,
+        targetExpiresAt: number,
+        delayMs: number
       ) => {
-        const resolved =
-          typeof tokenSource === 'function' ? await tokenSource() : tokenSource;
+        cancelReauth();
+        cancelReauth = clock.wait(delayMs, () => {
+          if (ended || !open || !welcomed || attempt !== dialAttempt) {
+            return;
+          }
+          void sendReauth(attempt, targetExpiresAt);
+        });
+      };
+
+      const resolveReauthOutcome = async (
+        attempt: number
+      ): Promise<ResolvedTokenOutcome | null> => {
+        const outcome = await tokenCoordinator.resolve(true);
 
         return ended || !open || !welcomed || attempt !== dialAttempt || !socket
           ? null
-          : resolved;
+          : outcome;
       };
 
       const sendReauth = async (attempt: number, targetExpiresAt: number) => {
         const tokenSource = options?.token;
 
         if (tokenSource === undefined) return;
-        try {
-          const resolved = await resolveReauthToken(tokenSource, attempt);
+        if (typeof tokenSource === 'function') {
+          const cooldownMs = tokenCoordinator.remainingCooldownMs();
 
-          if (resolved === null) return;
-          if (typeof resolved === 'string') {
-            currentToken = resolved;
-            socket?.send(JSON.stringify({ token: resolved, type: 'reauth' }));
+          if (cooldownMs > 0) {
+            scheduleReauthRetry(attempt, targetExpiresAt, cooldownMs);
 
             return;
           }
-          const refused = readTokenStop(resolved);
+        }
 
-          if (refused !== null) {
-            stopWithRefusal(refused);
+        const outcome = await resolveReauthOutcome(attempt);
 
-            return;
-          }
-          throw new TypeError('Invalid sync token result.');
-        } catch {
-          if (ended || !open || !welcomed || attempt !== dialAttempt) return;
-          const left = targetExpiresAt - clock.now();
+        if (outcome === null) return;
+        if (outcome.kind === 'token') {
+          currentToken = outcome.token;
+          socket?.send(
+            JSON.stringify({ token: outcome.token, type: 'reauth' })
+          );
 
-          if (left > 0) {
-            cancelReauth = clock.wait(
-              Math.min(5000, Math.max(250, Math.floor(left / 2))),
-              () => {
-                if (ended || !open || !welcomed || attempt !== dialAttempt) {
-                  return;
-                }
-                void sendReauth(attempt, targetExpiresAt);
-              }
-            );
-          }
+          return;
+        }
+        if (outcome.kind === 'stop') {
+          stopWithRefusal(outcome.reason);
+
+          return;
+        }
+        if (outcome.kind === 'retry') {
+          scheduleReauthRetry(
+            attempt,
+            targetExpiresAt,
+            applyRateLimitDelay(outcome.retryAfterMs)
+          );
+
+          return;
+        }
+        const left = targetExpiresAt - clock.now();
+
+        if (left > 0) {
+          scheduleReauthRetry(
+            attempt,
+            targetExpiresAt,
+            Math.min(5000, Math.max(250, Math.floor(left / 2)))
+          );
         }
       };
 
@@ -638,6 +708,7 @@ export const socketTransport = (
         if (!forced && !open && socket === null) return;
         open = false;
         welcomed = false;
+        tokenFromCache = false;
         capabilitiesRetried = false;
         socket = null;
         lastScheduledExpiresAt = null;
@@ -647,6 +718,9 @@ export const socketTransport = (
         cancelReauth();
         cancelStable();
         resetChunkers();
+        if (code === SYNC_CLOSE.unauthorized) {
+          tokenCoordinator.invalidate(currentToken);
+        }
         if (code === SYNC_CLOSE.refused) {
           rateLimited = true;
         }
@@ -716,17 +790,34 @@ export const socketTransport = (
                 if (message.type === 'welcome' || message.type === 'refused') {
                   cancelHello();
                   capabilitiesRetried = false;
+                  if (
+                    message.type === 'refused' &&
+                    (message.reason === 'unauthorized' ||
+                      message.reason === 'room')
+                  ) {
+                    tokenCoordinator.invalidate(currentToken);
+                    if (
+                      message.reason === 'unauthorized' &&
+                      tokenFromCache &&
+                      typeof options?.token === 'function'
+                    ) {
+                      retryWithFreshToken();
+
+                      return;
+                    }
+                  }
                   welcomed = message.type === 'welcome';
                   if (message.type === 'welcome') {
+                    tokenFromCache = false;
                     initChunkers(message.chunkBytes, message.maxDocumentBytes);
                     if (rateLimited) {
                       cancelStable();
-                      cancelStable = clock.wait(LAST_RECONNECT, () => {
+                      cancelStable = clock.wait(LAST_RECONNECT_MS, () => {
                         rateLimited = false;
-                        reconnectDelay = FIRST_RECONNECT;
+                        reconnectDelay = FIRST_RECONNECT_MS;
                       });
                     } else {
-                      reconnectDelay = FIRST_RECONNECT;
+                      reconnectDelay = FIRST_RECONNECT_MS;
                     }
                     scheduleReauth(message.expiresAt);
                   }
@@ -739,7 +830,7 @@ export const socketTransport = (
                     message.status === 'duplicate')
                 ) {
                   rateLimited = false;
-                  reconnectDelay = FIRST_RECONNECT;
+                  reconnectDelay = FIRST_RECONNECT_MS;
                   cancelStable();
                 }
                 const heldBefore = frame;
@@ -840,60 +931,67 @@ export const socketTransport = (
         }
       };
 
-      const start = () => {
+      const start = (forceFresh = false) => {
         if (ended) return;
         dialAttempt += 1;
         const attempt = dialAttempt;
         const tokenSource = options?.token;
 
         if (tokenSource === undefined) {
+          tokenFromCache = false;
           openDial(attempt);
 
           return;
         }
         if (typeof tokenSource === 'string') {
           currentToken = tokenSource;
+          tokenFromCache = false;
           openDial(attempt);
 
           return;
         }
 
-        const handleToken = (resolved: SyncTokenResult) => {
+        const cooldownMs = tokenCoordinator.remainingCooldownMs();
+
+        if (cooldownMs > 0) {
+          rateLimited = true;
+          scheduleReconnect(cooldownMs);
+
+          return;
+        }
+
+        const handleOutcome = (outcome: ResolvedTokenOutcome) => {
+          if (attempt === dialAttempt) {
+            resolvingToken = false;
+          }
           if (ended || attempt !== dialAttempt) return;
-          if (typeof resolved === 'string') {
-            currentToken = resolved;
+          if (outcome.kind === 'token') {
+            currentToken = outcome.token;
+            tokenFromCache = outcome.fromCache;
             openDial(attempt);
 
             return;
           }
-          const refused = readTokenStop(resolved);
+          if (outcome.kind === 'stop') {
+            stopWithRefusal(outcome.reason);
 
-          if (refused !== null) {
-            stopWithRefusal(refused);
+            return;
+          }
+          if (outcome.kind === 'retry') {
+            redial(applyRateLimitDelay(outcome.retryAfterMs));
 
             return;
           }
           redial();
         };
 
-        try {
-          const next = tokenSource();
+        const next = tokenCoordinator.resolve(forceFresh);
 
-          if (
-            next !== null &&
-            typeof next === 'object' &&
-            'then' in next &&
-            typeof next.then === 'function'
-          ) {
-            void next.then(handleToken, () => {
-              if (ended || attempt !== dialAttempt) return;
-              redial();
-            });
-          } else {
-            handleToken(next as SyncTokenResult);
-          }
-        } catch {
-          redial();
+        if ('then' in next) {
+          resolvingToken = true;
+          void next.then(handleOutcome);
+        } else {
+          handleOutcome(next);
         }
       };
 
@@ -920,6 +1018,8 @@ export const socketTransport = (
           dialAttempt += 1;
           open = false;
           welcomed = false;
+          resolvingToken = false;
+          tokenFromCache = false;
           lastScheduledExpiresAt = null;
           cancelHello();
           cancelFrame();
@@ -971,9 +1071,14 @@ export const socketTransport = (
 
             return;
           }
-          if (socket === null && !rateLimited) {
+          if (
+            socket === null &&
+            !resolvingToken &&
+            !rateLimited &&
+            tokenCoordinator.remainingCooldownMs() === 0
+          ) {
             cancelReconnect();
-            reconnectDelay = FIRST_RECONNECT;
+            reconnectDelay = FIRST_RECONNECT_MS;
             start();
           }
         },
