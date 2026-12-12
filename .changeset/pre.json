@@ -689,6 +689,7 @@
     "plitejs-diff-merge",
     "plitejs-diff-prepare-apply",
     "plitejs-diff-shifted-merged-cells",
+    "plitejs-diff-unified-word-sections",
     "plitejs-diff-v4-moves-and-matcher",
     "plitejs-dnd-invariants-and-rtl",
     "plitejs-document-change-api-cleanup",

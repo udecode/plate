@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.55
+
+### Patch Changes
+
+- [`7b5131b`](https://github.com/udecode/plate/commit/7b5131b834cd507a8fe6537ab0fe8eed8ab80818) by [@zbeyens](https://github.com/zbeyens) – Use word-level semantic diffing when building text sections in `compare()` so `comparison.change` matches `comparison.changes[].effects` across Unified and Split views without merging nearby edits or splitting modified tokens mid-word.
+
 ## 54.0.0-beta.54
 
 ## 54.0.0-beta.53
