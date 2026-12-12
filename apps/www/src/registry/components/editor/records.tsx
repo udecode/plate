@@ -1168,8 +1168,11 @@ export const writeLedgerTableCell = (
 };
 
 const CURRENCY_COLUMN_RE =
-  /\(\$\)|\b(?:arr|mrr|usd|price|budget|spent|remaining|amount|commission|cost|salary|subtotal|line total|monthly|value|rate)\b/iu;
+  /\(\$\)|\b(?:arr|mrr|usd|price|budget|spent|remaining|amount|commission|cost|salary|subtotal|line total|monthly|annual|value|rate)\b/iu;
 const RATE_COLUMN_RE = /(?:\/|\bper\b|\brate\b|\bprice\b)/iu;
+const FORMULA_IDENT_RE = /\b[a-z_][a-z0-9_]*\b/giu;
+const FORMULA_IDENT_NORMALIZE_RE = /[^a-z0-9]+/gu;
+const FORMULA_EDGE_UNDERSCORES_RE = /^_+|_+$/gu;
 const SHORT_MONTHS = [
   'Jan',
   'Feb',
@@ -1202,6 +1205,39 @@ const GROUPED_NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
 
 const isCurrencyLedgerColumn = (header?: string) =>
   typeof header === 'string' && CURRENCY_COLUMN_RE.test(header);
+
+const normalizeLedgerColumnIdent = (header: string) =>
+  header
+    .toLowerCase()
+    .replace(FORMULA_IDENT_NORMALIZE_RE, '_')
+    .replace(FORMULA_EDGE_UNDERSCORES_RE, '');
+
+const isEvaluatedCurrencyColumn = (
+  evaluation: LedgerEvaluation | null | undefined,
+  col: number | undefined
+): boolean => {
+  if (!evaluation || col === undefined) return false;
+  if (isCurrencyLedgerColumn(evaluation.columnHeaders[col])) return true;
+
+  const currencyIdents = new Set(
+    evaluation.columnHeaders
+      .filter((header) => isCurrencyLedgerColumn(header))
+      .map(normalizeLedgerColumnIdent)
+      .filter(Boolean)
+  );
+  if (currencyIdents.size === 0) return false;
+
+  for (const cell of evaluation.cellByCoord.values()) {
+    if (cell.col !== col || !cell.isFormula || !cell.formula) continue;
+    if (evaluation.footerRowIndices?.has(cell.row)) continue;
+    const refs = cell.formula.match(FORMULA_IDENT_RE) ?? [];
+    const matched = refs.filter((ref) => currencyIdents.has(ref.toLowerCase()));
+    if (matched.length === 1 && !/\/\s*[a-z_]/iu.test(cell.formula)) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const isRateLedgerColumn = (header?: string) =>
   typeof header === 'string' && RATE_COLUMN_RE.test(header);
@@ -1568,7 +1604,10 @@ export function LedgerTableElement(
                             footerCell.value === ''))
                       );
                     }));
-                const currencyCol = isCurrencyLedgerColumn(header);
+                const currencyCol = isEvaluatedCurrencyColumn(
+                  evaluation,
+                  summary.col
+                );
                 const avgLabel = summary.avg
                   ? formatLedgerDisplayValue(
                       formatRoundedDecimal(summary.avg.value, 2),
@@ -1910,7 +1949,7 @@ export function LedgerTableCellElement(
     evaluation && cellCoords
       ? evaluation.columnHeaders[cellCoords.col]
       : undefined;
-  const currencyCol = isCurrencyLedgerColumn(header);
+  const currencyCol = isEvaluatedCurrencyColumn(evaluation, cellCoords?.col);
   const statusStyle =
     !element.header &&
     !cellResult?.isFormula &&

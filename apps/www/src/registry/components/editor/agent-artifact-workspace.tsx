@@ -2619,6 +2619,8 @@ export function AgentArtifactWorkspace({
                       mode={resolvedPanelMode}
                       onClose={onClosePanel}
                       onModeChange={changePanelMode}
+                      showThreadTitle={hasStageOverride}
+                      threadTitle={title}
                     />
                   ) : null}
                   <AgentChatMessageList
@@ -2937,11 +2939,15 @@ function AgentChatHeader({
   mode,
   onClose,
   onModeChange,
+  showThreadTitle = false,
+  threadTitle,
 }: {
   context: AgentWorkspaceActiveContext;
   mode: AgentPanelMode;
   onClose?: () => void;
   onModeChange: (mode: AgentPanelMode) => void;
+  showThreadTitle?: boolean;
+  threadTitle?: string;
 }) {
   const [open, setOpen] = React.useState(false);
 
@@ -2956,22 +2962,34 @@ function AgentChatHeader({
           mode === 'fullscreen' && 'mx-auto max-w-3xl'
         )}
       >
-        <span
-          className={cn(
-            'inline-flex min-w-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground',
-            mode === 'sidebar' && 'md:hidden'
-          )}
-          data-kind={context.kind ?? 'artifact'}
-          data-slot="agent-context-chip"
-          title={context.label}
-        >
-          {context.kind === 'page' ? (
-            <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          ) : (
-            <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          )}
-          <span className="max-w-[200px] truncate">{context.label}</span>
-        </span>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {showThreadTitle && threadTitle ? (
+            <span
+              className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground"
+              data-slot="agent-chat-thread-title"
+              title={threadTitle}
+            >
+              <MessageSquareTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{threadTitle}</span>
+            </span>
+          ) : null}
+          <span
+            className={cn(
+              'inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground',
+              mode === 'sidebar' && 'md:hidden'
+            )}
+            data-kind={context.kind ?? 'artifact'}
+            data-slot="agent-context-chip"
+            title={context.label}
+          >
+            {context.kind === 'page' ? (
+              <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : (
+              <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="max-w-[200px] truncate">{context.label}</span>
+          </span>
+        </div>
         <Popover onOpenChange={setOpen} open={open}>
           <PopoverTrigger asChild>
             <Button
