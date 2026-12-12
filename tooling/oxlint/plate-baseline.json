@@ -349,14 +349,6 @@
       "next: Parameters<typeof BaseElementStatic>[0]",
       "prev: Parameters<typeof BaseElementStatic>[0],"
     ],
-    "packages/plitejs/src/core/change/join.ts": [
-      "type TransformOptions = Parameters<typeof RootChange.transformInDocument>[3];"
-    ],
-    "packages/plitejs/src/core/change/root-change.ts": [
-      "options: Parameters<typeof RootChange.transformInDocument>[3]",
-      "options: Parameters<typeof RootChange.transformInDocument>[3],",
-      "options: Parameters<typeof RootChange.transformInDocument>[3],"
-    ],
     "packages/plitejs/src/core/document-admission.ts": [
       "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
       "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
