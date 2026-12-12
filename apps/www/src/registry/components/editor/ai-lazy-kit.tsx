@@ -140,6 +140,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
             contentEditable={false}
             data-editor-ai-preview-label=""
             data-editor-ai-surface=""
+            data-editor-keep-selection-visible=""
           >
             <span className="truncate text-xs text-muted-foreground">
               {turnCount > 1
@@ -170,6 +171,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
             contentEditable={false}
             data-editor-ai-preview=""
             data-editor-ai-surface=""
+            data-editor-keep-selection-visible=""
           >
             <React.Suspense fallback={null}>
               <LazyAIChatEditor presentation={presentation} />
@@ -188,12 +190,18 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
   }
 
   function LazyAILoadingBarSlot() {
-    const streaming = usePluginStore(
+    const chat = React.use(InlineAIChatContext);
+    const active = usePluginStore(
       AIPlugin,
-      (state) => state.status === 'streaming'
+      (state) => state.status === 'streaming' && state.mode === 'detached'
     );
+    const mode = usePluginStore(AIPlugin, 'mode');
+    const busy =
+      (chat?.status === 'submitted' || chat?.status === 'streaming') &&
+      mode === 'detached' &&
+      !chat.ask;
 
-    if (!streaming) return null;
+    if (!active && !busy) return null;
 
     return (
       <React.Suspense fallback={null}>

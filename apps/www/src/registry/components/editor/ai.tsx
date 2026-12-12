@@ -98,6 +98,7 @@ function AIInlinePreview({
           contentEditable={false}
           data-editor-ai-preview-label=""
           data-editor-ai-surface=""
+          data-editor-keep-selection-visible=""
         >
           <span className="truncate text-xs text-muted-foreground">
             {turnCount > 1
@@ -128,6 +129,7 @@ function AIInlinePreview({
           contentEditable={false}
           data-editor-ai-preview=""
           data-editor-ai-surface=""
+          data-editor-keep-selection-visible=""
         >
           <AIChatEditor presentation={presentation} />
         </div>

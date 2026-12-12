@@ -1,0 +1,14 @@
+---
+id: 2026-12-12-ai-generation-selection-state
+date: 2026-12-12
+status: draft
+kind: fix
+summary: 'Keep selection highlight while inline AI is generating'
+change: { 'type': 'source', 'date': '2026-12-12', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-12-ai-keep-selection-highlight-while-34a270db","kind":"fix","migrationNotes":[]} -->
+
+- **`ai`**, **`ai-menu`**: Keep the editor's inactive selection highlight visible while inline AI is generating by marking inline AI surfaces with `data-editor-keep-selection-visible` and focusing the loading bar or busy status bar during streaming.

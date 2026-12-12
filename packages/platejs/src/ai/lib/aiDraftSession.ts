@@ -12,6 +12,8 @@ import {
   type NodeKey,
   type Path,
   PathApi,
+  type Point,
+  PointApi,
   type Range,
   RangeApi,
   type RootKey,
@@ -306,6 +308,59 @@ const buildPartialReplacementSlice = (
     openEnd,
     openStart,
   });
+};
+
+const resolveBlockTextPoint = (
+  view: Editor,
+  tx: SpeculativeTransaction,
+  block: Element,
+  blockPath: Path,
+  targetOffset: number
+): Point | null => {
+  const textEntries = [...NodeApi.texts(block)];
+
+  if (textEntries.length === 0) return null;
+
+  let remaining = Math.max(0, targetOffset);
+
+  for (let index = 0; index < textEntries.length; index += 1) {
+    const entry = textEntries[index];
+
+    if (!entry) continue;
+
+    const [textNode, relPath] = entry;
+    const path = [...blockPath, ...relPath];
+
+    if (remaining < textNode.text.length) {
+      return { offset: remaining, path };
+    }
+    if (remaining === textNode.text.length) {
+      const nextEntry = textEntries[index + 1];
+
+      if (nextEntry) {
+        const nextPath = [...blockPath, ...nextEntry[1]];
+        const parentEntry = tx.nodes.parent(nextPath);
+        const parentIsVoid =
+          parentEntry &&
+          ElementApi.isElement(parentEntry[0]) &&
+          view.read.schema.isVoid(parentEntry[0]);
+
+        if (!parentIsVoid) {
+          return { offset: 0, path: nextPath };
+        }
+      }
+
+      return { offset: textNode.text.length, path };
+    }
+
+    remaining -= textNode.text.length;
+  }
+
+  const last = textEntries.at(-1);
+
+  return last
+    ? { offset: last[0].text.length, path: [...blockPath, ...last[1]] }
+    : null;
 };
 
 const extractTextMarks = (
@@ -1228,22 +1283,25 @@ export const createAIDraftSession = (
     tx: SpeculativeTransaction,
     sanitizedNodes: readonly Element[],
     anchorEntry: readonly [Element, Path] | undefined,
-    selectEnd: boolean
+    selectInserted: boolean
   ): void => {
     const paragraphPlugin = editor.plugin(BaseParagraphPlugin);
     const paragraphType = paragraphPlugin.installed
       ? paragraphPlugin.schema.type
       : 'p';
-    const selectEndOfInserted = (firstPath: Path, count: number) => {
-      if (!selectEnd || count <= 0) return;
+    const selectInsertedRange = (firstPath: Path, count: number) => {
+      if (!selectInserted || count <= 0) return;
 
       const lastPath: Path = [
         ...firstPath.slice(0, -1),
         (firstPath.at(-1) ?? 0) + count - 1,
       ];
+      const startPoint = tx.points.start(firstPath);
       const endPoint = tx.points.end(lastPath) ?? tx.points.end(firstPath);
 
-      if (endPoint) {
+      if (startPoint && endPoint) {
+        tx.selection.set({ anchor: startPoint, focus: endPoint });
+      } else if (endPoint) {
         tx.selection.set({ anchor: endPoint, focus: endPoint });
       }
     };
@@ -1271,7 +1329,7 @@ export const createAIDraftSession = (
         );
 
         tx.nodes.replace(landed, { at: path });
-        selectEndOfInserted(path, landed.length);
+        selectInsertedRange(path, landed.length);
 
         return;
       }
@@ -1285,7 +1343,7 @@ export const createAIDraftSession = (
       const insertAt = PathApi.next(path);
 
       tx.nodes.insert(landed, { at: insertAt });
-      selectEndOfInserted(insertAt, landed.length);
+      selectInsertedRange(insertAt, landed.length);
 
       return;
     }
@@ -1293,7 +1351,7 @@ export const createAIDraftSession = (
     const insertAt: Path = [view.read.children().length];
 
     tx.nodes.insert(cloneDeep(sanitizedNodes), { at: insertAt });
-    selectEndOfInserted(insertAt, sanitizedNodes.length);
+    selectInsertedRange(insertAt, sanitizedNodes.length);
   };
 
   const resetDetachedBuffers = () => {
@@ -1958,10 +2016,59 @@ export const createAIDraftSession = (
       runWithOptionalLanePromote(tx, rootView, (activeTx) => {
         if (applyMode === 'replace') {
           if (livePartialRange) {
-            activeTx.slice.replace(
-              buildPartialReplacementSlice(rootView, sanitized.nodes),
-              { at: livePartialRange }
+            const [rangeStart] = RangeApi.edges(livePartialRange);
+            const startBlockEntry = activeTx.nodes.block({ at: rangeStart });
+            const startBlockPath = startBlockEntry?.[1] ?? null;
+            const startBlockStart = startBlockPath
+              ? activeTx.points.start(startBlockPath)
+              : null;
+            const prefixLength = startBlockStart
+              ? activeTx.text.string({
+                  anchor: startBlockStart,
+                  focus: rangeStart,
+                }).length
+              : null;
+            const slice = buildPartialReplacementSlice(
+              rootView,
+              sanitized.nodes
             );
+
+            activeTx.slice.replace(slice, { at: livePartialRange });
+
+            const afterSelection = activeTx.selection();
+            const endPoint = afterSelection
+              ? RangeApi.edges(afterSelection)[1]
+              : null;
+
+            if (endPoint && startBlockPath && prefixLength !== null) {
+              let startPoint: Point | null = null;
+
+              if (slice.openStart === 0 && prefixLength > 0) {
+                startPoint =
+                  activeTx.points.start(PathApi.next(startBlockPath)) ?? null;
+              } else {
+                const afterBlock = activeTx.nodes.get(startBlockPath, {
+                  match: ElementApi.isElement,
+                });
+
+                startPoint = afterBlock
+                  ? resolveBlockTextPoint(
+                      rootView,
+                      activeTx,
+                      afterBlock[0],
+                      afterBlock[1],
+                      prefixLength
+                    )
+                  : null;
+              }
+
+              if (startPoint && PointApi.compare(startPoint, endPoint) <= 0) {
+                activeTx.selection.set({
+                  anchor: startPoint,
+                  focus: endPoint,
+                });
+              }
+            }
 
             return;
           }
@@ -1994,10 +2101,16 @@ export const createAIDraftSession = (
                 ...first[1].slice(0, -1),
                 (first[1].at(-1) ?? 0) + landed.length - 1,
               ];
+              const startPoint = activeTx.points.start(first[1]);
               const endPoint =
                 activeTx.points.end(lastPath) ?? activeTx.points.end(first[1]);
 
-              if (endPoint) {
+              if (startPoint && endPoint) {
+                activeTx.selection.set({
+                  anchor: startPoint,
+                  focus: endPoint,
+                });
+              } else if (endPoint) {
                 activeTx.selection.set({ anchor: endPoint, focus: endPoint });
               }
 

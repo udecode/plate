@@ -626,6 +626,7 @@ export function AIMenu() {
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const statusStopRef = React.useRef<HTMLButtonElement>(null);
   const menuHost = useAIMenuHost(editor);
   const inlineHost =
     storeOpen &&
@@ -638,6 +639,11 @@ export function AIMenu() {
   const floatingOpen =
     !inlineHost && !!anchorElement && storeOpen && isFocusedLast;
   const promptVisible = !!chat && !busy && (inlineOpen || floatingOpen);
+  const statusVisible =
+    !!chat &&
+    busy &&
+    (ask !== null || (mode !== 'detached' && chat.intent !== 'comment')) &&
+    (inlineOpen || floatingOpen);
   const askStatus = ask?.status ?? null;
 
   useIsomorphicLayoutEffect(() => {
@@ -645,6 +651,12 @@ export function AIMenu() {
 
     inputRef.current?.focus({ preventScroll: true });
   }, [askStatus, inlineHost, promptVisible, subMenu]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!statusVisible) return;
+
+    statusStopRef.current?.focus({ preventScroll: true });
+  }, [inlineHost, statusVisible]);
 
   const close = () => {
     const ai = editor.plugin(AIPlugin);
@@ -842,7 +854,9 @@ export function AIMenu() {
       {busy ? (
         <div
           className="flex h-11 items-center gap-2 px-3 text-sm text-muted-foreground select-none"
+          data-editor-keep-selection-visible=""
           data-slot="ai-menu-status"
+          role="status"
         >
           <PlateAiIcon
             className="size-4 shrink-0 text-editor-primary"
@@ -858,8 +872,16 @@ export function AIMenu() {
                   : 'Editing...'}
           </span>
           <Button
+            ref={statusStopRef}
             className="gap-1.5 text-xs"
             onClick={() => chat.stop()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
+
+              event.preventDefault();
+              event.stopPropagation();
+              dismiss();
+            }}
             size="sm"
             variant="ghost"
           >
@@ -995,6 +1017,7 @@ export function AIMenu() {
         className="mt-2 w-full print:hidden"
         data-editor-ai-menu=""
         data-editor-ai-surface=""
+        data-editor-keep-selection-visible=""
       >
         {card}
       </div>,
@@ -1020,6 +1043,7 @@ export function AIMenu() {
         className="w-(--floating-popover-anchor-width) max-w-[calc(100vw-16px)] border-none bg-transparent p-0 shadow-none ring-0 print:hidden"
         data-editor-ai-menu=""
         data-editor-ai-surface=""
+        data-editor-keep-selection-visible=""
         onEscapeKeyDown={(event) => {
           event.preventDefault();
           dismiss();
@@ -1669,6 +1693,7 @@ function AIMenuItems({
 export function AILoadingBar() {
   const editor = useEditor();
   const chat = React.use(InlineAIChatContext);
+  const stopRef = React.useRef<HTMLButtonElement>(null);
   const status = usePluginStore(AIPlugin, 'status');
   const mode = usePluginStore(AIPlugin, 'mode');
   const writing = usePluginStore(
@@ -1680,8 +1705,18 @@ export function AILoadingBar() {
     AIPlugin,
     (state) => state.sourceText.length > 0
   );
+  const active =
+    (status === 'streaming' || isChatBusy(chat)) &&
+    mode === 'detached' &&
+    !chat?.ask;
 
-  if (status !== 'streaming' || mode !== 'detached') return null;
+  useIsomorphicLayoutEffect(() => {
+    if (!active) return;
+
+    stopRef.current?.focus({ preventScroll: true });
+  }, [active]);
+
+  if (!active) return null;
 
   const stop = () => {
     if (chat) {
@@ -1695,8 +1730,10 @@ export function AILoadingBar() {
     <div
       className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit max-w-[calc(100vw-16px)] items-center gap-2 rounded-full border border-border/80 bg-popover py-1 ps-3 pe-1 text-sm text-muted-foreground shadow-lg"
       data-editor-ai-surface=""
+      data-editor-keep-selection-visible=""
       data-slot="ai-loading-bar"
       data-state={writing ? 'writing' : 'thinking'}
+      role="status"
     >
       <PlateAiIcon
         className="size-4 shrink-0 text-editor-primary"
@@ -1725,6 +1762,7 @@ export function AILoadingBar() {
         </Button>
       )}
       <Button
+        ref={stopRef}
         size="sm"
         variant="ghost"
         className="h-7 gap-1.5 rounded-full text-xs"
