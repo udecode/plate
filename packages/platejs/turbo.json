@@ -4906,6 +4906,8 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:callout",
+        "source-hash:partition:column",
         "source-hash:partition:details",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",
@@ -4913,6 +4915,7 @@
         "source-hash:partition:mention",
         "source-hash:partition:standard-code-block",
         "source-hash:partition:standard-link",
+        "source-hash:partition:table",
         "source-hash:partition:testing",
         "source-hash:partition:upload",
         "source-hash:test-harness"

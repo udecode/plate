@@ -54,7 +54,10 @@ import { isReplaceableEmptyBlock } from '../../../internal/plugin/blockInsertion
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
 import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
 import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
-import { UPLOAD_COMMIT_TAG } from '../../../internal/plugin/uploadDrafts';
+import {
+  localImageUploadAvailablePoint,
+  UPLOAD_COMMIT_TAG,
+} from '../../../internal/plugin/uploadDrafts';
 import { createZustandStore } from '../../../lib/libs/zustand';
 import {
   DEFAULT_UPLOAD_RULES,
@@ -1088,6 +1091,13 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           return fits;
         },
       }),
+      contributions: [
+        localImageUploadAvailablePoint.of(() => {
+          const { rules, upload } = store.get();
+
+          return Boolean(upload && rules.image !== undefined);
+        }),
+      ],
       commands: ({ around }) => [
         around(domCommands.insertData, ({ input, next, state }) => {
           const imageSchema = destination('image')?.schema;

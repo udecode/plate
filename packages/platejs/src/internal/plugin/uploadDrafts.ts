@@ -1,6 +1,10 @@
-import type { Element, NodeKey } from '../../facade';
+import { definePluginPoint, type Element, type NodeKey } from '../../facade';
 import type { PluginTransaction } from '../../lib/editor/pluginRuntimeTypes';
 import { PLUGINS } from '../../utils/plate-keys';
+
+export const localImageUploadAvailablePoint = definePluginPoint<() => boolean>(
+  'upload.localImageAvailable'
+);
 
 export type UploadDrafts = Readonly<{
   admit: (

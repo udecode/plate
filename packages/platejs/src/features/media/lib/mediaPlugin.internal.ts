@@ -5,6 +5,7 @@ import {
   type BasePluginDefinitionInput,
   type BlockInsertOptions,
   type BlockUpsertOptions,
+  definePluginPoint,
   type Descendant,
   editorCommands,
   type EditorUpdateContext,
@@ -18,7 +19,7 @@ import {
   type SchemaElementProperties,
   txLocate,
 } from '../../../core';
-import type { TxDeclaredMethod } from '../../../facade';
+import { getPluginContributions, type TxDeclaredMethod } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { getCaretAnchor } from '../../../internal/plugin/insertionAnchor';
 import { decideUrl, isBlobUri } from '../../../internal/utils/urlPolicy';
@@ -42,6 +43,13 @@ export const mediaElementProperties = {
 } satisfies SchemaElementProperties;
 
 export type MediaUrlKind = 'embed' | 'file' | 'image' | 'media';
+
+export const mediaUrlGuardPoint =
+  definePluginPoint<
+    (
+      input: Readonly<{ kind: MediaUrlKind; type: string; url: string }>
+    ) => boolean | undefined
+  >('media.urlGuard');
 
 export type MediaUrlProperties = {
   url: string;
@@ -192,7 +200,11 @@ export function defineMediaPlugin(
 ): unknown {
   const stage: (
     context: BasePluginContext<MediaElementPluginDefinition>
-  ) => MediaPluginStage = ({ schema: innerSchema, store }) => {
+  ) => MediaPluginStage = ({
+    editor: pluginEditor,
+    schema: innerSchema,
+    store,
+  }) => {
     const { type } = innerSchema;
     const normalizeUrl = (url: string): MediaUrlProperties | undefined => {
       const state = store.get() as Readonly<MediaPluginState>;
@@ -200,9 +212,27 @@ export function defineMediaPlugin(
         url: state.transformUrl?.(url) ?? url,
       };
 
-      return (state.isUrl
-        ? state.isUrl(normalized.url)
-        : defaultIsUrl(normalized.url) || isBlobUri(normalized.url)) &&
+      const isAllowed = (() => {
+        if (state.isUrl) return state.isUrl(normalized.url);
+
+        const guards = getPluginContributions(pluginEditor, mediaUrlGuardPoint);
+
+        if (guards.length > 0) {
+          let matched = false;
+
+          for (const check of guards) {
+            const verdict = check({ kind, type, url: normalized.url });
+
+            if (verdict === false) return false;
+            if (verdict === true) matched = true;
+          }
+          if (matched) return true;
+        }
+
+        return defaultIsUrl(normalized.url) || isBlobUri(normalized.url);
+      })();
+
+      return isAllowed &&
         decideUrl(kind, normalized.url).ok &&
         (normalized.sourceUrl === undefined ||
           decideUrl('navigation', normalized.sourceUrl).ok)
