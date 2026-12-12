@@ -665,8 +665,7 @@
       "const resizeObserver = new ResizeObserver(sync);"
     ],
     "apps/www/src/registry/components/editor/page-ruler.tsx": [
-      "? new ResizeObserver(measureHost)",
-      "? new ResizeObserver(scheduleMeasure)"
+      "? new ResizeObserver(measureHost)"
     ],
     "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx": [
       "typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;"

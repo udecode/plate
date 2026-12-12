@@ -38,6 +38,8 @@ export type PageBox = Readonly<{
   clipRect: ViewportRect | null;
   /** Rendered viewport rect of the page's inner content box (inside margins and header/footer). */
   contentRect: ViewportRect;
+  /** ResizeObserver-measured rendered scale factor (`pageRect.width / pageWidthPx` in paged mode, or `scaleX` in pageless mode). */
+  effectiveScale: number;
   /** Rendered margin thickness on each side of the page in viewport CSS pixels. */
   margins: PageBoxMargins;
   /** Active layout mode of the measured editor surface. */
@@ -159,6 +161,7 @@ const isSamePageBox = (a: PageBox | null, b: PageBox | null): boolean =>
     b !== null &&
     a.mode === b.mode &&
     a.pageIndex === b.pageIndex &&
+    a.effectiveScale === b.effectiveScale &&
     a.scaleX === b.scaleX &&
     a.scaleY === b.scaleY &&
     a.trapped === b.trapped &&
@@ -517,6 +520,7 @@ const measurePageBox = ({
 }>): Readonly<{
   box: PageBox | null;
   pageSurface: HTMLElement | null;
+  surfacesContainer: HTMLElement | null;
 }> => {
   const doc = editable.ownerDocument;
   const view = doc.defaultView;
@@ -585,13 +589,19 @@ const measurePageBox = ({
       });
     }
 
-    if (!chosen) return { box: null, pageSurface: null };
+    if (!chosen) {
+      return { box: null, pageSurface: null, surfacesContainer };
+    }
 
     const page = layout.pages[chosen.pageIndex];
 
-    if (!page) return { box: null, pageSurface: null };
+    if (!page) {
+      return { box: null, pageSurface: null, surfacesContainer };
+    }
 
     const { pageRect, scaleX, scaleY } = chosen;
+    const effectiveScale =
+      page.width > 0 ? normalizeScale(pageRect.width / page.width) : scaleY;
     const contentLeft = pageRect.left + page.contentRect.left * scaleX;
     const contentTop = pageRect.top + page.contentRect.top * scaleY;
     const contentRect = createViewportRect(
@@ -605,6 +615,7 @@ const measurePageBox = ({
       box: Object.freeze({
         clipRect,
         contentRect,
+        effectiveScale,
         margins: createPageBoxMargins(pageRect, contentRect),
         mode: 'paged' as const,
         pageIndex: chosen.pageIndex,
@@ -616,15 +627,18 @@ const measurePageBox = ({
         visiblePageRect: intersectViewportRect(pageRect, clipRect),
       }),
       pageSurface: chosen.pageSurface,
+      surfacesContainer,
     };
   }
 
-  if (!trackVisible && pageIndex !== 0) return { box: null, pageSurface: null };
+  if (!trackVisible && pageIndex !== 0) {
+    return { box: null, pageSurface: null, surfacesContainer: null };
+  }
 
   const editableDomRect = editable.getBoundingClientRect();
 
   if (editableDomRect.width <= 0 || editableDomRect.height <= 0) {
-    return { box: null, pageSurface: null };
+    return { box: null, pageSurface: null, surfacesContainer: null };
   }
 
   const trapDomRect = trap ? trap.getBoundingClientRect() : null;
@@ -672,6 +686,7 @@ const measurePageBox = ({
     box: Object.freeze({
       clipRect,
       contentRect,
+      effectiveScale: scaleX,
       margins: createPageBoxMargins(pageRect, contentRect),
       mode: 'pageless' as const,
       pageIndex: 0,
@@ -683,6 +698,7 @@ const measurePageBox = ({
       visiblePageRect: intersectViewportRect(pageRect, clipRect),
     }),
     pageSurface: null,
+    surfacesContainer: null,
   };
 };
 
@@ -745,53 +761,98 @@ const usePageBoxMeasurement = (
     const doc = editable.ownerDocument;
     const view = doc.defaultView;
     let resizeObserver: ResizeObserver | null = null;
+    let mutationObserver: MutationObserver | null = null;
     let observedEditable: HTMLElement | null = null;
     let observedTrap: HTMLElement | null = null;
     let observedSurface: HTMLElement | null = null;
+    let observedSurfacesContainer: HTMLElement | null = null;
 
-    const disconnectResize = () => {
+    const disconnectObservers = () => {
       resizeObserver?.disconnect();
       resizeObserver = null;
+      mutationObserver?.disconnect();
+      mutationObserver = null;
       observedEditable = null;
       observedTrap = null;
       observedSurface = null;
+      observedSurfacesContainer = null;
     };
 
-    const attachResize = (
+    const attachObservers = (
       currentEditable: HTMLElement,
       trap: HTMLElement | null,
-      pageSurface: HTMLElement | null
+      pageSurface: HTMLElement | null,
+      surfacesContainer: HTMLElement | null
     ) => {
       if (
-        resizeObserver &&
+        (resizeObserver || typeof ResizeObserver !== 'function') &&
+        (mutationObserver || typeof MutationObserver !== 'function') &&
         observedEditable === currentEditable &&
         observedTrap === trap &&
-        observedSurface === pageSurface
+        observedSurface === pageSurface &&
+        observedSurfacesContainer === surfacesContainer
       ) {
         return;
       }
 
-      disconnectResize();
+      disconnectObservers();
       observedEditable = currentEditable;
       observedTrap = trap;
       observedSurface = pageSurface;
+      observedSurfacesContainer = surfacesContainer;
 
-      if (typeof ResizeObserver !== 'function') return;
+      if (typeof ResizeObserver === 'function') {
+        const targets = new Set<HTMLElement>([currentEditable]);
 
-      resizeObserver = new ResizeObserver(sync);
-      resizeObserver.observe(currentEditable);
-      if (pageSurface) resizeObserver.observe(pageSurface);
-      if (trap) resizeObserver.observe(trap);
+        if (currentEditable.parentElement) {
+          targets.add(currentEditable.parentElement);
+        }
+        if (pageSurface) targets.add(pageSurface);
+        if (surfacesContainer) targets.add(surfacesContainer);
+        if (trap) {
+          targets.add(trap);
+          if (trap.parentElement) targets.add(trap.parentElement);
+        }
 
-      for (
-        let parent = currentEditable.parentElement;
-        parent && parent !== doc.body && parent !== doc.documentElement;
-        parent = parent.parentElement
-      ) {
-        const axes = getOverflowClipAxes(parent);
+        for (
+          let parent = currentEditable.parentElement;
+          parent && parent !== doc.body && parent !== doc.documentElement;
+          parent = parent.parentElement
+        ) {
+          const axes = getOverflowClipAxes(parent);
 
-        if (axes.x || axes.y) {
-          resizeObserver.observe(parent);
+          if (axes.x || axes.y) {
+            targets.add(parent);
+          }
+        }
+
+        resizeObserver = new ResizeObserver(sync);
+        for (const target of targets) {
+          resizeObserver.observe(target);
+        }
+      }
+
+      if (typeof MutationObserver === 'function') {
+        mutationObserver = new MutationObserver(sync);
+
+        for (
+          let parent = currentEditable.parentElement;
+          parent && parent !== doc.body && parent !== doc.documentElement;
+          parent = parent.parentElement
+        ) {
+          mutationObserver.observe(parent, {
+            attributeFilter: [
+              'class',
+              'data-editor-zoom',
+              'data-page-zoom',
+              'style',
+            ],
+            attributes: true,
+          });
+        }
+
+        if (surfacesContainer) {
+          mutationObserver.observe(surfacesContainer, { childList: true });
         }
       }
     };
@@ -813,7 +874,11 @@ const usePageBoxMeasurement = (
       }
 
       const trap = findOutermostFixedTrap(currentEditable);
-      const { box: nextBox, pageSurface } = measurePageBox({
+      const {
+        box: nextBox,
+        pageSurface,
+        surfacesContainer,
+      } = measurePageBox({
         editable: currentEditable,
         fallbackPageIndex,
         layout,
@@ -822,7 +887,7 @@ const usePageBoxMeasurement = (
         trap,
       });
 
-      attachResize(currentEditable, trap, pageSurface);
+      attachObservers(currentEditable, trap, pageSurface, surfacesContainer);
 
       const nextPortalTarget =
         nextBox && trap ? resolvePortalTarget(currentEditable) : null;
@@ -837,36 +902,11 @@ const usePageBoxMeasurement = (
 
     sync();
 
-    const mutationObserver =
-      typeof MutationObserver === 'function'
-        ? new MutationObserver(sync)
-        : null;
-
-    if (mutationObserver) {
-      for (
-        let parent = editable.parentElement;
-        parent && parent !== doc.body && parent !== doc.documentElement;
-        parent = parent.parentElement
-      ) {
-        mutationObserver.observe(parent, {
-          attributeFilter: ['class', 'style'],
-          attributes: true,
-        });
-      }
-
-      const surfacesContainer = findPageSurfacesContainer(editable);
-
-      if (surfacesContainer) {
-        mutationObserver.observe(surfacesContainer, { childList: true });
-      }
-    }
-
     view?.addEventListener('resize', sync);
     view?.addEventListener('scroll', sync, { capture: true, passive: true });
 
     return () => {
-      mutationObserver?.disconnect();
-      disconnectResize();
+      disconnectObservers();
       view?.removeEventListener('resize', sync);
       view?.removeEventListener('scroll', sync, true);
     };

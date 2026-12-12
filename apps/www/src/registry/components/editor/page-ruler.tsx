@@ -60,6 +60,7 @@ export type PageRulerProps = Readonly<{
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
   snapPx?: number;
   unit?: RulerUnit;
+  /** Fallback scale used only before live `usePageBox()` geometry is measured. */
   zoom?: number;
 }>;
 
@@ -69,6 +70,7 @@ export type PageVerticalRulerProps = Readonly<{
   scrollContainerRef?: React.RefObject<HTMLElement | null>;
   snapPx?: number;
   unit?: RulerUnit;
+  /** Fallback scale used only before live `usePageBox()` geometry is measured. */
   zoom?: number;
 }>;
 
@@ -133,13 +135,12 @@ type DragPreview = Readonly<{
   tabStopPositionPx?: number;
 }>;
 
-type TrackGeometry = Readonly<{
+type RulerBarBounds = Readonly<{
   barBottom: number;
   barLeft: number;
   barTop: number;
+  barWidth: number;
   guideBottom: number;
-  scale: number;
-  trackLeftPx: number | null;
 }>;
 
 const DEFAULT_MARGINS: NormalizedMargins = {
@@ -469,15 +470,6 @@ function buildRulerTicks(
   return ticks;
 }
 
-const isScrollableElement = (el: HTMLElement): boolean => {
-  const style = window.getComputedStyle(el);
-
-  return (
-    /(auto|scroll|overlay)/.test(style.overflowX) ||
-    /(auto|scroll|overlay)/.test(style.overflowY)
-  );
-};
-
 const isTableCellNode = (node: unknown): node is PlateElement =>
   ElementApi.isElement(node) &&
   (node.type === PLUGINS.tableCell || node.type === 'tableHeaderCell');
@@ -577,75 +569,74 @@ const formatHandleReadout = (
 ): string =>
   `${HANDLE_LABELS[handle]}: ${formatRulerMeasurement(valuePx, unit)}`;
 
-const subscribeRulerObservers = ({
-  bar,
-  editable,
-  measure,
-  scheduleMeasure,
-  scrollContainer,
-}: Readonly<{
-  bar: HTMLElement | null;
-  editable: HTMLElement | null;
-  measure: () => void;
-  scheduleMeasure: () => void;
-  scrollContainer: HTMLElement | null;
-}>): (() => void) => {
+const rulerResizeListeners = new WeakMap<Element, Set<() => void>>();
+let sharedRulerResizeObserver: ResizeObserver | null = null;
+let sharedRulerResizeCount = 0;
+
+const observeRulerResize = (
+  elements: ReadonlyArray<Element | null | undefined>,
+  callback: () => void
+): (() => void) => {
+  const targets = [
+    ...new Set(elements.filter((el): el is Element => Boolean(el))),
+  ];
+
+  if (targets.length === 0) return () => {};
+
+  const measureHost = (entries: readonly ResizeObserverEntry[]) => {
+    const callbacks = new Set<() => void>();
+
+    for (const entry of entries) {
+      const listeners = rulerResizeListeners.get(entry.target);
+
+      if (listeners) {
+        for (const listener of listeners) callbacks.add(listener);
+      }
+    }
+    for (const listener of callbacks) listener();
+  };
+
   const observer =
-    typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(scheduleMeasure)
-      : null;
+    sharedRulerResizeObserver ??
+    (typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(measureHost)
+      : null);
 
-  if (observer) {
-    if (bar) observer.observe(bar);
-    if (editable) observer.observe(editable);
-    // The paged shell can narrow without resizing the sheet, such as when the
-    // floating discussion column makes room, which still moves the page.
-    if (editable?.parentElement) observer.observe(editable.parentElement);
-    if (scrollContainer) observer.observe(scrollContainer);
-  }
+  if (!observer) return () => {};
+  sharedRulerResizeObserver = observer;
 
-  const scrollTargets = new Set<EventTarget>();
+  for (const target of targets) {
+    let listeners = rulerResizeListeners.get(target);
 
-  if (scrollContainer) {
-    scrollTargets.add(scrollContainer);
-  }
-
-  let cursor = editable?.parentElement ?? null;
-  const zoomObservers: MutationObserver[] = [];
-
-  while (cursor && cursor !== document.documentElement) {
-    if (isScrollableElement(cursor)) {
-      scrollTargets.add(cursor);
+    if (!listeners) {
+      listeners = new Set();
+      rulerResizeListeners.set(target, listeners);
+      observer.observe(target);
+      sharedRulerResizeCount += 1;
     }
-    if (
-      cursor.hasAttribute('data-editor-zoom') ||
-      cursor.hasAttribute('data-page-zoom') ||
-      cursor.hasAttribute('data-paper-zoom-content')
-    ) {
-      const mut = new MutationObserver(scheduleMeasure);
-
-      mut.observe(cursor, {
-        attributeFilter: ['data-editor-zoom', 'data-page-zoom', 'style'],
-        attributes: true,
-      });
-      zoomObservers.push(mut);
-    }
-    cursor = cursor.parentElement;
+    listeners.add(callback);
   }
-
-  scrollTargets.add(window);
-  for (const target of scrollTargets) {
-    target.addEventListener('scroll', measure, { passive: true });
-  }
-  window.addEventListener('resize', scheduleMeasure, { passive: true });
 
   return () => {
-    observer?.disconnect();
-    for (const mut of zoomObservers) mut.disconnect();
-    for (const target of scrollTargets) {
-      target.removeEventListener('scroll', measure);
+    for (const target of targets) {
+      const listeners = rulerResizeListeners.get(target);
+
+      if (!listeners) continue;
+      listeners.delete(callback);
+      if (listeners.size === 0) {
+        rulerResizeListeners.delete(target);
+        observer.unobserve(target);
+        sharedRulerResizeCount = Math.max(0, sharedRulerResizeCount - 1);
+      }
     }
-    window.removeEventListener('resize', scheduleMeasure);
+
+    if (
+      sharedRulerResizeCount === 0 &&
+      sharedRulerResizeObserver === observer
+    ) {
+      observer.disconnect();
+      sharedRulerResizeObserver = null;
+    }
   };
 };
 
@@ -686,14 +677,7 @@ export function PageRuler({
   const [measuredBand, setMeasuredBand] = React.useState<BandMetrics | null>(
     null
   );
-  const [geometry, setGeometry] = React.useState<TrackGeometry>({
-    barBottom: 0,
-    barLeft: 0,
-    barTop: 0,
-    guideBottom: 0,
-    scale: zoomProp && zoomProp > 0 ? zoomProp : 1,
-    trackLeftPx: null,
-  });
+  const [barBounds, setBarBounds] = React.useState<RulerBarBounds | null>(null);
 
   const indentInstalled = editor.plugin(IndentPlugin).installed;
   const paginationInstalled = editor.plugin(PaginationPlugin).installed;
@@ -783,10 +767,27 @@ export function PageRuler({
     { dependsOn: ['document', 'selection'] }
   );
 
+  const fallbackScale =
+    zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
+  const measuredPageBox =
+    pageBox && pageBox.pageRect.width > 0 ? pageBox : null;
+  const scale = measuredPageBox
+    ? Math.max(0.1, Math.min(4, measuredPageBox.effectiveScale))
+    : fallbackScale;
+
+  const visiblePageIndex =
+    layout && layout.pages.length > 0
+      ? Math.max(
+          0,
+          Math.min(
+            measuredPageBox?.pageIndex ?? activePageIndex,
+            layout.pages.length - 1
+          )
+        )
+      : 0;
   const activePage =
     layout && layout.pages.length > 0
-      ? (layout.pages[Math.min(activePageIndex, layout.pages.length - 1)] ??
-        layout.pages[0])
+      ? (layout.pages[visiblePageIndex] ?? layout.pages[0])
       : null;
 
   const pageWidthPx = activePage?.width ?? 816;
@@ -802,53 +803,19 @@ export function PageRuler({
   React.useLayoutEffect(() => {
     if (!layout || layout.pages.length === 0) return undefined;
 
-    const measure = () => {
+    const measureHost = () => {
       const bar = barRef.current;
-      const editable = editor.api.dom.editable();
-      const fallbackScale =
-        zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
 
-      if (!bar || (!editable && !pageBox)) {
-        setGeometry((prev) =>
-          prev.scale === fallbackScale && prev.trackLeftPx === null
-            ? prev
-            : {
-                ...prev,
-                scale: fallbackScale,
-                trackLeftPx: null,
-              }
-        );
+      if (!bar) {
+        setBarBounds((prev) => (prev === null ? prev : null));
         return;
       }
 
       const barRect = bar.getBoundingClientRect();
-      const editableRect = editable?.getBoundingClientRect() ?? null;
-      const basePageWidth =
-        layout.pages[Math.min(activePageIndex, layout.pages.length - 1)]
-          ?.width ??
-        layout.pages[0]?.width ??
-        816;
-      const activePageBox =
-        pageBox && pageBox.pageRect.width > 0 && barRect.width > 0
-          ? pageBox
-          : null;
-      const activeEditableRect =
-        editableRect && editableRect.width > 0 && barRect.width > 0
-          ? editableRect
-          : null;
-      const hasEditableRect = activeEditableRect !== null;
-      const hasDomRect = activePageBox !== null || hasEditableRect;
-      const sheetLeft = activePageBox
-        ? activePageBox.pageRect.left
-        : (activeEditableRect?.left ?? 0);
-      const nextScale = activePageBox
-        ? Math.max(0.1, Math.min(4, activePageBox.scaleX))
-        : activeEditableRect && basePageWidth > 0
-          ? Math.max(0.1, Math.min(4, activeEditableRect.width / basePageWidth))
-          : fallbackScale;
-      const nextTrackLeft = hasDomRect ? sheetLeft - barRect.left : null;
-      const scrollEl = scrollContainerRef?.current;
-      const scrollRect = scrollEl?.getBoundingClientRect() ?? pageBox?.clipRect;
+      const scrollRect =
+        scrollContainerRef?.current?.getBoundingClientRect() ??
+        pageBox?.clipRect ??
+        null;
       const nextGuideBottom =
         scrollRect && scrollRect.bottom > barRect.bottom
           ? scrollRect.bottom
@@ -856,33 +823,42 @@ export function PageRuler({
             ? window.innerHeight
             : barRect.bottom + 600;
 
-      setGeometry((prev) =>
-        Math.abs(prev.scale - nextScale) < 1e-4 &&
-        prev.trackLeftPx === nextTrackLeft &&
+      setBarBounds((prev) =>
+        prev &&
         Math.abs(prev.barLeft - barRect.left) < 0.5 &&
         Math.abs(prev.barTop - barRect.top) < 0.5 &&
         Math.abs(prev.barBottom - barRect.bottom) < 0.5 &&
+        Math.abs(prev.barWidth - barRect.width) < 0.5 &&
         Math.abs(prev.guideBottom - nextGuideBottom) < 0.5
           ? prev
           : {
               barBottom: barRect.bottom,
               barLeft: barRect.left,
               barTop: barRect.top,
+              barWidth: barRect.width,
               guideBottom: nextGuideBottom,
-              scale: nextScale,
-              trackLeftPx: nextTrackLeft,
             }
       );
 
+      const editable = editor.api.dom.editable();
+      const editableRect = editable?.getBoundingClientRect() ?? null;
+      const activeEditableRect =
+        editableRect && editableRect.width > 0 ? editableRect : null;
+      const hasDomRect =
+        measuredPageBox !== null || activeEditableRect !== null;
+      const sheetLeft = measuredPageBox
+        ? measuredPageBox.pageRect.left
+        : (activeEditableRect?.left ?? 0);
+
       // Resolve active page index and active band (table cell / multi-column / page).
-      let resolvedPageIdx = pageBox?.pageIndex ?? 0;
+      let resolvedPageIdx = measuredPageBox?.pageIndex ?? 0;
       const targetEl = paragraph.targetBlockKey
         ? editor.api.dom.resolveDOMNode(paragraph.targetBlockKey)
         : null;
 
-      if (targetEl && hasEditableRect && editableRect) {
+      if (targetEl && activeEditableRect) {
         const blockRect = targetEl.getBoundingClientRect();
-        const blockY = (blockRect.top - editableRect.top) / nextScale;
+        const blockY = (blockRect.top - activeEditableRect.top) / scale;
         const matchedIdx = layout.pages.findIndex(
           (page) => blockY >= page.top - 4 && blockY <= page.top + page.height
         );
@@ -913,16 +889,13 @@ export function PageRuler({
           const padRight = Number.parseFloat(style.paddingRight) || 0;
           const cellLeft = Math.max(
             0,
-            Math.min(
-              page.width,
-              (cellRect.left - sheetLeft) / nextScale + padLeft
-            )
+            Math.min(page.width, (cellRect.left - sheetLeft) / scale + padLeft)
           );
           const cellRight = Math.max(
             cellLeft + 24,
             Math.min(
               page.width,
-              (cellRect.right - sheetLeft) / nextScale - padRight
+              (cellRect.right - sheetLeft) / scale - padRight
             )
           );
 
@@ -939,7 +912,7 @@ export function PageRuler({
 
       if (page.columns && page.columns.length > 1 && targetEl && hasDomRect) {
         const blockRect = targetEl.getBoundingClientRect();
-        const blockX = (blockRect.left - sheetLeft) / nextScale + 2;
+        const blockX = (blockRect.left - sheetLeft) / scale + 2;
         const col =
           page.columns.find(
             (candidate) =>
@@ -965,38 +938,28 @@ export function PageRuler({
       setMeasuredBand((prev) => (prev === null ? prev : null));
     };
 
-    let rafId: number | null = null;
-    const scheduleMeasure = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        measure();
-      });
-    };
+    measureHost();
 
-    measure();
+    const unobserve = observeRulerResize(
+      [barRef.current, scrollContainerRef?.current],
+      measureHost
+    );
 
-    const unsubscribe = subscribeRulerObservers({
-      bar: barRef.current,
-      editable: editor.api.dom.editable(),
-      measure,
-      scheduleMeasure,
-      scrollContainer: scrollContainerRef?.current ?? null,
-    });
+    window.addEventListener('resize', measureHost, { passive: true });
 
     return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      unsubscribe();
+      unobserve();
+      window.removeEventListener('resize', measureHost);
     };
   }, [
-    activePageIndex,
     editor,
     layout,
-    pageBox,
+    measuredPageBox,
+    pageBox?.clipRect,
     paragraph.tableCellKey,
     paragraph.targetBlockKey,
+    scale,
     scrollContainerRef,
-    zoomProp,
   ]);
 
   React.useEffect(
@@ -1043,8 +1006,13 @@ export function PageRuler({
     Math.min(bandRightPx, bandRightPx - rightIndentPx)
   );
 
-  const { scale } = geometry;
-  const scaledPageWidth = pageWidthPx * scale;
+  const scaledPageWidth = measuredPageBox
+    ? measuredPageBox.pageRect.width
+    : pageWidthPx * scale;
+  const trackLeftPx =
+    measuredPageBox && barBounds && barBounds.barWidth > 0
+      ? measuredPageBox.pageRect.left - barBounds.barLeft
+      : null;
   const ticks = buildRulerTicks(pageWidthPx, leftMarginPx, unit, [
     rightIndentPageX,
     pageWidthPx - rightMarginPx,
@@ -1150,13 +1118,7 @@ export function PageRuler({
 
     cleanupDragRef.current?.();
 
-    const barRect = barRef.current?.getBoundingClientRect();
-    const editableRect = editor.api.dom.editable()?.getBoundingClientRect();
-    const dragScale = pageBox
-      ? Math.max(0.1, Math.min(4, pageBox.scaleX))
-      : barRect && editableRect && editableRect.width > 0 && pageWidthPx > 0
-        ? Math.max(0.1, Math.min(4, editableRect.width / pageWidthPx))
-        : scale;
+    const dragScale = scale;
     const startClientX = event.clientX;
     const savedSelection = editor.read.selection();
     const targetAt =
@@ -1451,12 +1413,7 @@ export function PageRuler({
 
     cleanupDragRef.current?.();
 
-    const editableRect = editor.api.dom.editable()?.getBoundingClientRect();
-    const dragScale = pageBox
-      ? Math.max(0.1, Math.min(4, pageBox.scaleX))
-      : editableRect && editableRect.width > 0 && pageWidthPx > 0
-        ? Math.max(0.1, Math.min(4, editableRect.width / pageWidthPx))
-        : scale;
+    const dragScale = scale;
     const startClientX = event.clientX;
     const startClientY = event.clientY;
     const label = `${TAB_STOP_LABELS[start.alignment]} tab stop`;
@@ -1669,14 +1626,20 @@ export function PageRuler({
     onUnitChange?.(next);
   };
 
-  const leftMarginScaled = leftMarginPx * scale;
-  const rightMarginScaled = rightMarginPx * scale;
-  const rightEdgeScaled = scaledPageWidth - rightMarginScaled;
+  const leftMarginScaled =
+    dragPreview?.handle === 'left-margin' || !measuredPageBox
+      ? leftMarginPx * scale
+      : measuredPageBox.margins.left;
+  const rightMarginScaled =
+    dragPreview?.handle === 'right-margin' || !measuredPageBox
+      ? rightMarginPx * scale
+      : measuredPageBox.margins.right;
+  const rightEdgeScaled = Math.max(0, scaledPageWidth - rightMarginScaled);
   const canEditIndents = !readOnly && indentInstalled;
 
   const guideViewportX =
-    dragPreview && geometry.trackLeftPx !== null
-      ? geometry.barLeft + geometry.trackLeftPx + dragPreview.guidePageX * scale
+    dragPreview && measuredPageBox
+      ? measuredPageBox.pageRect.left + dragPreview.guidePageX * scale
       : null;
 
   const marginHandle = (side: 'left' | 'right') => {
@@ -1800,17 +1763,17 @@ export function PageRuler({
         <div
           className={cn(
             'relative h-full bg-background dark:bg-card',
-            geometry.trackLeftPx === null && 'mx-auto',
+            trackLeftPx === null && 'mx-auto',
             canEditIndents && 'cursor-default'
           )}
           data-slot="page-ruler-track"
           style={{
-            ...(geometry.trackLeftPx !== null
+            ...(trackLeftPx !== null
               ? {
                   left: 0,
                   position: 'absolute',
                   top: 0,
-                  transform: `translateX(${geometry.trackLeftPx}px)`,
+                  transform: `translateX(${trackLeftPx}px)`,
                 }
               : undefined),
             width: `${scaledPageWidth}px`,
@@ -2040,9 +2003,9 @@ export function PageRuler({
             data-ruler-guide={dragPreview.handle}
             data-slot="page-ruler-guide"
             style={{
-              height: `${Math.max(120, geometry.guideBottom - geometry.barTop)}px`,
+              height: `${Math.max(120, (barBounds?.guideBottom ?? 600) - (barBounds?.barTop ?? 0))}px`,
               left: `${guideViewportX ?? dragPreview.guidePageX * scale}px`,
-              top: `${geometry.barTop}px`,
+              top: `${barBounds?.barTop ?? 0}px`,
             }}
           >
             <div
@@ -2158,22 +2121,15 @@ export function PageVerticalRuler({
 
     measureHost();
 
-    const observer =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(measureHost)
-        : null;
-
-    if (observer) {
-      if (rootRef.current) observer.observe(rootRef.current);
-      if (scrollContainerRef?.current) {
-        observer.observe(scrollContainerRef.current);
-      }
-    }
+    const unobserve = observeRulerResize(
+      [rootRef.current, scrollContainerRef?.current],
+      measureHost
+    );
 
     window.addEventListener('resize', measureHost, { passive: true });
 
     return () => {
-      observer?.disconnect();
+      unobserve();
       window.removeEventListener('resize', measureHost);
     };
   }, [layout, pageBox, paginationInstalled, scrollContainerRef]);
@@ -2198,7 +2154,9 @@ export function PageVerticalRuler({
 
   const fallbackScale =
     zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
-  const scale = pageBox ? pageBox.scaleY : fallbackScale;
+  const scale = pageBox
+    ? Math.max(0.1, Math.min(4, pageBox.effectiveScale))
+    : fallbackScale;
   const pageHeightPx = page.height;
   const topMarginPx = page.contentRect.top;
   const bottomMarginPx = Math.max(
