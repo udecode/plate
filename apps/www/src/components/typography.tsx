@@ -7,6 +7,7 @@ import { getNpmCommands } from '@/lib/npm-command';
 import { cn } from '@/lib/utils';
 import type { NpmCommands } from '@/types/unist';
 
+import { Code } from './code';
 import { CopyButton } from './copy-button';
 import { MdxTableScroll } from './mdx-table-scroll';
 
@@ -218,18 +219,59 @@ export const TH = ({
   />
 );
 
+function getNodeTextLength(node: React.ReactNode): number {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node).length;
+  }
+  if (Array.isArray(node)) {
+    return node.reduce((total, child) => total + getNodeTextLength(child), 0);
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    return getNodeTextLength(node.props.children);
+  }
+
+  return 0;
+}
+
+function isSingleCodeCell(children: React.ReactNode): boolean {
+  const nodes = React.Children.toArray(children).filter(
+    (child) => typeof child !== 'string' || child.trim().length > 0
+  );
+
+  if (nodes.length !== 1) return false;
+
+  const [only] = nodes;
+
+  return (
+    React.isValidElement(only) && (only.type === Code || only.type === 'code')
+  );
+}
+
 export const TD = ({
+  children,
   className,
   ...props
-}: React.HTMLAttributes<HTMLTableCellElement>) => (
-  <td
-    className={cn(
-      'px-3 py-2.5 align-top text-left break-words not-first:not-last:min-w-[16rem] last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] [&_code[data-short-code]]:whitespace-nowrap first:[&_code]:whitespace-nowrap',
-      className
-    )}
-    {...props}
-  />
-);
+}: React.HTMLAttributes<HTMLTableCellElement>) => {
+  const isCodeCell = isSingleCodeCell(children);
+  const textLength = getNodeTextLength(children);
+  const isLongCodeCell = isCodeCell && textLength >= 18;
+  const isProseCell = !isCodeCell && textLength > 60;
+
+  return (
+    <td
+      className={cn(
+        'px-3 py-2.5 align-top text-left break-words sm:not-first:not-last:min-w-[16rem] last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap sm:first:[&_code]:whitespace-nowrap',
+        isCodeCell && 'max-sm:max-w-[10rem]',
+        isLongCodeCell && 'max-sm:min-w-[9.5rem]',
+        isProseCell && 'min-w-[16rem]',
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </td>
+  );
+};
 
 export const Pre = ({
   __bunCommand__,
