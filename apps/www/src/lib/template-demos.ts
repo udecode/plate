@@ -12,6 +12,13 @@ export type TemplateDemoInfo = Readonly<{
   windowTitle: string;
 }>;
 
+export const SPACE_MOBILE_SHOT = {
+  darkImage: '/images/templates/space-ios-dark.png',
+  height: 1748,
+  lightImage: '/images/templates/space-ios-light.png',
+  width: 804,
+} as const;
+
 export const TEMPLATE_DEMOS: Record<TemplateAppId, TemplateDemoInfo> = {
   agent: {
     darkImage: '/images/templates/agent-dark.png',

@@ -7,20 +7,22 @@ import {
   ArrowUpRightIcon,
   BoldIcon,
   FileTextIcon,
+  GlobeIcon,
   ItalicIcon,
   LinkIcon,
   ListIcon,
+  MonitorIcon,
   PaperclipIcon,
   QuoteIcon,
   Redo2Icon,
+  SmartphoneIcon,
   UnderlineIcon,
   Undo2Icon,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import Image from 'next/image';
 import * as React from 'react';
 
-import { TEMPLATE_DEMOS, type TemplateAppId } from '@/lib/template-demos';
+import type { TemplateAppId } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
 
 import {
@@ -42,6 +44,7 @@ import {
   HOME_PROMPT,
   type HomeReaction,
 } from './home-content';
+import { TemplateScreenshot } from './template-screenshot';
 
 const LEGAL_SERIF =
   'font-[Iowan_Old_Style,Palatino_Linotype,Palatino,Georgia,serif]';
@@ -82,7 +85,7 @@ function TileHeader({
     <div
       className={cn(
         'flex h-9 shrink-0 items-center gap-2 border-b px-3',
-        pro && 'bg-muted/25'
+        pro && 'gap-1.5 bg-muted/25 px-2.5'
       )}
     >
       <HomeAppMark
@@ -96,11 +99,31 @@ function TileHeader({
         className={cn(
           'min-w-0 flex-1 truncate text-xs text-muted-foreground',
           children && 'max-sm:hidden',
-          pro && 'sm:max-lg:hidden'
+          pro && 'sm:max-lg:hidden',
+          app.id === 'space' && 'xl:flex-none xl:shrink-0 xl:overflow-visible'
         )}
       >
         {app.brief[locale]}
       </p>
+      {app.id === 'space' && (
+        <span
+          className="flex shrink-0 items-center gap-[3px] text-foreground/65 max-xl:hidden"
+          title={
+            locale === 'cn'
+              ? '网页端、桌面端与移动端'
+              : 'Web, desktop, and mobile'
+          }
+        >
+          <span className="sr-only">
+            {locale === 'cn'
+              ? '网页端、桌面端与移动端'
+              : 'Web, desktop, and mobile'}
+          </span>
+          <GlobeIcon aria-hidden className="size-2.5" />
+          <MonitorIcon aria-hidden className="size-2.5" />
+          <SmartphoneIcon aria-hidden className="size-2.5" />
+        </span>
+      )}
       {children}
       <ArrowUpRightIcon
         aria-hidden
@@ -501,33 +524,19 @@ const PRO_CROP: Record<
 };
 
 function ProShot({ id }: { id: TemplateAppId }) {
-  const template = TEMPLATE_DEMOS[id];
   const crop = PRO_CROP[id];
 
   return (
     <div className="relative size-full overflow-hidden [mask-image:linear-gradient(to_bottom,black_68%,transparent_98%)]">
-      {[
-        { className: 'dark:hidden', src: template.lightImage },
-        { className: 'hidden dark:block', src: template.darkImage },
-      ].map((image) => (
-        <Image
-          key={image.src}
-          alt=""
-          className={cn(
-            'absolute top-0 left-0 h-auto max-w-none',
-            image.className
-          )}
-          height={760}
-          loading="eager"
-          sizes="(min-width: 1024px) 640px, 100vw"
-          src={image.src}
-          style={{
-            transform: `translate(${crop.translateX}%, ${crop.translateY}%)`,
-            width: `${crop.widthPct}%`,
-          }}
-          width={1200}
-        />
-      ))}
+      <TemplateScreenshot
+        app={id}
+        className="absolute top-0 left-0 max-w-none"
+        sizes="(min-width: 1024px) 640px, 100vw"
+        style={{
+          transform: `translate(${crop.translateX}%, ${crop.translateY}%)`,
+          width: `${crop.widthPct}%`,
+        }}
+      />
     </div>
   );
 }

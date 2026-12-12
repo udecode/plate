@@ -179,7 +179,8 @@ const COPY = {
       runsOn: '运行环境',
     },
     pro: {
-      blueprintsDescription: '3 个可直接克隆并完全拥有的独立 Web 应用。',
+      blueprintsDescription:
+        '一个仓库即可克隆 Space 的三个应用。Paper 和 Plate Agent 分别提供独立的 Web 模板。',
       blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
       heading: 'Plate Pro 包含什么',
@@ -188,9 +189,9 @@ const COPY = {
       skillsLink: '在 Pro 安装指南中配置',
       skillsTitle: '编程智能体技能',
       slicesDescription:
-        '每个领域包都会把 TypeScript 源码与私有 README 复制到你的仓库，可直接修改。移动端离线同步作为无头 SDK 提供（`@plate-pro/mobile-sync`）。',
+        '每个模块都包含可直接修改的 TypeScript 源码与私有 README。已有 Expo 应用可单独接入 `@plate-pro/mobile-sync` 无头 SDK，为 WebView 编辑器添加离线同步。',
       slicesTitle: '自有源码生产模块',
-      subtitle: `${PRO_TEMPLATES.length} 个旗舰 Web 模板、${PRO_SLICE_COUNT} 个附带私有 README 的自有源码模块，以及 ${PRO_SKILLS.length} 个编程智能体技能。`,
+      subtitle: `${PRO_TEMPLATES.length} 个应用模板、${PRO_SLICE_COUNT} 个源码模块和 ${PRO_SKILLS.length} 个编程智能体技能。`,
     },
   },
   en: {
@@ -345,7 +346,7 @@ const COPY = {
     },
     pro: {
       blueprintsDescription:
-        'Three standalone full-stack web apps you clone and own.',
+        'Clone all three Space apps in one monorepo. Paper and Plate Agent are standalone web templates.',
       blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
       heading: 'What ships with Plate Pro',
@@ -354,9 +355,9 @@ const COPY = {
       skillsLink: 'Set up in Pro Installation',
       skillsTitle: 'Coding-agent skills',
       slicesDescription:
-        'Each domain pack copies TypeScript source and a private README into your repo, ready to edit. Mobile offline sync ships as a headless Expo/WebView SDK (`@plate-pro/mobile-sync`).',
+        'Each pack includes editable TypeScript source and a private README. Already have an Expo app? Add offline sync to your WebView editor with `@plate-pro/mobile-sync`, a standalone headless SDK.',
       slicesTitle: 'Production modules by outcome',
-      subtitle: `${PRO_TEMPLATES.length} flagship web templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
+      subtitle: `${PRO_TEMPLATES.length} app templates, ${PRO_SLICE_COUNT} source modules, and ${PRO_SKILLS.length} coding-agent skills.`,
       templateDocsAction: 'Docs',
     },
   },

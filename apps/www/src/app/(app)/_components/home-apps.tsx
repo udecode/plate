@@ -119,8 +119,8 @@ export const HOME_PRO_APPS: ReadonlyArray<
     id: 'space',
     label: { cn: 'Space', en: 'Space' },
     value: {
-      cn: '嵌套页面、数据库与自托管同步的 AI 工作区',
-      en: 'AI workspace: nested pages, databases, self-hosted sync',
+      cn: '同一仓库交付网页端、桌面端和移动端的 AI 工作区',
+      en: 'AI workspace for web, desktop, and mobile in one repo',
     },
   },
   {

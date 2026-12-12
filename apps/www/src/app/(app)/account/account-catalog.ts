@@ -1,3 +1,5 @@
+import type { TemplateAppId } from '@/lib/template-demos';
+
 export type AccountLocale = 'cn' | 'en';
 
 export type ProSliceCategory =
@@ -21,7 +23,7 @@ export type ProTemplateItem = {
   demoHref?: string;
   description: string;
   docsHref: string;
-  name: string;
+  name: TemplateAppId;
   repoUrl: string;
   title: string;
 };
@@ -324,7 +326,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/space.git',
     demoHref: 'https://space.platejs.org',
     description:
-      'Notion-style collaborative workspace template on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
+      'One monorepo for TanStack Start on Cloudflare Workers, Electron 45 on macOS, Windows, and Linux, and Expo SDK 58 on iOS and Android. Desktop includes native menus, icons, and binaries hardened with @electron/fuses. Mobile includes native tabs, Better Auth (OAuth and email), SQLite, and an offline Plate WebView editor. D1 stores workspace data and Durable Objects sync edits.',
     docsHref: '/docs/pro/templates',
     name: 'space',
     repoUrl: 'https://github.com/plate-plus/space',
@@ -335,7 +337,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/paper.git',
     demoHref: 'https://paper.platejs.org',
     description:
-      'Paginated document and review workspace template on Plate with paged layout, tracked suggestions, margin comments, and DOCX round-trip.',
+      'Standalone web app for paginated documents, tracked suggestions, margin comments, and DOCX round-trip.',
     docsHref: '/docs/pro/templates',
     name: 'paper',
     repoUrl: 'https://github.com/plate-plus/paper',
@@ -346,7 +348,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/agent.git',
     demoHref: 'https://agent.platejs.org',
     description:
-      'Next.js 16 + AI SDK v7 agent workspace template with rich PromptEditor, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence, and Durable Object sync.',
+      'Standalone Next.js 16 and AI SDK v7 web app with PromptEditor, live Doc, Board, Ink, and Table artifacts, Better Auth, D1 storage, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
     name: 'agent',
     repoUrl: 'https://github.com/plate-plus/agent',
@@ -733,7 +735,7 @@ export const PRO_SLICES = [
   {
     category: 'workspace',
     description:
-      'Headless Expo + react-native-webview offline sync SDK providing a Better Auth Bearer bridge, SQLite document cache and mutation outbox, Durable Object WebSocket gateway, and shell controller helpers to embed inside your own Expo app.',
+      'Add a SQLite cache and sync queue to your Expo app with this standalone headless SDK.',
     docHref: '/docs/pro/slices/mobile-sync',
     files: [
       '@lib/mobile/mobile-auth.ts',
@@ -742,7 +744,7 @@ export const PRO_SLICES = [
       '@lib/mobile/offline-sqlite-store.ts',
       '@lib/mobile/README.md',
     ],
-    infra: 'Expo + react-native-webview + Cloudflare DO sync',
+    infra: 'Expo + react-native-webview + Cloudflare DO',
     name: 'mobile-sync',
     outcome: 'platform',
     registryDependencies: [

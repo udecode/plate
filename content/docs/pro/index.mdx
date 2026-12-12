@@ -11,11 +11,11 @@ Plate Pro delivers 3 standalone flagship templates, 20 copy-owned `@plate-pro/*`
 
 ## Flagship templates
 
-Plate Pro includes 3 standalone full-stack web templates documented in [Pro Templates](/docs/pro/templates). Mobile offline sync ships separately as the headless `@plate-pro/mobile-sync` Expo and `react-native-webview` SDK rather than a standalone app.
+Plate Pro includes 3 standalone flagship templates documented in [Pro Templates](/docs/pro/templates): Plate Space (web, Electron desktop, and Expo iOS and Android apps in one monorepo) plus Paper and Plate Agent (standalone web templates). Teams wiring Plate into an existing mobile app can also install the standalone headless `@plate-pro/mobile-sync` SDK.
 
 | Template | Focus | Delivery | Availability |
 | --- | --- | --- | --- |
-| **Plate Space** | Notion-style collaborative workspace on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync | `plate-plus/space` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://space.platejs.org)) |
+| **Plate Space** | Collaborative workspace for web (TanStack Start on Cloudflare Workers, D1, and Durable Object sync), desktop (Electron 45 with hardened fuses for macOS, Windows, and Linux), and mobile (Expo SDK 58 for iOS and Android with offline SQLite and bundled Plate WebView editor) | `plate-plus/space` GitHub repo + `plate-deploy-cloudflare` / `plate-deploy-expo` | Available now ([Live demo](https://space.platejs.org)) |
 | **Paper** | Paginated document and review workspace with tracked suggestions, margin comments, and DOCX round-trip | `plate-plus/paper` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://paper.platejs.org)) |
 | **Plate Agent** | Next.js 16 + AI SDK v7 agent workspace with rich `PromptEditor`, live Docs/Board/Ink/Table artifacts, Better Auth, D1 persistence (plus Postgres in `@plate-pro/agent-starter`), and upgrade kit | `plate-plus/agent` GitHub repo + `@plate-pro/agent-starter` + `plate-deploy-cloudflare` / `plate-deploy-vercel` | Available now ([Live demo](https://agent.platejs.org)) |
 
@@ -75,7 +75,7 @@ npx @platejs/cli@beta sync @plate-pro/<module>
 | --- | --- | --- |
 | `@plate-pro/vault-git` | 16-tool multi-vault MCP server and ACP bridge with CloudSafe memory router, source-span `.md`/`.mdx` GitHub/GitLab sync, multi-doc branch review inbox with MCP hooks, and zero-knowledge E2EE vault backup Worker and recovery CLI | [Docs](/docs/pro/slices/vault-git), [Demo](/blocks/vault-bridge-workbench-demo) |
 | `@plate-pro/connectors` | Live external smart-chip OAuth connectors (GitHub, Linear, HubSpot, Salesforce with guarded write-back and verified webhooks) plus batch workspace migrator for Notion, Confluence, GitBook, and Mintlify with R2 asset re-hosting | [Docs](/docs/pro/slices/connectors), [Demo](/blocks/smart-chip-demo) |
-| `@plate-pro/mobile-sync` | Headless Expo + `react-native-webview` offline sync SDK: auth bridge, SQLite cache and mutation outbox, Durable Object WebSocket gateway, and shell controller helpers (embed inside your own Expo app; not a standalone finished app) | [Docs](/docs/pro/slices/mobile-sync) |
+| `@plate-pro/mobile-sync` | Standalone headless Expo + `react-native-webview` offline sync SDK: auth bridge, SQLite cache and mutation outbox, Durable Object WebSocket gateway, and shell controller helpers for wiring into your existing Expo app (the complete mobile app ships in Plate Space) | [Docs](/docs/pro/slices/mobile-sync) |
 
 ### Verification
 

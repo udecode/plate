@@ -3,7 +3,18 @@ import type {
   BusinessModuleName,
   ProSkillName,
   ProSliceName,
+  ProTemplateItem,
 } from './account-catalog';
+
+export const PRO_TEMPLATE_DESC_CN: Readonly<
+  Record<ProTemplateItem['name'], string>
+> = {
+  agent:
+    '基于 Next.js 16 和 AI SDK v7 的独立 Web 应用，内含 PromptEditor、实时文档、白板、手写和表格产物，支持 Better Auth、D1 存储与 Durable Object 同步。',
+  paper: '独立的 Web 文档审阅应用，支持分页、修订建议、页边评论和 DOCX 往返。',
+  space:
+    '同一仓库包含运行在 Cloudflare Workers 上的 TanStack Start 网页端、Electron 45 桌面端（macOS、Windows、Linux）和 Expo SDK 58 移动端（iOS、Android）。桌面端提供原生菜单与图标，使用 @electron/fuses 加固二进制文件。移动端包含原生标签导航、Better Auth（OAuth 与邮箱登录）、SQLite 和离线 Plate WebView 编辑器。D1 存储工作区数据，Durable Objects 实时同步修改。',
+};
 
 export type ProSliceCopyCn = {
   description: string;
@@ -106,8 +117,8 @@ export const PRO_SLICE_COPY_CN: Readonly<Record<ProSliceName, ProSliceCopyCn>> =
     },
     'mobile-sync': {
       description:
-        '无头 Expo + react-native-webview 离线同步 SDK，提供 Better Auth Bearer 认证桥接、SQLite 文档缓存与变更发件箱、Durable Object WebSocket 网关与壳层控制助手，可直接集成到你自己的 Expo 应用中。',
-      infra: 'Expo + react-native-webview + Cloudflare DO 同步',
+        '将独立的无头 SDK 接入已有 Expo 应用，添加 SQLite 文档缓存和离线同步队列。',
+      infra: 'Expo + react-native-webview + Cloudflare DO',
       title: '移动端离线同步 SDK（Expo / WebView）',
     },
     'playwright-suite': {

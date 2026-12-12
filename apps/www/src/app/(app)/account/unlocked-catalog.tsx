@@ -48,7 +48,11 @@ import {
   getProSliceInstallCommand,
   getProSliceSyncCommand,
 } from './account-catalog';
-import { PRO_SKILL_DESC_CN, PRO_SLICE_COPY_CN } from './account-catalog-cn';
+import {
+  PRO_SKILL_DESC_CN,
+  PRO_SLICE_COPY_CN,
+  PRO_TEMPLATE_DESC_CN,
+} from './account-catalog-cn';
 
 const CATEGORY_LABELS: Record<
   AccountLocale,
@@ -488,7 +492,9 @@ export function UnlockedCatalog({
                         </Badge>
                       </div>
                       <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                        {template.description}
+                        {locale === 'cn'
+                          ? PRO_TEMPLATE_DESC_CN[template.name]
+                          : template.description}
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:pt-0.5">

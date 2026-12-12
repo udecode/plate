@@ -474,7 +474,7 @@ function BlocksGalleryContent({
               onClear={clearQuery}
             />
           ) : tab === 'templates' ? (
-            <section className="flex flex-col gap-5">
+            <section className="flex scroll-mt-28 flex-col gap-5">
               <p className="text-sm text-pretty text-muted-foreground">
                 {copy.templatesDescription}
               </p>

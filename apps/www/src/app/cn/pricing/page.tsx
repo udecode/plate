@@ -5,7 +5,7 @@ import { siteConfig } from '@/config/site';
 
 const title = '定价';
 const description =
-  'MIT 开源 Plate 核心、按年授权 Pro 模板与部署技能 ($1,490/年)、Business 自托管安全模块与 plate verify CI ($4,990/年) 以及异步 Enterprise OEM。';
+  '对比 MIT 开源 Plate 核心、包含 Plate Space 网页端、桌面端和移动端的 Pro（$1,490/年）、包含自托管安全模块与 plate verify CI 的 Business（$4,990/年）以及 Enterprise OEM。';
 
 export const metadata: Metadata = {
   alternates: {

@@ -8,7 +8,7 @@ import { PricingPageClient } from './pricing-page';
 
 const title = 'Pricing';
 const description =
-  'MIT open-source Plate core, annual Pro templates, modules, and deploy skills ($1,490/yr), Business self-hosted server security and plate verify CI ($4,990/yr), and async Enterprise OEM.';
+  'Compare MIT Plate, Pro ($1,490/yr) with Plate Space for web, desktop, and mobile, Business ($4,990/yr) with self-hosted security and plate verify CI, and Enterprise OEM.';
 
 const pricingJsonLd = {
   '@context': 'https://schema.org',
@@ -38,7 +38,7 @@ const pricingJsonLd = {
       : {}),
     url: `${siteConfig.url}/pricing`,
   })),
-  operatingSystem: 'Web',
+  operatingSystem: ['Web', 'macOS', 'Windows', 'Linux', 'iOS', 'Android'],
   url: `${siteConfig.url}/pricing`,
 };
 

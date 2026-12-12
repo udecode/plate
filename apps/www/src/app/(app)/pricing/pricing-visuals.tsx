@@ -1016,9 +1016,9 @@ const SLICE_VISUALS: Partial<
       <Sheet className="font-mono text-xs">
         <SheetHeader
           meta={
-            <Pill tone="emerald">{cnMode ? '无头 SDK' : 'Headless SDK'}</Pill>
+            <Pill tone="emerald">{cnMode ? '独立 SDK' : 'Standalone SDK'}</Pill>
           }
-          title="offline-sqlite-store"
+          title={cnMode ? 'SQLite 发件箱' : 'SQLite outbox'}
         />
         <div className="mt-2.5 flex flex-wrap gap-1.5">
           <Pill tone="amber">
@@ -1030,8 +1030,8 @@ const SLICE_VISUALS: Partial<
         </div>
         <p className="mt-2 text-muted-foreground">
           {cnMode
-            ? 'Expo + WebView 离线发件箱与 DO 网关'
-            : 'Expo + WebView outbox & DO gateway'}
+            ? '为现有 Expo 应用添加 WebView 离线同步'
+            : 'WebView sync for your existing Expo app'}
         </p>
       </Sheet>
     );

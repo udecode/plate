@@ -163,13 +163,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     badge: 'Popular',
-    cardDescription:
-      'Three flagship templates, 20 domain packs, and deploy skills.',
+    cardDescription: `Three app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
     cardHighlights: [
-      'Plate Space, Paper & Agent',
+      'Space · web, desktop & mobile',
+      'Paper & Plate Agent for web',
       `${PRO_SLICE_COUNT} @plate-pro/* domain packs`,
-      'Headless Expo offline sync SDK',
-      'Private module READMEs',
+      'Offline sync for Expo apps',
       `${PRO_SKILL_COUNT} deploy & upgrade skills`,
       'Playwright UI & IME suites',
     ],
@@ -184,7 +183,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Three standalone flagship templates: Plate Space, Paper, and Plate Agent (clone and own)',
+          'Clone Plate Space for web (TanStack Start), desktop (Electron 45 for macOS, Windows, and Linux), and mobile (Expo SDK 58 for iOS and Android) in one monorepo. Paper and Plate Agent each ship as a standalone web template.',
       },
       {
         availability: 'available',
@@ -193,7 +192,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Headless Expo and react-native-webview offline sync SDK (@plate-pro/mobile-sync) to wire into your own mobile app',
+          'Add offline sync to an existing Expo app with @plate-pro/mobile-sync, a standalone headless SDK for react-native-webview',
       },
       {
         availability: 'available',
@@ -211,8 +210,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
           '1 org (unlimited devs & own apps, no OEM redistribution) with perpetual fallback on installed code',
       },
     ],
-    description:
-      'Three flagship web templates, 20 domain-merged source packs, and deploy and upgrade skills for teams shipping fast.',
+    description: `Plate Space for web, desktop, and mobile, two standalone web templates, ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
     id: 'pro',
     name: 'Pro',
     priceLabel: '$1,490/yr',
@@ -666,7 +664,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Every deliverable on this page and in /pricing.md is available now: 3 standalone flagship templates (Plate Space, Paper, and Plate Agent), all ${PRO_SLICE_COUNT} @plate-pro/* modules (including the @plate-pro/mobile-sync headless Expo offline sync SDK), ${PRO_SKILLS.length} deploy and upgrade skills, all ${BUSINESS_MODULE_COUNT} composable @plate-business/* modules, and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.`,
+    answer: `Pro includes the Plate Space web, desktop, and mobile apps in one monorepo, plus Paper and Plate Agent as separate web templates. You also get ${PRO_SLICE_COUNT} @plate-pro/* modules and ${PRO_SKILL_COUNT} deploy and upgrade skills. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} @plate-business/* modules and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];

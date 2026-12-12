@@ -103,7 +103,7 @@ const COPY = {
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer: `本页与 /pricing.md 中的全部交付物均已可用：3 个独立旗舰 Web 模板（Plate Space、Paper、Plate Agent）、全部 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块（含 @plate-pro/mobile-sync 无头 Expo 离线同步 SDK）、${PRO_SKILL_COUNT} 个部署与升级技能、全部 ${BUSINESS_MODULE_COUNT} 个可组合 @plate-business/* 服务端安全模块，以及包含 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        answer: `Pro 包含同一仓库中的 Plate Space 网页端、桌面端和移动端应用，以及 Paper 和 Plate Agent 两个独立的 Web 模板。你还可以获得 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含 ${BUSINESS_MODULE_COUNT} 个 @plate-business/* 模块，以及覆盖 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],
@@ -197,12 +197,12 @@ const COPY = {
       },
       pro: {
         badge: '推荐',
-        cardDescription: '3 个旗舰模板、20 个领域源码包与部署技能。',
+        cardDescription: `3 个应用模板、${PRO_SLICE_COUNT} 个源码包与部署技能。`,
         cardHighlights: [
-          'Plate Space、Paper 与 Agent',
+          'Space 网页端、桌面端与移动端',
+          'Paper 与 Plate Agent 网页版',
           `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
-          '无头 Expo 离线同步 SDK',
-          '模块专属私有 README',
+          'Expo 应用离线同步 SDK',
           `${PRO_SKILL_COUNT} 个部署与升级技能`,
           'Playwright UI 与 IME 测试套件',
         ],

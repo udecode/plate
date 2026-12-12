@@ -1,11 +1,11 @@
 ---
 title: Pro Templates
-description: Clone and deploy the 3 standalone Plate Space, Paper, and Plate Agent full-stack web templates on your own infrastructure.
+description: Clone and deploy Plate Space (web, desktop, and mobile) plus the standalone Paper and Plate Agent web templates on your own infrastructure.
 ---
 
-Plate Pro includes 3 standalone full-stack web templates: **Plate Space**, **Paper**, and **Plate Agent**. All three run on public MIT `platejs` APIs inside your own infrastructure; see [Pricing](/pricing) for plan details. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
+Plate Pro includes 3 standalone flagship templates: **Plate Space** (web, Electron desktop, and Expo iOS and Android apps in one monorepo), **Paper**, and **Plate Agent**. All three run on public MIT `platejs` APIs inside your own infrastructure; see [Pricing](/pricing) for plan details. Invite your developers to the `plate-plus` GitHub organization from [/account](/account) before cloning template repositories.
 
-Need offline sync inside an Expo mobile app? Plate ships that as a headless TypeScript SDK (`@plate-pro/mobile-sync`), not as a standalone finished mobile app. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
+Already building inside your own Expo mobile app? Install `@plate-pro/mobile-sync` as a standalone headless TypeScript SDK rather than cloning Space. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync).
 
 ## Plate Space
 
@@ -13,9 +13,11 @@ Need offline sync inside an Expo mobile app? Plate ships that as a headless Type
 
 <TemplateSpotlight id="sync" />
 
-Space is a Notion-style collaborative workspace built on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object real-time sync.
+Space is a collaborative workspace monorepo built on Plate with web, desktop, and mobile apps sharing Cloudflare Workers, D1, and Durable Object real-time sync.
 
-- **Stack:** Plate, copied `@plate/*` shadcn UI, TanStack Start, Cloudflare Workers + Durable Objects (`platejs/sync/cloudflare`) + D1 + Browser Rendering.
+- **Web:** Plate, copied `@plate/*` shadcn UI, TanStack Start, Cloudflare Workers + Durable Objects (`platejs/sync/cloudflare`), D1, and Browser Rendering.
+- **Desktop (`apps/desktop`):** Electron 45 for macOS, Windows, and Linux with native menus, app icons, isolated preload bridge, and binaries hardened with `@electron/fuses`.
+- **Mobile (`apps/mobile`):** Expo SDK 58 for iOS and Android with native tabs, Better Auth (OAuth and email), offline SQLite storage, Durable Object sync, and a bundled offline Plate WebView editor.
 - **Included workflows:** Hierarchical workspace sidebar, slash commands, AI menu and copilot, block drag-and-drop, tables, media, comments, suggestions, and real-time multi-tab collaboration.
 - **Clone and deploy:**
 
@@ -71,9 +73,9 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro 
 
 Deploy to Cloudflare Workers with `plate-deploy-cloudflare` or Vercel with a companion sync Worker via `plate-deploy-vercel`. When pairing with Plate Business, Plate Agent vendors `@plate-business/security-kernel` (Core) plus `@plate-business/agent-security`.
 
-## Mobile offline sync SDK (not a standalone app)
+## Standalone mobile offline sync SDK
 
-If you want to connect your own Expo + `react-native-webview` app to Plate Durable Object rooms with local SQLite caching and an offline mutation outbox, install the headless `@plate-pro/mobile-sync` SDK layered on MIT `@plate/mobile-webview-bridge`. You supply your own Expo Router screens, navigation shell, and app branding. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync) and [Mobile WebView](/docs/mobile).
+If you want to connect your own existing Expo + `react-native-webview` app to Plate Durable Object rooms with local SQLite caching and an offline mutation outbox (without adopting the Plate Space mobile app), install the headless `@plate-pro/mobile-sync` SDK layered on MIT `@plate/mobile-webview-bridge`. You supply your own Expo Router screens, navigation shell, and app branding. See [Mobile Sync SDK](/docs/pro/slices/mobile-sync) and [Mobile WebView](/docs/mobile).
 
 ```bash
 npx shadcn@latest add @plate-pro/mobile-sync
@@ -82,4 +84,4 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro 
 
 ## Keeping templates up to date
 
-All 3 web templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).
+All 3 flagship templates copy source code directly into your repository so you can modify every component, schema, and route. Run `plate-upgrade` and 3-way `npx @platejs/cli@beta sync` to pull new Plate releases without clobbering local customizations. If your subscription ends, you keep perpetual rights to run and ship every template already installed per [License](/docs/license).
