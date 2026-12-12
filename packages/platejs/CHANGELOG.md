@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.56
+
+### Patch Changes
+
+- [`aa86ce6`](https://github.com/udecode/plate/commit/aa86ce69c1de0e4e09822cd079529d9082afe537) by [@felixfeng33](https://github.com/felixfeng33) – Select newly inserted or replaced text after applying an inline AI draft (`AIPlugin.api.apply`) instead of collapsing the caret to the end.
+
 ## 54.0.0-beta.55
 
 ## 54.0.0-beta.54
