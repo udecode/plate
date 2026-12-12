@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.58
+
+### Patch Changes
+
+- [`f844761`](https://github.com/udecode/plate/commit/f844761bae96a0510232e9ee3affc435371b6844) by [@zbeyens](https://github.com/zbeyens) – Add Workspace AI HTTP/NDJSON/SSE client, attachment serializer, error normalization, and preference storage helpers to `platejs/ai/workspace`
+
 ## 54.0.0-beta.57
 
 ### Patch Changes
