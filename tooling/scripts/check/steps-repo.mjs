@@ -1,5 +1,8 @@
 import { TEST_TIMEOUT_MS } from '../../config/test-suites.mjs';
-import { hasPrivateHalf } from '../private-files.mjs';
+import {
+  hasPrivateHalf,
+  MATERIALIZED_PRIVATE_APP_RE,
+} from '../private-files.mjs';
 import {
   canRetargetImports,
   CODE,
@@ -846,6 +849,16 @@ export const steps = [
     invariant:
       'Every private template (Space, Paper, Agent) whose imported Plate/Plite subpaths or mirrored registry files changed typechecks against local Plate packages.',
     affected: privateTemplateConsumersAffected,
+    // Template-owned files, sync-plate.mjs/engine.mjs, and Pro/Business/edge-guard
+    // sources are checked by private-{space,paper,agent} in --deep.
+    readsCoveredBy: ['private-space', 'private-paper', 'private-agent'],
+    // sync-plate.mjs builds packages/{platejs,plitejs}/dist and materializes
+    // gitignored private-apps/* copies from canonical tracked sources before typecheck.
+    ignoredReads: [
+      'packages/platejs/dist/',
+      'packages/plitejs/dist/',
+      MATERIALIZED_PRIVATE_APP_RE,
+    ],
     key: [],
     filesOnly: true,
   },

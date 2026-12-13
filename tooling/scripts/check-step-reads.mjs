@@ -287,6 +287,8 @@ const traceStep = async (step) => {
 
 const under = (prefix, file) =>
   file === prefix.replace(/\/$/u, '') || file.startsWith(prefix);
+const matchesIgnoredRead = (entry, file) =>
+  entry instanceof RegExp ? entry.test(file) : under(entry, file);
 
 const HEAVY_STEP_PRIORITY = new Map([
   ['selection-writes', 100],
@@ -305,8 +307,24 @@ const HEAVY_STEP_PRIORITY = new Map([
 const evaluateStep = async (step) => {
   const declared = step.ignoredReads ?? [];
   const existedBefore = new Set(
-    declared.filter((entry) => existsSync(path.join(root, entry)))
+    declared.filter(
+      (entry) => typeof entry === 'string' && existsSync(path.join(root, entry))
+    )
   );
+  const coveredBySteps = (step.readsCoveredBy ?? []).map((name) => {
+    const owner = steps.find((candidate) => candidate.name === name);
+    if (!owner) {
+      throw new Error(
+        `${step.name}: readsCoveredBy names unknown step "${name}"`
+      );
+    }
+    if (owner.optIn || (step.land && !owner.land) || !hasRule(owner)) {
+      throw new Error(
+        `${step.name}: readsCoveredBy step "${name}" must be a non-optIn step with an affected rule in the same or broader tier`
+      );
+    }
+    return owner;
+  });
   const { complete, git, lines, tools, touched } = await traceStep(step);
   const used = new Set();
   const probed = [];
@@ -316,7 +334,12 @@ const evaluateStep = async (step) => {
   for (const [file, { by, how }] of touched) {
     const kind = kindOf(file);
     if (kind) counts[kind] += 1;
-    if (kind === 'tracked' && checkTracked && !reaches(step, file, how)) {
+    if (
+      kind === 'tracked' &&
+      checkTracked &&
+      !reaches(step, file, how) &&
+      !coveredBySteps.some((owner) => reaches(owner, file, how))
+    ) {
       if (how === 'reads') {
         gaps.push(
           `${step.name}: its rule misses ${file}, which ${by} reads; add ${file} (or its directory) to the step's affected rule in tooling/scripts/check.mjs`
@@ -325,9 +348,11 @@ const evaluateStep = async (step) => {
         probed.push(file);
       }
     } else if (kind === 'ignored') {
-      const prefix = declared.find((entry) => under(entry, file));
-      if (prefix) {
-        used.add(prefix);
+      const entry = declared.find((candidate) =>
+        matchesIgnoredRead(candidate, file)
+      );
+      if (entry) {
+        used.add(entry);
       } else {
         gaps.push(
           `${step.name}: ${by} ${how} ${file}, which git ignores, so no record covers it; list it in the step's ignoredReads with why it cannot make a pass stale, or drop the step's key`
@@ -338,11 +363,13 @@ const evaluateStep = async (step) => {
   // A folder no build has written yet holds nothing to read, so listing it
   // is stale only when it already existed before the step ran.
   if (complete) {
-    for (const prefix of declared.filter(
-      (entry) => !used.has(entry) && existedBefore.has(entry)
+    for (const entry of declared.filter(
+      (candidate) =>
+        !used.has(candidate) &&
+        (candidate instanceof RegExp || existedBefore.has(candidate))
     )) {
       gaps.push(
-        `${step.name}: ignoredReads lists ${prefix}, which it no longer reads; remove ${prefix} from ignoredReads in tooling/scripts/check.mjs`
+        `${step.name}: ignoredReads lists ${entry}, which it no longer reads; remove ${entry} from ignoredReads in tooling/scripts/check.mjs`
       );
     }
   }
@@ -540,7 +567,12 @@ const selectIncrementalSteps = (allKeyed, baseRef) => {
     otherChanged.map((file) => path.basename(file))
   );
   const picked = allKeyed.filter((step) => {
-    if (changedStepNames.has(step.name)) return true;
+    if (
+      changedStepNames.has(step.name) ||
+      (step.readsCoveredBy ?? []).some((owner) => changedStepNames.has(owner))
+    ) {
+      return true;
+    }
     if (otherChanged.length === 0) return false;
     if (planStepAffected) {
       if (planStepAffected(step, otherChanged, otherChanged)) return true;

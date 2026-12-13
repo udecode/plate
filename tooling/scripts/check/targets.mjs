@@ -582,8 +582,19 @@ export const privateTemplateConsumersAffected = (files) => {
     if (PROSE.test(file) || TEST.test(file) || file.includes('/__tests__/')) {
       continue;
     }
-    if (file === 'private-apps/shared/template-sync/check-consumers.mjs') {
+    if (
+      file === 'private-apps/shared/template-sync/check-consumers.mjs' ||
+      file === 'private-apps/shared/template-sync/manifests.mjs' ||
+      file === 'packages/platejs/package.json' ||
+      file === 'packages/plitejs/package.json'
+    ) {
       for (const name of index.keys()) matched.add(name);
+      continue;
+    }
+    const manifestMatch =
+      /^private-apps\/([^/]+)\/tooling\/sync-manifest\.json$/u.exec(file);
+    if (manifestMatch && index.has(manifestMatch[1])) {
+      matched.add(manifestMatch[1]);
       continue;
     }
     if (file.startsWith('packages/platejs/src/')) {
