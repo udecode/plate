@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.59
+
+### Patch Changes
+
+- [`f5d6de8`](https://github.com/udecode/plate/commit/f5d6de8e6a23ab99f13749d35de693d9a86049ee) by [@zbeyens](https://github.com/zbeyens) – Use a `^3.2.3` range for `csstype` and allow `diff-match-patch-ts` v1 and v2 as optional peers to prevent duplicate type installs and npm `ERESOLVE` conflicts.
+
 ## 54.0.0-beta.58
 
 ### Patch Changes

@@ -71,6 +71,8 @@
     "editing-plate-override-guards",
     "editing-plite-write-boundaries",
     "exports-detached-docx-and-plain-text",
+    "fix-clean-room-deps-platejs",
+    "fix-clean-room-deps-plitejs",
     "fix-explainer-diagram-latex",
     "fix-merged-table-cell-caret",
     "fix-plate-context-ssr-hydration",
