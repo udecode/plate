@@ -1,5 +1,6 @@
 import {
   findScrollableAncestor,
+  readEditableDOMSelectionRange,
   resolveCollapsedRangeRect,
 } from '../../react/scroll-root';
 import {
@@ -64,12 +65,12 @@ export const readActiveBlockAnchor = (
     }
     if (cur instanceof HTMLElement) {
       if (sel.isCollapsed) {
-        const range = sel.getRangeAt(0).cloneRange();
-        const rect = resolveCollapsedRangeRect(range, scroller);
+        const range = readEditableDOMSelectionRange(editable, sel);
+        const rect = range ? resolveCollapsedRangeRect(range, scroller) : null;
 
         if (
+          range &&
           rect &&
-          editable.contains(range.startContainer) &&
           rect.top >= scrollerTop &&
           rect.bottom <= scrollerBottom
         ) {

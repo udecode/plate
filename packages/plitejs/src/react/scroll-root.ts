@@ -1,4 +1,7 @@
-export { resolveCollapsedRangeRect } from '../dom/internal';
+export {
+  readEditableDOMSelectionRange,
+  resolveCollapsedRangeRect,
+} from '../dom/internal';
 
 const SCROLLABLE_OVERFLOW_PATTERN = /(auto|scroll|overlay)/;
 
