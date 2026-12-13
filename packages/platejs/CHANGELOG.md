@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.63
+
+### Patch Changes
+
+- [`b6185f2`](https://github.com/udecode/plate/commit/b6185f242b1d0c39e1c3126f8e3ffee391ad4cad) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Widen `compileEditor` `plugins` to accept `RuntimePluginReference[]` and initialize host `userId` and model accessors during schema compilation to match `createEditor`.
+
+- [`42fd34f`](https://github.com/udecode/plate/commit/42fd34fed4e5c29490ec6d65e50278979c75e28f) by [@zbeyens](https://github.com/zbeyens) – Export `LIVE_BLOCK_SPEC_SCHEMA_VERSION` and `normalizeLiveBlockSpec` from `platejs/explainer` to upgrade legacy persisted live block card specs to the canonical schema version
+
+- [`8823195`](https://github.com/udecode/plate/commit/88231957703b2dafc7e90e3455a8e8328fd8cdc8) by [@zbeyens](https://github.com/zbeyens) – Add transport-agnostic document save-queue (`createWorkspaceSaveQueue`, `retryWorkspaceSaveUntilDecided`), zero-runtime-dependency lazy history coordinator (`platejs/history/lazy`), and neutral version-history grouping, selection, and restore-replay primitives (`groupWorkspaceVersionEntries`, `resolveWorkspaceVersionSelection`, `createWorkspaceVersionRestoreHistoryAction`) to `platejs/workspace`
+
 ## 54.0.0-beta.62
 
 ## 54.0.0-beta.61

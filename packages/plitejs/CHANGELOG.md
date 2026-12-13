@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.63
+
+### Patch Changes
+
+- [`b6185f2`](https://github.com/udecode/plate/commit/b6185f242b1d0c39e1c3126f8e3ffee391ad4cad) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix warm schema compilation, rebind, and blueprint caches to re-run custom property/record-field default and content-prefix validators, distinguish explicit `defineEditorSchema` `closedLocalWrites` and JSON default array ordering in cache keys, isolate `VALIDATED_BY_SCHEMA` across editors with custom validators while preserving same-editor reconfigures, reject `counter` descriptors in `readEditorSchemaContract`, and include `exclusiveGroupIds` and `closedLocalWrites` in `createCompiledEditorSchemaDelta`.
+
 ## 54.0.0-beta.62
 
 ### Patch Changes
