@@ -838,12 +838,12 @@ function ShareLinksSection({
           </div>
           <Label className="justify-between text-sm font-normal">
             <span>
-              Disable download, copy, and print for this link
-              {exportLocked && (
-                <span className="ml-1 text-muted-foreground">
-                  (enforced by page setting)
-                </span>
-              )}
+              Block download, copy, and print
+              <span className="ml-1 text-muted-foreground">
+                {exportLocked
+                  ? '(inherited from page settings)'
+                  : '(this link only)'}
+              </span>
             </span>
             <Switch
               checked={exportLocked || blockExport}
@@ -1033,7 +1033,7 @@ function SharePolicySection({
         />
       </Label>
       <Label className="justify-between text-sm font-normal">
-        Block export for Viewer & Commenter
+        Block download, copy, and print for Viewer & Commenter
         <Switch
           checked={
             policy.lockDisableExport || policy.disableExportForViewerCommenter
