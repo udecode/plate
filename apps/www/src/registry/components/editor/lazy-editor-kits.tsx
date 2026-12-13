@@ -361,12 +361,12 @@ export function createLazyStandardKits<
 
     return (
       <div
-        className="flex w-full flex-col sm:flex-row sm:justify-between"
+        className="block w-full sm:flex sm:flex-row sm:justify-between"
         data-slot="discussion-block"
       >
         <div className="w-full min-w-0">{children}</div>
         <div
-          className="flex shrink-0 justify-start select-none empty:hidden sm:relative sm:start-0 sm:block sm:size-0"
+          className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0"
           contentEditable={false}
         >
           {activated && <DiscussionBlockTriggerSlot editor={editor} />}

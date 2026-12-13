@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Keep mobile block discussion badges out of paragraph line width",
+  "summary": "Keep mobile block discussion badges out of paragraph width and collapse trailing block gap",
   "targets": [
     {
       "name": "discussion",
@@ -44,7 +44,7 @@
     {
       "id": "2026-12-13-discussion-keep-mobile-block-badges-d5e75f34",
       "kind": "fix",
-      "summary": "Keep mobile block discussion badges out of paragraph line width",
+      "summary": "Keep mobile block discussion badges out of paragraph width and collapse their trailing vertical margin into following block spacing",
       "details": [],
       "migrationNotes": [],
       "targets": ["discussion", "ink-demo"],

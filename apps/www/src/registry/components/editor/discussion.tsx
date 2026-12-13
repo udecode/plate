@@ -203,11 +203,20 @@ function DiscussionBlockTriggerButton({
 
   const icon =
     hasComments && cards > 0 ? (
-      <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      <MessagesSquareIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 sm:size-3.5"
+      />
     ) : cards > 0 ? (
-      <PencilLineIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      <PencilLineIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 sm:size-3.5"
+      />
     ) : (
-      <MessageSquareTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      <MessageSquareTextIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 sm:size-3.5"
+      />
     );
   const itemLabel = totalCount === 1 ? 'item' : 'items';
 
@@ -217,7 +226,7 @@ function DiscussionBlockTriggerButton({
       aria-label={`${isActive ? 'Close' : 'Open'} ${
         totalCount
       } discussion ${itemLabel} for this block`}
-      className="extend-touch-target mt-0.5 inline-flex h-6 items-center gap-1 rounded-md bg-muted/60 px-2! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:bg-transparent sm:px-1.5! sm:text-muted-foreground/75"
+      className="extend-touch-target -mt-0.5 inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:bg-transparent sm:text-muted-foreground/75"
       contentEditable={false}
       data-active={isActive}
       data-discussion-block-trigger
@@ -285,12 +294,12 @@ function DiscussionBlockContent({
 
   return (
     <div
-      className="flex w-full flex-col sm:flex-row sm:justify-between"
+      className="block w-full sm:flex sm:flex-row sm:justify-between"
       data-slot="discussion-block"
     >
       <div className="w-full min-w-0">{children}</div>
       <div
-        className="flex shrink-0 justify-start select-none empty:hidden sm:relative sm:start-0 sm:block sm:size-0"
+        className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0"
         contentEditable={false}
       >
         <DiscussionBlockTriggerButton
