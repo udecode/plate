@@ -1,12 +1,25 @@
 import type { SidebarNavItem } from '@/types/nav';
 
 import docsMeta from '../../../../content/docs/meta.json';
+import {
+  type DocsCategory,
+  foldNestedNavItems,
+  getLocalizedNavTitle,
+  getSidebarSectionCategory,
+  isDocsCategory,
+  normalizeDocsHref,
+} from './docs-nav-helpers';
 
-const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
+export {
+  type DocsCategory,
+  foldNestedNavItems,
+  getLocalizedNavTitle,
+  getSidebarSectionCategory,
+  normalizeDocsHref,
+};
+
 const SEPARATOR_REGEX = /^---(.+)---$/;
 const LINK_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
-
-export type DocsCategory = 'api' | 'component' | 'example' | 'guide' | 'plugin';
 
 type DocsMetaOverlayItem = {
   description?: string;
@@ -37,49 +50,14 @@ const EXAMPLE_FALLBACK_GROUPS: SidebarNavItem[] = [
         title: 'Server-Side',
         titleCn: '服务端',
       },
-      {
-        description: 'Stream Markdown chunks into a live Plate document.',
-        href: '/docs/examples/markdown-streaming',
-        title: 'Markdown Streaming',
-        titleCn: 'Markdown 流式渲染',
-      },
     ],
     title: 'Examples',
     titleCn: '示例',
   },
 ];
 
-const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
-  AI: 'plugin',
-  API: 'api',
-  Blocks: 'plugin',
-  'Building Plugins': 'guide',
-  'Collaboration & Review': 'plugin',
-  Components: 'component',
-  'Core Concepts': 'guide',
-  'Document API': 'api',
-  'Editor Behavior': 'plugin',
-  Engine: 'api',
-  'For Coding Agents': 'guide',
-  'Get Started': 'guide',
-  Guides: 'guide',
-  Inline: 'plugin',
-  'Marks & Styles': 'plugin',
-  'Node Components': 'component',
-  Overview: 'guide',
-  Plugins: 'plugin',
-  'Pro & Business': 'guide',
-  Serializing: 'plugin',
-  'Testing & Debugging': 'guide',
-  'Visual & Canvas': 'plugin',
-};
-
 const docsOverlay = (docsMeta as { _plate?: DocsMetaOverlay })._plate ?? {};
 const rawPages = (docsMeta as { pages?: string[] }).pages ?? [];
-
-export function normalizeDocsHref(href: string) {
-  return href.replace(CN_DOCS_PREFIX_REGEX, '');
-}
 
 export function getDocsNavMeta(href: string) {
   return docsOverlay.items?.[normalizeDocsHref(href)];
@@ -87,42 +65,6 @@ export function getDocsNavMeta(href: string) {
 
 export function getDocsSectionTitleCn(title: string) {
   return docsOverlay.sections?.[title];
-}
-
-export function getSidebarSectionCategory(
-  title: string | undefined
-): DocsCategory | undefined {
-  return title ? SECTION_CATEGORY_BY_TITLE[title] : undefined;
-}
-
-const FOLDED_PARENT_HREFS = new Set(['/docs/installation']);
-
-export function foldNestedNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
-  const folded: SidebarNavItem[] = [];
-  let activeParent: SidebarNavItem | undefined;
-
-  for (const item of items) {
-    const href = item.href ? normalizeDocsHref(item.href) : undefined;
-
-    if (
-      activeParent?.href &&
-      href?.startsWith(`${normalizeDocsHref(activeParent.href)}/`)
-    ) {
-      activeParent.items = [...(activeParent.items ?? []), item];
-      continue;
-    }
-
-    if (href && FOLDED_PARENT_HREFS.has(href)) {
-      activeParent = { ...item, items: item.items ? [...item.items] : [] };
-      folded.push(activeParent);
-      continue;
-    }
-
-    activeParent = undefined;
-    folded.push(item);
-  }
-
-  return folded;
 }
 
 function parseMetaPagesToSections(): SidebarNavItem[] {
@@ -185,23 +127,6 @@ export function getDocsCategoryGroups(category: string): SidebarNavItem[] {
 
   return parsedSections.filter(
     (section) => getSidebarSectionCategory(section.title) === category
-  );
-}
-
-export function getLocalizedNavTitle(
-  item: Pick<SidebarNavItem, 'title' | 'titleCn'>,
-  locale: string
-) {
-  return locale === 'cn' && item.titleCn ? item.titleCn : item.title;
-}
-
-function isDocsCategory(value: string): value is DocsCategory {
-  return (
-    value === 'api' ||
-    value === 'component' ||
-    value === 'example' ||
-    value === 'guide' ||
-    value === 'plugin'
   );
 }
 

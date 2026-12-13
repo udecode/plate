@@ -7,7 +7,6 @@ import { PHASE_DEVELOPMENT_SERVER } from 'next/constants';
 
 import { isMainCheckout } from '../../config/main-checkout.mjs';
 import { getWorkspaceSourceEntries } from '../../config/workspace-source-entries.mjs';
-import docsRedirects from './docs-redirects.json';
 import { pageLoadReport } from './scripts/page-load.ts';
 import { PREVIEW_ICON_PACKAGES } from './src/lib/registry-icon-placeholder.ts';
 
@@ -301,25 +300,6 @@ const nextConfig = (_phase: string) => {
           permanent: true,
           source: '/cn/docs/guides.md',
         },
-        ...Object.entries(docsRedirects).flatMap(([source, destination]) =>
-          ['', '/cn'].flatMap((locale) => [
-            {
-              source: `${locale}${source}`,
-              destination: `${locale}${destination}`,
-              permanent: true,
-            },
-            {
-              source: `${locale}${source}.md`,
-              destination: `${locale}${destination.split('#')[0]}.md`,
-              permanent: true,
-            },
-            {
-              source: `${locale}${source.replace(/^\/docs/, '/llm')}`,
-              destination: `${locale}${destination.split('#')[0].replace(/^\/docs/, '/llm')}`,
-              permanent: true,
-            },
-          ])
-        ),
       ];
     },
 

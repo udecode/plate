@@ -1,7 +1,13 @@
 import { rewritePath } from 'fumadocs-core/negotiation';
 import { type NextRequest, NextResponse } from 'next/server';
 
+import docsRedirects from '../docs-redirects.json';
+
 const MARKDOWN_EXTENSION_REGEX = /\.md$/;
+const TRAILING_SLASH_REGEX = /\/+$/;
+const DOCS_REDIRECT_MAP = new Map<string, string>(
+  Object.entries(docsRedirects)
+);
 const UNSTYLED_REGISTRY_ITEM_REGEX = /^\/r\/([a-z0-9-]+\.json)$/;
 const AGENT_DISCOVERY_LINK =
   '</llms.txt>; rel="describedby"; type="text/plain", </.well-known/skills/index.json>; rel="service-meta"';
@@ -71,8 +77,47 @@ export function getMarkdownRewrite(pathname: string) {
   return null;
 }
 
+export function getDocsRedirectDestination(pathname: string): string | null {
+  const normalized =
+    pathname.length > 1 ? pathname.replace(TRAILING_SLASH_REGEX, '') : pathname;
+  const isCn = normalized.startsWith('/cn/');
+  const localePrefix = isCn ? '/cn' : '';
+  const withoutLocale = isCn ? normalized.slice(3) : normalized;
+
+  if (withoutLocale.startsWith('/llm/')) {
+    const docsPath = `/docs${withoutLocale.slice(4)}`;
+    const target = DOCS_REDIRECT_MAP.get(docsPath);
+    if (!target) return null;
+
+    return `${localePrefix}${target.split('#')[0].replace(/^\/docs/, '/llm')}`;
+  }
+
+  if (withoutLocale.endsWith('.md')) {
+    const docsPath = withoutLocale.slice(0, -3);
+    const target = DOCS_REDIRECT_MAP.get(docsPath);
+    if (!target) return null;
+
+    return `${localePrefix}${target.split('#')[0]}.md`;
+  }
+
+  const target = DOCS_REDIRECT_MAP.get(withoutLocale);
+  if (!target) return null;
+
+  return `${localePrefix}${target}`;
+}
+
 export function proxy(request: NextRequest) {
   const { pathname: requestPathname } = request.nextUrl;
+
+  const docsRedirect = getDocsRedirectDestination(requestPathname);
+  if (docsRedirect) {
+    const redirectUrl = new URL(docsRedirect, request.url);
+    if (request.nextUrl.search) {
+      redirectUrl.search = request.nextUrl.search;
+    }
+
+    return NextResponse.redirect(redirectUrl, 308);
+  }
 
   if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
     if (process.env.NODE_ENV === 'production') {
@@ -146,6 +191,8 @@ export const config = {
     '/cn/docs',
     '/cn/docs.md',
     '/cn/docs/:path*',
+    '/llm/:path*',
+    '/cn/llm/:path*',
     '/pricing',
     '/cn/pricing',
     '/cn/pricing.md',

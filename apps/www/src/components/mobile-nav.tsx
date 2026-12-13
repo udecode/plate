@@ -15,7 +15,7 @@ import {
 } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
 import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
-import { normalizeDocsHref } from '@/lib/docs-nav-metadata';
+import { normalizeDocsHref } from '@/lib/docs-nav-helpers';
 import { isDocsNavItemExpanded, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';

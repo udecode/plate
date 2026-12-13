@@ -12,12 +12,9 @@ import { getDocIcon } from '@/config/docs-icons';
 import { useDedupeNavItems } from '@/hooks/use-dedupe-nav-items';
 import { useLocale } from '@/hooks/useLocale';
 import {
-  getDocsCategoryGroups,
-  getDocsNavMeta,
   getLocalizedNavTitle,
   normalizeDocsHref,
-} from '@/lib/docs-nav-metadata';
-import { getRegistryMetadata } from '@/lib/registry-metadata';
+} from '@/lib/docs-nav-helpers';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
@@ -61,27 +58,8 @@ const CATEGORY_INDEX_HREFS = new Set([
   '/docs/plugins',
 ]);
 
-const COMPONENT_DESCRIPTIONS = new Map(
-  getRegistryMetadata()
-    .items.filter((item) => Boolean(item.description))
-    .map((item) => [`/docs/components/${item.name}`, item.description ?? ''])
-);
-
-COMPONENT_DESCRIPTIONS.set(
-  '/docs/components/toolbar-buttons',
-  'Install individual Plate UI toolbar buttons for fixed and floating toolbars.'
-);
-
 function getResolvedDescription(item: SidebarNavItem) {
-  if (item.description) return item.description;
-  if (!item.href) return undefined;
-
-  const normalized = normalizeDocsHref(item.href);
-
-  return (
-    getDocsNavMeta(normalized)?.description ??
-    COMPONENT_DESCRIPTIONS.get(normalized)
-  );
+  return item.description;
 }
 
 const flattenItems = (items: SidebarNavItem[]): SidebarNavItem[] => {
@@ -174,16 +152,18 @@ export function NavItemCard({
 
 export function NavItemsGrid({
   category,
+  groups: initialGroups,
   roots,
   showFilter = true,
 }: {
   category: string;
+  groups: SidebarNavItem[];
   roots?: SidebarNavItem[];
   showFilter?: boolean;
 }) {
   const [filter, setFilter] = useState('');
   const locale = useLocale();
-  const groups = useDedupeNavItems(getDocsCategoryGroups(category));
+  const groups = useDedupeNavItems(initialGroups);
   const items = useMemo(() => {
     const lastGroup = groups.at(-1);
 

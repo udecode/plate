@@ -3,7 +3,10 @@ import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
 
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
-import { getDocsRootLinks } from '@/lib/docs-page-tree';
+import {
+  getDocsCategoryGroupsWithDescriptions,
+  getDocsRootLinks,
+} from '@/lib/docs-page-tree';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = 'API';
@@ -27,6 +30,7 @@ export default function ApiPage() {
     <Suspense fallback={null}>
       <NavItemsGrid
         category="api"
+        groups={getDocsCategoryGroupsWithDescriptions('api')}
         roots={getDocsRootLinks('api')}
         showFilter={false}
       />

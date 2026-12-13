@@ -12,14 +12,9 @@ import {
   replaceMdxPrimitives,
   replaceReferenceTags,
 } from '@/lib/docs-markdown';
-import {
-  hasComponentDocsPage,
-  registryExampleSlug,
-  sourcePathToDocsRoute,
-} from '@/lib/docs-routes';
+import { hasComponentDocsPage, sourcePathToDocsRoute } from '@/lib/docs-routes';
 import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { hrefWithLocale } from '@/lib/withLocale';
-import { registryExamples } from '@/registry/registry-examples';
 import type { SidebarNavItem } from '@/types/nav';
 
 import { registryTagAsText } from '../../../tooling/scripts/build-package-docs.mjs';
@@ -512,14 +507,11 @@ async function getFrontmatterTitle(filePath: string) {
 }
 
 function checkNavRoutes(meta: DocsMeta, sourceUrls: Set<string>) {
-  const registryFallbackUrls = new Set([
-    ...registry.items
+  const registryFallbackUrls = new Set(
+    registry.items
       .filter(hasComponentDocsPage)
-      .map((item) => `/docs/components/${item.name}`),
-    ...registryExamples.map(
-      (item) => `/docs/examples/${registryExampleSlug(item.name)}`
-    ),
-  ]);
+      .map((item) => `/docs/components/${item.name}`)
+  );
 
   const navHrefs = new Set(collectMetaPageHrefs(meta.pages));
 
@@ -715,14 +707,11 @@ async function checkPlateDocsHouseStyle(
     ...collectMetaPageLabels(plitePages),
     ...collectMetaPageLabels(proPages),
   ]);
-  const registryFallbackUrls = new Set([
-    ...registry.items
+  const registryFallbackUrls = new Set(
+    registry.items
       .filter(hasComponentDocsPage)
-      .map((item) => `/docs/components/${item.name}`),
-    ...registryExamples.map(
-      (item) => `/docs/examples/${registryExampleSlug(item.name)}`
-    ),
-  ]);
+      .map((item) => `/docs/components/${item.name}`)
+  );
   const registryLinkedDocs = new Set<string>();
   for (const item of registry.items) {
     for (const doc of item.meta?.docs ?? []) {
@@ -735,7 +724,6 @@ async function checkPlateDocsHouseStyle(
     ...appOnlyDocsRoutes,
     ...registryFallbackUrls,
     ...sourceRoutes,
-    '/docs/examples/huge-document',
   ]);
   const registryFiles = new Map(
     registry.items.map((item) => [

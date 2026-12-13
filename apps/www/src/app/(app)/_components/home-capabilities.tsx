@@ -103,7 +103,7 @@ const CAPABILITIES: ReadonlyArray<{
       en: 'Self-hostable native sync, presence cursors, offline replay, Cloudflare DO rooms, and end-to-end encrypted relays.',
     },
     docs: [
-      { path: '/docs/examples/collaboration-example' },
+      { path: '/docs/sync' },
       { label: 'Local sync', path: '/docs/local-sync' },
     ],
     id: 'collaboration',
@@ -125,7 +125,7 @@ const CAPABILITIES: ReadonlyArray<{
       cn: '一次编写，输出 Outlook/Gmail 邮件 HTML、DOCX、Markdown 与可验证的合规 PDF。',
       en: 'Write once and export to Outlook/Gmail HTML, DOCX, Markdown, and signed compliance PDFs.',
     },
-    docs: [{ path: '/docs/examples/export' }],
+    docs: [{ path: '/docs/serializing' }],
     id: 'export',
     title: {
       cn: 'EmailPress 与多格式导出',

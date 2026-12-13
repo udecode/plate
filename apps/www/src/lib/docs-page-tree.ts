@@ -8,15 +8,30 @@ import type React from 'react';
 import {
   type DocsCategory,
   foldNestedNavItems,
+  getDocsCategoryGroups,
   getDocsNavMeta,
   getDocsSectionTitleCn,
   getSidebarSectionCategory,
   normalizeDocsHref,
 } from '@/lib/docs-nav-metadata';
 import type { DocsSidebar } from '@/lib/docs-sidebar';
+import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { source } from '@/lib/source';
 import { hrefWithLocale } from '@/lib/withLocale';
 import type { SidebarNavItem } from '@/types/nav';
+
+const COMPONENT_DESCRIPTIONS = new Map<string, string>([
+  ...getRegistryMetadata()
+    .items.filter((item) => Boolean(item.description))
+    .map((item): [string, string] => [
+      `/docs/components/${item.name}`,
+      item.description ?? '',
+    ]),
+  [
+    '/docs/components/toolbar-buttons',
+    'Install individual Plate UI toolbar buttons for fixed and floating toolbars.',
+  ],
+]);
 
 function nodeNameToString(name: React.ReactNode) {
   if (typeof name === 'string') return name;
@@ -170,6 +185,70 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
     },
     nested,
   };
+}
+
+function stripNavItemMetadata(item: SidebarNavItem): SidebarNavItem {
+  const { description: _d, keywords: _k, items, ...rest } = item;
+
+  return items ? { ...rest, items: items.map(stripNavItemMetadata) } : rest;
+}
+
+export function getDocsNavSidebar(locale = 'en'): DocsSidebar {
+  const sidebar = getDocsSidebar(locale);
+
+  return {
+    main: {
+      ...sidebar.main,
+      sections: sidebar.main.sections.map(stripNavItemMetadata),
+    },
+    nested: sidebar.nested.map((root) => ({
+      ...root,
+      sections: root.sections.map(stripNavItemMetadata),
+    })),
+  };
+}
+
+export function resolveDocsDescription(href: string, locale = 'en') {
+  const normalized = normalizeDocsHref(href);
+  const slug =
+    normalized === '/docs'
+      ? []
+      : normalized.replace(/^\/docs\//, '').split('/');
+  const page =
+    locale === 'cn'
+      ? (source.getPage(slug, 'cn') ?? source.getPage(slug, 'en'))
+      : source.getPage(slug, 'en');
+
+  return (
+    page?.data.description ??
+    getDocsNavMeta(normalized)?.description ??
+    COMPONENT_DESCRIPTIONS.get(normalized)
+  );
+}
+
+function enrichNavItemsWithDescriptions(
+  items: SidebarNavItem[],
+  locale: string
+): SidebarNavItem[] {
+  return items.map((item) => ({
+    ...item,
+    description:
+      item.description ??
+      (item.href ? resolveDocsDescription(item.href, locale) : undefined),
+    ...(item.items
+      ? { items: enrichNavItemsWithDescriptions(item.items, locale) }
+      : {}),
+  }));
+}
+
+export function getDocsCategoryGroupsWithDescriptions(
+  category: DocsCategory,
+  locale = 'en'
+): SidebarNavItem[] {
+  return enrichNavItemsWithDescriptions(
+    getDocsCategoryGroups(category),
+    locale
+  );
 }
 
 export function getDocsRootLinks(category: DocsCategory, locale = 'en') {

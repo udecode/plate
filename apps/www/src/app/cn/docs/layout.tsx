@@ -2,7 +2,7 @@ import { Suspense, type CSSProperties } from 'react';
 
 import { DocsNav } from '@/components/docs-nav';
 import { SidebarProvider } from '@/components/ui/sidebar';
-import { getDocsSidebar } from '@/lib/docs-page-tree';
+import { getDocsNavSidebar } from '@/lib/docs-page-tree';
 
 // Reuse the same layout as (app)/docs
 export default function CNDocsLayout({
@@ -11,7 +11,7 @@ export default function CNDocsLayout({
   children: React.ReactNode;
 }) {
   // CN docs fall back to English MDX; DocsNav localizes labels and hrefs.
-  const sidebar = getDocsSidebar();
+  const sidebar = getDocsNavSidebar();
 
   return (
     <div className="container-wrapper flex flex-1 flex-col px-0">

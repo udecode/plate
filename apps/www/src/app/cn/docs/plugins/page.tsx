@@ -3,6 +3,7 @@ import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
 
 import { NavItemsGrid } from '@/app/(app)/docs/[[...slug]]/nav-items-grid';
+import { getDocsCategoryGroupsWithDescriptions } from '@/lib/docs-page-tree';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = '插件';
@@ -24,7 +25,10 @@ export const metadata: Metadata = {
 export default function CNPluginsPage() {
   return (
     <Suspense fallback={null}>
-      <NavItemsGrid category="plugin" />
+      <NavItemsGrid
+        category="plugin"
+        groups={getDocsCategoryGroupsWithDescriptions('plugin', 'cn')}
+      />
     </Suspense>
   );
 }

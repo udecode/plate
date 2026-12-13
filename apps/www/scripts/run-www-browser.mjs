@@ -44,7 +44,7 @@ const WARMUP_FAMILIES = [
     pattern: /['"`]\/blocks\/[a-zA-Z0-9/_-]+/u,
   },
   {
-    canonical: '/docs/examples/version-history',
+    canonical: '/docs/diff',
     family: '/docs',
     pattern: /['"`]\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },

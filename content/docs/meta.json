@@ -259,7 +259,6 @@
         "title": "Plate Pro",
         "titleCn": "Plate Pro",
         "label": "Pro",
-        "description": "Ship production workspaces with Space, Paper, Plate Agent, 20 copy-owned @plate-pro/* modules, and deploy skills.",
         "keywords": [
           "pro",
           "space",
@@ -272,7 +271,6 @@
       "/docs/pro/installation": {
         "title": "Installation",
         "titleCn": "安装",
-        "description": "Configure your PLATE_API_KEY, components.json registry, 3-way plate sync upgrades, and plate-plus GitHub access.",
         "keywords": [
           "pro",
           "installation",
@@ -284,7 +282,6 @@
       "/docs/pro/templates": {
         "title": "Templates",
         "titleCn": "模板",
-        "description": "Clone and deploy the 3 standalone Space, Paper, and Plate Agent production web templates.",
         "keywords": [
           "space",
           "paper",
@@ -297,7 +294,6 @@
         "title": "Plate Business",
         "titleCn": "Plate Business",
         "label": "Business",
-        "description": "Enforce self-hosted server security boundaries, run 63 must-fail security canaries, and gate PRs with plate verify CI.",
         "keywords": [
           "business",
           "security",
@@ -310,7 +306,6 @@
       "/docs/license": {
         "title": "License",
         "titleCn": "许可证",
-        "description": "Review MIT open-source terms, Plate Pro and Business commercial licenses, and Founding Plus lifetime access.",
         "keywords": [
           "license",
           "mit",
@@ -353,7 +348,6 @@
       "/docs/migration-v54": {
         "title": "Upgrade to v54",
         "titleCn": "升级到 v54",
-        "description": "Upgrade a Plate v53 app from @platejs/* packages to platejs v54 using the automated codemod, package map, and incremental npm aliasing.",
         "keywords": [
           "migration",
           "upgrade",
@@ -365,7 +359,6 @@
       },
       "/docs/upload": {
         "titleCn": "上传文件",
-        "description": "Upload local files with UploadPlugin and the Files SDK.",
         "keywords": [
           "files",
           "upload",
@@ -414,7 +407,6 @@
       "/docs/timeline": {
         "title": "Timeline",
         "titleCn": "时间轴",
-        "description": "Drive deterministic 60-fps keyframe timelines and layout-stable node and toolbar anchor measurements in Plate.",
         "keywords": [
           "timeline",
           "animation",
@@ -428,12 +420,10 @@
         "titleCn": "从右到左"
       },
       "/docs/performance": {
-        "titleCn": "性能",
-        "description": "Compare Plate and Slate on a large document."
+        "titleCn": "性能"
       },
       "/docs/comparison": {
         "titleCn": "对比",
-        "description": "Compare Plate against Tiptap, Lexical, Slate, TinyMCE, CKEditor 5, BlockNote, Quill, and SuperDoc by architecture, licensing, and pricing.",
         "keywords": [
           "comparison",
           "alternatives",
@@ -449,7 +439,6 @@
       },
       "/docs/mobile": {
         "titleCn": "Mobile WebView",
-        "description": "Embed a Plate editor in Expo, React Native, SwiftUI, Android, or Flutter through a typed JSON postMessage bridge.",
         "keywords": [
           "mobile",
           "react-native",
@@ -460,12 +449,10 @@
         ]
       },
       "/docs/html": {
-        "titleCn": "HTML",
-        "description": "Copy paste from HTML to Plate."
+        "titleCn": "HTML"
       },
       "/docs/markdown": {
-        "titleCn": "Markdown",
-        "description": "Copy paste from Markdown to Plate."
+        "titleCn": "Markdown"
       },
       "/docs/form": {
         "titleCn": "表单"
@@ -496,7 +483,6 @@
       "/docs/ai": {
         "title": "AI",
         "titleCn": "AI",
-        "description": "AI menu with commands, streaming responses in a preview or directly into the editor.",
         "keywords": [
           "ai"
         ]
@@ -504,7 +490,6 @@
       "/docs/agent-memory": {
         "title": "Agent Memory",
         "titleCn": "智能体记忆",
-        "description": "Scope Project instructions and files, inspect or confirm persistent agent memories with provenance citations, toggle Incognito zero-persistence mode, and fork thread branches.",
         "keywords": [
           "ai",
           "agent",
@@ -516,14 +501,12 @@
       },
       "/docs/copilot": {
         "titleCn": "Copilot",
-        "description": "Render AI suggestions ghost text as you type.",
         "keywords": [
           "ai"
         ]
       },
       "/docs/live-block": {
         "titleCn": "实时块 (Live Blocks)",
-        "description": "CSP-safe interactive Generative UI blocks with collaborative CRDT state, AI SpecStream streaming, and zero-JS static export.",
         "keywords": [
           "ai",
           "generative ui",
@@ -537,12 +520,10 @@
           "ai",
           "chat",
           "prompt input"
-        ],
-        "description": "Build chat message inputs with inline @ mention chips, ghost completion, Queue & Steer while streaming, and Quote-to-Composer chips."
+        ]
       },
       "/docs/comment": {
         "titleCn": "评论",
-        "description": "Attach application-owned comment threads to durable editor ranges.",
         "keywords": [
           "annotations"
         ]
@@ -552,45 +533,38 @@
         "keywords": [
           "collaboration",
           "review"
-        ],
-        "description": "Review each block's comments and suggestions in Floating Discussion."
+        ]
       },
       "/docs/suggestion": {
         "title": "Suggestion",
         "titleCn": "建议",
-        "description": "Record proposed document edits for review.",
         "keywords": [
           "editing"
         ]
       },
       "/docs/basic-blocks": {
         "titleCn": "Basic Blocks",
-        "description": "Enhance your editor with essential formatting elements.",
         "keywords": [
           "element"
         ]
       },
       "/docs/blockquote": {
-        "description": "Create blockquotes to emphasize important information.",
         "keywords": [
           "element"
         ]
       },
       "/docs/heading": {
-        "description": "Create headings of various levels to structure content.",
         "keywords": [
           "element"
         ]
       },
       "/docs/horizontal-rule": {
-        "description": "Visually divide and organize content sections with a horizontal line.",
         "keywords": [
           "element"
         ]
       },
       "/docs/board": {
         "titleCn": "白板",
-        "description": "Place notes, shapes, arrows, frames and pen lines on a whiteboard block.",
         "keywords": [
           "element",
           "whiteboard",
@@ -599,7 +573,6 @@
       },
       "/docs/deck": {
         "titleCn": "演示文稿",
-        "description": "Present structured documents and board frames as a live slide deck with speaker notes and 16:9 print export.",
         "keywords": [
           "element",
           "deck",
@@ -610,7 +583,6 @@
       },
       "/docs/ink": {
         "titleCn": "墨迹",
-        "description": "Pen markup over document text and media with 1-tap Send to the document agent.",
         "keywords": [
           "element",
           "ink",
@@ -621,42 +593,36 @@
       },
       "/docs/callout": {
         "titleCn": "Callout",
-        "description": "Highlight important information or add special notes.",
         "keywords": [
           "element"
         ]
       },
       "/docs/code-block": {
         "titleCn": "Code Block",
-        "description": "Display code with syntax highlighting.",
         "keywords": [
           "element"
         ]
       },
       "/docs/column": {
         "titleCn": "Column",
-        "description": "Add columns to your document.",
         "keywords": [
           "element"
         ]
       },
       "/docs/date": {
         "titleCn": "Date",
-        "description": "Insert and format dates in your document.",
         "keywords": [
           "element"
         ]
       },
       "/docs/equation": {
         "titleCn": "Equation",
-        "description": "Enables the insertion and rendering of LaTeX equations in your editor.",
         "keywords": [
           "element"
         ]
       },
       "/docs/field": {
         "titleCn": "字段",
-        "description": "Add typed blanks that one role fills, with conditions on other fields.",
         "experimental": true,
         "keywords": [
           "element",
@@ -666,208 +632,149 @@
       },
       "/docs/link": {
         "titleCn": "Link",
-        "description": "Insert and manage hyperlinks.",
         "keywords": [
           "element"
         ]
       },
       "/docs/media": {
         "titleCn": "Media",
-        "description": "Embed medias like videos or tweets into your document.",
         "keywords": [
           "element"
         ]
       },
       "/docs/mention": {
-        "description": "Enable autocompletion for user mentions.",
         "label": "Element"
       },
       "/docs/reference": {
-        "description": "Insert rename-safe wikilinks, backlinks, hover transclusion cards, and version-pinned citations.",
         "label": "Element"
       },
       "/docs/table": {
         "titleCn": "Table",
-        "description": "Organize and display data in a structured and resizable tabular format.",
         "keywords": [
           "element"
         ]
       },
       "/docs/toc": {
         "titleCn": "Table of Contents",
-        "description": "Renders a table of contents element with clickable links to headings in the document.",
         "keywords": [
           "element"
         ]
       },
       "/docs/footnote": {
         "titleCn": "Footnote",
-        "description": "Parse and edit GFM footnote references and definitions as dedicated nodes.",
         "keywords": [
           "element"
         ]
       },
       "/docs/details": {
         "titleCn": "详细信息",
-        "description": "Add semantic disclosure blocks with editable summaries.",
         "keywords": [
           "element"
         ]
       },
       "/docs/basic-marks": {
         "title": "Marks",
-        "titleCn": "Marks",
-        "description": "Set of essential text formatting options."
+        "titleCn": "Marks"
       },
       "/docs/bold": {
         "titleCn": "Bold",
-        "description": "Apply bold formatting to emphasize important text.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/italic": {
         "titleCn": "Italic",
-        "description": "Apply italic formatting for emphasis or stylistic purposes.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/underline": {
         "titleCn": "Underline",
-        "description": "Apply underline formatting to text.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/code": {
         "titleCn": "Code",
-        "description": "Format inline code snippets and technical terms.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/highlight": {
         "titleCn": "Highlight",
-        "description": "Highlight important text with background colors.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/kbd": {
         "titleCn": "Keyboard Input",
-        "description": "Display keyboard shortcuts and key combinations.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/strikethrough": {
         "titleCn": "Strikethrough",
-        "description": "Apply strikethrough formatting to indicate deleted content.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/subscript": {
         "titleCn": "Subscript",
-        "description": "Format text as subscript for mathematical expressions.",
         "keywords": [
           "leaf"
         ]
       },
       "/docs/superscript": {
         "titleCn": "Superscript",
-        "description": "Format text as superscript for mathematical expressions.",
         "keywords": [
           "leaf"
         ]
       },
-      "/docs/font": {
-        "description": "Set font styles to your content."
-      },
-      "/docs/line-height": {
-        "description": "Set block line height, paragraph spacing, and pagination flow controls."
-      },
-      "/docs/paragraph-borders": {
-        "description": "Style blocks with paragraph borders and full-width block shading."
-      },
-      "/docs/text-align": {
-        "description": "Align your content to different positions."
-      },
       "/docs/indent": {
-        "titleCn": "Indent",
-        "description": "Customize text indentation."
+        "titleCn": "Indent"
       },
       "/docs/list": {
-        "titleCn": "List",
-        "description": "Turn any block into a list item."
-      },
-      "/docs/exit-break": {
-        "description": "Exit a large block using a shortcut."
-      },
-      "/docs/single-block": {
-        "description": "Restrict the editor to a single block."
-      },
-      "/docs/trailing-block": {
-        "description": "Ensure a trailing block is always present in the document."
+        "titleCn": "List"
       },
       "/docs/autoformat": {
-        "titleCn": "Autoformat",
-        "description": "Apply formatting automatically using shortcodes."
+        "titleCn": "Autoformat"
       },
       "/docs/block-menu": {
-        "titleCn": "Block Menu",
-        "description": "Provides quick access to block-specific actions."
+        "titleCn": "Block Menu"
       },
       "/docs/block-placeholder": {
-        "titleCn": "Block Placeholder",
-        "description": "Show placeholder when a block is empty."
+        "titleCn": "Block Placeholder"
       },
       "/docs/combobox": {
-        "titleCn": "Combobox",
-        "description": "Utilities for adding combobox to your editor."
-      },
-      "/docs/emoji": {
-        "description": "Insert emoji inline."
-      },
-      "/docs/slash-command": {
-        "description": "Slash command menu for quick insertion of various content types."
+        "titleCn": "Combobox"
       },
       "/docs/selection": {
         "titleCn": "选择"
       },
       "/docs/dnd": {
-        "titleCn": "Drag & Drop",
-        "description": "Allows movement of blocks, such as paragraph or tables, within the editor."
+        "titleCn": "Drag & Drop"
       },
       "/docs/navigation-feedback": {
-        "titleCn": "Navigation Feedback",
-        "description": "Flash the landed target after TOC, footnote, search, or custom navigation jumps."
+        "titleCn": "Navigation Feedback"
       },
       "/docs/lint": {
-        "titleCn": "文本检查",
-        "description": "Check text blocks with your own rules and fix findings from a popover or a list."
+        "titleCn": "文本检查"
       },
       "/docs/tabbable": {
-        "titleCn": "Tabbable",
-        "description": "Maintain a consistent tab order for tabbable elements."
+        "titleCn": "Tabbable"
       },
       "/docs/toolbar": {
-        "titleCn": "Toolbar",
-        "description": "Add a toolbar to your editor."
+        "titleCn": "Toolbar"
       },
       "/docs/sync": {
-        "titleCn": "实时同步",
-        "description": "Collaborate with others in a single document."
+        "titleCn": "实时同步"
       },
       "/docs/multi-select": {
         "titleCn": "Multi Select",
-        "description": "A rich multi-select editor.",
         "label": "Editor"
       },
       "/docs/docx": {
-        "titleCn": "DOCX",
-        "description": "Paste from Word, import DOCX files, and export to Word."
+        "titleCn": "DOCX"
       },
       "/docs/components": {
         "title": "Components",
@@ -876,138 +783,53 @@
       "/docs/components/ai-menu": {
         "titleCn": "AI Menu"
       },
-      "/docs/components/ai-toolbar-button": {
-        "titleCn": "AI Toolbar Button"
-      },
-      "/docs/components/align-toolbar-button": {
-        "titleCn": "Align Toolbar Button"
-      },
       "/docs/components/block-menu": {
         "titleCn": "Block Menu"
       },
-      "/docs/components/import-toolbar-button": {
-        "titleCn": "Import Toolbar Button"
-      },
-      "/docs/components/export-toolbar-button": {
-        "titleCn": "Export Toolbar Button",
-        "description": "A toolbar button for exporting editor content to HTML, Markdown, or Word."
-      },
       "/docs/components/caption": {
-        "titleCn": "Caption",
-        "description": "A text field for adding captions to media elements."
-      },
-      "/docs/components/font-color-toolbar-button": {
-        "titleCn": "Font Color Toolbar Button"
-      },
-      "/docs/components/comment-toolbar-button": {
-        "titleCn": "Comment Toolbar Button",
-        "description": "A toolbar button for adding inline comments."
+        "titleCn": "Caption"
       },
       "/docs/components/dnd": {
-        "titleCn": "Drag and Drop",
-        "description": "A block wrapper with a drag handle for moving editor blocks."
+        "titleCn": "Drag and Drop"
       },
       "/docs/components/editor": {
-        "titleCn": "Editor",
-        "description": "A container for the editor content and styling."
+        "titleCn": "Editor"
       },
       "/docs/components/select-editor": {
         "titleCn": "Select Editor"
       },
       "/docs/components/prompt-editor": {
-        "titleCn": "Prompt Editor",
-        "description": "A chat message field that holds @ chips."
-      },
-      "/docs/components/emoji-toolbar-button": {
-        "titleCn": "Emoji Toolbar Button"
+        "titleCn": "Prompt Editor"
       },
       "/docs/components/fixed-toolbar": {
-        "titleCn": "Fixed Toolbar",
-        "description": "A fixed toolbar that stays at the top of the editor."
+        "titleCn": "Fixed Toolbar"
       },
       "/docs/components/floating-toolbar": {
-        "titleCn": "Floating Toolbar",
-        "description": "A contextual toolbar that appears over selected text."
+        "titleCn": "Floating Toolbar"
       },
       "/docs/components/copilot": {
         "titleCn": "Copilot"
       },
-      "/docs/components/history-toolbar-button": {
-        "titleCn": "History Toolbar Button"
-      },
-      "/docs/components/list-toolbar-button": {
-        "titleCn": "List Toolbar Button",
-        "description": "Toolbar controls for bulleted, numbered, and task lists."
-      },
-      "/docs/components/indent-toolbar-button": {
-        "titleCn": "Indent Toolbar Buttons"
-      },
       "/docs/components/inline-combobox": {
         "titleCn": "Inline Combobox"
       },
-      "/docs/components/insert-toolbar-button": {
-        "titleCn": "Insert Toolbar Button"
-      },
-      "/docs/components/line-height-toolbar-button": {
-        "titleCn": "Line Height Toolbar Button"
-      },
-      "/docs/components/clear-formatting-toolbar-button": {
-        "titleCn": "Clear Formatting Toolbar Button"
-      },
-      "/docs/components/format-painter-toolbar-button": {
-        "titleCn": "Format Painter Toolbar Button"
-      },
       "/docs/components/link": {
-        "titleCn": "Link",
-        "description": "A link element with a floating editing interface."
-      },
-      "/docs/components/link-toolbar-button": {
-        "titleCn": "Link Toolbar Button"
-      },
-      "/docs/components/mark-toolbar-button": {
-        "titleCn": "Mark Toolbar Button"
+        "titleCn": "Link"
       },
       "/docs/components/media-toolbar": {
         "titleCn": "Media Toolbar"
       },
-      "/docs/components/media-toolbar-button": {
-        "titleCn": "Media Toolbar Button"
-      },
       "/docs/components/media": {
-        "titleCn": "Media",
-        "description": "Show toast notifications for media uploads."
-      },
-      "/docs/components/mode-toolbar-button": {
-        "titleCn": "Mode Toolbar Button"
-      },
-      "/docs/components/more-toolbar-button": {
-        "titleCn": "More Toolbar Button"
+        "titleCn": "Media"
       },
       "/docs/components/resize-handle": {
         "titleCn": "Resize Handle"
       },
-      "/docs/components/table-toolbar-button": {
-        "titleCn": "Table Toolbar Button"
-      },
-      "/docs/components/details-toolbar-button": {
-        "titleCn": "详细信息工具栏按钮"
-      },
-      "/docs/components/turn-into-toolbar-button": {
-        "titleCn": "Turn Into Toolbar Button"
-      },
       "/docs/components/remote-cursor-overlay": {
-        "titleCn": "Remote Cursor Overlay",
-        "description": "A cursor overlay to display multiplayer cursors for collaborative sync."
+        "titleCn": "Remote Cursor Overlay"
       },
       "/docs/components/toolbar": {
         "titleCn": "Toolbar"
-      },
-      "/docs/components/suggestion-toolbar-button": {
-        "titleCn": "Suggestion Toolbar Button"
-      },
-      "/docs/components#node-components": {
-        "title": "Node Components",
-        "titleCn": "节点组件"
       },
       "/docs/components/ai": {
         "titleCn": "AI"
@@ -1032,13 +854,11 @@
       },
       "/docs/components/comment": {
         "title": "Comments UI",
-        "titleCn": "Comments UI",
-        "description": "Application-owned comment threads attached to durable editor ranges."
+        "titleCn": "Comments UI"
       },
       "/docs/components/suggestion": {
         "title": "Suggestion",
-        "titleCn": "Suggestion",
-        "description": "A text component for suggestion."
+        "titleCn": "Suggestion"
       },
       "/docs/components/date": {
         "titleCn": "Date"
@@ -1046,19 +866,11 @@
       "/docs/components/math": {
         "titleCn": "Math"
       },
-      "/docs/components/equation-toolbar-button": {
-        "titleCn": "Equation Toolbar Button"
-      },
       "/docs/components/emoji": {
-        "titleCn": "Emoji",
-        "description": "An input component for emoji search and insertion."
-      },
-      "/docs/components/font-size-toolbar-button": {
-        "titleCn": "Font Size Toolbar Button"
+        "titleCn": "Emoji"
       },
       "/docs/components/footnote": {
-        "titleCn": "Footnote",
-        "description": "Inline footnote references, definitions, and input UI."
+        "titleCn": "Footnote"
       },
       "/docs/components/heading": {
         "titleCn": "Heading"
@@ -1097,12 +909,10 @@
         "titleCn": "Paragraph"
       },
       "/docs/components/find": {
-        "titleCn": "查找",
-        "description": "Search editable text with transient highlights and keyboard navigation."
+        "titleCn": "查找"
       },
       "/docs/components/lint": {
-        "titleCn": "文本检查",
-        "description": "Lint kit with example rules, severity underlines and a caret popover with fixes."
+        "titleCn": "文本检查"
       },
       "/docs/components/slash": {
         "titleCn": "Slash Command"
@@ -1116,65 +926,9 @@
       "/docs/components/details": {
         "titleCn": "详细信息"
       },
-      "/docs/examples": {
-        "title": "Overview",
-        "titleCn": "概览"
-      },
-      "/docs/examples/html-export": {
-        "title": "HTML Export",
-        "titleCn": "HTML 导出",
-        "description": "Export editor content to HTML."
-      },
-      "/docs/examples/export": {
-        "titleCn": "导出",
-        "description": "Export a Plate document to a file."
-      },
-      "/docs/examples/server-side": {
-        "title": "Server-Side",
-        "titleCn": "服务端",
-        "description": "Server-side rendering."
-      },
-      "/docs/examples/version-history": {
-        "titleCn": "版本历史",
-        "description": "Show a diff of two different points in a Plate document's history."
-      },
-      "/docs/examples/merge": {
-        "description": "Merge diverged document drafts with conflict resolution and direct apply.",
-        "title": "Merge",
-        "titleCn": "三方合并"
-      },
-      "/docs/examples/editable-voids": {
-        "title": "Editable Voids Demo",
-        "titleCn": "Editable Voids"
-      },
-      "/docs/examples/huge-document": {
-        "titleCn": "大型文档",
-        "description": "Compare Plate performance on a large document."
-      },
-      "/docs/examples/hundreds-editors": {
-        "titleCn": "数百个编辑器",
-        "description": "Render hundreds of editors."
-      },
-      "/docs/examples/markdown-streaming": {
-        "title": "Markdown Streaming",
-        "titleCn": "Markdown 流式",
-        "description": "Streaming markdown to editor."
-      },
-      "/docs/examples/preview-markdown": {
-        "titleCn": "Markdown 预览",
-        "description": "Decorate texts with markdown preview."
-      },
-      "/docs/examples/collaboration-example": {
-        "title": "Collaboration Demo",
-        "titleCn": "协作演示",
-        "description": "Collaborative editing."
-      },
       "/docs/api": {
         "title": "Overview",
         "titleCn": "概览"
-      },
-      "/docs/api/plate": {
-        "description": "Plate API."
       },
       "/docs/api/editor-api": {
         "title": "Editor API",
@@ -1222,8 +976,7 @@
       },
       "/docs/api/core": {
         "title": "Plate Core",
-        "titleCn": "Plate 核心",
-        "description": "Core utilities for Plate."
+        "titleCn": "Plate 核心"
       },
       "/docs/api/core/plate-components": {
         "titleCn": "Plate 组件"
@@ -1242,12 +995,10 @@
       },
       "/docs/api/utils": {
         "title": "Plate Utils",
-        "titleCn": "Plate 工具",
-        "description": "Additional utilities for Plate."
+        "titleCn": "Plate 工具"
       },
       "/docs/api/resizable": {
-        "titleCn": "Resizable",
-        "description": "API reference for platejs/react"
+        "titleCn": "Resizable"
       },
       "/docs/locations": {
         "titleCn": "位置"
@@ -1281,8 +1032,7 @@
       },
       "/docs/pagination": {
         "titleCn": "分页",
-        "experimental": true,
-        "description": "Render a Plate editor on measured pages with zero-remount Pageless and Paged switching."
+        "experimental": true
       },
       "/docs/annotations": {
         "titleCn": "注释"
@@ -1312,55 +1062,28 @@
         "titleCn": "工具栏按钮"
       },
       "/docs/collaboration": {
-        "description": "Combine real-time sync, comments, suggestions, authored changes, and block locks in one collaborative editor.",
         "title": "Collaboration",
         "titleCn": "协作"
       },
       "/docs/ai-agents": {
-        "description": "Build inline Ask AI, sidebar agent chat, headless server agents, and WebMCP editor tools.",
         "title": "AI & Editor Agents",
         "titleCn": "AI 与编辑器智能体"
       },
       "/docs/find": {
-        "description": "Search and replace editable text across every content root with transient highlights and keyboard navigation.",
         "title": "Find",
         "titleCn": "查找与替换"
       },
       "/docs/non-printing": {
-        "description": "Toggle view-only formatting marks for spaces, tabs, soft line breaks, paragraph endings, and manual breaks without mutating the document.",
         "title": "Non-Printing Characters",
         "titleCn": "不可见字符"
       },
       "/docs/local-sync": {
-        "description": "Persist documents offline with lock-free storage adapters, causal oplogs, cold three-way merge, and WebCrypto E2EE.",
         "title": "Local Sync",
         "titleCn": "本地同步"
       },
       "/docs/workspace": {
-        "description": "Manage multi-document workspaces, backlink graphs, cross-document indexes, atomic transactions, and Shape partial sync.",
         "title": "Workspace",
         "titleCn": "工作区"
-      },
-      "/docs/format-blocks": {
-        "description": "Add inline status pills, reusable Building Blocks, and Match doc format or Match writing style suggestions with copied Plate UI."
-      },
-      "/docs/agent-automations": {
-        "description": "Author agent skills, schedule recurring agent tasks that write tracked suggestions, and approve risky tool calls with copied Plate UI."
-      },
-      "/docs/deep-research": {
-        "description": "Confirm an editable research plan, stream multi-step source progress with Effort and Persistent budgets, and co-edit reports with snippet-verified web and workspace citations."
-      },
-      "/docs/doc-share": {
-        "description": "Add role-scoped document sharing, suggest-only Commenter locks, comment tasks, named version history, and two-doc compare with copied Plate UI."
-      },
-      "/docs/lock": {
-        "description": "Lock chosen blocks against edits, deletion, and drag while keeping text selectable and inline fields fillable."
-      },
-      "/docs/clear-formatting": {
-        "description": "Remove text and block styles from a selection."
-      },
-      "/docs/format-painter": {
-        "description": "Copy the look of one piece of text onto another."
       }
     },
     "sections": {

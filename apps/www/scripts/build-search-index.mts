@@ -20,7 +20,7 @@ import {
 import type { AdvancedIndex } from 'fumadocs-core/search/server';
 import { loader, type MetaData, type PageData } from 'fumadocs-core/source';
 
-import { normalizeDocsHref } from '@/lib/docs-nav-metadata';
+import { normalizeDocsHref } from '@/lib/docs-nav-helpers';
 import {
   cleanStructuredData,
   DOCS_SEARCH_API_ANCHORS_FILE,
@@ -63,6 +63,7 @@ const hashInputFiles = [
   join(appRoot, 'scripts/build-search-index.mts'),
   join(appRoot, 'src/lib/docs-search.ts'),
   join(appRoot, 'src/lib/docs-sidebar.ts'),
+  join(appRoot, 'src/lib/docs-nav-helpers.ts'),
   join(appRoot, 'src/lib/docs-nav-metadata.ts'),
 ];
 

@@ -23,7 +23,7 @@ import { useActivePageToc } from '@/lib/docs-active-toc';
 import {
   getLocalizedNavTitle,
   normalizeDocsHref,
-} from '@/lib/docs-nav-metadata';
+} from '@/lib/docs-nav-helpers';
 import {
   DOCS_NAV_SCROLL_KEY,
   restoreDocsNavScroll,

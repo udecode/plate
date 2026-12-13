@@ -214,7 +214,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/examples/export', title: 'Export' }],
+      docs: [{ route: '/docs/serializing', title: 'Import & Export' }],
       examples: ['export-demo', 'docx-demo'],
     },
     name: 'export-toolbar-button',

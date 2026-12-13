@@ -2,7 +2,7 @@ import {
   type DocsCategory,
   getSidebarSectionCategory,
   normalizeDocsHref,
-} from '@/lib/docs-nav-metadata';
+} from '@/lib/docs-nav-helpers';
 import type { SidebarNavItem } from '@/types/nav';
 
 export type DocsSidebarLane =

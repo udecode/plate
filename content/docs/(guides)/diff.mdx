@@ -79,7 +79,7 @@ if (prepared.kind === "ready") {
 - `prepareDiff` checks comparison integrity, schema identity, element IDs, and `requiredChangeIds` closure (capturing `{ epoch, version }` when `editor` is attached to a synced room), returning `{ kind: "ready", diff }` or `{ kind: "blocked", reason }`.
 - `applyDiff` checks room availability, write policy, and exact baseline (`schema`, `document`, `envelope`), remints newly introduced element IDs through the live editor, preserves live document `meta` and `records`, and commits in one undoable step. When attached to a connected synced room with zero unsent edits, `applyDiff` settles atomically through a conditional-head commit and returns `{ kind: "stale", reason: "room-head" }` if the room moved concurrently or local edits are still unsent. It returns `{ kind: "blocked", reason: "room-unavailable" }` when a synced room is disconnected, stopped, or not yet caught up, and `{ kind: "blocked", reason: "write-policy" }` on read-only or proposing views.
 
-See the interactive [Version History demo](/docs/examples/version-history) for Unified and Split `<DocumentDiff>` inspection, unchanged-section collapsing, keyboard hunk stepping (`F7` / `Shift+F7` and `Mod+Alt+[` / `Mod+Alt+]`), and selective group restore.
+Open the standalone [Version History demo](/blocks/version-history-demo) for Unified and Split `<DocumentDiff>` inspection, unchanged-section collapsing, keyboard hunk stepping (`F7` / `Shift+F7` and `Mod+Alt+[` / `Mod+Alt+]`), and selective group restore.
 
 ## Three-way merge
 
@@ -105,7 +105,7 @@ Disjoint edits merge automatically (honoring schema-declared text-mark `expand` 
 
 <ComponentPreview name="merge-demo" height="900px" caption="Resolve three-way merge conflicts between the live document and an incoming draft, then apply in one undoable step." />
 
-See the interactive [Merge demo](/docs/examples/merge) for `<MergeView>` live preview conflict highlights, inline word-level conflict diffs, bulk resolution, keyboard stepping (`F7` / `Shift+F7`), conflict cards (**Keep current**, **Take incoming**, **Keep both**, **Custom**), and streaming drafts.
+Open the standalone [Merge demo](/blocks/merge-demo) for `<MergeView>` live preview conflict highlights, inline word-level conflict diffs, bulk resolution, keyboard stepping (`F7` / `Shift+F7`), conflict cards (**Keep current**, **Take incoming**, **Keep both**, **Custom**), and streaming drafts.
 
 ## Choose between direct diff and suggestions
 

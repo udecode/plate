@@ -12,13 +12,12 @@ import { DocContent } from '@/app/(app)/docs/[[...slug]]/doc-content';
 import { ComponentProps } from '@/components/api-reference';
 import { Callout } from '@/components/callout';
 import { ComponentInstallation } from '@/components/component-installation';
-import { ComponentPreview } from '@/components/component-preview';
 import { mdxComponents } from '@/components/mdx-components';
 import { MdxProvider } from '@/components/mdx-provider';
 import { absoluteUrl } from '@/lib/absoluteUrl';
 import { getDocsSidebar, getPagerForDoc } from '@/lib/docs-page-tree';
 import { selectDocsSidebar } from '@/lib/docs-sidebar';
-import { hasComponentDocsPage, registryExampleSlug } from '@/lib/docs-routes';
+import { hasComponentDocsPage } from '@/lib/docs-routes';
 import {
   getDocsNavMeta,
   normalizeDocsHref,
@@ -98,14 +97,9 @@ function localizeDocsUrl(url: string, locale: DocsLocale) {
 }
 
 function getRegistryStaticParams() {
-  return [
-    ...componentDocs.map((item) => ({
-      slug: ['components', item.name],
-    })),
-    ...registryExamples.map((item) => ({
-      slug: ['examples', registryExampleSlug(item.name)],
-    })),
-  ];
+  return componentDocs.map((item) => ({
+    slug: ['components', item.name],
+  }));
 }
 
 function getRegistryFile({
@@ -121,17 +115,6 @@ function getRegistryFile({
     return {
       docName: name,
       file: componentDocs.find((item) => item.name === name),
-    };
-  }
-
-  if (category === 'example' && name) {
-    const file = registryExamples.find(
-      (item) => registryExampleSlug(item.name) === name
-    );
-
-    return {
-      docName: file?.name,
-      file,
     };
   }
 
@@ -324,28 +307,16 @@ async function DocPageContent({
         }}
         neighbours={neighbours}
       >
-        {category === 'component' ? (
-          <>
-            <ComponentInstallation
-              name={file.name}
-              dependencies={dependencies}
-              examples={componentExamples?.filter(Boolean) as any}
-              highlightedFiles={highlightedFiles}
-              item={item}
-              tree={tree}
-              usage={file.meta?.usage}
-            />
-            <ComponentProps heading name={file.name} />
-          </>
-        ) : (
-          <ComponentPreview
-            name={file.name}
-            dependencies={dependencies}
-            highlightedFiles={highlightedFiles}
-            item={item}
-            tree={tree}
-          />
-        )}
+        <ComponentInstallation
+          name={file.name}
+          dependencies={dependencies}
+          examples={componentExamples?.filter(Boolean) as any}
+          highlightedFiles={highlightedFiles}
+          item={item}
+          tree={tree}
+          usage={file.meta?.usage}
+        />
+        <ComponentProps heading name={file.name} />
       </DocContent>
     );
   }

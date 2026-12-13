@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { PLITE_EXAMPLES_DIR, readSources } from './docs-sources.mjs';
 
-const { hasComponentDocsPage, registryExampleSlug } =
+const { hasComponentDocsPage } =
   await import('../../apps/www/src/lib/docs-routes.ts');
 const { getOlderReleaseMajorGroups, getReleaseMajorPath } =
   await import('../../apps/www/src/lib/releases.ts');
@@ -42,8 +42,6 @@ const EDITORLESS_ROUTES = new Set([
 ]);
 
 const BETA_ONLY = new Set([
-  '/docs/examples/demo',
-  '/docs/examples/document-migration',
   '/docs/lint',
   '/docs/pagination',
   '/docs/selection',
@@ -52,12 +50,7 @@ const BETA_ONLY = new Set([
 
 const STABLE_TWINS = new Map([
   ['/docs/details', '/docs/toggle'],
-  ['/docs/examples/editor-default', '/docs/components/editor'],
-  ['/docs/examples/editor-disabled', '/docs/components/editor'],
-  ['/docs/examples/editor-full-width', '/docs/components/editor'],
   ['/docs/examples/html-export', '/docs/examples/slate-to-html'],
-  ['/docs/examples/markdown-to-editor', '/docs/examples/markdown-to-slate'],
-  ['/docs/examples/node-selection', '/docs/examples/block-selection'],
   ['/docs/find', '/docs/find-replace'],
 ]);
 
@@ -101,15 +94,8 @@ const olderReleaseRoutes = (root) =>
     )
   ).map(({ major }) => getReleaseMajorPath(major));
 
-function exampleRoutes(root, items) {
-  const routes = new Map(
-    items
-      .filter((item) => item.type === 'registry:example')
-      .map((item) => [
-        `/docs/examples/${registryExampleSlug(item.name)}`,
-        item.name,
-      ])
-  );
+function exampleRoutes(root) {
+  const routes = new Map();
   for (const route of docsAppRoutes(root)) {
     if (path.posix.dirname(route) === '/docs/examples' && !routes.has(route)) {
       routes.set(route, path.posix.basename(route));
@@ -130,7 +116,7 @@ async function sessionPages(
   const registry = await pliteRegistry(root);
   const upstream = new Set(registry.UPSTREAM_PLITE_EXAMPLE_PATHS);
   const hidden = new Set(registry.HIDDEN_EXAMPLES);
-  const { items, previews } = readSources(root);
+  const { previews } = readSources(root);
   const shown = new Set();
   const demoPages = new Set();
   for (const [name, routes] of previews) {
@@ -139,7 +125,7 @@ async function sessionPages(
       demoPages.add(route);
     }
   }
-  const examplePages = exampleRoutes(root, items)
+  const examplePages = exampleRoutes(root)
     .filter(({ name }) => !shown.has(name) && !FRAMED_SITE_DEMOS.has(name))
     .map(({ route }) => route);
 
@@ -207,7 +193,7 @@ async function healthRoutes(root) {
       (item.meta?.examples ?? []).length > 0
     );
   }
-  for (const { name, route } of exampleRoutes(root, items)) {
+  for (const { name, route } of exampleRoutes(root)) {
     routes.set(route, !FRAMED_SITE_DEMOS.has(name));
   }
   for (const route of [...docsAppRoutes(root), ...olderReleaseRoutes(root)]) {

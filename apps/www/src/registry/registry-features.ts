@@ -2057,7 +2057,7 @@ export const registryFeatures: Registry['items'] = [
       'Dual-target newsletter and Bento card publisher compiling Plate documents into canonical web HTML and Outlook/Gmail/dark-mode-safe table HTML email with subscriber-tier paywall gating.',
     title: 'Newsletter & Email Dual-Publisher',
     meta: {
-      docs: [{ route: '/docs/examples/export', title: 'Export' }],
+      docs: [{ route: '/docs/serializing', title: 'Import & Export' }],
       examples: ['emailpress-demo'],
     },
   },

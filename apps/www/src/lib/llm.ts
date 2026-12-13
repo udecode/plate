@@ -7,8 +7,6 @@ import {
 } from 'fumadocs-core/source';
 import { NextResponse } from 'next/server';
 
-import { registryExamples } from '@/registry/registry-examples';
-
 import {
   replaceComponentTags,
   replaceMdxPrimitives,
@@ -16,19 +14,18 @@ import {
 } from './docs-markdown';
 import {
   getDocsCategoryGroups,
-  getDocsNavMeta,
   getLocalizedNavTitle,
   getSidebarSectionCategory,
   normalizeDocsHref,
 } from './docs-nav-metadata';
-import { getDocsSidebar } from './docs-page-tree';
+import { getDocsSidebar, resolveDocsDescription } from './docs-page-tree';
 import {
   renderApiReferenceMarkdown,
   renderComponentPropsMarkdown,
   renderSpecListMarkdown,
 } from './docs-reference';
 import { renderToolbarButtonsCatalogMarkdownFromItems } from './docs-reference-markdown';
-import { hasComponentDocsPage, registryExampleSlug } from './docs-routes';
+import { hasComponentDocsPage } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
 import { getRegistryMetadata } from './registry-metadata';
@@ -47,9 +44,6 @@ const PUBLISHED_REGISTRY_NAMES = new Set(
 );
 const COMPONENT_DOCS_BY_NAME = new Map(
   REGISTRY_ITEMS.filter(hasComponentDocsPage).map((item) => [item.name, item])
-);
-const EXAMPLE_DOCS_BY_SLUG = new Map(
-  registryExamples.map((item) => [registryExampleSlug(item.name), item])
 );
 
 type PlateLLMFrontmatter = {
@@ -719,10 +713,9 @@ export function getExampleLLMPageMarkdown({
   }
 
   const item =
-    EXAMPLE_DOCS_BY_SLUG.get(exampleSlug) ??
-    (exampleSlug === 'html-export'
+    exampleSlug === 'html-export'
       ? REGISTRY_ITEMS_BY_NAME.get('html-export')
-      : undefined);
+      : undefined;
 
   if (!item) {
     return null;
@@ -848,11 +841,7 @@ export function getCategoryIndexLLMPageMarkdown({
         locale === 'cn' ? hrefWithLocale(normalized, 'cn') : normalized;
       const title = getLocalizedNavTitle(item, locale);
       const description =
-        item.description ??
-        getDocsNavMeta(normalized)?.description ??
-        COMPONENT_DOCS_BY_NAME.get(
-          normalized.replace(/^\/docs\/components\//, '')
-        )?.description;
+        item.description ?? resolveDocsDescription(normalized, locale);
 
       lines.push(
         `- [${title}](${localized}) ([.md](${localized}.md))${description ? `: ${description}` : ''}`

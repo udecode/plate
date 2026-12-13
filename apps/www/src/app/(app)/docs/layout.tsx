@@ -3,14 +3,14 @@ import { Suspense, type CSSProperties } from 'react';
 import { DocsNav } from '@/components/docs-nav';
 import { SiteHeader } from '@/components/site-header';
 import { SidebarProvider } from '@/components/ui/sidebar';
-import { getDocsSidebar } from '@/lib/docs-page-tree';
+import { getDocsNavSidebar } from '@/lib/docs-page-tree';
 
 const isPliteMode = process.env.PLATE_WWW_PLITE === '1';
 
 export default function DocsLayout({ children }: ({
   children: React.ReactNode;
 })) {
-  const sidebar = getDocsSidebar();
+  const sidebar = getDocsNavSidebar();
 
   return (
     <>

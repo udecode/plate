@@ -790,7 +790,7 @@ export const examples: Registry['items'] = [
       'Write a newsletter issue once, then preview it as an inbox email, a mobile or dark-mode email, a web page, or plain text, with a paywall break, subscriber-tier previews, and a live Gmail size meter.',
     files: [{ path: 'examples/emailpress-demo.tsx', type: 'registry:example' }],
     meta: {
-      docs: [{ route: '/docs/examples/export', title: 'Export' }],
+      docs: [{ route: '/docs/serializing', title: 'Import & Export' }],
     },
     name: 'emailpress-demo',
     title: 'Newsletter & Email Dual-Publisher',
