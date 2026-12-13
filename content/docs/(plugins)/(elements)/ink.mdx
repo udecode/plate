@@ -336,6 +336,15 @@ npx shadcn@latest add @plate/ink
 ```
 
 <ComponentProps name="ink" />
+
+## Timeline and anchor geometry
+
+Build animated editor overlays, guided tours, and node- or range-pinned chrome with Plate's live anchor geometry hooks from `platejs/react` and fuzzy text-quote relocation from `platejs`:
+
+- Register toolbar or chrome targets with `useRegisterAnchor` and measure them with `useAnchorGeometry` / `useAnchorGeometryFrame` (`platejs/react`).
+- Measure text ranges and line boxes with `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, `useLineBoxAnchorsFrame`, and `readContainerFrame` (`platejs/react`).
+- Relocate external anchors across edits with `captureTextQuoteAnchor` and `relocateTextQuoteAnchor` (`platejs`).
+
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `BaseInkPlugin`, `createSyncServerAgent({ ink: true })`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.

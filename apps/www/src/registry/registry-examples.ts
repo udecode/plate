@@ -1092,7 +1092,7 @@ export const demoExamples: Registry['items'] = (
       meta: {
         docs: [
           {
-            route: '/docs/block-menu',
+            route: '/docs/components/block-menu',
             title: 'Block Menu',
           },
         ],
@@ -1704,36 +1704,6 @@ export const demoExamples: Registry['items'] = (
 
 export const internalExamples: Registry['items'] = (
   [
-    {
-      files: [
-        {
-          path: 'examples/installation-next-01-editor-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'installation-next-01-editor-demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
-        {
-          path: 'examples/installation-next-02-marks-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'installation-next-02-marks-demo',
-      type: 'registry:example',
-    },
-    {
-      files: [
-        {
-          path: 'examples/installation-next-03-elements-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      name: 'installation-next-03-elements-demo',
-      type: 'registry:example',
-    },
     {
       description:
         'Edit an Arabic, English or Hebrew document, each in its own direction.',

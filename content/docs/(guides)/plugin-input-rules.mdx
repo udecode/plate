@@ -989,3 +989,29 @@ Every family below is a single export from its package. Each `.markdown()` (or `
 | `LinkRules` | `platejs` | Markdown `[label](url)` and autolink rules |
 
 Each family's factory takes a narrow options object; see the per-section examples above for the exact shape.
+
+## Autoformat kit
+
+Install `@plate/autoformat` for ready-made text substitutions (arrows, em-dashes, smart quotes, fractions) layered on top of feature-owned Markdown shortcuts:
+
+<ComponentPreview
+  name="autoformat-demo"
+  caption="Try typing # followed by space, **bold**, or -> to watch live input events in the console below."
+  console
+/>
+
+<ComponentSource name="autoformat" />
+
+```tsx
+import { createEditor } from 'platejs/react';
+
+import { AutoformatKit } from '@/components/editor/autoformat';
+
+const editor = createEditor({
+  plugins: [...AutoformatKit],
+});
+```
+
+## Verified behavior
+
+<SpecList spec="autoformat" />

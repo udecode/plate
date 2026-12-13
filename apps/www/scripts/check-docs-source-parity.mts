@@ -637,12 +637,12 @@ async function checkChineseRoutes(sourceRoutes: {
     'Expected /cn/docs/pro/slices/collab-do to resolve from translated MDX'
   );
   assert(
-    sourceRoutes.en.has('/docs/plite/api/transforms'),
-    'Expected /docs/plite/api/transforms English source to exist for CN fallback'
+    sourceRoutes.en.has('/docs/plite/walkthrough'),
+    'Expected /docs/plite/walkthrough English source to exist for CN fallback'
   );
   assert(
-    !sourceRoutes.cn.has('/cn/docs/plite/api/transforms'),
-    'Expected /docs/plite/api/transforms to exercise the missing-translation fallback path'
+    !sourceRoutes.cn.has('/cn/docs/plite/walkthrough'),
+    'Expected /docs/plite/walkthrough to exercise the missing-translation fallback path'
   );
 }
 
@@ -656,7 +656,7 @@ function checkChineseFallbackDocRoutes(sourceRoutes: {
   ]);
 
   assert(
-    cnRouteParams.has('/cn/docs/plite/api/transforms'),
+    cnRouteParams.has('/cn/docs/plite/walkthrough'),
     'Expected CN static params to include English-only docs fallback routes'
   );
 }
@@ -692,10 +692,6 @@ const ALLOWED_SIDEBAR_TITLE_DIFFS = new Map<string, string>([
   ['/docs/plite', 'Overview'],
   ['/docs/plite/why-this-fork', 'Why Plite'],
   ['/docs/plite/migration', 'From Slate 0.x'],
-  ['/docs/plite/general/faq', 'FAQ'],
-  ['/docs/plite/api/locations', 'Location Types'],
-  ['/docs/plite/api/nodes', 'Node Types'],
-  ['/docs/plite/api/scrubber', 'Debug Value Scrubbing'],
   ['/docs/api/anchor', 'Location Ref'],
   ['/docs/api/core/plate-editor', 'Editor'],
   ['/docs/editor', 'Editor'],

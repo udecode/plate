@@ -49,7 +49,7 @@ const WARMUP_FAMILIES = [
     pattern: /['"`]\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },
   {
-    canonical: '/cn/docs/block-menu',
+    canonical: '/cn/docs/components/block-menu',
     family: '/cn/docs',
     pattern: /['"`]\/cn\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
   },

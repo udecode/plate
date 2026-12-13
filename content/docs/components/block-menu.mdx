@@ -1,11 +1,9 @@
 ---
-title: Block Menu
-description: Context-menu actions for nodes in the editor selection.
+title: Block Context Menu
+description: Render a right-click and drag-handle context menu for selected editor blocks.
 docs:
   - route: /docs/api/selection
     title: Selection API
-  - route: /docs/components/block-menu
-    title: Block Context Menu
 ---
 
 Block Menu is copied UI. It keeps only menu presentation state in React and
@@ -20,9 +18,9 @@ applies actions to nodes from the editor selection.
 <ComponentSource name="block-menu" />
 
 ```tsx
-import { useCreateEditor } from "platejs/react";
+import { useCreateEditor } from 'platejs/react';
 
-import { BlockMenuKit } from "@/components/editor/block-menu";
+import { BlockMenuKit } from '@/components/editor/block-menu';
 
 export function MyEditor() {
   const editor = useCreateEditor({
@@ -75,7 +73,10 @@ actions disabled when the current selection shape is unsupported.
 `BlockContextMenu` is the public copied component. There is no menu-state or
 separate selection package API.
 
+## Props
+
+<ComponentProps name="block-menu" />
+
 ## Pro and Business
 
 Plate Pro ships the `Plate Space` and `Paper` flagship templates with block menus wired alongside AI actions, block locks, drag and drop, and real-time sync. See [Pricing](/pricing).
-

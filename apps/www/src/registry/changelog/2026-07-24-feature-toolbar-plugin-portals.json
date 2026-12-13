@@ -75,19 +75,27 @@
     },
     {
       "name": "installation-next-02-marks-demo",
-      "files": [
-        "apps/www/src/registry/examples/installation-next-02-marks-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for installation-next-02-marks-demo."
+        }
+      ]
     },
     {
       "name": "installation-next-03-elements-demo",
-      "files": [
-        "apps/www/src/registry/examples/installation-next-03-elements-demo.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for installation-next-03-elements-demo."
+        }
+      ]
     },
     {
       "name": "installation-next-demo",

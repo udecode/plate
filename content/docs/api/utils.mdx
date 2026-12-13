@@ -108,7 +108,7 @@ export function saveDocument(value: Value, document: Document) {
 
 Use the plugin guide pages for options and examples:
 [Exit Break](/docs/exit-break), [Schema](/docs/schema#require-a-title),
-[Single Block](/docs/single-block), and [Trailing Block](/docs/trailing-block).
+[Single Block](/docs/single-block), and [Trailing Block](/docs/editing-behavior#trailing-block).
 
 ## React hooks
 
@@ -140,6 +140,14 @@ export const blockPlaceholderPlugin = BlockPlaceholderPlugin.configure({
   },
 });
 ```
+
+## Resizable
+
+`platejs/resizable/react` exports headless `Resizable` and `ResizeHandle` components (`ResizeDirection`, `ResizeLength`, `ResizeEvent`) with pointer, touch, keyboard, RTL, and ARIA slider support. Pass `align`, `minWidth`, `maxWidth`, `width`, and `onResizeEnd` to `Resizable`, and render `<ResizeHandle direction="left" | "right" />` inside it. See [Resize Handle](/docs/components/resize-handle) for styled registry wrappers.
+
+## Debug value scrubbing
+
+`setDebugValueScrubber(scrubber)` from `platejs` customizes how thrown error diagnostics redact document fields (text fields are redacted by default). Pass `null` or `undefined` to restore the default scrubber.
 
 ## Related APIs
 

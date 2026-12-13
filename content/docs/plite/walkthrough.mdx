@@ -1,0 +1,140 @@
+---
+title: Walkthrough
+description: Build a custom rich-text editor directly on plitejs with elements, marks, commands, and persistence.
+---
+
+Build a working `plitejs` editor from scratch: render paragraphs and code blocks, toggle bold marks, run grouped commands through `editor.update`, and persist JSON values.
+
+## 1. Install Plite
+
+Install `plitejs` alongside React 19:
+
+```bash
+npm install plitejs react react-dom
+```
+
+## 2. Mount the first editor
+
+Create an editor with `useCreateEditor`, wrap it in `<EditorRoot>`, and render `<EditorContent>`:
+
+```tsx title="editor.tsx"
+import { useState } from "react";
+import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
+
+const initialValue = [
+  {
+    type: "paragraph",
+    children: [{ text: "Start typing in Plite." }],
+  },
+];
+
+export function BasicPliteEditor() {
+  const editor = useCreateEditor({ initialValue });
+
+  return (
+    <EditorRoot editor={editor}>
+      <EditorContent placeholder="Write something..." />
+    </EditorRoot>
+  );
+}
+```
+
+## 3. Render custom elements and marks
+
+Pass `renderElement` and `renderLeaf` to `<EditorContent>` to render custom node types and text marks:
+
+```tsx title="custom-renderers.tsx"
+import type { RenderElementProps, RenderLeafProps } from "plitejs/react";
+
+export function renderElement({ attributes, children, element }: RenderElementProps) {
+  if (element.type === "code") {
+    return (
+      <pre {...attributes}>
+        <code>{children}</code>
+      </pre>
+    );
+  }
+
+  return <p {...attributes}>{children}</p>;
+}
+
+export function renderLeaf({ attributes, children, leaf }: RenderLeafProps) {
+  let content = children;
+  if ("bold" in leaf && leaf.bold) {
+    content = <strong>{content}</strong>;
+  }
+
+  return <span {...attributes}>{content}</span>;
+}
+```
+
+## 4. Execute commands with `editor.update`
+
+All public reads go through `editor.read` and all writes go through `editor.update`:
+
+```tsx title="commands.ts"
+import type { Editor } from "plitejs";
+
+export function toggleBold(editor: Editor) {
+  const isBold = Boolean(editor.read.marks()?.bold);
+
+  editor.update((tx) => {
+    if (isBold) {
+      tx.marks.remove("bold");
+    } else {
+      tx.marks.add("bold", true);
+    }
+  });
+}
+
+export function toggleCodeBlock(editor: Editor) {
+  editor.update((tx) => {
+    const isCode = tx.read.nodes.some({
+      match: (node) => "type" in node && node.type === "code",
+    });
+
+    tx.nodes.set({ type: isCode ? "paragraph" : "code" });
+  });
+}
+```
+
+Bind keyboard shortcuts in `onKeyDown` on `<EditorContent>` or inside a [Plite plugin](/docs/plite/concepts/08-plugins).
+
+## 5. Save and restore JSON
+
+Read the committed value from `onChange` (or `editor.read.value()`) and serialize it directly as JSON:
+
+```tsx title="persistence.tsx"
+import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
+
+const STORAGE_KEY = "plite-draft";
+
+export function PersistedEditor() {
+  const saved = typeof window !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+  const initialValue = saved
+    ? JSON.parse(saved)
+    : [{ type: "paragraph", children: [{ text: "Saved locally." }] }];
+
+  const editor = useCreateEditor({ initialValue });
+
+  return (
+    <EditorRoot
+      editor={editor}
+      onChange={({ change, value }) => {
+        if (change.changed.has("document")) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+        }
+      }}
+    >
+      <EditorContent />
+    </EditorRoot>
+  );
+}
+```
+
+## Next steps
+
+- [Nodes](/docs/plite/concepts/02-nodes) and [Locations](/docs/plite/concepts/03-locations) cover the document tree and coordinates.
+- [Document Changes](/docs/plite/concepts/05-document-changes) explains canonical changes and replay.
+- [Plugins](/docs/plite/concepts/08-plugins) shows how to package schema, commands, and corrections.
+- [Performance](/docs/performance) covers large-document tuning and virtualization.

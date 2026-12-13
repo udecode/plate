@@ -212,3 +212,11 @@ They are generics meaning that sometimes they will return a subset of `Node` typ
 ```typescript
 type NodeEntry<T = Node> = readonly [T, Path];
 ```
+
+## Text
+
+`Text` leaves (`{ text: string }`) carry inline string content and formatting marks.
+
+- `TextApi.matches(text, props)` checks whether every non-`text` property in `props` matches `text`.
+- `TextApi.equals(text, another, { loose? })` compares two text nodes (`loose: true` ignores the `text` string).
+- `TextApi.isText(value)`, `TextApi.isTextList(value)`, and `TextApi.isTextProps(props)` guard text values and mark objects.

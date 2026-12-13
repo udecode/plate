@@ -324,6 +324,10 @@ or install `@plate/files-api` directly when building a custom provider recipe.
 Persistent routes need storage credentials and an application access policy.
 See [Upload Files](/docs/upload) before accepting upload requests.
 
+### Feature kits
+
+Feature kits bundle a plugin's React configuration, copied UI components, input rules, and shortcuts into a single array you spread into `useCreateEditor({ plugins })`. Install any kit with `npx shadcn@latest add @plate/<name>` (for example `basic-blocks`, `basic-marks`, `table`, `code-block`, `list`, `media`, `ai`, or `editor-basic`) and edit the copied file under `components/editor/` directly. Static server companions (`*-static`, such as `basic-blocks-static`) wire base plugins without `platejs/react` imports.
+
 ### Documentation
 
 Each `platejs` release ships docs that match its version. See

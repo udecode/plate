@@ -23,7 +23,7 @@ If the app persists documents across schema versions, read `node_modules/platejs
 
 ## Timelines and layout-stable anchors (`platejs/timeline`, `platejs/react`)
 
-Read `node_modules/platejs/dist/docs/timeline.md` before building animated editor overlays, guided tours, or node-pinned chrome.
+Read `node_modules/platejs/dist/docs/ink.md` before building animated editor overlays, guided tours, or node-pinned chrome.
 
 - **Headless keyframe timelines (`platejs/timeline`):** create scrubbable clocks with `createTimeline` (`fps` defaults to `60`, pass `editor` for automatic disposal), compute frame math and easing with `frameToTimeMs`, `timeMsToFrame`, `evaluateEasing`, and `evaluateTimelineTrack`, and store declarative keyframes in typed editor records with `defineTimelineKeyframeRecordSet` (defaults to `scope: 'session'`; pass `scope: 'document'` to persist or sync) plus `bindTimelineRecordTrack` (reads and subscribes through the supplied editor view without writing document history).
 - **React 60-fps timeline hooks (`platejs/react`):** own a clock safely across StrictMode remounts with `useTimeline`, update overlay DOM directly at 60 fps with zero React re-renders via `useTimelineFrame`, and subscribe to discrete playback or track state with `useTimelineSelector` and `useTimelineTrack`.

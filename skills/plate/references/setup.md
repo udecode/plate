@@ -50,7 +50,7 @@ Install only the package root (never a subpath):
 npm install platejs@beta
 ```
 
-Read `node_modules/platejs/dist/docs/installation/manual.md` and wire `useCreateEditor`, `EditorRoot`, and `EditorContent` from `platejs/react`.
+Read `node_modules/platejs/dist/docs/installation.md` and wire `useCreateEditor`, `EditorRoot`, and `EditorContent` from `platejs/react`.
 
 ## Wire `AGENTS.md`
 

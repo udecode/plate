@@ -6,23 +6,7 @@ docs:
     title: Paragraph Element
 ---
 
-Basic Blocks is the registry kit for the common structural blocks in a Plate editor. It wires paragraphs, six heading levels, blockquotes, and horizontal rules to Plate UI components. Use the leaf docs when you need the behavior details for one block type.
-
-<Cards>
-
-<Card icon="heading" title="Heading" href="/docs/heading">
-Structure content with H1 through H6 blocks.
-</Card>
-
-<Card icon="blockquote" title="Blockquote" href="/docs/blockquote">
-Wrap quoted or emphasized content in a blockquote.
-</Card>
-
-<Card icon="horizontal-rule" title="Horizontal Rule" href="/docs/horizontal-rule">
-Insert a void divider between sections.
-</Card>
-
-</Cards>
+Basic Blocks is the registry kit for the common structural blocks in a Plate editor. It wires paragraphs, six heading levels (H1 through H6), blockquotes, and horizontal rules to Plate UI components.
 
 <ComponentPreview name="basic-blocks-demo" caption="Switch between paragraphs, headings, blockquotes, and horizontal rules using the toolbar or markdown shortcuts." />
 
@@ -34,7 +18,6 @@ Insert a void divider between sections.
 - Markdown shortcuts for headings, blockquotes, and horizontal rules.
 - Keyboard shortcuts for heading toggles and blockquote toggling.
 - Static rendering companion through `basic-blocks-static`.
-- Leaf docs for block-specific setup and API details.
 
 </PackageInfo>
 
@@ -93,7 +76,6 @@ export const editor = createEditor({
 | `platejs/react` | Package | Exports the individual React block plugins. |
 | `basic-blocks` | Registry | Adds React UI components, input rules, break rules, and shortcuts. |
 | `basic-blocks-static` | Registry | Adds static UI components for static rendering. |
-| Leaf pages | Docs | Own block-specific behavior: [`Heading`](/docs/heading), [`Blockquote`](/docs/blockquote), and [`Horizontal Rule`](/docs/horizontal-rule). |
 
 The package owns each capability. The registry owns the app preset and keeps its
 plugin selection, rendering, input rules, and shortcuts editable.
@@ -198,6 +180,20 @@ export const editor = createEditor({
   ],
 });
 ```
+
+## Components
+
+Install the copied block components:
+
+```bash
+npx shadcn@latest add @plate/blockquote @plate/heading @plate/horizontal-rule
+```
+
+<ComponentProps name="blockquote" />
+
+<ComponentProps name="heading" />
+
+<ComponentProps name="horizontal-rule" />
 
 ## API Reference
 

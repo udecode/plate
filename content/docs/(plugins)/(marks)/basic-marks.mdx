@@ -10,46 +10,6 @@ docs:
 
 Basic Marks covers the common inline formatting marks: bold, italic, underline, strikethrough, code, subscript, superscript, highlight, and kbd. The package owns mark plugins and transforms; the registry kit adds leaf components, toolbar wiring, and Markdown-style input rules.
 
-<Cards>
-
-<Card icon="bold" title="Bold" href="/docs/bold">
-Use `bold` for strong emphasis.
-</Card>
-
-<Card icon="italic" title="Italic" href="/docs/italic">
-Use `italic` for emphasis or stylistic text.
-</Card>
-
-<Card icon="underline" title="Underline" href="/docs/underline">
-Use `underline` for underlined text.
-</Card>
-
-<Card icon="strikethrough" title="Strikethrough" href="/docs/strikethrough">
-Use `strikethrough` for deleted or replaced text.
-</Card>
-
-<Card icon="code" title="Code" href="/docs/code">
-Use `code` for inline code and technical terms.
-</Card>
-
-<Card icon="subscript" title="Subscript" href="/docs/subscript">
-Use `script: 'sub'` for subscript text.
-</Card>
-
-<Card icon="superscript" title="Superscript" href="/docs/superscript">
-Use `script: 'sup'` for superscript text.
-</Card>
-
-<Card icon="kbd" title="Kbd" href="/docs/kbd">
-Use `kbd` for keyboard shortcuts.
-</Card>
-
-<Card icon="highlight" title="Highlight" href="/docs/highlight">
-Use `highlight` for marked text.
-</Card>
-
-</Cards>
-
 <ComponentPreview name="basic-marks-demo" caption="Select text and toggle bold, italic, underline, code, highlight, strikethrough, or sub/superscript marks." />
 
 <PackageInfo>
@@ -120,16 +80,17 @@ editable and static mark presets.
 
 ## Mark set
 
-| Mark | Plugin | Default property | Render | Notes |
-|------|--------|-----|--------|-------|
-| Bold | `BoldPlugin` | `bold` | `strong` | Deserializes `strong`, `b`, and any `font-weight` of 600 or more. |
-| Italic | `ItalicPlugin` | `italic` | `em` | Deserializes `em`, `i`, and italic font style. |
-| Underline | `UnderlinePlugin` | `underline` | `u` | Deserializes `u` and underline text decoration. |
-| Strikethrough | `StrikethroughPlugin` | `strikethrough` | `s` | Uses directional selection affinity. |
-| Code | `CodePlugin` | `code` | `code` | Uses hard selection affinity and skips `pre` HTML parents. |
-| Script | `ScriptPlugin` | `script` | `sub` or `sup` | Uses one property with the value `'sub'` or `'sup'` for both positions. |
-| Highlight | `HighlightPlugin` | `highlight` | `mark` | Uses directional selection affinity. |
-| Kbd | `KbdPlugin` | `kbd` | `kbd` | Uses hard selection affinity. |
+| Mark | Plugin | Default property | Shortcut | Render | Notes |
+|------|--------|-----|----------|--------|-------|
+| Bold | `BoldPlugin` | `bold` | `Mod+B` | `strong` | Deserializes `strong`, `b`, and any `font-weight` of 600 or more. |
+| Italic | `ItalicPlugin` | `italic` | `Mod+I` | `em` | Deserializes `em`, `i`, and italic font style. |
+| Underline | `UnderlinePlugin` | `underline` | `Mod+U` | `u` | Deserializes `u` and underline text decoration. |
+| Strikethrough | `StrikethroughPlugin` | `strikethrough` | `Mod+Shift+X` | `s` | Uses directional selection affinity. |
+| Code | `CodePlugin` | `code` | `Mod+E` | `code` | Uses hard selection affinity and skips `pre` HTML parents. |
+| Subscript | `ScriptPlugin` | `script: 'sub'` | `Mod+,` | `sub` | Shares `ScriptPlugin` with superscript; clears `'sup'` when toggled on. |
+| Superscript | `ScriptPlugin` | `script: 'sup'` | `Mod+.` | `sup` | Shares `ScriptPlugin` with subscript; clears `'sub'` when toggled on. |
+| Highlight | `HighlightPlugin` | `highlight` | `Mod+Shift+H` | `mark` | Uses directional selection affinity. |
+| Kbd | `KbdPlugin` | `kbd` | None | `kbd` | Uses hard selection affinity. |
 
 `PLUGINS.*` identifies each capability. Reusable code reads its configured
 text property from `editor.plugin(Plugin).schema.key`.
@@ -181,7 +142,19 @@ export const markPlugins = [
 ];
 ```
 
-Use the individual pages for mark-specific setup and component details.
+## Components
+
+Install the copied leaf components for code, highlight, and keyboard input marks:
+
+```bash
+npx shadcn@latest add @plate/code @plate/highlight @plate/kbd
+```
+
+<ComponentProps name="code" />
+
+<ComponentProps name="highlight" />
+
+<ComponentProps name="kbd" />
 
 ## API Reference
 

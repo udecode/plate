@@ -321,3 +321,24 @@ Call this when loaded data or an installed correction needs an all-root
 maintenance pass. It starts a history-skipped update, scans the primary document
 and named roots, and publishes nothing for an already canonical value. It cannot
 run inside another update. Ordinary feature commands use changed-range closeout.
+
+## Trailing block
+
+`TrailingBlockPlugin` (`platejs`) runs as a normalizer to keep a required block (default `BaseParagraphPlugin`) at the end of the active root so users always have a safe paragraph to type into after tables, media, headings, or columns:
+
+```tsx
+import { BaseParagraphPlugin, TrailingBlockPlugin } from 'platejs';
+import { createEditor } from 'platejs/react';
+
+export const editor = createEditor({
+  plugins: [
+    TrailingBlockPlugin.configure({
+      initialState: {
+        type: BaseParagraphPlugin,
+      },
+    }),
+  ],
+});
+```
+
+Pass `initialState.match` to restrict trailing-block insertion to specific preceding node types. Single-block editors omit `TrailingBlockPlugin`.

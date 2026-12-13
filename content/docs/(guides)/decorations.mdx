@@ -58,7 +58,7 @@ Annotations attach IDs and application data to retained anchors (`editor.anchor`
 
 Annotation data does not paint text by itself. The feature that knows the visual states supplies its plugin's decoration reader. Keep comment bodies, permissions, and audit events in their application store.
 
-See [Annotations](/docs/annotations) for local anchors, external stores, channels, deletion policy, and refresh behavior.
+Use `editor.anchor` to retain local or remote anchors across edits, listen to `commit.changed.anchors()` for moved or deleted ranges, and trigger view refresh when external annotation state changes.
 
 Document content stays in nodes, named roots, and document metadata. Decoration
 ranges and selection geometry are view data. Keep annotations in their

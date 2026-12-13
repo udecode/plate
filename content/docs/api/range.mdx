@@ -106,3 +106,18 @@ only the range's own nodes.
 ```typescript
 const covers = !editor.read.ranges.isEmpty(range);
 ```
+
+## Point
+
+A `Point` identifies a position inside a `Text` leaf: `{ path: Path; offset: number; root?: string }`.
+
+- `PointApi.compare(point, another)` returns `-1 | 0 | 1`.
+- `PointApi.isAfter(point, another)`, `PointApi.isBefore(point, another)`, `PointApi.equals(point, another)`, and `PointApi.isPoint(value)` inspect point order and shape.
+- `PointEntry` is `readonly [Point, 'anchor' | 'focus']`.
+
+## Location and Span
+
+`Location` is the union `Path | Point | Range`, and `NodeTarget<N>` widens it to `Location | N` for read/update methods accepting `at`. `Span` is `readonly [Path, Path]`.
+
+- `LocationApi.isLocation(value)` checks whether `value` is a `Path`, `Point`, or `Range`.
+- `LocationApi.isSpan(value)` checks whether `value` is a two-path `Span` tuple.

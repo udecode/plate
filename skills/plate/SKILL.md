@@ -12,7 +12,7 @@ Build and maintain React rich-text editors with `platejs` and copied shadcn Plat
 Every `platejs` release ships version-matched Markdown docs inside `node_modules/platejs/dist/docs/`.
 
 1. Read `node_modules/platejs/dist/docs/llms.txt` first. It names the installed `platejs` version and lists every packaged doc page.
-2. Read only the pages your task needs, such as `installation/next.md`, `plugin.md`, or `table.md`. Do not read the entire `dist/docs/` folder.
+2. Read only the pages your task needs, such as `installation.md`, `plugin.md`, or `table.md`. Do not read the entire `dist/docs/` folder.
 3. Verify available subpaths in `node_modules/platejs/package.json` (`exports`) and `.d.ts` declarations instead of guessing from older memory. Do not inspect compiled `dist/*.js`.
 4. If `platejs` is not installed yet, fetch `https://beta.platejs.org/llms.txt` (for beta) or append `.md` to any docs page URL.
 

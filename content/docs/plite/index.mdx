@@ -13,6 +13,7 @@ framework.
 ## On this page
 
 - [Install](#install)
+- [Local Docs](#local-docs)
 - [Core Shape](#core-shape)
 - [Pick A First Path](#pick-a-first-path)
 - [Examples](#examples)
@@ -37,6 +38,16 @@ npm install diff-match-patch-ts
 | Optional peer | Required by |
 | --- | --- |
 | `diff-match-patch-ts` | `plitejs/diff` |
+
+## Local docs
+
+Every `plitejs` release ships its Markdown docs inside `node_modules/plitejs/dist/docs/`. Add this note to your project's `AGENTS.md` so coding agents read the exact installed version:
+
+```md
+This project uses Plite (`plitejs`), whose API differs from Slate 0.x. Before
+you write editor code, read `node_modules/plitejs/dist/docs/llms.txt` and the
+pages it lists. They match the installed version.
+```
 
 ## Core shape
 
@@ -92,15 +103,15 @@ or post-commit hooks.
 
 | If you want to...                       | Start with                                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Render one editor in React              | [Installing Plite](/docs/plite/walkthroughs/01-installing-plite)                                                          |
+| Render one editor in React              | [Walkthrough](/docs/plite/walkthrough)                                                          |
 | Understand the model                    | [Nodes](/docs/plite/concepts/02-nodes), then [Locations](/docs/plite/concepts/03-locations)                                           |
-| Port commands                           | [Executing Commands](/docs/plite/walkthroughs/05-executing-commands), then [Commands](/docs/plite/concepts/06-commands)               |
-| Store editor values                     | [Saving to a Database](/docs/plite/walkthroughs/06-saving-to-a-database) and [Document Meta](/docs/plite/concepts/14-document-state) |
+| Port commands                           | [Walkthrough](/docs/plite/walkthrough), then [Commands](/docs/plite/concepts/06-commands)               |
+| Store editor values                     | [Walkthrough](/docs/plite/walkthrough) and [Document Meta](/docs/document-meta) |
 | Add schema or custom transactions       | [Plugins](/docs/plite/concepts/08-plugins)                                                                          |
-| Understand editing behavior             | [Editing Behavior](/docs/plite/concepts/15-editing-behavior), then [Selection And DOM](/docs/plite/concepts/16-selection-and-dom)     |
-| Handle paste, copy, drop, or fragments  | [Clipboard And Paste](/docs/plite/concepts/17-clipboard-and-paste)                                                        |
-| Build comments, highlights, or floating UI | [Decorations and Widgets](/docs/plite/concepts/18-decorations-annotations-widgets)                          |
-| Report a bug with a repro               | [Contributing](/docs/plite/general/contributing)                                                                         |
+| Understand editing behavior             | [Editing Behavior](/docs/editing-behavior), then [Selection](/docs/selection)     |
+| Handle paste, copy, drop, or fragments  | [Clipboard and Paste](/docs/clipboard)                                                        |
+| Build comments, highlights, or floating UI | [Decorations and annotations](/docs/decorations)                          |
+| Browse shared Document APIs             | [Editor API](/docs/api/editor-api) and [Editor Transforms](/docs/api/editor-transforms)                       |
 | Move from upstream Slate 0.x            | [From Slate 0.x](/docs/plite/migration)                                                                                  |
 | Move up to Plate                        | [To Plate](/docs/plite/to-plate)                                                                                         |
 
@@ -129,14 +140,13 @@ Use examples for behavior shape. Use the docs pages for the API contract.
 | [`plitejs`](/docs/plite/libraries/plite)                         | You need the editor runtime, document model, helper APIs, transactions, plugins, or state fields.    |
 | [`plitejs/dom`](/docs/plite/libraries/plite-dom)                 | You need DOM conversion, clipboard helpers, hotkeys, or browser environment helpers.                 |
 | [`plitejs/react`](/docs/plite/libraries/plite-react)             | You render editors with React, use `<EditorContent>`, read editor state in components, or build overlays. |
-| [`plitejs/react/virtualized`](/docs/plite/libraries/plite-react/virtualized-rendering) | You render large documents with virtualized block windows.                             |
+| [`plitejs/react/virtualized`](/docs/virtualized-rendering) | You render large documents with virtualized block windows.                             |
 | [`plitejs/history`](/docs/plite/libraries/plite-history)         | You need undo/redo and history state.                                                                |
 | [`plitejs/authored`](/docs/plite/libraries/plite-authored)       | You track attributed suggestions and accepted/proposed previews.                                     |
 | [`plitejs/diff`](/docs/plite/libraries/plite-diff)               | You compare two immutable documents for structural diffs.                                            |
 | [`plitejs/pagination`](/docs/plite/libraries/plite-pagination)   | You measure document geometry and render paged editor surfaces.                                      |
 | [`plitejs/sync`](/docs/plite/libraries/plite-sync)               | You connect a Plite editor to a collaborative sync room with remote cursors and server authority.    |
-| [`plitejs/hyperscript`](/docs/plite/libraries/plite-hyperscript) | You write JSX editor fixtures for tests.                                                             |
-| [`plitejs/testing`](/docs/plite/libraries/plite-testing)         | You build headless test editors, `DataTransfer` stubs, or browser-handle assertions.                 |
+| [`plitejs/testing`](/docs/plite/libraries/plite-testing)         | You build headless test editors, JSX hyperscript fixtures, `DataTransfer` stubs, or browser-handle assertions. |
 
 ## Support scope
 
@@ -152,12 +162,12 @@ Read [Why Plite](/docs/plite/why-this-fork) for the architecture rationale and b
 
 ## Read next
 
-- [Installing Plite](/docs/plite/walkthroughs/01-installing-plite)
+- [Walkthrough](/docs/plite/walkthrough)
 - [Why Plite](/docs/plite/why-this-fork)
 - [From Slate 0.x](/docs/plite/migration)
 - [To Plate](/docs/plite/to-plate)
-- [React Editor Setup](/docs/plite/libraries/plite-react/react-editor-setup)
+- [React](/docs/plite/libraries/plite-react)
 - [EditorContent](/docs/plite/libraries/plite-react/editable)
 - [Plugins](/docs/plite/concepts/08-plugins)
-- [Clipboard and Paste](/docs/plite/concepts/17-clipboard-and-paste)
-- [Decorations and Widgets](/docs/plite/concepts/18-decorations-annotations-widgets)
+- [Clipboard and Paste](/docs/clipboard)
+- [Decorations and annotations](/docs/decorations)

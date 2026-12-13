@@ -247,6 +247,10 @@ editor.plugin(PanelPlugin).store.set((draft) => {
 | `editor.plugin(plugin).store.set(partial)` | Merge state fields. |
 | `editor.plugin(plugin).store.set(updater)` | Mutate state through a draft updater. |
 
+## Transactions
+
+Every call to `editor.update((tx) => ...)` runs inside one atomic transaction. All node, mark, selection, root, and meta writes accumulate into canonical `DocumentChange` records, run schema corrections before commit, and publish a single commit event (`editor.subscribeCommit`). If the callback throws before returning, the transaction rolls back without mutating the committed document or emitting a commit.
+
 ## Next steps
 
 | Task | Guide |

@@ -704,7 +704,7 @@ export function getExampleLLMPageMarkdown({
       content: [
         'Server-side Markdown serialization example using `serializeMarkdown` from `platejs/markdown` and `BaseEditorKit` in a React Server Component without a DOM or mounted editor.',
         "## Usage\n\n```ts\nimport { serializeMarkdown } from 'platejs/markdown';\n\nconst result = serializeMarkdown({ children: value }, { plugins: BaseEditorKit });\n```",
-        '## Related docs\n\n- [RSC Installation](/docs/installation/rsc)\n- [Markdown](/docs/markdown)',
+        '## Related docs\n\n- [Static Rendering](/docs/static)\n- [Markdown](/docs/markdown)',
       ].join('\n\n'),
       docUrl: resolvedDocUrl,
       includeRegistryUrls: true,

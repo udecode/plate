@@ -117,7 +117,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/blockquote' }],
+      docs: [{ route: '/docs/basic-blocks' }],
     },
     name: 'blockquote-toolbar-button',
     title: 'Blockquote Toolbar Button',
@@ -811,7 +811,7 @@ export const editorComponents: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/api/resizable' }],
+      docs: [{ route: '/docs/api/utils' }],
       examples: ['media-demo'],
     },
     name: 'resize-handle',
@@ -1237,7 +1237,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/blockquote' }],
+      docs: [{ route: '/docs/basic-blocks' }],
       examples: ['basic-blocks-demo'],
     },
     name: 'blockquote',
@@ -1258,7 +1258,7 @@ export const editorNodes: Registry['items'] = [
     description: 'An inline component for code snippets.',
     files: [{ path: 'components/editor/code.tsx', type: 'registry:component' }],
     meta: {
-      docs: [{ route: '/docs/code' }],
+      docs: [{ route: '/docs/basic-marks' }],
       examples: ['basic-marks-demo'],
     },
     name: 'code',
@@ -1318,7 +1318,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/heading' }],
+      docs: [{ route: '/docs/basic-blocks' }],
       examples: ['basic-blocks-demo'],
     },
     name: 'heading',
@@ -1344,7 +1344,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/highlight' }],
+      docs: [{ route: '/docs/basic-marks' }],
       examples: ['basic-marks-demo'],
     },
     name: 'highlight',
@@ -1370,7 +1370,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/horizontal-rule' }],
+      docs: [{ route: '/docs/basic-blocks' }],
       examples: ['basic-blocks-demo'],
     },
     name: 'horizontal-rule',
@@ -1397,7 +1397,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/utils' }],
       examples: ['media-demo'],
     },
     name: 'media-image',
@@ -1451,7 +1451,7 @@ export const editorNodes: Registry['items'] = [
     description: 'A component for styling keyboard shortcuts.',
     files: [{ path: 'components/editor/kbd.tsx', type: 'registry:component' }],
     meta: {
-      docs: [{ route: '/docs/kbd', title: 'Keyboard Input' }],
+      docs: [{ route: '/docs/basic-marks', title: 'Basic Marks' }],
       examples: ['basic-marks-demo'],
     },
     name: 'kbd',
@@ -1501,7 +1501,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/utils' }],
       examples: ['media-demo'],
     },
     name: 'media-embed',
@@ -1555,7 +1555,7 @@ export const editorNodes: Registry['items'] = [
       },
     ],
     meta: {
-      docs: [{ route: '/docs/media' }, { route: '/docs/api/resizable' }],
+      docs: [{ route: '/docs/media' }, { route: '/docs/api/utils' }],
       examples: ['media-demo'],
     },
     name: 'media-video',
