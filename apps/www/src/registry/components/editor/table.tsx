@@ -1662,6 +1662,7 @@ function ActiveTableSurfaceView({
     controls,
     forceRowHandleVisible,
     handleMenuOpen,
+    isResizing,
     lockState,
     openRowMenu,
     pageSlices,
@@ -1706,7 +1707,8 @@ function ActiveTableSurfaceView({
           {...controls.hoverIndicatorProps}
           className={cn(
             'pointer-events-none absolute z-35 hidden w-[3px] [translate:-1.5px_0]',
-            pageSlices.length > 1 ? 'top-0 h-0' : 'inset-y-0 bg-ring/80'
+            pageSlices.length > 1 ? 'top-0 h-0' : 'inset-y-0 bg-ring/80',
+            !isResizing && 'opacity-0 md:[@media(hover:hover)]:opacity-100'
           )}
           contentEditable={false}
           data-editor-root-chrome-ignore="true"
@@ -1827,7 +1829,7 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('row')}
                 aria-label="Insert row"
                 className={cn(
-                  'pointer-events-auto absolute z-55 hidden size-4 -translate-x-full -translate-y-1/2 rtl:translate-x-0 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
+                  'pointer-events-auto absolute z-55 hidden size-4 -translate-x-1/2 -translate-y-1/2 md:-translate-x-full md:rtl:translate-x-0 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
                   'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100'
                 )}
                 title="Insert row"
