@@ -283,11 +283,7 @@ function CreateClientInner({
         className="flex min-h-0 flex-1 flex-col gap-(--gap) p-(--gap) pt-[calc(var(--gap)*0.25)] md:flex-row-reverse"
         data-slot="designer"
       >
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-background ring-1 ring-border">
-          <CliBar
-            className="relative z-20 hidden h-11 shrink-0 border-b bg-background md:flex"
-            config={config}
-          />
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-muted/50 ring-1 ring-border dark:bg-muted/25 dark:ring-white/12">
           <div
             ref={switcherRef}
             aria-label="Editor"
@@ -321,7 +317,6 @@ function CreateClientInner({
             })}
           </div>
           <div className="relative z-0 flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-            <div className="absolute inset-0 bg-muted dark:bg-muted/30" />
             {!previewReady && (
               <div
                 aria-hidden="true"
@@ -347,6 +342,10 @@ function CreateClientInner({
               title="Plate create preview"
             />
           </div>
+          <CliBar
+            className="relative z-20 hidden h-10 shrink-0 border-t bg-background/90 backdrop-blur-sm md:flex"
+            config={config}
+          />
         </div>
         <Customizer
           canRedo={canRedo}

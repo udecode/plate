@@ -100,11 +100,9 @@ const CopyIcon = ({ state }: { state: CopyState }) =>
 
 export function CliBar({
   className,
-  compact = false,
   config,
 }: {
   className?: string;
-  compact?: boolean;
   config: PlateCreateConfig;
 }) {
   const editor =
@@ -118,31 +116,18 @@ export function CliBar({
       className={cn('flex min-w-0 items-center gap-2 px-2', className)}
       data-slot="cli-bar"
     >
-      {compact ? (
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 ps-1.5 text-xs">
-          <span className="truncate font-medium text-foreground">
-            CLI command
-          </span>
-          <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]/none text-muted-foreground ring-1 ring-border">
-            {preset}
-          </span>
+      <span className="flex shrink-0 items-center gap-1.5 ps-1">
+        <span className="text-sm font-medium">{editor.shortTitle}</span>
+        <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]/none text-muted-foreground ring-1 ring-border">
+          {preset}
         </span>
-      ) : (
-        <>
-          <span className="flex shrink-0 items-center gap-1.5 ps-1">
-            <span className="text-sm font-medium">{editor.shortTitle}</span>
-            <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px]/none text-muted-foreground ring-1 ring-border">
-              {preset}
-            </span>
-          </span>
-          <code
-            className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
-            title={command}
-          >
-            {command}
-          </code>
-        </>
-      )}
+      </span>
+      <code
+        className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
+        title={command}
+      >
+        {command}
+      </code>
       <CopyButton
         aria-label="Copy command"
         className={cn(
@@ -165,19 +150,19 @@ export function CliBar({
 
 const chip = (active: boolean) =>
   cn(
-    'h-7 cursor-pointer rounded-md px-2.5 text-xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3.5 pointer-coarse:text-sm',
+    'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3.5 pointer-coarse:text-sm',
     focusRing,
     active
-      ? 'bg-secondary font-medium text-foreground ring-1 ring-foreground/20'
-      : 'text-muted-foreground ring-1 ring-border hover:bg-muted hover:text-foreground'
+      ? 'bg-background font-medium text-foreground ring-[1.5px] ring-foreground'
+      : 'bg-transparent text-muted-foreground ring-1 ring-border hover:bg-muted/60 hover:text-foreground'
   );
 
 const segment = (active: boolean) =>
   cn(
-    'h-6 cursor-pointer rounded-md px-2 text-xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3',
+    'h-6 cursor-pointer rounded-md border border-transparent px-2 text-xs transition-colors pointer-coarse:min-h-11 pointer-coarse:px-3',
     focusRing,
     active
-      ? 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border'
+      ? 'bg-background font-medium text-foreground shadow-sm dark:border-input dark:bg-input/30'
       : 'text-muted-foreground hover:text-foreground'
   );
 
@@ -403,6 +388,7 @@ function OutputControls({
                   }
                   type="button"
                 >
+                  {active && <Check aria-hidden="true" className="size-3" />}
                   {kit.label}
                 </button>
               );
@@ -495,7 +481,15 @@ export function GetCodeDialog({
           mode: 'add',
           packageManager,
         });
-  const copyLabelText = output === 'command' ? 'Copy Command' : 'Copy Prompt';
+  const css = React.useMemo(() => formatPlateCreateThemeCss(theme), [theme]);
+  const copyLabelText =
+    tab === 'theme'
+      ? 'Copy CSS'
+      : output === 'command'
+        ? 'Copy Command'
+        : 'Copy Prompt';
+  const copyText =
+    tab === 'create' ? createText : tab === 'add' ? addText : css;
   const outputControls = (
     <OutputControls
       addonKits={addonKits}
@@ -510,90 +504,85 @@ export function GetCodeDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="top-[6dvh] max-h-[calc(94dvh-1rem)] min-w-0 translate-y-0 grid-cols-[minmax(0,1fr)] gap-4 overflow-x-hidden overflow-y-auto p-4 sm:top-[10dvh] sm:max-h-[calc(90dvh-1rem)] sm:max-w-2xl sm:p-6"
+        className="flex min-w-0 flex-col gap-0 overflow-hidden p-0 max-sm:inset-x-0 max-sm:top-auto max-sm:bottom-0 max-sm:max-h-[88dvh] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-t-2xl max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:top-[10dvh] sm:max-h-[calc(90dvh-1rem)] sm:max-w-2xl sm:translate-y-0"
         {...restoreFocus}
       >
-        <DialogHeader>
-          <DialogTitle>Get Code</DialogTitle>
-          <DialogDescription>{TAB_DESCRIPTIONS[tab]}</DialogDescription>
-        </DialogHeader>
-        <Tabs
-          className="min-w-0 gap-4"
-          onValueChange={(value) => setTab(value as GetCodeTab)}
-          value={tab}
-        >
-          <TabsList className="w-full pointer-coarse:h-12">
-            <TabsTrigger value="create">New Project</TabsTrigger>
-            <TabsTrigger value="add">Existing App</TabsTrigger>
-            <TabsTrigger value="theme">Theme</TabsTrigger>
-          </TabsList>
-          <TabsContent className="flex min-w-0 flex-col gap-4" value="create">
-            <EditorChips config={config} onPick={onPick} />
-            <ChipGroup label="Framework">
-              {PLATE_CREATE_TEMPLATES.map((item) => (
-                <button
-                  key={item.value}
-                  aria-pressed={template === item.value}
-                  className={chip(template === item.value)}
-                  onClick={() => setTemplate(item.value)}
-                  type="button"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </ChipGroup>
-            <ToggleRow
-              checked={config.rtl}
-              label="Enable RTL support"
-              onCheckedChange={(rtl) => onPick({ rtl })}
-            />
-            {outputControls}
-            <CodeBlock prompt={output === 'prompt'} text={createText} />
-            <p className="min-w-0 truncate text-xs text-muted-foreground">
-              {baseLabel(config.base)} · {toLabel(config.style)} ·{' '}
-              <span className="font-mono text-foreground">{preset}</span>
-            </p>
-            <CopyCta label={copyLabelText} text={createText} />
-          </TabsContent>
-          <TabsContent className="flex min-w-0 flex-col gap-4" value="add">
-            <EditorChips config={config} onPick={onPick} />
-            <p className="text-xs text-muted-foreground">
-              Uses your project&apos;s components.json base, style &amp; icons.
-            </p>
-            <ToggleRow
-              checked={applyTheme}
-              label="Also apply preset theme"
-              onCheckedChange={setApplyTheme}
-            />
-            {outputControls}
-            <CodeBlock prompt={output === 'prompt'} text={addText} />
-            {applyTheme && (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 sm:p-6 sm:pb-4">
+          <DialogHeader className="text-left">
+            <DialogTitle>Get Code</DialogTitle>
+            <DialogDescription>{TAB_DESCRIPTIONS[tab]}</DialogDescription>
+          </DialogHeader>
+          <Tabs
+            className="min-w-0 gap-4"
+            onValueChange={(value) => setTab(value as GetCodeTab)}
+            value={tab}
+          >
+            <TabsList className="w-full pointer-coarse:h-12">
+              <TabsTrigger value="create">New Project</TabsTrigger>
+              <TabsTrigger value="add">Existing App</TabsTrigger>
+              <TabsTrigger value="theme">Theme</TabsTrigger>
+            </TabsList>
+            <TabsContent className="flex min-w-0 flex-col gap-4" value="create">
+              <EditorChips config={config} onPick={onPick} />
+              <ChipGroup label="Framework">
+                {PLATE_CREATE_TEMPLATES.map((item) => (
+                  <button
+                    key={item.value}
+                    aria-pressed={template === item.value}
+                    className={chip(template === item.value)}
+                    onClick={() => setTemplate(item.value)}
+                    type="button"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </ChipGroup>
+              <ToggleRow
+                checked={config.rtl}
+                label="Enable RTL support"
+                onCheckedChange={(rtl) => onPick({ rtl })}
+              />
+              {outputControls}
+              <CodeBlock prompt={output === 'prompt'} text={createText} />
               <p className="min-w-0 truncate text-xs text-muted-foreground">
-                Theme preset{' '}
+                {baseLabel(config.base)} · {toLabel(config.style)} ·{' '}
                 <span className="font-mono text-foreground">{preset}</span>
               </p>
-            )}
-            <CopyCta label={copyLabelText} text={addText} />
-          </TabsContent>
-          <ThemeTab theme={theme} />
-        </Tabs>
+            </TabsContent>
+            <TabsContent className="flex min-w-0 flex-col gap-4" value="add">
+              <EditorChips config={config} onPick={onPick} />
+              <p className="text-xs text-muted-foreground">
+                Uses your project&apos;s components.json base, style &amp;
+                icons.
+              </p>
+              <ToggleRow
+                checked={applyTheme}
+                label="Also apply preset theme"
+                onCheckedChange={setApplyTheme}
+              />
+              {outputControls}
+              <CodeBlock prompt={output === 'prompt'} text={addText} />
+              {applyTheme && (
+                <p className="min-w-0 truncate text-xs text-muted-foreground">
+                  Theme preset{' '}
+                  <span className="font-mono text-foreground">{preset}</span>
+                </p>
+              )}
+            </TabsContent>
+            <TabsContent className="flex min-w-0 flex-col gap-4" value="theme">
+              <pre
+                className="max-h-72 min-w-0 overflow-auto rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed"
+                data-slot="get-code-output"
+              >
+                <code>{css}</code>
+              </pre>
+            </TabsContent>
+          </Tabs>
+        </div>
+        <div className="shrink-0 bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] max-sm:border-t sm:px-6 sm:pt-0 sm:pb-6">
+          <CopyCta label={copyLabelText} text={copyText} />
+        </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function ThemeTab({ theme }: { theme: PlateCreateTheme }) {
-  const css = React.useMemo(() => formatPlateCreateThemeCss(theme), [theme]);
-
-  return (
-    <TabsContent className="flex min-w-0 flex-col gap-4" value="theme">
-      <pre
-        className="max-h-72 min-w-0 overflow-auto rounded-lg border bg-muted/50 px-3 py-2.5 font-mono text-xs/relaxed"
-        data-slot="get-code-output"
-      >
-        <code>{css}</code>
-      </pre>
-      <CopyCta label="Copy CSS" text={css} />
-    </TabsContent>
   );
 }

@@ -459,7 +459,7 @@ function CreatePreviewBody({
     <>
       {activeTheme && !themeFailed && <style>{getThemeCss(activeTheme)}</style>}
       <div
-        className={`style-${style} relative bg-background`}
+        className={`style-${style} relative ${editor === 'editor-ai' ? 'bg-background' : 'bg-muted/40 dark:bg-background'}`}
         data-preview-base={base}
         data-preview-editor={editor}
         data-preview-rtl={rtl ? 'true' : 'false'}

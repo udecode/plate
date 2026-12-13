@@ -76,7 +76,7 @@ export const baseSamples: Record<PlateRegistryBase, React.ReactNode> = {
 
 const swatch = (color: string) => (
   <span
-    className="size-3 rounded-full ring-1 ring-foreground/20"
+    className="size-3 rounded-full ring-1 ring-white/20"
     style={{ backgroundColor: color }}
   />
 );

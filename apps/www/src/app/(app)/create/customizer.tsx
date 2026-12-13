@@ -7,7 +7,14 @@ import {
   DialogTitle as SheetTitle,
   DialogTrigger as SheetTrigger,
 } from '@ui-sdk/react/dialog';
-import { LockIcon, LockOpenIcon, SlidersHorizontalIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  LockIcon,
+  LockOpenIcon,
+  SlidersHorizontalIcon,
+} from 'lucide-react';
 import { useTheme } from 'next-themes';
 import Link from 'next/link';
 import * as React from 'react';
@@ -49,7 +56,7 @@ import {
   styleSamples,
   toLabel,
 } from './create-samples';
-import { CliBar, GetCodeDialog } from './get-code-dialog';
+import { GetCodeDialog } from './get-code-dialog';
 import {
   Picker,
   PickerCheckboxItem,
@@ -123,7 +130,7 @@ function getPickerRows({
   theme: PlateCreateTheme;
 }) {
   const options = getPlateCreateOptions(config);
-  const vars = siteDark ? theme.cssVars.dark : theme.cssVars.light;
+  const vars = theme.cssVars.dark;
   const bodyFont = theme.fonts.find(
     ({ variable }) => variable !== '--font-heading'
   );
@@ -135,7 +142,7 @@ function getPickerRows({
   const dot = (color: string | undefined) =>
     color && (
       <span
-        className="size-4 rounded-full ring-1 ring-foreground/20"
+        className="size-4 rounded-full ring-1 ring-white/20"
         style={{ backgroundColor: color }}
       />
     );
@@ -335,7 +342,7 @@ function RowSample({ sample }: { sample: React.ReactNode }) {
   return (
     <span
       aria-hidden="true"
-      className="pointer-events-none flex size-4 shrink-0 items-center justify-center text-sm text-foreground select-none *:[svg]:size-4"
+      className="pointer-events-none flex size-4 shrink-0 items-center justify-center text-sm text-neutral-200 select-none *:[svg]:size-4"
     >
       {sample}
     </span>
@@ -364,21 +371,26 @@ function StackRows({
   return (
     <>
       {rows.map((row) => (
-        <div key={row.name} className="flex min-w-0 items-stretch gap-1">
+        <div key={row.name} className="group/row relative min-w-0">
           <Picker
             onOpenChange={(open) => {
               if (!open) onPreviewEnd();
             }}
           >
             <PickerTrigger
-              className="flex min-w-0 flex-1 items-center gap-2"
+              className="flex items-center gap-2"
               disabled={row.groups.flatMap((group) => group.choices).length < 2}
             >
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-xs text-muted-foreground">
+              <span
+                className={cn(
+                  'flex min-w-0 flex-1 flex-col',
+                  row.lock && 'pe-8 pointer-coarse:pe-12'
+                )}
+              >
+                <span className="text-[11px]/4 text-neutral-400">
                   {row.label}
                 </span>
-                <span className="truncate text-sm font-medium">
+                <span className="truncate text-sm font-medium text-neutral-50">
                   {row.value}
                 </span>
               </span>
@@ -392,16 +404,11 @@ function StackRows({
               <ChoiceGroups row={row} {...handlers} />
             </PickerContent>
           </Picker>
-          {row.lock ? (
+          {row.lock && (
             <LockButton
               label={row.label}
               locked={locked.has(row.lock)}
               onToggle={() => row.lock && onToggleLock(row.lock)}
-            />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="w-7 shrink-0 pointer-coarse:w-11"
             />
           )}
         </div>
@@ -411,16 +418,18 @@ function StackRows({
           if (!open) onPreviewEnd();
         }}
       >
-        <PickerTrigger className="flex h-8 items-center justify-between gap-2 py-0 text-xs font-medium text-muted-foreground hover:text-foreground data-open:text-foreground">
+        <PickerTrigger className="flex h-9 items-center justify-between gap-2 py-0 text-xs font-medium text-neutral-300 hover:text-white data-open:text-white">
           More
-          <span className="truncate font-normal">Color, fonts, menu, RTL</span>
+          <span className="truncate font-normal text-neutral-500">
+            Color, fonts, menu, RTL
+          </span>
         </PickerTrigger>
         <PickerContent align="start" side={isMobile ? 'top' : 'right'}>
           {more.map((row) => (
             <PickerSub key={row.name}>
               <PickerSubTrigger>
                 <span className="shrink-0">{row.label}</span>
-                <span className="ms-auto min-w-0 truncate text-xs text-muted-foreground">
+                <span className="ms-auto min-w-0 truncate text-xs text-neutral-400">
                   {row.value}
                 </span>
               </PickerSubTrigger>
@@ -438,7 +447,10 @@ function StackRows({
             onCheckedChange={(rtl) => onPick({ rtl })}
             value="rtl"
           >
-            RTL
+            <span className="shrink-0">RTL</span>
+            <span className="ms-auto text-xs text-neutral-400">
+              {config.rtl ? 'On' : 'Off'}
+            </span>
           </PickerCheckboxItem>
         </PickerContent>
       </Picker>
@@ -462,11 +474,12 @@ function LockButton({
       aria-label={`Lock ${label}`}
       aria-pressed={locked}
       className={cn(
-        'flex w-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:w-11',
+        'absolute top-1/2 right-8 z-10 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md opacity-0 transition-[color,background-color,opacity] outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/40 data-[locked=true]:opacity-100 pointer-coarse:size-11 pointer-coarse:opacity-100',
         locked
-          ? 'bg-secondary text-foreground ring-1 ring-foreground/20'
-          : 'text-muted-foreground/70 hover:bg-muted hover:text-foreground'
+          ? 'bg-white/14 text-white ring-1 ring-white/20'
+          : 'text-neutral-400 hover:bg-white/10 hover:text-white'
       )}
+      data-locked={locked}
       onClick={onToggle}
       title={locked ? `Unlock ${label}` : `Lock ${label}`}
       type="button"
@@ -479,13 +492,13 @@ function LockButton({
 function ProBridge() {
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
-      <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10px]/none font-semibold tracking-wide text-muted-foreground uppercase ring-1 ring-border">
+      <span className="rounded-sm bg-white/8 px-1.5 py-0.5 text-[10px]/none font-semibold tracking-wide text-neutral-300 uppercase ring-1 ring-white/12">
         Pro
       </span>
       {PLATE_CREATE_PRO_TEMPLATES.map((item) => (
         <a
           key={item.name}
-          className="rounded-sm text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="rounded-sm text-neutral-400 underline-offset-4 outline-none hover:text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/40"
           href={item.href}
           rel="noreferrer"
           target="_blank"
@@ -496,7 +509,7 @@ function ProBridge() {
         </a>
       ))}
       <Link
-        className="ms-auto rounded-sm text-muted-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        className="ms-auto rounded-sm text-neutral-500 underline-offset-4 outline-none hover:text-white hover:underline focus-visible:ring-2 focus-visible:ring-white/40"
         href={PLATE_CREATE_PRO_TEMPLATES[0].pricingHref}
       >
         Pricing
@@ -513,7 +526,11 @@ function EditorGrid({
   onPick: (patch: CreatePatch) => void;
 }) {
   return (
-    <div aria-label="Editor" className="grid grid-cols-2 gap-1" role="group">
+    <div
+      aria-label="Editor"
+      className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1 ring-1 ring-white/8"
+      role="group"
+    >
       {PLATE_CREATE_EDITORS.map((item) => {
         const active = config.editor === item.name;
 
@@ -522,10 +539,10 @@ function EditorGrid({
             key={item.name}
             aria-pressed={active}
             className={cn(
-              'h-8 cursor-pointer truncate rounded-md px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'h-8 cursor-pointer truncate rounded-lg px-2.5 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/40',
               active
-                ? 'bg-secondary font-medium text-foreground ring-1 ring-foreground/20'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                ? 'bg-white/14 font-medium text-white shadow-xs ring-1 ring-white/16'
+                : 'text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100'
             )}
             onClick={() => onPick({ editor: item.name })}
             title={item.description}
@@ -536,6 +553,291 @@ function EditorGrid({
         );
       })}
     </div>
+  );
+}
+
+function MobileCustomizeSheet({
+  config,
+  locked,
+  more,
+  onGetCode,
+  onOpenPreset,
+  onPick,
+  onRandomize,
+  onToggleLock,
+  rows,
+}: {
+  config: PlateCreateConfig;
+  locked: ReadonlySet<CreateLockField>;
+  more: readonly PickerRow[];
+  onGetCode: () => void;
+  onOpenPreset: () => void;
+  onPick: (patch: CreatePatch) => void;
+  onRandomize: () => void;
+  onToggleLock: (field: CreateLockField) => void;
+  rows: readonly PickerRow[];
+}) {
+  const [drill, setDrill] = React.useState<string | null>(null);
+  const allRows = React.useMemo(() => [...rows, ...more], [more, rows]);
+  const activeRow =
+    drill && drill !== 'more'
+      ? (allRows.find((row) => row.name === drill) ?? null)
+      : null;
+  const fromMore = activeRow
+    ? more.some((row) => row.name === activeRow.name)
+    : false;
+
+  if (activeRow) {
+    return (
+      <>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-neutral-300 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+            onClick={() => setDrill(fromMore ? 'more' : null)}
+            type="button"
+          >
+            <ChevronLeftIcon aria-hidden="true" className="size-4" />
+            <span>{fromMore ? 'More' : 'Customize'}</span>
+          </button>
+          <SheetTitle className="text-base font-semibold">
+            {activeRow.label}
+          </SheetTitle>
+          <SheetClose
+            render={
+              <Button
+                className="pointer-coarse:min-h-11"
+                size="sm"
+                type="button"
+                variant="ghost"
+              />
+            }
+          >
+            Done
+          </SheetClose>
+        </div>
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain"
+          role="listbox"
+        >
+          {activeRow.groups.map((group, groupIndex) => (
+            <React.Fragment key={group.label ?? groupIndex}>
+              {groupIndex > 0 && (
+                <div className="my-1 h-px shrink-0 bg-white/10" />
+              )}
+              {group.label && (
+                <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-neutral-400">
+                  {group.label}
+                </div>
+              )}
+              {group.choices.map((choice) => {
+                const selected = group.value === choice.value;
+
+                return (
+                  <button
+                    key={choice.value}
+                    aria-selected={selected}
+                    className={cn(
+                      'flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/80 disabled:pointer-events-none disabled:opacity-40',
+                      selected
+                        ? 'bg-white/12 text-white'
+                        : 'text-neutral-200 hover:bg-white/8 hover:text-white'
+                    )}
+                    disabled={choice.disabled}
+                    onClick={() => {
+                      onPick(group.patch(choice.value));
+                      setDrill(fromMore ? 'more' : null);
+                    }}
+                    role="option"
+                    type="button"
+                  >
+                    {choice.sample && (
+                      <span
+                        aria-hidden="true"
+                        className="flex size-4 shrink-0 items-center justify-center text-neutral-200 *:[svg]:size-4"
+                      >
+                        {choice.sample}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">
+                      {choice.label}
+                    </span>
+                    {selected && (
+                      <CheckIcon
+                        aria-hidden="true"
+                        className="size-4 shrink-0"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
+      </>
+    );
+  }
+
+  if (drill === 'more') {
+    return (
+      <>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            className="inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-md px-1 text-sm font-medium text-neutral-300 outline-none hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+            onClick={() => setDrill(null)}
+            type="button"
+          >
+            <ChevronLeftIcon aria-hidden="true" className="size-4" />
+            <span>Customize</span>
+          </button>
+          <SheetTitle className="text-base font-semibold">More</SheetTitle>
+          <SheetClose
+            render={
+              <Button
+                className="pointer-coarse:min-h-11"
+                size="sm"
+                type="button"
+                variant="ghost"
+              />
+            }
+          >
+            Done
+          </SheetClose>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {more.map((row) => (
+            <button
+              key={row.name}
+              className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
+              onClick={() => setDrill(row.name)}
+              type="button"
+            >
+              <span className="text-sm font-medium text-neutral-100">
+                {row.label}
+              </span>
+              <span className="flex min-w-0 items-center gap-1.5 text-xs text-neutral-400">
+                <span className="truncate">{row.value}</span>
+                <ChevronRightIcon
+                  aria-hidden="true"
+                  className="size-4 shrink-0"
+                />
+              </span>
+            </button>
+          ))}
+          <button
+            aria-pressed={config.rtl}
+            className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80"
+            onClick={() => onPick({ rtl: !config.rtl })}
+            type="button"
+          >
+            <span className="text-sm font-medium text-neutral-100">RTL</span>
+            <span className="text-xs text-neutral-400">
+              {config.rtl ? 'On' : 'Off'}
+            </span>
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <SheetTitle className="text-base font-semibold">Customize</SheetTitle>
+        <SheetClose
+          render={
+            <Button
+              className="pointer-coarse:min-h-11"
+              size="sm"
+              type="button"
+              variant="ghost"
+            />
+          }
+        >
+          Done
+        </SheetClose>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        {rows.map((row) => {
+          const isLocked = row.lock ? locked.has(row.lock) : false;
+
+          return (
+            <div key={row.name} className="relative min-w-0">
+              <button
+                className="relative flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-left ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] focus-visible:ring-2 focus-visible:ring-white/80 disabled:cursor-default disabled:opacity-50"
+                disabled={
+                  row.groups.flatMap((group) => group.choices).length < 2
+                }
+                onClick={() => setDrill(row.name)}
+                type="button"
+              >
+                <span
+                  className={cn(
+                    'flex min-w-0 flex-1 flex-col',
+                    row.lock && 'pe-12'
+                  )}
+                >
+                  <span className="text-[11px] text-neutral-400">
+                    {row.label}
+                  </span>
+                  <span className="truncate text-sm font-medium text-neutral-50">
+                    {row.value}
+                  </span>
+                </span>
+                <RowSample sample={row.sample} />
+              </button>
+              {row.lock && (
+                <LockButton
+                  label={row.label}
+                  locked={isLocked}
+                  onToggle={() => row.lock && onToggleLock(row.lock)}
+                />
+              )}
+            </div>
+          );
+        })}
+        <button
+          className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-0 text-xs font-medium text-neutral-300 ring-1 ring-white/10 transition-[background-color,box-shadow] outline-none hover:bg-white/[0.07] hover:text-white focus-visible:ring-2 focus-visible:ring-white/80"
+          onClick={() => setDrill('more')}
+          type="button"
+        >
+          <span>More</span>
+          <span className="flex min-w-0 items-center gap-1 font-normal text-neutral-400">
+            <span className="truncate">Color, fonts, menu, RTL</span>
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-3.5 shrink-0"
+            />
+          </span>
+        </button>
+      </div>
+      <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <Button
+            className="h-11 border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+            onClick={onOpenPreset}
+            type="button"
+            variant="ghost"
+          >
+            Open Preset
+          </Button>
+          <Button
+            className="h-11 border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
+            onClick={onRandomize}
+            type="button"
+            variant="ghost"
+          >
+            Shuffle
+          </Button>
+        </div>
+        <Button
+          className="h-11 w-full bg-neutral-50 font-medium text-neutral-950 shadow-xs hover:bg-neutral-200"
+          onClick={onGetCode}
+          type="button"
+        >
+          Get Code
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -591,14 +893,6 @@ export function Customizer({
     ensureExternalFontStylesheets(externalFontDependencies);
   }, [externalFontDependencies]);
 
-  React.useEffect(() => {
-    const open = () => setGetCodeOpen(true);
-
-    window.addEventListener('plate-create:open-get-code', open);
-
-    return () => window.removeEventListener('plate-create:open-get-code', open);
-  }, []);
-
   const toggleLock = (field: CreateLockField) =>
     setLocked((current) => {
       const next = new Set(current);
@@ -622,10 +916,9 @@ export function Customizer({
   );
   const desktopGetCodeButton = (
     <Button
-      className="h-9 w-full"
+      className="h-9 w-full bg-neutral-50 font-medium text-neutral-950 shadow-xs hover:bg-neutral-200"
       onClick={() => setGetCodeOpen(true)}
       type="button"
-      variant="outline"
     >
       Get Code
     </Button>
@@ -644,7 +937,7 @@ export function Customizer({
     <>
       <aside
         aria-label="Customize editor"
-        className="isolate z-10 hidden max-h-full min-h-0 w-(--customizer-width) shrink-0 flex-col self-start overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-card text-sm text-card-foreground shadow-sm ring-1 ring-border md:flex"
+        className="dark isolate z-10 hidden h-full min-h-0 w-(--customizer-width) shrink-0 flex-col self-stretch overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-neutral-950/95 text-sm text-neutral-100 shadow-sm ring-1 ring-white/12 md:flex dark:bg-card/95 dark:ring-white/14"
         data-slot="card"
       >
         <div
@@ -653,9 +946,7 @@ export function Customizer({
         >
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium text-muted-foreground">
-                Editor
-              </h2>
+              <h2 className="text-xs font-medium text-neutral-400">Editor</h2>
               <CreateMenu
                 canRedo={canRedo}
                 canUndo={canUndo}
@@ -670,32 +961,34 @@ export function Customizer({
             <EditorGrid config={config} onPick={onPick} />
             <ProBridge />
           </section>
-          <div aria-hidden="true" className="-mx-3 h-px shrink-0 bg-border" />
+          <div aria-hidden="true" className="-mx-3 h-px shrink-0 bg-white/10" />
           <section className="flex flex-col gap-1.5">
-            <h2 className="text-xs font-medium text-muted-foreground">
+            <h2 className="text-xs font-medium text-neutral-400">
               Stack &amp; Theme
             </h2>
             {stackRows}
           </section>
         </div>
         <div
-          className="flex flex-col gap-2 border-t bg-muted/40 p-3"
+          className="mt-auto flex flex-col gap-2 border-t border-white/10 bg-white/[0.02] p-3"
           data-slot="card-footer"
         >
           <div className="grid grid-cols-2 gap-2">
             <Button
+              className="border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
               onClick={() => actions.setPresetOpen(true)}
               size="sm"
               type="button"
-              variant="outline"
+              variant="ghost"
             >
               Open Preset
             </Button>
             <Button
+              className="border-0 bg-white/[0.04] text-neutral-200 shadow-none ring-1 ring-white/12 hover:bg-white/10 hover:text-white dark:hover:bg-white/10"
               onClick={actions.randomize}
               size="sm"
               type="button"
-              variant="outline"
+              variant="ghost"
             >
               Shuffle
             </Button>
@@ -704,76 +997,43 @@ export function Customizer({
         </div>
       </aside>
       <div
-        className="flex shrink-0 flex-col gap-2 md:hidden"
+        className="grid shrink-0 grid-cols-2 gap-2 md:hidden"
         data-slot="mobile-dock"
       >
-        <CliBar
-          className="h-11 rounded-xl bg-card ring-1 ring-border"
-          compact
-          config={config}
-        />
-        <div className="grid grid-cols-2 gap-2">
-          <SheetRoot
-            open={sheetOpen}
-            presentation="sheet"
-            onOpenChange={setSheetOpen}
+        <SheetRoot
+          open={sheetOpen}
+          presentation="sheet"
+          onOpenChange={setSheetOpen}
+        >
+          <SheetTrigger
+            render={
+              <Button className="h-11 w-full" type="button" variant="outline" />
+            }
           >
-            <SheetTrigger
-              render={
-                <Button
-                  className="h-11 w-full"
-                  type="button"
-                  variant="outline"
-                />
-              }
-            >
-              <SlidersHorizontalIcon aria-hidden="true" />
-              Customize
-            </SheetTrigger>
-            <SheetContent className="flex max-h-[85dvh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl bg-popover p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-popover-foreground shadow-lg ring-1 ring-border outline-none">
-              <div className="flex items-center justify-between gap-2">
-                <SheetTitle className="text-base font-semibold">
-                  Customize
-                </SheetTitle>
-                <SheetClose
-                  render={
-                    <Button
-                      className="pointer-coarse:min-h-11"
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                    />
-                  }
-                >
-                  Done
-                </SheetClose>
-              </div>
-              <div className="flex flex-col gap-1.5">{stackRows}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  className="h-11"
-                  onClick={() => {
-                    setSheetOpen(false);
-                    actions.setPresetOpen(true);
-                  }}
-                  type="button"
-                  variant="outline"
-                >
-                  Open Preset
-                </Button>
-                <Button
-                  className="h-11"
-                  onClick={actions.randomize}
-                  type="button"
-                  variant="outline"
-                >
-                  Shuffle
-                </Button>
-              </div>
-            </SheetContent>
-          </SheetRoot>
-          {mobileGetCodeButton}
-        </div>
+            <SlidersHorizontalIcon aria-hidden="true" />
+            Customize
+          </SheetTrigger>
+          <SheetContent className="dark flex max-h-[85dvh] flex-col gap-3 overflow-y-auto overscroll-contain rounded-t-2xl bg-neutral-950 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-neutral-100 shadow-lg ring-1 ring-white/15 outline-none">
+            <MobileCustomizeSheet
+              config={config}
+              locked={locked}
+              more={more}
+              onGetCode={() => {
+                setSheetOpen(false);
+                setGetCodeOpen(true);
+              }}
+              onOpenPreset={() => {
+                setSheetOpen(false);
+                actions.setPresetOpen(true);
+              }}
+              onPick={onPick}
+              onRandomize={actions.randomize}
+              onToggleLock={toggleLock}
+              rows={primary}
+            />
+          </SheetContent>
+        </SheetRoot>
+        {mobileGetCodeButton}
       </div>
       <GetCodeDialog
         config={config}
