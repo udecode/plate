@@ -1,5 +1,12 @@
 # @platejs/cli
 
+## 54.0.0-beta.63
+
+### Patch Changes
+
+- [`b6185f2`](https://github.com/udecode/plate/commit/b6185f242b1d0c39e1c3126f8e3ffee391ad4cad) by [@zbeyens](https://github.com/zbeyens) –
+  - Type generated `Document['roots']` with declared named-root and element `contentRoots` grammars and require consecutive named schema versions (`from.version + 1`) in `plate migrate new`.
+
 ## 54.0.0-beta.62
 
 ## 54.0.0-beta.61
