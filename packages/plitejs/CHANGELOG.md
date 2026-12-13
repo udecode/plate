@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.65
+
+### Patch Changes
+
+- [`ade8bfb`](https://github.com/udecode/plate/commit/ade8bfb7c7ce8f4b726445c72afd82064ed01fbe) by [@zbeyens](https://github.com/zbeyens) – Fix transaction cancellation rollback, lens root confinement, expired lens transaction writes, passthrough lens `getField`, hoisted container `tx.value.replace`, and duplicate refusal notifications.
+
 ## 54.0.0-beta.64
 
 ## 54.0.0-beta.63

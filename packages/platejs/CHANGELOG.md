@@ -1,5 +1,17 @@
 # platejs
 
+## 54.0.0-beta.65
+
+### Patch Changes
+
+- [`96a1e8f`](https://github.com/udecode/plate/commit/96a1e8fe0993c4a6ddbe7378f003a4aba9eb07bd) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `BaseLinkPlugin.api.parseDraft(input)` to normalize and validate link form drafts against `allowedSchemes` with safe percent-encoding and structured `empty`, `invalid`, and `disallowed` failure reasons.
+  - Emit persisted HTML `id` anchors on `BaseBookmarkPlugin` and durable non-fill `BaseHeadingPlugin` elements without conflicting `id` writes, and resolve persisted `#heading-<id>` links (including percent-encoded IDs) in DOCX export.
+  - Resolve owner-window `requestAnimationFrame` and `matchMedia` safely in `BookmarkPlugin.api.jump` and `navigateToTocHeading`, and preserve root scope in `BookmarkPlugin.api.jump`.
+
+- [`04f4108`](https://github.com/udecode/plate/commit/04f4108bdda2e5e34dde69b914ce4653f0e4d50e) by [@zbeyens](https://github.com/zbeyens) – Add headless workspace sidebar tree navigation, DnD reparenting/reordering, keyboard traversal, Trash query filtering, and responsive resizable/mobile full-width sheet layout controllers to `platejs/workspace` and `platejs/workspace/react`
+
 ## 54.0.0-beta.64
 
 ### Patch Changes
