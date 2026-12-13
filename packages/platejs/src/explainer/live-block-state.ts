@@ -11,6 +11,7 @@ import {
   type LiveBlockPatch,
   type LiveBlockSpecShape,
   type LiveBlockStateModel,
+  type LiveBlockUIElement,
   type LiveBlockVisibilityEvaluator,
   MAX_LIVE_BLOCK_ARRAY_INDEX,
   MAX_LIVE_BLOCK_BYTES,
@@ -24,6 +25,227 @@ import {
 } from './live-block-core';
 
 const ALLOWED_PATCH_OPS = new Set(['add', 'remove', 'replace']);
+
+/** Latest canonical structural schema version for normalized live block specs. */
+export const LIVE_BLOCK_SPEC_SCHEMA_VERSION = 2 as const;
+
+const PRICING_BILLING_STATE_PATH = '/billing';
+const PRICING_CANONICAL_ROOT_ORDER = [
+  'controls-row',
+  'total-metric',
+  'separator',
+  'tiers-grid',
+] as const;
+
+const extractSetStateAction = (
+  el: LiveBlockUIElement
+): Readonly<{ statePath: string; value: string }> | null => {
+  const press = isPlainRecord(el.on) ? el.on.press : undefined;
+  const binding = Array.isArray(press)
+    ? press.length === 1
+      ? press[0]
+      : undefined
+    : press;
+
+  if (!isPlainRecord(binding) || binding.action !== 'setState') return null;
+  if (!isPlainRecord(binding.params)) return null;
+
+  const { statePath, value } = binding.params;
+  if (
+    typeof statePath !== 'string' ||
+    typeof value !== 'string' ||
+    value.length === 0
+  ) {
+    return null;
+  }
+
+  return { statePath, value };
+};
+
+/**
+ * Upgrade legacy persisted live block specs (`schemaVersion < 2`) onto the
+ * canonical v2 card and layout hierarchy so persisted documents match fresh
+ * presets across Connecting, Synced, Diff, Floating, and mobile views.
+ * Specs already at `schemaVersion >= LIVE_BLOCK_SPEC_SCHEMA_VERSION` and
+ * non-legacy specs return unchanged without allocation.
+ */
+export const normalizeLiveBlockSpec = <TSpec extends LiveBlockSpecShape>(
+  spec: TSpec
+): TSpec => {
+  if (
+    typeof spec.schemaVersion === 'number' &&
+    Number.isFinite(spec.schemaVersion) &&
+    spec.schemaVersion >= LIVE_BLOCK_SPEC_SCHEMA_VERSION
+  ) {
+    return spec;
+  }
+
+  const rootEl = spec.elements[spec.root];
+  if (!rootEl) return spec;
+
+  const elements: Record<string, LiveBlockUIElement> = { ...spec.elements };
+  const removedButtonKeys = new Set<string>();
+  let changed = false;
+
+  // 1. Convert legacy billing button stacks into a segmented `Tabs` control.
+  for (const [key, el] of Object.entries(spec.elements)) {
+    if (el.type !== 'Stack' || !el.children || el.children.length < 2) continue;
+
+    const options: Array<{ label: string; value: string }> = [];
+    const seenValues = new Set<string>();
+    let sharedStatePath: string | null = null;
+    let allBillingButtons = true;
+
+    for (const childKey of el.children) {
+      const child = spec.elements[childKey];
+      if (!child || child.type !== 'Button') {
+        allBillingButtons = false;
+        break;
+      }
+
+      const label = child.props?.label;
+      const action = extractSetStateAction(child);
+      if (
+        typeof label !== 'string' ||
+        label.trim().length === 0 ||
+        !action ||
+        action.statePath !== PRICING_BILLING_STATE_PATH ||
+        seenValues.has(action.value)
+      ) {
+        allBillingButtons = false;
+        break;
+      }
+      if (sharedStatePath === null) {
+        sharedStatePath = action.statePath;
+      } else if (sharedStatePath !== action.statePath) {
+        allBillingButtons = false;
+        break;
+      }
+
+      seenValues.add(action.value);
+      options.push({ label: label.trim(), value: action.value });
+    }
+
+    if (!allBillingButtons || !sharedStatePath || options.length < 2) continue;
+
+    elements[key] = {
+      children: [],
+      props: {
+        options,
+        value: { $bindState: sharedStatePath },
+      },
+      type: 'Tabs',
+    };
+    changed = true;
+    for (const childKey of el.children) {
+      removedButtonKeys.add(childKey);
+    }
+  }
+
+  // 2. Move `total-metric` above `tiers-grid` on legacy pricing root stacks.
+  if (rootEl.type === 'Stack' && Array.isArray(rootEl.children)) {
+    const { children } = rootEl;
+    const controlsIdx = children.indexOf('controls-row');
+    const tiersIdx = children.indexOf('tiers-grid');
+    const totalIdx = children.indexOf('total-metric');
+
+    if (controlsIdx !== -1 && tiersIdx !== -1 && totalIdx > tiersIdx) {
+      const canonicalOrder = children.includes('separator')
+        ? [...PRICING_CANONICAL_ROOT_ORDER]
+        : ['controls-row', 'total-metric', 'tiers-grid'];
+      const canonicalSet = new Set<string>(canonicalOrder);
+      const extras = children.filter((childKey) => !canonicalSet.has(childKey));
+
+      elements[spec.root] = {
+        ...rootEl,
+        children: [...canonicalOrder, ...extras],
+      };
+      changed = true;
+    }
+  }
+
+  // 3. Promote tier names stored on `Metric.props.label` up to `Card.props.title`
+  // so tier cards always render `CardTitle` above `CardDescription`.
+  const isPricingSpec =
+    Boolean(spec.elements['tiers-grid']) ||
+    (isPlainRecord(spec.state) &&
+      typeof spec.state.billing === 'string' &&
+      typeof spec.state.selectedTier === 'string');
+
+  if (isPricingSpec) {
+    for (const [gridKey, gridEl] of Object.entries(elements)) {
+      if (gridEl.type !== 'Grid' || !gridEl.children?.length) continue;
+      if (
+        gridKey !== 'tiers-grid' &&
+        !gridEl.children.every((k) => elements[k]?.type === 'Card')
+      ) {
+        continue;
+      }
+
+      for (const cardKey of gridEl.children) {
+        const card = elements[cardKey];
+        if (!card || card.type !== 'Card') continue;
+
+        const rawTitle = card.props?.title;
+        if (typeof rawTitle === 'string' && rawTitle.trim().length > 0) {
+          continue;
+        }
+
+        const firstChildKey = card.children?.[0];
+        if (!firstChildKey) continue;
+
+        const firstChild = elements[firstChildKey];
+        if (!firstChild || firstChild.type !== 'Metric') continue;
+
+        const metricLabel = firstChild.props?.label;
+        if (
+          typeof metricLabel !== 'string' ||
+          metricLabel.trim().length === 0
+        ) {
+          continue;
+        }
+
+        const { label: _promotedLabel, ...restMetricProps } =
+          firstChild.props ?? {};
+
+        elements[cardKey] = {
+          ...card,
+          props: {
+            ...card.props,
+            title: metricLabel.trim(),
+          },
+        };
+        elements[firstChildKey] = {
+          ...firstChild,
+          props: restMetricProps,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return spec;
+
+  if (removedButtonKeys.size > 0) {
+    const referenced = new Set<string>([spec.root]);
+    for (const el of Object.values(elements)) {
+      for (const childKey of el.children ?? []) {
+        referenced.add(childKey);
+      }
+    }
+    for (const orphanKey of removedButtonKeys) {
+      if (!referenced.has(orphanKey)) {
+        delete elements[orphanKey];
+      }
+    }
+  }
+
+  return {
+    ...spec,
+    elements,
+    schemaVersion: LIVE_BLOCK_SPEC_SCHEMA_VERSION,
+  };
+};
 
 /** Callback applying a single validated RFC 6902 patch onto a spec draft. */
 export type LiveBlockSpecPatchApplier<TSpec = LiveBlockSpecShape> = (
@@ -109,7 +331,9 @@ export const applySafeLiveBlockSpecPatchesCore = <
     }
   }
 
-  return sanitizeLiveBlockSpecCore(draft, options);
+  const sanitized = sanitizeLiveBlockSpecCore(draft, options);
+
+  return sanitized ? normalizeLiveBlockSpec(sanitized) : null;
 };
 
 /**
@@ -153,7 +377,9 @@ export const createLiveBlockSpecStreamCore = <TSpec extends LiveBlockSpecShape>(
         return null;
       }
 
-      return sanitizeLiveBlockSpecCore(draft, options);
+      const sanitized = sanitizeLiveBlockSpecCore(draft, options);
+
+      return sanitized ? normalizeLiveBlockSpec(sanitized) : null;
     },
   };
 };
@@ -259,10 +485,11 @@ export const liveBlockSpecToMarkdownCore = (
   options: LiveBlockExportCoreOptions,
   overrideState?: LiveBlockStateModel
 ): string => {
-  const spec = sanitizeLiveBlockSpecCore(rawSpec, {
+  const sanitized = sanitizeLiveBlockSpecCore(rawSpec, {
     ...options,
     ...(overrideState ? { effectiveState: overrideState } : {}),
   });
+  const spec = sanitized ? normalizeLiveBlockSpec(sanitized) : null;
 
   if (!spec) return '';
 

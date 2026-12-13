@@ -49,6 +49,7 @@ import {
   MAX_LIVE_BLOCK_REPEAT_ITEMS,
   mergeLiveBlockState,
   normalizeLiveBlockRecordValue,
+  normalizeLiveBlockSpec,
   renderMermaidFlowchartSvg,
   type ResolveExplainerBindingsResult,
   resolveExplainerRecordBindings,
@@ -1526,11 +1527,11 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             emit('change');
           }}
         >
-          <TabsList className="rounded-full bg-muted p-0.5 group-data-[orientation=horizontal]/tabs:h-8 sm:group-data-[orientation=horizontal]/tabs:h-7">
+          <TabsList className="h-8 rounded-full bg-muted p-0.5 sm:h-7">
             {props.options.map((option) => (
               <TabsTrigger
                 key={option.value}
-                className="h-7 rounded-full px-2.5 text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs sm:h-6"
+                className="h-7 rounded-full px-2.5 text-xs data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs sm:h-6"
                 disabled={inert}
                 value={option.value}
               >
@@ -1696,10 +1697,13 @@ export function LiveBlockElement(
     { dependsOn: { index: documentWorkbookIndex, key: authoredMode } }
   );
 
-  const spec = React.useMemo(
-    () => sanitizeLiveBlockSpec(element.spec, { allowRemoteMediaUrl }),
-    [element.spec]
-  );
+  const spec = React.useMemo(() => {
+    const sanitized = sanitizeLiveBlockSpec(element.spec, {
+      allowRemoteMediaUrl,
+    });
+
+    return sanitized ? normalizeLiveBlockSpec(sanitized) : null;
+  }, [element.spec]);
   const store = React.useMemo(
     () =>
       createLiveBlockStore({

@@ -2420,6 +2420,7 @@
         "test:partition:e2ee-vault",
         "test:partition:edge-crypto",
         "test:partition:edge-zip",
+        "test:partition:explainer",
         "test:partition:field",
         "test:partition:field-react",
         "test:partition:find",
@@ -4398,6 +4399,31 @@
         "test/internal/edge-zip/**",
         "test/internal/edge-zip.*",
         "test/internal/edge-zip-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:explainer": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:explainer",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/explainer/**",
+        "test/explainer/**",
+        "test/explainer.*",
+        "test/explainer-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [

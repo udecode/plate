@@ -90,12 +90,14 @@ export {
 export {
   applySafeLiveBlockSpecPatchesCore,
   createLiveBlockSpecStreamCore,
+  LIVE_BLOCK_SPEC_SCHEMA_VERSION,
   type LiveBlockExportCoreOptions,
   type LiveBlockSpecPatchApplier,
   liveBlockSpecToMarkdownCore,
   liveBlockSpecToPlainTextCore,
   mergeLiveBlockState,
   normalizeLiveBlockRecordValue,
+  normalizeLiveBlockSpec,
   sanitizeSpecPatch,
   setLiveBlockStateByPath,
 } from './live-block-state';

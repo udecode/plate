@@ -53,6 +53,8 @@ export type LiveBlockUIElement = {
 export type LiveBlockSpecShape = {
   elements: Record<string, LiveBlockUIElement>;
   root: string;
+  /** Structural schema version stamped once legacy card/layout normalization completes. */
+  schemaVersion?: number;
   state?: LiveBlockStateModel;
   subtitle?: string;
   title?: string;
@@ -699,9 +701,17 @@ export const sanitizeLiveBlockSpecCore = (
 
   if (!walk(root, 0)) return null;
 
+  const schemaVersion =
+    typeof raw.schemaVersion === 'number' &&
+    Number.isInteger(raw.schemaVersion) &&
+    raw.schemaVersion >= 1
+      ? raw.schemaVersion
+      : undefined;
+
   return {
     elements: sanitizedElements,
     root,
+    ...(schemaVersion !== undefined ? { schemaVersion } : {}),
     state,
     ...(typeof raw.subtitle === 'string'
       ? { subtitle: raw.subtitle.slice(0, 240) }
