@@ -974,6 +974,8 @@ const SNIPPET_ESCAPE_OR_SYNTAX_RE =
   /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])|(\|+)|([`~]+)|(?<![\p{L}\p{N}])(?:\*+|_+)(?=\S)|(?<=\S)(?:\*+|_+)(?![\p{L}\p{N}])/gu;
 
 const PATCH_LINE_PREFIX_RE = /^\s*(?:#{1,6}\s+|>+\s?)/;
+const PATCH_BULLET_LINE_RE = /^\s*[-*+]\s+(.*)$/;
+const PATCH_ORDERED_LINE_RE = /^\s*\d+\.\s+(.*)$/;
 const PATCH_BOLD_RE =
   /\*\*([^\n*][^\n]*?)\*\*|(?<![\p{L}\p{N}])__([^\n_][^\n]*?)__(?![\p{L}\p{N}])/gu;
 
@@ -995,13 +997,16 @@ export const sanitizePatchPreview = (raw: string): string =>
     .replaceAll(/\r\n?/g, '\n')
     .replaceAll(/```[^\n]*/g, '')
     .split('\n')
-    .map((line) =>
-      stripInlinePatchSyntax(
-        unescapePatchText(line.replace(PATCH_LINE_PREFIX_RE, ''))
-      )
+    .map((line) => {
+      const stripped = line.replace(PATCH_LINE_PREFIX_RE, '');
+      const bullet = PATCH_BULLET_LINE_RE.exec(stripped);
+      const body = bullet ? (bullet[1] ?? '') : stripped;
+      const clean = stripInlinePatchSyntax(unescapePatchText(body))
         .replaceAll(/[ \t]{2,}/g, ' ')
-        .trimEnd()
-    )
+        .trimEnd();
+
+      return bullet ? `• ${clean}` : clean;
+    })
     .join('\n')
     .replaceAll(/\n{3,}/g, '\n\n')
     .trim();
@@ -1011,7 +1016,17 @@ export type PatchPreviewSegment = Readonly<{
   text: string;
 }>;
 
-/** Splits a multi-line Markdown patch preview into unescaped plain and bold text runs. */
+export type PatchPreviewBlock =
+  | Readonly<{
+      items: ReadonlyArray<readonly PatchPreviewSegment[]>;
+      kind: 'bullet' | 'ordered';
+    }>
+  | Readonly<{
+      kind: 'paragraph';
+      segments: readonly PatchPreviewSegment[];
+    }>;
+
+/** Splits a Markdown patch preview line into unescaped plain and bold text runs. */
 export const parsePatchPreviewSegments = (
   raw: string
 ): readonly PatchPreviewSegment[] => {
@@ -1051,6 +1066,65 @@ export const parsePatchPreviewSegments = (
   }
 
   return segments;
+};
+
+/** Parses multi-line Markdown patch previews into structured list and paragraph blocks. */
+export const parsePatchPreviewBlocks = (
+  raw: string
+): readonly PatchPreviewBlock[] => {
+  const lines = raw
+    .replaceAll(/\r\n?/g, '\n')
+    .replaceAll(/```[^\n]*/g, '')
+    .split('\n');
+  const blocks: PatchPreviewBlock[] = [];
+  let pendingList: {
+    items: Array<readonly PatchPreviewSegment[]>;
+    kind: 'bullet' | 'ordered';
+  } | null = null;
+
+  const flushList = () => {
+    if (!pendingList) return;
+    blocks.push({ items: pendingList.items, kind: pendingList.kind });
+    pendingList = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(PATCH_LINE_PREFIX_RE, '').trim();
+
+    if (!line) {
+      flushList();
+      continue;
+    }
+
+    const bullet = PATCH_BULLET_LINE_RE.exec(line);
+    const ordered = bullet ? null : PATCH_ORDERED_LINE_RE.exec(line);
+    const listMatch = bullet ?? ordered;
+
+    if (listMatch) {
+      const kind = bullet ? 'bullet' : 'ordered';
+      const itemSegments = parsePatchPreviewSegments(listMatch[1] ?? '');
+
+      if (itemSegments.length > 0) {
+        if (!pendingList || pendingList.kind !== kind) {
+          flushList();
+          pendingList = { items: [], kind };
+        }
+        pendingList.items.push(itemSegments);
+      }
+      continue;
+    }
+
+    flushList();
+    const paragraphSegments = parsePatchPreviewSegments(line);
+
+    if (paragraphSegments.length > 0) {
+      blocks.push({ kind: 'paragraph', segments: paragraphSegments });
+    }
+  }
+
+  flushList();
+
+  return blocks;
 };
 
 /** Strips raw Markdown syntax and table-alignment separator dashes from plain excerpts. */

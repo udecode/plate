@@ -61,7 +61,8 @@ import {
   type WorkspaceAiTraceStep,
   type WorkspaceAiView,
   describeRead,
-  parsePatchPreviewSegments,
+  type PatchPreviewSegment,
+  parsePatchPreviewBlocks,
   patchAfter,
   patchBefore,
   patchTarget,
@@ -214,6 +215,46 @@ export function MenuSelect<T extends string>({
   );
 }
 
+function withStableKeys<T>(
+  items: readonly T[],
+  labelOf: (item: T) => string
+): ReadonlyArray<{ id: string; item: T }> {
+  const seen = new Map<string, number>();
+
+  return items.map((item) => {
+    const base = labelOf(item);
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+
+    return { id: `${base}#${count}`, item };
+  });
+}
+
+function PatchPreviewInline({
+  segments,
+}: {
+  segments: readonly PatchPreviewSegment[];
+}) {
+  const keyed = withStableKeys(
+    segments,
+    (segment) => `${segment.bold ? 'b' : 'p'}:${segment.text}`
+  );
+
+  return (
+    <>
+      {keyed.map(({ id, item: segment }) =>
+        segment.bold ? (
+          <strong className="font-semibold" key={id}>
+            {segment.text}
+          </strong>
+        ) : (
+          <React.Fragment key={id}>{segment.text}</React.Fragment>
+        )
+      )}
+    </>
+  );
+}
+
 export function PatchPreview({
   after,
   before,
@@ -238,8 +279,15 @@ export function PatchPreview({
         : null,
     [cleanAfter, cleanBefore, diff]
   );
-  const formattedAfter = React.useMemo(
-    () => (!segments && after ? parsePatchPreviewSegments(after) : null),
+  const formattedBlocks = React.useMemo(
+    () =>
+      !segments && after
+        ? withStableKeys(parsePatchPreviewBlocks(after), (block) =>
+            block.kind === 'paragraph'
+              ? `p:${block.segments.map((s) => s.text).join('')}`
+              : `${block.kind}:${block.items.map((item) => item.map((s) => s.text).join('')).join('|')}`
+          )
+        : null,
     [after, segments]
   );
 
@@ -286,26 +334,44 @@ export function PatchPreview({
   }
 
   return (
-    <p
+    <div
       className={cn(
         PATCH_TEXT,
-        'line-clamp-6',
+        'max-h-32 space-y-1 overflow-hidden whitespace-normal',
         diff
           ? 'bg-emerald-500/10 text-emerald-800 dark:bg-emerald-400/10 dark:text-emerald-200'
           : 'bg-muted/40 text-foreground'
       )}
       data-slot="workspace-ai-patch-after"
     >
-      {formattedAfter?.map((segment, index) =>
-        segment.bold ? (
-          <strong className="font-semibold" key={index}>
-            {segment.text}
-          </strong>
+      {formattedBlocks?.map(({ id, item: block }) =>
+        block.kind === 'paragraph' ? (
+          <p key={id}>
+            <PatchPreviewInline segments={block.segments} />
+          </p>
+        ) : block.kind === 'bullet' ? (
+          <ul className="list-disc space-y-0.5 ps-4" key={id}>
+            {withStableKeys(block.items, (entry) =>
+              entry.map((s) => s.text).join('')
+            ).map(({ id: itemId, item }) => (
+              <li key={itemId}>
+                <PatchPreviewInline segments={item} />
+              </li>
+            ))}
+          </ul>
         ) : (
-          <React.Fragment key={index}>{segment.text}</React.Fragment>
+          <ol className="list-decimal space-y-0.5 ps-4" key={id}>
+            {withStableKeys(block.items, (entry) =>
+              entry.map((s) => s.text).join('')
+            ).map(({ id: itemId, item }) => (
+              <li key={itemId}>
+                <PatchPreviewInline segments={item} />
+              </li>
+            ))}
+          </ol>
         )
       )}
-    </p>
+    </div>
   );
 }
 
