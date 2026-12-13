@@ -8,6 +8,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ClockIcon,
+  FeatherIcon,
   FileTextIcon,
   GitBranchIcon,
   LanguagesIcon,
@@ -76,7 +77,7 @@ import {
 
 export const STARTER_PROMPTS: readonly StarterPrompt[] = [
   { icon: <FileTextIcon />, label: 'Summarize this page' },
-  { icon: <PlateAiIcon still />, label: 'Improve writing' },
+  { icon: <FeatherIcon />, label: 'Improve writing' },
   { icon: <PenLineIcon />, label: 'Draft with page context' },
   { icon: <LanguagesIcon />, label: 'Translate this page' },
 ];
