@@ -16,17 +16,13 @@ description: Highlight the destination of a TOC, footnote, search, or custom nav
 
 </PackageInfo>
 
-Navigation Feedback owns temporary presentation. The feature that performs a
-jump owns selection, focus, and scrolling. For complete footnote navigation,
-use the [Footnote API](/docs/footnote#navigate-between-reference-and-definition).
+Navigation Feedback owns temporary presentation. The feature that performs a jump owns selection, focus, and scrolling. For complete footnote navigation, use the [Footnote API](/docs/footnote#navigate-between-reference-and-definition).
 
 ## Usage
 
 ### React plugin
 
-`NavigationFeedbackPlugin` is included in the React editor defaults. To change
-the default duration, configure the plugin in `plugins`. The configured plugin
-replaces the default one:
+`NavigationFeedbackPlugin` is included in the React editor defaults. To change the default duration, configure the plugin in `plugins`. The configured plugin replaces the default one:
 
 ```tsx
 import { createEditor, NavigationFeedbackPlugin } from 'platejs/react';
@@ -38,17 +34,14 @@ const editor = createEditor({
 });
 ```
 
-The default duration is `1600` milliseconds. Pass
-`NavigationFeedbackPlugin.configure({ enabled: false })` to disable the plugin.
+The default duration is `1600` milliseconds. Pass `NavigationFeedbackPlugin.configure({ enabled: false })` to disable the plugin.
 
 ### Flash a target
 
-Call the API from the mounted editor returned by `useEditor()`.
-Resolve an element's `NodeKey` in that view and pass the
-presentation for this action:
+Call the API through `editor.plugin(NavigationFeedbackPlugin).api` on the mounted editor returned by `useEditor()`. Resolve an element's `NodeKey` in that view and pass the presentation for this action:
 
 ```tsx title="flash-first-block.tsx" showLineNumbers
-import { useEditor } from 'platejs/react';
+import { NavigationFeedbackPlugin, useEditor } from 'platejs/react';
 
 export function FlashFirstBlock() {
   const editor = useEditor();
@@ -57,10 +50,13 @@ export function FlashFirstBlock() {
     <button
       type="button"
       onClick={() => {
+        const navigation = editor.plugin(NavigationFeedbackPlugin);
+        if (!navigation.installed) return;
+
         const key = editor.key([0]);
         if (!key) return;
 
-        editor.api.navigation.flashTarget({
+        navigation.api.flashTarget({
           key,
           attributes: { className: 'rounded-md bg-yellow-100' },
           duration: 1200,
@@ -73,21 +69,15 @@ export function FlashFirstBlock() {
 }
 ```
 
-Flashing does not change the document, selection, focus, scroll position, or
-history. Each mounted view has its own target and timer, even when several
-views display the same document. A base editor without a mounted view returns
-`false`; it does not choose another view.
+Check `editor.plugin(NavigationFeedbackPlugin).installed` when the plugin may be disabled (including through another plugin's weak override).
 
-The API returns `false` for a deleted key, a text node, a key from another
-editor or content root, or an unmounted view. An invalid target leaves the
-current flash intact. A duration must be finite and non-negative.
+Flashing does not change the document, selection, focus, scroll position, or history. Each mounted view has its own target and timer, even when several views display the same document. A base editor without a mounted view returns `false`; it does not choose another view.
+
+The API returns `false` for a deleted key, a text node, a key from another editor or content root, or an unmounted view. An invalid target leaves the current flash intact. Passing a negative, `NaN`, or non-finite `duration` throws `RangeError`.
 
 ### Style the target
 
-`attributes` accepts render-safe whole-element presentation, including
-`className`, `style`, and `data-*` or `aria-*` attributes. It excludes event
-handlers, refs, and HTML injection. The plugin copies the attributes and style
-object for each flash.
+`attributes` accepts render-safe whole-element presentation (`ViewElementAttributes`), including `className`, `style` (including CSS custom properties `--*`), `placeholder`, and `data-*` or `aria-*` attributes. It excludes event handlers, refs, and HTML injection. The plugin copies the attributes and style object for each flash.
 
 The active element also receives these plugin-owned lifecycle markers:
 
@@ -98,15 +88,11 @@ The active element also receives these plugin-owned lifecycle markers:
 | `data-nav-pulse` | Increasing pulse counter for the mounted view. |
 | `--editor-nav-feedback-duration` | CSS duration such as `"1200ms"`. |
 
-These markers take precedence over values passed in `attributes`. For an
-animation, use `data-nav-cycle` to alternate between two animation names so a
-repeated flash restarts. Put the corresponding styles in the copied feature
-that requests the feedback.
+These markers take precedence over values passed in `attributes`. For an animation, use `data-nav-cycle` to alternate between two animation names so a repeated flash restarts. Put the corresponding styles in the copied feature that requests the feedback.
 
-A standard `EditorElement` receives the attributes on its root. To highlight a
-nested control, style it from the neutral marker on its element:
+A standard `EditorElement` receives the attributes on its root. To highlight a nested control, style it from the neutral marker on its element:
 
-```tsx
+```tsx showLineNumbers
 import type { FootnotePlugin } from 'platejs/footnote/react';
 import { EditorElement, type EditorElementProps } from 'platejs/react';
 
@@ -131,7 +117,7 @@ export function FootnoteReferenceElement(
 ### Clear feedback
 
 ```tsx
-editor.api.navigation.clear();
+editor.plugin(NavigationFeedbackPlugin).api.clear();
 ```
 
 Clearing cancels the timer and returns whether this view had an active target.
@@ -142,23 +128,21 @@ Clearing cancels the timer and returns whether this view had an active target.
 
 **Options**
 
-- `initialState.duration` (`number` *(optional)*):
-
-  Default feedback duration in milliseconds.
-  - **Default:** `1600`
+- `initialState.duration` (`number` *(optional)*): Default feedback duration in milliseconds. **Default:** `1600`.
 
 ## API Reference
 
-### `editor.api.navigation.flashTarget`
+### `flashTarget`
 
-Flash one live element in the calling mounted view. Replaces that view's
-current target and restarts its timer.
+Call `editor.plugin(NavigationFeedbackPlugin).api.flashTarget(options)` to flash one live element in the calling mounted view. Replaces that view's current target and restarts its timer.
 
-**Parameters**
+**Parameters** (`NavigationFlashTargetOptions`)
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `options` | `NavigationFlashTargetOptions` | Navigation target flash options. |
+| `key` | `NodeKey` | Target element key in the calling mounted view. |
+| `attributes` | `ViewElementAttributes` *(optional)* | Render-safe whole-element `className`, `style` (including `--*` custom properties), `placeholder`, `data-*`, or `aria-*` attributes. |
+| `duration` | `number` *(optional)* | Override duration in milliseconds (must be finite and non-negative; otherwise throws `RangeError`). |
 
 **Returns**
 
@@ -166,7 +150,9 @@ current target and restarts its timer.
 | --- | --- | --- |
 | `return` | `boolean` | Whether the mounted view accepted the target. |
 
-### `editor.api.navigation.clear`
+### `clear`
+
+Call `editor.plugin(NavigationFeedbackPlugin).api.clear()` to cancel the active timer and clear feedback for the calling mounted view.
 
 **Returns**
 

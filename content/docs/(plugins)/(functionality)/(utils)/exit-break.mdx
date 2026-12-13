@@ -3,15 +3,15 @@ title: Exit Break
 description: Exit nested blocks cleanly with configurable keyboard shortcuts.
 ---
 
-<ComponentPreview name="exit-break-demo" caption="Place the caret inside a code block or blockquote and press Mod+Enter to break out into a new paragraph." />
+<ComponentPreview name="exit-break-demo" caption="Place the caret inside the table or code block inside the columns and press Mod+Enter to break out into a new paragraph." />
 
 <PackageInfo>
 
 ## Features
 
-- Exit from nested block structures (like code blocks, tables, columns) using keyboard shortcuts.
-- Leaves only the nearest structure, so Mod+Enter in a code block, callout, image or divider inside a column inserts the new block in that column.
-- Inserts the block the surrounding container declares as its default, such as a paragraph in a column.
+- Exit nested block structures (such as code blocks, tables, and columns) with keyboard shortcuts.
+- Leave only the nearest structure, so `Mod+Enter` in a code block, image, or divider inside a column inserts the new block in that column.
+- Insert the default block that the surrounding container declares, such as a paragraph in a column.
 
 </PackageInfo>
 
@@ -45,7 +45,7 @@ const editor = createEditor({
 
 Bind keyboard shortcuts directly to [`tx.break.exit`](/docs/api/editor-transforms#txbreakexitoptions) with `definePlugin`:
 
-```tsx
+```tsx showLineNumbers
 import { createEditor, definePlugin } from 'platejs/react';
 
 const editor = createEditor({
@@ -72,130 +72,157 @@ const editor = createEditor({
 });
 ```
 
+`ExitBreakKit` leaves `Mod+Enter` unhandled in read-only mode or when `tx.break.exit()` returns `false` (for example, in a full container). When a locked container refuses the exit, the shortcut still consumes the key and announces the refusal.
+
 ## Keyboard shortcuts
 
 <KeyTable>
   <KeyTableItem hotkey="Cmd + Enter">
-    Exit the current block structure and insert a new block after.
+    Exit the current block structure and insert a new block after it.
   </KeyTableItem>
   <KeyTableItem hotkey="Cmd + Shift + Enter">
-    Exit the current block structure and insert a new block before.
+    Exit the current block structure and insert a new block before it.
   </KeyTableItem>
 </KeyTable>
 
 ## Transform API
 
-Call [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions) inside `editor.update(...)` or directly via `editor.update.break.exit(options?)`.
+Call [`tx.break.exit(options?)`](/docs/api/editor-transforms#txbreakexitoptions) inside `editor.update(...)` or directly via `editor.update.break.exit(options?)`. It returns `true` when it inserts the exit block and `false` otherwise.
 
 - `before?: boolean`: Land before the exited structure instead of after it.
 - `match?: (node: Element, path: Path) => boolean`: Filter which levels may be exited.
 
 ## How exit break works
 
-Exit break leaves the nearest structure around a collapsed selection or a
-single-block node selection (such as a selected image, divider, or board). A
-code block, callout, image, or divider is a structure of its own, so exit
-inserts the new block right after it, inside the same container. From any other
-block, exit leaves the nearest container that can take a paragraph beside it: a
-paragraph in a quote leaves the quote, and a paragraph in a column leaves the
-whole column group, because the group holds only columns. The new block is the
-default that the structure's parent declares.
+Exit break leaves the nearest structure around a collapsed text selection or a single-block node selection (such as a selected image, divider, or board). Expanded text selections and multi-block node selections return `false`.
+
+A code block, image, or divider is a structure of its own, so exit inserts the new block right after it inside the same container. From any other block, exit leaves the nearest container that can take a paragraph beside it: a paragraph in a quote or callout leaves that container, and a paragraph in a column leaves the whole column group, because the group holds only columns. The new block is the default that the structure's parent declares.
 
 ### Exit point determination
 
-When you trigger exit break:
+When you trigger exit break, Plate runs these steps:
 
-1. Starts from the block that holds the caret or the selected block node
-2. Stops at that block when it owns its exit: a void such as a divider, an object such as an image, or a text block that declares `ownsExit`, such as a code block or a callout
-3. Otherwise walks up its ancestors (starting at the selected container itself for a non-text container node selection) and stops at the first one that sits directly in the document, or whose parent can hold a text block such as a paragraph
-4. Inserts that parent's default block next to the exit point and moves the caret into it
+1. Start from the block that holds the caret or the selected block node.
+2. Stop at that block when it owns its exit: a void such as a divider, an object such as an image, or a text block that declares `ownsExit` (such as a code block).
+3. Otherwise walk up its ancestors (starting at the selected container itself for a non-text container node selection) and stop at the first ancestor that sits directly in the document, or whose parent can hold a text block such as a paragraph (including a parent that declares no explicit `content` constraint).
+4. Insert that parent's default block next to the exit point and move the caret into it. If no ancestor matches, fall back to inserting a default child beside the starting block.
 
-Exit passes over a block that owns its exit, and leaves the container instead, when its parent cannot put a plain text block beside it. That happens when the parent has no room or no default block, or when its default needs a property nothing supplies, holds no text, or owns its exit too. Below the top level, the walk also passes a container whose default would put the caret back into a container of the same type.
+Exit passes over a block that owns its exit, and leaves its container instead, when its parent cannot put a plain text block beside it. That happens when the parent has no room or no default block, or when its default requires a property nothing supplies, holds no text, or owns its exit too. Below the top level, the walk also passes a container whose default would put the caret back into a container of the same type.
 
-Once exit stops at a container, it never climbs further. When that container's parent declares no default block, has no room for another one, or has a default that needs a property nothing supplies or holds no text, nothing changes.
+Once exit stops at a container, it does not climb further. When that container's parent is read-only, declares no default block, has no room for another block, or has a default that requires a property nothing supplies or holds no text, `tx.break.exit()` changes nothing and returns `false`.
 
 ### Examples
 
-**Code Block:**
-```tsx
-<codeBlock>                              // ← Exit point (top-level block)
-  code|                                  // ← Starting position
-</codeBlock>
-<paragraph>|</paragraph>                 // ← New paragraph inserted here
+The `|` marker shows the caret before and after pressing `Mod+Enter`.
+
+**Code block (top-level exit):**
+
+```text
+Before:
+<codeBlock>code|</codeBlock>
+
+After:
+<codeBlock>code</codeBlock>
+<paragraph>|</paragraph>
 ```
 
-**Code Block in Column (stays in the column):**
-```tsx
+**Code block in column (stays in the column because code blocks declare `ownsExit`):**
+
+```text
+Before:
 <columnGroup>
   <column>
-    <codeBlock>                          // ← Exit point (owns its exit)
-      code|                              // ← Starting position
-    </codeBlock>
-    <paragraph>|</paragraph>             // ← New paragraph inserted here
+    <codeBlock>code|</codeBlock>
   </column>
 </columnGroup>
-```
 
-**Image or Divider in Column:**
-```tsx
+After:
 <columnGroup>
   <column>
-    <image url="...">caption|</image>    // ← Exit point and starting position
-    <paragraph>|</paragraph>             // ← New paragraph inserted here
+    <codeBlock>code</codeBlock>
+    <paragraph>|</paragraph>
   </column>
 </columnGroup>
 ```
 
-**Paragraph in Column (leaves the column group):**
-```tsx
-<columnGroup>                            // ← Exit point (top-level block)
-  <column>                               // group allows columns only
-    <paragraph>content|</paragraph>      // ← Starting position
-  </column>
-</columnGroup>
-<paragraph>|</paragraph>                 // ← New paragraph inserted here
-```
+**Image or divider in column (stays in the column because objects and voids own their exit):**
 
-**Table in Column (exits at table level):**
-```tsx
-// First exit
+```text
+Before:
 <columnGroup>
-  <column>                               
-    <table>                              // ← Exit point (column allows blocks)
-      <tableRow>                         // table allows rows only
-        <tableCell>                      // row allows cells only
-          <paragraph>content|</paragraph>// ← Starting position
-        </tableCell>
-      </tableRow>
-    </table>
-    <paragraph>|</paragraph>             // ← New paragraph inserted here
+  <column>
+    <image url="...">caption|</image>
   </column>
 </columnGroup>
 
-// Second exit
-<columnGroup>                            // ← Exit point (top-level block)
-  <column>                               // group allows columns only
-    <table>                              
+After:
+<columnGroup>
+  <column>
+    <image url="...">caption</image>
+    <paragraph>|</paragraph>
+  </column>
+</columnGroup>
+```
+
+**Paragraph in column (leaves the column group because the group holds only columns):**
+
+```text
+Before:
+<columnGroup>
+  <column>
+    <paragraph>content|</paragraph>
+  </column>
+</columnGroup>
+
+After:
+<columnGroup>
+  <column>
+    <paragraph>content</paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
+```
+
+**Table in column (first exit leaves the table into the column; second exit leaves the column group):**
+
+```text
+First exit:
+<columnGroup>
+  <column>
+    <table>
       <tableRow>
         <tableCell>
           <paragraph>content</paragraph>
         </tableCell>
       </tableRow>
     </table>
-    <paragraph>|</paragraph>             // ← Starting position
+    <paragraph>|</paragraph>
   </column>
 </columnGroup>
-<paragraph>|</paragraph>                 // ← New paragraph inserted here
+
+Second exit:
+<columnGroup>
+  <column>
+    <table>
+      <tableRow>
+        <tableCell>
+          <paragraph>content</paragraph>
+        </tableCell>
+      </tableRow>
+    </table>
+    <paragraph></paragraph>
+  </column>
+</columnGroup>
+<paragraph>|</paragraph>
 ```
 
 ### Custom plugin configuration
 
 Declare each custom element's allowed child content and its default. An exit passes ancestors whose parent cannot hold a paragraph, such as a cell in a row, and inserts the default that the landing parent declares:
 
-```tsx
+```tsx showLineNumbers
 import { definePlugin, schema } from 'platejs';
 
-// Table structure
 const CustomTablePlugin = definePlugin('table', {
   schema: {
     element: {
@@ -227,7 +254,7 @@ const CustomTableCellPlugin = definePlugin('td', {
 });
 ```
 
-A text block that exit should leave before its container, such as a custom code-like block or a callout whose Enter rule exits, declares `ownsExit`. Without it, the block behaves like a paragraph and exit leaves its container:
+A text block that exit should leave before its container, such as a custom code-like block or a single-block notice, declares `ownsExit`. Without it, the text block behaves like a paragraph and exit leaves its container:
 
 ```tsx
 import { definePlugin, schema } from 'platejs';
@@ -240,4 +267,4 @@ const NoticePlugin = definePlugin('notice', {
 });
 ```
 
-Only a text block can declare `ownsExit`. Voids and objects always own their exit.
+Only a text block can declare `ownsExit`; declaring it on a non-text block throws during schema compilation. Voids and objects always own their exit.

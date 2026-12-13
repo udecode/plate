@@ -3,18 +3,17 @@ title: "DOM Coverage"
 description: "Keep hidden Plate content selectable, copyable, and materializable without mounting its DOM."
 ---
 
-DOM coverage boundaries let Plate keep model content selectable and copyable when the matching editable DOM is intentionally not mounted. Use them for closed accordions, inactive tab panels, collapsed sections, and app-hidden element shells. They are React rendering tools; the document content stays in the Plate value, and [Selection And DOM](/docs/selection) owns the broader model-selection and native-selection boundary.
+DOM coverage boundaries let Plate keep model content selectable and copyable when the matching editable DOM is intentionally not mounted. Use them for closed accordions, inactive tab panels, collapsed sections, and app-hidden element shells. They are React rendering tools; the document content stays in the Plate value, and [Selection and DOM](/docs/selection) owns the broader model-selection and native-selection contract.
 
 ## Render a boundary
 
-A plugin element component receives `slots.contentBoundary`. Wrap the hidden part of an
-element with a boundary and tell Plate which children it covers. This example assumes an application `SectionPlugin` with a `collapsed` property, a heading as its first child, and an `openSection` action that clears that property.
+A plugin element component receives `slots.contentBoundary` and `slots.children`. Wrap the hidden part of an element with a boundary and tell Plate which children it covers. This example assumes an application `SectionPlugin` with a `collapsed` property, a heading as its first child, and an `openSection` action that clears that property.
 
-```tsx
+```tsx showLineNumbers
 const CollapsibleSectionPlugin = SectionPlugin.configure({
-  component: ({ attributes, children, element, slots }) => (
+  component: ({ attributes, editor, element, slots }) => (
     <section {...attributes}>
-      {React.Children.toArray(children)[0]}
+      {slots.children({ from: 0, to: 0 })}
       {slots.contentBoundary({
         mounted: !element.collapsed,
         onMaterialize: () => openSection(editor.key(element)),
@@ -23,7 +22,11 @@ const CollapsibleSectionPlugin = SectionPlugin.configure({
             Show section
           </button>
         ),
-        scope: { from: 1, type: 'children' },
+        scope: {
+          from: 1,
+          to: element.children.length - 1,
+          type: 'children',
+        },
         selectionPolicy: 'materialize',
       })}
     </section>
@@ -31,72 +34,58 @@ const CollapsibleSectionPlugin = SectionPlugin.configure({
 });
 ```
 
-Use `scope={{ type: 'children', from, to }}` when the boundary covers child
-nodes. Use `scope={{ type: 'self' }}` when the whole element is hidden by app
-chrome.
+Use `scope: { type: 'children', from, to }` when the boundary covers child nodes. Omitting `to` defaults it to `from` (covering only that single child index), so pass `to: element.children.length - 1` to cover all remaining children. Use `scope: { type: 'self' }` when the whole element is hidden by app chrome.
+
+`mounted` defaults to `true`. In `EditorStatic`, `slots.contentBoundary` ignores `mounted` and `renderPlaceholder`, rendering the scoped children directly.
+
+## Boundary reason and defaults
+
+`reason` classifies why the DOM is unmounted (`'app-collapse' | 'app-hidden' | 'external-text' | 'viewport-virtualization' | 'runtime-atom'`). Each scope has its own defaults:
+
+| Scope | Default `reason` | Default `selectionPolicy` | Default `copyPolicy` |
+| --- | --- | --- | --- |
+| `{ type: 'children', from, to }` | `'app-collapse'` | `'skip'` | `'model'` |
+| `{ type: 'self' }` | `'app-hidden'` | `'skip'` | `'exclude'` |
 
 ## Selection policy
 
 `selectionPolicy` controls keyboard and model selection through hidden content.
 
-| Policy        | Behavior                                                              |
-| ------------- | --------------------------------------------------------------------- |
-| `skip`        | Move selection outside the hidden range. Use it for closed UI chrome. |
-| `model`       | Let the model selection include hidden content without mounting it.   |
-| `materialize` | Mount the hidden content before Plate moves selection into it.        |
+| Policy | Behavior |
+| --- | --- |
+| `skip` | Move selection outside the hidden range. Use it for closed UI chrome. |
+| `model` | Let the model selection include hidden content without mounting it. |
+| `materialize` | Mount the hidden content before Plate moves selection into it. |
 
-`materialize` calls `onMaterialize({ boundary, reason, range, rangeRole })`.
-Use that callback to open the accordion, activate the tab, or reveal the
-collapsed panel.
+`materialize` calls `onMaterialize({ boundary, reason, range, rangeRole })`, where `reason` is `'selection' | 'copy' | 'paste' | 'focus' | 'programmatic' | 'background' | 'drag'` (a placeholder's `materialize()` callback passes `'programmatic'`) and `rangeRole` is `'anchor' | 'focus' | 'interior'`. Use `onMaterialize` to open the accordion, activate the tab, or reveal the collapsed panel.
 
-A block drag that rests for 800 ms on a block whose children sit behind an
-`app-collapse` boundary also calls `onMaterialize`, with `reason: 'drag'`,
-so the drop can land inside once the content mounts. A quick pass leaves the
-content closed. Ignore that reason to keep the content closed during a drag.
+A block drag that rests for 800 ms on a block whose children sit behind an `'app-collapse'` boundary also calls `onMaterialize` with `reason: 'drag'` so the drop can land inside once the content mounts. A quick pass leaves the content closed. Ignore `reason === 'drag'` to keep the content closed during a drag.
 
 ## Copy policy
 
-`copyPolicy` controls clipboard output when a copied selection crosses hidden
-content.
+`copyPolicy` controls clipboard output when a copied selection crosses hidden content.
 
-| Policy    | Behavior                                                                  |
-| --------- | ------------------------------------------------------------------------- |
-| `model`   | Serialize selected model content to plain text, HTML, and a fragment.     |
-| `exclude` | Omit covered content from all three clipboard representations.            |
+| Policy | Behavior |
+| --- | --- |
+| `model` | Serialize selected model content to plain text, HTML, and a fragment. |
+| `exclude` | Omit covered content from all three clipboard representations. |
 
-`model` is the right default for document content. `exclude` is usually better
-for app-hidden wrappers, private metadata, and chrome-only shells.
+`model` is the default for `scope: { type: 'children' }` and fits collapsed document content. `exclude` is the default for `scope: { type: 'self' }` and fits app-hidden wrappers, private metadata, and chrome-only shells.
 
-Native browser find cannot search content that is not mounted in the DOM. If a
-product needs Cmd+F over collapsed content, its model-search owner must reveal
-or otherwise present the matching content.
+Native browser find cannot search content that is not mounted in the DOM. If a product needs Cmd+F over collapsed content, its model-search owner must reveal or present the matching content.
 
-Screen readers also traverse mounted DOM, not hidden Plate model children. If
-collapsed content must remain available to assistive technology, keep an
-accessible summary mounted, materialize the content from the boundary, or render
-an app-owned accessible representation outside the editable surface.
+Screen readers also traverse mounted DOM, not hidden Plate model children. If collapsed content must remain available to assistive technology, keep an accessible summary mounted, materialize the content from the boundary, or render an app-owned accessible representation outside the editable root.
 
 ## Boundary identity
 
-`boundaryId` is optional. Plate derives a stable view-local boundary id from
-the rendered element and scope. Pass an explicit id when tests or diagnostics
-need a predictable name.
+`boundaryId` is optional. Plate derives a stable view-local boundary id from the rendered element and scope. Pass an explicit id when tests or diagnostics need a predictable name.
 
-Each mounted editor surface owns an independent coverage session. Two views of the
-same document may cover different ranges or use the same boundary id without
-sharing registration or cleanup.
+Each mounted editor view owns an independent coverage session. Two views of the same document may cover different ranges or use the same boundary id without sharing registration or cleanup.
 
-Boundary placeholders are runtime-owned non-editable DOM. Keep tab triggers,
-accordion buttons, and other app chrome outside the editable text flow so native
-selection does not grab UI labels instead of document text.
+Boundary placeholders are runtime-owned non-editable DOM. Keep tab triggers, accordion buttons, and other app chrome outside the editable text flow so native selection does not grab UI labels instead of document text.
 
 ## Boundaries versus content roots
 
-Use DOM coverage boundaries when content belongs to the current root but its
-DOM is hidden. Use [content roots](/docs/roots#content-roots)
-when an element owns another editable root, such as a synced block body or an
-editable card body.
+Use DOM coverage boundaries when content belongs to the current root but its DOM is hidden. Use [content roots](/docs/roots#content-roots) when an element owns another editable root, such as a synced block body or an editable card body.
 
-Use [External Text Views](/docs/external-text) when another editing engine renders
-one Text in the same root. That slot owns model-copy integration and local
-search; it is not a void, a separate content root, or a generic virtualizer.
+Use [External Text Views](/docs/external-text) when another editing engine renders one Text in the same root. That slot owns model-copy integration and local search; it is not a void, a separate content root, or a generic virtualizer.

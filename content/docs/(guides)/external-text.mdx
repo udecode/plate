@@ -1,11 +1,9 @@
 ---
 title: "External Text Views"
-description: "Render one canonical Plate Text through an adapter-owned editing surface."
+description: "Render one canonical Plate Text through an adapter-owned editor view."
 ---
 
-Use `slots.externalText` when another text engine should own a block's DOM and
-local input. Plate keeps the document, selection, history, and remote changes;
-the adapter is a view, not another editor document.
+Use `slots.externalText` when another text engine should own a block's DOM and local input. Plate keeps the document, selection, history, and remote changes; the adapter is a view, not another editor document.
 
 ## Supported model
 
@@ -21,14 +19,7 @@ const SourcePlugin = definePlugin('source', {
 });
 ```
 
-Newlines stay in the block's Text. Whole-Text properties survive offset edits.
-The adapter mounts whenever the live block holds one plain Text outside
-Suggesting mode and has no pending authored changes (or in authored previews,
-where it mounts read-only). When the live block holds multiple Text leaves,
-partial marks, or pending authored changes, or when the view enters Suggesting
-mode, `slots.externalText` falls back to native Plate rendering through
-`fallback` and remounts the adapter once the block returns to a single plain
-Text. Invalid block schemas fail before mounting an adapter.
+Newlines stay in the block's Text. Whole-Text properties survive offset edits. The adapter mounts whenever the live block holds a single Text leaf outside Suggesting mode and has no pending authored changes (or in authored previews, where it mounts read-only). When the live block holds multiple Text leaves (including partial marks that split the text), has pending authored changes, or enters Suggesting mode, `slots.externalText` falls back to native Plate rendering through `fallback` (or unwrapped native children when `fallback` is omitted) and remounts the adapter once the block returns to a single Text leaf. Invalid block schemas fail before mounting an adapter.
 
 ## Render slot
 
@@ -48,32 +39,23 @@ const ExternalSourcePlugin = SourcePlugin.configure({
 });
 ```
 
-Choose exactly one projection per element. In the external branch, do not read
-`children` or call `slots.children()`. Plate mounts a labelled, noneditable host
-with no hidden duplicate of the canonical text, and passes live native children
-into `fallback` only when the block falls back or renders in `EditorStatic`.
+Choose one projection per element. In the external branch, do not read `children` or call `slots.children()`. Plate mounts a labelled, noneditable host with no hidden duplicate of the canonical text, and passes live native children into `fallback` only when the block falls back or renders in `EditorStatic`.
 
-`ariaLabel` is required and nonempty. The adapter labels its actual input from
-the host. An adapter's `TConfig` determines the `config` option's type; config
-updates reach the mounted view without recreating it.
+`ariaLabel` is required and nonempty. The adapter labels its actual input from the host. An adapter's `TConfig` determines the `config` option's type; config updates reach the mounted view without recreating it.
 
 ## Adapter lifecycle
 
-`ExternalTextAdapter<TConfig>.mount({ actions, host, state })` creates the local
-DOM and returns an `ExternalTextView<TConfig>`:
+`ExternalTextAdapter<TConfig>.mount({ actions, host, state })` creates the local DOM and returns an `ExternalTextView<TConfig>`:
 
 | Method | Contract |
 | --- | --- |
 | `update({ changes, state })` | Apply exact patches and the supplied canonical state before returning, without dispatching another edit. |
 | `focus()` | Install the delivered `state.selection`, then focus the local input. |
-| `offsetAt?({ edge, x })` | Optional. Return the offset nearest client `x` on the first (`'start'`) or last (`'end'`) visual line, or `null`. Plate asks before ArrowUp or ArrowDown enters the view, then writes the selection itself. Read layout only: never dispatch, change text or selection, focus, scroll, or run deferred layout work. Without it, the caret enters at the first or last offset. |
-| `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` / `void`). Plate owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `FindBar` and `editor.api.dom.scrollIntoView`. |
+| `offsetAt?({ edge, x })` | Optional. Return the offset nearest client `x` on the first (`'start'`) or last (`'end'`) visual line, or `null`. Plate asks before `ArrowUp` or `ArrowDown` enters the view, then writes the selection itself. Read layout only: never dispatch, change text or selection, focus, scroll, or run deferred layout work. Without it, the caret enters at the first or last offset. |
+| `scrollIntoView?(selection)` | Optional. Scroll the adapter's internal scroller so `{ anchor, focus }` is visible and return the revealed range's viewport `DOMRect` (or `null` or `void`). Plate owns outer ancestor scrolling and applies `scrollMargin` and `scrollMode` for `FindBar` and `editor.api.dom.scrollIntoView`. |
 | `destroy()` | Release every local listener and resource and remove the adapter's DOM. |
 
-`state` contains `text`, `version`, `selection`, `readOnly`, `decorations`, and
-`config`. Retain the canonical text reference; do not diff whole strings to
-discover outbound Plate edits. Decorations are keyed `{ start, end, attributes }`
-slices in this Text's offsets. The adapter owns their visual representation.
+`state` contains `text`, `version`, `selection`, `readOnly`, `decorations`, and `config`. Retain the canonical text reference; do not diff whole strings to discover outbound Plate edits. Decorations are `{ key, start, end, attributes }` slices in this Text's offsets. The adapter owns their visual representation.
 
 `changes` has three meanings:
 
@@ -83,77 +65,51 @@ slices in this Text's offsets. The adapter owns their visual representation.
 | `[]` | Acknowledge a local edit or update selection, configuration, read-only state, or decorations without changing text. |
 | `null` | Reset to `state.text`, cancel local composition, and discard an unaccepted local prediction. |
 
-Structural replacement, stale input, canonical correction, and conflicting
-remote composition can require resets. Ordinary text edits, history replay,
-and non-conflicting remote patches do not require a reset.
+Structural replacement, stale input, canonical correction, and conflicting remote composition can require resets. Ordinary text edits, history replay, and non-conflicting remote patches do not require a reset.
 
-Mounting is client-only. SSR emits the empty host. Unmounting, root changes,
-and explicit document virtualization destroy the view; remount from canonical
-state. Adapter failures reach the editor's `lifecycleErrorSink` with
-`source: "external-text"`. A failed view rejects edits until reset or remount.
-Plate performs one synchronous reset from the latest canonical state when a
-nested lifecycle failure interrupts delivery. A repeated failure leaves the
-view invalid instead of starting a callback loop.
+Mounting is client-only. SSR emits the empty host. Unmounting, root changes, and explicit document virtualization destroy the view; remount from canonical state. Adapter failures reach the editor's `lifecycleErrorSink` with `source: "external-text"`. A failed view rejects edits until reset or remount. Plate performs one synchronous reset from the latest canonical state when a nested lifecycle failure interrupts delivery. A repeated failure leaves the view invalid instead of starting a callback loop.
 
 ## Actions
 
-Pass the last delivered `state.version` as `baseVersion`. Plate rejects stale,
-invalid, and read-only edits without changing the document.
+Pass the last delivered `state.version` as `baseVersion`. Plate rejects stale, invalid, and read-only edits without changing the document.
 
 | Action | Contract |
 | --- | --- |
 | `dispatch({ baseVersion, changes, intent, selection })` | Submit one edit with `input`, `paste`, `cut`, `drop`, or `composition` intent. Selection uses the resulting text's directed UTF-16 offsets. |
 | `select({ baseVersion, selection })` | Set directed `{ anchor, focus }` offsets without changing text. |
-| `navigateOut({ baseVersion, direction, extend?, x? })` | Ask Plate to move into neighboring document content, optionally extending selection. For ArrowUp or ArrowDown, pass the caret's goal client `x` so Plate keeps the column; omit it for other keys. |
+| `navigateOut({ baseVersion, direction, extend?, x? })` | Ask Plate to move into neighboring document content, optionally extending selection. For `ArrowUp` or `ArrowDown`, pass the caret's goal client `x` so Plate keeps the column; omit it for other keys. |
 | `deleteOut({ baseVersion, direction })` | Delete across a block edge when the canonical caret is collapsed at that edge. |
 | `composition("start" \| "end")` | Join and finish Plate's composition epoch. Submit composition edits with `intent: "composition"`. |
-| `history("undo" \| "redo")` | Use the installed Plate history plugin. Returns `false` when no history action applies. |
-| `yieldKey(event)` | Offer a keydown the view declined to the editor's `onKeyDown`, which runs Plate's shortcuts and plugin key handlers. Call it from the view's own keydown listener, after every local handler passed on the key. Plate drops the key when something prevents its default or stops its propagation before the editor root. It refuses keys a text input uses natively: composing and modifier keys, typing, Enter without Ctrl or Meta, Tab, navigation and deletion keys, select-all, clipboard, undo and redo, and on Apple hosts Control with a letter, the quote key or Enter. It also refuses every key while the editor or the element is read-only, during an authored preview, or while any part of the selection is outside this Text. |
+| `history("undo" \| "redo")` | Dispatch undo or redo to the editor runtime. Returns `true` when accepted (even if the history stack is empty or no history plugin is installed); returns `false` only on an invalid direction or when rejected (read-only, stale, detached, sealed target, or reentrant lifecycle/`offsetAt` call). |
+| `yieldKey(event)` | Offer a keydown the view declined to the editor's `onKeyDown` so Plate shortcuts and plugin key handlers run. |
 
-`dispatch`, `select`, `navigateOut`, and `deleteOut` return `void`. Plate owns
-canonical rollback: when a mutating action (`dispatch` or `deleteOut`) or a
-read-only `composition("start")` is stale, read-only, or refused, or when the
-block turns read-only during composition, Plate synchronously calls
-`view.update({ changes: null, state })` before returning (except for non-reentrant
-calls from `offsetAt` or another lifecycle callback). Adapters do not perform
-their own fallback reset, disable independent undo stacks, and never dispatch
-actions, mutate the owning editor, or reenter their mounted view from `mount`,
-`update`, `focus`, `offsetAt`, `scrollIntoView`, or `destroy` callbacks. Start
-later edits from input handlers or commands after the lifecycle callback
-returns.
+`dispatch`, `select`, `navigateOut`, and `deleteOut` return `void`. Plate owns canonical rollback:
 
-When the view held focus as a yielded key arrived, focus follows the selection
-once React commits the handler's change, so after a shortcut that moves the
-caret out of the view, the next keystroke types there. Focus stays where the
-handler put it when the handler moved focus out of the view or blurred it while
-the view stayed mounted, and Plate leaves focus alone when the handler
-unmounted the editor.
+- Stale, read-only, or refused `dispatch` or `deleteOut` calls, stale or invalid `select` or `navigateOut` calls (read-only `select` and `navigateOut` stay allowed), a read-only `composition("start")`, or a block turning read-only during composition trigger a synchronous `view.update({ changes: null, state })` before returning (except for non-reentrant calls from `offsetAt` or another lifecycle callback).
+- Adapters do not perform their own fallback reset, disable independent undo stacks, and never dispatch actions, mutate the owning editor, or reenter their mounted view from `mount`, `update`, `focus`, `offsetAt`, `scrollIntoView`, or `destroy` callbacks. Start later edits from input handlers or commands after the lifecycle callback returns.
 
-The CodeMirror adapter yields every key its keymaps and your CodeMirror
-extensions leave alone, so Mod+Enter and your app's shortcuts work inside a
-CodeMirror code block.
+### Yielding keys to Plate
+
+Call `yieldKey(event)` from the view's own keydown listener after every local handler passes on the key.
+
+- Plate drops the key when something prevents its default or stops its propagation before the editor root.
+- Plate refuses native text-editing keys: composing and modifier keys, typing, `Enter` without `Ctrl` or `Meta`, `Tab`, navigation and deletion keys, select-all, clipboard, undo and redo, and on Apple hosts `Control` with a letter, the quote key, or `Enter`.
+- Plate refuses every key while the editor or element is read-only, during an authored preview, or while any part of the selection is outside this Text.
+- When the view held focus as a yielded key arrived, focus follows the selection once React commits the handler's change, so after a shortcut moves the caret out of the view, the next keystroke types there. If the view did not hold focus, if the handler moved focus onto another active element outside the view or blurred it while the view stayed mounted, or if the handler unmounted the editor, Plate leaves focus alone.
+
+The CodeMirror adapter yields every key its keymaps and your CodeMirror extensions leave alone, so `Mod+Enter` and your app's shortcuts work inside a CodeMirror code block.
 
 ## Selection and native features
 
-Only the focused view receives `selection.mode: "native"` for a selection
-wholly inside its Text. Other views and cross-boundary selections receive
-`"model"`; paint that intersection without changing browser selection or focus.
-Avoid redundant native selection writes during focus transitions.
+Only the focused view receives `selection.mode: "native"` for a selection wholly inside its Text. Other views and cross-boundary selections receive `"model"`; paint that intersection without changing browser selection or focus. Avoid redundant native selection writes during focus transitions.
 
-The adapter owns local input, local clipboard formats, accessibility, search,
-spelling, and printing. Plate copies a cross-boundary selection from the full
-canonical model, including text absent from native Plate DOM. Rich drag moves
-between engines are outside this contract; plain-text transfers must not also
-delete their source.
+The adapter owns local input, local clipboard formats, accessibility, search, spelling, and printing. Plate copies a cross-boundary selection from the full canonical model, including text absent from native Plate DOM. Rich drag moves between engines are outside this contract; plain-text transfers must not also delete their source.
 
-There is no fixed-height requirement. Adapter-internal virtualization and
-Plate's explicit [document virtualization](/docs/virtualized-rendering)
-are separate choices. The adapter protocol does not guarantee
-browser find, full screen-reader traversal, or print over unmounted text.
+There is no fixed-height requirement. Adapter-internal virtualization and Plate's explicit [document virtualization](/docs/virtualized-rendering) are separate choices. The adapter protocol does not guarantee browser find, full screen-reader traversal, or print over unmounted text.
 
 ## Related
 
 - [EditorContent Component](/docs/api/core/plate-components)
 - [DOM Coverage Boundaries](/docs/dom-coverage)
-- [Selection And DOM](/docs/selection)
+- [Selection and DOM](/docs/selection)
 - [History](/docs/history)

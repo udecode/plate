@@ -6,9 +6,7 @@ docs:
     title: Pro & Business
 ---
 
-`@platejs/test` keeps Plate fixtures and test harnesses in one package without
-mixing their runtimes. Its root works in plain Node. Import React and
-Playwright helpers only from their explicit subpaths.
+`@platejs/test` keeps Plate fixtures and test helpers in one package without mixing their runtimes. Its root works in plain Node. Import React and Playwright helpers only from their explicit subpaths.
 
 ## Installation
 
@@ -16,7 +14,7 @@ Playwright helpers only from their explicit subpaths.
 npm install -D platejs @platejs/test
 ```
 
-Install React test peers only when a test imports `@platejs/test/react`:
+Install React test peers only when a test imports `@platejs/test/react` (`react >= 19.2.0`, `react-dom >= 19.2.0`, `@testing-library/react >= 16.0.0`), and `@playwright/test >= 1.52.0` only when a test imports `@platejs/test/playwright`:
 
 ```bash
 npm install -D react react-dom @testing-library/react
@@ -24,15 +22,15 @@ npm install -D react react-dom @testing-library/react
 
 | Import | Use for |
 | --- | --- |
-| `@platejs/test` | Node-safe JSX fixtures, editor builders, selection projection, and `DataTransfer` fixtures |
-| `@platejs/test/react` | `EditorTest` and Testing Library interaction helpers |
-| `@platejs/test/playwright` | Playwright editor harnesses and failure state capture |
+| `@platejs/test` | Node-safe JSX fixtures, `createEditorFromFixture`, selection projection, `createDataTransfer`, and `createEditorArbitrary` |
+| `@platejs/test/react` | `createTestEditor`, `EditorTest`, and Testing Library interaction helpers |
+| `@platejs/test/playwright` | Playwright helpers (`createBrowserEditorHarness`, `openExample`) and failure state capture |
 
 ## Setting up tests
 
-Use a `.tsx` file and select the classic JSX runtime with the fixture factory:
+Use a `.tsx` file with the classic JSX pragma so `<editor>`, `<hp>`, and selection tags compile through `jsx`. Keep a `void jsx;` statement so linters do not prune the pragma import:
 
-```typescript
+```tsx
 /** @jsxRuntime classic */
 /** @jsx jsx */
 
@@ -42,17 +40,14 @@ import {
   type TestEditorFixture,
 } from '@platejs/test';
 
-jsx; // so Biome doesn't remove unused imports
+void jsx;
 ```
-
-This allows you to use JSX syntax for creating editor values.
 
 ## Testing React components
 
-Use the React entrypoint when the test mounts `EditorContent` or interacts with
-the rendered editor:
+Use `@platejs/test/react` when a test mounts `EditorContent` or drives DOM input:
 
-```tsx
+```tsx showLineNumbers
 import { createTestEditor } from '@platejs/test/react';
 import { ParagraphPlugin } from 'platejs/react';
 
@@ -73,9 +68,9 @@ expect(editor.read.children()).toEqual([
 
 ### Editor state representation
 
-Use JSX to represent editor states:
+Use JSX to declare editor trees and selection points:
 
-```typescript
+```tsx
 const input = (
   <editor>
     <hp>
@@ -85,22 +80,19 @@ const input = (
 ) as TestEditorFixture;
 ```
 
-Node elements like `<hp />`, `<hheading />`, `<htable />` represent different types of nodes.
-
-Special elements like `<cursor />`, `<anchor />`, and `<focus />` represent selection states.
+Node elements such as `<hp />`, `<hheading />`, and `<htable />` represent document nodes. Special elements `<cursor />`, `<anchor />`, and `<focus />` represent selection endpoints. Pass a fixture directly to `createEditorFromFixture(input)` or pass `input.children` and `input.selection` to `createEditor(...)`.
 
 ### Testing transforms
 
-1. Create an input state
-2. Define the expected output state
-3. Use `createEditor` to set up the editor
-4. Apply the transform(s) directly
-5. Assert the editor's new state
+1. Define an input fixture and an expected output fixture.
+2. Create an editor with the plugins under test.
+3. Run the transform inside `editor.update(...)` or its direct update method.
+4. Assert `editor.read.children()` and, when relevant, `editor.read.selection()`.
 
-Example testing bold formatting:
+```tsx showLineNumbers
+import { BaseBoldPlugin, createEditor } from 'platejs';
 
-```typescript
-it('should apply bold formatting', () => {
+it('applies bold formatting', () => {
   const input = (
     <editor>
       <hp>
@@ -120,7 +112,7 @@ it('should apply bold formatting', () => {
   ) as TestEditorFixture;
 
   const editor = createEditor({
-    plugins: [BoldPlugin],
+    plugins: [BaseBoldPlugin],
     initialValue: input.children,
     initialSelection: input.selection,
   });
@@ -135,10 +127,12 @@ it('should apply bold formatting', () => {
 
 ### Testing selection
 
-Test how operations affect the editor's selection:
+Compare `editor.read.selection()` against `projectTestSelectionRange(output.selection)`:
 
-```typescript
-it('should collapse selection on backspace', () => {
+```tsx showLineNumbers
+import { createEditor } from 'platejs';
+
+it('collapses selection on backward delete', () => {
   const input = (
     <editor>
       <hp>
@@ -171,13 +165,13 @@ it('should collapse selection on backspace', () => {
 
 ## Testing key events
 
-To test that a plugin's key handler runs on a key press:
+Mount the editor with `createTestEditor` and drive key presses through `actions.triggerKeyboardEvent`. Substitute `vi.fn()` or `mock()` if you run Vitest or Bun instead of Jest:
 
-```typescript
+```tsx showLineNumbers
 import { createTestEditor } from '@platejs/test/react';
 import { definePlugin } from 'platejs/react';
 
-it('should call the keyDown handler', async () => {
+it('calls the keyDown handler', async () => {
   const input = (
     <editor>
       <hp>
@@ -186,7 +180,6 @@ it('should call the keyDown handler', async () => {
     </editor>
   ) as TestEditorFixture;
 
-  // Create a mock handler to verify it's called
   const keyDownMock = jest.fn();
 
   const TestPlugin = definePlugin('test', {
@@ -201,21 +194,22 @@ it('should call the keyDown handler', async () => {
     plugins: [TestPlugin],
   });
 
-  // Press Enter in the mounted editor
   await actions.triggerKeyboardEvent('Enter');
 
-  // Verify the handler was called
   expect(keyDownMock).toHaveBeenCalled();
 });
 ```
 
 ## Testing complex scenarios
 
-For complex plugins like tables, test various scenarios by directly applying transforms:
+For multi-node plugins such as tables, assert both the resulting document tree and projected selection:
 
-```typescript
+```tsx showLineNumbers
+import { createEditor } from 'platejs';
+import { BaseTablePlugin } from 'platejs/table';
+
 describe('Table plugin', () => {
-  it('should insert a table', () => {
+  it('inserts a table', () => {
     const input = (
       <editor>
         <hp>
@@ -253,7 +247,7 @@ describe('Table plugin', () => {
     const editor = createEditor({
       initialValue: input.children,
       initialSelection: input.selection,
-      plugins: [TablePlugin],
+      plugins: [BaseTablePlugin],
     });
 
     editor.update((tx) => {
@@ -270,9 +264,12 @@ describe('Table plugin', () => {
 
 ## Testing plugin state
 
-Test how different initial state affects behavior:
+Use `createDataTransfer` from `@platejs/test` when testing clipboard paste behavior with configured plugin state:
 
-```typescript
+```tsx showLineNumbers
+import { createDataTransfer } from '@platejs/test';
+import { BaseLinkPlugin, createEditor, LinkRules } from 'platejs';
+
 describe('when keepSelectedTextOnPaste is disabled', () => {
   it('replaces the selected text with the pasted url', () => {
     const input = (
@@ -296,7 +293,7 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
 
     const editor = createEditor({
       plugins: [
-        LinkPlugin.configure({
+        BaseLinkPlugin.configure({
           inputRules: [LinkRules.autolink({ variant: 'paste' })],
           initialState: {
             keepSelectedTextOnPaste: false,
@@ -307,9 +304,9 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
       initialSelection: input.selection,
     });
 
-    editor.api.dom.clipboard.insertData({
-      getData: (type: string) => (type === 'text/plain' ? 'https://google.com' : ''),
-    } as any);
+    editor.api.dom.clipboard.insertData(
+      createDataTransfer(new Map([['text/plain', 'https://google.com']]))
+    );
 
     expect(editor.read.children()).toEqual(output.children);
   });
@@ -318,13 +315,11 @@ describe('when keepSelectedTextOnPaste is disabled', () => {
 
 ## Mocking vs. real transforms
 
-While mocking can be useful for isolating specific behaviors, Plate tests often assess actual editor children and selection after transforms. This approach ensures that plugins work correctly with the entire editor state.
+Mocking helps isolate callbacks, but Plate tests primarily assert real editor children and selection after transforms. Running real transactions verifies that plugins compose cleanly with schema rules and the full editor state.
 
 ## Custom fixture vocabulary
 
-Use `createHyperscript` from `platejs/hyperscript` for a small domain-specific
-fixture factory. It creates ordinary node values and selection markers; keep it
-in tests and fixtures.
+Use `createHyperscript` from `platejs/hyperscript` for a small domain-specific fixture factory. It creates ordinary node values and selection markers; keep it in tests and fixtures.
 
 ```ts
 import { createHyperscript } from 'platejs/hyperscript';
@@ -336,18 +331,13 @@ const h = createHyperscript({
 const paragraph = h('paragraph', {}, 'Hello');
 ```
 
-The built-in `fragment`, `element`, and `text` tags construct nodes; `cursor`,
-`anchor`, and `focus` place selection endpoints. The `selection` tag constructs
-a range. Use `@platejs/test` when its Plate vocabulary and harnesses cover the
-fixture.
+The built-in `editor`, `fragment`, `element`, and `text` tags construct nodes; `cursor`, `anchor`, and `focus` place selection endpoints. The `selection` tag constructs a range. Use `@platejs/test` when its Plate vocabulary and test helpers cover the fixture.
 
 ## Schema-derived document generation
 
-Use `createEditorArbitrary` from `@platejs/test` with a compiled
-`EditorSchemaContract` from `platejs/compiler` to generate deterministic,
-schema-valid documents for property tests without extra dependencies.
+Use `createEditorArbitrary` from `@platejs/test` with a compiled `EditorSchemaContract` from `platejs/compiler` to generate deterministic, schema-valid documents for property tests without extra dependencies.
 
-```ts
+```ts showLineNumbers
 import { createEditorArbitrary } from '@platejs/test';
 import { BaseBoldPlugin, BaseParagraphPlugin, createEditor } from 'platejs';
 import { compileEditor } from 'platejs/compiler';
@@ -365,11 +355,8 @@ const value = arbitrary.generate(42);
 editor.read.schema.assertDocument({ children: value });
 ```
 
-Pass `propertyValues` in options when a custom plugin declares a required
-property with a runtime `validate` function that cannot be inferred from the
-JSON contract alone. Compose with `fast-check` using
-`fc.integer().map(arbitrary.generate)`.
+Pass `propertyValues` in options when a custom plugin declares a required property with a runtime `validate` function that cannot be inferred from the JSON contract alone. Call `arbitrary.next(random)` to draw from a custom PRNG, or compose with `fast-check` using `fc.integer().map(arbitrary.generate)`.
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite), a customer-runnable Playwright browser proof suite covering typing, IME composition, slash commands, table navigation, two-tab sync, Ink draw-and-send, and mobile viewports. Plate Business adds [`@plate-business/security-proof`](/docs/business/security-proof) adversarial canaries and `plate verify` CI for schema-derived fuzzing, shrunk counterexamples, and zero-PII PR verification. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite), a customer-runnable Playwright browser proof suite covering typing, IME composition, slash commands, table navigation, two-tab sync, Ink strokes, and mobile viewports. Plate Business adds [`@plate-business/security-proof`](/docs/business/security-proof) adversarial canaries and [`plate verify`](/docs/business/verify) CI for schema-derived fuzzing, shrunk counterexamples, and zero-PII PR verification. See [Pricing](/pricing).

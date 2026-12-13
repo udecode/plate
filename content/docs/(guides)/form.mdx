@@ -3,69 +3,73 @@ title: Form
 description: Integrate the Plate editor with react-hook-form and shadcn/ui Field.
 ---
 
-While Plate is typically used as an **uncontrolled** input, there are valid scenarios where you want to integrate the editor with [**react-hook-form**](https://www.react-hook-form.com) and the [**Field**](https://ui.shadcn.com/docs/components/field) family from **shadcn/ui**. This guide walks through best practices and common pitfalls.
+Plate works best as an uncontrolled input. When you need editor content to submit, validate, or reset alongside other fields in [react-hook-form](https://www.react-hook-form.com) and [shadcn/ui Field](https://ui.shadcn.com/docs/components/field), keep the editor uncontrolled and sync complete document values at deliberate form boundaries.
 
 ## When to integrate Plate with a form
 
-- **Form Submission**: You want the editor's content to be included along with other fields (e.g., `<input>`, `<select>`) when the user submits the form.
-- **Validation**: You want to validate the editor's content (e.g., checking if it's empty) at the same time as other form fields.
-- **Form Data Management**: You want to store the editor content in the same store (like `react-hook-form`'s state) as other fields.
+- **Form submission.** Include editor content alongside standard inputs when the user submits a form.
+- **Validation.** Check whether the editor is empty or meets constraints alongside other fields.
+- **Shared form state.** Store editor snapshots in the same `react-hook-form` store as sibling fields.
 
-However, keep in mind the warning about **fully controlling** the editor value. Plate strongly prefers an uncontrolled model. If you replace the editor's internal state too frequently, selection, history, and rendering all pay for full-document replacement. Treat the editor as uncontrolled and sync complete document values at deliberate form boundaries.
+Avoid pushing every `onValueChange` back into the editor through full-document replacement. Replacing the document on every keystroke resets selection, clears local history, and forces full-document work.
 
 ## Approach 1: sync on `onValueChange`
 
-This is the most straightforward approach: each time the editor changes, update your form field's value. For small documents or infrequent changes, this is usually acceptable.
+Syncing on `onValueChange` updates the form field after each edit. This works well for small documents or short fields.
 
 ### React Hook Form example
 
-```tsx
-import { useForm } from "react-hook-form";
-import { NodeApi, type EditorDocumentValue } from "platejs";
-import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+Connect `EditorRoot` to `react-hook-form` with `<Controller>` so registration, validation, and form state stay in sync without calling `register` during render:
+
+```tsx showLineNumbers
+import { Controller, useForm } from 'react-hook-form';
+import { type EditorDocumentValue, NodeApi } from 'platejs';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
 type FormData = {
   content: EditorDocumentValue;
 };
 
+const initialDocument: EditorDocumentValue = {
+  children: [
+    { type: 'paragraph', children: [{ text: 'Hello from react-hook-form!' }] },
+  ],
+};
+
 export function RHFEditorForm() {
-  const initialValue = [
-    { type: "paragraph", children: [{ text: "Hello from react-hook-form!" }] },
-  ];
-
-  // Setup react-hook-form
-  const { register, handleSubmit, setValue } = useForm<FormData>({
-    defaultValues: {
-      content: { children: initialValue },
-    },
+  const { control, handleSubmit } = useForm<FormData>({
+    defaultValues: { content: initialDocument },
   });
 
-  // Create/configure the Plate editor
-  const editor = useCreateEditor({ initialValue });
-
-  // Register the field for react-hook-form
-  register("content", {
-    validate: (value) =>
-      NodeApi.string({ children: value.children }).trim().length > 0 ||
-      "Content is required",
-  });
+  const editor = useCreateEditor({ initialValue: initialDocument });
 
   const onSubmit = (data: FormData) => {
-    // data.content will have final editor content
-    console.info("Submitted:", data.content);
+    console.info('Submitted:', data.content);
   };
 
   return (
     <form onSubmit={handleSubmit(onSubmit)}>
-      <EditorRoot
-        editor={editor}
-        onValueChange={({ value }) => {
-          // Sync editor changes to the form
-          setValue("content", value);
+      <Controller
+        control={control}
+        name="content"
+        rules={{
+          validate: (value) =>
+            value.children.some((node) => NodeApi.string(node).trim().length > 0) ||
+            'Content is required',
         }}
-      >
-        <EditorContent placeholder="Type here..." />
-      </EditorRoot>
+        render={({ field }) => (
+          <EditorRoot
+            editor={editor}
+            onValueChange={({ value }) => field.onChange(value)}
+          >
+            <EditorContent
+              placeholder="Type here..."
+              ref={field.ref}
+              onBlur={field.onBlur}
+            />
+          </EditorRoot>
+        )}
+      />
 
       <button type="submit">Submit</button>
     </form>
@@ -73,145 +77,131 @@ export function RHFEditorForm() {
 }
 ```
 
-**Notes**:
-
-1. **`defaultValues.content`**: your initial editor content.
-2. **`register('content')`**: signals to RHF that the field is tracked.
-3. **`onValueChange({ value })`**: calls `setValue('content', value)` each time.
-
-If you expect large documents or fast typing, consider debouncing or switching to an `onBlur` approach to reduce form updates.
+For large documents or fast typing, debounce `field.onChange` or sync on blur instead.
 
 ### shadcn/ui field example
 
-[shadcn/ui](https://ui.shadcn.com/docs/components/field) provides field layout and validation components. Use React Hook Form's `<Controller>` to connect Plate to that UI:
+Wrap the `<Controller>` render output in shadcn/ui `Field`, `FieldLabel`, and `FieldError` components for consistent layout and error display:
 
-```tsx
-import {
-  Field,
-  FieldError,
-  FieldLabel,
-} from "@/components/ui/field";
-import { Controller, useForm } from "react-hook-form";
-import type { EditorDocumentValue } from "platejs";
-import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+```tsx showLineNumbers
+import { Controller, useForm } from 'react-hook-form';
+import type { EditorDocumentValue } from 'platejs';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { Field, FieldError, FieldLabel } from '@/components/ui/field';
 
 type FormValues = {
   content: EditorDocumentValue;
 };
 
 export function EditorForm() {
-  // 1. Create the form
   const form = useForm<FormValues>({
     defaultValues: {
       content: {
         children: [
-          { type: "paragraph", children: [{ text: "Hello from shadcn/ui Field!" }] },
+          {
+            type: 'paragraph',
+            children: [{ text: 'Hello from shadcn/ui Field!' }],
+          },
         ],
       },
     },
   });
 
-  // 2. Create the Plate editor
   const editor = useCreateEditor({
-    initialValue: form.getValues("content"),
+    initialValue: form.getValues('content'),
   });
 
   const onSubmit = (data: FormValues) => {
-    console.info("Submitted data:", data.content);
+    console.info('Submitted data:', data.content);
   };
 
   return (
     <form onSubmit={form.handleSubmit(onSubmit)}>
-        <Controller
-          control={form.control}
-          name="content"
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel>Content</FieldLabel>
-              <EditorRoot
-                editor={editor}
-                onValueChange={({ value }) => field.onChange(value)}
-              >
-                <EditorContent
-                  aria-invalid={fieldState.invalid}
-                  placeholder="Type..."
-                />
-              </EditorRoot>
-              <FieldError errors={[fieldState.error]} />
-            </Field>
-          )}
-        />
+      <Controller
+        control={form.control}
+        name="content"
+        render={({ field, fieldState }) => (
+          <Field data-invalid={fieldState.invalid}>
+            <FieldLabel>Content</FieldLabel>
+            <EditorRoot
+              editor={editor}
+              onValueChange={({ value }) => field.onChange(value)}
+            >
+              <EditorContent
+                aria-invalid={fieldState.invalid}
+                placeholder="Type..."
+                ref={field.ref}
+                onBlur={field.onBlur}
+              />
+            </EditorRoot>
+            <FieldError errors={[fieldState.error]} />
+          </Field>
+        )}
+      />
 
-        <button type="submit">Submit</button>
+      <button type="submit">Submit</button>
     </form>
   );
 }
 ```
 
-This approach makes editor content behave like any other React Hook Form field while shadcn/ui owns layout and validation styling.
+## Approach 2: sync on blur
 
-## Approach 2: sync on blur (or another trigger)
-
-Instead of syncing on every keystroke, you might only need the final value when the user:
-
-- Leaves the editor (`onBlur`),
-- Clicks a "Save" button, or
-- Reaches certain form submission logic.
+When you only need the final document when the user leaves the editor, clicks Save, or submits the form, read `editor.read.value()` inside `onBlur` instead of updating form state on every keystroke:
 
 ```tsx
 <EditorRoot editor={editor}>
   <EditorContent
     onBlur={() => {
-      // Only sync on blur
-      setValue("content", editor.read.value());
+      setValue('content', editor.read.value());
     }}
   />
 </EditorRoot>
 ```
 
-This reduces overhead but your form state won't reflect partial updates while the user is typing.
+Form state stays untouched while the user types and updates when focus leaves the editor.
 
-## Approach 3: controlled replacement (advanced)
+## Approach 3: controlled replacement
 
-If you want the form to be the single source of truth (completely [controlled](/docs/controlled)):
+To replace the editor with an explicit external snapshot (see [Controlled Value](/docs/controlled)), call `editor.update.value.replace(...)` (or `tx.value.replace(...)` inside a transaction):
 
 ```ts
-editor.update((tx) => {
-  tx.value.replace(formStateValue);
-});
+editor.update.value.replace(formStateValue);
 ```
 
-Use this only for an explicit external snapshot. `formStateValue` holds only
-`children`, `roots`, `meta` and `selection`. A replacement uses the
-supplied selection or clears it when selection is omitted, resets local
-history, removes omitted roots, and resets omitted persisted meta. Mirroring
-every `onValueChange` back through this API creates a replacement loop and
-full-document rendering work.
+A snapshot holds `children`, `roots`, `meta`, `records`, and `selection` (or a `PersistedDocument` envelope). Replacement applies the supplied selection or clears it when omitted, resets local history, removes omitted roots, and resets omitted persisted meta. Pass `{ records: 'replace' }` as the second argument to replace existing keyed records instead of merging them (the default is `'merge'`, which keeps existing records when `records` is omitted).
 
-**Recommendation**: Stick to a partially uncontrolled model if you can.
+Do not mirror every `onValueChange` back into `value.replace(...)`; that creates a replacement loop and forces full-document renders.
 
-## Example: save & reset
+## Example: save and reset
 
-Here's a more complete form demonstrating both saving and resetting the editor/form:
+Sync changes into the form with `onValueChange`, and replace the editor document from the reset form state when the user clicks Reset:
 
-```tsx
-import { useForm } from "react-hook-form";
-import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+```tsx showLineNumbers
+import { useForm } from 'react-hook-form';
+import type { EditorDocumentValue } from 'platejs';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 
-function MyForm() {
-  const form = useForm({
+type FormValues = {
+  content: EditorDocumentValue;
+};
+
+export function SaveAndResetForm() {
+  const form = useForm<FormValues>({
     defaultValues: {
       content: {
-        children: [{ type: "paragraph", children: [{ text: "Initial content..." }] }],
+        children: [
+          { type: 'paragraph', children: [{ text: 'Initial content...' }] },
+        ],
       },
     },
   });
 
   const editor = useCreateEditor({
-    initialValue: form.getValues("content"),
+    initialValue: form.getValues('content'),
   });
 
-  const onSubmit = (data) => {
+  const onSubmit = (data: FormValues) => {
     alert(JSON.stringify(data, null, 2));
   };
 
@@ -219,7 +209,7 @@ function MyForm() {
     <form onSubmit={form.handleSubmit(onSubmit)}>
       <EditorRoot
         editor={editor}
-        onValueChange={({ value }) => form.setValue("content", value)}
+        onValueChange={({ value }) => form.setValue('content', value)}
       >
         <EditorContent />
       </EditorRoot>
@@ -230,9 +220,7 @@ function MyForm() {
         type="button"
         onClick={() => {
           form.reset();
-          editor.update((tx) => {
-            tx.value.replace(form.getValues("content"));
-          });
+          editor.update.value.replace(form.getValues('content'));
         }}
       >
         Reset
@@ -242,18 +230,17 @@ function MyForm() {
 }
 ```
 
-- **`onValueChange`** -> updates form state.
-- **Reset** -> resets the form and replaces the editor value from the reset form
-  state.
-
 ## Migrating from a shadcn textarea to Plate
 
-For a chat message field, use [Prompt Editor](/docs/prompt-editor) instead. It takes and reports a string, sends on Enter and holds @ chips.
+For a chat message field, use [Prompt Editor](/docs/prompt-editor) instead. It takes and reports a string, sends on Enter, and supports `@` chips.
 
-If you have a standard [Field example from shadcn/ui docs](https://ui.shadcn.com/docs/components/field) and want to replace `<Textarea>` with a Plate editor, follow these steps:
+To replace a `<Textarea>` inside a shadcn/ui [Field](https://ui.shadcn.com/docs/components/field) with a Plate editor:
 
-```tsx
-// 1. Original code (TextareaForm)
+<Steps>
+
+### Start from the textarea field
+
+```tsx showLineNumbers
 <Controller
   control={form.control}
   name="bio"
@@ -262,8 +249,8 @@ If you have a standard [Field example from shadcn/ui docs](https://ui.shadcn.com
       <FieldLabel>Bio</FieldLabel>
       <Textarea
         aria-invalid={fieldState.invalid}
-        placeholder="Tell us a bit about yourself"
         className="resize-none"
+        placeholder="Tell us a bit about yourself"
         {...field}
       />
       <FieldDescription>
@@ -275,168 +262,133 @@ If you have a standard [Field example from shadcn/ui docs](https://ui.shadcn.com
 />
 ```
 
-Create a new `EditorField` component:
+### Create a reusable `EditorField` component
 
-```tsx
-// EditorField.tsx
-"use client";
+Create an uncontrolled wrapper that reads `initialValue` once and reports each complete `EditorDocumentValue` through `onChange`:
 
-import * as React from "react";
-import type { EditorDocumentValue, Value } from "platejs";
-import { EditorRoot, EditorContent, useCreateEditor } from "platejs/react";
+```tsx title="EditorField.tsx" showLineNumbers
+'use client';
 
-/**
- * A reusable uncontrolled editor field. `initialValue` is read once, while
- * `onChange` receives the complete document after each change.
- *
- * Usage:
- *
- * <Controller
- *   control={form.control}
- *   name="bio"
- *   render={({ field, fieldState }) => (
- *     <Field data-invalid={fieldState.invalid}>
- *       <FieldLabel>Bio</FieldLabel>
- *       <EditorField
- *         aria-invalid={fieldState.invalid}
- *         initialValue={field.value}
- *         onBlur={field.onBlur}
- *         onChange={field.onChange}
- *         placeholder="Tell us a bit about yourself"
- *         ref={field.ref}
- *       />
- *       <FieldDescription>Some helpful description...</FieldDescription>
- *       <FieldError errors={[fieldState.error]} />
- *     </Field>
- *   )}
- * />
- */
+import * as React from 'react';
+import type { EditorDocumentValue, Value } from 'platejs';
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+
 export type EditorFieldProps = Omit<
-  React.ComponentPropsWithRef<"div">,
-  "onChange"
+  React.ComponentPropsWithRef<'div'>,
+  'onChange'
 > & {
-  /**
-   * The initial EditorRoot document or primary-root value.
-   */
   initialValue?: EditorDocumentValue | Value;
-
-  /**
-   * Called when the editor value changes.
-   */
   onChange?: (value: EditorDocumentValue) => void;
-
-  /**
-   * Placeholder text to display when editor is empty.
-   */
   placeholder?: string;
 };
 
 export function EditorField({
   initialValue,
   onChange,
-  placeholder = "Type here...",
+  placeholder = 'Type here...',
   ref,
   ...props
 }: EditorFieldProps) {
   const editor = useCreateEditor({
-    initialValue: initialValue ?? [{ type: "paragraph", children: [{ text: "" }] }],
+    initialValue:
+      initialValue ?? [{ type: 'paragraph', children: [{ text: '' }] }],
   });
 
   return (
-    <EditorRoot editor={editor} onValueChange={({ value }) => onChange?.(value)}>
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ value }) => onChange?.(value)}
+    >
       <EditorContent {...props} placeholder={placeholder} ref={ref} />
     </EditorRoot>
   );
 }
 ```
 
-3. Replace the `<Textarea>` with a `<EditorField>` block:
+### Replace `<Textarea>` with `<EditorField>`
 
-```tsx
-"use client";
+Validate the complete `EditorDocumentValue` with Zod and wire `EditorField` into `<Controller>`:
 
-import { z } from "zod";
-import { Controller, useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { NodeApi, type EditorDocumentValue } from "platejs";
+```tsx title="EditorForm.tsx" showLineNumbers
+'use client';
 
+import { zodResolver } from '@hookform/resolvers/zod';
+import { Controller, useForm } from 'react-hook-form';
+import { z } from 'zod';
+import { type EditorDocumentValue, NodeApi } from 'platejs';
 import {
   Field,
   FieldDescription,
   FieldError,
   FieldLabel,
-} from "@/components/ui/field";
-import { EditorField } from "./EditorField"; // Import the component above
+} from '@/components/ui/field';
+import { EditorField } from './EditorField';
 
-// 1. Define our validation schema with zod
 const hasDocumentText = (value: unknown): value is EditorDocumentValue =>
-  typeof value === "object" &&
+  typeof value === 'object' &&
   value !== null &&
-  "children" in value &&
+  'children' in value &&
   NodeApi.isNodeList(value.children, { deep: true }) &&
   value.children.some((node) => NodeApi.string(node).trim().length > 0);
 
 const FormSchema = z.object({
   bio: z.custom<EditorDocumentValue>(hasDocumentText, {
-    message: "Bio is required.",
+    message: 'Bio is required.',
   }),
 });
 
-// 2. Build our main form component
 export function EditorForm() {
-  // 3. Setup the form
   const form = useForm<z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
     defaultValues: {
       bio: {
-        children: [{ type: "paragraph", children: [{ text: "" }] }],
+        children: [{ type: 'paragraph', children: [{ text: '' }] }],
       },
     },
   });
 
-  // 4. Submission handler
   function onSubmit(data: z.infer<typeof FormSchema>) {
-    alert("Submitted: " + JSON.stringify(data, null, 2));
+    alert(`Submitted: ${JSON.stringify(data, null, 2)}`);
   }
 
   return (
-    <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-        <Controller
-          control={form.control}
-          name="bio"
-          render={({ field, fieldState }) => (
-            <Field data-invalid={fieldState.invalid}>
-              <FieldLabel>Bio</FieldLabel>
-              <EditorField
-                aria-invalid={fieldState.invalid}
-                initialValue={field.value}
-                onBlur={field.onBlur}
-                onChange={field.onChange}
-                placeholder="Tell us a bit about yourself..."
-                ref={field.ref}
-              />
-              <FieldDescription>
-                You can <span>@mention</span> other users and organizations.
-              </FieldDescription>
-              <FieldError errors={[fieldState.error]} />
-            </Field>
-          )}
-        />
-        <button type="submit" className="py-2 px-4 bg-primary text-white">
-          Submit
-        </button>
+    <form className="space-y-8" onSubmit={form.handleSubmit(onSubmit)}>
+      <Controller
+        control={form.control}
+        name="bio"
+        render={({ field, fieldState }) => (
+          <Field data-invalid={fieldState.invalid}>
+            <FieldLabel>Bio</FieldLabel>
+            <EditorField
+              aria-invalid={fieldState.invalid}
+              initialValue={field.value}
+              placeholder="Tell us a bit about yourself..."
+              ref={field.ref}
+              onBlur={field.onBlur}
+              onChange={field.onChange}
+            />
+            <FieldDescription>
+              You can <span>@mention</span> other users and organizations.
+            </FieldDescription>
+            <FieldError errors={[fieldState.error]} />
+          </Field>
+        )}
+      />
+      <button className="bg-primary px-4 py-2 text-white" type="submit">
+        Submit
+      </button>
     </form>
   );
 }
 ```
 
-- Validate and persist the complete document value.
-- `initialValue` is one-shot. For an explicit external reset, replace the
-  editor document once with `tx.value.replace(...)`.
+</Steps>
+
+`initialValue` is read once when `useCreateEditor` creates the editor. For an explicit external reset, replace the document once with `editor.update.value.replace(...)`.
 
 ## Best practices
 
-1. **Use an Uncontrolled Editor**: Let Plate manage its own state, updating the form only when necessary.
-2. **Minimize Replacements**: Each `tx.value.replace(...)` fits the complete document, resets local history, and clears selection when none is supplied.
-3. **Validate at the Right Time**: Decide if you need instant validation (typing) or upon blur/submit.
-4. **Reset Both**: If you reset the form, replace the editor value from the reset form state.
+1. **Keep the editor uncontrolled.** Let Plate manage editing state and sync snapshots into form state only when needed.
+2. **Minimize full replacements.** Each `value.replace(...)` fits the complete document, resets local history, and clears selection when omitted.
+3. **Validate on the right trigger.** Choose between live validation on change or deferred validation on blur and submit.
+4. **Reset both sides.** When you call `form.reset()`, replace the editor value from the reset form state.

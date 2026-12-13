@@ -9,8 +9,8 @@ description: Manage Tab key focus navigation across void elements and editor con
 
 ## Features
 
-- Ensures consistent tab order between tabbable elements in the editor
-- Manages focus transitions between void elements and external DOM elements
+- Keep consistent tab order across tabbable elements inside the editor.
+- Manage focus transitions between void elements, editor text, and external DOM elements.
 
 </PackageInfo>
 
@@ -20,7 +20,7 @@ description: Manage Tab key focus navigation across void elements and editor con
 
 ### Installation
 
-The fastest way to add the tabbable plugin is with `TabbableKit`. The kit keeps Indent installed and turns off its Tab and Shift+Tab shortcuts, so Tab in a paragraph moves focus instead of indenting. Features that claim Tab (lists, code blocks, tables, blockquotes, Copilot suggestions, open comboboxes, and nested editors) run before Tabbable automatically.
+The fastest way to add tabbable focus navigation is `TabbableKit`. When `IndentPlugin` is installed, the kit disables its `tab` and `untab` shortcuts so `Tab` in a paragraph moves focus instead of indenting. Features that claim `Tab` or `Shift+Tab` (lists, code blocks, tables, blockquotes on `Shift+Tab`, Copilot suggestions on `Tab`, open comboboxes, and nested editors) run before Tabbable automatically.
 
 <ComponentSource name="tabbable" />
 
@@ -66,7 +66,7 @@ const editor = createEditor({
 
 ### Configure plugin
 
-```tsx
+```tsx showLineNumbers
 import { TabbablePlugin } from 'platejs/tabbable/react';
 import { createEditor } from 'platejs/react';
 
@@ -84,11 +84,11 @@ const editor = createEditor({
 });
 ```
 
-- `initialState.query`: Decides whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
-- `initialState.globalEventListener`: When `true`, listens on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
-- `initialState.isTabbable`: Function to determine which elements should be included in tab order.
+- `initialState.query`: Decides whether Tabbable handles an unhandled `Tab` key pressed in editor text. A `Tab` pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
+- `initialState.globalEventListener`: When `true`, listens on the editor's `ownerDocument` for unhandled `Tab` keys pressed on external entries returned by `insertTabbableEntries`.
+- `initialState.isTabbable`: Decides which in-editor elements join the tab order.
 
-Each callback receives the editor of the view Tabbable runs in. Read the caret from that `editor`, not from an editor captured in `.configure`, which may not hold the caret of that view.
+Each callback receives the editor of the view Tabbable runs in. Read the caret from that `editor`, not from an editor captured in `.configure`, which may not hold that view's caret.
 
 </Steps>
 
@@ -96,11 +96,13 @@ Each callback receives the editor of the view Tabbable runs in. Read the caret f
 
 ### Conflicts with other plugins
 
-Tabbable runs as a fallback after editor shortcuts, open comboboxes, nested editors, and void controls. Lists, code blocks, tables, blockquotes, Copilot suggestions, and open comboboxes handle `Tab` and `Shift+Tab` before Tabbable runs. When a feature declines the key (for example, `Shift+Tab` in the first cell of a table), Tabbable takes over.
+Tabbable runs as a fallback after editor shortcuts, open comboboxes, nested editors, and void controls. Lists, code blocks, tables, and open comboboxes handle `Tab` and `Shift+Tab` before Tabbable runs; blockquotes handle `Shift+Tab`, and Copilot suggestions handle `Tab`. When a feature declines the key (for example, `Shift+Tab` in the first cell of a table), Tabbable takes over.
 
-Indent claims `Tab` and `Shift+Tab` on every paragraph, so `TabbableKit` disables Indent's `tab` and `untab` shortcuts. Lists and code blocks still handle `Tab` and `Shift+Tab` inside list items and code blocks when `TabbableKit` is installed.
+Tabbable does nothing in read-only mode, ignores `Tab` when `Alt`, `Ctrl`, or `Meta` is pressed or `event.defaultPrevented` is true, traverses Shadow DOM roots, and skips controls inside nested foreign `contenteditable` subtrees.
 
-Use `query` when you want to disable Tabbable in a custom context where no shortcut prevents default, such as while text is selected:
+Indent claims `Tab` and `Shift+Tab` on every paragraph, so `TabbableKit` overrides `IndentPlugin`'s `tab` and `untab` shortcuts to `null` when Indent is installed. Lists and code blocks still handle `Tab` and `Shift+Tab` inside list items and code blocks when `TabbableKit` is installed.
+
+Use `initialState.query` to disable Tabbable in a custom context where no shortcut prevents default, such as while text is selected:
 
 ```tsx
 TabbablePlugin.configure({
@@ -110,81 +112,75 @@ TabbablePlugin.configure({
 });
 ```
 
-Alternatively, if you keep Indent's shortcuts enabled, enable Tabbable only when a specific type of node is selected, such as voids:
+If you keep Indent's shortcuts enabled, restrict Tabbable to selections containing specific node types such as voids:
 
 ```tsx
-query: ({ editor }) =>
-  editor.read.nodes.some({
-    match: (node) => editor.read.schema.isVoid(node),
-  }),
+TabbablePlugin.configure({
+  initialState: {
+    query: ({ editor }) =>
+      editor.read.nodes.some({
+        match: (node) => editor.read.schema.isVoid(node),
+      }),
+  },
+});
 ```
 
 ### Non-void Plate nodes
 
-One `TabbableEntry` will be created for each tabbable DOM element in the editor, as determined using the [tabbable](https://www.npmjs.com/package/tabbable) NPM package. The list of tabbables is then filtered using `isTabbable`.
+Tabbable creates one `TabbableEntry` for each tabbable DOM element inside the editor using the [tabbable](https://www.npmjs.com/package/tabbable) package, then filters that list with `initialState.isTabbable`.
 
-By default, `isTabbable` only returns true for entries inside void Plate nodes. You can override `isTabbable` to add support for DOM elements contained in other types of Plate node:
+By default, `isTabbable` returns `true` only for entries inside void Plate nodes. Override `isTabbable` to include DOM elements inside custom non-void elements:
 
 ```tsx
-// Enable tabbable DOM elements inside CUSTOM_ELEMENT
-isTabbable: ({ editor, entry }) =>
-  entry.node.type === CUSTOM_ELEMENT ||
-  editor.read.schema.isVoid(entry.node),
+TabbablePlugin.configure({
+  initialState: {
+    isTabbable: ({ editor, entry }) =>
+      entry.node.type === CUSTOM_ELEMENT ||
+      editor.read.schema.isVoid(entry.node),
+  },
+});
 ```
 
 ### DOM elements outside the editor
 
-In some circumstances, you may want to allow users to tab from the editor to a DOM element rendered outside the editor, such as an interactive popover.
+To let users tab from the editor to a DOM element rendered outside it (such as an interactive popover), override `initialState.insertTabbableEntries` to return `{ domNode, path }` stops. Each `path` names the Plate node that places the external stop in the tab order. Entries returned by `insertTabbableEntries` bypass `isTabbable`.
 
-To do this, override `insertTabbableEntries` to return an array of `{ domNode, path }` stops, one for each DOM element outside the editor that you want to include in the tabbable list. The `path` should refer to the Plate node the user's cursor will be inside when the DOM element should be tabbable to.
+Set `initialState.globalEventListener` to `true` so Tabbable can return focus from the external DOM element back into the editor. For a popover tied to a selected link, pass the link's path:
 
-Set the `globalEventListener` option to `true` to make sure the Tabbable plugin is able to return the user's focus to the editor.
+```tsx showLineNumbers
+TabbablePlugin.configure({
+  initialState: {
+    globalEventListener: true,
+    insertTabbableEntries: ({ editor }) => {
+      const selectedEntry = editor.read.nodes.above();
 
-For example, if the DOM element appears when a link is selected, `path` should be that of the link.
+      if (!selectedEntry) return [];
 
-```tsx
-// Add buttons inside .my-popover to the list of tabbables
-globalEventListener: true,
-insertTabbableEntries: ({ editor }) => {
-  const selectedEntry = editor.read.nodes.above();
+      const [, selectedNodePath] = selectedEntry;
 
-  if (!selectedEntry) return [];
-
-  const [, selectedNodePath] = selectedEntry;
-
-  return [...document.querySelectorAll<HTMLElement>('.my-popover > button')].map(
-    (domNode) => ({
-      domNode,
-      path: selectedNodePath,
-    })
-  );
-},
+      return [...document.querySelectorAll<HTMLElement>('.my-popover > button')].map(
+        (domNode) => ({
+          domNode,
+          path: selectedNodePath,
+        })
+      );
+    },
+  },
+});
 ```
 
 ## Plugins
 
 ### TabbablePlugin
 
-Plugin for managing tab order between tabbable elements.
+Plugin for managing tab order between tabbable elements. Configure all options under `initialState`.
 
-**Options**
+**Options (`initialState`)**
 
-- `query` (`(context: TabbableEventContext) => boolean` *(optional)*):
-
-  Decide whether Tabbable handles an unhandled Tab key pressed in editor text. A Tab pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order.
-  - **Default:** `() => true`
-- `globalEventListener` (`boolean` *(optional)*):
-
-  Listen on the editor's `ownerDocument` for unhandled Tab keys pressed on external entries returned by `insertTabbableEntries`.
-  - **Default:** `false`
-- `insertTabbableEntries` (`(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>` *(optional)*):
-
-  Add additional tabbable stops outside the editor.
-  - **Default:** `() => []`
-- `isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(optional)*):
-
-  Determine if element should be tabbable.
-  - **Default:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`
+- `initialState.query` (`(context: TabbableEventContext) => boolean` *(optional)*): Decide whether Tabbable handles an unhandled `Tab` key pressed in editor text. A `Tab` pressed on an admitted stop (an inserted entry or an in-editor tabbable accepted by `isTabbable`) skips `query` and follows the tab order. **Default:** `() => true`.
+- `initialState.globalEventListener` (`boolean` *(optional)*): Listen on the editor's `ownerDocument` for unhandled `Tab` keys pressed on external entries returned by `insertTabbableEntries`. **Default:** `false`.
+- `initialState.insertTabbableEntries` (`(context: TabbableEventContext) => Array<{ domNode: FocusableElement; path: Path }>` *(optional)*): Add tabbable stops outside the editor. Returned stops bypass `isTabbable`. **Default:** `() => []`.
+- `initialState.isTabbable` (`(context: TabbableEventContext & { entry: TabbableEntry }) => boolean` *(optional)*): Decide whether an in-editor element joins the tab order. **Default:** `({ editor, entry }) => editor.read.schema.isVoid(entry.node)`.
 
 ## Types
 
@@ -197,7 +193,7 @@ The context every callback receives.
 | Name | Type | Description |
 | --- | --- | --- |
 | `editor` | `Editor` | Editor of the view Tabbable runs in. It holds that view's caret. |
-| `event` | `KeyboardEvent` | The Tab keydown event. |
+| `event` | `KeyboardEvent` | The `Tab` keydown event. |
 
 ### TabbableEntry
 
@@ -209,4 +205,4 @@ Defines the properties of a tabbable entry.
 | --- | --- | --- |
 | `domNode` | `FocusableElement` | Focusable HTML or SVG element representing the tabbable entry. |
 | `node` | `Node` | Corresponding Plate node. |
-| `path` | `Path` | Path to Plate node in document. |
+| `path` | `Path` | Path to the Plate node in the document. |

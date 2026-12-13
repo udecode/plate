@@ -3,79 +3,88 @@ title: "Transforms"
 description: "Write document, selection, mark, root, effect, and canonical changes through transaction groups."
 ---
 
-Plite changes the document inside `editor.update(...)`. The callback receives a
-transaction object named `tx`. Use `tx` for writes and for reads that belong to
-the command you are running.
+Plite changes the document inside `editor.update(...)`. The callback receives a transaction object named `tx`. Use `tx` for writes and for reads that belong to the command you are running.
 
-For one write, use the direct update method:
+For a single command, call the direct update method:
 
-```javascript
-editor.update.text.insert("some words");
+```ts
+editor.update.text.insert('some words');
 ```
 
-Use the callback form when a command composes multiple writes, reads transaction
-state, adjusts update tags, or registers post-commit work.
+Direct calls on the 17 built-in command-backed methods (such as `editor.update.text.insert`, `editor.update.break.block`, and `editor.update.marks.toggle`) route through `editorCommands` so plugin handlers run. Calls on `tx.<group>.<method>()` inside a callback apply directly without redispatching command middleware; use `tx.command(descriptor, input)` inside a callback when you want plugin command handlers to run.
+
+Use the callback form when a command composes multiple writes, reads transaction state, sets tags or annotations, or registers post-commit work.
+
+## Update policies and results
+
+Pass an `EditorUpdatePolicy` as the first argument to control `author`, `history` (`'record'`, `'merge'`, `'skip'`, `'split'`, or `'isolate'`), `origin`, and `tags` on either form:
+
+```ts
+editor.update({ history: 'skip', tags: 'remote-import' }, (tx) => {
+  tx.text.insert('Synced text');
+});
+
+editor.update({ history: 'merge' }).text.insert('!');
+```
+
+Direct updates return the callback return value or `undefined` when a guard refuses the update. Call `editor.update.result(...)` when you need the explicit `EditorUpdateResult` status (`committed`, `unchanged`, or `refused`).
 
 ## Transaction groups
 
-```javascript
+```ts
+import { ElementApi } from 'plitejs';
+
 editor.update((tx) => {
   tx.nodes.unwrap({
     at: [],
     match: (node) =>
       ElementApi.isElement(node) &&
       node.children.every((child) => ElementApi.isElement(child)),
-    mode: "all",
+    mode: 'all',
   });
 });
 ```
 
 The core transaction groups are:
 
-- `tx.nodes` for inserting, removing, moving, wrapping, unwrapping, and setting
-  nodes
-- `tx.slice` for replacing and deleting schema-fitted slices, and `state.fragment` for reading node fragments
+- `tx.nodes` for inserting, removing, splitting, merging, moving, lifting, wrapping, unwrapping, setting, unsetting, and replacing nodes or children
+- `tx.blocks` for duplicating, inserting, resetting, setting, and toggling block elements
+- `tx.slice` for reading, replacing, and deleting schema-fitted slices, and `tx.fragment` (or `state.fragment` outside a transaction) for reading node fragments
 - `tx.text` for inserting and deleting text
-- `tx.break` for inserting block and soft breaks
+- `tx.break` for inserting block breaks, soft breaks, and exiting blocks with `tx.break.exit()`
 - `tx.selection` for changing the model selection
-- `tx.marks` for changing text marks
-- `tx.value` for complete document replacement and `tx.roots` for targeted
-  named-root changes
-- `tx.setField` and `tx.effects` for typed document meta and integration effects
+- `tx.marks` for reading and changing text marks
+- `tx.value` for complete document replacement and `tx.roots` for targeted named-root changes
+- `tx.records` for reading, putting, patching, and dropping keyed document records
+- `tx.setField`, `tx.effects`, `tx.tags`, and `tx.annotations` for typed state fields, integration effects, update tags, and transaction annotations
+- `tx.anchor` for creating and managing durable anchors inside a transaction
+- `tx.plugins`, `tx.plugin(Plugin)`, and `tx.command(descriptor, input)` for plugin inspection, reconfiguration, typed plugin update portals, and command dispatch
 - `tx.changes` for applying canonical document changes at adapter boundaries
 
-Commands should stay inside one update when the changes belong to one user
-action. A successful update publishes at most one canonical change and one
-commit.
+Keep changes that belong to one user action inside one update. A committed update publishes at most one canonical change and one commit.
 
-Use `editor.update.value.repair()` only for an intentional all-root maintenance
-pass over raw data or newly installed corrections. Normal commands run
-changed-range corrections automatically.
+Use `editor.update.value.repair()` only for an intentional all-root maintenance pass over raw data or newly installed corrections. `repair()` is direct-only (not on `tx.value`) and runs in its own history-skipped update. Normal commands run changed-range corrections automatically.
 
-See [Transforms API](../api/transforms) for method options and the complete
-transaction reference.
+See [Editor Transforms](/docs/api/editor-transforms) for method options and the complete transaction reference.
 
 ## Value replacement
 
-Use `editor.update.value.replace(...)` for one-shot imports, reset buttons, and
-controlled external replacements.
+Use `editor.update.value.replace(...)` for one-shot imports, reset buttons, and controlled external replacements.
 
-```javascript
+```ts
 editor.update.value.replace({
-  children: [{ type: "paragraph", children: [{ text: "Imported" }] }],
-  selection: "start",
+  children: [{ type: 'paragraph', children: [{ text: 'Imported' }] }],
+  selection: 'start',
 });
 ```
 
-Pass `roots` and `meta` in the same input for a complete multi-root document.
-Use the callback form when the replacement composes with other commands in one
-transaction.
+Pass `roots`, `meta`, and `records` in the same input, or pass a `PersistedDocument` envelope (`{ document, schema, selection? }`), for a complete document snapshot. Pass `{ records: 'replace' }` as the second argument to replace existing records instead of merging them (the default is `'merge'`). On a complete editor, `value.replace` resets local history; on a root-bound view, it replaces only that root. Use the callback form when the replacement composes with other writes in one transaction.
 
 ## Selection
 
 Use `tx.selection` to set, clear, collapse, or move the selection.
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.selection.set({
     anchor: { path: [0, 0], offset: 0 },
@@ -86,45 +95,35 @@ editor.update((tx) => {
 
 Move the cursor backward by three words:
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.selection.move({
     distance: 3,
     reverse: true,
-    unit: "word",
+    unit: 'word',
   });
 });
 ```
 
-Read selection with `editor.read(...)` when you are outside an update:
+Read selection outside an update with `editor.read.selection()`:
 
-```javascript
-const selection = editor.read((state) => state.selection());
+```ts
+const selection = editor.read.selection();
 ```
 
 ## Text
 
 Insert text at the current transaction target:
 
-```javascript
+```ts
 editor.update((tx) => {
-  tx.text.insert("some words");
-});
-```
-
-Insert text at an explicit point:
-
-```javascript
-editor.update((tx) => {
-  tx.text.insert("some words", {
-    at: { path: [0, 0], offset: 3 },
-  });
+  tx.text.insert('some words');
 });
 ```
 
 Delete a range:
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.text.delete({
     at: {
@@ -139,11 +138,11 @@ editor.update((tx) => {
 
 Insert a text node at an explicit path:
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.nodes.insert(
     {
-      text: "A new string of text.",
+      text: 'A new string of text.',
     },
     {
       at: [0, 1],
@@ -154,7 +153,7 @@ editor.update((tx) => {
 
 Move a node:
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.nodes.move({
     at: [0, 0],
@@ -165,7 +164,9 @@ editor.update((tx) => {
 
 Set a property on matching text nodes:
 
-```javascript
+```ts
+import { TextApi } from 'plitejs';
+
 editor.update((tx) => {
   tx.nodes.set(
     { bold: true },
@@ -177,71 +178,63 @@ editor.update((tx) => {
 });
 ```
 
-When you already have the exact node, pass it as `at`. The node type narrows the
-properties accepted by `set`.
+When you already have the exact node, pass it as `at`. The node type narrows the properties accepted by `set`:
 
-```typescript
-editor.update.nodes.set({ icon: "🔥" }, { at: calloutElement });
+```ts
+editor.update.nodes.set({ icon: '🔥' }, { at: calloutElement });
 ```
 
 ## Marks
 
-Use `tx.marks` for text formatting commands.
+Use `tx.marks` for text formatting commands:
 
-```javascript
-editor.update.marks.toggle("bold");
+```ts
+editor.update.marks.toggle('bold');
 ```
 
-You can read marks inside the same command:
+Read marks inside the same command:
 
-```javascript
+```ts
 editor.update((tx) => {
   const marks = tx.marks();
 
   if (marks?.code) {
-    tx.marks.remove("code");
+    tx.marks.remove('code');
   } else {
-    tx.marks.add("code", true);
+    tx.marks.add('code', true);
   }
 });
 ```
 
 ## Canonical changes
 
-Canonical change application is still a transaction. Import remote or stored
-changes through `tx.changes.apply(...)` so replay follows the same correction,
-history, effect, and subscription boundary as local commands.
+Canonical change application stays inside a transaction. Import remote or stored changes through `tx.changes.apply(...)` so replay follows the same correction, history, effect, and subscription boundary as local commands.
 
-```javascript
-editor.update({ tags: "remote-import" }, (tx) => {
+```ts
+import { DocumentChange } from 'plitejs';
+
+editor.update({ tags: 'remote-import' }, (tx) => {
   tx.changes.apply(DocumentChange.fromJSON(remoteChange));
 });
 ```
 
 ## The `at` option
 
-When `at` is omitted, selection-sensitive methods use the transaction target.
-When `at` is provided, Plite uses that exact location and does not import or
-refresh browser selection.
+When `at` is omitted, selection-sensitive methods use the transaction target. When `at` is provided, Plite uses that exact location and skips importing or refreshing browser selection.
 
-```javascript
+```ts
 editor.update((tx) => {
-  tx.text.insert("some words");
-});
-
-editor.update((tx) => {
-  tx.text.insert("some words", {
+  tx.text.insert('some words', {
     at: { path: [0, 0], offset: 3 },
   });
 });
 ```
 
-`at` can be a `Path`, `Point`, `Range`, text node, or element node. Node targets
-resolve to their current path in the active editor root.
+`at` accepts a `Path`, `Point`, `Range`, `NodeKey`, text node, or element node. Node and block methods also accept an element id target (`{ id: string }`), and multi-node operations accept a `NodeSelection`. On the base editor, a `NodeKey`, live node, or `{ id }` routes to its owning root across all roots; on a root-bound view, resolution stays inside that root.
 
-```javascript
+```ts
 editor.update((tx) => {
-  tx.text.insert("some words", {
+  tx.text.insert('some words', {
     at: {
       anchor: { path: [0, 0], offset: 0 },
       focus: { path: [0, 0], offset: 3 },
@@ -252,50 +245,49 @@ editor.update((tx) => {
 
 ## The `match` option
 
-Node methods accept an independent structural `type` selector and optional
-`match` predicate.
+Node methods accept an independent structural `type` selector and an optional `match` predicate.
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.nodes.move({
     at: [2],
-    type: "callout",
+    type: 'callout',
     match: (node, path) => path.length === 2,
     to: [5],
   });
 });
 ```
 
-The `match` function can examine the node, the path, or surrounding structure
-through transaction read helpers.
+The `match` function can examine the node, the path, or surrounding structure through transaction read helpers.
 
-Use `type` for exact structural identity and arrays of structural identities.
+Use `type` for exact element type strings, `SchemaElementHandle` values from `schema.handle.element(...)`, or arrays of either:
 
-```javascript
+```ts
 const callout = editor.read.nodes.find({
-  type: "callout",
+  type: 'callout',
 });
 
 const tableNode = editor.read.nodes.find({
-  type: ["table", "table_cell"],
+  type: ['table', 'table_cell'],
 });
 ```
 
-Use a predicate for computed policies such as block, text, or empty checks, and
-whenever TypeScript should narrow the matched node.
+Use a predicate for computed policies such as block, text, or empty checks, and whenever TypeScript should narrow the matched node.
 
-## Normalization
+## Corrections
 
-Keep structural commands in one `editor.update(...)` call. Plite normalizes the
-result before publishing the commit.
+Keep structural commands in one `editor.update(...)` call. Plite runs changed-range schema and plugin corrections atomically before publishing the commit.
 
-```javascript
+```ts
+import { ElementApi } from 'plitejs';
+
 editor.update((tx) => {
-  tx.nodes.unwrap({ match: isList });
-  tx.nodes.set({ type: "list-item" });
-  tx.nodes.wrap({ type: "bulleted-list", children: [] });
+  tx.nodes.unwrap({
+    match: (node) => ElementApi.isElement(node) && node.type === 'bulleted-list',
+  });
+  tx.nodes.set({ type: 'list-item' });
+  tx.nodes.wrap({ type: 'bulleted-list', children: [] });
 });
 ```
 
-Runtime internals may use lower-level helpers, but public document changes and
-change application stay inside the transaction boundary.
+Runtime internals may use lower-level helpers, but public document changes and change application stay inside the transaction boundary.

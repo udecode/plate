@@ -1,23 +1,23 @@
 ---
 title: Multi Select
-description: Select, copy, drag, and delete multiple blocks at once.
+description: Build a one-line tag and chip multi-select input with search, keyboard navigation, undo, and drag reordering.
 docs:
   - route: /docs/components/select-editor
 ---
 
-<ComponentPreview name="select-editor-demo" caption="Click or drag across multiple blocks to select, copy, or delete several blocks at once." />
+<ComponentPreview name="select-editor-demo" caption="Type to filter labels, press Enter to insert inline chips, drag chips to reorder them, or press Backspace to remove one." />
 
-`SelectEditor` is a one-line editor whose value is a list of chips. Each picked label is an inline chip, so the caret moves between chips, Backspace or each chip's remove button deletes one, `Cmd/Ctrl+Z` undoes chip changes, and chips copy, paste and drag like text. The menu filters `items` by the typed search.
+`SelectEditor` is a one-line editor whose value is a list of chips. Each picked label is an inline chip, so the caret moves between chips, Backspace or each chip's remove button deletes one, `Cmd/Ctrl+Z` undoes chip changes, and chips copy, paste, and drag like text. The menu filters `items` by the typed search.
 
 ## Installation
 
 <ComponentInstallation name="select-editor" inline />
 
-Installing the item adds `select-editor.tsx`, which exports `SelectEditor`, `SelectTagPlugin`, `TagPlugin`, `TagElement` and `SelectItem`.
+Installing the item adds `select-editor.tsx`, which exports `SelectEditor`, `SelectTagPlugin`, `TagPlugin`, `TagElement`, and `SelectItem`.
 
 ## Usage
 
-```tsx
+```tsx showLineNumbers
 import * as React from 'react';
 
 import { type SelectItem, SelectEditor } from '@/components/editor/select-editor';
@@ -43,45 +43,45 @@ export function LabelsField() {
 }
 ```
 
-`onValueChange` must update `value` synchronously. The field reconciles `value` back whenever it differs from the chips, so a value set later, such as in a transition, first reverts the change. Pass `defaultValue` instead of `value` for an uncontrolled field.
+`onValueChange` must update `value` synchronously. The field reconciles `value` back whenever it differs from the chips, so a value set later (such as inside a transition) first reverts the change. Pass `defaultValue` instead of `value` for an uncontrolled field.
 
 ## Examples
 
 ### Form
 
-The field takes a form library's `ref`, `onBlur` and ARIA props, and passes them to the editable.
+The field forwards a form library's `ref`, `onBlur`, and ARIA props to the editable.
 
 <ComponentSource name="select-editor-demo" />
 
 ## Behavior
 
-- Type to search. `ArrowUp` and `ArrowDown` move the active option, and `Enter` picks it at the caret while keeping the caret right after the inserted chip.
-- Pass `creatable` to offer a create option when a search of two or more characters matches no existing label. Without `creatable`, typed searches with no match display an empty state (`No results found.`) while native chip copy, paste and drag stay active.
-- The menu renders up to `limit` catalog options (100 by default), ranking matches by score and length before slicing when matches exceed `limit` and keeping the create option outside the cap.
-- `Escape`, `mod+Enter` or a click outside closes the menu and clears the search.
-- Labels that differ only in case count as one. The first chip wins, so a form value that repeats a label shows it once.
-- Undo and redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`) apply to chip additions, removals and reorders while skipping search-only text edits.
+- Type to search. `ArrowUp` and `ArrowDown` move the active option, and `Enter` picks it at the caret while keeping the caret right after the inserted chip. Leading search whitespace is stripped automatically.
+- Pass `creatable` to offer a create option when a search of two or more characters matches no existing label. Without `creatable`, searches with no match show `No results found.` while native chip copy, paste, and drag stay active.
+- The menu renders up to `limit` catalog options (`100` by default; `Infinity` disables the cap, and finite values clamp to at least `1`). When matches stay within `limit`, options keep catalog order. When matches exceed `limit`, options rank by match score, label length, and match start index before slicing, the create option stays outside the cap, and a footer shows `Showing X of Y matches. Type to filter.`.
+- `Escape` and `mod+Enter` close the menu, clear the search, and blur the field. Clicking outside closes the menu and clears the search.
+- Labels that differ only in case count as one. The first chip wins, so a form value that repeats a label renders it once.
+- Undo and redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`) apply to chip additions, removals, and reorders while skipping search-only text edits.
 - Click a chip's remove button to delete that chip without blurring the field or clearing an active search.
-- `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips floor-refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url`.
-- Dragging a chip before or after another chip moves it there.
+- Copying chips as plain text joins adjacent labels with `, `. Dragging a chip before or after another chip moves it there.
+- `TagPlugin` validates stored `url` values with [`linkUrlValidation`](/docs/link#linkurlvalidation), and `SelectEditor` strips refused URLs before inserting chips. A read-only field renders a chip as a link when [`getLinkHref`](/docs/link#getlinkhref) accepts its `url` (passing `BaseLinkPlugin`'s `allowedSchemes` when installed, or default schemes otherwise).
 
-Edit `SelectTagPlugin` in the copied `select-editor.tsx` to change these rules, and the field's key handler to change the keys.
+Edit `SelectTagPlugin` in the copied `select-editor.tsx` (which also exposes `read.items()` and `update.{clearSearch, move, pick, remove, replaceItems}`) to customize these rules, and edit the field's key handler to change keys.
 
 ## API Reference
 
 ### SelectEditor
 
-Takes the editable's props, such as `placeholder`, `readOnly`, `onBlur` and `aria-*`, except the combobox attributes the field sets itself.
+Takes the editable's props, such as `placeholder`, `readOnly`, `onBlur`, and `aria-*`, except `variant` (fixed to `"select"`) and the combobox ARIA attributes that the field manages itself. Pass either `value` or `defaultValue`, not both.
 
 **Props**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `items` | `readonly SelectItem[]` *(optional)* | The labels the menu offers. |
-| `value` | `readonly SelectItem[]` *(optional)* | The chips of a controlled field. |
-| `defaultValue` | `readonly SelectItem[]` *(optional)* | The starting chips of an uncontrolled field. |
+| `items` | `readonly SelectItem[]` *(optional)* | Labels offered in the menu. |
+| `value` | `readonly SelectItem[]` *(optional)* | Chips of a controlled field (mutually exclusive with `defaultValue`). |
+| `defaultValue` | `readonly SelectItem[]` *(optional)* | Starting chips of an uncontrolled field (mutually exclusive with `value`). |
 | `creatable` | `boolean` *(optional)* | Allow creating new labels from typed search in the menu. Defaults to `false`. |
-| `limit` | `number` *(optional)* | Maximum catalog options rendered in the menu. Defaults to `100`. |
+| `limit` | `number` *(optional)* | Maximum catalog options rendered in the menu (`Infinity` for uncapped, finite values clamp to `>= 1`). Defaults to `100`. |
 | `onValueChange` | `(items: SelectItem[]) => void` *(optional)* | Called with the chips after each change made in the field. |
 
 ### SelectItem
@@ -90,5 +90,5 @@ Takes the editable's props, such as `placeholder`, `readOnly`, `onBlur` and `ari
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `value` | `string` | The label. |
-| `url` | `string` *(optional)* | The link a read-only chip renders when [`getLinkHref`](/docs/link#getlinkhref) accepts it. Stored values must pass [`linkUrlValidation`](/docs/link#linkurlvalidation). |
+| `value` | `string` | Chip label. |
+| `url` | `string` *(optional)* | Link a read-only chip renders when [`getLinkHref`](/docs/link#getlinkhref) accepts it. Stored values must pass [`linkUrlValidation`](/docs/link#linkurlvalidation). |

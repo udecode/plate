@@ -26,11 +26,11 @@ Insert emojis with autocomplete using `:`
 
 ## Features
 
-- Autocomplete over ordinary editor text, with the trigger and query typed into the document
-- A popup opens only when the user types the trigger in that editor
-- Completion replaces the trigger and query in one undo step; undo restores the typed text
-- IME preedit filters options without selecting one
-- Escape closes the popup and keeps the text
+- Autocomplete over ordinary editor text, with the trigger and query typed into the document.
+- Open the popup only when the user types the trigger in that editor.
+- Replace the trigger and query in one undo step so undo restores the typed text.
+- Filter options during IME preedit without selecting one.
+- Close the popup on `Escape` and keep the typed text.
 
 </PackageInfo>
 
@@ -49,7 +49,7 @@ npx shadcn@latest add @plate/inline-combobox
 
 Keep the inserted node in the plugin schema:
 
-```tsx showLineNumbers
+```tsx title="hashtag-plugin.tsx" showLineNumbers
 import { property } from 'platejs';
 import { definePlugin } from 'platejs/react';
 
@@ -68,7 +68,7 @@ export const HashtagPlugin = definePlugin('hashtag', {
 
 The popup renders next to the editor and owns the trigger policy. Its content reads the query typed after the trigger and ranks the tags with `rankOptions`, best match first:
 
-```tsx showLineNumbers
+```tsx title="hashtag-components.tsx" showLineNumbers
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -166,12 +166,12 @@ const editor = createEditor({
 
 ## Behavior
 
-- The popup opens when the user types the trigger. Moving the caret after existing trigger text, undo, paste and remote edits never open it.
+- The popup opens when the user types the trigger. Moving the caret after existing trigger text, undo, paste, and remote edits never open it.
 - Elements and marks that declare `inputRuleVeto` (such as code blocks and inline code) keep typed triggers as plain text. A trigger that straddles a veto mark never opens, and converting an open query into a veto block closes the popup and refuses completion.
-- The query is the text from the trigger to the caret, across marks, inside one block. It ends when the caret moves before the trigger or past the typed text, a character fails `queryPattern`, it starts with whitespace or it grows past `maxQueryLength`.
-- Escape closes the popup and leaves the typed text. Typing more does not reopen it; typing the trigger again does.
+- The query is the text from the trigger to the caret, across marks, inside one block. It ends when the caret moves before the trigger or past the typed text, a character fails `queryPattern`, it starts with whitespace, or it grows past `maxQueryLength`.
+- `Escape` closes the popup and leaves the typed text. Typing more does not reopen it; typing the trigger again does.
 - Completion deletes the trigger and query and runs your insertion in one transaction. Undo restores the typed text.
-- While an IME composes, the query previews the visible preedit. Enter confirms the composition and never selects an option.
+- While an IME composes, the query previews the visible preedit. `Enter` confirms the composition and never selects an option.
 
 ## Hooks
 
@@ -179,52 +179,38 @@ const editor = createEditor({
 
 Connects a popup to one editor. Import it from `platejs/combobox/react` and call it inside an `afterEditable` slot component.
 
-While a typed trigger's query is open, the editor reports itself as a combobox. It gets `role="combobox"`, `aria-haspopup="listbox"`, `aria-autocomplete="list"`, `aria-expanded`, and a fallback `aria-label` when the editor has no accessible name, and drops `aria-multiline`. It gets its own attributes back when the query closes.
+While a typed trigger's query is open, the editor reports itself as a combobox. It gets `role="combobox"`, `aria-haspopup="listbox"`, `aria-autocomplete="list"`, `aria-expanded`, and a fallback `aria-label` when the editor has no accessible name, and drops `aria-multiline`. It restores its own attributes when the query closes.
 
 **Parameters**
 
 - `editableRef` (`React.RefObject<HTMLDivElement | null>`): The editor the popup serves, as passed to the slot.
 - `trigger` (`string`): Text that opens the popup when typed, such as `'@'`, `'/'`, or `'[^'`.
-- `triggerPreviousCharPattern` (`RegExp | null` *(optional)*):
-
-  Tested against the character before the trigger, or `''` at the start of a text. `null` allows any character.
-  - **Default:** `/^\s?$/`
-- `triggerQuery` (`((editor: Editor) => boolean) | null` *(optional)*):
-
-  Additional app veto tested after `inputRuleVeto` (code blocks, inline code, and custom veto elements or marks are always skipped). Return `false` to keep a typed trigger as plain text.
-  - **Default:** `null`
-- `queryPattern` (`RegExp | null` *(optional)*):
-
-  Tested against each query character; the first failure closes the popup. `null` allows any character except a line break.
-  - **Default:** `null`
-- `maxQueryLength` (`number` *(optional)*):
-
-  The popup closes once the query is longer.
-  - **Default:** `75`
-- `label` (`string` *(optional)*):
-
-  Fallback `aria-label` written to the editor root while `role="combobox"` is active and neither `aria-label` nor `aria-labelledby` is set.
-  - **Default:** `'Autocomplete'`
-- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(optional)*): Receives Enter, Tab, ArrowUp, ArrowDown and Escape while the popup is open, before editor shortcuts. Return `true` when handled. An unhandled Escape closes the popup.
+- `triggerPreviousCharPattern` (`RegExp | null` *(optional)*): Tested against the character before the trigger, or `''` at the start of text. `null` allows any character. **Default:** `/^\s?$/`.
+- `triggerQuery` (`((editor: Editor) => boolean) | null` *(optional)*): Additional app veto tested after `inputRuleVeto` (code blocks, inline code, and custom veto elements or marks are always skipped). Return `false` to keep a typed trigger as plain text. **Default:** `null`.
+- `queryPattern` (`RegExp | null` *(optional)*): Tested against each query character; the first failure closes the popup. `null` allows any character except a line break. **Default:** `null`.
+- `maxQueryLength` (`number` *(optional)*): Close the popup once the query is longer than this count. **Default:** `75`.
+- `label` (`string` *(optional)*): Fallback `aria-label` written to the editor root while `role="combobox"` is active and neither `aria-label` nor `aria-labelledby` is set. **Default:** `'Autocomplete'`.
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(optional)*): Receives unmodified `Enter`, `Tab`, `ArrowUp`, `ArrowDown`, and `Escape` while the popup is open and not IME-composing, before editor shortcuts. Return `true` when handled. An unhandled `Escape` closes the popup.
 
 **Returns**
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `match` | `ComboboxMatch \| null` | The open query, or `null` while closed. `match.query` holds the text after the trigger, `match.range` covers the trigger and query, and `match.composing` is true during IME preedit. |
+| `match` | `ComboboxMatch \| null` | The open query, or `null` while closed. Holds `match.trigger`, `match.query` (text after the trigger), `match.range` (trigger and query), and `match.composing` (true during IME preedit). |
 | `listboxId` | `string` | Id for the popup's listbox, mirrored as the editor's `aria-controls`. |
-| `complete` | `(match: ComboboxMatch, callback: ComboboxCompletion) => boolean` | Replace the trigger and query through one synchronous transaction. Pass the match that offered the option. The callback can return a command's `true` or `false`; only `false` refuses and keeps the query. A match from an earlier query, a newer query, an active composition or a refused callback changes nothing and returns `false`; a thrown callback rolls back everything. |
+| `complete` | `(match: ComboboxMatch, callback: ComboboxCompletion) => boolean` | Replace the trigger and query through one synchronous transaction. Pass the match that offered the option. The callback can return `true` or `false`; only `false` refuses and keeps the query. Returning a Promise or thenable throws `TypeError`. A match from an earlier query, a newer query, an active composition, or a refused callback changes nothing and returns `false`; a thrown callback rolls back everything. |
 | `dismiss` | `() => void` | Close the popup and keep the typed text. |
-| `syncPopup` | `(state: ComboboxPopupState) => void` | Report the popup's current `open` flag and `activeOptionId` to the editor ARIA writer from a layout effect without re-passing them into `useCombobox`. Keys, `aria-controls`, and `aria-activedescendant` attach only while `open` is `true`, and `aria-expanded` follows it. |
+| `syncPopup` | `(state: ComboboxPopupState) => void` | Report optional `open` (defaults to `true`) and `activeOptionId` patch fields to the editor ARIA writer from a layout effect without re-passing them into `useCombobox`. Keys, `aria-controls`, and `aria-activedescendant` attach only while `open` is `true`, and `aria-expanded` follows it. |
 
 ## Registry UI
 
-The copied `inline-combobox` component wraps `useCombobox` with a Floating UI listbox. It owns the active option, viewport clipping, and popup placement at the trigger.
+The copied `inline-combobox` component wraps `useCombobox` with a Floating UI listbox. It owns the active option, viewport clipping, and popup placement at the trigger. By default, when a non-composing, non-loading query ends with whitespace and zero options match, the popup dismisses itself and keeps the typed text.
 
-- **`InlineCombobox`**: accepts `useCombobox` options plus `hideWhenNoValue` (wait for a non-empty query before opening), `loading` (keep Enter and Tab from completing while options load, and hold trailing-space auto-dismiss), and `onKeyDown` (runs before default list keys; return `true` to handle the key, such as Escape to pop a submenu).
-- **`InlineComboboxContent`**: renders the portaled listbox and forwards `aria-busy` so child components can signal async searches while keeping keyboard navigation intact.
+- **`InlineCombobox`**: accepts `useCombobox` options plus `hideWhenNoValue` (wait for a non-empty query before opening), `loading` (keep `Enter` and `Tab` from completing while options load, and hold trailing-space auto-dismiss), and `onKeyDown` (runs before default list keys; return `true` to handle the key, such as `Escape` to pop a submenu).
+- **`InlineComboboxContent`**: renders the portaled listbox, accepts `footer`, `placement` (default `'bottom-start'`), and `sideOffset` (default `4`), and forwards `aria-busy` so child components can signal async searches while keeping keyboard navigation intact.
+- **`InlineComboboxPortalRoot`**: context provider for custom portal containers (such as transformed canvases); passing `null` holds the menu until a container mounts.
 - **`InlineComboboxGroup`** and **`InlineComboboxGroupLabel`**: group options under an accessible label, hide empty groups, and draw dividers only between visible groups.
 - **`InlineComboboxItem`**: inserts the completion in `onSelect` using its inferred transaction (return `false` to refuse and keep the query). Pass `complete={false}` for submenu drill-down or deferred actions that run `onClick` without deleting the trigger, and `focusEditor={false}` to keep focus outside the editor after completion.
-- **Context hooks and ranking**: call `useInlineComboboxQuery()`, `useInlineComboboxMatch()`, and `useInlineComboboxDismiss()` inside the popup. Pass options and the query to `rankOptions(options, query)` to sort exact label or keyword matches first, then label prefix, later word prefix, and keyword or group matches; equal matches keep their input order, and a blank query keeps every option.
+- **Context hooks and ranking**: call `useInlineComboboxQuery()`, `useInlineComboboxMatch()`, and `useInlineComboboxDismiss()` inside the popup. Pass `RankedOption` items (`{ label, group?, keywords? }`) and the query to `rankOptions(options, query)` to sort exact label or keyword matches first, then label prefix, later word prefix, and keyword or group matches; equal matches keep their input order, and a blank query keeps every option.
 
 <ComponentSource name="inline-combobox" />
