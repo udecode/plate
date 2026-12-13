@@ -1,9 +1,11 @@
+/** Depth and expansion metadata for one visible row during WAI-ARIA tree keyboard traversal. */
 export type WorkspaceTreeKeyItem = {
   canExpand?: boolean;
   expanded?: boolean;
   level: number;
 };
 
+/** Minimal keyboard event fields inspected when resolving sidebar tree navigation commands. */
 export type WorkspaceTreeKeyEvent = {
   ctrlKey?: boolean;
   key: string;
@@ -11,6 +13,7 @@ export type WorkspaceTreeKeyEvent = {
   shiftKey?: boolean;
 };
 
+/** Navigation, expand/collapse, or context-menu command resolved from a tree key press (`null` when unhandled). */
 export type WorkspaceTreeKeyAction =
   | { kind: 'collapse' }
   | { kind: 'context-menu' }
@@ -18,10 +21,12 @@ export type WorkspaceTreeKeyAction =
   | { index: number; kind: 'focus' }
   | null;
 
+/** Keyboard event contract passed to DOM tree navigation so handled keys can cancel default scrolling or menus. */
 export type WorkspaceTreeDomKeyEvent = WorkspaceTreeKeyEvent & {
   preventDefault: () => void;
 };
 
+/** Selectors, expansion state, and callbacks used to handle WAI-ARIA keyboard navigation on rendered sidebar rows. */
 export type NavigateWorkspaceTreeDomOptions = {
   canExpand?: boolean;
   containerSelector?: string;
@@ -33,10 +38,12 @@ export type NavigateWorkspaceTreeDomOptions = {
   onExpand?: () => void;
 };
 
+/** Pointer drop intent distinguishing between inserting at a sibling gap (`slot`) and reparenting into a row (`nest`). */
 export type WorkspaceTreeDropTarget =
   | { index: number; kind: 'nest' }
   | { kind: 'slot'; slot: number };
 
+/** Vertical viewport bounds of a sidebar tree row and its expanded subtree block used for drop hit-testing. */
 export type WorkspaceTreeRowGeometry = {
   blockBottom: number;
   childrenTop?: number | null;
@@ -44,6 +51,7 @@ export type WorkspaceTreeRowGeometry = {
   rowTop: number;
 };
 
+/** Context checked to validate a sidebar tree drop against ancestor cycles, no-op moves, and nesting permissions. */
 export type ResolveWorkspaceTreeDropOptions = {
   ancestorIds: readonly string[];
   canNest?: (index: number) => boolean;
@@ -52,10 +60,12 @@ export type ResolveWorkspaceTreeDropOptions = {
   target: WorkspaceTreeDropTarget;
 };
 
+/** Validated mutation produced for a sidebar tree drop: either reparenting into `parentId` or reordering to `index`. */
 export type WorkspaceTreeDropResolution =
   | { index: number; kind: 'reorder' }
   | { kind: 'nest'; parentId: string };
 
+/** Document metadata serialized into HTML5 `DataTransfer` when dragging a workspace sidebar row. */
 export type WorkspaceTreeDragPayload = {
   icon?: string | null;
   id: string;
@@ -64,22 +74,26 @@ export type WorkspaceTreeDragPayload = {
   title?: string | null;
 };
 
+/** Minimal `DataTransfer` write surface needed to serialize a dragged workspace document payload. */
 export type WorkspaceTreeDragWriter = {
   effectAllowed: DataTransfer['effectAllowed'];
   setData: (format: string, data: string) => void;
 };
 
+/** Minimal `DataTransfer` read surface used to inspect dragged types during `dragover` and parse payloads on `drop`. */
 export type WorkspaceTreeDragReader = {
   getData: (format: string) => string;
   types: ArrayLike<string>;
 };
 
+/** MIME type configuration for encoding workspace drag payloads and exposing dragged IDs during `dragover`. */
 export type WorkspaceTreeDragCodecOptions = {
   idPrefix?: string;
   mimeType: string;
   treeMimeType?: string;
 };
 
+/** Bound `DataTransfer` reader/writer for dragging workspace rows within the sidebar tree or into editor surfaces. */
 export type WorkspaceTreeDragCodec = {
   has: (dataTransfer: Pick<WorkspaceTreeDragReader, 'types'>) => boolean;
   idPrefix: string;
@@ -99,6 +113,7 @@ export type WorkspaceTreeDragCodec = {
   ) => void;
 };
 
+/** Async child-fetching options and traversal cap for recursively expanding a sidebar subtree. */
 export type ExpandWorkspaceTreeSubtreeOptions = {
   fetchChildren: (
     id: string
@@ -108,6 +123,7 @@ export type ExpandWorkspaceTreeSubtreeOptions = {
   rootId: string;
 };
 
+/** Folding configuration and active-item tracking used to decide how many sidebar rows stay visible when collapsed. */
 export type ResolveCollapsedWorkspaceListOptions = {
   activeAncestorIds?: readonly string[];
   activeId?: string | null;
@@ -115,6 +131,7 @@ export type ResolveCollapsedWorkspaceListOptions = {
   limit: number;
 };
 
+/** Visible slice and overflow counts returned when evaluating a foldable sidebar section. */
 export type CollapsedWorkspaceListResult<T> = {
   activeBeyondLimit: boolean;
   canCollapse: boolean;
@@ -122,6 +139,7 @@ export type CollapsedWorkspaceListResult<T> = {
   visibleItems: readonly T[];
 };
 
+/** Filter scope narrowing a workspace Trash query to all pages, root pages, the current page, or a chosen parent. */
 export type WorkspaceTrashScope<
   TParent extends { id: string } = { id: string },
 > =
@@ -130,6 +148,7 @@ export type WorkspaceTrashScope<
   | { kind: 'parent'; parent: TParent }
   | { kind: 'root' };
 
+/** Raw search text, editor filter, and scope inputs used to construct a normalized workspace Trash query. */
 export type BuildWorkspaceTrashQueryOptions<
   TParent extends { id: string } = { id: string },
 > = {
@@ -139,6 +158,7 @@ export type BuildWorkspaceTrashQueryOptions<
   scope: WorkspaceTrashScope<TParent>;
 };
 
+/** Normalized API filter parameters and active-filter flags for rendering and fetching a workspace Trash list. */
 export type WorkspaceTrashQueryResult = {
   editedByUserId?: string;
   inDocumentId?: string;

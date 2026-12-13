@@ -10,6 +10,7 @@ import {
   type WorkspaceTreeRowGeometry,
 } from '../sidebar-tree';
 
+/** Container ref, row lookup, and settle timeout for scrolling the active sidebar row into view. */
 export type UseWorkspaceActiveRowRevealOptions = {
   activeId: string | undefined;
   containerRef: React.RefObject<HTMLElement | null>;
@@ -104,12 +105,14 @@ export const useWorkspaceActiveRowReveal = ({
   }, [activeId, containerRef, enabled, revealKey, settleMs]);
 };
 
+/** Current title, permission flag, and commit callback configuring a sidebar inline-rename popover. */
 export type UseWorkspaceInlineRenameOptions = {
   currentValue: string;
   enabled?: boolean;
   onCommit: (nextValue: string) => void;
 };
 
+/** Open state, draft text, focus-handoff token, and commit/cancel actions for a sidebar inline-rename popover. */
 export type UseWorkspaceInlineRenameResult = {
   cancelRename: () => void;
   commitRename: (nextValue?: string) => void;
@@ -199,6 +202,7 @@ export const useWorkspaceInlineRename = ({
   };
 };
 
+/** Data-attribute names queried and toggled in the DOM to position tree drop lines and nest rings. */
 export type WorkspaceTreeDndAttributes = {
   block: string;
   line: string;
@@ -207,6 +211,7 @@ export type WorkspaceTreeDndAttributes = {
   row: string;
 };
 
+/** Default `data-*` attribute contract used by `useWorkspaceTreeDnd` when no custom attribute map is passed. */
 export const DEFAULT_WORKSPACE_TREE_DND_ATTRIBUTES: Readonly<WorkspaceTreeDndAttributes> =
   Object.freeze({
     block: 'data-doc-block',
@@ -216,6 +221,7 @@ export const DEFAULT_WORKSPACE_TREE_DND_ATTRIBUTES: Readonly<WorkspaceTreeDndAtt
     row: 'data-doc-row',
   });
 
+/** Tree ancestry, sibling IDs, DOM refs, drag codec, and drop handler configuring direct-DOM tree DnD. */
 export type UseWorkspaceTreeDndOptions = {
   ancestorIds: readonly string[];
   attributes?: WorkspaceTreeDndAttributes;
@@ -231,6 +237,7 @@ export type UseWorkspaceTreeDndOptions = {
   siblingIds: readonly string[];
 };
 
+/** Drag event props for the tree list container plus an imperative reset helper for drop indicators. */
 export type UseWorkspaceTreeDndResult = {
   clearIndicators: () => void;
   listDragProps: Pick<

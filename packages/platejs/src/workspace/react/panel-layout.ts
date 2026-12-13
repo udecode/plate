@@ -6,6 +6,7 @@ import {
   type WorkspacePanelSide,
 } from '../panel-layout';
 
+/** Panel bounds, side, and callbacks configuring mouse drag resizing for a workspace panel handle. */
 export type UseWorkspacePanelResizeHandleOptions = {
   maxSize?: number;
   minSize?: number;
@@ -15,6 +16,7 @@ export type UseWorkspacePanelResizeHandleOptions = {
   size: number;
 };
 
+/** Mouse-down handler props and active drag flag returned by `useWorkspacePanelResizeHandle`. */
 export type UseWorkspacePanelResizeHandleResult = {
   handleProps: {
     onMouseDown: (event: React.MouseEvent) => void;
@@ -125,11 +127,13 @@ export const useWorkspacePanelResizeHandle = ({
   };
 };
 
+/** Enablement flag and close debounce delay configuring collapsed-sidebar hover peeking. */
 export type UseWorkspaceHoverPeekOptions = {
   delayMs?: number;
   enabled: boolean;
 };
 
+/** Hover-peek visibility state and timer controls for opening, closing, or delaying sidebar dismissal. */
 export type UseWorkspaceHoverPeekResult = {
   cancelClosePeek: () => void;
   closePeek: () => void;
@@ -201,6 +205,7 @@ export const useWorkspaceHoverPeek = ({
   };
 };
 
+/** Options controlling Escape-key dismissal and optional editor blur for an open mobile workspace sheet. */
 export type UseWorkspaceSheetEscapeOptions = {
   blurActiveElement?: boolean;
   enabled: boolean;

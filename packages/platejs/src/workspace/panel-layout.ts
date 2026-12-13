@@ -1,19 +1,25 @@
+/** Optional pixel widths for a workspace's left and right side panels (`0` or omitted means collapsed). */
 export type WorkspacePanelLayout = {
   leftSize?: number;
   rightSize?: number;
 };
 
+/** Concrete pixel widths for both workspace side panels after normalizing omitted values to `0`. */
 export type ResolvedWorkspacePanelLayout = {
   leftSize: number;
   rightSize: number;
 };
 
+/** Identifies which edge of the workspace shell a resizable side panel attaches to. */
 export type WorkspacePanelSide = 'left' | 'right';
 
+/** Desktop layout style controlling whether a right context panel docks, floats, or fills the viewport. */
 export type WorkspacePanelLayoutMode = 'floating' | 'fullscreen' | 'sidebar';
 
+/** Rendered surface mode for a workspace panel across desktop and mobile viewports. */
 export type WorkspacePanelPresentation = 'docked' | 'hidden' | 'peek' | 'sheet';
 
+/** Resolved visibility, surface mode, width, and backdrop flags for rendering a workspace panel or mobile sheet. */
 export type WorkspaceSheetPresentation = {
   fullWidth: boolean;
   mode: WorkspacePanelPresentation;
@@ -21,29 +27,36 @@ export type WorkspaceSheetPresentation = {
   showBackdrop: boolean;
 };
 
+/** Optional inclusive pixel width limits enforced when resizing a workspace panel. */
 export type WorkspacePanelBounds = {
   maxSize?: number;
   minSize?: number;
 };
 
+/** Drag geometry and clamping bounds used to compute the next panel width from pointer movement. */
 export type ComputeWorkspacePanelResizeOptions = WorkspacePanelBounds & {
   deltaX: number;
   initialSize: number;
   side: WorkspacePanelSide;
 };
 
+/** Current panel widths paired with the active right-panel view identifier. */
 export type WorkspaceRightPanelState<TType> = {
   layout: WorkspacePanelLayout;
   rightPanelType: TType;
 };
 
+/** Next panel layout and active view after opening, switching, or closing the right context panel. */
 export type WorkspaceRightPanelTransition<TType> = {
   layout: ResolvedWorkspacePanelLayout;
   rightPanelType: TType;
   sizeChanged: boolean;
 };
 
+/** Fallback pixel width applied when reopening a collapsed left sidebar panel. */
 export const DEFAULT_WORKSPACE_LEFT_PANEL_SIZE = 250;
+
+/** Fallback pixel width applied when opening a collapsed right context panel. */
 export const DEFAULT_WORKSPACE_RIGHT_PANEL_SIZE = 400;
 
 /** Clamps a workspace panel width to optional `[minSize, maxSize]` bounds. */
