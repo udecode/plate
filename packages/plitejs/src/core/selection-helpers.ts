@@ -25,7 +25,7 @@ const normalizePointRoot = (
 };
 
 /**
- * Exhaustively normalizes all 4 `EditorSelection` arms to `root` (stripping
+ * Exhaustively normalizes all 5 `EditorSelection` arms to `root` (stripping
  * `root` for `MAIN_ROOT_KEY` and attaching `root` for named roots).
  */
 export const normalizeSelectionRoot = <T extends EditorSelection>(

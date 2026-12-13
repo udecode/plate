@@ -3224,7 +3224,9 @@ export const getStateView = <
             editor,
             selection ?? getCurrentSelection(editor),
             getEditorDocumentValue(editor),
-            getCurrentSelectionRoot(editor)
+            selection === undefined
+              ? getCurrentSelectionRoot(editor)
+              : getCurrentChildrenRoot(editor)
           ),
         intersects: (target: NodeTarget) => {
           const selection = getCurrentSelection(editor);

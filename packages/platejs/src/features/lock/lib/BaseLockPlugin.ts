@@ -22,6 +22,7 @@ import {
   type EditorCommit,
   type EditorCoreStateView,
   type EditorDocumentValue,
+  type EditorSelection,
   type Element,
   type Location,
   type NodeKey,
@@ -301,13 +302,15 @@ const getElementInRoot = (
 const resolveTargetRoot = (
   reader: LockStateReader,
   editor: AnyEditor,
-  at?: Location | NodeKey | NodeSelection
+  at?: EditorSelection | Location | NodeKey
 ): RootKey => {
   if (at === undefined) {
-    const selection = reader.selection();
+    const selection = reader.selection.value();
     const selectionRoot = selection && SelectionApi.root(selection);
 
     if (selectionRoot) return selectionRoot;
+  } else if (SelectionApi.isSelection(at)) {
+    return SelectionApi.root(at) ?? resolveLocationRoot(editor, undefined);
   }
 
   return resolveLocationRoot(editor, at);
@@ -744,7 +747,7 @@ const findBlockInRoot = (
 const resolveBlockEntries = (
   reader: LockStateReader,
   editor: AnyEditor,
-  at?: Location | NodeKey | NodeSelection
+  at?: EditorSelection | Location | NodeKey
 ): ReadonlyArray<readonly [Element, Path]> => {
   const isBlock = (node: Element) => reader.schema.isBlock(node);
 
@@ -792,9 +795,9 @@ const resolveBlockEntries = (
     }
   }
 
-  const targetLocation = at ?? reader.selection();
+  const targetLocation = at ?? reader.selection.value();
 
-  if (!targetLocation) return [];
+  if (!targetLocation || SelectionApi.isRecord(targetLocation)) return [];
 
   if (SelectionApi.isNode(targetLocation)) {
     const value = readLockDocumentValue(editor, reader);
@@ -805,6 +808,61 @@ const resolveBlockEntries = (
       const found = findBlockInRoot(value, root, path, isBlock);
 
       if (found) results.push(found);
+    }
+
+    return results;
+  }
+
+  if (SelectionApi.isGrid(targetLocation)) {
+    const grid = reader.selection.grid(targetLocation);
+
+    if (!grid) return [];
+
+    const value = readLockDocumentValue(editor, reader);
+    const root = resolveTargetRoot(reader, editor, targetLocation);
+    const results: Array<readonly [Element, Path]> = [];
+    const seen = new Set<string>();
+
+    for (const cellPath of grid.cellPaths) {
+      const found = findBlockInRoot(value, root, cellPath, isBlock);
+
+      if (!found) continue;
+      const key = found[1].join(',');
+
+      if (seen.has(key)) continue;
+      seen.add(key);
+      results.push(found);
+    }
+
+    return results;
+  }
+
+  if (SelectionApi.isMultiRange(targetLocation)) {
+    const results: Array<readonly [Element, Path]> = [];
+    const seen = new Set<string>();
+
+    for (const range of targetLocation.ranges) {
+      const entries: ReadonlyArray<readonly [Element, Path]> =
+        RangeApi.isExpanded(range)
+          ? [...reader.nodes.blocks({ at: range, mode: 'lowest' })]
+          : (() => {
+              const above = reader.nodes.above({
+                at: range,
+                match: (candidate): candidate is Element =>
+                  ElementApi.isElement(candidate) && isBlock(candidate),
+                mode: 'lowest',
+              });
+
+              return above ? [above] : [];
+            })();
+
+      for (const entry of entries) {
+        const key = entry[1].join(',');
+
+        if (seen.has(key)) continue;
+        seen.add(key);
+        results.push(entry);
+      }
     }
 
     return results;

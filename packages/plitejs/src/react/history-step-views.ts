@@ -6,7 +6,8 @@ import {
   ElementApi,
   type NodeKey,
   type Path,
-  RangeApi,
+  PointApi,
+  type Range,
   type RootKey,
   type Selection,
   SelectionApi,
@@ -449,33 +450,16 @@ const retargetSelectionInRoot = (
   targetRoot: RootKey,
   selection: NonNullable<Selection>
 ): NonNullable<Selection> | null => {
+  if (selection.kind === 'record') {
+    return isValidEditorSelection(owner, selection) ? selection : null;
+  }
   if (!Object.hasOwn(getEditorDocumentRoots(owner), targetRoot)) return null;
 
   const publicRoot = toPublicRoot(targetRoot);
   let candidate: NonNullable<Selection> | null = null;
 
   withEditorRootChildren(owner, targetRoot, () => {
-    if (SelectionApi.isNode(selection)) {
-      if (
-        selection.paths.length === 0 ||
-        !selection.paths.every((path) => getLiveNode(owner, path)) ||
-        !getLiveNode(owner, selection.anchorPath) ||
-        !getLiveNode(owner, selection.focusPath)
-      ) {
-        return;
-      }
-
-      candidate = SelectionApi.nodes(selection.paths, {
-        anchorPath: selection.anchorPath,
-        focusPath: selection.focusPath,
-        mode: selection.mode,
-        ...(publicRoot ? { root: publicRoot } : {}),
-      });
-      return;
-    }
-    if (!RangeApi.isRange(selection)) return;
-
-    const retargetPoint = (point: typeof selection.anchor) => {
+    const retargetPoint = (point: Range['anchor']) => {
       const node = getLiveNode(owner, point.path);
 
       return node && TextApi.isText(node) && point.offset <= node.text.length
@@ -486,23 +470,101 @@ const retargetSelectionInRoot = (
           }
         : null;
     };
-    const anchor = retargetPoint(selection.anchor);
-    const focus = retargetPoint(selection.focus);
 
-    if (!anchor || !focus) return;
+    switch (selection.kind) {
+      case 'node': {
+        if (
+          selection.paths.length === 0 ||
+          !selection.paths.every((path) => getLiveNode(owner, path)) ||
+          !getLiveNode(owner, selection.anchorPath) ||
+          !getLiveNode(owner, selection.focusPath)
+        ) {
+          return;
+        }
 
-    const raw = {
-      anchor,
-      focus,
-      kind: 'text' as const,
-      ...(selection.affinity ? { affinity: selection.affinity } : {}),
-      ...(selection.marks ? { marks: selection.marks } : {}),
-    };
+        candidate = SelectionApi.nodes(selection.paths, {
+          anchorPath: selection.anchorPath,
+          focusPath: selection.focusPath,
+          mode: selection.mode,
+          ...(publicRoot ? { root: publicRoot } : {}),
+        });
+        return;
+      }
 
-    candidate =
-      SelectionApi.isText(raw) && raw.marks
-        ? withLandedMarks(owner, raw, getEditorDocumentValue(owner), targetRoot)
-        : raw;
+      case 'grid': {
+        if (
+          !getLiveNode(owner, selection.anchorCellPath) ||
+          !getLiveNode(owner, selection.focusCellPath)
+        ) {
+          return;
+        }
+
+        candidate = SelectionApi.grid({
+          anchorCellPath: selection.anchorCellPath,
+          focusCellPath: selection.focusCellPath,
+          ...(publicRoot ? { root: publicRoot } : {}),
+        });
+        return;
+      }
+
+      case 'multi-range': {
+        const retargetedRanges: Range[] = [];
+
+        for (const range of selection.ranges) {
+          const anchor = retargetPoint(range.anchor);
+          const focus = retargetPoint(range.focus);
+
+          if (!anchor || !focus) return;
+          retargetedRanges.push({ anchor, focus });
+        }
+
+        const [first, ...rest] = retargetedRanges;
+
+        if (!first) return;
+        candidate = SelectionApi.multiRange([first, ...rest], {
+          primaryIndex: selection.primaryIndex,
+        });
+        return;
+      }
+
+      case 'text': {
+        const anchor = retargetPoint(selection.anchor);
+        const focus = retargetPoint(selection.focus);
+
+        if (!anchor || !focus) return;
+
+        const nextMarks =
+          selection.marks !== undefined && PointApi.equals(anchor, focus)
+            ? selection.marks
+            : undefined;
+        const minted = SelectionApi.text(
+          { anchor, focus },
+          {
+            ...(selection.affinity === undefined
+              ? {}
+              : { affinity: selection.affinity }),
+            ...(nextMarks === undefined ? {} : { marks: nextMarks }),
+          }
+        );
+
+        candidate =
+          minted.marks !== undefined
+            ? withLandedMarks(
+                owner,
+                minted,
+                getEditorDocumentValue(owner),
+                targetRoot
+              )
+            : minted;
+        return;
+      }
+
+      default: {
+        const _exhaustive: never = selection;
+
+        void _exhaustive;
+      }
+    }
   });
 
   return candidate && isValidEditorSelection(owner, candidate)

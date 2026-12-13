@@ -452,7 +452,7 @@ const translateNodeSelectionBetweenViews = (
 };
 
 /**
- * Translate any 4-arm `EditorSelection` or `Range` from `fromEditor`'s
+ * Translate any 5-arm `EditorSelection` or `Range` from `fromEditor`'s
  * coordinate space into `toView`'s coordinate space, failing closed when any
  * selected node, cell, or range endpoint is hidden in `toView`.
  */

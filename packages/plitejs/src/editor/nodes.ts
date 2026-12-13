@@ -1,5 +1,5 @@
 import type { NodeList } from '../core/change/document-index';
-import { getEditorRuntime } from '../core/editor-runtime';
+import { getEditorRuntime, getEditorSchema } from '../core/editor-runtime';
 import type {
   AnyEditor as Editor,
   EditorNodesOptions,
@@ -162,13 +162,16 @@ export function* nodes<T extends Node>(
     to = last;
   }
 
+  const schema = getEditorSchema(editor);
   const descend = ([node, path]: NodeEntry) => {
     if (pass?.([node, path])) return false;
     if (!NodeApi.isElement(node)) return true;
 
     return (
       voids ||
-      (!editorIsVoid(editor, node) && !editorIsElementReadOnly(editor, node))
+      (!editorIsVoid(editor, node) &&
+        !editorIsElementReadOnly(editor, node) &&
+        !schema.isOpaqueUnknownElement(node))
     );
   };
 

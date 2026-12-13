@@ -472,6 +472,10 @@ export function* positions(
   const [start, end] = RangeApi.edges(range);
 
   if (comparePoints(start, end) === 0) {
+    if (getAtomicNonTraversablePoint(editor, start.path, voids)?.opaque) {
+      return;
+    }
+
     yield { path: [...start.path], offset: start.offset };
     return;
   }

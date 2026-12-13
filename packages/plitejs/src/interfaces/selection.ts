@@ -118,8 +118,15 @@ export type Selection<
   TSelection extends EditorSelection = EditorSelection,
 > = TSelection | null;
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+
+  return proto === null || Object.getPrototypeOf(proto) === null;
+};
 
 const INTERNAL_RECORD_SETS = new Set(['record-meta', 'shared-state']);
 
@@ -749,6 +756,13 @@ export const SelectionApi = Object.freeze({
     paths: readonly [Path, ...Path[]],
     options: NodeSelectionOptions
   ): NodeSelection {
+    if (
+      !isPlainObject(options) ||
+      !hasOnlyKeys(options, ['anchorPath', 'focusPath', 'mode', 'root'])
+    ) {
+      throw new Error('Invalid node selection options.');
+    }
+
     const { mode, root } = options;
 
     if (mode !== 'block' && mode !== 'object') {
@@ -884,6 +898,14 @@ export const SelectionApi = Object.freeze({
       if (root !== undefined) assertNamedDocumentRootKey(root);
 
       return root;
+    }
+
+    if (
+      !isPlainObject(selection) ||
+      !isPlainObject(selection.anchor) ||
+      !isPlainObject(selection.focus)
+    ) {
+      throw new Error('Invalid editor selection.');
     }
 
     const anchorRoot = selection.anchor.root;

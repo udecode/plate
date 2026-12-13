@@ -49,7 +49,7 @@ import {
 } from '../src/core/grid-selection';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
 import { createDOMCoverageSession } from '../src/dom/plugin/dom-coverage';
-import { history } from '../src/history';
+import { History, history } from '../src/history';
 import {
   extractSelectionCellsForGrid,
   readEditorRowTracks,
@@ -2339,6 +2339,308 @@ const runLaw5EditableModelOnlyGateParity = (): void => {
   );
 };
 
+const runLaw6FiveArmHistorySnapshotAndApiHardening = (): void => {
+  const recordsPlugin = definePlugin('fiveArmRecordsSchema', {
+    schema: {
+      records: {
+        items: {
+          fields: {
+            label: property.string(),
+          },
+        },
+      },
+    },
+  });
+  const fiveArmPlugins = [...BASE_PLUGINS, recordsPlugin] as const;
+
+  const makeInitialDoc = (): EditorDocumentValue => ({
+    children: [
+      { children: [{ text: 'alpha' }], id: 'p0', type: 'p' },
+      { children: [{ text: 'beta' }], id: 'p1', type: 'p' },
+      {
+        children: [
+          {
+            children: [
+              {
+                children: [{ children: [{ text: 'c00' }], type: 'p' }],
+                id: 'c00',
+                type: 'td',
+              },
+              {
+                children: [{ children: [{ text: 'c01' }], type: 'p' }],
+                id: 'c01',
+                type: 'td',
+              },
+            ],
+            id: 'r0',
+            type: 'tr',
+          },
+        ],
+        id: 't0',
+        type: 'table',
+      },
+    ],
+    records: {
+      items: {
+        a: { label: 'A' },
+        b: { label: 'B' },
+      },
+    },
+    roots: {
+      notes: [
+        { children: [{ text: 'side-one' }], id: 's0', type: 'p' },
+        { children: [{ text: 'side-two' }], id: 's1', type: 'p' },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'sc0' }], type: 'p' }],
+                  id: 'sc0',
+                  type: 'td',
+                },
+                {
+                  children: [{ children: [{ text: 'sc1' }], type: 'p' }],
+                  id: 'sc1',
+                  type: 'td',
+                },
+              ],
+              id: 'sr0',
+              type: 'tr',
+            },
+          ],
+          id: 'st0',
+          type: 'table',
+        },
+      ],
+    },
+  });
+
+  // 1. History.isHistory accepts batches carrying all 5 EditorSelection arms.
+  const histEditor = createEditor({
+    initialValue: makeInitialDoc(),
+    plugins: [...fiveArmPlugins, history()],
+  });
+  const armsForHistory: EditorSelection[] = [
+    SelectionApi.multiRange([
+      {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 2, path: [0, 0] },
+      },
+      {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 2, path: [1, 0] },
+      },
+    ]),
+    SelectionApi.grid({
+      anchorCellPath: [2, 0, 0],
+      focusCellPath: [2, 0, 1],
+    }),
+    SelectionApi.records('items', ['a', 'b'], { anchorId: 'b', focusId: 'a' }),
+  ];
+
+  for (const arm of armsForHistory) {
+    histEditor.update((tx) => {
+      tx.selection.set(arm);
+      tx.text.insert('!', { at: { offset: 0, path: [0, 0] } });
+    });
+    assert.equal(
+      History.isHistory(histEditor.read.history()),
+      true,
+      `History.isHistory must accept batches carrying ${arm.kind} selections`
+    );
+  }
+
+  // 2. RecordSelection bookmark JSON round-trip and resolve.
+  const recSel = SelectionApi.records('items', ['a', 'b'], {
+    anchorId: 'b',
+    focusId: 'a',
+  });
+  histEditor.update((tx) => {
+    tx.selection.set(recSel);
+  });
+  const recBookmark = createSelectionBookmark(histEditor);
+  assert.ok(recBookmark, 'RecordSelection bookmark must be captured');
+  const recRoundTripped = JSON.parse(JSON.stringify(recBookmark));
+  assert.equal(isSelectionBookmark(recRoundTripped), true);
+  assert.deepEqual(
+    resolveSelectionBookmark(histEditor, recRoundTripped),
+    recSel
+  );
+
+  // 3. resolveSnapshotSelection preserves named roots across asymmetric roots
+  // (main has 1 short block 'x'; notes has 2 longer blocks + a table at [2])
+  // and explicit primary-root selection.grid(...) ignores an active named-root caret.
+  const makeAsymmetricDoc = (): EditorDocumentValue => ({
+    children: [{ children: [{ text: 'x' }], id: 'm0', type: 'p' }],
+    records: {
+      items: {
+        a: { label: 'A' },
+        b: { label: 'B' },
+      },
+    },
+    roots: {
+      notes: [
+        { children: [{ text: 'side-one' }], id: 's0', type: 'p' },
+        { children: [{ text: '0123456789' }], id: 's1', type: 'p' },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'sc0' }], type: 'p' }],
+                  id: 'sc0',
+                  type: 'td',
+                },
+                {
+                  children: [{ children: [{ text: 'sc1' }], type: 'p' }],
+                  id: 'sc1',
+                  type: 'td',
+                },
+              ],
+              id: 'sr0',
+              type: 'tr',
+            },
+          ],
+          id: 'st0',
+          type: 'table',
+        },
+      ],
+    },
+  });
+
+  const namedNode = SelectionApi.nodes([[0], [1]], {
+    anchorPath: [1],
+    focusPath: [0],
+    mode: 'block',
+    root: 'notes',
+  });
+  const nodeEd = createEditor({
+    initialSelection: namedNode,
+    initialValue: makeAsymmetricDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  assert.deepEqual(nodeEd.read.selection.value(), namedNode);
+
+  const namedGrid = SelectionApi.grid({
+    anchorCellPath: [2, 0, 0],
+    focusCellPath: [2, 0, 1],
+    root: 'notes',
+  });
+  const gridEd = createEditor({
+    initialSelection: namedGrid,
+    initialValue: makeAsymmetricDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  assert.deepEqual(gridEd.read.selection.value(), namedGrid);
+
+  const namedMulti = SelectionApi.multiRange(
+    [
+      {
+        anchor: { offset: 0, path: [0, 0], root: 'notes' },
+        focus: { offset: 4, path: [0, 0], root: 'notes' },
+      },
+      {
+        anchor: { offset: 2, path: [1, 0], root: 'notes' },
+        focus: { offset: 8, path: [1, 0], root: 'notes' },
+      },
+    ],
+    { primaryIndex: 1 }
+  );
+  const multiEd = createEditor({
+    initialSelection: namedMulti,
+    initialValue: makeAsymmetricDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  assert.deepEqual(multiEd.read.selection.value(), namedMulti);
+
+  const namedText = SelectionApi.text(
+    {
+      anchor: { offset: 8, path: [1, 0], root: 'notes' },
+      focus: { offset: 8, path: [1, 0], root: 'notes' },
+    },
+    { marks: { bold: true } }
+  );
+  const textEd = createEditor({
+    initialSelection: namedText,
+    initialValue: makeAsymmetricDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  assert.deepEqual(textEd.read.selection.value(), namedText);
+
+  // Explicit primary-root GridCellSelection resolves in main even while active caret is in notes.
+  const crossRootGridEd = createEditor({
+    initialSelection: SelectionApi.text({
+      anchor: { offset: 0, path: [0, 0], root: 'notes' },
+      focus: { offset: 0, path: [0, 0], root: 'notes' },
+    }),
+    initialValue: makeInitialDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  const mainGridResolved = crossRootGridEd.read.selection.grid(
+    SelectionApi.grid({
+      anchorCellPath: [2, 0, 0],
+      focusCellPath: [2, 0, 1],
+    })
+  );
+  assert.ok(
+    mainGridResolved,
+    'explicit primary-root grid must resolve in main'
+  );
+  assert.equal(mainGridResolved.root, undefined);
+  assert.deepEqual(mainGridResolved.cellPaths, [
+    [2, 0, 0],
+    [2, 0, 1],
+  ]);
+
+  const recSnapEd = createEditor({
+    initialSelection: SelectionApi.records('items', ['a', 'gone'], {
+      anchorId: 'gone',
+      focusId: 'a',
+    }),
+    initialValue: makeAsymmetricDoc(),
+    plugins: [...fiveArmPlugins],
+  });
+  assert.deepEqual(
+    recSnapEd.read.selection.value(),
+    SelectionApi.records('items', ['a'])
+  );
+
+  // 4. SelectionApi validation hardening (malformed root, options, non-plain marks).
+  assert.throws(
+    () => SelectionApi.root({ kind: 'node' } as unknown as EditorSelection),
+    /Invalid editor selection/
+  );
+  assert.throws(
+    () =>
+      SelectionApi.nodes([[0]], {
+        extra: true,
+        mode: 'block',
+      } as unknown as Parameters<typeof SelectionApi.nodes>[1]),
+    /Invalid node selection options/
+  );
+  assert.equal(
+    SelectionApi.isText({
+      anchor: { offset: 0, path: [0, 0] },
+      focus: { offset: 0, path: [0, 0] },
+      kind: 'text',
+      marks: new Date(),
+    }),
+    false
+  );
+  assert.equal(
+    SelectionApi.isText({
+      anchor: { offset: 0, path: [0, 0] },
+      focus: { offset: 0, path: [0, 0] },
+      kind: 'text',
+      marks: new Map(),
+    }),
+    false
+  );
+
+  markReached('five-arm:history-snapshot-and-api-hardening');
+};
+
 const REQUIRED_WITNESSES = [
   'multi-range:touching-merge',
   'multi-range:overlapping-merge',
@@ -2372,6 +2674,7 @@ const REQUIRED_WITNESSES = [
   'multi-range:named-root-update-and-marks',
   'grid:named-root-marks-and-window-order',
   'editable:model-only-selection-gate-parity',
+  'five-arm:history-snapshot-and-api-hardening',
 ] as const;
 
 const main = (): void => {
@@ -2380,6 +2683,7 @@ const main = (): void => {
   runLaw3SelectionBookmark();
   runLaw4Calibrations();
   runLaw5EditableModelOnlyGateParity();
+  runLaw6FiveArmHistorySnapshotAndApiHardening();
 
   for (const witness of REQUIRED_WITNESSES) {
     assertReached(witness, reached.has(witness));

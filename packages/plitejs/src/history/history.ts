@@ -3,7 +3,6 @@ import {
   type Editor,
   type EditorEffect,
   type EditorSchemaIdentity,
-  RangeApi,
   type Selection,
   SelectionApi,
   type SnapshotInput,
@@ -54,13 +53,7 @@ export type HistoryJSON = Readonly<{
 }>;
 
 const isSelection = (value: unknown): value is Selection =>
-  value === null ||
-  (SelectionApi.isSelection(value) &&
-    (SelectionApi.isNode(value)
-      ? value.root !== MAIN_ROOT_KEY
-      : RangeApi.isRange(value) &&
-        value.anchor.root !== MAIN_ROOT_KEY &&
-        value.focus.root !== MAIN_ROOT_KEY));
+  value === null || SelectionApi.isSelection(value);
 
 const isAdditionalRoot = (value: unknown) =>
   value === undefined ||

@@ -58,12 +58,16 @@ export const canUseAdjacentCharacterFastPath = (
   const parentPath = point.path.slice(0, -1);
   const parent = getLiveNode(editor, parentPath);
 
+  const schema = getEditorSchema(editor);
+
   if (
     !parent ||
     !NodeApi.isElement(parent) ||
     editorIsInline(editor, parent) ||
     editorIsVoid(editor, parent) ||
     editorIsElementReadOnly(editor, parent) ||
+    schema.isAtom(parent) ||
+    schema.isOpaqueUnknownElement(parent) ||
     parent.children.some((child) => !NodeApi.isText(child))
   ) {
     return false;
@@ -77,7 +81,9 @@ export const canUseAdjacentCharacterFastPath = (
       NodeApi.isElement(ancestor) &&
       (editorIsInline(editor, ancestor) ||
         editorIsVoid(editor, ancestor) ||
-        editorIsElementReadOnly(editor, ancestor))
+        editorIsElementReadOnly(editor, ancestor) ||
+        schema.isAtom(ancestor) ||
+        schema.isOpaqueUnknownElement(ancestor))
     ) {
       return false;
     }

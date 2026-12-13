@@ -106,7 +106,7 @@ const sameNodes = (
   left.every((node, index) => node === right[index]);
 
 const getHighlightedElements = (editor: Editor) =>
-  editor.read.selection.nodeMode() === 'object'
+  editor.read.selection.nodeMode() !== 'block'
     ? []
     : editor.read.selection
         .nodes()
@@ -1061,6 +1061,12 @@ export function NodeSelectionDrag({
           ) {
             return;
           }
+          if (
+            editable.getAttribute('contenteditable') === 'false' &&
+            !editable.hasAttribute('tabindex')
+          ) {
+            return;
+          }
           editable.focus({ preventScroll: true });
           if (
             !clearEditableDOMSelection(editable, { policy: 'focused' }) &&
@@ -1139,7 +1145,9 @@ export function NodeSelectionDrag({
           gesture ||
           event.button !== 0 ||
           event.pointerType === 'pen' ||
-          editor.read.view.isReadOnly()
+          editor.read.view.isReadOnly() ||
+          editable.getAttribute('contenteditable') === 'false' ||
+          editable.getAttribute('data-ink-frozen') === 'true'
         ) {
           return;
         }

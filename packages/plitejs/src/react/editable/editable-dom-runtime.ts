@@ -1012,6 +1012,7 @@ export class EditableDOMRuntime {
     this.readOnlyValue = readOnly;
     this.rootRuntime = new DOMRootRuntime({
       adapter: this,
+      isReadOnly: () => this.readOnly,
       onWake: () => {
         this.ensureInteractive();
       },

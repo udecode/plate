@@ -47,7 +47,7 @@ import {
   type Node as PliteNode,
 } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
-import type { Point } from '../interfaces/point';
+import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { type EditorSelection, SelectionApi } from '../interfaces/selection';
@@ -387,6 +387,7 @@ import {
 import {
   filterRecordSelectionIds,
   normalizeSelectionRoot,
+  pickNearestSurvivingIndex,
 } from './selection-helpers';
 import {
   assertSelectionSupported,
@@ -9113,45 +9114,82 @@ export const resolveSnapshotSelection = (
 
   if (selection === undefined || selection === null) return null;
 
+  const roots = getTransactionRunnerHost().getEditorDocumentRoots(editor);
+  const fallbackRoot = getActiveUpdateRoot(editor) ?? MAIN_ROOT_KEY;
+
   switch (selection.kind) {
     case 'node': {
-      return selection.paths.every((path) => NodeApi.has(editor, path))
-        ? SelectionApi.nodes(selection.paths, {
-            anchorPath: selection.anchorPath,
-            focusPath: selection.focusPath,
-            mode: selection.mode,
-          })
-        : null;
+      const targetRoot = selection.root ?? fallbackRoot;
+
+      if (!Object.hasOwn(roots, targetRoot)) return null;
+
+      const publicRoot = toPublicRoot(targetRoot);
+
+      return withEditorRootChildren(editor, targetRoot, () =>
+        selection.paths.every((path) => NodeApi.has(editor, path))
+          ? SelectionApi.nodes(selection.paths, {
+              anchorPath: selection.anchorPath,
+              focusPath: selection.focusPath,
+              mode: selection.mode,
+              ...(publicRoot === undefined ? {} : { root: publicRoot }),
+            })
+          : null
+      );
     }
 
     case 'grid': {
-      return NodeApi.has(editor, selection.anchorCellPath) &&
+      const targetRoot = selection.root ?? fallbackRoot;
+
+      if (!Object.hasOwn(roots, targetRoot)) return null;
+
+      const publicRoot = toPublicRoot(targetRoot);
+
+      return withEditorRootChildren(editor, targetRoot, () =>
+        NodeApi.has(editor, selection.anchorCellPath) &&
         NodeApi.has(editor, selection.focusCellPath)
-        ? SelectionApi.grid({
-            anchorCellPath: selection.anchorCellPath,
-            focusCellPath: selection.focusCellPath,
-          })
-        : null;
+          ? SelectionApi.grid({
+              anchorCellPath: selection.anchorCellPath,
+              focusCellPath: selection.focusCellPath,
+              ...(publicRoot === undefined ? {} : { root: publicRoot }),
+            })
+          : null
+      );
     }
 
     case 'multi-range': {
-      const resolvedRanges: Range[] = [];
+      const resolvedEntries: Array<{ origIndex: number; range: Range }> = [];
 
-      for (const range of selection.ranges) {
-        const anchor = resolveSnapshotPoint(editor, range.anchor);
-        const focus = resolveSnapshotPoint(editor, range.focus);
+      for (let index = 0; index < selection.ranges.length; index += 1) {
+        const range = selection.ranges[index];
+        const anchor = resolveSnapshotPoint(
+          editor,
+          range.anchor,
+          roots,
+          fallbackRoot
+        );
+        const focus = resolveSnapshotPoint(
+          editor,
+          range.focus,
+          roots,
+          fallbackRoot
+        );
 
-        if (anchor && focus) resolvedRanges.push({ anchor, focus });
+        if (anchor && focus) {
+          resolvedEntries.push({ origIndex: index, range: { anchor, focus } });
+        }
       }
 
-      if (resolvedRanges.length === 0) return null;
+      if (resolvedEntries.length === 0) return null;
 
-      return SelectionApi.multiRange(resolvedRanges as [Range, ...Range[]], {
-        primaryIndex: Math.min(
-          selection.primaryIndex,
-          resolvedRanges.length - 1
-        ),
-      });
+      const primaryIndex = pickNearestSurvivingIndex(
+        resolvedEntries,
+        selection.primaryIndex
+      );
+
+      return SelectionApi.multiRange(
+        resolvedEntries.map((entry) => entry.range) as [Range, ...Range[]],
+        { primaryIndex }
+      );
     }
 
     case 'record': {
@@ -9163,10 +9201,35 @@ export const resolveSnapshotSelection = (
     }
 
     case 'text': {
-      const anchor = resolveSnapshotPoint(editor, selection.anchor);
-      const focus = resolveSnapshotPoint(editor, selection.focus);
+      const anchor = resolveSnapshotPoint(
+        editor,
+        selection.anchor,
+        roots,
+        fallbackRoot
+      );
+      const focus = resolveSnapshotPoint(
+        editor,
+        selection.focus,
+        roots,
+        fallbackRoot
+      );
 
-      return anchor && focus ? { ...selection, anchor, focus } : null;
+      if (!anchor || !focus) return null;
+
+      const nextMarks =
+        selection.marks !== undefined && PointApi.equals(anchor, focus)
+          ? selection.marks
+          : undefined;
+
+      return SelectionApi.text(
+        { anchor, focus },
+        {
+          ...(selection.affinity === undefined
+            ? {}
+            : { affinity: selection.affinity }),
+          ...(nextMarks === undefined ? {} : { marks: nextMarks }),
+        }
+      );
     }
 
     default: {
@@ -9177,54 +9240,80 @@ export const resolveSnapshotSelection = (
   }
 };
 
-const resolveSnapshotPoint = (editor: Editor, point: Point): Point | null => {
-  try {
-    const [node] = getNode(editor, point.path);
+const withSnapshotPointRoot = (point: Point, root: Point['root']): Point =>
+  root === undefined ? point : { ...point, root };
 
-    if (NodeApi.isText(node)) {
-      return {
-        offset: Math.min(point.offset, node.text.length),
-        path: point.path,
-      };
-    }
-  } catch {
-    // Fall through to the next compatible selection reader.
-  }
+const resolveSnapshotPoint = (
+  editor: Editor,
+  point: Point,
+  roots: Readonly<Record<string, unknown>>,
+  fallbackRoot: RootKey
+): Point | null => {
+  const targetRoot = point.root ?? fallbackRoot;
 
-  try {
-    const edge = getTransactionRunnerHost().readPointEdge(
-      editor,
-      point.path,
-      'start'
-    );
+  if (!Object.hasOwn(roots, targetRoot)) return null;
 
-    if (!edge) {
-      return null;
-    }
+  const publicRoot = point.root ?? toPublicRoot(targetRoot);
 
-    const [node] = getNode(editor, edge.path);
+  return withEditorRootChildren(editor, targetRoot, () => {
+    try {
+      const [node] = getNode(editor, point.path);
 
-    if (NodeApi.isText(node)) {
-      return {
-        offset: Math.min(point.offset, node.text.length),
-        path: edge.path,
-      };
+      if (NodeApi.isText(node)) {
+        return withSnapshotPointRoot(
+          {
+            offset: Math.min(point.offset, node.text.length),
+            path: point.path,
+          },
+          publicRoot
+        );
+      }
+    } catch {
+      // Fall through to the next compatible selection reader.
     }
 
-    return edge;
-  } catch {
-    // Fall through to the root-edge reader.
-  }
+    try {
+      const edge = getTransactionRunnerHost().readPointEdge(
+        editor,
+        point.path,
+        'start'
+      );
 
-  try {
-    return (
-      getTransactionRunnerHost().readPointEdge(editor, [], 'start') ?? null
-    );
-  } catch {
-    // Invalid or detached selections have no readable edge.
-  }
+      if (!edge) {
+        return null;
+      }
 
-  return null;
+      const [node] = getNode(editor, edge.path);
+
+      if (NodeApi.isText(node)) {
+        return withSnapshotPointRoot(
+          {
+            offset: Math.min(point.offset, node.text.length),
+            path: edge.path,
+          },
+          publicRoot
+        );
+      }
+
+      return withSnapshotPointRoot(edge, publicRoot);
+    } catch {
+      // Fall through to the root-edge reader.
+    }
+
+    try {
+      const fallback = getTransactionRunnerHost().readPointEdge(
+        editor,
+        [],
+        'start'
+      );
+
+      return fallback ? withSnapshotPointRoot(fallback, publicRoot) : null;
+    } catch {
+      // Invalid or detached selections have no readable edge.
+    }
+
+    return null;
+  });
 };
 
 /** Adopt one initial snapshot without live mutation authority. */

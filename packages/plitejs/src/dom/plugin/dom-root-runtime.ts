@@ -148,6 +148,8 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
     hasReplacedRange?: (range: Range) => boolean;
     focusSelection?: (root: HTMLElement) => boolean;
     isOwnedInputTarget?: (target: Node) => boolean;
+    /** Whether this mounted surface itself is logically read-only. */
+    isReadOnly?: () => boolean;
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
     onWake?: () => void;
@@ -727,12 +729,19 @@ export const isElementFocused = (element: Element) => {
 };
 
 const isReadOnlyRoot = (editable: Element, editor?: object) => {
-  const owner = editor ?? findDOMRootRuntime(editable)?.editor;
+  const runtime = findDOMRootRuntime(editable);
 
-  return (
-    (!!owner && hasEditorRuntime(owner) && owner.read.view.isReadOnly()) ||
-    isNonEditableAttribute(editable)
-  );
+  if (runtime?.isReadOnly) {
+    return runtime.isReadOnly();
+  }
+
+  const owner = editor ?? runtime?.editor;
+
+  if (owner && hasEditorRuntime(owner)) {
+    return owner.read.view.isReadOnly();
+  }
+
+  return isNonEditableAttribute(editable);
 };
 
 export const isInactivePageFocus = (
@@ -2231,6 +2240,8 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   readonly isComposing: () => boolean;
 
+  readonly isReadOnly?: () => boolean;
+
   readonly isSelectionHeld: () => boolean;
 
   readonly exportSelection: (
@@ -2279,6 +2290,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   constructor(options: DOMRootRuntimeOptions<TRoot>) {
     this.isComposing = options.isComposing;
+    this.isReadOnly = options.isReadOnly;
     this.isSelectionHeld = options.isSelectionHeld ?? (() => false);
     this.exportSelection = options.exportSelection ?? (() => undefined);
     this.expandAtomicCutRange =
