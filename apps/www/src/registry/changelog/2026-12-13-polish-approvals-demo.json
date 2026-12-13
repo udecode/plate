@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-polish-approvals-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-polish-approvals-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Polish formal approvals panel and demo with on-canvas section frames, pre-approved second gates, compact mobile bar, and styled audit popover",
+  "targets": [
+    {
+      "name": "approvals",
+      "files": ["apps/www/src/registry/components/editor/approval-panel.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "approvals-demo",
+      "files": [
+        "apps/www/src/registry/examples/approvals-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/approvals-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-approvals-polish-formal-panel-demo-c29ea402",
+      "kind": "behavior",
+      "summary": "Polish formal approvals panel and demo with on-canvas section frames, pre-approved second gates, compact mobile bar, and styled audit popover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["approvals", "approvals-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-polish-approvals-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

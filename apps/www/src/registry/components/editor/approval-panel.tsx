@@ -7,6 +7,8 @@ import {
   FileTextIcon,
   LockIcon,
   LockOpenIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
@@ -23,7 +25,7 @@ import {
   evaluateDocumentGovernance,
 } from 'platejs/approvals';
 import { BaseLockPlugin } from 'platejs/lock';
-import { useEditorSelector, useModelEditor } from 'platejs/react';
+import { useEditor, useEditorSelector, useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -32,7 +34,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type ApprovalActorIdentity = Readonly<{
@@ -50,11 +58,20 @@ export type ApprovalGovernanceState = Readonly<{
   verifications: readonly SectionVerificationRecord[];
 }>;
 
+export type ApprovalGovernanceLabels = Readonly<{
+  executeLabel?: string;
+  executedLabel?: string;
+  readyLabel?: string;
+}>;
+
 export type ApprovalGovernancePanelProps = Readonly<{
   activeActor: ApprovalActorIdentity;
   autoLockOnApprove?: boolean;
   className?: string;
   dismissOnUnlock?: boolean;
+  handoffMessage?: string | null;
+  handoffState?: 'blocked' | 'cleared' | null;
+  labels?: ApprovalGovernanceLabels;
   nowMs?: number;
   onExecuteSpec?: (report: DocumentGovernanceReport) => void;
   onStateChange: (next: ApprovalGovernanceState) => void;
@@ -102,8 +119,269 @@ const SECTION_PILLS: Readonly<
   },
 };
 
+const svgIcon = (color: string, body: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='${color}' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'>${body}</svg>`
+  )}")`;
+
+/** Inline style for the element that carries `APPROVAL_SECTION_FRAME_CLASS`. */
+export const APPROVAL_SECTION_FRAME_STYLE = {
+  '--approval-icon-approved': svgIcon(
+    '#059669',
+    "<rect width='18' height='11' x='3' y='11' rx='2'/><path d='M7 11V7a5 5 0 0 1 10 0v4'/>"
+  ),
+  '--approval-icon-pending': svgIcon(
+    '#d97706',
+    "<path d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/>"
+  ),
+  '--approval-icon-stale': svgIcon(
+    '#dc2626',
+    "<path d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/><path d='M12 9v4'/><path d='M12 17h.01'/>"
+  ),
+} as React.CSSProperties;
+
+/**
+ * Put on an ancestor of the editable (e.g. `EditorContainer`) to frame each
+ * governed section as one band: a status-colored start rule and tint behind
+ * heading and body, plus a status badge after the heading text. The panel
+ * stamps the `data-approval-*` attributes these selectors read.
+ */
+export const APPROVAL_SECTION_FRAME_CLASS = [
+  '[&_[data-approval-status]]:relative',
+  "[&_[data-approval-status]]:before:content-['']",
+  '[&_[data-approval-status]]:before:pointer-events-none',
+  '[&_[data-approval-status]]:before:absolute',
+  '[&_[data-approval-status]]:before:-z-10',
+  '[&_[data-approval-status]]:before:inset-y-0',
+  '[&_[data-approval-status]]:before:start-[calc(-1*(0.875rem+var(--editor-indent-start,0px)))]',
+  '[&_[data-approval-status]]:before:-end-3',
+  '[&_[data-approval-status]]:before:border-s-2',
+  '[&_[data-approval-status][data-approval-edge=first]]:before:-top-2',
+  '[&_[data-approval-status][data-approval-edge=first]]:before:-bottom-1',
+  '[&_[data-approval-status][data-approval-edge=first]]:before:rounded-se-lg',
+  '[&_[data-approval-status][data-approval-edge=last]]:before:-bottom-2',
+  '[&_[data-approval-status][data-approval-edge=last]]:before:rounded-ee-lg',
+  '[&_[data-approval-status][data-approval-edge=only]]:before:-top-2',
+  '[&_[data-approval-status][data-approval-edge=only]]:before:-bottom-2',
+  '[&_[data-approval-status][data-approval-edge=only]]:before:rounded-e-lg',
+  '[&_[data-approval-status=pending]]:before:border-amber-500',
+  '[&_[data-approval-status=pending]]:before:bg-[color-mix(in_oklab,var(--color-amber-500)_7%,var(--background))]',
+  '[&_[data-approval-status=approved]]:before:border-emerald-500',
+  '[&_[data-approval-status=approved]]:before:bg-[color-mix(in_oklab,var(--color-emerald-500)_7%,var(--background))]',
+  '[&_[data-approval-status=stale]]:before:border-red-500',
+  '[&_[data-approval-status=stale]]:before:bg-[color-mix(in_oklab,var(--color-red-500)_6%,var(--background))]',
+  // The band replaces LockKit's per-block cream box, so drop its tint and
+  // gutter on governed blocks; inline indent margins stay untouched.
+  '[&_[data-approval-status][data-locked=true]:not([data-lock-refused])]:bg-transparent!',
+  '[&_[data-approval-status][data-locked=true]]:bg-none!',
+  '[&_[data-approval-status][data-locked=true]]:px-0!',
+  '[&_[data-approval-status][data-locked=true]]:me-0!',
+  '[&_[data-approval-status][data-locked=true]:not([data-approval-indented])]:ms-0!',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:flex',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:flex-wrap',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:items-center',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:gap-x-2.5',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:gap-y-1.5',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:content-[attr(data-approval-label)]',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:inline-flex',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:items-center',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:rounded-full',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:py-0.5',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:ps-6',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:pe-2.5',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:font-sans',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:text-xs',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:leading-4',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:font-medium',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:tracking-normal',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:whitespace-nowrap',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-no-repeat',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[length:12px_12px]',
+  '[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[position:8px_center]',
+  'rtl:[&_[data-approval-label]:not([data-editor-authored-change])]:after:bg-[position:right_8px_center]',
+  '[&_[data-approval-label][data-approval-status=pending]]:after:bg-amber-500/15',
+  '[&_[data-approval-label][data-approval-status=pending]]:after:text-amber-700',
+  'dark:[&_[data-approval-label][data-approval-status=pending]]:after:text-amber-300',
+  '[&_[data-approval-label][data-approval-status=pending]]:after:bg-(image:--approval-icon-pending)',
+  '[&_[data-approval-label][data-approval-status=approved]]:after:bg-emerald-500/15',
+  '[&_[data-approval-label][data-approval-status=approved]]:after:text-emerald-700',
+  'dark:[&_[data-approval-label][data-approval-status=approved]]:after:text-emerald-300',
+  '[&_[data-approval-label][data-approval-status=approved]]:after:bg-(image:--approval-icon-approved)',
+  '[&_[data-approval-label][data-approval-status=stale]]:after:bg-red-500/15',
+  '[&_[data-approval-label][data-approval-status=stale]]:after:text-red-700',
+  'dark:[&_[data-approval-label][data-approval-status=stale]]:after:text-red-300',
+  '[&_[data-approval-label][data-approval-status=stale]]:after:bg-(image:--approval-icon-stale)',
+].join(' ');
+
+const FRAME_ATTRIBUTES = [
+  'data-approval-edge',
+  'data-approval-indented',
+  'data-approval-label',
+  'data-approval-section',
+  'data-approval-status',
+] as const;
+
+type SectionFrameStamp = Readonly<{
+  edge: 'first' | 'last' | 'middle' | 'only';
+  label: string | null;
+  sectionId: string;
+  status: SectionGovernanceEvaluation['status'];
+}>;
+
+function approverNames(ev: SectionGovernanceEvaluation): string {
+  const names = new Set(
+    ev.activeApprovals.map((appr) => appr.printedName ?? appr.approver)
+  );
+
+  return [...names].join(', ');
+}
+
+function sectionOwnerLabel(ev: SectionGovernanceEvaluation): string {
+  if (ev.status === 'stale') return '';
+
+  return ev.status === 'approved' ? approverNames(ev) : ev.owners.join(', ');
+}
+
+function sectionFrameLabel(ev: SectionGovernanceEvaluation): string {
+  const owner = sectionOwnerLabel(ev);
+  const pill = SECTION_PILLS[ev.status].label;
+
+  if (!owner) return pill;
+
+  return `${pill} · ${owner}`;
+}
+
+function collectFrameStamps(
+  report: DocumentGovernanceReport | null
+): ReadonlyMap<number, SectionFrameStamp> {
+  const stamps = new Map<number, SectionFrameStamp>();
+
+  for (const ev of report?.sections ?? []) {
+    if (ev.status === 'unowned' || ev.section.root !== 'main') continue;
+
+    const indices = ev.section.blockIndices;
+    const label = sectionFrameLabel(ev);
+
+    indices.forEach((blockIndex, i) => {
+      stamps.set(blockIndex, {
+        edge:
+          indices.length === 1
+            ? 'only'
+            : i === 0
+              ? 'first'
+              : i === indices.length - 1
+                ? 'last'
+                : 'middle',
+        label: i === 0 ? label : null,
+        sectionId: ev.section.sectionId,
+        status: ev.status,
+      });
+    });
+  }
+
+  return stamps;
+}
+
+function setAttr(el: HTMLElement, name: string, value: string | null) {
+  if (value === null) {
+    el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
+function clearFrame(el: HTMLElement) {
+  for (const name of FRAME_ATTRIBUTES) el.removeAttribute(name);
+}
+
+/** Mirrors each owned section's status onto its block elements in the editable. */
+function useApprovalSectionFrames(report: DocumentGovernanceReport | null) {
+  const editor = useEditor();
+  const stampedRef = React.useRef<Set<HTMLElement>>(new Set());
+
+  React.useLayoutEffect(() => {
+    const stamps = collectFrameStamps(report);
+
+    const sync = () => {
+      const editable = editor.api.dom.editable();
+      const next = new Set<HTMLElement>();
+
+      if (editable) {
+        const { children } = editor.read.value();
+
+        for (const [blockIndex, stamp] of stamps) {
+          const node = children[blockIndex];
+          if (!node) continue;
+
+          const el = editor.api.dom.resolveDOMNode(node);
+          if (!(el instanceof HTMLElement) || !editable.contains(el)) continue;
+
+          const { indent } = node as { indent?: unknown };
+
+          setAttr(el, 'data-approval-edge', stamp.edge);
+          setAttr(
+            el,
+            'data-approval-indented',
+            typeof indent === 'number' && indent > 0 ? 'true' : null
+          );
+          setAttr(el, 'data-approval-label', stamp.label);
+          setAttr(el, 'data-approval-section', stamp.sectionId);
+          setAttr(el, 'data-approval-status', stamp.status);
+          next.add(el);
+        }
+      }
+
+      for (const el of stampedRef.current) {
+        if (!next.has(el)) clearFrame(el);
+      }
+      stampedRef.current = next;
+    };
+
+    sync();
+
+    const editable = editor.api.dom.editable();
+    if (
+      !editable ||
+      stamps.size === 0 ||
+      typeof MutationObserver === 'undefined'
+    ) {
+      return undefined;
+    }
+
+    let disposed = false;
+    let scheduled = false;
+    const observer = new MutationObserver((mutations) => {
+      const addedElement = mutations.some((mutation) =>
+        [...mutation.addedNodes].some((added) => added.nodeType === 1)
+      );
+
+      if (!addedElement || scheduled) return;
+      scheduled = true;
+      queueMicrotask(() => {
+        scheduled = false;
+        if (!disposed) sync();
+      });
+    });
+
+    observer.observe(editable, { childList: true, subtree: true });
+
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [editor, report]);
+
+  React.useEffect(
+    () => () => {
+      for (const el of stampedRef.current) clearFrame(el);
+      stampedRef.current.clear();
+    },
+    []
+  );
+}
+
 function formatShortHash(hash: string): string {
-  return hash.slice(0, 10);
+  return hash.slice(0, 7);
 }
 
 function formatRemainingDays(ms: number | null): string {
@@ -127,6 +405,9 @@ export function ApprovalGovernancePanel({
   autoLockOnApprove = true,
   className,
   dismissOnUnlock = false,
+  handoffMessage = null,
+  handoffState = null,
+  labels,
   nowMs,
   onExecuteSpec,
   onStateChange,
@@ -184,6 +465,8 @@ export function ApprovalGovernancePanel({
 
   const { report } = reportState;
   const isEvaluating = reportState.token !== evalInputToken;
+
+  useApprovalSectionFrames(report);
 
   React.useEffect(() => {
     const seq = evalSeqRef.current + 1;
@@ -282,7 +565,7 @@ export function ApprovalGovernancePanel({
     (ev: SectionGovernanceEvaluation) => {
       if (!report || isEvaluating) return;
       if (activeActor.isAgent) {
-        setFeedback('Agents cannot sign off approvals.');
+        setFeedback("Agents can't sign off.");
         return;
       }
 
@@ -292,9 +575,7 @@ export function ApprovalGovernancePanel({
         resolveActorPrincipals
       );
       if (matched.length === 0) {
-        setFeedback(
-          `${activeActor.printedName} is not an owner of "${ev.section.title}".`
-        );
+        setFeedback(`Only ${ev.owners.join(', ')} can sign off.`);
         return;
       }
 
@@ -304,15 +585,13 @@ export function ApprovalGovernancePanel({
       ]);
       if (editors.has(activeActor.actor)) {
         setFeedback(
-          `${activeActor.printedName} edited "${ev.section.title}", so someone else has to sign off.`
+          `${activeActor.printedName} edited ${ev.section.title} · needs another approver`
         );
         return;
       }
 
       if (ev.section.hasPendingAuthoredChanges) {
-        setFeedback(
-          `Resolve pending suggestions in "${ev.section.title}" before signing off.`
-        );
+        setFeedback(`Resolve suggestions in ${ev.section.title} first.`);
         return;
       }
 
@@ -365,13 +644,9 @@ export function ApprovalGovernancePanel({
 
       if (autoLockOnApprove && willMeetQuorum) {
         lockSectionBlocks(ev.section.blockIds, ev.section.blockIndices, true);
-        setFeedback(
-          `${activeActor.printedName} signed off "${ev.section.title}" and locked it.`
-        );
+        setFeedback(null);
       } else {
-        setFeedback(
-          `${activeActor.printedName} marked "${ev.section.title}" as ${meaning}.`
-        );
+        setFeedback(`Marked ${meaning} by ${activeActor.printedName}`);
       }
     },
     [
@@ -392,7 +667,7 @@ export function ApprovalGovernancePanel({
     (ev: SectionGovernanceEvaluation) => {
       if (isEvaluating) return;
       if (activeActor.isAgent) {
-        setFeedback('Agents cannot unlock approved sections.');
+        setFeedback("Agents can't unlock signed sections.");
         return;
       }
       const matched = actorMatchesOwners(
@@ -401,7 +676,7 @@ export function ApprovalGovernancePanel({
         resolveActorPrincipals
       );
       if (ev.owners.length > 0 && matched.length === 0) {
-        setFeedback(`Only an owner of "${ev.section.title}" can unlock it.`);
+        setFeedback(`Only ${ev.owners.join(', ')} can unlock.`);
         return;
       }
 
@@ -416,13 +691,9 @@ export function ApprovalGovernancePanel({
           ...state,
           dismissedApprovalIds: [...dismissedIds],
         });
-        setFeedback(
-          `Unlocked "${ev.section.title}" and dismissed ${ev.activeApprovals.length} active approval(s).`
-        );
+        setFeedback(`Unlocked ${ev.section.title} · approval dismissed`);
       } else {
-        setFeedback(
-          `Unlocked "${ev.section.title}". Any edit now needs a new sign-off.`
-        );
+        setFeedback(`Unlocked ${ev.section.title} · edits need a new sign-off`);
       }
     },
     [
@@ -440,7 +711,7 @@ export function ApprovalGovernancePanel({
     (ev: SectionGovernanceEvaluation) => {
       if (!report || isEvaluating) return;
       if (activeActor.isAgent) {
-        setFeedback('Agents cannot verify sections.');
+        setFeedback("Agents can't verify sections.");
         return;
       }
       if (ev.owners.length > 0) {
@@ -450,7 +721,7 @@ export function ApprovalGovernancePanel({
           resolveActorPrincipals
         );
         if (matched.length === 0) {
-          setFeedback(`Only an owner of "${ev.section.title}" can verify it.`);
+          setFeedback(`Only ${ev.owners.join(', ')} can verify.`);
           return;
         }
       }
@@ -473,7 +744,7 @@ export function ApprovalGovernancePanel({
         verifications: [...state.verifications, record],
       });
       setFeedback(
-        `Verified "${ev.section.title}" (${verifyTtlMs === null ? 'no expiry' : formatRemainingDays(verifyTtlMs)}).`
+        `Verified ${ev.section.title} · ${verifyTtlMs === null ? 'no expiry' : formatRemainingDays(verifyTtlMs)}`
       );
     },
     [
@@ -491,7 +762,7 @@ export function ApprovalGovernancePanel({
   const handleReadConfirm = React.useCallback(() => {
     if (!report || isEvaluating) return;
     if (activeActor.isAgent) {
-      setFeedback('Agents cannot submit human read confirmations.');
+      setFeedback("Agents can't confirm reading.");
       return;
     }
     const timestamp = nowMs ?? Date.now();
@@ -509,7 +780,7 @@ export function ApprovalGovernancePanel({
       readConfirmations: [...state.readConfirmations, record],
     });
     setFeedback(
-      `${activeActor.printedName} confirmed "Read and Understood" on revision ${formatShortHash(report.docContentSha256)}.`
+      `Read by ${activeActor.printedName} · ${formatShortHash(report.docContentSha256)}`
     );
   }, [activeActor, isEvaluating, nowMs, onStateChange, report, state]);
 
@@ -520,17 +791,35 @@ export function ApprovalGovernancePanel({
   const ownedSections = (report?.sections ?? []).filter(
     (ev) => ev.status !== 'unowned'
   );
+  const openCount = ownedSections.filter(
+    (ev) => ev.status !== 'approved'
+  ).length;
+  const executed = handoffState === 'cleared';
+  const handoffBlocked = handoffState === 'blocked';
+  const readyLabel = labels?.readyLabel ?? 'Ready to ship';
+  const executeLabel = labels?.executeLabel ?? 'Hand off to agent';
+  const executedLabel = labels?.executedLabel ?? 'Handed off';
+  const gateLabel = ready
+    ? readyLabel
+    : openCount > 0
+      ? `${openCount} pending`
+      : 'Blocked';
+
+  const firstOpenSection = ownedSections.find((ev) => ev.status !== 'approved');
 
   return (
     <aside
-      className={
-        className ??
-        'flex w-full flex-col gap-3 rounded-xl border bg-card p-3 text-card-foreground lg:w-[280px] lg:shrink-0 lg:self-start'
-      }
+      className={cn(
+        'flex w-full flex-col gap-2.5 rounded-xl border bg-card px-3 py-2 text-card-foreground shadow-xs lg:w-[340px] lg:shrink-0 lg:self-start lg:p-3',
+        className
+      )}
       data-slot="approval-governance-panel"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">Approvals</span>
+      <div className="hidden items-center justify-between gap-2 lg:flex">
+        <span className="flex items-center gap-1.5 text-sm font-semibold">
+          <ShieldCheckIcon className="size-4 text-muted-foreground" />
+          Approvals
+        </span>
         <span
           className={cn(
             'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
@@ -544,20 +833,34 @@ export function ApprovalGovernancePanel({
           {ready ? (
             <CheckCheckIcon className="size-3" />
           ) : (
-            <TriangleAlertIcon className="size-3" />
+            <ShieldIcon className="size-3" />
           )}
-          {ready ? 'Ready to ship' : 'Needs sign-off'}
+          {gateLabel}
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5">
+      <div className="hidden flex-col gap-1.5 lg:flex">
         {ownedSections.map((ev) => {
           const pill = SECTION_PILLS[ev.status];
-          const showUnlock = ev.section.lockedBlockCount > 0;
+          const owner = sectionOwnerLabel(ev);
+          const canUnlock =
+            !activeActor.isAgent &&
+            (ev.owners.length === 0 ||
+              actorMatchesOwners(
+                activeActor.actor,
+                ev.owners,
+                resolveActorPrincipals
+              ).length > 0);
+          const showUnlock = ev.section.lockedBlockCount > 0 && canUnlock;
 
           return (
             <div
-              className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs"
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-lg border bg-background px-2.5 py-2 transition-shadow',
+                handoffBlocked &&
+                  ev.status !== 'approved' &&
+                  'border-amber-500/60 bg-amber-500/[0.04] ring-1 ring-amber-500/30'
+              )}
               data-section-id={ev.section.sectionId}
               data-section-status={ev.status}
               data-slot="approval-section-card"
@@ -567,16 +870,27 @@ export function ApprovalGovernancePanel({
                 <span className="truncate text-sm font-medium">
                   {ev.section.title}
                 </span>
-                <span
-                  className={cn(
-                    'inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium',
-                    pill.className
-                  )}
-                >
-                  {ev.section.allLocked ? (
-                    <LockIcon className="size-3" />
+                <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
+                  <span
+                    className={cn(
+                      'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-medium',
+                      pill.className
+                    )}
+                  >
+                    {ev.section.allLocked ? (
+                      <LockIcon className="size-3" />
+                    ) : ev.status === 'pending' ? (
+                      <ShieldIcon className="size-3" />
+                    ) : ev.status === 'stale' ? (
+                      <TriangleAlertIcon className="size-3" />
+                    ) : null}
+                    {pill.label}
+                  </span>
+                  {owner ? (
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {owner}
+                    </span>
                   ) : null}
-                  {pill.label}
                 </span>
               </div>
               {showUnlock ? (
@@ -585,7 +899,7 @@ export function ApprovalGovernancePanel({
                   data-slot="unlock-section-button"
                   onClick={() => handleUnlockSection(ev)}
                   size="xs"
-                  variant="ghost"
+                  variant="outline"
                 >
                   <LockOpenIcon />
                   Unlock
@@ -596,8 +910,9 @@ export function ApprovalGovernancePanel({
                   data-slot="approve-section-button"
                   onClick={() => handleSignOff(ev)}
                   size="xs"
-                  variant="outline"
+                  variant="default"
                 >
+                  <LockIcon />
                   Sign off
                 </Button>
               )}
@@ -608,15 +923,16 @@ export function ApprovalGovernancePanel({
 
       {feedback ? (
         <p
-          className="text-xs text-muted-foreground"
+          className="line-clamp-2 text-xs text-muted-foreground"
           data-slot="approval-feedback"
           role="status"
+          title={feedback}
         >
           {feedback}
         </p>
       ) : null}
 
-      <div className="flex items-center justify-between gap-2 border-t pt-2.5">
+      <div className="hidden items-center justify-between gap-2 border-t pt-2.5 lg:flex">
         <Popover>
           <PopoverTrigger asChild>
             <Button
@@ -631,102 +947,151 @@ export function ApprovalGovernancePanel({
           </PopoverTrigger>
           <PopoverContent
             align="start"
-            className="flex w-80 flex-col gap-3 text-xs"
+            alignOffset={-13}
+            className="flex w-[340px] max-w-[calc(100vw-24px)] flex-col gap-2.5 p-3 text-xs"
             data-slot="approval-audit-details"
+            sideOffset={handoffState && handoffMessage ? 58 : 20}
           >
             {report ? (
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium">Revision</span>
-                <span className="font-mono text-muted-foreground">
+                <span className="text-muted-foreground">Revision</span>
+                <span className="font-mono">
                   {formatShortHash(report.docContentSha256)}
                 </span>
               </div>
             ) : null}
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Sign as</span>
-              {(['approved', 'reviewed'] as const).map((opt) => (
-                <Button
-                  className="capitalize"
-                  key={opt}
-                  onClick={() => setMeaning(opt)}
-                  size="xs"
-                  variant={meaning === opt ? 'secondary' : 'ghost'}
-                >
-                  {opt}
-                </Button>
-              ))}
-              <span className="ml-auto text-muted-foreground">Verify for</span>
-              <select
-                aria-label="Verification expiry"
-                className="h-6 rounded border bg-background px-1.5 text-xs"
-                onChange={(e) => {
-                  const val = e.target.value;
+              <div className="grid w-36 grid-cols-2 items-center gap-0.5 rounded-md bg-muted p-0.5">
+                {(['approved', 'reviewed'] as const).map((opt) => (
+                  <button
+                    aria-pressed={meaning === opt}
+                    className={cn(
+                      'h-6 rounded-sm px-2 font-medium capitalize transition-colors',
+                      meaning === opt
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground'
+                    )}
+                    key={opt}
+                    onClick={() => setMeaning(opt)}
+                    type="button"
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Verify for</span>
+              <Select
+                onValueChange={(val) => {
                   setVerifyTtlMs(val === 'none' ? null : Number(val));
                 }}
                 value={verifyTtlMs === null ? 'none' : String(verifyTtlMs)}
               >
-                {VERIFY_TTL_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.label}
-                    value={opt.ttlMs === null ? 'none' : String(opt.ttlMs)}
-                  >
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  aria-label="Verification expiry"
+                  className="w-36 gap-1 px-2 text-xs data-[size=sm]:h-7"
+                  size="sm"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {VERIFY_TTL_OPTIONS.map((opt) => (
+                    <SelectItem
+                      className="text-xs"
+                      key={opt.label}
+                      value={opt.ttlMs === null ? 'none' : String(opt.ttlMs)}
+                    >
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
-            <div className="flex flex-col gap-2 border-t pt-2">
-              {(report?.sections ?? []).map((ev) => (
-                <div
-                  className="flex items-start justify-between gap-2"
-                  key={ev.section.sectionId}
-                >
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="truncate font-medium">
-                      {ev.section.title}
-                    </span>
-                    <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-muted-foreground">
-                      <MiddleTruncate>{ev.section.sectionPath}</MiddleTruncate>
-                      <span className="shrink-0">
-                        · {formatShortHash(ev.contentSha256)}
-                      </span>
-                    </span>
-                    {ev.owners.length > 0 ? (
-                      <span className="text-[11px] text-muted-foreground">
-                        Owners: {ev.owners.join(', ')}
-                      </span>
-                    ) : null}
-                    <span
-                      className="text-[11px] text-muted-foreground"
-                      data-slot="verification-badge"
-                      data-verification-status={ev.verification.status}
-                    >
-                      {ev.verification.status === 'unverified'
-                        ? 'Not verified'
-                        : ev.verification.status === 'expired'
-                          ? 'Verification expired'
-                          : ev.verification.status === 'stale'
-                            ? 'Changed since verification'
-                            : `Verified, ${formatRemainingDays(ev.verification.remainingMs)}`}
-                    </span>
-                  </div>
-                  <Button
-                    className="shrink-0"
-                    data-slot="verify-section-button"
-                    onClick={() => handleVerifySection(ev)}
-                    size="xs"
-                    variant="outline"
+            <div className="flex flex-col gap-2.5 border-t pt-2.5">
+              {ownedSections.map((ev) => {
+                const pill = SECTION_PILLS[ev.status];
+                const owner = sectionOwnerLabel(ev);
+                const verifySummary =
+                  ev.verification.status === 'verified'
+                    ? `Verified, ${formatRemainingDays(ev.verification.remainingMs)}`
+                    : ev.verification.status === 'expired'
+                      ? 'Verification expired'
+                      : ev.verification.status === 'stale'
+                        ? 'Changed since verification'
+                        : null;
+
+                return (
+                  <div
+                    className="flex items-center justify-between gap-2"
+                    key={ev.section.sectionId}
                   >
-                    Verify
-                  </Button>
-                </div>
-              ))}
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span className="flex min-w-0 items-baseline gap-1.5">
+                        <span className="truncate font-medium">
+                          {ev.section.title}
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          {formatShortHash(ev.contentSha256)}
+                        </span>
+                      </span>
+                      <span
+                        className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+                        data-slot="verification-badge"
+                        data-verification-status={ev.verification.status}
+                      >
+                        <span
+                          className={cn(
+                            'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-medium',
+                            pill.className
+                          )}
+                        >
+                          {ev.section.allLocked ? (
+                            <LockIcon className="size-3" />
+                          ) : ev.status === 'pending' ? (
+                            <ShieldIcon className="size-3" />
+                          ) : ev.status === 'stale' ? (
+                            <TriangleAlertIcon className="size-3" />
+                          ) : null}
+                          {pill.label}
+                        </span>
+                        {owner ? (
+                          <span className="min-w-0 truncate">{owner}</span>
+                        ) : null}
+                        {verifySummary ? (
+                          <span className="shrink-0">· {verifySummary}</span>
+                        ) : null}
+                      </span>
+                    </div>
+                    <Button
+                      className="shrink-0"
+                      data-slot="verify-section-button"
+                      onClick={() => handleVerifySection(ev)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      Verify
+                    </Button>
+                  </div>
+                );
+              })}
+              {report && report.sections.length > ownedSections.length ? (
+                <p className="text-[11px] text-muted-foreground">
+                  {report.sections.length - ownedSections.length} other{' '}
+                  {report.sections.length - ownedSections.length === 1
+                    ? 'section does'
+                    : 'sections do'}{' '}
+                  not require sign-off.
+                </p>
+              ) : null}
             </div>
 
             {requiredReaders.length > 0 && report ? (
-              <div className="flex items-center justify-between gap-2 border-t pt-2">
+              <div className="hidden items-center justify-between gap-2 border-t pt-2.5 lg:flex">
                 <span className="text-muted-foreground">
                   Read by{' '}
                   {report.readConfirmations.confirmedReaders.length > 0
@@ -746,7 +1111,7 @@ export function ApprovalGovernancePanel({
             ) : null}
 
             {report && !report.specGate.ready ? (
-              <ul className="flex list-disc flex-col gap-0.5 border-t pt-2 pl-4 text-muted-foreground">
+              <ul className="flex list-disc flex-col gap-0.5 border-t pt-2.5 pl-4 text-muted-foreground">
                 {report.specGate.blockingReasons.slice(0, 4).map((reason) => (
                   <li key={reason}>{reason}</li>
                 ))}
@@ -756,18 +1121,104 @@ export function ApprovalGovernancePanel({
         </Popover>
 
         {onExecuteSpec && report ? (
-          <Button
-            data-slot="run-spec-gate-button"
-            disabled={isEvaluating}
-            onClick={() => onExecuteSpec(report)}
-            size="xs"
-            variant={ready ? 'default' : 'outline'}
-          >
-            <PlateAiIcon />
-            Hand off to agent
-          </Button>
+          executed ? (
+            <span
+              className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+              data-slot="run-spec-gate-button"
+              data-state="cleared"
+            >
+              <CheckCheckIcon className="size-3" />
+              {executedLabel}
+            </span>
+          ) : (
+            <Button
+              data-slot="run-spec-gate-button"
+              data-state={ready ? 'ready' : 'blocked'}
+              disabled={isEvaluating}
+              onClick={() => onExecuteSpec(report)}
+              size="xs"
+              variant={ready ? 'default' : 'outline'}
+            >
+              <PlateAiIcon />
+              {executeLabel}
+            </Button>
+          )
         ) : null}
       </div>
+
+      <div
+        className="flex items-center justify-between gap-2 lg:hidden"
+        data-slot="mobile-approval-bar"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
+              ready
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+            )}
+          >
+            {ready ? (
+              <CheckCheckIcon className="size-3" />
+            ) : (
+              <ShieldIcon className="size-3" />
+            )}
+            {gateLabel}
+          </span>
+          {firstOpenSection ? (
+            <span className="truncate text-xs font-medium">
+              {firstOpenSection.section.title}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {firstOpenSection ? (
+            <Button
+              onClick={() => handleSignOff(firstOpenSection)}
+              size="xs"
+              variant="default"
+            >
+              <LockIcon />
+              Sign off
+            </Button>
+          ) : onExecuteSpec && report ? (
+            executed ? (
+              <span className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                <CheckCheckIcon className="size-3" />
+                {executedLabel}
+              </span>
+            ) : (
+              <Button
+                disabled={isEvaluating}
+                onClick={() => onExecuteSpec(report)}
+                size="xs"
+                variant="default"
+              >
+                <PlateAiIcon />
+                {executeLabel}
+              </Button>
+            )
+          ) : null}
+        </div>
+      </div>
+
+      {handoffState && handoffMessage ? (
+        <div
+          className={cn(
+            'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium',
+            handoffState === 'cleared'
+              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+          )}
+          data-slot="spec-gate-log"
+          data-state={handoffState}
+          role="status"
+        >
+          <PlateAiIcon className="size-3.5 shrink-0" />
+          <span>{handoffMessage}</span>
+        </div>
+      ) : null}
     </aside>
   );
 }

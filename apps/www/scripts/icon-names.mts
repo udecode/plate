@@ -1165,6 +1165,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiShareLine',
     tabler: 'IconShare',
   },
+  Shield: {
+    hugeicons: 'Shield01Icon',
+    lucide: 'ShieldIcon',
+    phosphor: 'ShieldIcon',
+    remixicon: 'RiShieldLine',
+    tabler: 'IconShield',
+  },
   ShieldCheck: {
     hugeicons: 'SecurityCheckIcon',
     lucide: 'ShieldCheckIcon',
