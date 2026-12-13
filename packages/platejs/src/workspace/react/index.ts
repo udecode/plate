@@ -1,4 +1,10 @@
 export {
+  useWorkspaceExport,
+  type UseWorkspaceExportOptions,
+  type UseWorkspaceExportState,
+  type WorkspaceExportSelectField,
+} from './document-export';
+export {
   useDocumentTitleBurst,
   useWorkspaceLocalSave,
   type UseWorkspaceLocalSaveOptions,
