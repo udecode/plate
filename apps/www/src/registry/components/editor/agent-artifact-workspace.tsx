@@ -2871,7 +2871,11 @@ export function AgentArtifactWorkspace({
                 {layout === 'split' && activeExtraTab ? (
                   <section
                     aria-label={activeExtraTab.title}
-                    className={cn(stagePaneClass, hasStageOverride && 'hidden')}
+                    className={cn(
+                      stagePaneClass,
+                      '@container',
+                      hasStageOverride && 'hidden'
+                    )}
                     data-slot="agent-artifact-extra-pane"
                   >
                     {header}

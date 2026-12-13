@@ -12,6 +12,7 @@ import {
   LockIcon,
   PaletteIcon,
   Scan,
+  ShieldCheckIcon,
   SquareSplitHorizontal,
   TriangleAlert,
   ZoomOutIcon,
@@ -37,6 +38,7 @@ import {
 } from 'platejs/mcp-apps';
 import { CodeBlockPlugin } from 'platejs/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -44,6 +46,12 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 
 import { ArtifactSandboxSource } from './artifact-sandbox-static';
 import { BasicNodesKit } from './basic-nodes';
@@ -73,6 +81,11 @@ export type ArtifactSandboxPaneProps = Readonly<{
   defaultDisplayMode?: McpUiDisplayMode;
   defaultTab?: 'code' | 'diff' | 'preview';
   defaultTheme?: McpUiTheme;
+  /**
+   * `undefined` renders the pane's own header row; an element receives the
+   * header actions through a portal; `null` renders them nowhere yet.
+   */
+  headerTarget?: HTMLElement | null;
   /** Per-theme CSS variables merged over the pane's neutral host palette. */
   hostCssVariables?: Readonly<
     Partial<Record<McpUiTheme, Readonly<Record<string, string>>>>
@@ -103,8 +116,18 @@ export type ArtifactSandboxPaneProps = Readonly<{
   resourceUri?: string;
   /** A cross-origin proxy page; without it the pane uses a nested srcdoc shell. */
   sandboxProxyUrl?: string;
+  /** Connection and save state merged into the CSP status badge. */
+  sandboxStatus?: ArtifactSandboxStatus;
   syncStatusSlot?: React.ReactNode;
   title: string;
+}>;
+
+export type ArtifactSandboxStatus = Readonly<{
+  action?: React.ReactNode;
+  badgeLabel?: string;
+  note?: string;
+  saveLabel?: string;
+  verified?: boolean;
 }>;
 
 type Lifecycle = 'idle' | 'initialized' | 'initializing';
@@ -218,6 +241,7 @@ export function ArtifactSandboxPane({
   defaultDisplayMode = 'inline',
   defaultTab = 'preview',
   defaultTheme = 'light',
+  headerTarget,
   hostCssVariables,
   html,
   onEvent,
@@ -230,6 +254,7 @@ export function ArtifactSandboxPane({
   previousHtml,
   resourceUri,
   sandboxProxyUrl,
+  sandboxStatus,
   syncStatusSlot,
   title,
 }: ArtifactSandboxPaneProps) {
@@ -648,131 +673,156 @@ export function ArtifactSandboxPane({
 
   const floating = displayMode !== 'inline';
   const connectSrc = compiled.directives['connect-src']?.join(' ') ?? "'none'";
+  const inlineSyncStatus =
+    !sandboxStatus && headerTarget === undefined ? syncStatusSlot : null;
+  const togglePip = () =>
+    setDisplayMode((current) => (current === 'pip' ? 'inline' : 'pip'));
+
+  const headerActions = (
+    <>
+      <div
+        aria-label="View"
+        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5"
+        role="tablist"
+      >
+        {(
+          [
+            [
+              'preview',
+              'Preview',
+              <EyeIcon key="preview" className="size-3.5 shrink-0" />,
+            ],
+            [
+              'code',
+              'Code',
+              <Code2 key="code" className="size-3.5 shrink-0" />,
+            ],
+            [
+              'diff',
+              'Diff',
+              <GitBranchIcon key="diff" className="size-3.5 shrink-0" />,
+            ],
+          ] as ReadonlyArray<
+            readonly ['code' | 'diff' | 'preview', string, React.ReactNode]
+          >
+        ).map(([value, label, icon]) => (
+          <button
+            key={value}
+            aria-label={label}
+            aria-selected={tab === value}
+            className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+            data-state={tab === value ? 'active' : 'inactive'}
+            onClick={() => setTab(value)}
+            role="tab"
+            type="button"
+          >
+            {icon}
+            <span className="hidden @[460px]:inline">{label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <Button
+          aria-label={viewport === 'mobile' ? 'Desktop width' : 'Mobile width'}
+          className="extend-touch-target hidden size-7 @[460px]:inline-flex"
+          onClick={() =>
+            setViewport((current) =>
+              current === 'mobile' ? 'desktop' : 'mobile'
+            )
+          }
+          size="icon-sm"
+          title={viewport === 'mobile' ? 'Desktop width' : 'Mobile width'}
+          type="button"
+          variant="ghost"
+        >
+          {viewport === 'mobile' ? <FrameIcon /> : <Columns2 />}
+        </Button>
+        <Button
+          aria-label={
+            theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'
+          }
+          className="extend-touch-target size-7"
+          onClick={() =>
+            setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
+          }
+          size="icon-sm"
+          title={theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'}
+          type="button"
+          variant="ghost"
+        >
+          {theme === 'dark' ? <PaletteIcon /> : <Lightbulb />}
+        </Button>
+        <Button
+          aria-label="Fullscreen"
+          aria-pressed={displayMode === 'fullscreen'}
+          className="extend-touch-target size-7"
+          onClick={() =>
+            setDisplayMode((current) =>
+              current === 'fullscreen' ? 'inline' : 'fullscreen'
+            )
+          }
+          size="icon-sm"
+          title="Fullscreen"
+          type="button"
+          variant="ghost"
+        >
+          <Scan />
+        </Button>
+        <Button
+          aria-label="Picture in picture"
+          aria-pressed={displayMode === 'pip'}
+          className="extend-touch-target hidden size-7 @[680px]:inline-flex"
+          onClick={togglePip}
+          size="icon-sm"
+          title="Picture in picture"
+          type="button"
+          variant="ghost"
+        >
+          <SquareSplitHorizontal />
+        </Button>
+      </div>
+      {inlineSyncStatus ? (
+        <div className="flex shrink-0 items-center">{inlineSyncStatus}</div>
+      ) : null}
+      <SandboxStatusBadge
+        blockedCount={blockedCount}
+        connectSrc={connectSrc}
+        events={events}
+        pip={displayMode === 'pip'}
+        resourceUri={resourceUri}
+        status={sandboxStatus}
+        syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
+        onTogglePip={togglePip}
+      />
+    </>
+  );
 
   return (
     <section
       aria-label={title}
       className={cn(
-        'flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
+        '@container flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
         className
       )}
       data-slot="artifact-sandbox-pane"
       data-state={lifecycle}
       data-tab={tab}
     >
-      <header
-        className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b px-3 py-2"
-        data-slot="artifact-sandbox-header"
-      >
-        <div className="min-w-0 flex-1 basis-40">
-          <h3 className="truncate text-sm font-medium">{title}</h3>
-          {resourceUri ? (
-            <p className="flex min-w-0 font-mono text-xs whitespace-nowrap text-muted-foreground">
-              <MiddleTruncate className="whitespace-nowrap">
-                {resourceUri}
-              </MiddleTruncate>
-            </p>
-          ) : null}
-        </div>
-        <div
-          aria-label="View"
-          className="inline-flex rounded-lg bg-muted p-0.5"
-          role="tablist"
+      {headerTarget === undefined ? (
+        <header
+          className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 sm:gap-2 sm:px-3"
+          data-slot="artifact-sandbox-header"
         >
-          {(
-            [
-              [
-                'preview',
-                'Preview',
-                <EyeIcon key="preview" className="size-3.5" />,
-              ],
-              ['code', 'Code', <Code2 key="code" className="size-3.5" />],
-              [
-                'diff',
-                'Diff',
-                <GitBranchIcon key="diff" className="size-3.5" />,
-              ],
-            ] as ReadonlyArray<
-              readonly ['code' | 'diff' | 'preview', string, React.ReactNode]
-            >
-          ).map(([value, label, icon]) => (
-            <button
-              key={value}
-              aria-selected={tab === value}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
-              data-state={tab === value ? 'active' : 'inactive'}
-              onClick={() => setTab(value)}
-              role="tab"
-              type="button"
-            >
-              {icon}
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-0.5">
-          <Button
-            aria-label={
-              viewport === 'mobile' ? 'Desktop width' : 'Mobile width'
-            }
-            onClick={() =>
-              setViewport((current) =>
-                current === 'mobile' ? 'desktop' : 'mobile'
-              )
-            }
-            size="icon-sm"
-            variant="ghost"
-          >
-            {viewport === 'mobile' ? <FrameIcon /> : <Columns2 />}
-          </Button>
-          <Button
-            aria-label={
-              theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'
-            }
-            onClick={() =>
-              setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
-            }
-            size="icon-sm"
-            variant="ghost"
-          >
-            {theme === 'dark' ? <PaletteIcon /> : <Lightbulb />}
-          </Button>
-          <Button
-            aria-label="Fullscreen"
-            aria-pressed={displayMode === 'fullscreen'}
-            onClick={() =>
-              setDisplayMode((current) =>
-                current === 'fullscreen' ? 'inline' : 'fullscreen'
-              )
-            }
-            size="icon-sm"
-            variant="ghost"
-          >
-            <Scan />
-          </Button>
-          <Button
-            aria-label="Picture in picture"
-            aria-pressed={displayMode === 'pip'}
-            onClick={() =>
-              setDisplayMode((current) =>
-                current === 'pip' ? 'inline' : 'pip'
-              )
-            }
-            size="icon-sm"
-            variant="ghost"
-          >
-            <SquareSplitHorizontal />
-          </Button>
-        </div>
-        {syncStatusSlot ? (
-          <div className="flex shrink-0 items-center">{syncStatusSlot}</div>
-        ) : null}
-        <CspShield
-          blockedCount={blockedCount}
-          connectSrc={connectSrc}
-          events={events}
-        />
-      </header>
+          <h3 className="min-w-0 flex-1 truncate text-sm font-medium">
+            {title}
+          </h3>
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {headerActions}
+          </div>
+        </header>
+      ) : headerTarget ? (
+        createPortal(headerActions, headerTarget)
+      ) : null}
       <div
         className={cn(
           'relative min-h-0 flex-1 bg-muted/40',
@@ -958,91 +1008,193 @@ function ArtifactSandboxEditableSource({
   );
 }
 
-function CspShield({
+function SandboxStatusBadge({
   blockedCount,
   connectSrc,
   events,
+  onTogglePip,
+  pip,
+  resourceUri,
+  status,
+  syncStatusSlot,
 }: {
   blockedCount: number;
   connectSrc: string;
   events: readonly ArtifactSandboxRpcEvent[];
+  onTogglePip: () => void;
+  pip: boolean;
+  resourceUri?: string;
+  status?: ArtifactSandboxStatus;
+  syncStatusSlot?: React.ReactNode;
 }) {
   const blocked = blockedCount > 0;
+  const badgeLabel =
+    status?.badgeLabel ??
+    (status?.verified ? 'Verified' : status ? 'Sandboxed' : 'CSP');
+  const note = status?.note ?? 'CSP Shield';
+  const cspSummary = blocked
+    ? `Blocked egress (${blockedCount})`
+    : `CSP · connect-src ${connectSrc}`;
+  const renderStatusIcon = (className: string) =>
+    status ? (
+      <ShieldCheckIcon className={className} />
+    ) : (
+      <LockIcon className={className} />
+    );
 
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          className={cn(
-            'inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
-            blocked
-              ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
-              : 'border-emerald-600/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-          )}
-          data-slot="csp-shield"
-          data-state={blocked ? 'blocked' : 'clear'}
-          type="button"
-        >
-          {blocked ? (
-            <TriangleAlert className="size-3.5" />
-          ) : (
-            <LockIcon className="size-3.5" />
-          )}
-          <span className="truncate">
-            CSP Shield ·{' '}
-            {blocked ? 'Blocked egress' : `connect-src ${connectSrc}`}
-          </span>
-          {blocked ? (
-            <span className="rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums">
-              {blockedCount}
-            </span>
-          ) : null}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-0">
-        <div className="flex items-center justify-between border-b px-3 py-2">
-          <p className="text-sm font-medium">Sandbox activity</p>
-          <p className="text-xs text-muted-foreground tabular-nums">
-            {blockedCount} blocked
-          </p>
-        </div>
-        {events.length === 0 ? (
-          <p className="px-3 py-4 text-xs text-muted-foreground">
-            Waiting for the widget to connect.
-          </p>
-        ) : (
-          <ol
-            className="max-h-72 overflow-y-auto py-1"
-            data-slot="csp-shield-log"
-          >
-            {events.map((event) => (
-              <li
-                key={event.id}
-                className="flex items-start gap-2 px-3 py-1.5 text-xs"
-                data-state={event.tone}
-              >
-                <span
+    <TooltipProvider>
+      <Tooltip>
+        <Popover>
+          <TooltipTrigger asChild>
+            <span className="inline-flex shrink-0">
+              <PopoverTrigger asChild>
+                <button
+                  aria-label={`${blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
                   className={cn(
-                    'mt-1 size-1.5 shrink-0 rounded-full',
-                    event.tone === 'blocked' && 'bg-rose-500',
-                    event.tone === 'ok' && 'bg-emerald-500',
-                    event.tone === 'info' && 'bg-muted-foreground/50'
+                    'extend-touch-target inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                    blocked
+                      ? 'border-amber-500/40 bg-amber-500/10 px-2 text-amber-800 dark:text-amber-200'
+                      : 'size-7 justify-center border-border bg-muted/40 px-0 text-foreground hover:bg-muted/70 @[540px]:w-auto @[540px]:px-2.5'
                   )}
-                />
-                <span className="min-w-0">
-                  <span className="font-mono text-xs text-foreground">
-                    {event.direction === 'out' ? '→ ' : ''}
-                    {event.method}
+                  data-slot="csp-shield"
+                  data-state={blocked ? 'blocked' : 'clear'}
+                  type="button"
+                >
+                  {blocked ? (
+                    <TriangleAlert className="size-3.5 shrink-0" />
+                  ) : (
+                    renderStatusIcon(
+                      'size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400'
+                    )
+                  )}
+                  <span className="hidden @[540px]:inline">
+                    {blocked ? 'Blocked' : badgeLabel}
                   </span>
-                  <span className="block truncate text-muted-foreground">
-                    {event.detail}
+                  {blocked ? (
+                    <span className="rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums">
+                      {blockedCount}
+                    </span>
+                  ) : null}
+                </button>
+              </PopoverTrigger>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent
+            align="end"
+            className="max-w-xs text-xs"
+            side="bottom"
+          >
+            <div className="space-y-0.5 text-left">
+              <p>
+                {note}
+                {status?.verified ? ' · Verified' : ''}
+              </p>
+              <p>
+                {cspSummary}
+                {status?.saveLabel ? ` · ${status.saveLabel}` : ''}
+              </p>
+              {resourceUri ? (
+                <p className="truncate font-mono">{resourceUri}</p>
+              ) : null}
+            </div>
+          </TooltipContent>
+          <PopoverContent align="end" className="w-80 p-0">
+            <div
+              className="space-y-1.5 border-b px-3 py-2.5 text-xs"
+              data-slot="sandbox-status"
+            >
+              <div className="flex items-start gap-2">
+                {renderStatusIcon(
+                  'mt-px size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400'
+                )}
+                <p className="min-w-0 flex-1 text-foreground">{note}</p>
+                {status?.verified ? (
+                  <span className="shrink-0 rounded border bg-background px-1.5 font-mono text-xs">
+                    Verified
                   </span>
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </PopoverContent>
-    </Popover>
+                ) : null}
+                {status?.action ? (
+                  <span className="shrink-0">{status.action}</span>
+                ) : null}
+              </div>
+              {resourceUri ? (
+                <p className="flex min-w-0 font-mono whitespace-nowrap text-muted-foreground">
+                  <MiddleTruncate className="whitespace-nowrap">
+                    {resourceUri}
+                  </MiddleTruncate>
+                </p>
+              ) : null}
+              <p className="text-muted-foreground">
+                CSP · connect-src {connectSrc}
+              </p>
+              {status?.saveLabel || syncStatusSlot ? (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  {status?.saveLabel ? (
+                    <span data-slot="sandbox-save-state">
+                      {status.saveLabel}
+                    </span>
+                  ) : null}
+                  {syncStatusSlot}
+                </div>
+              ) : null}
+              <Button
+                aria-pressed={pip}
+                className="extend-touch-target -ml-2 h-7 px-2 text-xs"
+                onClick={onTogglePip}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <SquareSplitHorizontal />
+                {pip ? 'Dock widget' : 'Float as picture in picture'}
+              </Button>
+            </div>
+            <div className="flex items-center justify-between border-b px-3 py-2">
+              <p className="text-sm font-medium">Sandbox activity</p>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {blockedCount} blocked
+              </p>
+            </div>
+            {events.length === 0 ? (
+              <p className="px-3 py-4 text-xs text-muted-foreground">
+                Waiting for the widget to connect.
+              </p>
+            ) : (
+              <ol
+                className="max-h-72 overflow-y-auto py-1"
+                data-slot="csp-shield-log"
+              >
+                {events.map((event) => (
+                  <li
+                    key={event.id}
+                    className="flex items-start gap-2 px-3 py-1.5 text-xs"
+                    data-state={event.tone}
+                  >
+                    <span
+                      className={cn(
+                        'mt-1 size-1.5 shrink-0 rounded-full',
+                        event.tone === 'blocked' && 'bg-rose-500',
+                        event.tone === 'ok' && 'bg-emerald-500',
+                        event.tone === 'info' && 'bg-muted-foreground/50'
+                      )}
+                    />
+                    <span className="min-w-0">
+                      <span className="font-mono text-xs text-foreground">
+                        {event.direction === 'out' ? '→ ' : ''}
+                        {event.method}
+                      </span>
+                      <span className="block truncate text-muted-foreground">
+                        {event.detail}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </PopoverContent>
+        </Popover>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
