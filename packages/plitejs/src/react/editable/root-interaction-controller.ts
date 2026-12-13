@@ -106,15 +106,17 @@ import {
   readRootNodes,
 } from './content-root-owners';
 import {
-  findMountedEditableDOMRuntime,
   focusPressedView,
-  getMountedEditableDOMRuntime,
   type EditableDOMRuntime,
 } from './editable-dom-runtime';
 import type { EditableDOMSelectionSyncOptions } from './input-controller';
 import { getDeferredSelectionWriteStatus } from './input-state';
 import { findNestedEditable } from './interaction-owner';
 import { writeCollapsedModelSelectionDOMPreference } from './model-selection-dom-preference';
+import {
+  findMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntime,
+} from './mounted-dom-runtimes';
 import {
   getEditableRootPliteStringCoordinatePlacement,
   getPliteStringPlacementDOMPoint,

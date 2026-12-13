@@ -40,14 +40,14 @@ import {
   hasNonWritableDescendant,
   isElementNonWritable,
 } from '../core/non-writable';
+import { getActiveEditorUpdateId } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
+import { getValueRecords, withValueRecords } from '../core/record-store';
 import {
   getActiveDraftChange,
-  getActiveEditorUpdateId,
   hasEditorAdmissionChecks,
   runEditorDocumentRecorder,
-} from '../core/public-state';
-import { getValueRecords, withValueRecords } from '../core/record-store';
+} from '../core/recorded-draft';
 import { EditorRefusalError, publishEditorRefusal } from '../core/refusal';
 import {
   type CompiledEditorSchema,

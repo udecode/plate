@@ -1,16 +1,14 @@
 import { landTextWriteOutsideStruck } from '../core/content-landing';
-import {
-  getChildList,
-  getEditorUpdateRoot,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
-import type { EditorStaticApi } from '../interfaces/editor';
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import {
   getSelection as editorGetSelection,
   isInline as editorIsInline,
   void as editorVoid,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { getEditorUpdateRoot } from '../core/owner-store';
+import { getChildList } from '../core/state-live-queries';
+import { runEditorTransaction } from '../core/transaction-runner';
+import type { EditorStaticApi } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
 import { type Range, RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';

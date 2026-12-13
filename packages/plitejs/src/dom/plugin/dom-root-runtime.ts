@@ -3,25 +3,21 @@ import {
   hasInternalDocumentChangeRoot,
 } from '../../core/change/document-change';
 import { isDocumentView } from '../../core/document-view-read';
+import { getBaseCallRoot } from '../../core/draft-selection';
 import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   hasEditorRuntime,
   type ViewPolicyTarget,
 } from '../../core/editor-runtime';
+import { notifyObservers } from '../../core/lifecycle-error';
 import { toInternalRoot, toPublicRoot } from '../../core/public-root';
-import {
-  getBaseCallRoot,
-  setEditorFocused,
-  subscribeCaretTarget,
-} from '../../core/public-state';
 import { getCaretOwner } from '../../core/view-carets';
+import { projectLiveEditorViewCommit } from '../../core/view-commit';
 import type { ViewPresentation } from '../../core/view-presentation';
-import {
-  getOwnViewPresentation,
-  getViewFollowTarget,
-  projectLiveEditorViewCommit,
-} from '../../editor-runtime-view';
+import { getOwnViewPresentation } from '../../core/view-presentation';
+import { getViewFollowTarget } from '../../core/view-scope';
+import { setEditorFocused, subscribeCaretTarget } from '../../core/view-state';
 import type {
   AnyEditor,
   Editor,
@@ -186,13 +182,35 @@ const DETACHED_DOM_INPUT_RUNTIME_BY_EDITOR = new WeakMap<
 export const documentOf = (editor: object): object =>
   hasEditorRuntime(editor) ? getEditorRuntimeOwner(editor) : editor;
 
+const notifyScopeListenerSet = (
+  editor: object,
+  listeners: ReadonlySet<() => void> | undefined
+) => {
+  if (!listeners || listeners.size === 0) return;
+
+  if (hasEditorRuntime(editor)) {
+    notifyObservers(editor, listeners, 'commit-listener', (listener) => {
+      listener();
+    });
+    return;
+  }
+
+  for (const listener of [...listeners]) {
+    if (!listeners.has(listener)) continue;
+    try {
+      listener();
+    } catch {
+      // Isolate throwing listeners on uninitialized/mock targets.
+    }
+  }
+};
+
 export const notifyEditorDOMScopeListeners = (editor: object) => {
-  EDITOR_TO_DOM_SCOPE_LISTENERS.get(editor)?.forEach((listener) => {
-    listener();
-  });
-  DOCUMENT_DOM_SCOPE_LISTENERS.get(documentOf(editor))?.forEach((listener) => {
-    listener();
-  });
+  notifyScopeListenerSet(editor, EDITOR_TO_DOM_SCOPE_LISTENERS.get(editor));
+  notifyScopeListenerSet(
+    documentOf(editor),
+    DOCUMENT_DOM_SCOPE_LISTENERS.get(documentOf(editor))
+  );
 };
 
 export const listenEditorDOMScope = (editor: object, listener: () => void) => {
@@ -2925,16 +2943,26 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   private publishHostFacts() {
-    for (const listener of this.factListeners) {
-      listener();
-    }
+    notifyObservers(
+      this.editor,
+      this.factListeners,
+      'commit-listener',
+      (listener) => {
+        listener();
+      }
+    );
   }
 
   private readonly publishLayout = () => {
     if (!this.connected) return;
 
-    for (const listener of this.layoutListeners) {
-      listener();
-    }
+    notifyObservers(
+      this.editor,
+      this.layoutListeners,
+      'commit-listener',
+      (listener) => {
+        listener();
+      }
+    );
   };
 }

@@ -8,7 +8,7 @@ import {
   readPresentationRootAreas,
   subscribePresentationRootAreas,
 } from '../../core/root-target';
-import { getViewPresentation } from '../../editor-runtime-view';
+import { getViewPresentation } from '../../core/view-presentation';
 import type { AnyEditor } from '../editable/runtime-editor-api';
 
 /** Standalone editing areas mounted in a view's presentation. */

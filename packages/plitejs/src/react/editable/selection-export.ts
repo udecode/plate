@@ -45,10 +45,7 @@ import {
 } from '../view-selection';
 import { snapSelectionOutOfAtomicRanges } from './atomic-range-navigation';
 import { applyDOMCoverageSelectionPolicy } from './dom-coverage-selection';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import type { EditableInputController } from './input-state';
 import {
   endEditableSelectionUpdate,
@@ -60,6 +57,7 @@ import {
 } from './input-state';
 import { classifyEditableTarget } from './interaction-owner';
 import { readModelSelectionDOMPreference } from './model-selection-dom-preference';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { failInvariant, getSelectionDOMRange } from './runtime-editor-api';
 import {
   getTextHostForDOMPoint,

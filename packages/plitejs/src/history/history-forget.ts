@@ -1,5 +1,5 @@
 import type { Editor, Value } from '..';
-import { getEditorDocumentValue } from '../core/public-state';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { historyReplaySchemaOf } from './history-replay-schema';
 import {
   getStore,

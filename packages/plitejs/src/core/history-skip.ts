@@ -5,8 +5,8 @@ import type {
   EditorEffect,
 } from '../interfaces/editor';
 import { getPluginRegistry } from './plugin-registry';
-import { readElementPropertyWrites } from './public-state';
 import { getStateFieldRuntime } from './state-handles';
+import { readElementPropertyWrites } from './state-live-queries';
 import { defineUpdateAnnotation } from './transaction-values';
 
 /**

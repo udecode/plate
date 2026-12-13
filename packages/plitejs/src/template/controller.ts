@@ -6,7 +6,7 @@ import {
   createCalcGraph,
 } from '../calc';
 import { readAuthoredView } from '../core/authored-runtime';
-import { isProposeOnlyView } from '../editor-runtime-view';
+import { isProposeOnlyView } from '../core/view-scope';
 import type { Editor, NodeKey, Path, RootKey, Value } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
@@ -755,8 +755,12 @@ export const createTemplateController = <
       version,
     });
 
-    for (const listener of listeners) listener();
-    for (const listener of changeListeners) listener(lastChangedNodeKeys);
+    for (const listener of [...listeners]) {
+      if (listeners.has(listener)) listener();
+    }
+    for (const listener of [...changeListeners]) {
+      if (changeListeners.has(listener)) listener(lastChangedNodeKeys);
+    }
   };
 
   syncGraphAndSnapshot(true);

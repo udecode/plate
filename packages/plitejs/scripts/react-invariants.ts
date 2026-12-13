@@ -71,7 +71,7 @@ const {
   TextApi,
 } = await import('../src/index');
 const { setEditorFocused, setEditorReadOnly } =
-  await import('../src/core/public-state');
+  await import('../src/core/view-state');
 const { IS_NODE_MAP_DIRTY, isDOMSyncMutation } =
   await import('../src/dom/internal');
 const { dom } = await import('../src/dom/index');
@@ -95,7 +95,7 @@ const { EditableBlockFlow } =
 const { InlineVoidShell } =
   await import('../src/react/components/plite-void-shell');
 const { getMountedEditableDOMRuntime } =
-  await import('../src/react/editable/editable-dom-runtime');
+  await import('../src/react/editable/mounted-dom-runtimes');
 const { focusPliteEditableAfterEventFrame } =
   await import('../src/react/hooks/focus-plite-editable');
 const { useRequiredEditorSelectorContext } =

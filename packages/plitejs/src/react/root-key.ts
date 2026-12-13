@@ -1,5 +1,5 @@
 import type { Descendant, EditorStateView, Point, RootKey } from '..';
-import { readViewPage } from '../editor-runtime-view';
+import { readViewPage } from '../core/view-scope';
 
 export const MAIN_ROOT_KEY = 'main' as RootKey;
 

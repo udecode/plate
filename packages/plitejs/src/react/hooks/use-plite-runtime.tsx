@@ -39,18 +39,9 @@ import {
   isEditorLensView,
   registerViewLensSession,
 } from '../../core/lens-host';
+import { isInTransaction, getEditorReadDepth } from '../../core/owner-store';
 import { createEditorViewPluginApis } from '../../core/plugin';
 import { toPublicRoot } from '../../core/public-root';
-import {
-  getActiveCaretRoot,
-  getEditorReadDepth,
-  getLastCommit,
-  hasEditorRuntimeRoot,
-  hasEditorSurface,
-  isInTransaction,
-  onOwnViewReadOnlyChange,
-  subscribeActiveCaretRoot,
-} from '../../core/public-state';
 import {
   continueRootViewUse,
   mountRootView,
@@ -63,17 +54,24 @@ import {
   subscribeRootTarget,
   subscribeRootViewPresentation,
 } from '../../core/root-target';
-import type { ViewPresentation } from '../../core/view-presentation';
-import type { DOMApi } from '../../dom';
-import { createDOMEditorCapability, DOMEditor } from '../../dom/internal';
+import { getLastCommit } from '../../core/state-live-queries';
+import { hasEditorRuntimeRoot } from '../../core/state-snapshots';
 import {
   carryRootEditors,
-  createEditorViewRuntime,
-  getOwnViewReadOnly,
-  getViewAuthor,
-  getViewPresentation,
   registerOptionalRuntimeRootEditorLookup,
-} from '../../editor-runtime-view';
+} from '../../core/view-mount';
+import type { ViewPresentation } from '../../core/view-presentation';
+import { getViewPresentation } from '../../core/view-presentation';
+import { getOwnViewReadOnly, getViewAuthor } from '../../core/view-scope';
+import {
+  getActiveCaretRoot,
+  hasEditorSurface,
+  onOwnViewReadOnlyChange,
+  subscribeActiveCaretRoot,
+} from '../../core/view-state';
+import type { DOMApi } from '../../dom';
+import { createDOMEditorCapability, DOMEditor } from '../../dom/internal';
+import { createEditorViewRuntime } from '../../editor-runtime-view';
 import type { Editor } from '../../interfaces/editor';
 import { PliteEditableRootContext, PliteEditingAreaContext } from '../context';
 import {
@@ -81,12 +79,12 @@ import {
   getRegisteredViewEditorContentRootOwner,
   setViewEditorContentRootOwner,
 } from '../editable/content-root-owners';
-import {
-  type EditableDOMRuntime,
-  type EditableHistoryReplay,
-  getMountedEditableDOMRuntime,
+import type {
+  EditableDOMRuntime,
+  EditableHistoryReplay,
 } from '../editable/editable-dom-runtime';
 import { completeHistoryFocus } from '../editable/history-focus';
+import { getMountedEditableDOMRuntime } from '../editable/mounted-dom-runtimes';
 import type { HistoryGateScope } from '../editable/mutation-history';
 import {
   getEditorRuntime,

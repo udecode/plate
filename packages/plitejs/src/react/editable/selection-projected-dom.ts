@@ -30,7 +30,7 @@ import {
   isKnownContentRootOwner,
   isSameContentRootOwner,
 } from './content-root-owners';
-import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { toInternalRoot } from './runtime-editor-api';
 import { settleViewFocus } from './set-root-endpoints';
 

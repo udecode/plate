@@ -16,7 +16,7 @@ import {
   isVoid as editorIsVoid,
   point as editorPoint,
   range as editorRange,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
 import { isDOMElement, isDOMNode } from '../utils/dom';
 import { readDOMFragmentData } from './dom-clipboard-runtime';
 import type { DOMEditor } from './dom-editor';

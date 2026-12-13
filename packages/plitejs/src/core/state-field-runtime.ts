@@ -49,17 +49,8 @@ import {
   restoreStateFieldHydration,
 } from './state-fields';
 import { getStateFieldRuntime } from './state-handles';
-import { getStateFieldRuntimeHost } from './state-hosts';
 import { createEditorEffect } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
-
-export type StateFieldRuntimeHost = Readonly<{
-  applyTransactionSpecDocumentChangeStep: (
-    editor: Editor,
-    step: DocumentChangeStep,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-}>;
 
 const SHARED_FIELD_DECODE_CACHE = new WeakMap<
   object,
@@ -269,7 +260,14 @@ export const stageSharedFieldWrite = <TValue>(
 export const reconcileStagedSharedFields = (
   editor: Editor,
   snapshot: TransactionSnapshot,
-  options?: Readonly<{ notifyTransactionListeners?: boolean }>
+  options: Readonly<{
+    applyStep: (
+      editor: Editor,
+      step: DocumentChangeStep,
+      options?: ApplyDocumentChangeOptions
+    ) => void;
+    notifyTransactionListeners?: boolean;
+  }>
 ) => {
   while (snapshot.stagedSharedFields.size > 0) {
     const entries = [...snapshot.stagedSharedFields.values()];
@@ -291,11 +289,11 @@ export const reconcileStagedSharedFields = (
     );
 
     if (steps.length > 0) {
-      getStateFieldRuntimeHost().applyTransactionSpecDocumentChangeStep(
+      options.applyStep(
         editor,
         snapshot.builder.applyRecordChange(createRegisterDocumentChange(steps)),
         {
-          ...(options?.notifyTransactionListeners === false
+          ...(options.notifyTransactionListeners === false
             ? { notifyTransactionListeners: false }
             : {}),
           reconcilingSharedFields: true,

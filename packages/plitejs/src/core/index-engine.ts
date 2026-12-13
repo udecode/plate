@@ -62,6 +62,10 @@ import {
 import { isEditorContent } from './content';
 import { getEditorDocumentValue } from './document-revisions';
 import {
+  hasActiveTransactionDocumentChange,
+  withEditorRootChildren,
+} from './draft-selection';
+import {
   getEditorRuntimeOwner,
   getEditorSchema,
   setEditorMemoryGovernorAttacher,
@@ -101,6 +105,10 @@ import {
   getPluginRegistry,
   resolvePluginByDescriptor,
 } from './plugin-registry';
+import {
+  getReadProjectionLane,
+  withEditorDocumentProjection,
+} from './projection-index';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { resolveRecordSetName } from './record-schema';
 import {
@@ -109,24 +117,20 @@ import {
   type RecordStore,
 } from './record-store';
 import { readStateFieldFromDocumentValue } from './state-field-runtime';
-import { getTransactionViewRuntimeHost } from './state-hosts';
 import {
-  createEditorRecordsReadApi,
   getChildrenSource,
   getEditorDocumentRoots,
+  getLiveNode,
+} from './state-live-queries';
+import { createEditorRecordsReadApi } from './state-read-groups';
+import {
   getEditorNodeKeyForNode,
   getEditorRuntimeElementEntries,
-  getLiveNode,
   getPathByNodeKey,
-  getStateView,
-} from './state-view';
-import {
-  getReadProjectionLane,
-  hasActiveTransactionDocumentChange,
-  withEditorDocumentProjection,
-  withEditorRootChildren,
-} from './transaction-runner';
+} from './state-snapshots';
+import { getStateView } from './state-view';
 import { lookupElementId } from './unique-directory';
+import { runInEditorViewReadFrame } from './view-scope';
 
 const getActiveLensProjection = (owner: Editor) =>
   getActiveScopeFrame(owner).lensProjection;
@@ -4645,103 +4649,96 @@ export const verifyIndexChangeToken = (
   const owner = getEditorRuntimeOwner(editor);
   const runtime = getOrCreateLiveIndexRuntime(owner);
 
-  return getTransactionViewRuntimeHost().runInEditorViewReadFrame(
-    editor,
-    () => {
-      const lane = getReadProjectionLane(owner);
-      const activeRoot = getActiveRootKey(owner);
-      const activeLens = getActiveLensProjection(owner);
+  return runInEditorViewReadFrame(editor, () => {
+    const lane = getReadProjectionLane(owner);
+    const activeRoot = getActiveRootKey(owner);
+    const activeLens = getActiveLensProjection(owner);
 
-      if (activeLens) {
-        return {
-          changedAt: activeLens.indexRevision,
-          errorToken: 0,
-          scopeKey: `${activeRoot}\u0000${lane}\u0000lens`,
-        };
-      }
+    if (activeLens) {
+      return {
+        changedAt: activeLens.indexRevision,
+        errorToken: 0,
+        scopeKey: `${activeRoot}\u0000${lane}\u0000lens`,
+      };
+    }
 
-      const scopeKey = `${activeRoot}\u0000${lane}`;
+    const scopeKey = `${activeRoot}\u0000${lane}`;
 
-      if (lane === 'document') {
-        return { changedAt: 0, errorToken: 0, scopeKey };
-      }
+    if (lane === 'document') {
+      return { changedAt: 0, errorToken: 0, scopeKey };
+    }
 
-      if (def.kind === 'record-fold') {
-        const table = getOrCreateRecordFoldTable(
-          runtime,
-          handle as EditorIndex,
-          def
-        );
-
-        try {
-          drainLiveRecordFoldTable(runtime, table);
-        } catch {
-          table.errorToken += 1;
-        }
-
-        return {
-          changedAt: table.changedAt,
-          errorToken: table.errorToken,
-          scopeKey: 'record-fold',
-        };
-      }
-
-      if (def.kind === 'bucket') {
-        const table = getOrCreateBucketTable(
-          runtime,
-          handle as EditorBucketIndex<string | number>,
-          def
-        );
-        let { errorToken } = table;
-
-        try {
-          drainLiveBucketTable(runtime, table);
-        } catch {
-          const nextErrorToken = table.errorToken + 1;
-
-          table.errorToken = nextErrorToken;
-          errorToken = nextErrorToken;
-        }
-        const node = getOrCreateBucketKeyNode(
-          runtime,
-          table,
-          key as string | number
-        );
-
-        node.errorToken = errorToken;
-
-        return { changedAt: node.changedAt, errorToken, scopeKey: 'bucket' };
-      }
-
-      const scope = getOrCreateLiveScope(runtime, activeRoot, lane, owner);
-      const entry = getOrCreateLiveEntry(
-        scope,
-        handle as EditorIndex | EditorKeyedIndex<string | number>,
-        def,
-        key
+    if (def.kind === 'record-fold') {
+      const table = getOrCreateRecordFoldTable(
+        runtime,
+        handle as EditorIndex,
+        def
       );
 
       try {
-        verifyOrEvaluateLiveEntry(editor, entry, ((
-          nestedHandle: InternalAnyIndexHandle,
-          nestedKey?: string | number
-        ) =>
-          readEditorIndex(
-            editor,
-            nestedHandle,
-            nestedKey
-          )) as EditorIndexReader);
+        drainLiveRecordFoldTable(runtime, table);
       } catch {
-        // Error is memoized with incremented errorToken; selector read will surface it.
+        table.errorToken += 1;
       }
 
       return {
-        changedAt: entry.changedAt,
-        errorToken: entry.errorToken,
-        scopeKey,
+        changedAt: table.changedAt,
+        errorToken: table.errorToken,
+        scopeKey: 'record-fold',
       };
     }
-  );
+
+    if (def.kind === 'bucket') {
+      const table = getOrCreateBucketTable(
+        runtime,
+        handle as EditorBucketIndex<string | number>,
+        def
+      );
+      let { errorToken } = table;
+
+      try {
+        drainLiveBucketTable(runtime, table);
+      } catch {
+        const nextErrorToken = table.errorToken + 1;
+
+        table.errorToken = nextErrorToken;
+        errorToken = nextErrorToken;
+      }
+      const node = getOrCreateBucketKeyNode(
+        runtime,
+        table,
+        key as string | number
+      );
+
+      node.errorToken = errorToken;
+
+      return { changedAt: node.changedAt, errorToken, scopeKey: 'bucket' };
+    }
+
+    const scope = getOrCreateLiveScope(runtime, activeRoot, lane, owner);
+    const entry = getOrCreateLiveEntry(
+      scope,
+      handle as EditorIndex | EditorKeyedIndex<string | number>,
+      def,
+      key
+    );
+
+    try {
+      verifyOrEvaluateLiveEntry(editor, entry, ((
+        nestedHandle: InternalAnyIndexHandle,
+        nestedKey?: string | number
+      ) =>
+        readEditorIndex(editor, nestedHandle, nestedKey)) as EditorIndexReader);
+    } catch {
+      // Error is memoized with incremented errorToken; selector read will surface it.
+    }
+
+    return {
+      changedAt: entry.changedAt,
+      errorToken: entry.errorToken,
+      scopeKey,
+    };
+  });
 };
 
 /**
@@ -4766,7 +4763,7 @@ export const pinIndexTarget = (
   let unsubscribeLens: (() => void) | null = null;
   let active = true;
 
-  getTransactionViewRuntimeHost().runInEditorViewReadFrame(editor, () => {
+  runInEditorViewReadFrame(editor, () => {
     const lane = getReadProjectionLane(owner);
     const activeRoot = getActiveRootKey(owner);
 

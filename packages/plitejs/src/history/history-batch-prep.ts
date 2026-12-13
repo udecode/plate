@@ -32,32 +32,32 @@ import {
   historyReplayClaim,
 } from '../core/commit';
 import { setActiveHistoryReplayOrigin } from '../core/document-recorder';
+import {
+  getCurrentSelectionRoot,
+  setTypedMarks,
+} from '../core/draft-selection';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
+import { getSelection } from '../core/editor-static-api';
 import { shouldSkipHistoryForOnlyProperties } from '../core/history-skip';
 import {
   type NativeGroupingInput,
   nativeGroupingInput,
 } from '../core/native-grouping-input';
+import { documentReplacement } from '../core/owner-store';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
   isStateFieldEffect,
 } from '../core/plugin-registry';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import {
-  applyDocumentChange,
-  documentReplacement,
-  emitAnyEditorEffect,
-  getCurrentSelectionRoot,
-  setTypedMarks,
-} from '../core/public-state';
+import { emitAnyEditorEffect } from '../core/state-field-runtime';
 import {
   getEffectTypeRuntime,
   getStateFieldRuntime,
 } from '../core/state-handles';
+import { applyDocumentChange } from '../core/transaction-step';
 import { invertEffect } from '../core/transaction-values';
 import { restoreHistoryCarets } from '../core/view-carets';
-import { getSelection } from '../interfaces/editor';
 import type { Batch } from './history';
 import { historyCaretViews } from './history-carets';
 import {

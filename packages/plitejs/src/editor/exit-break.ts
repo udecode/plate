@@ -1,16 +1,14 @@
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
-import {
-  getEditorUpdateRoot,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
-import type { AnyEditor, EditorBreakExitOptions } from '../interfaces/editor';
 import {
   above as editorAbove,
   getSelection as editorGetSelection,
   hasPath as editorHasPath,
   levels as editorLevels,
   parent as editorParent,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { getEditorUpdateRoot } from '../core/owner-store';
+import type { AnyEditor, EditorBreakExitOptions } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi, type NodeEntry } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

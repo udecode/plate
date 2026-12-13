@@ -8,6 +8,7 @@ import {
   readRootContentTarget,
   readRootViewContentUse,
 } from '../../core/root-target';
+import { getViewPresentation } from '../../core/view-presentation';
 import { getSelection, isDOMElement, isDOMNode } from '../../dom';
 import {
   findExternalTextSurface,
@@ -30,7 +31,6 @@ import {
   isDOMHTMLElement,
   NATIVE_INTERACTIVE_CONTROL_SELECTOR,
 } from '../../dom/utils/dom';
-import { getViewPresentation } from '../../editor-runtime-view';
 import {
   asShadowElement,
   findForeignContentEditable,
@@ -42,11 +42,9 @@ import type {
   EditableKeyDownHandler,
 } from '../components/editable';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-import {
-  type EditableDOMRuntime,
-  findMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { applyUserKeyDownHandler } from './keyboard-input-strategy';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { getEditorRuntimeOwner, toInternalRoot } from './runtime-editor-api';
 
 type ExternalHostOwner = Readonly<{

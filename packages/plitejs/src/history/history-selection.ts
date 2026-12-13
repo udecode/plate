@@ -6,14 +6,12 @@ import {
   type Value,
 } from '..';
 import { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
+import { getEditorDocumentValue } from '../core/document-revisions';
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import {
-  getEditorDocumentValue,
-  getUpdateView,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
 import { withLandedMarks } from '../core/selection-protocol';
+import { getUpdateView } from '../core/transaction-view';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch } from './history';
 

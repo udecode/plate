@@ -654,11 +654,14 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       target: Location | NodeKey
     ): boolean => {
       const tx = getActiveEditorTransaction(viewEditor);
+      const ownerTx = tx ? getActiveEditorTransaction(editor) : null;
       const viewState = tx ?? viewEditor.read;
       const viewRoot = viewEditor.read.view.root();
       const viewRootName = viewRoot ?? MAIN_ROOT_KEY;
       const roots = new Map(
-        (tx ?? editor.read).roots().map((entry) => [entry.root, entry.owners])
+        (ownerTx ?? editor.read)
+          .roots()
+          .map((entry) => [entry.root, entry.owners])
       );
       const presentation = getViewPresentation(viewEditor);
       const closedKeys = new Set<NodeKey>();
@@ -682,14 +685,14 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
           };
         }
 
-        const ownerState = tx ?? editor.read;
+        const ownerState = ownerTx ?? editor.read;
 
         return {
           children:
             targetRootName === MAIN_ROOT_KEY
               ? ownerState.children()
               : ownerState.root(targetRootName),
-          keyOf: (node) => (tx ? tx.key(node) : editor.key(node)),
+          keyOf: (node) => (ownerTx ? ownerTx.key(node) : editor.key(node)),
         };
       };
 

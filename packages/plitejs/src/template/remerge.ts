@@ -1,5 +1,5 @@
 import { readAuthoredView } from '../core/authored-runtime';
-import { isProposeOnlyView } from '../editor-runtime-view';
+import { isProposeOnlyView } from '../core/view-scope';
 import type {
   Descendant,
   Editor,

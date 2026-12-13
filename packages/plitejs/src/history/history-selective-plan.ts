@@ -16,13 +16,11 @@ import {
 } from '../core/change/document-change';
 import { extractV4Between } from '../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../core/change/v4/grid';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getViewLensSession } from '../core/lens-host';
+import type { EditorHistoryHeadRoots } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
-import {
-  type EditorHistoryHeadRoots,
-  getEditorDocumentValue,
-} from '../core/public-state';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import { lookupElementId } from '../core/unique-directory';
 import { countCoreWork } from '../core/work';

@@ -1,28 +1,37 @@
 import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
-import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import {
-  applyBuiltDocumentChange,
   getCurrentMarks,
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getEditorUpdateRoot,
   getPublicSelection,
-  getSelectionMarks,
   getTypedMarks,
   samePlace,
   setCurrentMarks,
   setTypedMarks,
   syncImplicitTargetToCurrentSelection,
-  withEditorUpdateRoot,
   withEditorUpdateRootChildren,
+} from '../core/draft-selection';
+import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
+import {
+  getChildren as editorGetChildren,
+  isInline as editorIsInline,
+  isVoid as editorIsVoid,
+  range as editorRange,
+  void as editorVoid,
+} from '../core/editor-static-api';
+import {
+  getEditorUpdateRoot,
+  withEditorUpdateRoot,
   withHistoryTextInsertIntent,
-} from '../core/public-state';
+} from '../core/owner-store';
 import {
   expandsAtEnd,
   expandsAtStart,
   textPropertyExpandOf,
 } from '../core/schema-compiler';
+import { getSelectionMarks } from '../core/state-selection-queries';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import {
   canApplyRawWholeBlockLanding,
@@ -57,13 +66,6 @@ import {
   type Value,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  isInline as editorIsInline,
-  isVoid as editorIsVoid,
-  range as editorRange,
-  void as editorVoid,
-} from '../interfaces/editor';
 import type {
   TextInsertTextOptions,
   TextMutationMethods,

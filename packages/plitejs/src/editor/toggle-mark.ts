@@ -1,13 +1,12 @@
 import { jsonEqual } from '../core/change/json';
-import { getEditorSchema } from '../core/editor-runtime';
 import {
   getSelectionRoot,
-  readEditor,
-  runEditorTransaction,
   withEditorRootChildren,
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getEditorSchema } from '../core/editor-runtime';
+import { readEditor, runEditorTransaction } from '../core/transaction-runner';
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';

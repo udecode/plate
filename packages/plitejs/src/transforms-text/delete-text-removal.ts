@@ -1,6 +1,13 @@
 import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
-import { applyBuiltDocumentChange } from '../core/public-state';
+import {
+  after as editorAfter,
+  getChildren as editorGetChildren,
+  hasPath as editorHasPath,
+  leaf as editorLeaf,
+  point as editorPoint,
+} from '../core/editor-static-api';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { nodes as getNodes } from '../editor/nodes';
 import {
   LocationApi,
@@ -13,13 +20,6 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  after as editorAfter,
-  getChildren as editorGetChildren,
-  hasPath as editorHasPath,
-  leaf as editorLeaf,
-  point as editorPoint,
-} from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 import {
   type DeletePathTarget,

@@ -1,10 +1,8 @@
 import { node as getNode } from '../editor/node';
 import { NodeApi, PathApi, SelectionApi, TextApi } from '../interfaces';
-import {
-  type AnyEditor as Editor,
-  type EditorCoreStateView,
-  isBlock as editorIsBlock,
-  isEmpty as editorIsEmpty,
+import type {
+  AnyEditor as Editor,
+  EditorCoreStateView,
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import type { Descendant, NodeEntry } from '../interfaces/node';
@@ -17,22 +15,28 @@ import {
   rootNodesOf,
 } from './change/document-index';
 import {
+  getCurrentSelection,
+  withEditorUpdateRootScope,
+} from './draft-selection';
+import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorSchema,
 } from './editor-runtime';
-import { getPluginContributions } from './plugin-registry';
-import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
+import {
+  isBlock as editorIsBlock,
+  isEmpty as editorIsEmpty,
+} from './editor-static-api';
 import {
   getActiveUpdateRoot,
-  getChildList,
-  getCurrentSelection,
   getEditorChildrenRoot,
-  getNodeKey,
   getUpdateStartSnapshot,
-  withEditorUpdateRootScope,
-} from './public-state';
+} from './owner-store';
+import { getPluginContributions } from './plugin-registry';
+import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
 import { EditorSchemaValidationError } from './schema-validation';
+import { getChildList } from './state-live-queries';
+import { getNodeKey } from './state-snapshots';
 
 const sameNodeAtUpdateStart = (
   editor: Editor,

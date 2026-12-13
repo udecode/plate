@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
-import { getSelectionGridInWindow } from '../core/state-view';
+import { getSelectionGridInWindow } from '../core/state-selection-queries';
 import type { NodeDecoration } from '../interfaces/decoration';
 import type { NodeKey } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';

@@ -7,6 +7,7 @@ import {
 import { cloneJson, jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
+import { runWithCohortObserverGuard } from '../../core/commit-observers';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
@@ -20,7 +21,6 @@ import { getEditorSessionRecords } from '../../core/owner-store';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { EditorReadOnlyError } from '../../core/refusal';
 import { schemaSetValuedResolver } from '../../core/schema-compiler/properties';
-import { runWithCohortObserverGuard } from '../../core/transaction-runner';
 import { createEditorView } from '../../editor-runtime-view';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import { type EditorLens, EditorLensError } from '../../interfaces/lens';

@@ -5,7 +5,7 @@ import type {
 import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { registerEditorTransactionGuard } from '../core/public-state';
+import { registerEditorTransactionGuard } from '../core/record-commit-enforcement';
 import {
   createSelectionBookmark,
   resolveSelectionBookmark,

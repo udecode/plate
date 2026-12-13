@@ -13,12 +13,12 @@ import { createScopedAnchor } from './anchor';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
 import { toInternalRoot } from './public-root';
-import { applyTransactionSpec } from './public-state';
 import {
   buildMultiRangeLandedSelection,
   withSharedPasteToken,
 } from './slice-fit';
 import { capturePasteLoss, notePasteLoss } from './slice-landing';
+import { applyTransactionSpec } from './transaction-spec';
 
 type ReplaceSliceInput = Readonly<{
   options?: Readonly<{ at?: TextTarget }>;

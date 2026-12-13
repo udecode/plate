@@ -5,12 +5,12 @@ import type {
   Value,
 } from '../interfaces/editor';
 import { getEditorCommitSnapshot } from './commit';
-import { getEditorRuntimeOwner } from './editor-runtime';
-import { runEditorObserver } from './lifecycle-error';
 import {
   getLastStartedCommit,
   runWithObserverDrainGuard,
-} from './public-state';
+} from './commit-observers';
+import { getEditorRuntimeOwner } from './editor-runtime';
+import { runEditorObserver } from './lifecycle-error';
 
 export type PublishedCommitListener<V extends Value = Value> = (
   commit: EditorCommit<V>,

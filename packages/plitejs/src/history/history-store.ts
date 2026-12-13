@@ -1,7 +1,7 @@
 import type { Editor, EditorSchemaIdentity, Value } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
-import type { EditorHistoryReplayReceipt } from '../core/public-state';
+import type { EditorHistoryReplayReceipt } from '../core/owner-store';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { History } from './history';

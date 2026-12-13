@@ -22,9 +22,9 @@ import {
 import { jsonEqual } from '../core/change/json';
 import type { DocumentSetPropertyResolver } from '../core/change/root-change';
 import { cloneFrozen } from '../core/clone';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import { getEditorDocumentValue } from '../core/public-state';
 import { recordOpsToJson } from '../core/record-store';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
 import { invertEffect } from '../core/transaction-values';

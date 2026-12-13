@@ -1,11 +1,11 @@
-import type {
-  AnyEditor as Editor,
-  EditorLevelsOptions,
-} from '../interfaces/editor';
 import {
   getSnapshot as editorGetSnapshot,
   isVoid as editorIsVoid,
   path as editorPath,
+} from '../core/editor-static-api';
+import type {
+  AnyEditor as Editor,
+  EditorLevelsOptions,
 } from '../interfaces/editor';
 import { LocationApi } from '../interfaces/location';
 import { type Node, NodeApi, type NodeEntry } from '../interfaces/node';

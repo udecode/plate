@@ -17,10 +17,7 @@ import {
 import { ensureFocusCaret } from '../../dom/plugin/dom-view-caret';
 import { ReactEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
-import {
-  type EditableDOMRuntime,
-  findMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableFocusMouseKernel } from './editing-kernel';
 import {
   isNativeDraggableTarget,
@@ -42,6 +39,7 @@ import {
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import type { EditableKernelTraceRuntime } from './runtime-kernel-trace';
 import type { RuntimeSelectionImportController } from './runtime-selection-engine';
 import { readRuntimeSelection } from './runtime-selection-state';

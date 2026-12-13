@@ -60,7 +60,9 @@ import { isAuthoredPreview } from './authored-runtime';
 import { getInternalDocumentRootChange } from './change/document-change';
 import { jsonEqual } from './change/json';
 import { ContentSlice } from './content-slice';
+import { getEditorDocumentValue } from './document-revisions';
 import { isDocumentView } from './document-view-read';
+import { withEditorUpdateRootScope } from './draft-selection';
 import { getEditorLifetime } from './editor-lifetime';
 import {
   type EditorRuntimeCarrier,
@@ -88,16 +90,12 @@ import {
   peekOwnerStore,
   type TransactionSnapshot,
   type TransactionToken,
+  hasOpenDraft,
 } from './owner-store';
 import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
-import {
-  getEditorDocumentValue,
-  hasOpenDraft,
-  registerEditorAdmissionCheck,
-  withEditorUpdateRootScope,
-} from './public-state';
+import { registerEditorAdmissionCheck } from './record-commit-enforcement';
 import { EditorRefusalError } from './refusal';
-import { getSnapshot } from './state-view';
+import { getSnapshot } from './state-snapshots';
 import {
   applyTransactionSpec,
   buildTransactionSpec,
@@ -107,7 +105,7 @@ import { defineUpdateAnnotation } from './transaction-values';
 import {
   getUpdateViewBinding,
   type UpdateViewBinding,
-} from './transaction-view';
+} from './tx-plugin-groups';
 import { isProposeOnlyEditor } from './view-presentation';
 import { isOwnerComposing, subscribeOwnerComposition } from './view-state';
 

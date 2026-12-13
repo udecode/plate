@@ -39,33 +39,61 @@ import assert from 'node:assert/strict';
 
 import { createAuthoredPlugin } from '../src/authored/authored';
 import { RootChange } from '../src/core/change/root-change';
-import {
-  isInCommandFrame,
-  runInEditorCommandFrame,
-} from '../src/core/command-frame';
+import { defineLiveCommand } from '../src/core/command-definition';
+import { runInEditorCommandFrame } from '../src/core/command-frame';
 import { getEditorCommitRest } from '../src/core/commit';
+import { runEditorCan } from '../src/core/editor-can';
+import {
+  getRuntimeActiveTransaction,
+  getRuntimeActiveUpdateView,
+} from '../src/core/editor-runtime';
+import {
+  registerEditorHistoryCoordinator,
+  subscribeEditorHistoryCoordinator,
+} from '../src/core/history-coordinator';
 import { setEditorLifecycleErrorSink } from '../src/core/lifecycle-error';
+import { isInCommandFrame } from '../src/core/owner-store';
 import {
   subscribeEditorNodeChange,
   subscribeEditorTextChange,
 } from '../src/core/plugin-registry';
+import { registerEditorTransactionGuard } from '../src/core/record-commit-enforcement';
+import { EditorRecordConstraintError } from '../src/core/record-constraints';
 import {
-  registerEditorTransactionGuard,
-  runEditorCan,
-} from '../src/core/transaction-runner';
-import { getActiveUpdateView } from '../src/core/transaction-view';
+  EditorRefusalError,
+  subscribeEditorRefusals,
+} from '../src/core/refusal';
+import { setTargetRuntime } from '../src/core/target-runtime';
+import { withTransactionDocumentChangeObserver } from '../src/core/transaction-step';
+import {
+  getActiveEditorTransaction,
+  getActiveUpdateView,
+} from '../src/core/transaction-view';
+import { hasBookmarksIn, mapBookThroughStep } from '../src/core/view-carets';
+import { mountViewPeer } from '../src/core/view-mount';
 import {
   setEditorReadOnly,
   subscribeOwnViewReadOnlyChange,
 } from '../src/core/view-state';
+import {
+  listenEditorDOMScope,
+  notifyEditorDOMScopeListeners,
+} from '../src/dom/plugin/dom-root-runtime';
+import {
+  publishDropIndicator,
+  subscribeDropIndicator,
+} from '../src/dom/utils/drop-indicator';
 import { history } from '../src/history/history-plugin';
 import {
   createEditor,
   createEditorView,
   defineCommand,
+  defineEffect,
+  defineIndex,
   defineLens,
   definePlugin,
   definePluginCompartment,
+  defineStateField,
   openSpeculativeLane,
   schema,
   SelectionApi,
@@ -1056,6 +1084,556 @@ const cases: readonly CaseEntry[] = [
       assert.ok(plainSel && SelectionApi.isText(plainSel));
       assert.equal(plainSel.anchor.root, 'sidebar');
       assert.equal(plainSel.focus.root, 'sidebar');
+    },
+  },
+  {
+    id: 'nested-live-command-rollback-and-coalesced-isolation',
+    light: true,
+    run: () => {
+      const probeEffect = defineEffect<string>({ key: 'probe.cancel' });
+      const cancellingLiveCmd = defineLiveCommand('test.cancelLive', {
+        plan: () => (tx) => {
+          tx.text.insert('CANCELLED', { at: { offset: 0, path: [0, 0] } });
+          tx.tags.add('history-skip');
+          tx.effects.emit(probeEffect, 'should-rollback');
+          return false;
+        },
+      });
+      const pluginChanges: string[] = [];
+      const observerChanges: string[] = [];
+      const watcherPlugin = definePlugin('watcher', {
+        effectTypes: [probeEffect],
+        on: {
+          transactionChange: ({ after }) => {
+            pluginChanges.push(
+              after.children[0].children
+                .map((c) => ('text' in c ? c.text : ''))
+                .join('')
+            );
+          },
+        },
+      });
+      const editor = createEditor({
+        initialValue: [p('hello')],
+        plugins: [watcherPlugin],
+      });
+
+      // Top-level cancelling live command leaves doc untouched and emits zero listeners
+      const topResult = editor.update.command(cancellingLiveCmd);
+
+      assert.equal(topResult, false);
+      assert.equal(editor.read.text.string([0]), 'hello');
+      assert.deepEqual(pluginChanges, []);
+
+      // Nested cancelling live command rolls back its partial writes and never leaks observers
+      let nestedResult: boolean | undefined;
+      let sawHistorySkipAfterRollback = false;
+      let effectsAfterRollback = -1;
+
+      editor.update((tx) => {
+        withTransactionDocumentChangeObserver(
+          editor,
+          ({ after }) => {
+            observerChanges.push(
+              after.children[0].children
+                .map((c) => ('text' in c ? c.text : ''))
+                .join('')
+            );
+          },
+          () => {
+            tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
+            nestedResult = tx.command(cancellingLiveCmd);
+            sawHistorySkipAfterRollback = tx.tags.has('history-skip');
+            effectsAfterRollback = tx.effects.all().length;
+          }
+        );
+      });
+
+      assert.equal(nestedResult, false);
+      assert.equal(editor.read.text.string([0]), 'hello!');
+      assert.equal(sawHistorySkipAfterRollback, false);
+      assert.equal(effectsAfterRollback, 0);
+      assert.ok(
+        !pluginChanges.some((text) => text.includes('CANCELLED')),
+        `LAW[TX-LIVE-ROLLBACK]: plugin transactionChange saw cancelled text: ${pluginChanges.join(', ')}`
+      );
+      assert.ok(
+        !observerChanges.some((text) => text.includes('CANCELLED')),
+        `LAW[TX-LIVE-ROLLBACK]: transactionChangeObserver saw cancelled text: ${observerChanges.join(', ')}`
+      );
+    },
+  },
+  {
+    id: 'command-registry-refusal-and-record-constraint-parity',
+    light: true,
+    run: () => {
+      const refusalCmd = defineCommand('test.refuse', {
+        build: () => {
+          throw new EditorRefusalError({ kind: 'denied' }, 'refused');
+        },
+      });
+      const constraintCmd = defineCommand('test.constraint', {
+        build: () => {
+          throw new EditorRecordConstraintError([
+            {
+              kind: 'required-field',
+              message: 'missing field',
+              recordId: 'r1',
+              recordSet: 'items',
+            },
+          ]);
+        },
+      });
+
+      const verifyPath = (
+        label: string,
+        editor: ReturnType<typeof createEditor>
+      ) => {
+        const refusals: unknown[] = [];
+        const off = subscribeEditorRefusals(editor, (refusal) => {
+          refusals.push(refusal);
+        });
+
+        try {
+          const refusedAnswer = editor.update.command(refusalCmd);
+
+          assert.equal(
+            refusedAnswer,
+            undefined,
+            `LAW[TX-CMD-REFUSAL]: ${label} must return undefined on EditorRefusalError`
+          );
+          assert.equal(
+            refusals.length,
+            1,
+            `LAW[TX-CMD-REFUSAL]: ${label} must publish refusal`
+          );
+
+          assert.throws(
+            () => editor.update.command(constraintCmd),
+            EditorRecordConstraintError,
+            `LAW[TX-CMD-CONSTRAINT]: ${label} must rethrow EditorRecordConstraintError`
+          );
+        } finally {
+          off();
+        }
+      };
+
+      // 1. Unframed without implicit target
+      verifyPath(
+        'unframed-no-implicit-target',
+        createEditor({ initialValue: [p('hello')] })
+      );
+
+      // 2. Unframed with implicit target runtime
+      const implicitEditor = createEditor({ initialValue: [p('hello')] });
+
+      setTargetRuntime(implicitEditor, {
+        read: () => ({
+          kind: 'text',
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 0, path: [0, 0] },
+        }),
+      } as unknown as Parameters<typeof setTargetRuntime>[1]);
+      verifyPath('unframed-with-implicit-target', implicitEditor);
+
+      // 3. Framed with authored command document
+      const authored = createAuthoredPlugin({
+        author: 'alice',
+        mode: 'suggesting',
+      });
+
+      verifyPath(
+        'framed-authored',
+        createEditor({ initialValue: [p('hello')], plugins: [authored] })
+      );
+    },
+  },
+  {
+    id: 'defer-spec-bookmarks-empty-root-bucket',
+    light: true,
+    run: () => {
+      const emptyBucketBook = {
+        marks: new Map(),
+        nodes: new Map([['main', new Map()]]),
+      };
+
+      assert.equal(
+        hasBookmarksIn(emptyBucketBook, 'main'),
+        false,
+        'LAW[TX-BOOK-EMPTY]: empty root bucket in CaretBook.nodes must report no bookmarks'
+      );
+
+      let keysCalled = false;
+      const mapped = mapBookThroughStep(emptyBucketBook, {
+        before: () => {
+          throw new Error('should not read before index for empty root bucket');
+        },
+        deletedRoots: [],
+        keys: () => {
+          keysCalled = true;
+          throw new Error(
+            'should not demand deferred runtimeIndexes for empty root bucket'
+          );
+        },
+        map: (selection) => selection,
+        roots: [['main', RootChange.empty(0)]],
+      });
+
+      assert.equal(keysCalled, false);
+      assert.equal(mapped, emptyBucketBook);
+    },
+  },
+  {
+    id: 'active-transaction-view-scoping',
+    light: true,
+    run: () => {
+      const editor = createEditor({
+        initialValue: {
+          children: [
+            p('main-keep', { secret: false }),
+            p('main-hide', { secret: true }),
+          ],
+          roots: {
+            aside: [p('aside-initial')],
+          },
+        },
+      });
+      const asideView = createEditorView(editor, { root: 'aside' });
+      const lens = defineLens({
+        blocks: {
+          where: (block) => !(block as Record<string, unknown>).secret,
+        },
+      });
+      const lensView = createEditorView(editor, { lens });
+
+      let asideRootFromActiveTx: unknown;
+      let asideRootFromRuntimeTx: unknown;
+      let asideChildrenFromActiveUpdateView = '';
+      let lensBlockCountInOwnerUpdate = -1;
+      let lensBlockCountInLensUpdate = -1;
+
+      editor.update(() => {
+        const activeAside = getActiveEditorTransaction(asideView);
+        const runtimeAside = getRuntimeActiveTransaction(asideView);
+        const runtimeAsideUpdate = getRuntimeActiveUpdateView(asideView);
+        const activeLens = getActiveEditorTransaction(lensView);
+
+        assert.ok(
+          activeAside,
+          'LAW[TX-VIEW-SCOPE]: active tx for root view must exist'
+        );
+        assert.ok(
+          runtimeAside,
+          'LAW[TX-VIEW-SCOPE]: runtime active tx for root view must exist'
+        );
+        assert.ok(
+          runtimeAsideUpdate,
+          'LAW[TX-VIEW-SCOPE]: runtime active update view must exist'
+        );
+        assert.ok(
+          activeLens,
+          'LAW[TX-VIEW-SCOPE]: active tx for lens view must exist'
+        );
+
+        asideRootFromActiveTx = activeAside.view.root();
+        asideRootFromRuntimeTx = runtimeAside.view.root();
+        asideChildrenFromActiveUpdateView = runtimeAsideUpdate.text.string([0]);
+        lensBlockCountInOwnerUpdate = activeLens.children().length;
+
+        activeAside.text.insert('!', { at: { offset: 13, path: [0, 0] } });
+      });
+
+      assert.equal(asideRootFromActiveTx, 'aside');
+      assert.equal(asideRootFromRuntimeTx, 'aside');
+      assert.equal(asideChildrenFromActiveUpdateView, 'aside-initial');
+      assert.equal(lensBlockCountInOwnerUpdate, 1);
+      assert.equal(editor.read.text.string([0]), 'main-keep');
+      assert.equal(asideView.read.text.string([0]), 'aside-initial!');
+
+      lensView.update(() => {
+        const activeLens = getActiveUpdateView(lensView);
+        const runtimeLens = getRuntimeActiveTransaction(lensView);
+
+        assert.ok(activeLens);
+        assert.ok(runtimeLens);
+        lensBlockCountInLensUpdate = activeLens.children().length;
+        assert.equal(runtimeLens.children().length, 1);
+      });
+
+      assert.equal(lensBlockCountInLensUpdate, 1);
+    },
+  },
+  {
+    id: 'live-set-listener-isolation',
+    light: true,
+    run: () => {
+      const editor = createEditor({ initialValue: [p('hello')] });
+      const errors: EditorLifecycleError[] = [];
+
+      setEditorLifecycleErrorSink(editor, (err) => {
+        errors.push(err);
+      });
+
+      // 1. mountViewPeer isolates throwing listener and respects re-entrant unsubscribe
+      const peerViewA = createEditorView(editor);
+      const peerViewB = createEditorView(editor);
+      const peerCalls: string[] = [];
+      let releaseB: (() => void) | null = null;
+      const releaseA = mountViewPeer(peerViewA, () => {
+        peerCalls.push('A-throw');
+        throw new Error('peer-boom');
+      });
+      const releaseC = mountViewPeer(peerViewA, (hasPeers) => {
+        peerCalls.push(`C:${hasPeers}`);
+        releaseB?.();
+      });
+
+      releaseB = mountViewPeer(peerViewB, (hasPeers) => {
+        peerCalls.push(`B:${hasPeers}`);
+      });
+
+      assert.ok(
+        peerCalls.includes('A-throw') && peerCalls.includes('C:true'),
+        'LAW[TX-OBS-002]: mountViewPeer must isolate throwing listeners and notify remaining listeners'
+      );
+      releaseA();
+      releaseB();
+      releaseC();
+
+      // 2. DOM scope listener isolation + re-entrant unsubscribe
+      const domCalls: string[] = [];
+      let offDom3: (() => void) | null = null;
+      const offDom1 = listenEditorDOMScope(editor, () => {
+        domCalls.push('dom1');
+        offDom3?.();
+        throw new Error('dom-scope-boom');
+      });
+      const offDom2 = listenEditorDOMScope(editor, () => {
+        domCalls.push('dom2');
+      });
+
+      offDom3 = listenEditorDOMScope(editor, () => {
+        domCalls.push('dom3');
+      });
+      notifyEditorDOMScopeListeners(editor);
+      assert.deepEqual(
+        domCalls,
+        ['dom1', 'dom2'],
+        'LAW[TX-OBS-002]: notifyEditorDOMScopeListeners must isolate throws and skip unsubscribed listeners'
+      );
+      offDom1();
+      offDom2();
+
+      // 3. Drop indicator listener isolation + re-entrant unsubscribe
+      const dropCalls: string[] = [];
+      let offDrop3: (() => void) | null = null;
+      const offDrop1 = subscribeDropIndicator(editor, () => {
+        dropCalls.push('drop1');
+        offDrop3?.();
+        throw new Error('drop-boom');
+      });
+      const offDrop2 = subscribeDropIndicator(editor, () => {
+        dropCalls.push('drop2');
+      });
+
+      offDrop3 = subscribeDropIndicator(editor, () => {
+        dropCalls.push('drop3');
+      });
+      publishDropIndicator(editor, {
+        line: { height: 2, left: 0, top: 0, width: 10 },
+        placement: 'before',
+        target: [0],
+      });
+      assert.deepEqual(
+        dropCalls,
+        ['drop1', 'drop2'],
+        'LAW[TX-OBS-002]: publishDropIndicator must isolate throws and skip unsubscribed listeners'
+      );
+      publishDropIndicator(editor, null);
+      offDrop1();
+      offDrop2();
+
+      // 4. History coordinator listener isolation
+      const coordCalls: string[] = [];
+      const offCoord1 = subscribeEditorHistoryCoordinator(editor, () => {
+        coordCalls.push('coord1');
+        throw new Error('coord-boom');
+      });
+      const offCoord2 = subscribeEditorHistoryCoordinator(editor, () => {
+        coordCalls.push('coord2');
+      });
+      const unbindCoord = registerEditorHistoryCoordinator(editor, {
+        canRun: () => false,
+        dispatchControl: () => false,
+        dispatchFromEditable: () => false,
+        isBusy: () => false,
+        subscribe: () => () => {},
+      });
+
+      assert.deepEqual(
+        coordCalls,
+        ['coord1', 'coord2'],
+        'LAW[TX-OBS-002]: history coordinator listener fanout must isolate throws'
+      );
+      unbindCoord();
+      offCoord1();
+      offCoord2();
+
+      assert.ok(
+        errors.length >= 4,
+        `LAW[TX-OBS-002]: expected >= 4 routed lifecycle errors, got ${errors.length}`
+      );
+    },
+  },
+  {
+    id: 'nested-live-rollback-and-view-root-routing',
+    light: true,
+    run: () => {
+      // 1. Cancelled nested live command rolls back coalesced stateField effects,
+      //    preserves enclosing tx.anchor, and invalidates tx.index draftCache.
+      const labelField = defineStateField<string>({
+        apply: (value) => value,
+        create: () => 'init',
+        key: 'txInv.labelField',
+      });
+      const totalCharsIndex = defineIndex('txInv.totalChars', {
+        compute: (ctx) =>
+          ctx.nodes
+            .byType('paragraph')
+            .map((entry) =>
+              entry.node.children
+                .map((c) => ('text' in c ? c.text : ''))
+                .join('')
+            )
+            .join('').length,
+      });
+      const mutatingCancelCmd = defineLiveCommand('txInv.mutatingCancel', {
+        plan: () => (tx) => {
+          tx.setField(labelField, 'inner-cancelled');
+          tx.text.insert('PREFIX_', { at: { offset: 0, path: [0, 0] } });
+          const innerAnchor = tx.anchor({ offset: 1, path: [0, 0] });
+
+          assert.ok(innerAnchor.resolve());
+          assert.equal(tx.index(totalCharsIndex), 'PREFIX_hello'.length);
+
+          return false;
+        },
+      });
+      const editor = createEditor({
+        initialValue: [p('hello')],
+        plugins: [
+          definePlugin('txInv.rollbackPlugin', {
+            stateFields: [labelField],
+          }),
+        ],
+      });
+
+      let outerAnchor: ReturnType<
+        NonNullable<ReturnType<typeof getActiveEditorTransaction>>['anchor']
+      > | null = null;
+      let indexAfterCancel = -1;
+
+      editor.update((tx) => {
+        tx.setField(labelField, 'outer-kept');
+        outerAnchor = tx.anchor({ offset: 2, path: [0, 0] });
+        const applied = tx.command(mutatingCancelCmd);
+
+        assert.equal(applied, false);
+        assert.equal(
+          tx.text.string([]),
+          'hello',
+          'LAW[TX-LIVE-001]: cancelled nested live command must roll back document text'
+        );
+        indexAfterCancel = tx.index(totalCharsIndex);
+        assert.deepEqual(
+          outerAnchor.resolve(),
+          { offset: 2, path: [0, 0] },
+          'LAW[TX-LIVE-002]: cancelled nested live command must preserve enclosing tx.anchor'
+        );
+        // Subsequent outer edit must still map the preserved enclosing anchor.
+        tx.text.insert('X', { at: { offset: 0, path: [0, 0] } });
+        assert.deepEqual(
+          outerAnchor.resolve(),
+          { offset: 3, path: [0, 0] },
+          'LAW[TX-LIVE-002]: preserved enclosing anchor must keep mapping subsequent outer edits'
+        );
+      });
+
+      assert.equal(
+        indexAfterCancel,
+        'hello'.length,
+        'LAW[TX-LIVE-003]: rollbackDraft must bump draftEpoch/mutationVersion so tx.index never returns stale cancelled cache'
+      );
+      assert.equal(
+        editor.read.getField(labelField),
+        'outer-kept',
+        'LAW[TX-LIVE-004]: cancelled nested live command must restore coalesced stateField effects instead of leaking or truncating outer effects'
+      );
+      assert.equal(editor.read.text.string([]), 'Xhello');
+
+      // 2. EditorRecordConstraintError from top-level command publishes refusal exactly once.
+      const constraintCmd = defineCommand('txInv.constraintBoom', {
+        build: () => {
+          throw new EditorRecordConstraintError([
+            {
+              kind: 'required-field',
+              message: 'missing field',
+              recordId: 'r1',
+              recordSet: 'items',
+            },
+          ]);
+        },
+      });
+      const editorWithConstraint = createEditor({
+        initialValue: [p('hello')],
+      });
+      let constraintRefusals = 0;
+      const offConstraintRefusal = subscribeEditorRefusals(
+        editorWithConstraint,
+        () => {
+          constraintRefusals += 1;
+        }
+      );
+
+      assert.throws(() => {
+        editorWithConstraint.update.command(constraintCmd);
+      }, EditorRecordConstraintError);
+      assert.equal(
+        constraintRefusals,
+        1,
+        'LAW[TX-REFUSAL-001]: EditorRecordConstraintError must publish refusal exactly once'
+      );
+      offConstraintRefusal();
+
+      // 3. Key-routed write from a named-root view preserves the routed root (main)
+      //    instead of re-pinning scope.root (aside).
+      const multiEditor = createEditor({
+        initialValue: {
+          children: [p('main-block', { id: 'm-0' })],
+          roots: {
+            aside: [p('aside-block', { id: 'a-0' })],
+          },
+        },
+      });
+      const asideView = createEditorView(multiEditor, { root: 'aside' });
+      const mainKey = multiEditor.read.key([0]);
+
+      assert.ok(mainKey);
+      asideView.update((tx) => {
+        tx.blocks.set({ align: 'right' }, { at: mainKey });
+      });
+      assert.equal(
+        (multiEditor.read.children()[0] as Record<string, unknown>).align,
+        'right',
+        'LAW[TX-VIEW-ROOT-001]: key-routed write from named-root view must target routed root'
+      );
+      assert.equal(
+        (asideView.read.children()[0] as Record<string, unknown>).align,
+        undefined,
+        'LAW[TX-VIEW-ROOT-001]: key-routed write to main must not mutate aside'
+      );
+
+      assertReached('nested-live-rollback-and-view-root-routing', true);
     },
   },
   {

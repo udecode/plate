@@ -28,7 +28,7 @@ import {
 import { readEditorSyncPolicy } from '../../core/sync-runtime';
 import { runTrustedUpdate } from '../../core/transaction-runner';
 import type { SpeculativeUpdate } from '../../core/update-policy';
-import { getViewAuthor, isProposeOnlyView } from '../../editor-runtime-view';
+import { getViewAuthor, isProposeOnlyView } from '../../core/view-scope';
 import { isEditor } from '../../editor/is-editor';
 import type { AnyEditor } from '../../interfaces/editor';
 import {

@@ -7,11 +7,9 @@ import type {
 import type { AnyEditor as Editor } from '../interfaces/editor';
 import { normalizeNodeMatch } from '../utils/node-match';
 import { isEditorContent } from './content';
-import {
-  getCorrectionUpdateView,
-  getMutationVersion,
-  withDraftSource,
-} from './public-state';
+import { getMutationVersion } from './owner-store';
+import { withDraftSource } from './recorded-draft';
+import { getCorrectionUpdateView } from './transaction-view';
 
 const COMPILED_CORRECTION_MATCH = new WeakMap<
   EditorCorrection,

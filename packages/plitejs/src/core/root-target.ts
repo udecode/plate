@@ -1,10 +1,10 @@
-import { getViewPresentation } from '../editor-runtime-view';
 import type {
   Editor,
   EditorCommit,
   NamedRootKey,
   RootKey,
 } from '../interfaces/editor';
+import { getBaseCallRoot } from './draft-selection';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -12,9 +12,10 @@ import {
   type InternalEditorRuntime,
 } from './editor-runtime';
 import { notifyObservers } from './lifecycle-error';
-import { getBaseCallRoot, subscribeEditorViewState } from './public-state';
 import { getCaretOwner } from './view-carets';
+import { getViewPresentation } from './view-presentation';
 import type { ViewPresentation } from './view-presentation';
+import { subscribeEditorViewState } from './view-state';
 import { countCoreWork } from './work';
 
 export type RootTarget = Readonly<{ shown: boolean; view: Editor }>;

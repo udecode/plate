@@ -22,16 +22,17 @@ import {
 import { getCompiledEditorSchemaFromApi } from './editor-schema';
 import { limitSliceToLength, sliceFitsLength } from './insert-limit';
 import { renewCopy, type RenewedCopy } from './landed-names';
+import { capturePasteLoss, notePasteLoss } from './owner-store';
 import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
+import { executeEditorRead } from './read-registry';
+import { dissolveOpenEndMatter } from './slice-end-matter';
 import {
   fitSliceAtSite,
   isPlainTextSliceFitSite,
   readAtSliceFitSite,
   resolveSliceFitSite,
   type SliceFitSite,
-} from './public-state';
-import { executeEditorRead } from './read-registry';
-import { dissolveOpenEndMatter } from './slice-end-matter';
+} from './slice-fit';
 import { identityKeysOf, replacesEmptyBlockHead } from './slice-fit/edge-plan';
 import type { FitLanding } from './slice-fit/provenance';
 import type { RenewedContentSlice } from './slice-identities';
@@ -294,53 +295,7 @@ export const writePaste = (
   );
 };
 
-const PASTE_LOSS_NOTES = new WeakMap<object, { lossy: boolean }>();
-
-/** @internal */
-export const notePasteLoss = (editor: EditorRuntimeCarrier, lossy: boolean) => {
-  const note = PASTE_LOSS_NOTES.get(getEditorRuntimeOwner(editor));
-
-  if (note) note.lossy = lossy;
-};
-
-/** @internal */
-export const withoutPasteLossNotes = <T>(
-  editor: EditorRuntimeCarrier,
-  fn: () => T
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const outer = PASTE_LOSS_NOTES.get(owner);
-
-  if (outer === undefined) return fn();
-
-  PASTE_LOSS_NOTES.delete(owner);
-  try {
-    return fn();
-  } finally {
-    PASTE_LOSS_NOTES.set(owner, outer);
-  }
-};
-
-/** @internal */
-export const capturePasteLoss = <T>(
-  editor: EditorRuntimeCarrier,
-  evaluate: () => T
-): Readonly<{ lossy: boolean; result: T }> => {
-  const owner = getEditorRuntimeOwner(editor);
-  const outer = PASTE_LOSS_NOTES.get(owner);
-  const note = { lossy: false };
-
-  PASTE_LOSS_NOTES.set(owner, note);
-
-  try {
-    const result = evaluate();
-
-    return { lossy: note.lossy, result };
-  } finally {
-    if (outer) PASTE_LOSS_NOTES.set(owner, outer);
-    else PASTE_LOSS_NOTES.delete(owner);
-  }
-};
+export { capturePasteLoss, notePasteLoss };
 
 /** @internal */
 export const captureSliceLanding = (

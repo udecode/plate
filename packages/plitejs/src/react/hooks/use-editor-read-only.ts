@@ -14,11 +14,11 @@ import {
   getEditorRuntimeRoot,
 } from '../../core/editor-runtime';
 import { toPublicRoot } from '../../core/public-root';
+import type { ViewLockScope } from '../../core/view-scope';
 import {
   getActiveCaretRoot,
   subscribeActiveCaretRoot,
-} from '../../core/public-state';
-import type { ViewLockScope } from '../../editor-runtime-view';
+} from '../../core/view-state';
 import { PliteEditingAreaContext } from '../context';
 import { useOptionalEditorContext } from './use-editor-context';
 import { useOptionalEditorViewState } from './use-editor-view-state';

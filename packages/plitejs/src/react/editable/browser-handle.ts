@@ -48,10 +48,7 @@ import {
   readPliteViewSelection,
   writePliteViewSelection,
 } from '../view-selection';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   beginEditableEventFrame,
   type EditableCommand,
@@ -75,6 +72,7 @@ import {
   setEditableSelectionOrigin,
 } from './input-state';
 import type { EditableInputController } from './input-state';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import {
   applyEditableCommand,
   shouldForceRenderAfterModelOwnedHistory,

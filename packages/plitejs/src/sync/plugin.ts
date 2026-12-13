@@ -8,12 +8,7 @@ import { isBranchEditor } from '../core/editor-lifetime';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
 import { definePlugin } from '../core/plugin';
-import {
-  notifyEditorAdmissionChange,
-  notifyOwnerReadOnlyContributors,
-  registerEditorAdmissionCheck,
-  registerOwnerReadOnlyContributor,
-} from '../core/public-state';
+import { registerEditorAdmissionCheck } from '../core/record-commit-enforcement';
 import { EditorRefusalError } from '../core/refusal';
 import {
   bindSharedRoom,
@@ -31,7 +26,12 @@ import {
   type SyncStoppedReason,
 } from '../core/sync-runtime';
 import { refuseWritePolicy } from '../core/view-presentation';
-import { getViewAuthor, isProposeOnlyView } from '../editor-runtime-view';
+import { getViewAuthor, isProposeOnlyView } from '../core/view-scope';
+import {
+  notifyEditorAdmissionChange,
+  notifyOwnerReadOnlyContributors,
+  registerOwnerReadOnlyContributor,
+} from '../core/view-state';
 import type { AnyEditor } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import {

@@ -1,13 +1,13 @@
+import {
+  getSnapshot as editorGetSnapshot,
+  levels as editorLevels,
+  path as editorPath,
+} from '../core/editor-static-api';
 import { LocationApi } from '../interfaces';
 import type {
   AnyEditor,
   EditorAboveOptions,
   EditorStaticApi,
-} from '../interfaces/editor';
-import {
-  getSnapshot as editorGetSnapshot,
-  levels as editorLevels,
-  path as editorPath,
 } from '../interfaces/editor';
 import { type Ancestor, NodeApi, type NodeMatch } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

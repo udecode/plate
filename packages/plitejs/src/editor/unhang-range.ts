@@ -1,6 +1,4 @@
 import { getEditorSchema } from '../core/editor-runtime';
-import { NodeApi } from '../interfaces';
-import type { EditorStaticApi, NamedRootKey } from '../interfaces/editor';
 import {
   above as editorAbove,
   after as editorAfter,
@@ -8,7 +6,9 @@ import {
   isBlock as editorIsBlock,
   point as editorPoint,
   void as editorVoid,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { NodeApi } from '../interfaces';
+import type { EditorStaticApi, NamedRootKey } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { RangeApi } from '../interfaces/range';

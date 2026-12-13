@@ -1,11 +1,11 @@
 import { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
 import type { DocumentChange } from '../core/document-change';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getViewLensSession } from '../core/lens-host';
 import type { LensSession } from '../core/lens-runtime';
 import { getEditorSessionRecords } from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import { getEditorDocumentValue } from '../core/public-state';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import { lookupElementId } from '../core/unique-directory';
 import type {

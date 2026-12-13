@@ -13,6 +13,7 @@ import {
   defineStateField,
   EditorLensError,
   getEditorRuntimeOwner,
+  isEditor,
   property,
   schema,
   SelectionApi,
@@ -26,7 +27,8 @@ import {
   translatePointBetweenViews,
   translateRangeBetweenViews,
 } from '../src/core/lens-host';
-import { getLiveSelection } from '../src/core/state-view';
+import { getLiveSelection } from '../src/core/state-live-queries';
+import { getActiveEditorTransaction } from '../src/core/transaction-view';
 import { history } from '../src/history';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
@@ -1290,6 +1292,265 @@ runCase('non-zero-start-offset-lens-parity', () => {
   assertReached('lens-past-zero-commands-and-fragment', true);
 
   ed.destroy();
+});
+
+// 8. Lens confinement, named-root active tx, expired tx sealing, passthrough fields, and hoisted subtree replace
+runCase('lens-confinement-and-write-hardening', () => {
+  // 8a. Root [] node confinement never leaks canonical owner Editor
+  const ed = makeSeededEditor(7, 'A');
+  const view = createEditorView(ed, { lens: narrowedLens });
+
+  const readRoot = view.read.nodes.get([]);
+
+  assert.ok(readRoot);
+  assert.notEqual(readRoot[0], ed);
+  assert.equal(isEditor(readRoot[0]), false);
+
+  view.update((tx) => {
+    const seen: unknown[] = [];
+    const txRoot = tx.nodes.get([]);
+    const entries = [
+      ...tx.nodes.entries({
+        at: [],
+        match: (node) => {
+          seen.push(node);
+
+          return true;
+        },
+      }),
+    ];
+    const parent = tx.nodes.parent([0]);
+
+    for (const candidate of [
+      txRoot?.[0],
+      entries[0]?.[0],
+      parent?.[0],
+      ...seen,
+    ]) {
+      assert.notEqual(candidate, ed);
+      assert.equal(isEditor(candidate), false);
+    }
+  });
+
+  // 8b. Expired lens tx throws on every write method (including early-return/no-op shapes)
+  //     and never mutates a subsequent owner update.
+  let leakedTx: ReturnType<typeof getActiveEditorTransaction> = null;
+
+  view.update((tx) => {
+    leakedTx = tx;
+  });
+  assert.ok(leakedTx);
+  const expired = leakedTx;
+
+  const assertExpired = (fn: () => void) => {
+    assert.throws(fn, /editor transaction is no longer active/);
+  };
+
+  assertExpired(() => expired.selection.set(null));
+  assertExpired(() => expired.selection.collapse());
+  assertExpired(() => expired.nodes.move(undefined));
+  assertExpired(() => expired.nodes.replaceChildren([], {}));
+  assertExpired(() =>
+    expired.text.insert('leak', { at: { offset: 0, path: [0, 0] } })
+  );
+
+  const beforeSubsequent = ed.read.text.string([]);
+
+  ed.update(() => {
+    assertExpired(() => expired.selection.set(null));
+    assertExpired(() =>
+      expired.text.insert('leak', { at: { offset: 0, path: [0, 0] } })
+    );
+  });
+  assert.equal(ed.read.text.string([]), beforeSubsequent);
+
+  // 8c. Named-root getActiveEditorTransaction(asideLensView) writes to aside (not main)
+  const namedEd = createEditor({
+    initialValue: {
+      children: [
+        {
+          audience: 'secret',
+          children: [{ text: 'MainSecret' }],
+          id: 'ms',
+          type: 'p',
+        },
+        {
+          audience: 'public',
+          children: [{ text: 'MainPub' }],
+          id: 'mp',
+          type: 'p',
+        },
+      ],
+      roots: {
+        aside: [
+          {
+            audience: 'public',
+            children: [{ text: 'AsidePub' }],
+            id: 'ap',
+            type: 'p',
+          },
+        ],
+      },
+    } as any,
+    plugins: [envPlugin],
+  });
+  const asideLensView = createEditorView(namedEd, {
+    lens: defineLens({
+      blocks: {
+        where: (b) => (b as { audience?: string }).audience === 'public',
+      },
+      roots: { allow: ['main', 'aside'] },
+    }),
+    root: 'aside',
+  });
+
+  namedEd.update(() => {
+    const activeAsideTx = getActiveEditorTransaction(asideLensView);
+
+    assert.ok(activeAsideTx);
+    activeAsideTx.text.insert('!', { at: { offset: 0, path: [0, 0] } });
+  });
+  assert.equal(asideLensView.read.text.string([0]), '!AsidePub');
+  assert.equal(namedEd.read.text.string([0]), 'MainSecret');
+  assert.equal(namedEd.read.text.string([1]), 'MainPub');
+
+  // 8d. Passthrough stateFields lens reads local field values on view.read and tx.getField
+  const localField = defineStateField<string>({
+    apply: (v) => v,
+    create: () => 'base',
+    key: 'lensInv.passthroughField',
+  });
+  const passEd = createEditor({
+    initialValue: [{ children: [{ text: 'hi' }], id: 'p0', type: 'p' }] as any,
+    plugins: [
+      definePlugin('lensInv.passPlugin', { stateFields: [localField] }),
+    ],
+  });
+
+  passEd.update((tx) => {
+    tx.setField(localField, 'updated-local');
+  });
+  const passView = createEditorView(passEd, {
+    lens: defineLens({ stateFields: 'passthrough' }),
+  });
+
+  assert.equal(passView.read.getField(localField), 'updated-local');
+  passView.update((tx) => {
+    assert.equal(tx.getField(localField), 'updated-local');
+  });
+
+  // 8e. Hoisted container subtree tx.value.replace replaces container children
+  //     when hiddenIndices is empty and still refuses when hidden children exist.
+  const boxSchema = definePlugin('lensInv.boxSchema', {
+    schema: {
+      elements: {
+        box: {
+          content: schema.content.types(['p'], {
+            default: { type: 'p' },
+            min: 1,
+          }),
+        },
+        p: { content: schema.content.text() },
+      },
+      root: schema.content.types(['p', 'box'], {
+        default: { type: 'p' },
+        min: 1,
+      }),
+    },
+  });
+  const hoistEd = createEditor({
+    initialValue: [
+      { children: [{ text: 'outside' }], id: 'out', type: 'p' },
+      {
+        children: [
+          { children: [{ text: 'in-1' }], id: 'in1', type: 'p' },
+          { children: [{ text: 'in-2' }], id: 'in2', type: 'p' },
+        ],
+        id: 'ctr',
+        type: 'box',
+      },
+    ] as any,
+    plugins: [boxSchema],
+  });
+  const hoistView = createEditorView(hoistEd, {
+    lens: defineLens({
+      blocks: { hoist: { id: 'ctr', mode: 'container' } },
+    }),
+  });
+
+  hoistView.update((tx) => {
+    tx.value.replace([
+      { children: [{ text: 'replaced-in' }], id: 'in3', type: 'p' } as any,
+    ]);
+  });
+  assert.equal(hoistView.read.text.string([]), 'replaced-in');
+  assert.equal(hoistEd.read.text.string([0]), 'outside');
+
+  const hiddenHoistEd = createEditor({
+    initialValue: [
+      {
+        children: [
+          { children: [{ text: 'vis' }], id: 'v1', type: 'p' },
+          { children: [{ text: 'hid' }], id: 'h1', type: 'p' },
+        ],
+        id: 'ctr',
+        type: 'box',
+      },
+    ] as any,
+    plugins: [boxSchema],
+  });
+  const hiddenHoistView = createEditorView(hiddenHoistEd, {
+    lens: defineLens({
+      blocks: {
+        hoist: { id: 'ctr', mode: 'container' },
+        where: (b) => b.id !== 'h1',
+      },
+    }),
+  });
+
+  assert.throws(() => {
+    hiddenHoistView.update((tx) => {
+      tx.value.replace([
+        { children: [{ text: 'x' }], id: 'x', type: 'p' } as any,
+      ]);
+    });
+  }, EditorLensError);
+
+  // 8f. prepareTail unsets undefined properties cleanly in lens nodes.set
+  const propEd = createEditor({
+    initialValue: [
+      {
+        audience: 'public',
+        children: [{ text: 'styled' }],
+        id: 'st1',
+        tag: 'draft',
+        type: 'p',
+      },
+    ] as any,
+  });
+  const propView = createEditorView(propEd, {
+    lens: defineLens({
+      blocks: {
+        where: (b) => (b as { audience?: string }).audience === 'public',
+      },
+    }),
+  });
+
+  propView.update((tx) => {
+    tx.nodes.set({ tag: undefined }, { at: [0] });
+  });
+  assert.equal(
+    'tag' in (propEd.read.children()[0] as Record<string, unknown>),
+    false
+  );
+
+  ed.destroy();
+  namedEd.destroy();
+  passEd.destroy();
+  hoistEd.destroy();
+  hiddenHoistEd.destroy();
+  propEd.destroy();
+  assertReached('lens-confinement-and-write-hardening', true);
 });
 
 console.log(

@@ -13,6 +13,9 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor, RootKey } from '../interfaces/editor';
+import { type Path, PathApi } from '../interfaces/path';
+import { MAIN_ROOT_KEY, stripLocationRoots } from '../internal/root-location';
+import { getEditorSchema } from './editor-runtime';
 import {
   above as editorAbove,
   isBlock as editorIsBlock,
@@ -20,10 +23,7 @@ import {
   isStart as editorIsStart,
   point as editorPoint,
   range as editorRange,
-} from '../interfaces/editor';
-import { type Path, PathApi } from '../interfaces/path';
-import { MAIN_ROOT_KEY, stripLocationRoots } from '../internal/root-location';
-import { getEditorSchema } from './editor-runtime';
+} from './editor-static-api';
 import { type NodeWriteVetoInput, vetoesWrite } from './node-write-veto';
 import { hasNonWritableAt } from './non-writable';
 

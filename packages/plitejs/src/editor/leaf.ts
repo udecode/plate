@@ -1,5 +1,5 @@
+import { path as editorPath } from '../core/editor-static-api';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { path as editorPath } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 
 export const leaf: EditorStaticApi['leaf'] = (editor, at, options = {}) => {

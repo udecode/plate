@@ -11,8 +11,8 @@ import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
 } from '../core/editor-runtime';
-import { subscribeEditorViewState } from '../core/public-state';
 import { subscribeShownViewUse } from '../core/root-target';
+import { subscribeEditorViewState } from '../core/view-state';
 import {
   createViewportRect,
   EDITOR_TO_ELEMENT,

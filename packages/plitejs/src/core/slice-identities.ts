@@ -13,17 +13,16 @@ import {
 } from '../internal/root-location';
 import { ContentSlice } from './content-slice';
 import { rewriteContentRootReferences } from './content-slice-roots';
+import { getUpdateStartValue } from './draft-selection';
 import { getEditorSchema } from './editor-runtime';
 import { contentProgramsEqual } from './editor-schema';
 import {
   getActiveDocumentChangeBuilder,
   getTransactionSnapshot,
-  getUpdateStartValue,
-  nextCopiedRootName,
-  takenRootNames,
-} from './public-state';
+} from './owner-store';
 import type { CompiledSchemaContentProgram } from './schema-compiler';
 import { isBoundToSharedRoom } from './shared-room';
+import { nextCopiedRootName, takenRootNames } from './slice-fit';
 
 export type RenewedRoot = Readonly<{
   landsAs: string;

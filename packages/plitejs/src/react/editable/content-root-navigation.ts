@@ -11,9 +11,10 @@ import {
   SelectionApi,
   type RootKey,
 } from '../..';
-import { asSelectionMotion } from '../../core/public-state';
+import { asSelectionMotion } from '../../core/draft-selection';
 import { readRootContentTarget } from '../../core/root-target';
 import { setShownSelectionAsView } from '../../core/view-carets';
+import { getOwnViewPresentation } from '../../core/view-presentation';
 import { isDOMNode } from '../../dom';
 import {
   isFocusRequestedElsewhere,
@@ -24,7 +25,6 @@ import {
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
 import { containsShadowAware } from '../../dom/utils/dom';
-import { getOwnViewPresentation } from '../../editor-runtime-view';
 import type { EditorSelectionTarget } from '../../interfaces/editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { readRootChildren } from '../root-key';
@@ -90,9 +90,9 @@ import {
   isPointOnVisualBoundaryLine,
   resolveVerticalNavigationPoint,
 } from './content-root-vertical-geometry';
-import { findMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { scheduleEditableDOMSelectionClear } from './input-state';
 import { getLineBoundaryPoint } from './line-boundary';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import {
   after as editorAfter,
   failInvariant,

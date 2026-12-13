@@ -2,17 +2,16 @@ import {
   refusesReadOnlyNodeSelection,
   refusesReadOnlyWrite,
 } from '../editor/element-read-only';
-import {
-  type ContentSlice,
-  type EditorCommand,
-  type EditorCommandPlace,
-  type EditorStateView,
-  type EditorToggleBlockOptions,
-  type EditorToggleMarkOptions,
-  type EditorTransactionSpecBuilder,
-  type NodeTarget,
-  type TextTarget,
-  void as editorVoid,
+import type {
+  ContentSlice,
+  EditorCommand,
+  EditorCommandPlace,
+  EditorStateView,
+  EditorToggleBlockOptions,
+  EditorToggleMarkOptions,
+  EditorTransactionSpecBuilder,
+  NodeTarget,
+  TextTarget,
 } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
 import {
@@ -69,6 +68,14 @@ import {
   writeComposedText,
 } from './composition-stamp';
 import { ContentSlice as ContentSliceValue } from './content-slice';
+import {
+  getCurrentMarks,
+  getCurrentSelection,
+  getSetSite,
+  getTypedMarks,
+} from './draft-selection';
+import { void as editorVoid } from './editor-static-api';
+import { peekImplicitTarget } from './implicit-target';
 import { limitTextInsert } from './insert-limit';
 import { toLensViewSelection } from './lens-host';
 import {
@@ -78,14 +85,9 @@ import {
   replaceSelectedBlocks,
 } from './node-selection';
 import {
-  getCurrentMarks,
-  getCurrentSelection,
   getEditorUpdateRoot,
-  getSetSite,
-  getTypedMarks,
-  peekImplicitTarget,
   withHistoryTextInsertIntent,
-} from './public-state';
+} from './owner-store';
 import { fanoutMultiRangeReplaceSlice } from './replace-slice-fanout';
 import { refuseCrossing } from './set-root';
 import { notePasteLoss, planPaste, writePaste } from './slice-landing';

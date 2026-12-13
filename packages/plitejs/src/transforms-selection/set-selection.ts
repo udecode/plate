@@ -1,11 +1,11 @@
 import {
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getEditorUpdateRoot,
-  placeSelection,
   setCurrentSelection,
   syncImplicitTargetToCurrentSelection,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getEditorUpdateRoot } from '../core/owner-store';
+import { placeSelection } from '../core/transaction-spec';
 import type { AnyEditor as Editor, Value } from '../interfaces/editor';
 import { PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';

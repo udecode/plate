@@ -1,15 +1,15 @@
 import { PathApi, type Range, RangeApi, type RootKey } from '..';
+import { getSetSite } from '../core/draft-selection';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
   hasEditorRuntime,
 } from '../core/editor-runtime';
-import { getSetSite } from '../core/public-state';
 import {
   getPlacementGeneration,
   subscribeCommittedPlacement,
 } from '../core/view-carets';
-import { getViewPresentation } from '../editor-runtime-view';
+import { getViewPresentation } from '../core/view-presentation';
 import { failInvariant } from './editable/runtime-editor-api';
 import {
   clonePliteViewBoundaryPointWithOwner,

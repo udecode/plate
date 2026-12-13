@@ -1,16 +1,11 @@
 import { refusesReadOnlyWrite } from '../editor/element-read-only';
 import type {
   AnyEditor as Editor,
-  EditorCoreStateView,
   EditorDocumentValue,
   EditorStateView,
-  EditorTransaction,
   EditorTransactionSliceApi,
   EditorTransactionSpecBuilder,
-  EditorUpdateTransaction,
   NodeKey,
-  Selection,
-  SnapshotIndex,
   TransactionSpec,
   Value,
 } from '../interfaces/editor';
@@ -39,10 +34,8 @@ import {
 } from '../transforms-text/delete-text';
 import { getDefaultInsertLocation } from '../utils';
 import { createScopedAnchor } from './anchor';
-import type { ChangeDraft, DocumentChangeStep } from './change/builder';
+import type { ChangeDraft } from './change/builder';
 import { DocumentIndex } from './change/document-index';
-import type { JsonEditorValue } from './change/tokens';
-import { isInCommandFrame } from './command-frame';
 import {
   landTextWriteOutsideStruck,
   refuseTextWriteInStruck,
@@ -53,17 +46,20 @@ import {
   rewriteContentRootReferences,
 } from './content-slice-roots';
 import { getEditorFitsByLook } from './document-recorder';
+import { getCurrentSelection, getSetSite } from './draft-selection';
 import { type DraftTrack, trackDraftSpans } from './draft-track';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
   getEditorSchema,
+  getRuntimeUpdateView as getUpdateView,
 } from './editor-runtime';
 import {
   getCompiledEditorSchemaFromApi,
   getInternalEditorSchemaFromApi,
   type InternalEditorSchemaApi,
 } from './editor-schema';
+import { peekImplicitTarget } from './implicit-target';
 import { getInsertRemainingLength, limitSliceToLength } from './insert-limit';
 import { getReplaceableEmptyBlock } from './is-empty-element';
 import {
@@ -83,7 +79,6 @@ import {
 } from './node-selection';
 import { hasReadOnlyAncestorOrOwner } from './non-writable';
 import {
-  type ApplyDocumentChangeOptions,
   getActiveDocumentChangeBuilder,
   getActiveUpdateRoot,
   getCurrentChildrenRoot,
@@ -93,19 +88,14 @@ import {
   getTransactionSpecContext,
   localizeLocation,
   NO_RESERVED_ROOTS,
-  type NodeTargetOptions,
   type ResolvedNodeTargetOptions,
-  type TransactionSnapshot,
+  isInCommandFrame,
 } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
+import { getChangeValue } from './projection-index';
 import { toInternalRoot, MAIN_ROOT_KEY, toPublicRoot } from './public-root';
-import type { RecordStore } from './record-store';
 import { EditorSchemaValidationError } from './schema-validation';
-import {
-  crossesMembers,
-  type SetSite,
-  type SettledSelection,
-} from './set-root';
+import { crossesMembers } from './set-root';
 import { isBoundToSharedRoom } from './shared-room';
 import {
   dissolveOpenEndMatter,
@@ -122,7 +112,20 @@ import {
 } from './slice-identities';
 import { readSliceLanding } from './slice-landing';
 import type { SliceLandingTarget } from './slice-landing-types';
-import { getSliceFitHost } from './state-hosts';
+import { getChildren } from './state-live-queries';
+import { getSelectionNodeEntries } from './state-selection-queries';
+import {
+  getNodeKey,
+  getPathByNodeKey,
+  retainTransactionSnapshotIndex,
+} from './state-snapshots';
+import {
+  getRuntimeTargetRoot,
+  runAtOptionsTarget,
+  runWithMutationRoot,
+} from './state-target-routing';
+import { getStateView } from './state-view';
+import { getTransactionView } from './transaction-handle';
 import {
   applyTransactionSpec,
   buildTransactionSpec,
@@ -133,74 +136,9 @@ import {
   trackLandedRange,
   validateContentSliceRoots,
 } from './transaction-spec';
+import { applyDocumentChangeStep } from './transaction-step';
 import { areEditorJsonValuesEqual } from './value-codec';
 import { getEditorMaxLength } from './view-state';
-
-export type SliceFitHost = Readonly<{
-  applyDocumentChangeStep: (
-    editor: Editor,
-    step: DocumentChangeStep,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-  getChangeValue: (
-    roots: Readonly<Record<string, readonly Descendant[]>>,
-    records: RecordStore
-  ) => JsonEditorValue;
-  getChildren: <V extends Value>(editor: Editor<V>) => V;
-  getCurrentSelection: (editor: Editor) => SettledSelection;
-  getNodeKey: <V extends Value>(
-    editor: Editor<V>,
-    path: Path
-  ) => NodeKey | null;
-  getPathByNodeKey: (editor: Editor, nodeKey: NodeKey) => Path | null;
-  getRuntimeTargetRoot: (
-    editor: Editor,
-    nodeKey: NodeKey
-  ) => string | undefined;
-  getSelectionNodeEntries: <V extends Value>(
-    editor: Editor<V>,
-    state: Pick<EditorCoreStateView<V>, 'nodes'>,
-    selection: Selection
-  ) => ReadonlyArray<NodeEntry<DescendantIn<V>>>;
-  getSetSite: (editor: Editor) => SetSite;
-  getStateView: <
-    V extends Value,
-    TPlugins extends readonly unknown[] = readonly [],
-  >(
-    editor: Editor<V, TPlugins>
-  ) => EditorStateView<V, TPlugins>;
-  getTransactionView: (editor: Editor) => EditorTransaction;
-  getUpdateView: <
-    V extends Value,
-    TPlugins extends readonly unknown[] = readonly [],
-  >(
-    editor: Editor<V, TPlugins>
-  ) => EditorUpdateTransaction<V, TPlugins>;
-  getRecordingFrontierValue: (
-    snapshot: TransactionSnapshot
-  ) => EditorDocumentValue | undefined;
-  peekImplicitTarget: (editor: Editor) => Selection;
-  retainTransactionSnapshotIndex: (
-    editor: Editor,
-    transactionSnapshot: TransactionSnapshot,
-    root: string
-  ) => SnapshotIndex;
-  runAtOptionsTarget: <TOptions extends NodeTargetOptions, T, TMiss>(
-    editor: Editor,
-    options: TOptions | undefined,
-    childrenRoot: string | undefined,
-    run: (
-      localOptions: ResolvedNodeTargetOptions<TOptions> | undefined,
-      root: string | undefined
-    ) => T,
-    miss: TMiss
-  ) => T | TMiss;
-  runWithMutationRoot: <T>(
-    editor: Editor,
-    root: string | undefined,
-    fn: () => T
-  ) => T;
-}>;
 
 const rootCopyCounts = new WeakMap<object, number>();
 
@@ -275,7 +213,7 @@ export const materializeContentSliceRoots = (
     const content = readNamedRootChildren(slice.roots, root);
 
     if (!content) continue;
-    getSliceFitHost().applyDocumentChangeStep(
+    applyDocumentChangeStep(
       editor,
       getActiveDocumentChangeBuilder(editor).createRoot(root, content)
     );
@@ -293,7 +231,7 @@ export const discardReplacedNodeKeys = (
   const snapshot = getTransactionSnapshot(editor);
 
   if (!snapshot || entries.length === 0) return;
-  const currentIndex = getSliceFitHost().retainTransactionSnapshotIndex(
+  const currentIndex = retainTransactionSnapshotIndex(
     getEditorRuntimeOwner(editor),
     snapshot,
     getActiveUpdateRoot(editor) ?? MAIN_ROOT_KEY
@@ -381,18 +319,12 @@ const withSliceFitTarget = <V extends Value, T>(
     childrenAt === undefined
       ? undefined
       : typeof childrenAt === 'string'
-        ? getSliceFitHost().getRuntimeTargetRoot(editor, childrenAt)
+        ? getRuntimeTargetRoot(editor, childrenAt)
         : getCurrentChildrenRoot(editor);
 
   if (childrenAt !== undefined && !childrenRoot) return false;
 
-  return getSliceFitHost().runAtOptionsTarget(
-    editor,
-    options,
-    childrenRoot,
-    run,
-    false
-  );
+  return runAtOptionsTarget(editor, options, childrenRoot, run, false);
 };
 
 type SliceFitRangePlace = Extract<SliceFitPlace, { kind: 'range' }>;
@@ -431,7 +363,7 @@ const placeSliceFitRange = <V extends Value>(
       const index = getDefined(at.at(-1));
       const parentChildren =
         parentPath.length === 0
-          ? getSliceFitHost().getChildren(editor)
+          ? getChildren(editor)
           : state.nodes.children(parentPath);
 
       if (index >= 0 && index <= parentChildren.length) {
@@ -447,7 +379,7 @@ const placeSliceFitRange = <V extends Value>(
 
         if (boundaryPoint) {
           const position = DocumentIndex.fromValue(
-            getSliceFitHost().getChildren(editor)
+            getChildren(editor)
           ).childPosition(parentPath, index);
 
           range = { anchor: boundaryPoint, focus: boundaryPoint };
@@ -457,16 +389,12 @@ const placeSliceFitRange = <V extends Value>(
     }
   }
   if (!range) return false;
-  const site = getSliceFitHost().getSetSite(editor);
+  const site = getSetSite(editor);
   const rangeRoot = range.anchor.root ?? root ?? getEditorUpdateRoot(editor);
 
   if (crossesMembers(site, range, rangeRoot)) return false;
   if (!insertionBoundary && childrenAt === undefined) {
-    range = landTextWriteOutsideStruck(
-      editor,
-      range,
-      getSliceFitHost().getChildren(editor)
-    );
+    range = landTextWriteOutsideStruck(editor, range, getChildren(editor));
   }
 
   if (!insertionBoundary && refusesReadOnlyWrite(editor, range)) {
@@ -476,11 +404,7 @@ const placeSliceFitRange = <V extends Value>(
   if (!insertionBoundary && !options?.hanging) {
     range = state.ranges.unhang(range, { voids: options?.voids });
     if (childrenAt === undefined) {
-      refuseTextWriteInStruck(
-        editor,
-        range,
-        getSliceFitHost().getChildren(editor)
-      );
+      refuseTextWriteInStruck(editor, range, getChildren(editor));
     }
   }
   if (crossesMembers(site, range, rangeRoot)) return false;
@@ -502,9 +426,7 @@ const placeSliceFitRange = <V extends Value>(
     };
   }
   const parentBounds = childrenAt
-    ? DocumentIndex.fromValue(getSliceFitHost().getChildren(editor)).nodeRange(
-        childrenAt
-      )
+    ? DocumentIndex.fromValue(getChildren(editor)).nodeRange(childrenAt)
     : undefined;
 
   return {
@@ -525,7 +447,7 @@ const resolveSliceFitPlace = (
   root: string | undefined,
   options: SliceFitPlaceOptions | undefined
 ): SliceFitPlace | false => {
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
 
   if (!SelectionApi.isNode(at)) {
     return placeSliceFitRange(editor, state, at, root, options);
@@ -535,11 +457,7 @@ const resolveSliceFitPlace = (
     root && root !== MAIN_ROOT_KEY && at.root === undefined
       ? { ...at, root }
       : at;
-  const entries = getSliceFitHost().getSelectionNodeEntries(
-    editor,
-    state,
-    rootedAt
-  );
+  const entries = getSelectionNodeEntries(editor, state, rootedAt);
   const blocks = asBlockEntries(state, entries);
 
   if (blocks) {
@@ -731,7 +649,7 @@ export const resolveSliceFitSite = (
     } else {
       const rawImplicit = snapshot?.implicitTargetResolved
         ? snapshot.implicitTarget
-        : (getSliceFitHost().peekImplicitTarget(editor) ?? null);
+        : (peekImplicitTarget(editor) ?? null);
 
       implicitTarget =
         rawImplicit &&
@@ -754,11 +672,7 @@ export const resolveSliceFitSite = (
       place &&
       new SliceFitSite(
         place,
-        getSliceFitTarget(
-          getSliceFitHost().getStateView(owner),
-          place,
-          requested
-        )
+        getSliceFitTarget(getStateView(owner), place, requested)
       )
     );
   };
@@ -769,7 +683,7 @@ export const resolveSliceFitSite = (
 
     if (
       normalizedOptions?.at === undefined &&
-      SelectionApi.isGrid(getSliceFitHost().getCurrentSelection(owner))
+      SelectionApi.isGrid(getCurrentSelection(owner))
     ) {
       return false;
     }
@@ -785,7 +699,7 @@ export const resolveSliceFitSite = (
         explicitNodeTarget ? 'target' : 'stored'
       );
 
-      return getSliceFitHost().runWithMutationRoot(owner, root, () =>
+      return runWithMutationRoot(owner, root, () =>
         createSite(nodeTarget, root, normalizedOptions, undefined)
       );
     }
@@ -799,7 +713,7 @@ export const resolveSliceFitSite = (
       (localOptions, root) =>
         createSite(
           localOptions?.at ??
-            (getSliceFitHost().getCurrentSelection(owner)
+            (getCurrentSelection(owner)
               ? null
               : getDefaultInsertLocation(owner)),
           root,
@@ -811,7 +725,7 @@ export const resolveSliceFitSite = (
 
   return viewRoot === undefined
     ? resolve()
-    : getSliceFitHost().runWithMutationRoot(owner, viewRoot, resolve);
+    : runWithMutationRoot(owner, viewRoot, resolve);
 };
 
 export const readAtSliceFitSite = <T>(
@@ -821,10 +735,8 @@ export const readAtSliceFitSite = <T>(
 ): T => {
   const owner = getEditorRuntimeOwner(editor);
 
-  return getSliceFitHost().runWithMutationRoot(
-    owner,
-    readSliceFitPlace(site).root,
-    () => read(getSliceFitHost().getStateView(owner))
+  return runWithMutationRoot(owner, readSliceFitPlace(site).root, () =>
+    read(getStateView(owner))
   );
 };
 
@@ -915,8 +827,8 @@ const fitReadingFor = (
 
   const snapshot = getTransactionSnapshot(editor);
   const stored = snapshot
-    ? (getSliceFitHost().getRecordingFrontierValue(snapshot) ??
-      getSliceFitHost().getChangeValue(snapshot.roots, snapshot.records))
+    ? (snapshot.recordingFrontier?.value ??
+      getChangeValue(snapshot.roots, snapshot.records))
     : builder.value;
 
   return fitsByLook(stored as EditorDocumentValue) ? 'commit' : 'carry';
@@ -935,7 +847,7 @@ const writeSliceAtRange = <V extends Value>(
     selection?: 'keep';
   }>
 ) => {
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
   const { bounds } = place;
   let { range } = place;
 
@@ -979,7 +891,7 @@ const writeSliceAtRange = <V extends Value>(
     return getEditorSchema(editor).fit(slice, {
       apply: (step, selection, landing) => {
         discardReplacedNodeKeys(editor, replacedEntries);
-        getSliceFitHost().applyDocumentChangeStep(
+        applyDocumentChangeStep(
           editor,
           step,
           selection && options.selection !== 'keep'
@@ -1228,7 +1140,7 @@ const replaceBlocksAtSite = (
   aliased: ReadonlySet<string>,
   landed?: (track: DraftTrack) => void
 ) => {
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
   const [, firstPath] = getDefined(place.blocks[0]);
 
   if (
@@ -1414,7 +1326,7 @@ const landSlice = (
     landing && place.kind === 'range'
       ? { ...place, range: { anchor: landing, focus: landing } }
       : place;
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
   if (
     site.kind === 'blocks' &&
     flow.content.length === 0 &&
@@ -1474,7 +1386,7 @@ const landSlice = (
     }
     return true;
   }
-  const current = getSliceFitHost().getStateView(editor);
+  const current = getStateView(editor);
   return write(
     {
       ...site,
@@ -1507,7 +1419,7 @@ export const fitSliceAtSite = (
   const landings: DraftTrack[] = [];
   let renewal: RenewedContentSlice | undefined;
   const fit = (transaction: EditorTransactionSpecBuilder) =>
-    getSliceFitHost().runWithMutationRoot(owner, place.root, () => {
+    runWithMutationRoot(owner, place.root, () => {
       renewal = renewContentSlice(
         owner,
         ContentSlice.fromJSON(slice),
@@ -1563,20 +1475,18 @@ const resolveRawSliceFitPlace = (
   root: string | undefined,
   internal: Readonly<{ boundary?: boolean; childrenAt?: NodeKey | Path }> = {}
 ): SliceFitRangePlace | false => {
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
 
   if (internal.childrenAt === undefined) {
     if (
       resolvedOptions?.at === undefined &&
-      SelectionApi.isGrid(getSliceFitHost().getCurrentSelection(editor))
+      SelectionApi.isGrid(getCurrentSelection(editor))
     ) {
       return false;
     }
 
     const at =
-      getSliceFitHost()
-        .getTransactionView(editor)
-        .resolveTarget({ at: resolvedOptions?.at }) ??
+      getTransactionView(editor).resolveTarget({ at: resolvedOptions?.at }) ??
       getDefaultInsertLocation(editor);
 
     return (
@@ -1593,7 +1503,7 @@ const resolveRawSliceFitPlace = (
 
   const childrenAt =
     typeof internal.childrenAt === 'string'
-      ? getSliceFitHost().getPathByNodeKey(editor, internal.childrenAt)
+      ? getPathByNodeKey(editor, internal.childrenAt)
       : internal.childrenAt;
 
   if (!childrenAt || childrenAt.length === 0) return false;
@@ -1647,7 +1557,7 @@ const fitSliceIntoActiveDraft = <V extends Value>(
       editor,
       landSlice,
       editor,
-      getSliceFitHost().getUpdateView(getEditorRuntimeOwner(editor)),
+      getUpdateView(getEditorRuntimeOwner(editor)),
       place,
       limitedSlice,
       {
@@ -1673,7 +1583,7 @@ const fitSliceIntoActiveDraft = <V extends Value>(
   }
 
   if (options?.at === undefined && internal?.childrenAt === undefined) {
-    const currentSelection = getSliceFitHost().getCurrentSelection(editor);
+    const currentSelection = getCurrentSelection(editor);
 
     if (SelectionApi.isGrid(currentSelection)) {
       return false;
@@ -1716,7 +1626,7 @@ const fitSliceIntoActiveDraft = <V extends Value>(
                     ? { ...liveFocus, root: pending.root }
                     : liveFocus,
               };
-              const beforeSel = getSliceFitHost().getCurrentSelection(editor);
+              const beforeSel = getCurrentSelection(editor);
               const fallbackAnchor = createScopedAnchor(
                 editor,
                 RangeApi.end(range),
@@ -1737,7 +1647,7 @@ const fitSliceIntoActiveDraft = <V extends Value>(
 
               if (!ok) return false;
 
-              const after = getSliceFitHost().getCurrentSelection(editor);
+              const after = getCurrentSelection(editor);
 
               if (after && SelectionApi.isText(after) && after !== beforeSel) {
                 fallbackAnchor.release();
@@ -1792,7 +1702,7 @@ const fitSliceIntoActiveDraft = <V extends Value>(
   if (explicitNodeTarget) {
     const root = getNodeSelectionRoot(editor, explicitNodeTarget, 'target');
 
-    return getSliceFitHost().runWithMutationRoot(editor, root, () =>
+    return runWithMutationRoot(editor, root, () =>
       runAtPlace(
         resolveSliceFitPlace(editor, explicitNodeTarget, root, options)
       )
@@ -1905,7 +1815,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
   copies: 'each' | 'tile',
   endMatter?: ReadonlyArray<DescendantIn<V>>
 ) => {
-  const state = getSliceFitHost().getStateView(editor);
+  const state = getStateView(editor);
   const schema: InternalEditorSchemaApi<V> = getEditorSchema(editor);
   const parents: GroupedSliceParent[] = [];
   const paths: Path[] = [];
@@ -1913,12 +1823,12 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
   for (const placement of placements) {
     const path =
       typeof placement.at === 'string'
-        ? getSliceFitHost().getPathByNodeKey(editor, placement.at)
+        ? getPathByNodeKey(editor, placement.at)
         : placement.at;
 
     if (!path || path.length === 0) return false;
     const node = state.nodes.get(path)?.[0];
-    const key = getSliceFitHost().getNodeKey(editor, path);
+    const key = getNodeKey(editor, path);
 
     if (!node || !NodeApi.isElement(node) || !key) return false;
     const { children: _children, ...properties } = node;
@@ -2044,10 +1954,8 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
   materializeContentSliceRoots(editor, prepared);
 
   const verifyParent = (parent: GroupedSliceParent) => {
-    const path = getSliceFitHost().getPathByNodeKey(editor, parent.key);
-    const node = path
-      ? getSliceFitHost().getStateView(editor).nodes.get(path)?.[0]
-      : undefined;
+    const path = getPathByNodeKey(editor, parent.key);
+    const node = path ? getStateView(editor).nodes.get(path)?.[0] : undefined;
 
     if (!path || !node || !NodeApi.isElement(node)) return null;
     const { children: _children, ...properties } = node;
@@ -2067,10 +1975,10 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
       return 'fallback';
     }
 
-    const currentState = getSliceFitHost().getStateView(editor);
+    const currentState = getStateView(editor);
     const document = builder.getIndex(root);
     const compiled = getCompiledEditorSchemaFromApi(schema);
-    const site = getSliceFitHost().getSetSite(editor);
+    const site = getSetSite(editor);
     const runtime = getEditorRuntime(editor);
     const batch: InternalSlicePlacementFit[] = [];
     let batchOffset = 0;
@@ -2127,7 +2035,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
 
     return schema.fitPlacements(batch, {
       apply: (step, selection) => {
-        getSliceFitHost().applyDocumentChangeStep(
+        applyDocumentChangeStep(
           editor,
           step,
           selection ? { selection: { root, value: selection } } : {}
@@ -2214,7 +2122,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
     if (!landedEndMatter.every((node) => schema.canContainAtRoot(node, root))) {
       return false;
     }
-    const currentRootState = getSliceFitHost().getStateView(editor);
+    const currentRootState = getStateView(editor);
     const currentRootChildren =
       root === MAIN_ROOT_KEY
         ? currentRootState.children()
@@ -2311,7 +2219,7 @@ const fitSlicePlacementsIntoActiveDraft = <V extends Value>(
     ) {
       continue;
     }
-    getSliceFitHost().applyDocumentChangeStep(
+    applyDocumentChangeStep(
       editor,
       getActiveDocumentChangeBuilder(editor).deleteRoot(rootName)
     );
@@ -2349,7 +2257,7 @@ export const fitSlicePlacements = <V extends Value>(
   const roots = new Set(
     options.placements.map((placement) =>
       typeof placement.at === 'string'
-        ? getSliceFitHost().getRuntimeTargetRoot(editor, placement.at)
+        ? getRuntimeTargetRoot(editor, placement.at)
         : getCurrentChildrenRoot(editor)
     )
   );
@@ -2362,17 +2270,14 @@ export const fitSlicePlacements = <V extends Value>(
       finalizeTransactionRepresentation(editor);
     }
     const spec = createTransactionSpec(editor, () => {
-      fitted = getSliceFitHost().runWithMutationRoot(
-        editor,
-        getDefined([...roots][0]),
-        () =>
-          fitSlicePlacementsIntoActiveDraft(
-            editor,
-            sourceTile,
-            options.placements,
-            options.copies,
-            options.endMatter
-          )
+      fitted = runWithMutationRoot(editor, getDefined([...roots][0]), () =>
+        fitSlicePlacementsIntoActiveDraft(
+          editor,
+          sourceTile,
+          options.placements,
+          options.copies,
+          options.endMatter
+        )
       );
     });
 

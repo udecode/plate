@@ -5,8 +5,8 @@ import {
   type Range,
   RangeApi,
 } from '../..';
-import { setEditorCompositionPending } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
+import { setEditorCompositionPending } from '../../core/view-state';
 import { containsShadowAware, type DOMElement, getSelection } from '../../dom';
 import {
   canWriteEditableDOMSelection,

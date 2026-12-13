@@ -1,7 +1,7 @@
 import { NodeApi, type Range, RangeApi } from '../..';
+import { getCurrentMarks, getTypedMarks } from '../../core/draft-selection';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { hasNonWritableAt } from '../../core/non-writable';
-import { getCurrentMarks, getTypedMarks } from '../../core/public-state';
 import type { DOMText } from '../../dom';
 import {
   IS_NODE_MAP_DIRTY,

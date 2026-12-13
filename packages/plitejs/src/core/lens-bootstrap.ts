@@ -6,7 +6,6 @@ import {
 } from './lens';
 import { registerLensRuntimeHost } from './lens-host';
 import { LensSession } from './lens-runtime';
-import { wrapLensTransaction } from './lens-transaction';
 
 let registered = false;
 
@@ -41,7 +40,6 @@ const ensureLensRuntimeHost = (): void => {
   registered = true;
   registerLensRuntimeHost({
     lensSessionOf,
-    wrapLensTransaction,
   });
 };
 

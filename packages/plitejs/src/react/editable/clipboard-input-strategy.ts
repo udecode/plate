@@ -86,7 +86,6 @@ import {
   writePliteViewSelection,
 } from '../view-selection';
 import { expandAtomicRangeForEdit } from './atomic-range-navigation';
-import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dropsNativeEdits, type EditableCommand } from './editing-kernel';
 import type { EditableRepairRequest } from './input-controller';
 import { isNativeDraggableTarget } from './input-controller';
@@ -96,6 +95,7 @@ import {
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { applyEditableCommand } from './mutation-controller';
 import { writeProjectedViewSelectionClipboardData } from './projected-clipboard';
 import { resolveProjectedSelectionTarget } from './projected-selection-target';

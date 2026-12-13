@@ -15,29 +15,29 @@ import {
 } from '..';
 import { getInternalDocumentChangeRootKeys } from '../core/change/document-change';
 import { getEditorCommitSnapshot } from '../core/commit';
+import { getEditorDocumentValue } from '../core/document-revisions';
+import { withEditorRootChildren } from '../core/draft-selection';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../core/editor-runtime';
+import { readEditorCommitHistoryEntry } from '../core/history-bridge';
+import type { EditorHistoryEdge } from '../core/owner-store';
 import { toPublicRoot } from '../core/public-root';
-import {
-  type EditorHistoryEdge,
-  getEditorDocumentRoots,
-  getEditorDocumentValue,
-  getLiveNode,
-  readEditorCommitHistoryEntry,
-  withEditorRootChildren,
-} from '../core/public-state';
 import { readRootContentTarget } from '../core/root-target';
 import {
   isValidEditorSelection,
   withLandedMarks,
 } from '../core/selection-protocol';
+import {
+  getEditorDocumentRoots,
+  getLiveNode,
+} from '../core/state-live-queries';
+import { getViewPresentation } from '../core/view-presentation';
 import { containsShadowAware } from '../dom';
 import { findEditorDOMRootRuntime } from '../dom/internal';
 import { focusedElementOnPage } from '../dom/plugin/dom-root-runtime';
-import { getViewPresentation } from '../editor-runtime-view';
 import type { Editor } from '../interfaces/editor';
 import type { EditableDOMRuntime } from './editable/editable-dom-runtime';
 import { MAIN_ROOT_KEY } from './root-key';

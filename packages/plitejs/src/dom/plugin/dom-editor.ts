@@ -25,6 +25,15 @@ import {
   hasEditorRuntime,
 } from '../../core/editor-runtime';
 import {
+  getNodeKey as editorGetNodeKey,
+  hasPath as editorHasPath,
+  isVoid as editorIsVoid,
+  point as editorPoint,
+  range as editorRange,
+  unhangRange as editorUnhangRange,
+  void as editorVoid,
+} from '../../core/editor-static-api';
+import {
   getViewLensSession,
   translatePathBetweenViews,
   translatePointBetweenViews,
@@ -36,33 +45,21 @@ import {
   toInternalRoot,
   toPublicRoot,
 } from '../../core/public-root';
-import {
-  getActiveEditorTransaction,
-  getEditorViewState,
-  getNodeTargetRoot,
-  setEditorFocused,
-  withUpdateTagContext,
-} from '../../core/public-state';
 import { readRootEntries } from '../../core/root-entries';
 import { getSelectionDOMRange } from '../../core/selection-protocol';
+import { getNodeTargetRoot } from '../../core/state-target-routing';
+import { withUpdateTagContext } from '../../core/transaction-draft';
+import { getActiveEditorTransaction } from '../../core/transaction-view';
 import {
   getPlacementGeneration,
   holdsCaret,
   holdsCaretAt,
   placedSince,
 } from '../../core/view-carets';
+import { getOwnViewPresentation } from '../../core/view-presentation';
+import { getEditorViewState, setEditorFocused } from '../../core/view-state';
 import { countCoreWork } from '../../core/work';
-import { getOwnViewPresentation } from '../../editor-runtime-view';
-import {
-  type AnyEditor as EditorType,
-  getNodeKey as editorGetNodeKey,
-  hasPath as editorHasPath,
-  isVoid as editorIsVoid,
-  point as editorPoint,
-  range as editorRange,
-  unhangRange as editorUnhangRange,
-  void as editorVoid,
-} from '../../interfaces/editor';
+import type { AnyEditor as EditorType } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
 import {
   asShadowElement,

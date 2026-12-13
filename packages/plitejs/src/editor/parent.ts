@@ -1,9 +1,9 @@
+import { path as editorPath } from '../core/editor-static-api';
 import type {
   AnyEditor,
   EditorParentOptions,
   EditorStaticApi,
 } from '../interfaces/editor';
-import { path as editorPath } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
 import type { Ancestor, NodeEntry } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';

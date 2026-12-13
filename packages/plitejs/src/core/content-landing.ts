@@ -19,8 +19,8 @@ import { refusedIn } from './command-document';
 import { hasEditorContent, holdsEditorWrite, isEditorContent } from './content';
 import { getEditorSchema } from './editor-runtime';
 import { holdsOneText } from './editor-schema';
+import { getActiveEditorUpdateTags } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
-import { getActiveEditorUpdateTags } from './public-state';
 import { gridPartsOf, survivalUnder } from './survival';
 
 type Survives = (node: Node) => boolean;

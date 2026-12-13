@@ -16,15 +16,15 @@ import {
   valueRoot,
 } from '../../core/change/document-change';
 import { DocumentIndex } from '../../core/change/document-index';
-import { MAIN_ROOT_KEY, toInternalRoot } from '../../core/public-root';
-import { getSetSite } from '../../core/public-state';
+import { getSetSite } from '../../core/draft-selection';
 import {
-  type AnyEditor as EditorType,
   above as editorAbove,
   hasPath as editorHasPath,
   isBlock as editorIsBlock,
   next as editorNext,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
+import { MAIN_ROOT_KEY, toInternalRoot } from '../../core/public-root';
+import type { AnyEditor as EditorType } from '../../interfaces/editor';
 import { readDocumentRootChildren } from '../../internal/root-location';
 
 export type StringDiff = {

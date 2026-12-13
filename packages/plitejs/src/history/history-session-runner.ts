@@ -18,25 +18,25 @@ import {
 } from '..';
 import { getInternalDocumentChangeRecords } from '../core/change/document-change';
 import { historyReplayClaim } from '../core/commit';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../core/editor-runtime';
+import { recordEditorHistoryReplayReceipt } from '../core/history-bridge';
 import { getViewLensSession } from '../core/lens-host';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
 import {
-  applyDocumentChange,
   documentReplacement,
-  emitAnyEditorEffect,
-  getEditorDocumentValue,
   getEditorUpdateRoot,
-  isBuildingTransactionSpec,
   isInTransaction,
-  recordEditorHistoryReplayReceipt,
-} from '../core/public-state';
+  isBuildingTransactionSpec,
+} from '../core/owner-store';
+import { emitAnyEditorEffect } from '../core/state-field-runtime';
 import { getEffectTypeRuntime } from '../core/state-handles';
+import { applyDocumentChange } from '../core/transaction-step';
 import { createEditorEffect } from '../core/transaction-values';
-import { isProposeOnlyView } from '../editor-runtime-view';
+import { isProposeOnlyView } from '../core/view-scope';
 import type { Batch } from './history';
 import {
   hasDroppedImmutableRecord,

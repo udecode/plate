@@ -1,26 +1,26 @@
 import { getEditorDocumentValue } from '../core/document-revisions';
-import { getEditorSchema } from '../core/editor-runtime';
-import { getCompiledEditorSchemaFromApi } from '../core/editor-schema';
-import { resolveGridSelectionInValue } from '../core/grid-selection';
 import {
-  hasReadOnlyAncestorOrOwner,
-  hasReadOnlyOwnerRoot,
-  schemaHasReadOnlyElement,
-} from '../core/non-writable';
-import {
-  getEditorUpdateRoot,
   withEditorRootChildren,
   withEditorUpdateRootScope,
-} from '../core/public-state';
-import { getSelectionRanges } from '../core/selection-protocol';
-import type { AnyEditor, EditorStaticApi, RootKey } from '../interfaces/editor';
+} from '../core/draft-selection';
+import { getEditorSchema } from '../core/editor-runtime';
+import { getCompiledEditorSchemaFromApi } from '../core/editor-schema';
 import {
   above as editorAbove,
   isElementReadOnly as editorIsElementReadOnly,
   isInline as editorIsInline,
   parent as editorParent,
   point as editorPoint,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { resolveGridSelectionInValue } from '../core/grid-selection';
+import {
+  hasReadOnlyAncestorOrOwner,
+  hasReadOnlyOwnerRoot,
+  schemaHasReadOnlyElement,
+} from '../core/non-writable';
+import { getEditorUpdateRoot } from '../core/owner-store';
+import { getSelectionRanges } from '../core/selection-protocol';
+import type { AnyEditor, EditorStaticApi, RootKey } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

@@ -74,10 +74,7 @@ import {
 } from './content-root-navigation';
 import type { PliteViewBoundaryOwner } from './content-root-owners';
 import { shouldModelOwnPlainVerticalLargeDocumentPlugin } from './dom-coverage-vertical-selection';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   dropsNativeEdits,
   type EditableCommand,
@@ -106,6 +103,7 @@ import {
   type NestedEditable,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import {
   applyEditableCommand,
   applyModelOwnedTextInput,

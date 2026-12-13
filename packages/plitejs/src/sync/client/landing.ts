@@ -7,15 +7,13 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
+import { getActiveEditorUpdateId } from '../../core/owner-store';
 import {
   getCompiledEditorSchema,
   getPluginContributions,
 } from '../../core/plugin-registry';
-import {
-  applyDocumentChange,
-  getActiveEditorUpdateId,
-  registerEditorTransactionGuard,
-} from '../../core/public-state';
+import { registerEditorTransactionGuard } from '../../core/record-commit-enforcement';
+import { applyDocumentChange } from '../../core/transaction-step';
 import { withoutUpdateTagContext } from '../../core/update-context';
 import type { SpeculativeUpdate } from '../../core/update-policy';
 import type {

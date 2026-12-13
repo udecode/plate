@@ -32,11 +32,11 @@ import type {
   DocumentSettleCommit,
 } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   getActiveEditorUpdateTags,
   getTransactionSnapshot,
-} from '../../core/public-state';
+} from '../../core/owner-store';
+import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   deriveValue,
   getValueRecords,

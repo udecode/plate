@@ -382,3 +382,15 @@ export const withActiveScopeFrame = <T>(
     scope.count -= 1;
   }
 };
+
+export const withActiveReadViewScope = <T>(
+  editor: EditorRuntimeCarrier,
+  wrap: (<R>(fn: () => R) => R) | undefined,
+  read: () => T
+): T => withActiveScopeField(editor, 'activeReadViewWrapper', wrap, read);
+
+export const withEditorViewSelectionRead = <T>(
+  editor: EditorRuntimeCarrier,
+  root: string | undefined,
+  read: () => T
+): T => withActiveScopeField(editor, 'viewReadRoot', root, read);

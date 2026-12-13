@@ -9,6 +9,7 @@ import type { Range } from '../interfaces/range';
 import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { readAuthoredViewKey, readShownPreview } from './authored-runtime';
 import { isDocumentView } from './document-view-read';
+import { getBaseCallRoot } from './draft-selection';
 import { getEditorLifetime } from './editor-lifetime';
 import {
   getEditorRuntime,
@@ -32,7 +33,6 @@ import {
   selectorDependenciesWantShownPreview,
   selectorDependenciesWantViewKind,
 } from './selector-dependencies';
-import { getViewStateHost } from './state-hosts';
 import {
   getCommittedCarets,
   samePair,
@@ -51,10 +51,6 @@ import {
   setPresentationViewing,
   subscribeOwnerComposingState,
 } from './view-presentation';
-
-export type ViewStateHost = Readonly<{
-  getBaseCallRoot: (editor: Editor) => string;
-}>;
 
 const EDITOR_COMPOSITION_PENDING = new WeakMap<object, Set<object>>();
 
@@ -131,7 +127,7 @@ export const subscribeActiveCaretRoot = (
 };
 
 const readCaretTarget = (owner: Editor): CaretTarget => ({
-  root: getViewStateHost().getBaseCallRoot(owner),
+  root: getBaseCallRoot(owner),
   view: getCommittedCarets(owner).owner,
 });
 

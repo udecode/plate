@@ -16,7 +16,7 @@ import { getEditorSchema } from '../../core/editor-runtime';
 import {
   isInline as editorIsInline,
   isVoid as editorIsVoid,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
 import {
   canSkipRendererForRetainedTextFlow,
   getNativeRendererTemplateResolver,

@@ -35,7 +35,6 @@ import { resolveNativeAndroidRange } from '../hooks/android-input-manager/androi
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getParkedRange } from './dom-coverage-selection';
 import { getInputEventTargetRanges } from './dom-input-event';
-import { getMountedEditableDOMRuntimes } from './editable-dom-runtime';
 import {
   type AndroidCompositionBase,
   type AndroidCompositionControllerState,
@@ -53,6 +52,7 @@ import {
   replayAsAndroidCommand,
 } from './input-state';
 import { inputTargetLive, openInputTarget } from './input-target';
+import { getMountedEditableDOMRuntimes } from './mounted-dom-runtimes';
 import { applyModelOwnedTextInput } from './mutation-controller';
 import {
   getEditorCurrentMarks,

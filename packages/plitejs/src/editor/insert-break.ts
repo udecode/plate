@@ -1,23 +1,12 @@
 import { authoredDocumentCapabilityPoint } from '../core/authored-document-capability';
 import { dispatchCommand } from '../core/command-registry';
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { editorCommands } from '../core/editor-commands';
-import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
-import { getPluginContributions } from '../core/plugin-registry';
 import {
-  applyBuiltDocumentChange,
-  getActiveEditorTransaction,
-  getActiveUpdateRoot,
-  getEditorStateView,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
-import { textPropertiesEqual } from '../core/value-codec';
-import {
-  canApplyRawWholeBlockLanding,
-  readRangeLanding,
-  writeWholeBlockLanding,
-} from '../core/whole-block-landing';
-import type { EditorStaticApi } from '../interfaces/editor';
+  getEditorRuntimeOwner,
+  getEditorSchema,
+  getRuntimeActiveTransaction as getActiveEditorTransaction,
+} from '../core/editor-runtime';
 import {
   getChildren as editorGetChildren,
   getSelection as editorGetSelection,
@@ -26,7 +15,19 @@ import {
   isStart as editorIsStart,
   isVoid as editorIsVoid,
   leaf as editorLeaf,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { getPluginContributions } from '../core/plugin-registry';
+import { getEditorStateView } from '../core/state-view';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
+import { textPropertiesEqual } from '../core/value-codec';
+import {
+  canApplyRawWholeBlockLanding,
+  readRangeLanding,
+  writeWholeBlockLanding,
+} from '../core/whole-block-landing';
+import type { EditorStaticApi } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';

@@ -1,8 +1,13 @@
-import { getEditorSchema } from '../core/editor-runtime';
 import {
   getCurrentSelection,
   getCurrentSelectionRoot,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getEditorSchema } from '../core/editor-runtime';
+import {
+  above as editorAbove,
+  hasPath as editorHasPath,
+  point as editorPoint,
+} from '../core/editor-static-api';
 import { isNonEditable } from '../core/writable-text';
 import { node as getNode } from '../editor/node';
 import {
@@ -18,11 +23,6 @@ import {
   type Selection,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  above as editorAbove,
-  hasPath as editorHasPath,
-  point as editorPoint,
-} from '../interfaces/editor';
 import type { TextMutationMethods } from '../interfaces/transforms/text';
 import { getLocationRoot, stripLocationRoots } from '../internal/root-location';
 

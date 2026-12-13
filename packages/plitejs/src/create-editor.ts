@@ -16,8 +16,22 @@ import {
   onlyDocumentAdmission,
   repairLoadedDocument,
 } from './core/document-admission';
+import {
+  getEditorDocumentValue,
+  readStoredDocumentRevision,
+  readStoredElementRevision,
+} from './core/document-revisions';
 import { isEnvelopeInput } from './core/document-shape';
 import { assertNoDocumentViewRead } from './core/document-view-read';
+import {
+  getCurrentSelectionRoot,
+  initializeEditorSchemaSelection,
+  invalidateEditorTransactionSpecs,
+  snapshotInitialDocumentState,
+  withEditorRootChildren,
+  withEditorUpdateRootScope,
+} from './core/draft-selection';
+import { runEditorCan } from './core/editor-can';
 import {
   createEditorCanApi,
   createEditorReadApi,
@@ -39,6 +53,11 @@ import {
   type InternalEditorSchemaApi,
 } from './core/editor-schema';
 import { loadElementIds } from './core/element-id';
+import {
+  subscribe,
+  subscribeCommit,
+  subscribeFence,
+} from './core/listener-state';
 import { getOwnerStore } from './core/owner-store';
 import {
   createEditorViewPluginApis,
@@ -63,43 +82,6 @@ import {
   setPluginDescriptorAliases,
 } from './core/plugin-registry';
 import { MAIN_ROOT_KEY } from './core/public-root';
-import {
-  getChildList,
-  getChildren,
-  getCurrentSelectionRoot,
-  getEditorDocumentValue,
-  getLastCommit,
-  getLiveSelection,
-  getPathByNodeKey,
-  getNodeKey,
-  getSnapshot,
-  createTransactionSpec,
-  applyTransactionSpecToDocument,
-  ensureCoreStateHostsRegistered,
-  initializeEditorSchemaSelection,
-  initializeEditorSchemaDocument,
-  initializeEditorSchemaSnapshot,
-  invalidateEditorTransactionSpecs,
-  initializePublicState,
-  loadOpenedRecords,
-  readEditor,
-  readEditorStored,
-  readStoredDocumentRevision,
-  readStoredElementRevision,
-  repairEditorValue,
-  resolveSnapshotSelection,
-  runEditorCan,
-  saveEditorSchemaDocument,
-  saveEditorSchemaSelection,
-  seedUniqueMaps,
-  snapshotInitialDocumentState,
-  subscribe,
-  subscribeCommit,
-  subscribeFence,
-  updateEditor,
-  withEditorRootChildren,
-  withEditorUpdateRootScope,
-} from './core/public-state';
 import { preserveValueRecords } from './core/record-store';
 import { constructLoadedDocumentChange } from './core/representation';
 import {
@@ -116,10 +98,49 @@ import {
   mapDetachedSelectionThroughChange,
   mapSelectionThroughChange,
 } from './core/selection-protocol';
+import { createSliceFitTransactionSpec } from './core/slice-fit';
+import {
+  initializeEditorSchemaSnapshot,
+  resolveSnapshotSelection,
+} from './core/snapshot-replace';
+import {
+  getChildList,
+  getChildren,
+  getLastCommit,
+  getLiveSelection,
+} from './core/state-live-queries';
+import {
+  getPathByNodeKey,
+  getNodeKey,
+  getSnapshot,
+  initializeEditorSchemaDocument,
+  initializePublicState,
+  loadOpenedRecords,
+  saveEditorSchemaDocument,
+  saveEditorSchemaSelection,
+} from './core/state-snapshots';
+import { repairEditorValue } from './core/transaction-commit-phases';
+import {
+  readEditor,
+  readEditorStored,
+  updateEditor,
+} from './core/transaction-runner';
+import {
+  createTransactionSpec,
+  applyTransactionSpecToDocument,
+  extendTransactionSpec,
+} from './core/transaction-spec';
+import {
+  getActiveEditorTransaction,
+  getActiveUpdateView,
+  getUpdateView,
+} from './core/transaction-view';
+import { seedUniqueMaps } from './core/unique-directory';
 import type { InternalEditorUpdateOptions } from './core/update-policy';
 import { snapshotEditorJsonValue } from './core/value-codec';
 import { getEditorViewState, isModelEditorViewing } from './core/view-state';
-import { ensureTransactionViewRuntimeHostRegistered } from './editor-runtime-view';
+import { createEditorViewRuntime } from './editor-runtime-view';
+import { correctDocument } from './editor/correct-document';
 import type {
   AnyEditor,
   CreateEditorOptions,
@@ -819,8 +840,6 @@ const createEditorImplementation = <
 ): Editor<V, TPlugins> => {
   const resolvedLifetime: 'branch' | 'dormant' | 'live' =
     typeof lifetime === 'boolean' ? (lifetime ? 'dormant' : 'live') : lifetime;
-  ensureCoreStateHostsRegistered();
-  ensureTransactionViewRuntimeHostRegistered();
   const resolved = validated
     ? options
     : (readEditorOptions(options, EDITOR_OPTION_KEYS) as CreateEditorOptions<
@@ -1002,7 +1021,20 @@ const createEditorImplementation = <
     ...transactionRuntime,
   } satisfies InternalEditorRuntime<V>;
 
-  setEditorRuntime(editor, runtime);
+  setEditorRuntime(editor, runtime, editor, 'main', {
+    correctDocument: (correctOptions) =>
+      correctDocument(runtimeBoundaryEditor(), correctOptions),
+    createEditorViewRuntime: (sourceEditor, viewOptions, presentation) =>
+      createEditorViewRuntime(sourceEditor, viewOptions, presentation),
+    createSliceFitTransactionSpec: (slice, sliceOptions) =>
+      createSliceFitTransactionSpec(editor, slice, sliceOptions),
+    createTransactionSpec: (target, fn) => createTransactionSpec(target, fn),
+    extendTransactionSpec: (target, base, fn) =>
+      extendTransactionSpec(target, base, fn),
+    getActiveEditorTransaction: (target) => getActiveEditorTransaction(target),
+    getActiveUpdateView: (target) => getActiveUpdateView(target),
+    getUpdateView: (target) => getUpdateView(target),
+  });
   if (resolvedLifetime === 'dormant') markEditorDormant(editor);
   else if (resolvedLifetime === 'branch') markEditorBranch(editor);
 

@@ -16,11 +16,10 @@ import {
   readDocumentRootChildren,
   readNamedRootChildren,
 } from '../internal/root-location';
-import type { ProjectionLane } from '../utils/node-keys';
-import type { NodeList } from './change/document-index';
 import { visitRootNames } from './change/lazy-root';
 import type { JsonNode } from './change/tokens';
 import { isStructurallyImmutable } from './clone';
+import { withEditorRootChildren } from './draft-selection';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { ownedRootsOf } from './element-owned-root-index';
 import { topologyHolding } from './identity-owner';
@@ -36,9 +35,9 @@ import {
   peekOwnerStore,
   rootSourceOf,
   savesStateKey,
-  type TransactionSnapshot,
 } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
+import { getEditorProjectionSnapshotIndex } from './projection-index';
 import { MAIN_ROOT_KEY } from './public-root';
 import {
   EMPTY_RECORD_STORE,
@@ -58,33 +57,12 @@ import {
   uniqueTopologyOf,
 } from './snapshot-index';
 import { getStateFieldIdentityMap } from './state-fields';
-import { getDocumentRevisionsHost } from './state-hosts';
+import {
+  getEditorDocumentRoots,
+  getStoredChildrenSource,
+} from './state-live-queries';
+import { createEditorDocumentValue, runtimeRootIndex } from './state-snapshots';
 import { advanceStoredRootDirectory } from './unique-directory';
-
-export type DocumentRevisionsHost = Readonly<{
-  createEditorDocumentValue: <V extends Value>(input: {
-    editor: Editor;
-    fields: ReadonlyMap<string, EditorStateField<any>>;
-    meta: Record<string, unknown> | undefined;
-    records: RecordStore;
-    roots: Readonly<Record<string, readonly Descendant[]>>;
-  }) => EditorDocumentValue<V>;
-  getEditorDocumentRoots: (
-    editor: Editor
-  ) => Readonly<Record<string, readonly Descendant[]>>;
-  getEditorProjectionSnapshotIndex: (
-    editor: Editor,
-    children: ChildrenSource | NodeList<unknown>,
-    lane?: ProjectionLane,
-    storedChildren?: ChildrenSource | NodeList<unknown>
-  ) => SnapshotIndex;
-  getRecordingFrontierValue: (
-    snapshot: TransactionSnapshot
-  ) => EditorDocumentValue | undefined;
-  getStoredChildrenSource: (editor: Editor) => ChildrenSource;
-  runtimeRootIndex: (owner: Editor, root: string) => SnapshotIndex;
-  withEditorRootChildren: <T>(editor: Editor, root: string, fn: () => T) => T;
-}>;
 
 type CommitDocumentValueSource = Readonly<{
   editor: Editor;
@@ -107,7 +85,7 @@ export const getCommitDocumentValue = <V extends Value = Value>(
 
   if (!source) return undefined;
 
-  return getDocumentRevisionsHost().createEditorDocumentValue<V>(source);
+  return createEditorDocumentValue<V>(source);
 };
 
 /** @internal */
@@ -295,9 +273,8 @@ export const readStoredDocumentRevision = (
   const snapshot = getTransactionSnapshot(owner);
 
   if (snapshot) {
-    const frontier =
-      getDocumentRevisionsHost().getRecordingFrontierValue(snapshot);
-    const baseValue = getDocumentRevisionsHost().createEditorDocumentValue({
+    const frontier = snapshot.recordingFrontier?.value;
+    const baseValue = createEditorDocumentValue({
       editor: owner,
       fields: getStateFieldIdentityMap(owner),
       meta: snapshot.documentState,
@@ -323,13 +300,11 @@ export const readStoredDocumentRevision = (
 
   const store = peekOwnerStore(owner);
   const storedRoots = store?.roots ?? {
-    [MAIN_ROOT_KEY]: childrenOf(
-      getDocumentRevisionsHost().getStoredChildrenSource(owner)
-    ),
+    [MAIN_ROOT_KEY]: childrenOf(getStoredChildrenSource(owner)),
   };
 
   return fingerprintEditorDocumentValue(
-    getDocumentRevisionsHost().createEditorDocumentValue({
+    createEditorDocumentValue({
       editor: owner,
       fields: getStateFieldIdentityMap(owner),
       meta: store?.documentState,
@@ -355,8 +330,7 @@ export const readStoredElementRevision = (
   const snapshot = getTransactionSnapshot(owner);
 
   if (snapshot) {
-    const frontier =
-      getDocumentRevisionsHost().getRecordingFrontierValue(snapshot);
+    const frontier = snapshot.recordingFrontier?.value;
 
     if (frontier) {
       return readDocumentValueElementRevision(owner, frontier, id, scopeRoot);
@@ -375,10 +349,7 @@ export const readStoredElementRevision = (
       const index =
         snapshot.baseRuntimeIndexes.get(root)?.() ??
         snapshotIndexOf(owner, source) ??
-        getDocumentRevisionsHost().getEditorProjectionSnapshotIndex(
-          owner,
-          source
-        );
+        getEditorProjectionSnapshotIndex(owner, source);
 
       return findUniqueIdPath(owner, index, source, id);
     };
@@ -429,13 +400,13 @@ export const readStoredElementRevision = (
   const getStoredSource = (root: string) => {
     if (!storedRoots) {
       return root === MAIN_ROOT_KEY
-        ? getDocumentRevisionsHost().getStoredChildrenSource(owner)
+        ? getStoredChildrenSource(owner)
         : undefined;
     }
     if (!Object.hasOwn(storedRoots, root)) return undefined;
 
     return root === getCurrentChildrenRoot(owner)
-      ? getDocumentRevisionsHost().getStoredChildrenSource(owner)
+      ? getStoredChildrenSource(owner)
       : rootSourceOf(storedRoots, root);
   };
   const readStoredRoot = (root: string): readonly JsonNode[] | undefined => {
@@ -448,12 +419,7 @@ export const readStoredElementRevision = (
 
     if (!source) return undefined;
 
-    return findUniqueIdPath(
-      owner,
-      getDocumentRevisionsHost().runtimeRootIndex(owner, root),
-      source,
-      id
-    );
+    return findUniqueIdPath(owner, runtimeRootIndex(owner, root), source, id);
   };
 
   let foundRoot: string | undefined;
@@ -508,16 +474,13 @@ export const getEditorDocumentValue = <V extends Value>(
 ): EditorDocumentValue<V> => {
   const owner = getEditorRuntimeOwner(editor);
 
-  return getDocumentRevisionsHost().withEditorRootChildren(
-    owner,
-    MAIN_ROOT_KEY,
-    () =>
-      getDocumentRevisionsHost().createEditorDocumentValue({
-        editor: owner,
-        fields: getStateFieldIdentityMap(owner),
-        meta: getDocumentState(owner),
-        records: getEditorDocumentRecords(owner),
-        roots: getDocumentRevisionsHost().getEditorDocumentRoots(owner),
-      })
+  return withEditorRootChildren(owner, MAIN_ROOT_KEY, () =>
+    createEditorDocumentValue({
+      editor: owner,
+      fields: getStateFieldIdentityMap(owner),
+      meta: getDocumentState(owner),
+      records: getEditorDocumentRecords(owner),
+      roots: getEditorDocumentRoots(owner),
+    })
   );
 };

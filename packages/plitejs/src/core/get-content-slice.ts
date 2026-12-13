@@ -1,8 +1,7 @@
-import {
-  type ContentSlice as ContentSliceValue,
-  type AnyEditor as Editor,
-  type Value,
-  void as editorVoid,
+import type {
+  ContentSlice as ContentSliceValue,
+  AnyEditor as Editor,
+  Value,
 } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
 import { type Descendant, NodeApi } from '../interfaces/node';
@@ -18,10 +17,14 @@ import {
   ContentSlice,
   createContentSliceFromFragment,
 } from './content-slice';
-import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
-import { getCompiledEditorSchemaFromApi } from './editor-schema';
-import { getEditorDocumentRoots } from './public-state';
+import {
+  getEditorRuntimeRoot,
+  getEditorSchema,
+  getCompiledEditorSchemaFromApi,
+} from './editor-runtime';
+import { void as editorVoid } from './editor-static-api';
 import { dissolveOpenEndMatter } from './slice-end-matter';
+import { getEditorDocumentRoots } from './state-live-queries';
 
 const getOpenDepth = (editor: Editor, point: Point) => {
   const ancestorPaths = point.path

@@ -1,10 +1,10 @@
 import type { NodeKey, Path } from '../..';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import {
-  type AnyEditor,
   getNodeKey as editorGetNodeKey,
   getPathByNodeKey as editorGetPathByNodeKey,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
+import type { AnyEditor } from '../../interfaces/editor';
 import { NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
 import { closestShadowAware, containsShadowAware } from '../utils/dom';

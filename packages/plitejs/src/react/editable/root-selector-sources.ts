@@ -9,15 +9,15 @@ import type { EditorCommit, NodeKey, Path } from '../..';
 import { NodeApi } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { subscribeCommit } from '../../core/listener-state';
+import { readRootEntries } from '../../core/root-entries';
+import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
+import { getCaretOwner } from '../../core/view-carets';
+import { getOwnViewPresentation } from '../../core/view-presentation';
 import {
   getActiveCaretRoot,
   subscribeActiveCaretRoot,
   subscribeCaretTarget,
-} from '../../core/public-state';
-import { readRootEntries } from '../../core/root-entries';
-import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
-import { getCaretOwner } from '../../core/view-carets';
-import { getOwnViewPresentation } from '../../editor-runtime-view';
+} from '../../core/view-state';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useInternalEditorSelector } from '../hooks/use-editor-selector';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';

@@ -31,6 +31,7 @@ import {
   type JsonToken,
   openToken,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
   textToken,
   tokenLength,
 } from '../../core/change/tokens';
@@ -832,7 +833,7 @@ const rebaseProperties = (
   for (let pair = 0; pair < step.sections.length / 2; pair += 1) {
     const length = getDefined(step.sections[pair * 2]);
 
-    if (step.sections[pair * 2 + 1] === -2) {
+    if (step.sections[pair * 2 + 1] === PROPERTY_SECTION_LENGTH) {
       const data = step.data[pair] as readonly PropertyModification[];
 
       for (let offset = 0; offset < length; offset += 1) {
@@ -1042,7 +1043,7 @@ const rebase = (step: RootChange, map: PosMap, reviewLength: number) => {
         reviewBefore,
         reviewTo: reviewEnd,
       });
-      if (inserted === -2) {
+      if (inserted === PROPERTY_SECTION_LENGTH) {
         // Each edited token maps on its own, so struck content the review
         // draft keeps between two of them takes none of the edit.
         const data = step.data[pair] as readonly PropertyModification[];
@@ -1258,7 +1259,8 @@ const groupsChange = (groups: readonly Group[]) => {
 // A section that keeps its tokens, `-1` as they were and `-2` with new
 // properties, adds no leaf, so a canonical step that also writes a generated
 // value onto a node still records the empty leaves it adds.
-const keepsTokens = (added: number) => added === -1 || added === -2;
+const keepsTokens = (added: number) =>
+  added === -1 || added === PROPERTY_SECTION_LENGTH;
 
 const insertsEmptyLeaves = (change: RootChange) => {
   let inserted = false;
@@ -1766,7 +1768,7 @@ const lowerAcrossBreaks = (
 
     if (
       from < to &&
-      (added === 0 || added === -2) &&
+      (added === 0 || added === PROPERTY_SECTION_LENGTH) &&
       onlyText &&
       line &&
       line.from === lineAt(to, -1)?.from
@@ -2914,7 +2916,7 @@ const replaceRetyped = (
   for (let pair = 0; pair < change.sections.length / 2; pair += 1) {
     const length = change.sections[pair * 2];
 
-    if (change.sections[pair * 2 + 1] !== -2) {
+    if (change.sections[pair * 2 + 1] !== PROPERTY_SECTION_LENGTH) {
       at += length;
       continue;
     }

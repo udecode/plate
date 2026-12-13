@@ -3,21 +3,24 @@ import {
   landTextWrite,
   landTextWriteOutsideStruck,
 } from '../core/content-landing';
-import { editorCommands } from '../core/editor-commands';
-import { limitTextInsert } from '../core/insert-limit';
-import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
 import {
-  getChildList,
   getCurrentMarks,
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getEditorStateView,
-  getEditorUpdateRoot,
-  runEditorTransaction,
   setCurrentMarks,
-  withEditorUpdateRoot,
   withEditorUpdateRootChildren,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { editorCommands } from '../core/editor-commands';
+import {
+  getChildren as editorGetChildren,
+  void as editorVoid,
+} from '../core/editor-static-api';
+import { limitTextInsert } from '../core/insert-limit';
+import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
+import { getEditorUpdateRoot, withEditorUpdateRoot } from '../core/owner-store';
+import { getChildList } from '../core/state-live-queries';
+import { getEditorStateView } from '../core/state-view';
+import { runEditorTransaction } from '../core/transaction-runner';
 import { runMultiRangeEdits } from '../core/update-root-selection';
 import { draftCreditsOwner } from '../core/view-carets';
 import {
@@ -29,10 +32,6 @@ import {
   type Range,
 } from '../interfaces';
 import type { EditorStaticApi } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  void as editorVoid,
-} from '../interfaces/editor';
 import type { TextInsertTextOptions } from '../interfaces/transforms/text';
 import {
   applyInsertText,

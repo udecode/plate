@@ -1,6 +1,6 @@
+import { point as editorPoint } from '../core/editor-static-api';
 import { LocationApi } from '../interfaces';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { point as editorPoint } from '../interfaces/editor';
 
 export const range: EditorStaticApi['range'] = (editor, at, to) => {
   if (LocationApi.isRange(at) && !to) {

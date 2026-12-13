@@ -1,11 +1,11 @@
+import {
+  first as editorFirst,
+  getSnapshot as editorGetSnapshot,
+} from '../core/editor-static-api';
 import type {
   AnyEditor,
   EditorPreviousOptions,
   EditorStaticApi,
-} from '../interfaces/editor';
-import {
-  first as editorFirst,
-  getSnapshot as editorGetSnapshot,
 } from '../interfaces/editor';
 import { LocationApi, type Span } from '../interfaces/location';
 import { type Node, NodeApi } from '../interfaces/node';

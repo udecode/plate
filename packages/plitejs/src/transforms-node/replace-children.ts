@@ -5,17 +5,14 @@ import {
   TRIE_VALUE,
 } from '../core/change/child-runs';
 import type { JsonNode } from '../core/change/tokens';
+import { getCurrentSelectionRoot } from '../core/draft-selection';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { keepElementIds } from '../core/element-id';
+import { getEditorUpdateRoot } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
-import {
-  applyBuiltDocumentChange,
-  getChildren,
-  getCurrentSelectionRoot,
-  getEditorUpdateRoot,
-  getLiveSelection,
-  getReadProjectionLane,
-} from '../core/public-state';
+import { getReadProjectionLane } from '../core/projection-index';
+import { getChildren, getLiveSelection } from '../core/state-live-queries';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { withoutPlacement } from '../core/view-carets';
 import {
   type Descendant,

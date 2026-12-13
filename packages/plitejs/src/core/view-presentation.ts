@@ -1,4 +1,9 @@
-import type { EditorUpdateTag, RootKey } from '../interfaces/editor';
+import type {
+  AnyEditor as Editor,
+  EditorUpdateTag,
+  RootKey,
+} from '../interfaces/editor';
+import { getEditorRuntime, getEditorRuntimeOwner } from './editor-runtime';
 import { runCleanupsLifo } from './editor-view-lifetime';
 import { EditorRefusalError } from './refusal';
 
@@ -364,3 +369,10 @@ export const onPresentationRelease = (
     listeners.delete(listener);
   };
 };
+
+export const getOwnViewPresentation = (editor: Editor) =>
+  getEditorRuntime(editor).presentation;
+
+export const getViewPresentation = (editor: Editor) =>
+  getOwnViewPresentation(editor) ??
+  getBaseViewPresentation(getEditorRuntimeOwner(editor));

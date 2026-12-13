@@ -7,6 +7,7 @@ import {
   nextMintedGeneration,
   placedSince,
 } from '../../core/view-carets';
+import { mountViewPeer } from '../../core/view-mount';
 import { getSelection } from '../../dom';
 import {
   findDOMRootRuntime,
@@ -28,7 +29,6 @@ import {
   recordDOMSelection,
   sameDOMSelectionPoints,
 } from '../../dom/utils/selection-writes';
-import { mountViewPeer } from '../../editor-runtime-view';
 import { supersedeEditableFocusRequests } from '../hooks/focus-plite-editable';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { subscribeSharedTargetEvent } from './shared-window-hub.internal';

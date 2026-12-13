@@ -79,6 +79,7 @@ import {
   areProjectedDocsEqual,
   diffProjectedDocuments,
 } from './document-equality';
+import { getEditorDocumentValue } from './document-revisions';
 import { getDocumentViewDocument, isDocumentView } from './document-view-read';
 import { getEditorLifetime } from './editor-lifetime';
 import {
@@ -91,6 +92,7 @@ import {
 } from './editor-runtime';
 import { getViewLensSession, isEditorLensView } from './lens-host';
 import { getEditorLifecycleErrorSink } from './lifecycle-error';
+import { subscribeCommit } from './listener-state';
 import {
   type BranchCommitNode,
   type BranchPublishCapture,
@@ -102,13 +104,9 @@ import {
   peekOwnerStore,
   pruneBranchRefs,
   setBranchAuthor,
+  hasOpenDraft,
 } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
-import {
-  getEditorDocumentValue,
-  hasOpenDraft,
-  subscribeCommit,
-} from './public-state';
 import { withRecordConstraintReplayExempt } from './record-constraints';
 import { withOmittedRequiredRecordFields } from './record-schema';
 import {
@@ -125,7 +123,7 @@ import {
 import { EditorReadOnlyError, EditorRefusalError } from './refusal';
 import { schemaSetValuedResolver } from './schema-compiler';
 import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
-import { getLiveSelection } from './state-view';
+import { getLiveSelection } from './state-live-queries';
 import { HISTORY_FOREIGN_WRITER_TAG } from './update-policy';
 import type { SpeculativeUpdate } from './update-policy';
 import { isProposeOnlyEditor } from './view-presentation';

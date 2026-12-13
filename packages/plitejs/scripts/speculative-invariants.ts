@@ -14,9 +14,9 @@ import {
 } from '../src';
 import { authored } from '../src/authored';
 import { setEditorLifecycleErrorSink } from '../src/core/lifecycle-error';
+import { registerEditorTransactionGuard } from '../src/core/record-commit-enforcement';
 import { EditorRefusalError } from '../src/core/refusal';
-import { getSnapshot } from '../src/core/state-view';
-import { registerEditorTransactionGuard } from '../src/core/transaction-runner';
+import { getSnapshot } from '../src/core/state-snapshots';
 import { setEditorComposing } from '../src/core/view-state';
 import { history } from '../src/history';
 import { createPliteDecorationManager } from '../src/react/decoration-source';

@@ -1,7 +1,7 @@
 import { resolveShouldMergeNodesRemovePrevNode } from '../core/editor-read-execution';
+import { isEmpty as editorIsEmpty } from '../core/editor-static-api';
 import { NodeApi } from '../interfaces';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { isEmpty as editorIsEmpty } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 
 export const shouldMergeNodesRemovePrevNode: EditorStaticApi['shouldMergeNodesRemovePrevNode'] =

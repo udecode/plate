@@ -18,8 +18,8 @@ import {
   collectMutationFootprint,
   mutationBudgetRefusalCode,
 } from '../../core/mutation-budget';
-import { applyDocumentChange } from '../../core/public-state';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
+import { applyDocumentChange } from '../../core/transaction-step';
 import {
   evaluateTriggers,
   isValidIdempotencyKey,

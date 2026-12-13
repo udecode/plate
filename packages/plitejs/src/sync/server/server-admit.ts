@@ -6,8 +6,8 @@ import type { JsonEditorValue } from '../../core/change/tokens';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import type { MutationBudget } from '../../core/mutation-budget';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
-import { applyDocumentChange } from '../../core/public-state';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
+import { applyDocumentChange } from '../../core/transaction-step';
 import type { TriggerDefinition } from '../../core/trigger';
 import type {
   AnyEditor,

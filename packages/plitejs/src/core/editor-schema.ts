@@ -85,14 +85,21 @@ import {
   type FittedDocumentPositions,
   schemaHasCustomValidator,
 } from './document-fit';
+import { getEditorDocumentValue } from './document-revisions';
 import {
   getEditorDocumentShapeIssueMessage,
   readEditorDocument,
   type EditorDocumentShapeIssue,
 } from './document-shape';
 import {
+  getActiveSchemaDefaultRoot,
+  withActiveSchemaReadScope,
+} from './draft-selection';
+import {
   copyCompiledEditorSchemaApi,
   getCompiledEditorSchemaFromApi,
+  lookupInternalEditorSchemaApi,
+  lookupRepresentationEditorApi,
   registerCompiledEditorSchemaApi,
 } from './editor-runtime';
 import { loadElementIds } from './element-id';
@@ -124,12 +131,6 @@ import {
 } from './plugin-registry';
 import { profileCoreDuration } from './profiling';
 import { verdictOf } from './property-validity';
-import {
-  evaluateSchemaCanWrap,
-  getActiveSchemaDefaultRoot,
-  getEditorDocumentValue,
-  withActiveSchemaReadScope,
-} from './public-state';
 import {
   validateRecordAgainstSet,
   validateRecordPatchDelta,
@@ -189,6 +190,7 @@ import {
   schemaRepair,
 } from './slice-fit/fit-report';
 import type { FitInputPaths } from './slice-fit/provenance';
+import { evaluateSchemaCanWrap } from './state-target-routing';
 import { getCurrentUpdateTags } from './update-context';
 import {
   areEditorJsonValuesEqual,
@@ -1340,8 +1342,6 @@ const getElementAncestors = (
   return ancestors;
 };
 
-const INTERNAL_BY_API = new WeakMap<object, InternalEditorSchemaApi>();
-const REPRESENTATION_EDITOR_BY_API = new WeakMap<object, Editor>();
 type ValidationAuthority = Readonly<{ owner: object; revision: number }>;
 const VALIDATED_BY_SCHEMA = new WeakMap<object, Map<number, WeakSet<object>>>();
 const validationSetFor = (authority: ValidationAuthority, create: boolean) => {
@@ -1434,7 +1434,7 @@ export { getCompiledEditorSchemaFromApi };
 /** @internal */
 export const getInternalEditorSchemaFromApi = (
   schemaApi: EditorStateSchemaApi
-) => getDefined(INTERNAL_BY_API.get(schemaApi));
+) => getDefined(lookupInternalEditorSchemaApi(schemaApi));
 
 /**
  * The editor `schemaApi` completes and canonicalizes content through, which
@@ -1444,7 +1444,7 @@ export const getInternalEditorSchemaFromApi = (
  */
 export const getRepresentationEditorFromApi = (
   schemaApi: EditorStateSchemaApi
-) => getDefined(REPRESENTATION_EDITOR_BY_API.get(schemaApi));
+) => getDefined(lookupRepresentationEditorApi(schemaApi));
 
 /**
  * Return a schema API view whose `fitDocument` always mints permanent element
@@ -1465,12 +1465,8 @@ export const withMintingFitDocument = <V extends Value = Value>(
       },
     })
   ) as InternalEditorSchemaApi<V>;
-  const internal = INTERNAL_BY_API.get(schemaApi);
-  const representation = REPRESENTATION_EDITOR_BY_API.get(schemaApi);
 
   copyCompiledEditorSchemaApi(schemaApi, wrapped);
-  if (internal) INTERNAL_BY_API.set(wrapped, internal);
-  if (representation) REPRESENTATION_EDITOR_BY_API.set(wrapped, representation);
 
   return wrapped;
 };
@@ -7919,9 +7915,12 @@ export const createEditorSchema = <V extends Value = Value>(
     validateTextPropertiesAtValue,
   });
 
-  registerCompiledEditorSchemaApi(api, getDeclarativeSchema);
-  INTERNAL_BY_API.set(api, api);
-  REPRESENTATION_EDITOR_BY_API.set(api, representationEditor);
+  registerCompiledEditorSchemaApi(
+    api,
+    getDeclarativeSchema,
+    api,
+    representationEditor
+  );
   if (liveEditor) {
     EDITOR_SCHEMA_API_CACHE.set(liveEditor, api);
   }

@@ -1,8 +1,8 @@
-import type { EditorStaticApi } from '../interfaces/editor';
 import {
   point as editorPoint,
   positions as editorPositions,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import type { EditorStaticApi } from '../interfaces/editor';
 import { type Point, PointApi } from '../interfaces/point';
 import {
   canUseAdjacentCharacterFastPath,

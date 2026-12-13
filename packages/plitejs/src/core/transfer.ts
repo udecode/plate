@@ -15,14 +15,18 @@ import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
-import { removeNodes } from '../transforms-node';
-import { deleteText, resolveDeletedRange } from '../transforms-text';
+import { removeNodes } from '../transforms-node/remove-nodes';
+import {
+  deleteText,
+  resolveDeletedRange,
+} from '../transforms-text/delete-text';
 import type { Anchor } from './anchor';
 import { readAuthoredView } from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
 import { landTextWrite } from './content-landing';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import { isDocumentView } from './document-view-read';
+import { withEditorUpdateRootScope } from './draft-selection';
 import { readDraftTrack, trackDraftSpans } from './draft-track';
 import { editorReads } from './editor-reads';
 import {
@@ -54,31 +58,29 @@ import {
   hasNonWritableAt,
   hasReadOnlyAncestorOrOwner,
 } from './non-writable';
-import { getOwnerStore } from './owner-store';
+import { getOwnerStore, getTransactionSnapshot } from './owner-store';
 import { definePlugin } from './plugin';
 import {
   getCompiledEditorSchema,
   getConfiguredPluginRegistry,
 } from './plugin-registry';
-import {
-  applyTransactionSpec,
-  finalizeTransactionRepresentation,
-  getAppliedSpecLanding,
-  getEditorDocumentRoots,
-  getEditorStateView,
-  getTransactionSnapshot,
-  replaceSliceAtBlockBoundary,
-  withDraftMove,
-  withEditorUpdateRootScope,
-} from './public-state';
 import { executeEditorRead } from './read-registry';
+import { withDraftMove } from './recorded-draft';
 import { publishEditorRefusal } from './refusal';
 import { EditorSchemaValidationError } from './schema-validation';
 import { screenReaderAnnouncementEffect } from './screen-reader-announcement';
 import { sliceLandsEndMatter } from './slice-end-matter';
+import { replaceSliceAtBlockBoundary } from './slice-fit';
 import { type LandingSource, payloadKeyOf } from './slice-fit/provenance';
 import { type RenewedContentSlice, aliasedRoots } from './slice-identities';
 import { planPaste, writePaste } from './slice-landing';
+import { getEditorDocumentRoots } from './state-live-queries';
+import { getEditorStateView } from './state-view';
+import {
+  applyTransactionSpec,
+  finalizeTransactionRepresentation,
+  getAppliedSpecLanding,
+} from './transaction-spec';
 import {
   carryMove,
   closedEdges,

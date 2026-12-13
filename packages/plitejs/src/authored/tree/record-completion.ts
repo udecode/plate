@@ -22,6 +22,7 @@ import type {
 } from '../../core/content-completion';
 import { editorReads } from '../../core/editor-reads';
 import { getEditorSchema } from '../../core/editor-runtime';
+import { isEmpty as editorIsEmpty } from '../../core/editor-static-api';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { executeEditorRead } from '../../core/read-registry';
 import { completeChildrenAt, joinedAway } from '../../core/representation';
@@ -31,10 +32,7 @@ import {
 } from '../../core/schema-compiler';
 import { storedElementIdOf } from '../../core/stored-element-id';
 import { gridHoldersOf } from '../../core/survival';
-import {
-  type AnyEditor as Editor,
-  isEmpty as editorIsEmpty,
-} from '../../interfaces/editor';
+import type { AnyEditor as Editor } from '../../interfaces/editor';
 import { type Element, ElementApi } from '../../interfaces/element';
 import type { Descendant } from '../../interfaces/node';
 import { type Path, PathApi } from '../../interfaces/path';

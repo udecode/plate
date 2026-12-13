@@ -1,5 +1,5 @@
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { hasNonWritableAt } from '../core/non-writable';
-import { withEditorUpdateRootScope } from '../core/public-state';
 import type {
   Descendant,
   Editor,

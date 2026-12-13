@@ -5,6 +5,15 @@ import {
   evaluateCommandWithState,
   probeCommandNativeEquivalent,
 } from '../../core/command-registry';
+import {
+  getCurrentMarks as getEditorCurrentMarks,
+  getCurrentSelectionRoot as getEditorSelectionRoot,
+  getRestorableMarks,
+  hasActiveTransactionDocumentChange,
+  setCurrentMarks as setEditorMarks,
+  setSpeculativeTransactionSelection,
+  withEditorUpdateRootScope,
+} from '../../core/draft-selection';
 import { editorCommands } from '../../core/editor-commands';
 import {
   getEditorRuntime,
@@ -12,36 +21,10 @@ import {
   hasEditorRuntime,
   setEditorRuntime,
 } from '../../core/editor-runtime';
-import { inheritPluginRegistry as inheritPluginRegistryCore } from '../../core/plugin-registry';
-import { toInternalRoot } from '../../core/public-root';
-import {
-  applyTransactionSpec,
-  continueTransactionSpecOrDiscardPrefix,
-  getCurrentMarks as getEditorCurrentMarks,
-  getCurrentSelectionRoot as getEditorSelectionRoot,
-  getEditorRuntimeElementEntries,
-  getEditorRuntimeRootKeys,
-  getLiveNode as getEditorLiveNode,
-  getLiveText as getEditorLiveText,
-  getRestorableMarks,
-  hasActiveTransactionDocumentChange,
-  registerEditorSurface,
-  setCurrentMarks as setEditorMarks,
-  setEditorComposing,
-  setEditorFocused,
-  setEditorReadOnly,
-  setSpeculativeTransactionSelection,
-  setTargetRuntime as setEditorTargetRuntime,
-  subscribeEditorViewState,
-  subscribeSharedEditorViewState,
-  withEditorUpdateRootScope,
-} from '../../core/public-state';
-import { getSelectionDOMRange } from '../../core/selection-protocol';
 import {
   above,
   after,
   before,
-  deleteSlice,
   getLastCommit,
   getNodeKey,
   getPathByNodeKey,
@@ -49,22 +32,47 @@ import {
   getSnapshot,
   hasPath,
   isBlock,
-  isEditor,
   isInline,
   isVoid,
-  insertText,
   leaf,
-  move,
   next,
   point,
   positions,
   range,
   string,
-  type AnyEditor as EditorType,
   void as editorVoid,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
+import { inheritPluginRegistry as inheritPluginRegistryCore } from '../../core/plugin-registry';
+import { toInternalRoot } from '../../core/public-root';
+import { getSelectionDOMRange } from '../../core/selection-protocol';
+import {
+  getLiveNode as getEditorLiveNode,
+  getLiveText as getEditorLiveText,
+} from '../../core/state-live-queries';
+import {
+  getEditorRuntimeElementEntries,
+  getEditorRuntimeRootKeys,
+} from '../../core/state-snapshots';
+import { setTargetRuntime as setEditorTargetRuntime } from '../../core/target-runtime';
+import {
+  applyTransactionSpec,
+  continueTransactionSpecOrDiscardPrefix,
+} from '../../core/transaction-spec';
+import {
+  registerEditorSurface,
+  setEditorComposing,
+  setEditorFocused,
+  setEditorReadOnly,
+  subscribeEditorViewState,
+  subscribeSharedEditorViewState,
+} from '../../core/view-state';
+import { deleteSlice } from '../../editor/delete-slice';
+import { insertText } from '../../editor/insert-text';
+import { isEditor } from '../../editor/is-editor';
+import type { AnyEditor as EditorType } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
 import { projectRangeInSnapshot } from '../../range-projection';
+import { move } from '../../transforms-selection/move';
 import { getNodeKeyDOMValue } from '../../utils/node-keys';
 
 export type { AnyEditor } from '../../interfaces/editor';

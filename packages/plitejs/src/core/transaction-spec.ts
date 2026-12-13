@@ -2,12 +2,8 @@ import type {
   AnyEditor as Editor,
   EditorCommitHandler,
   EditorDocumentValue,
-  EditorSnapshot,
-  EditorStateField,
   EditorTransactionSpecBuilder,
-  EditorUpdateTransaction,
   NodeKey,
-  Selection,
   SnapshotIndex,
   TransactionSpec,
   Value,
@@ -29,7 +25,6 @@ import {
   enterAnchorScope,
   NOOP_ANCHOR_SCOPE_EXIT,
 } from './anchor-state';
-import type { ChangeDraft, DocumentChangeStep } from './change/builder';
 import {
   DocumentChange,
   filterDocumentChangeRegisterKeys,
@@ -37,22 +32,29 @@ import {
 } from './change/document-change';
 import { DocumentIndex, rootNodesOf } from './change/document-index';
 import { lazyRootOf } from './change/lazy-root';
-import type { JsonEditorValue } from './change/tokens';
 import { V4_REGISTER_SET, type V4RecordStep } from './change/v4/types';
 import { areLiveValuesEqual, cloneFrozen, cloneValue } from './clone';
-import {
-  FRAMED_SPECS,
-  isInCommandFrame,
-  runInEditorCommandFrame,
-} from './command-frame';
+import { FRAMED_SPECS, runInEditorCommandFrame } from './command-frame';
 import { getEditorDocumentValue } from './document-revisions';
+import {
+  getCurrentCaret,
+  getCurrentSelection,
+  getCurrentSelectionRoot,
+  setCurrentCaret,
+  setCurrentSelection,
+  syncImplicitTargetToCurrentSelection,
+} from './draft-selection';
 import {
   type DraftSpan,
   type DraftTrack,
   settleDraftTrack,
   trackDraftSpans,
 } from './draft-track';
-import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+  getRuntimeUpdateView,
+} from './editor-runtime';
 import type { InternalEditorSchemaApi } from './editor-schema';
 import {
   combineHistoryGroupingIntent,
@@ -64,6 +66,8 @@ import {
   bumpMutationVersion,
   closeScopedTransactionAnchors,
   copyDocumentState,
+  countPlacement,
+  drainAfterOpenDrafts,
   getActiveEditorUpdateId,
   getActiveUpdateRoot,
   flushDeferredSpecBookmarks,
@@ -78,20 +82,26 @@ import {
   getSnapshotVersion,
   getTransactionSnapshot,
   getTransactionSpecContext,
+  isCountingPlacements,
   isInTransaction,
+  markSelectionPlaced,
   markTransactionChanged,
   NO_RESERVED_ROOTS,
   peekOwnerStore,
   type PreparedSpecRootIndex,
   rootsOfValue,
+  setDraftCaret,
   stateFieldValuesEqual,
   syncActiveSpecKeyOverlay,
   type TransactionAfterCommitHandler,
+  type TransactionDraft,
   type TransactionSnapshot,
-  type TransactionSpecContext,
+  type TypedMarks,
   withHistoryTextInsertIntent,
+  isInCommandFrame,
 } from './owner-store';
 import { isCoreProfilingActive, profileCoreDuration } from './profiling';
+import { getChangeValue, getReadProjectionLane } from './projection-index';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import {
   applyRecordOps,
@@ -100,11 +110,9 @@ import {
   readRecord,
   type RecordOps,
   recordOpsBetween,
-  type RecordStore,
 } from './record-store';
 import { changedRootsOf } from './root-ownership';
 import { landAfterRemovedHolder } from './selection-protocol';
-import type { SettledCaret, SettledSelection } from './set-root';
 import { canPromoteInheritedSnapshotIndex } from './snapshot-index';
 import {
   emitAnyEditorEffect,
@@ -119,13 +127,24 @@ import {
   resolveStateFieldInitial,
 } from './state-fields';
 import { getStateFieldRuntime } from './state-handles';
-import { getTransactionSpecHost } from './state-hosts';
+import { getEditorDocumentRoots } from './state-live-queries';
+import {
+  createEditorDocumentValue,
+  getSnapshot,
+  retainTransactionSnapshotIndex,
+} from './state-snapshots';
+import { addDraftTag, setDraftAnnotation } from './transaction-draft';
+import {
+  applyDocumentChange,
+  applyDocumentChangeStep,
+  applyTransactionSpecDocumentChangeStep,
+  createEditorDocumentChangeBuilder,
+} from './transaction-step';
 import { mapEffect } from './transaction-values';
 import {
   projectedRootDirectory,
   transactionRootDirectory,
 } from './unique-directory';
-import { withoutUpdateTagContext } from './update-context';
 import {
   areEditorJsonValuesEqual,
   snapshotEditorJsonValue,
@@ -141,85 +160,47 @@ import {
   withoutPlacement,
 } from './view-carets';
 
-export type TransactionSpecHost = Readonly<{
-  applyDocumentChange: (
-    editor: Editor,
-    change: DocumentChange,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-  applyDocumentChangeStep: (
-    editor: Editor,
-    step: DocumentChangeStep,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-  applyTransactionSpecDocumentChangeStep: (
-    editor: Editor,
-    step: DocumentChangeStep,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-  createEditorDocumentChangeBuilder: (
-    editor: Editor,
-    value: JsonEditorValue,
-    options?: Readonly<{
-      validation?: 'configuration-publication' | 'incremental';
-      view?: boolean;
-    }>
-  ) => ChangeDraft;
-  createEditorDocumentValue: <V extends Value>(input: {
-    editor: Editor;
-    fields: ReadonlyMap<string, EditorStateField<any>>;
-    meta: Record<string, unknown> | undefined;
-    records: RecordStore;
-    roots: Readonly<Record<string, readonly Descendant[]>>;
-  }) => EditorDocumentValue<V>;
-  getChangeValue: (
-    roots: Readonly<Record<string, readonly Descendant[]>>,
-    records: RecordStore
-  ) => JsonEditorValue;
-  getCurrentCaret: (editor: Editor) => SettledCaret;
-  getCurrentSelection: (editor: Editor) => SettledSelection;
-  getCurrentSelectionRoot: (editor: Editor) => string;
-  getEditorDocumentRoots: (
-    editor: Editor
-  ) => Readonly<Record<string, readonly Descendant[]>>;
-  getReadProjectionLane: (editor: Editor) => ProjectionLane;
-  getSnapshot: (editor: Editor) => EditorSnapshot;
-  getUpdateView: <
-    V extends Value,
-    TPlugins extends readonly unknown[] = readonly [],
-  >(
-    editor: Editor<V, TPlugins>
-  ) => EditorUpdateTransaction<V, TPlugins>;
-  keepSpecTypedMarks: (
-    context: TransactionSpecContext,
-    spec: TransactionSpec
-  ) => void;
-  landSpecTypedMarks: (editor: Editor, spec: TransactionSpec) => void;
-  retainTransactionSnapshotIndex: (
-    editor: Editor,
-    transactionSnapshot: TransactionSnapshot,
-    root: string
-  ) => SnapshotIndex;
-  setCurrentCaret: (editor: Editor, caret: SettledCaret) => void;
-  setCurrentSelection: (
-    editor: Editor,
-    selection: Selection,
-    root?: string
-  ) => void;
-  syncImplicitTargetToCurrentSelection: (editor: Editor) => void;
+type TransactionSpecBase = Readonly<{
+  context?: object;
+  draftEpoch: number;
+  editor: Editor;
+  groupingIntent?: HistoryGroupingIntent | null;
+  revision: number;
+  updateIds?: readonly object[];
+  viewDocument?: EditorDocumentValue;
 }>;
 
-const TRANSACTION_SPEC_KEY_OVERLAYS = new WeakMap<
-  TransactionSpec,
-  SpecNodeKeyOverlay
->();
+type PreparedTransactionSpec = Readonly<{
+  deferValidation: boolean;
+  discardedNodeKeys: ReadonlySet<NodeKey>;
+  document: object;
+  reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
+  rootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
+  selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
+}>;
 
-const TRANSACTION_SPEC_SESSION_RECORDS = new WeakMap<
-  TransactionSpec,
-  RecordOps
->();
+type TransactionSpecRecord = {
+  afterCommitHandlers?: readonly TransactionAfterCommitHandler[];
+  appliedLanding?: DraftTrack;
+  base: TransactionSpecBase;
+  carets?: CarriedCarets;
+  contentSliceRoots?: readonly string[];
+  deletedRoots?: readonly string[];
+  documentState?: Record<string, unknown>;
+  hasDirtyState?: boolean;
+  hasDocumentState?: boolean;
+  keyOverlay?: SpecNodeKeyOverlay;
+  landing?: Readonly<{ root: string; span: DraftSpan }>;
+  parent?: TransactionSpec;
+  placing?: boolean;
+  prepared?: PreparedTransactionSpec;
+  sessionRecords?: RecordOps;
+  stagedSharedKeys?: ReadonlySet<string>;
+  stagedSpeculative?: readonly unknown[];
+  typedMarks?: TypedMarks | null;
+};
 
-const TRANSACTION_SPEC_HAS_DIRTY_STATE = new WeakSet<TransactionSpec>();
+const SPEC_RECORDS = new WeakMap<TransactionSpec, TransactionSpecRecord>();
 
 /**
  * Returns whether a built `TransactionSpec` carries any document, selection,
@@ -229,6 +210,7 @@ const TRANSACTION_SPEC_HAS_DIRTY_STATE = new WeakSet<TransactionSpec>();
  */
 export const hasTransactionSpecMutation = (spec: TransactionSpec): boolean => {
   const resolved = resolveTransactionSpec(spec);
+  const record = SPEC_RECORDS.get(resolved);
 
   return (
     !resolved.changes.empty ||
@@ -236,53 +218,15 @@ export const hasTransactionSpecMutation = (spec: TransactionSpec): boolean => {
     resolved.selection !== undefined ||
     resolved.tags.length > 0 ||
     resolved.annotations.length > 0 ||
-    TRANSACTION_SPEC_SESSION_RECORDS.has(resolved) ||
-    TRANSACTION_SPEC_HAS_DIRTY_STATE.has(resolved) ||
-    TRANSACTION_SPEC_DOCUMENT_STATES.has(resolved) ||
-    TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.has(resolved) ||
-    TRANSACTION_SPEC_DELETED_ROOTS.has(resolved) ||
-    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.has(resolved) ||
-    TRANSACTION_SPEC_STAGED_SPECULATIVE.has(resolved) ||
-    TRANSACTION_SPEC_STAGED_SHARED_KEYS.has(resolved)
+    Boolean(record?.sessionRecords) ||
+    Boolean(record?.hasDirtyState) ||
+    Boolean(record?.hasDocumentState) ||
+    Boolean(record?.contentSliceRoots) ||
+    Boolean(record?.deletedRoots) ||
+    Boolean(record?.afterCommitHandlers) ||
+    Boolean(record?.stagedSpeculative) ||
+    Boolean(record?.stagedSharedKeys)
   );
-};
-
-const PLACING = new WeakSet<TransactionSpecContext>();
-
-export const setDraftCaret = (editor: Editor, caret: CaretState) => {
-  const context = getDefined(getTransactionSpecContext(editor));
-
-  context.caret = caret;
-  bumpMutationVersion(editor);
-  markTransactionChanged(editor);
-};
-
-const PLACING_SPECS = new WeakSet<TransactionSpec>();
-
-let countingEditors = 0;
-
-export const countingPlacements = <T>(editor: Editor, run: () => T): T => {
-  const store = getOwnerStore(editor);
-
-  store.draft.placements = 0;
-  countingEditors += 1;
-  try {
-    return run();
-  } finally {
-    countingEditors -= 1;
-    store.draft.placements = undefined;
-  }
-};
-
-export const getPlacementCount = (editor: Editor) =>
-  peekOwnerStore(editor)?.draft.placements ?? 0;
-
-const countPlacement = (editor: Editor) => {
-  if (countingEditors === 0) return;
-
-  const store = peekOwnerStore(editor);
-
-  if (store?.draft.placements !== undefined) store.draft.placements += 1;
 };
 
 /**
@@ -293,7 +237,7 @@ const countingSpecPlacements = <T extends false | TransactionSpec>(
   editor: Editor,
   build: () => T
 ): T => {
-  if (countingEditors === 0) return build();
+  if (!isCountingPlacements()) return build();
 
   const store = peekOwnerStore(editor);
   const before = store?.draft.placements;
@@ -302,7 +246,11 @@ const countingSpecPlacements = <T extends false | TransactionSpec>(
   try {
     const spec = build();
 
-    if (spec && store.draft.placements !== before) PLACING_SPECS.add(spec);
+    if (spec && store.draft.placements !== before) {
+      const record = SPEC_RECORDS.get(spec);
+
+      if (record) record.placing = true;
+    }
 
     return spec;
   } finally {
@@ -310,27 +258,22 @@ const countingSpecPlacements = <T extends false | TransactionSpec>(
   }
 };
 
-export const markSelectionPlaced = (context: TransactionSpecContext) => {
-  context.selectionWritten = true;
-  context.strandedCaret = undefined;
-};
-
 export const placeSelection = <T>(editor: Editor, write: () => T): T => {
   countPlacement(editor);
 
   const context = getTransactionSpecContext(editor);
 
-  if (!context || PLACING.has(context)) return write();
+  if (!context || context.placing) return write();
 
   flushDeferredSpecBookmarks(context);
   const before = context.caret;
   let result: T;
 
-  PLACING.add(context);
+  context.placing = true;
   try {
     result = write();
   } finally {
-    PLACING.delete(context);
+    context.placing = false;
   }
   markSelectionPlaced(context);
 
@@ -374,61 +317,9 @@ const resolveTransactionSpec = (spec: TransactionSpec): TransactionSpec => {
   return resolved;
 };
 
-const TRANSACTION_SPEC_BASE = new WeakMap<
-  TransactionSpec,
-  Readonly<{
-    context?: object;
-    draftEpoch: number;
-    editor: Editor;
-    groupingIntent?: HistoryGroupingIntent | null;
-    revision: number;
-    updateIds?: readonly object[];
-    viewDocument?: EditorDocumentValue;
-  }>
->();
-
-const TRANSACTION_SPEC_PARENT = new WeakMap<TransactionSpec, TransactionSpec>();
-
-const TRANSACTION_SPEC_DOCUMENT_STATES = new WeakMap<
-  TransactionSpec,
-  Record<string, unknown> | undefined
->();
-
-const TRANSACTION_SPEC_CONTENT_SLICE_ROOTS = new WeakMap<
-  TransactionSpec,
-  readonly string[]
->();
-
-const TRANSACTION_SPEC_DELETED_ROOTS = new WeakMap<
-  TransactionSpec,
-  readonly string[]
->();
-
-const TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS = new WeakMap<
-  TransactionSpec,
-  readonly TransactionAfterCommitHandler[]
->();
-const TRANSACTION_SPEC_STAGED_SPECULATIVE = new WeakMap<
-  TransactionSpec,
-  readonly unknown[]
->();
-
-const TRANSACTION_SPEC_LANDINGS = new WeakMap<
-  TransactionSpec,
-  Readonly<{ root: string; span: DraftSpan }>
->();
-
-const APPLIED_SPEC_LANDINGS = new WeakMap<TransactionSpec, DraftTrack>();
-
-const TRANSACTION_SPEC_CARETS = new WeakMap<TransactionSpec, CarriedCarets>();
-const TRANSACTION_SPEC_STAGED_SHARED_KEYS = new WeakMap<
-  TransactionSpec,
-  ReadonlySet<string>
->();
-
 /** @internal */
 export const getAppliedSpecLanding = (spec: TransactionSpec) =>
-  APPLIED_SPEC_LANDINGS.get(spec);
+  SPEC_RECORDS.get(spec)?.appliedLanding;
 
 /** @internal */
 export const getTransactionLanding = (editor: Editor) =>
@@ -461,9 +352,10 @@ export const recordSpecLanding = (
   track?: DraftTrack
 ) => {
   const [span] = (track && settleDraftTrack(track)) ?? [];
+  const record = SPEC_RECORDS.get(spec);
 
-  if (track && span) {
-    TRANSACTION_SPEC_LANDINGS.set(spec, { root: track.root, span });
+  if (record && track && span) {
+    record.landing = { root: track.root, span };
   }
 };
 
@@ -476,28 +368,23 @@ export const attachTransactionSpecAfterCommit = <
   handler: EditorCommitHandler<Editor<V, TPlugins>>
 ) => {
   const resolvedSpec = resolveTransactionSpec(spec);
-  const editor = TRANSACTION_SPEC_BASE.get(resolvedSpec)?.editor as
-    | Editor<V, TPlugins>
-    | undefined;
+  const record = SPEC_RECORDS.get(resolvedSpec);
+  const editor = record?.base.editor as Editor<V, TPlugins> | undefined;
 
-  if (!editor) {
+  if (!record || !editor) {
     throw new Error('Transaction spec is missing its opaque base.');
   }
   assertTransactionSpecBase(editor, resolvedSpec);
-  const previous =
-    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(resolvedSpec) ?? [];
+  const previous = record.afterCommitHandlers ?? [];
 
-  TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(
-    resolvedSpec,
-    Object.freeze([
-      ...previous,
-      {
-        handler: handler as EditorCommitHandler<Editor>,
-        kind: 'commit',
-        root: getCurrentChildrenRoot(editor),
-      },
-    ])
-  );
+  record.afterCommitHandlers = Object.freeze([
+    ...previous,
+    {
+      handler: handler as EditorCommitHandler<Editor>,
+      kind: 'commit',
+      root: getCurrentChildrenRoot(editor),
+    },
+  ]);
 
   return spec;
 };
@@ -538,18 +425,6 @@ export const getActiveTransactionEndedHandlers = (
   return handlers;
 };
 
-const PREPARED_TRANSACTION_SPECS = new WeakMap<
-  TransactionSpec,
-  Readonly<{
-    deferValidation: boolean;
-    discardedNodeKeys: ReadonlySet<NodeKey>;
-    document: object;
-    reboundNodeKeys: ReadonlySet<NodeKey> | 'all' | null;
-    rootIndexes?: ReadonlyMap<string, PreparedSpecRootIndex>;
-    selectionAssociation?: ApplyDocumentChangeOptions['selectionAssociation'];
-  }>
->();
-
 const mergeReboundNodeKeys = (
   snapshot: TransactionSnapshot,
   incoming: ReadonlySet<NodeKey> | 'all' | null | undefined
@@ -576,9 +451,6 @@ const mergeReboundNodeKeys = (
  *
  * @internal
  */
-export const isBuildingTransactionSpec = (editor: Editor) =>
-  getTransactionSpecContext(editor)?.kind === 'spec';
-
 export const createTransactionSpecContext = (
   editor: Editor,
   options: Readonly<{ allowTxOnly?: boolean; deferValidation?: boolean }> = {}
@@ -596,17 +468,17 @@ export const createTransactionSpecContext = (
   const baseViewProjectionLane = parent
     ? parent.baseViewProjectionLane
     : baseViewDocument
-      ? getTransactionSpecHost().getReadProjectionLane(editor)
+      ? getReadProjectionLane(editor)
       : undefined;
 
   if (!parent && baseViewDocument) {
     getEditorSchema(editor).ensureDocumentBaseline(baseViewDocument);
   }
-  const roots = getTransactionSpecHost().getEditorDocumentRoots(editor);
-  const selection = getTransactionSpecHost().getCurrentSelection(editor);
+  const roots = getEditorDocumentRoots(editor);
+  const selection = getCurrentSelection(editor);
   const caret: CaretState = {
     ...(parent?.caret ?? getCommittedCarets(getEditorRuntimeOwner(editor))),
-    ...getTransactionSpecHost().getCurrentCaret(editor),
+    ...getCurrentCaret(editor),
   };
   const currentChildrenRoot = getCurrentChildrenRoot(editor);
   const baseRuntimeIndexes = new Map<string, () => SnapshotIndex>();
@@ -614,15 +486,11 @@ export const createTransactionSpecContext = (
   if (parentSnapshot) {
     for (const root of Object.keys(roots)) {
       baseRuntimeIndexes.set(root, () =>
-        getTransactionSpecHost().retainTransactionSnapshotIndex(
-          editor,
-          parentSnapshot,
-          root
-        )
+        retainTransactionSnapshotIndex(editor, parentSnapshot, root)
       );
     }
   } else {
-    const baseSnapshot = getTransactionSpecHost().getSnapshot(editor);
+    const baseSnapshot = getSnapshot(editor);
 
     for (const [root, cached] of peekOwnerStore(editor)?.snapshotCache ?? []) {
       if (rootNodesOf(cached, 'children') === rootNodesOf(roots, root)) {
@@ -642,10 +510,7 @@ export const createTransactionSpecContext = (
   const sessionRecords = getEditorSessionRecords(editor);
   const source =
     parentSnapshot?.builder ??
-    getTransactionSpecHost().createEditorDocumentChangeBuilder(
-      editor,
-      getTransactionSpecHost().getChangeValue(roots, records)
-    );
+    createEditorDocumentChangeBuilder(editor, getChangeValue(roots, records));
   const deferValidation = !!parentSnapshot || options.deferValidation === true;
   const builder = deferValidation
     ? source.fork({ validation: 'defer-to-parent' })
@@ -716,7 +581,7 @@ export const createTransactionSpecContext = (
     transactionChangeObservers: new Set(),
     token,
   };
-  const context: TransactionSpecContext = {
+  const context: TransactionDraft = {
     ...(activeChildrenRoot ? { activeChildrenRoot } : {}),
     ...(activeUpdateRoot ? { activeUpdateRoot } : {}),
     ...(baseViewDocument ? { baseViewDocument } : {}),
@@ -760,7 +625,7 @@ export const createTransactionSpecContext = (
 
 export const disposeTransactionSpecContext = (
   editor: Editor,
-  context: TransactionSpecContext,
+  context: TransactionDraft,
   options?: Readonly<{ takeDraftAnchors?: boolean }>
 ): AnchorScope | undefined => {
   const owner = getEditorRuntimeOwner(editor);
@@ -792,59 +657,6 @@ export const disposeTransactionSpecContext = (
   return survivingDraftAnchors;
 };
 
-export const hasOpenDraft = (owner: Editor) => {
-  const store = peekOwnerStore(owner);
-
-  return (
-    store !== undefined &&
-    (store.draft.specContexts.length > 0 ||
-      store.draft.depth > 0 ||
-      store.readDepth > 0)
-  );
-};
-
-export const afterOpenDrafts = (editor: Editor, fn: () => void) => {
-  const owner = getEditorRuntimeOwner(editor);
-
-  if (!hasOpenDraft(owner)) {
-    fn();
-    return;
-  }
-
-  getOwnerStore(owner).commits.afterOpenDrafts.push(fn);
-};
-
-export const drainAfterOpenDrafts = (editor: Editor) => {
-  const owner = getEditorRuntimeOwner(editor);
-  const store = peekOwnerStore(owner);
-
-  if (
-    !store ||
-    store.commits.afterOpenDrafts.length === 0 ||
-    hasOpenDraft(owner) ||
-    store.commits.deferredDrains > 0
-  ) {
-    return;
-  }
-
-  const queued = store.commits.afterOpenDrafts;
-
-  store.commits.afterOpenDrafts = [];
-  const failure = withoutUpdateTagContext(editor, () => {
-    let first: Readonly<{ value: unknown }> | null = null;
-
-    for (const fn of queued) {
-      try {
-        fn();
-      } catch (error) {
-        first ??= { value: error };
-      }
-    }
-    return first;
-  });
-  if (failure) throw failure.value;
-};
-
 const assertTransactionSpecBase = (editor: Editor, spec: TransactionSpec) => {
   if (
     spec.kind !== 'transaction' ||
@@ -853,7 +665,7 @@ const assertTransactionSpecBase = (editor: Editor, spec: TransactionSpec) => {
     throw new Error('Invalid transaction spec.');
   }
 
-  const base = TRANSACTION_SPEC_BASE.get(spec);
+  const base = SPEC_RECORDS.get(spec)?.base;
 
   if (!base) {
     throw new Error('Transaction spec is missing its opaque base.');
@@ -902,13 +714,9 @@ export const finalizeTransactionRepresentation = (
   const step = snapshot.builder.finalize(undefined, options);
 
   if (step) {
-    getTransactionSpecHost().applyTransactionSpecDocumentChangeStep(
-      editor,
-      step,
-      {
-        selectionMapping: 'representation',
-      }
-    );
+    applyTransactionSpecDocumentChangeStep(editor, step, {
+      selectionMapping: 'representation',
+    });
   }
 
   return step;
@@ -976,28 +784,21 @@ export const dropOrphanedRoots = (
           editor,
           caret,
           builder.change,
-          getTransactionSpecHost().getChangeValue(
-            roots,
-            snapshot.records
-          ) as EditorDocumentValue,
+          getChangeValue(roots, snapshot.records) as EditorDocumentValue,
           after
         )
       : null;
 
   for (const root of orphaned) {
-    getTransactionSpecHost().applyDocumentChangeStep(
-      editor,
-      builder.deleteRoot(root),
-      options
-    );
+    applyDocumentChangeStep(editor, builder.deleteRoot(root), options);
     snapshot.contentSliceRoots.delete(root);
 
-    if (getTransactionSpecHost().getCurrentSelectionRoot(editor) === root) {
-      getTransactionSpecHost().setCurrentSelection(editor, null, MAIN_ROOT_KEY);
+    if (getCurrentSelectionRoot(editor) === root) {
+      setCurrentSelection(editor, null, MAIN_ROOT_KEY);
     }
   }
   if (landed?.selection) {
-    getTransactionSpecHost().setCurrentCaret(editor, landed);
+    setCurrentCaret(editor, landed);
   }
 
   return orphaned.length > 0;
@@ -1058,7 +859,7 @@ const hasDocumentStateChanged = (
 
 const finalizeTransactionSpecContext = (
   editor: Editor,
-  context: TransactionSpecContext
+  context: TransactionDraft
 ): TransactionSpec => {
   const { snapshot } = context;
   const stagedSharedKeys =
@@ -1067,6 +868,7 @@ const finalizeTransactionSpecContext = (
       : undefined;
 
   reconcileStagedSharedFields(editor, snapshot, {
+    applyStep: applyTransactionSpecDocumentChangeStep,
     notifyTransactionListeners: false,
   });
   finalizeTransactionRepresentation(editor);
@@ -1091,9 +893,8 @@ const finalizeTransactionSpecContext = (
     );
   }
 
-  const selectionAfter = getTransactionSpecHost().getCurrentSelection(editor);
-  const selectionAfterRoot =
-    getTransactionSpecHost().getCurrentSelectionRoot(editor);
+  const selectionAfter = getCurrentSelection(editor);
+  const selectionAfterRoot = getCurrentSelectionRoot(editor);
   const selectionChanged =
     context.selectionWritten ||
     selectionAfterRoot !== snapshot.selectionRoot ||
@@ -1132,66 +933,9 @@ const finalizeTransactionSpecContext = (
     for (const id of snapshot.appliedUpdateIds) originUpdateIds.add(id);
   }
 
-  if (snapshot.sessionRecordsChanged) {
-    const sessionOps = recordOpsBetween(
-      snapshot.sessionRecordsBefore,
-      snapshot.sessionRecords
-    );
-
-    if (sessionOps.size > 0) {
-      TRANSACTION_SPEC_SESSION_RECORDS.set(spec, sessionOps);
-    }
-  }
-
-  TRANSACTION_SPEC_BASE.set(spec, {
-    ...(context.parentId ? { context: context.parentId } : {}),
-    draftEpoch: context.baseDraftEpoch,
-    editor: getEditorRuntimeOwner(editor),
-    ...(snapshot.groupingIntent !== undefined
-      ? { groupingIntent: snapshot.groupingIntent }
-      : {}),
-    revision: context.baseRevision,
-    updateIds: Object.freeze([...originUpdateIds]),
-    ...(context.baseViewDocument
-      ? { viewDocument: context.baseViewDocument }
-      : {}),
-  });
-  if (snapshot.reason === 'replace') {
-    TRANSACTION_SPEC_DOCUMENT_STATES.set(
-      spec,
-      copyDocumentState(getDocumentState(editor))
-    );
-  }
-  if (snapshot.contentSliceRoots.size > 0) {
-    TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.set(
-      spec,
-      Object.freeze([...snapshot.contentSliceRoots])
-    );
-  }
-  if (snapshot.deletedRoots.size > 0) {
-    TRANSACTION_SPEC_DELETED_ROOTS.set(
-      spec,
-      Object.freeze([...snapshot.deletedRoots])
-    );
-  }
-  if (snapshot.afterCommitHandlers.length > 0) {
-    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(
-      spec,
-      Object.freeze([...snapshot.afterCommitHandlers])
-    );
-  }
-  if (
-    snapshot.stagedSpeculativeActions &&
-    snapshot.stagedSpeculativeActions.length > 0
-  ) {
-    TRANSACTION_SPEC_STAGED_SPECULATIVE.set(
-      spec,
-      Object.freeze([...snapshot.stagedSpeculativeActions])
-    );
-  }
-  if (stagedSharedKeys) {
-    TRANSACTION_SPEC_STAGED_SHARED_KEYS.set(spec, stagedSharedKeys);
-  }
+  const sessionOps = snapshot.sessionRecordsChanged
+    ? recordOpsBetween(snapshot.sessionRecordsBefore, snapshot.sessionRecords)
+    : undefined;
   let preparedRootIndexes: Map<string, PreparedSpecRootIndex> | undefined;
 
   if (snapshot.rootIndexes.size > 0 && snapshot.specRootIndexBases) {
@@ -1221,9 +965,51 @@ const finalizeTransactionSpecContext = (
     }
   }
 
-  PREPARED_TRANSACTION_SPECS.set(
-    spec,
-    Object.freeze({
+  const carried = carryCarets(editor, context.baseCaret, context.caret);
+  const record: TransactionSpecRecord = {
+    base: {
+      ...(context.parentId ? { context: context.parentId } : {}),
+      draftEpoch: context.baseDraftEpoch,
+      editor: getEditorRuntimeOwner(editor),
+      ...(snapshot.groupingIntent !== undefined
+        ? { groupingIntent: snapshot.groupingIntent }
+        : {}),
+      revision: context.baseRevision,
+      updateIds: Object.freeze([...originUpdateIds]),
+      ...(context.baseViewDocument
+        ? { viewDocument: context.baseViewDocument }
+        : {}),
+    },
+    ...(sessionOps && sessionOps.size > 0
+      ? { sessionRecords: sessionOps }
+      : {}),
+    ...(snapshot.reason === 'replace'
+      ? {
+          documentState: copyDocumentState(getDocumentState(editor)),
+          hasDocumentState: true,
+        }
+      : {}),
+    ...(snapshot.contentSliceRoots.size > 0
+      ? { contentSliceRoots: Object.freeze([...snapshot.contentSliceRoots]) }
+      : {}),
+    ...(snapshot.deletedRoots.size > 0
+      ? { deletedRoots: Object.freeze([...snapshot.deletedRoots]) }
+      : {}),
+    ...(snapshot.afterCommitHandlers.length > 0
+      ? {
+          afterCommitHandlers: Object.freeze([...snapshot.afterCommitHandlers]),
+        }
+      : {}),
+    ...(snapshot.stagedSpeculativeActions &&
+    snapshot.stagedSpeculativeActions.length > 0
+      ? {
+          stagedSpeculative: Object.freeze([
+            ...snapshot.stagedSpeculativeActions,
+          ]),
+        }
+      : {}),
+    ...(stagedSharedKeys ? { stagedSharedKeys } : {}),
+    prepared: Object.freeze({
       deferValidation: context.deferValidation,
       discardedNodeKeys: new Set(snapshot.discardedNodeKeys),
       document: snapshot.builder.prepare(changes, { classify: false }),
@@ -1237,22 +1023,20 @@ const finalizeTransactionSpecContext = (
       ...(context.deferredSpecAssociation
         ? { selectionAssociation: context.deferredSpecAssociation }
         : {}),
-    })
-  );
-  if (snapshot.dirtyStateKeys.size > 0) {
-    TRANSACTION_SPEC_HAS_DIRTY_STATE.add(spec);
-  }
-  if (
-    context.specKeyOverlay &&
+    }),
+    ...(snapshot.dirtyStateKeys.size > 0 ? { hasDirtyState: true } : {}),
+    ...(context.specKeyOverlay &&
     (context.specKeyOverlay.stored.size > 0 ||
       context.specKeyOverlay.projected.size > 0)
-  ) {
-    TRANSACTION_SPEC_KEY_OVERLAYS.set(spec, context.specKeyOverlay);
-  }
-  const carried = carryCarets(editor, context.baseCaret, context.caret);
+      ? { keyOverlay: context.specKeyOverlay }
+      : {}),
+    ...(carried ? { carets: carried } : {}),
+    ...(context.typedMarks !== undefined
+      ? { typedMarks: context.typedMarks }
+      : {}),
+  };
 
-  if (carried) TRANSACTION_SPEC_CARETS.set(spec, carried);
-  getTransactionSpecHost().keepSpecTypedMarks(context, spec);
+  SPEC_RECORDS.set(spec, record);
   recordSpecLanding(spec, context.lastSpecLanding);
 
   return spec;
@@ -1266,7 +1050,7 @@ const finalizeTransactionSpecContext = (
 export const isTransactionSpec = (value: unknown): value is TransactionSpec =>
   typeof value === 'object' &&
   value !== null &&
-  (TRANSACTION_SPEC_BASE.has(value as TransactionSpec) ||
+  (SPEC_RECORDS.has(value as TransactionSpec) ||
     LAZY_TRANSACTION_SPEC_RESOLVERS.has(value));
 
 /**
@@ -1281,13 +1065,14 @@ export const applyTransactionSpecToDocument = (
 ): EditorDocumentValue => {
   const resolvedSpec = resolveTransactionSpec(spec);
   const document = resolvedSpec.changes.apply(value);
+  const record = SPEC_RECORDS.get(resolvedSpec);
 
-  if (!TRANSACTION_SPEC_DOCUMENT_STATES.has(resolvedSpec)) return document;
+  if (!record?.hasDocumentState) return document;
 
-  return getTransactionSpecHost().createEditorDocumentValue({
+  return createEditorDocumentValue({
     editor,
     fields: getStateFieldIdentityMap(editor),
-    meta: TRANSACTION_SPEC_DOCUMENT_STATES.get(resolvedSpec),
+    meta: record.documentState,
     records: getValueRecords(document),
     roots: rootsOfValue(document),
   });
@@ -1298,10 +1083,11 @@ const applyPreparedTransactionSpecChange = (
   spec: TransactionSpec,
   options: ApplyDocumentChangeOptions
 ) => {
-  const prepared = PREPARED_TRANSACTION_SPECS.get(spec);
+  const record = SPEC_RECORDS.get(spec);
+  const prepared = record?.prepared;
   const snapshot = getTransactionSnapshot(editor);
   const context = getTransactionSpecContext(editor);
-  const base = TRANSACTION_SPEC_BASE.get(spec);
+  const base = record?.base;
 
   if (
     !prepared ||
@@ -1326,7 +1112,7 @@ const applyPreparedTransactionSpecChange = (
     snapshot.discardedNodeKeys.add(nodeKey);
   }
 
-  getTransactionSpecHost().applyTransactionSpecDocumentChangeStep(
+  applyTransactionSpecDocumentChangeStep(
     editor,
     step,
     !hadOuterDiscarded && prepared.rootIndexes
@@ -1341,7 +1127,8 @@ const applyTransactionSpecContents = <V extends Value>(
   editor: Editor<V>,
   spec: TransactionSpec
 ) => {
-  const keyOverlay = TRANSACTION_SPEC_KEY_OVERLAYS.get(spec);
+  const record = SPEC_RECORDS.get(spec);
+  const keyOverlay = record?.keyOverlay;
 
   if (keyOverlay) {
     const owner = getEditorRuntimeOwner(editor);
@@ -1354,10 +1141,9 @@ const applyTransactionSpecContents = <V extends Value>(
     promoteSpecNodeKeyOverlay(owner, keyOverlay);
   }
 
-  const landing = TRANSACTION_SPEC_LANDINGS.get(spec);
-  const carried = TRANSACTION_SPEC_CARETS.get(spec);
-  const selectionAssociation =
-    PREPARED_TRANSACTION_SPECS.get(spec)?.selectionAssociation;
+  const landing = record?.landing;
+  const carried = record?.carets;
+  const selectionAssociation = record?.prepared?.selectionAssociation;
   const options = {
     ...(carried ? { carried } : {}),
     ...(selectionAssociation ? { selectionAssociation } : {}),
@@ -1381,7 +1167,7 @@ const applyTransactionSpecContents = <V extends Value>(
             );
             const context = getTransactionSpecContext(editor);
 
-            APPLIED_SPEC_LANDINGS.set(spec, track);
+            if (record) record.appliedLanding = track;
             if (context) context.lastSpecLanding = track;
           },
         }
@@ -1395,7 +1181,7 @@ const applyTransactionSpecContents = <V extends Value>(
   const installedFields =
     specRegisterKeys.size > 0 ? getStateFieldMap(editor) : undefined;
   const preSpecSnapshot = getTransactionSnapshot(editor);
-  const specStagedSharedKeys = TRANSACTION_SPEC_STAGED_SHARED_KEYS.get(spec);
+  const specStagedSharedKeys = record?.stagedSharedKeys;
   const absorbedSpecRegisterSteps = new Map<string, V4RecordStep>();
 
   if (
@@ -1440,14 +1226,14 @@ const applyTransactionSpecContents = <V extends Value>(
           (id) => !absorbedSpecRegisterSteps.has(id)
         )
       : spec.changes;
-  const specBase = TRANSACTION_SPEC_BASE.get(spec);
+  const specBase = record?.base;
   const applySpecChange = () => {
     if (!effectiveSpecChanges.empty) {
       if (
         effectiveSpecChanges !== spec.changes ||
         !applyPreparedTransactionSpecChange(editor, spec, options)
       ) {
-        const prepared = PREPARED_TRANSACTION_SPECS.get(spec);
+        const prepared = record?.prepared;
         const snapshot = prepared ? getTransactionSnapshot(editor) : undefined;
 
         if (prepared && snapshot) {
@@ -1457,22 +1243,18 @@ const applyTransactionSpecContents = <V extends Value>(
             snapshot.discardedNodeKeys.add(nodeKey);
           }
         }
-        getTransactionSpecHost().applyDocumentChange(
-          editor,
-          effectiveSpecChanges,
-          options
-        );
+        applyDocumentChange(editor, effectiveSpecChanges, options);
       }
     } else if (spec.selection) {
       const activeContext = getTransactionSpecContext(editor);
 
       if (activeContext) flushDeferredSpecBookmarks(activeContext);
-      getTransactionSpecHost().setCurrentSelection(
+      setCurrentSelection(
         editor,
         spec.selection.value,
         toInternalRoot(spec.selection.root)
       );
-      getTransactionSpecHost().syncImplicitTargetToCurrentSelection(editor);
+      syncImplicitTargetToCurrentSelection(editor);
     }
 
     if (
@@ -1539,7 +1321,7 @@ const applyTransactionSpecContents = <V extends Value>(
     }
   });
 
-  if (PLACING_SPECS.has(spec)) countPlacement(editor);
+  if (record?.placing) countPlacement(editor);
 
   const context = getTransactionSpecContext(editor);
 
@@ -1548,10 +1330,22 @@ const applyTransactionSpecContents = <V extends Value>(
     flushDeferredSpecBookmarks(context);
     setDraftCaret(editor, landCarets(editor, context.caret, carried));
   }
-  getTransactionSpecHost().landSpecTypedMarks(editor, spec);
+  if (record?.typedMarks !== undefined) {
+    const owner = getEditorRuntimeOwner(editor);
+    const activeContext = getTransactionSpecContext(owner);
 
-  if (TRANSACTION_SPEC_DOCUMENT_STATES.has(spec)) {
-    const nextState = TRANSACTION_SPEC_DOCUMENT_STATES.get(spec);
+    if (activeContext) activeContext.typedMarks = record.typedMarks;
+    else if (record.typedMarks) {
+      getOwnerStore(owner).typedMarks = record.typedMarks;
+    } else {
+      const store = peekOwnerStore(owner);
+
+      if (store) store.typedMarks = undefined;
+    }
+  }
+
+  if (record?.hasDocumentState) {
+    const nextState = record.documentState;
     const previousState = getDocumentState(editor) ?? {};
     const next = nextState ?? {};
 
@@ -1565,8 +1359,8 @@ const applyTransactionSpecContents = <V extends Value>(
 
     if (snapshot) snapshot.reason = 'replace';
   }
-  const contentSliceRoots = TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.get(spec);
-  const deletedRoots = TRANSACTION_SPEC_DELETED_ROOTS.get(spec);
+  const contentSliceRoots = record?.contentSliceRoots;
+  const deletedRoots = record?.deletedRoots;
   const snapshot = getTransactionSnapshot(editor);
 
   if (contentSliceRoots && snapshot) {
@@ -1575,7 +1369,7 @@ const applyTransactionSpecContents = <V extends Value>(
   if (deletedRoots && snapshot) {
     for (const root of deletedRoots) snapshot.deletedRoots.add(root);
   }
-  const sessionRecordOps = TRANSACTION_SPEC_SESSION_RECORDS.get(spec);
+  const sessionRecordOps = record?.sessionRecords;
 
   if (sessionRecordOps && snapshot) {
     const nextSession = applyRecordOps(
@@ -1606,13 +1400,13 @@ const applyTransactionSpecContents = <V extends Value>(
     emitAnyEditorEffect(editor, effect.type, effect.value);
   }
 
-  const afterCommitHandlers = TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(spec);
+  const afterCommitHandlers = record?.afterCommitHandlers;
 
   if (afterCommitHandlers && snapshot) {
     snapshot.afterCommitHandlers.push(...afterCommitHandlers);
   }
 
-  const stagedSpeculative = TRANSACTION_SPEC_STAGED_SPECULATIVE.get(spec);
+  const stagedSpeculative = record?.stagedSpeculative;
 
   if (stagedSpeculative && snapshot) {
     (snapshot.stagedSpeculativeActions ??= []).push(...stagedSpeculative);
@@ -1624,13 +1418,11 @@ const applyTransactionSpecContents = <V extends Value>(
   }
 
   if (spec.annotations.length > 0 || spec.tags.length > 0) {
-    const tx = getTransactionSpecHost().getUpdateView(editor);
-
     for (const annotation of spec.annotations) {
-      tx.annotations.set(annotation.type, annotation.value);
+      setDraftAnnotation(editor, annotation.type, annotation.value);
     }
     for (const tag of spec.tags) {
-      tx.tags.add(tag);
+      addDraftTag(editor, tag);
     }
   }
 };
@@ -1666,12 +1458,13 @@ export const buildTransactionSpec = <
       ) => unknown = fn;
 
       assertSynchronousTransactionAuthorResult(
-        author(getTransactionSpecHost().getUpdateView(editor))
+        author(getRuntimeUpdateView(editor))
       );
 
       const spec = finalizeTransactionSpecContext(editor, context);
+      const specRecord = SPEC_RECORDS.get(spec);
 
-      if (resolvedBaseSpec) TRANSACTION_SPEC_PARENT.set(spec, resolvedBaseSpec);
+      if (resolvedBaseSpec && specRecord) specRecord.parent = resolvedBaseSpec;
 
       return spec;
     } finally {
@@ -1689,7 +1482,7 @@ export const isTransactionSpecContinuation = (
   candidate: TransactionSpec,
   ancestor: TransactionSpec
 ) => {
-  let current = TRANSACTION_SPEC_PARENT.get(candidate);
+  let current = SPEC_RECORDS.get(candidate)?.parent;
 
   if (!current) return false;
 
@@ -1698,7 +1491,7 @@ export const isTransactionSpecContinuation = (
   while (current) {
     if (current === ancestor || current === resolvedAncestor) return true;
 
-    current = TRANSACTION_SPEC_PARENT.get(current);
+    current = SPEC_RECORDS.get(current)?.parent;
   }
 
   return false;
@@ -1778,32 +1571,24 @@ const discardTransactionSpecPrefix = (
     }
     for (const tag of result.tags) tx.tags.add(tag);
   });
-  const afterCommitHandlers =
-    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(result);
+  const resultRecord = SPEC_RECORDS.get(result);
+  const rebasedRecord = SPEC_RECORDS.get(rebased);
 
-  if (afterCommitHandlers) {
-    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(rebased, afterCommitHandlers);
-  }
+  if (resultRecord && rebasedRecord) {
+    if (resultRecord.afterCommitHandlers) {
+      rebasedRecord.afterCommitHandlers = resultRecord.afterCommitHandlers;
+    }
+    if (resultRecord.stagedSpeculative) {
+      rebasedRecord.stagedSpeculative = resultRecord.stagedSpeculative;
+    }
+    if (resultRecord.base.updateIds?.length) {
+      const mergedIds = new Set<object>(rebasedRecord.base.updateIds);
 
-  const stagedSpeculative = TRANSACTION_SPEC_STAGED_SPECULATIVE.get(result);
-
-  if (stagedSpeculative) {
-    TRANSACTION_SPEC_STAGED_SPECULATIVE.set(rebased, stagedSpeculative);
-  }
-
-  const resultUpdateIds = TRANSACTION_SPEC_BASE.get(result)?.updateIds;
-
-  if (resultUpdateIds?.length) {
-    const rebasedBase = TRANSACTION_SPEC_BASE.get(rebased);
-
-    if (rebasedBase) {
-      const mergedIds = new Set<object>(rebasedBase.updateIds);
-
-      for (const id of resultUpdateIds) mergedIds.add(id);
-      TRANSACTION_SPEC_BASE.set(rebased, {
-        ...rebasedBase,
+      for (const id of resultRecord.base.updateIds) mergedIds.add(id);
+      rebasedRecord.base = {
+        ...rebasedRecord.base,
         updateIds: Object.freeze([...mergedIds]),
-      });
+      };
     }
   }
 

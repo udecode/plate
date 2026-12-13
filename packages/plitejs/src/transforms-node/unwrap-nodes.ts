@@ -1,12 +1,17 @@
 import { createScopedAnchor } from '../core/anchor';
+import { getCurrentSelection } from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
-import { refuseVetoedWrite } from '../core/node-write-veto';
 import {
-  applyBuiltDocumentChange,
-  getActiveUpdateRoot,
-  getCurrentSelection,
-  runEditorTransaction,
-} from '../core/public-state';
+  getChildren as editorGetChildren,
+  isBlock as editorIsBlock,
+  isEnd as editorIsEnd,
+  isStart as editorIsStart,
+  range as editorRange,
+} from '../core/editor-static-api';
+import { refuseVetoedWrite } from '../core/node-write-veto';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import {
   isSelectionInUpdateRoot,
   preservesSelectionForExplicitTarget,
@@ -26,13 +31,6 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  isBlock as editorIsBlock,
-  isEnd as editorIsEnd,
-  isStart as editorIsStart,
-  range as editorRange,
-} from '../interfaces/editor';
 import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import type {

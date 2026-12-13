@@ -1668,8 +1668,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
         submit: txLocate(
           (args, place) => {
             const [, { after, at, before, slot } = {}] = args;
-            const liveCaret =
-              getActiveEditorTransaction(updateEditor)?.selection();
+            const liveCaret = getActiveEditorTransaction(editor)?.selection();
             const placed = [after, at, before, slot].some(
               (target) => target !== undefined
             );

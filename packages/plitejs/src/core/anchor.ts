@@ -96,29 +96,29 @@ import { jsonEqual } from './change/json';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { coversContent } from './change/range-content';
 import type { JsonEditorValue, JsonNode } from './change/tokens';
+import { getEditorDocumentValue } from './document-revisions';
 import {
   assertNoDocumentViewRead,
   getDocumentViewDocument,
   isDocumentView,
 } from './document-view-read';
+import { withEditorRootChildren } from './draft-selection';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorSchema,
 } from './editor-runtime';
-import { registerScopedTransactionAnchor } from './owner-store';
+import {
+  registerScopedTransactionAnchor,
+  getEditorUpdateRoot,
+} from './owner-store';
+import { withEditorDocumentProjection } from './projection-index';
 import {
   assertPublicLocationRoot,
   assertPublicRootKey,
   toPublicRoot,
 } from './public-root';
-import {
-  getEditorDocumentValue,
-  getEditorUpdateRoot,
-  withEditorDocumentProjection,
-  withEditorRootChildren,
-} from './public-state';
 
 export {
   getAnchorRuntimeId,
@@ -1646,6 +1646,25 @@ export function createAnchor<TValue extends AnchorValue>(
             sourceValue,
           } = next);
           checkpoints.length = 0;
+        };
+      },
+      snapshotState() {
+        const saved = {
+          current,
+          pathBoundaryParentNodeKey,
+          pathNodeKey,
+          pointStates: [...pointStates],
+          sourceValue,
+        };
+
+        return () => {
+          ({
+            current,
+            pathBoundaryParentNodeKey,
+            pathNodeKey,
+            pointStates,
+            sourceValue,
+          } = saved);
         };
       },
       commit(innerValue) {

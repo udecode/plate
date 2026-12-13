@@ -7,7 +7,7 @@ import {
   schema,
   SelectionApi,
 } from '../src';
-import { getSelectionGridInWindow } from '../src/core/state-view';
+import { getSelectionGridInWindow } from '../src/core/state-selection-queries';
 import {
   createGridWindowMap,
   type GridCellCoord,

@@ -548,6 +548,43 @@ type DraftCursor = {
 };
 
 /** @internal */
+export type DraftRollbackToken = Readonly<{
+  accumulated: DocumentChange;
+  appliedSteps: readonly DraftStep[];
+  changeRevision: number;
+  current: JsonEditorValue;
+  cursor: Readonly<{
+    heuristicMark: number;
+    pastMutationMark: number;
+    projectionMark: Readonly<DraftProjectionMark>;
+    recordMark: number;
+    stepCount: number;
+    validationCursor: Readonly<{
+      canonical: boolean;
+      orderedPrefixEvents: ReadonlyMap<
+        string,
+        ReadonlyArray<OrderedPrefixEvent<JsonNode>>
+      > | null;
+      pendingSinceValidated: readonly DocumentChange[];
+      sinceValidated: SinceValidated | null;
+      validationPending: boolean;
+    }>;
+  }>;
+  draftTrackStepChanges: readonly DocumentChange[];
+  indexes: ReadonlyMap<string, DocumentIndex>;
+  lastFlushedBeforeStep: Readonly<{
+    accumulated: DocumentChange;
+    pending: readonly DocumentChange[];
+  }> | null;
+  pendingAccumulated: readonly DocumentChange[];
+  stepComposition: CompositionStamp | null;
+  stepMove: DraftStepMove | null;
+  stepOrigin: DraftStepOrigin | null;
+  stepSource: DraftStepSource;
+  v4: DraftV4Snapshot | null;
+}>;
+
+/** @internal */
 export type DraftCheckpoint = Readonly<{
   change: DocumentChange;
   changeRevision: number;
@@ -1979,6 +2016,124 @@ export class ChangeDraft {
   /** @internal */
   get recordsRelocations() {
     return this.tracksPlaces;
+  }
+
+  /**
+   * Capture a lightweight in-place rollback token without composing pending
+   * steps or materializing indexes.
+   *
+   * @internal
+   */
+  captureRollback(): DraftRollbackToken {
+    const {
+      heuristicMark,
+      pastMutationMark,
+      projectionMark,
+      recordMark,
+      stepCount,
+      validationCursor,
+    } = this.cursor;
+
+    return {
+      accumulated: this.accumulated,
+      appliedSteps: this.appliedSteps.slice(),
+      changeRevision: this.changeRevisionCounter,
+      current: this.current,
+      cursor: {
+        heuristicMark,
+        pastMutationMark,
+        projectionMark: { ...projectionMark },
+        recordMark,
+        stepCount,
+        validationCursor: {
+          canonical: validationCursor.canonical,
+          orderedPrefixEvents:
+            validationCursor.orderedPrefixEvents.size > 0
+              ? new Map(
+                  [...validationCursor.orderedPrefixEvents].map(
+                    ([root, list]) => [root, [...list]]
+                  )
+                )
+              : null,
+          pendingSinceValidated:
+            validationCursor.pendingSinceValidated.length > 0
+              ? validationCursor.pendingSinceValidated.slice()
+              : [],
+          sinceValidated: validationCursor.sinceValidated,
+          validationPending: validationCursor.validationPending,
+        },
+      },
+      draftTrackStepChanges: this.draftTrackStepChangesLog.slice(),
+      indexes: new Map(this.indexes),
+      lastFlushedBeforeStep: this.lastFlushedBeforeStep
+        ? {
+            accumulated: this.lastFlushedBeforeStep.accumulated,
+            pending: [...this.lastFlushedBeforeStep.pending],
+          }
+        : null,
+      pendingAccumulated:
+        this.pendingAccumulated.length > 0
+          ? this.pendingAccumulated.slice()
+          : [],
+      stepComposition: this.stepComposition,
+      stepMove: this.stepMove,
+      stepOrigin: this.stepOrigin,
+      stepSource: this.stepSource,
+      v4: this.snapshotV4State(),
+    };
+  }
+
+  /**
+   * Rewind this draft in place to a previously captured rollback token.
+   *
+   * @internal
+   */
+  restoreRollback(token: DraftRollbackToken): void {
+    this.accumulated = token.accumulated;
+    this.pendingAccumulated = token.pendingAccumulated.slice();
+    this.lastFlushedBeforeStep = token.lastFlushedBeforeStep
+      ? {
+          accumulated: token.lastFlushedBeforeStep.accumulated,
+          pending: [...token.lastFlushedBeforeStep.pending],
+        }
+      : null;
+    this.current = token.current;
+    this.indexes.clear();
+    for (const [root, index] of token.indexes) {
+      this.indexes.set(root, index);
+    }
+    this.appliedSteps.length = 0;
+    this.appliedSteps.push(...token.appliedSteps);
+    this.draftTrackStepChangesLog.length = 0;
+    this.draftTrackStepChangesLog.push(...token.draftTrackStepChanges);
+    this.draftTrackResetEpochCounter += 1;
+    this.changeRevisionCounter = token.changeRevision;
+    this.stepComposition = token.stepComposition;
+    this.stepMove = token.stepMove;
+    this.stepOrigin = token.stepOrigin;
+    this.stepSource = token.stepSource;
+    this.cursor = {
+      heuristicMark: token.cursor.heuristicMark,
+      pastMutationMark: token.cursor.pastMutationMark,
+      projectionMark: { ...token.cursor.projectionMark },
+      recordMark: token.cursor.recordMark,
+      stepCount: token.cursor.stepCount,
+      validationCursor: {
+        canonical: token.cursor.validationCursor.canonical,
+        orderedPrefixEvents: token.cursor.validationCursor.orderedPrefixEvents
+          ? new Map(
+              [...token.cursor.validationCursor.orderedPrefixEvents].map(
+                ([root, list]) => [root, [...list]]
+              )
+            )
+          : new Map(),
+        pendingSinceValidated:
+          token.cursor.validationCursor.pendingSinceValidated.slice(),
+        sinceValidated: token.cursor.validationCursor.sinceValidated,
+        validationPending: token.cursor.validationCursor.validationPending,
+      },
+    };
+    this.restoreV4State(token.v4);
   }
 
   /** @internal */

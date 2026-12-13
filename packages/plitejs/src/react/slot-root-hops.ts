@@ -6,13 +6,12 @@ import {
   type Path,
   type RootKey,
 } from '..';
+import { withEditorRootChildren } from '../core/draft-selection';
 import {
   getEditorDocumentRoots,
   getLiveNode,
-  getNodeKey,
-  getPathByNodeKey,
-  withEditorRootChildren,
-} from '../core/public-state';
+} from '../core/state-live-queries';
+import { getNodeKey, getPathByNodeKey } from '../core/state-snapshots';
 import type { Editor } from '../interfaces/editor';
 import { isDocumentRootKey } from '../internal/root-location';
 

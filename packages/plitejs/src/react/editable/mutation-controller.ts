@@ -16,29 +16,29 @@ import {
 } from '../..';
 import { withAuthoredUpdateView } from '../../core/authored-runtime';
 import { withCompositionStamp } from '../../core/composition-stamp';
+import {
+  asSelectionMotion,
+  syncImplicitTargetToCurrentSelection,
+} from '../../core/draft-selection';
 import { dispatchPaste, landPaste } from '../../core/moved-anchors';
 import {
   type NativeGroupingInput,
   nativeGroupingInput,
 } from '../../core/native-grouping-input';
 import { getRootTransaction } from '../../core/plugin-dispatch';
-import {
-  asSelectionMotion,
-  getActiveEditorTransaction,
-  syncImplicitTargetToCurrentSelection,
-  withUpdateTagContext,
-} from '../../core/public-state';
 import { isModelOnlySelection } from '../../core/selection-protocol';
+import { withUpdateTagContext } from '../../core/transaction-draft';
+import { getActiveEditorTransaction } from '../../core/transaction-view';
 import {
   capturePlacement,
   getPlacementGeneration,
   holdsCaretAt,
 } from '../../core/view-carets';
+import { getViewPresentation } from '../../core/view-presentation';
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import { domCommands } from '../../dom/internal';
 import { claimFocusRequest } from '../../dom/plugin/dom-editor';
 import { readClipboardCut } from '../../dom/utils/dom';
-import { getViewPresentation } from '../../editor-runtime-view';
 import { getDefined } from '../../internal/get-defined';
 import { isNonEditableAttribute } from '../../internal/shadow-dom';
 import { dividesTextCell } from '../../transforms-node/split-nodes';
@@ -69,10 +69,6 @@ import {
 import { applyContentRootSelectionMoveCommand } from './content-root-navigation';
 import type { DOMRepairQueue } from './dom-repair-queue';
 import {
-  getMountedEditableDOMRuntime,
-  getMountedEditableDOMRuntimes,
-} from './editable-dom-runtime';
-import {
   type EditableCommand,
   type EditableRepairPolicy,
   getEditableRepairPolicy,
@@ -90,6 +86,10 @@ import {
   getLineBoundarySelection,
   getRenderedLineStart,
 } from './line-boundary';
+import {
+  getMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntimes,
+} from './mounted-dom-runtimes';
 import { applyModelOwnedHistoryIntent } from './mutation-history';
 import {
   type ProjectedSelectionTarget,

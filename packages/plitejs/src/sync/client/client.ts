@@ -21,30 +21,27 @@ import {
 } from '../../core/change/v4/record-steps';
 import { V4_RECORD_META_SET } from '../../core/change/v4/types';
 import { cloneValue } from '../../core/clone';
+import { isEditorPublishingCommit } from '../../core/commit-observers';
 import { getEditorLifetime } from '../../core/editor-lifetime';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
-import { notifyObservers } from '../../core/lifecycle-error';
-import { suspendMovePlacement } from '../../core/moved-anchors';
-import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
-  applyDocumentChange,
-  applyUnnamedDocumentChange,
-  createEditorDocumentChangeBuilder,
-  documentReplacement,
   forgetEditorHistoryStep,
   isEditorHistoryRestore,
-  isEditorPublishingCommit,
-  isOwnerComposing,
   mintEditorCommitHistoryStep,
   readEditorCommitHistoryStep,
-  syncInternalConverge,
   replaceEditorUndoStep,
-  subscribe,
-  subscribeOwnerComposition,
-} from '../../core/public-state';
+} from '../../core/history-bridge';
+import { notifyObservers } from '../../core/lifecycle-error';
+import { subscribe } from '../../core/listener-state';
+import { suspendMovePlacement } from '../../core/moved-anchors';
+import {
+  documentReplacement,
+  syncInternalConverge,
+} from '../../core/owner-store';
+import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import {
   applyRecordOps,
@@ -77,16 +74,23 @@ import {
   computeSyncWireContract,
   SYNC_RULES,
 } from '../../core/sync-wire-schema';
+import {
+  applyDocumentChange,
+  applyUnnamedDocumentChange,
+  createEditorDocumentChangeBuilder,
+} from '../../core/transaction-step';
 import { withoutUpdateTagContext } from '../../core/update-context';
 import {
   REMOTE_SNAPSHOT_UPDATE,
   REMOTE_UPDATE,
 } from '../../core/update-policy';
-import { getOwnerCompositionScope } from '../../core/view-state';
+import { getViewAuthor } from '../../core/view-scope';
 import {
-  createAuthoredEditorView,
-  getViewAuthor,
-} from '../../editor-runtime-view';
+  getOwnerCompositionScope,
+  isOwnerComposing,
+  subscribeOwnerComposition,
+} from '../../core/view-state';
+import { createAuthoredEditorView } from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
 import {
   documentDigestOf,

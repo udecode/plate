@@ -13,7 +13,7 @@ import {
   type TextSelection,
   TextApi,
 } from '..';
-import { replace as replaceEditor } from '../interfaces/editor';
+import { replaceEditorSnapshot as replaceEditor } from '../core/snapshot-replace';
 import {
   AnchorToken,
   addAnchorToken,

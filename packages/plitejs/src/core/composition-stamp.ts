@@ -4,12 +4,12 @@ import type {
 } from '../interfaces/editor';
 import type { Point } from '../interfaces/point';
 import { getEditorRuntimeOwner } from './editor-runtime';
-import { isEditorDryRun } from './owner-store';
 import {
+  isEditorDryRun,
+  getTransactionSnapshot,
   countingPlacements,
   getPlacementCount,
-  getTransactionSnapshot,
-} from './public-state';
+} from './owner-store';
 
 /**
  * The stored place a composition commit writes at: the caret, or the start of

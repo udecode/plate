@@ -23,8 +23,8 @@ import {
 } from '../../dom/utils/selection-writes';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { readPliteViewSelection } from '../view-selection';
-import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import type { EditableInputController } from './input-state';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 
 type DOMRangeProjection = {
   backward: boolean;

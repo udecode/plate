@@ -7,7 +7,7 @@ import type { Descendant } from '../interfaces/node';
 import { RangeApi } from '../interfaces/range';
 import { SelectionApi } from '../interfaces/selection';
 import { getContentSlice } from './get-content-slice';
-import { getLiveSelection } from './public-state';
+import { getLiveSelection } from './state-live-queries';
 
 const unwrapFragmentNodes = (
   nodes: readonly Descendant[],

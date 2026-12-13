@@ -2482,10 +2482,6 @@ export const promoteInheritedSnapshotIndex = (
     return null;
   }
 
-  if (meta.reboundKeys) {
-    for (const key of meta.reboundKeys) onKeyRebind?.(null, key);
-  }
-
   for (const [node, nodeKey] of meta.boundNodes) {
     const previousOwnKey = getOwnNodeKeyForLane(node, editor, lane);
 

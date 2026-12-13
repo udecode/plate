@@ -1,20 +1,17 @@
 import type { NodeList } from '../core/change/document-index';
+import { getCurrentSelection } from '../core/draft-selection';
 import { getEditorRuntime, getEditorSchema } from '../core/editor-runtime';
-import {
-  getCurrentSelection,
-  getLiveNode,
-  getLiveText,
-} from '../core/public-state';
-import type {
-  AnyEditor as Editor,
-  EditorPositionsOptions,
-} from '../interfaces/editor';
 import {
   above as editorAbove,
   hasInlines as editorHasInlines,
   isInline as editorIsInline,
   point as editorPoint,
   range as editorRange,
+} from '../core/editor-static-api';
+import { getLiveNode, getLiveText } from '../core/state-live-queries';
+import type {
+  AnyEditor as Editor,
+  EditorPositionsOptions,
 } from '../interfaces/editor';
 import { LocationApi } from '../interfaces/location';
 import type { Descendant } from '../interfaces/node';

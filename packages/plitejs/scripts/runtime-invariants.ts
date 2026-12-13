@@ -109,14 +109,16 @@ const { verifyLensWritableBlock } =
 const { setEditorLifecycleErrorSink } =
   await import('../src/core/lifecycle-error');
 const { getOwnerStore } = await import('../src/core/owner-store');
-const { getLiveSelection } = await import('../src/core/state-view');
+const { getLiveSelection } = await import('../src/core/state-live-queries');
 const { DOMEditor } = await import('../src/dom/internal');
 const { beginDragSession, readDragSession } =
   await import('../src/dom/utils/drag-session');
 const { publishDropIndicator, readDropIndicator } =
   await import('../src/dom/utils/drop-indicator');
-const { EditableDOMRuntime, getMountedEditableDOMRuntime } =
+const { EditableDOMRuntime } =
   await import('../src/react/editable/editable-dom-runtime');
+const { getMountedEditableDOMRuntime } =
+  await import('../src/react/editable/mounted-dom-runtimes');
 const { attachEditableVisualViewportResizeListener, isVisualViewportShrunk } =
   await import('../src/react/editable/visual-viewport-scroll');
 const { connectEditableRootGlobalLifecycle } =

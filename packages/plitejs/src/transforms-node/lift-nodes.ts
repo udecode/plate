@@ -1,16 +1,18 @@
 import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
+import {
+  getChildren as editorGetChildren,
+  isBlock as editorIsBlock,
+} from '../core/editor-static-api';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import {
   hasNonWritableDescendant,
   isElementNonWritable,
 } from '../core/non-writable';
+import { getActiveUpdateRoot } from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import {
-  applyBuiltDocumentChange,
-  getActiveUpdateRoot,
-  runEditorTransaction,
-} from '../core/public-state';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import { withoutPlacement } from '../core/view-carets';
 import { node as getNode } from '../editor/node';
@@ -23,17 +25,13 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  isBlock as editorIsBlock,
-} from '../interfaces/editor';
 import { type Path, PathApi } from '../interfaces/path';
 import type {
   NodeLiftNodesOptions,
   NodeMutationMethods,
 } from '../interfaces/transforms/node';
 import { getDefined } from '../internal/get-defined';
-import { deselect } from '../transforms-selection';
+import { deselect } from '../transforms-selection/deselect';
 import { matchPath } from '../utils/match-path';
 import { normalizeNodeMatch } from '../utils/node-match';
 

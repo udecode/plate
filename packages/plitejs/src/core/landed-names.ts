@@ -11,18 +11,16 @@ import {
   acceptsPropertyValue,
   generateElementPropertyValue,
 } from './editor-schema';
+import { getActiveDocumentChangeBuilder } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
 import { MAIN_ROOT_KEY } from './public-root';
-import {
-  applyDocumentChangeStep,
-  getActiveDocumentChangeBuilder,
-} from './public-state';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaProperty,
   matchesCompiledSchemaTarget,
   uniquePropertiesOf,
 } from './schema-compiler';
+import { applyDocumentChangeStep } from './transaction-step';
 import { renameChange } from './unique-values';
 import { snapshotEditorJsonValue } from './value-codec';
 import { countCoreWork } from './work';

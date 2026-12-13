@@ -14,14 +14,13 @@ import {
   TextApi,
 } from '../../..';
 import { getEditorCommitValue } from '../../../core/commit';
+import { hasEditorHistoryRuntime } from '../../../core/history-bridge';
 import { isEditorLensView } from '../../../core/lens-host';
 import { hasNonWritableAt } from '../../../core/non-writable';
-import {
-  hasEditorHistoryRuntime,
-  withUpdateTagContext,
-} from '../../../core/public-state';
 import { subscribeEditorRefusals } from '../../../core/refusal';
+import { withUpdateTagContext } from '../../../core/transaction-draft';
 import { setShownSelectionAsView } from '../../../core/view-carets';
+import { isProposeOnlyView } from '../../../core/view-scope';
 import { getSelection, isDOMElement } from '../../../dom';
 import {
   applyStringDiff,
@@ -47,7 +46,6 @@ import {
   verifyDiffState,
 } from '../../../dom/internal';
 import type { OpenedInput } from '../../../dom/utils/weak-maps';
-import { isProposeOnlyView } from '../../../editor-runtime-view';
 import { hasEdgeInReadOnlyInline } from '../../../editor/element-read-only';
 import {
   captureAndroidCrossBlockDOMSnapshot,

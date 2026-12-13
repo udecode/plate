@@ -1,4 +1,3 @@
-import { buildPluginRootTransaction } from '../editor-runtime-view';
 import type {
   AnyEditor as Editor,
   EditorCommandPlace,
@@ -12,31 +11,35 @@ import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import {
   callAtElementIds,
-  isInCommandFrame,
   placeElementIdIn,
   runInEditorCommandFrame,
   runSelectionOnlyInEditorUpdate,
 } from './command-frame';
-import { getEditorRuntimeOwner } from './editor-runtime';
-import { MAIN_ROOT_KEY } from './public-root';
 import {
   assertRootPlaced,
-  elementIdOf,
   getBaseCallRoot,
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getNodeTargetRoot,
+  withEditorUpdateRootScope,
+} from './draft-selection';
+import {
+  getEditorRuntimeOwner,
+  getRuntimeUpdateView as getUpdateView,
+} from './editor-runtime';
+import {
   getTransactionSnapshot,
   getTransactionSpecContext,
-  getUpdateView,
-  hasLazyReadGroups,
-  hasLazyUpdateGroups,
-  lookupElementId,
-  withEditorUpdateRootScope,
-} from './public-state';
+  isInCommandFrame,
+} from './owner-store';
+import { MAIN_ROOT_KEY } from './public-root';
 import { EditorRefusalError } from './refusal';
+import { hasLazyReadGroups } from './state-read-groups';
+import { elementIdOf, getNodeTargetRoot } from './state-target-routing';
 import { getTxMethodLocate, isTxOnlyMethod } from './tx-only';
+import { hasLazyUpdateGroups } from './tx-plugin-groups';
+import { lookupElementId } from './unique-directory';
 import { currentPlacement, withViewPlacement } from './view-carets';
+import { buildPluginRootTransaction } from './view-mount';
 import {
   getProposeOnlyCapability,
   isProposeOnlyPresentation,

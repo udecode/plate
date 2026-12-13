@@ -7,11 +7,11 @@ import React, {
 } from 'react';
 
 import type { EditorCommit } from '../..';
+import { getLastDeliveredCommitVersion } from '../../core/commit-observers';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
-import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { clearDOMNodeMapDirty } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';

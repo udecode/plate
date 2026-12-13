@@ -7,18 +7,16 @@ import type {
   EditorReadResult,
 } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
+import { withTransactionSpecDraftRead } from './draft-selection';
 import { getEditorRuntimeOwner } from './editor-runtime';
+import { enterEditorRead } from './owner-store';
 import {
   type CompiledReadPipeline,
   type CompiledReadRegistry,
   getPluginRegistry,
 } from './plugin-registry';
-import {
-  enterEditorRead,
-  getEditorStateView,
-  withTransactionSpecDraftRead,
-} from './public-state';
 import { getReadRegistrationRuntime } from './read-definition';
+import { getEditorStateView } from './state-view';
 
 type RegisteredRead = Readonly<{
   read: Readonly<{ id: string }>;

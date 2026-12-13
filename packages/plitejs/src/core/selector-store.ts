@@ -1,12 +1,5 @@
 import type { AnyEditor } from '../interfaces/editor';
 import {
-  type EditorViewStateFacts,
-  readEditorViewStateFacts,
-  type SharedViewStateSubscription,
-  subscribeSharedEditorViewState,
-  viewStateFactsChanged,
-} from './public-state';
-import {
   type CommitSubscriptionHandle,
   readEditorCommitVersion,
   subscribeEditorSelectorCommit,
@@ -19,6 +12,13 @@ import {
   selectorDependenciesWantCommits,
   selectorDependenciesWantShownPreview,
 } from './selector-dependencies';
+import {
+  type EditorViewStateFacts,
+  readEditorViewStateFacts,
+  type SharedViewStateSubscription,
+  subscribeSharedEditorViewState,
+  viewStateFactsChanged,
+} from './view-state';
 import { countCoreWork } from './work';
 
 type EqualityFn<T> = (a: T, b: T) => boolean;

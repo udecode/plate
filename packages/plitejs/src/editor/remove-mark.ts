@@ -1,9 +1,9 @@
 import {
   getSelectionRoot,
-  runEditorTransaction,
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { runEditorTransaction } from '../core/transaction-runner';
 import type { EditorStaticApi } from '../interfaces/editor';
 import { type Node, NodeApi } from '../interfaces/node';
 import type { Path } from '../interfaces/path';

@@ -1,4 +1,3 @@
-import { projectLiveEditorViewCommit } from '../editor-runtime-view';
 import type {
   AnyEditor,
   EditorCommit,
@@ -16,12 +15,13 @@ import {
 } from './index-host';
 import { isEditorLensView } from './lens-host';
 import { notifyObservers } from './lifecycle-error';
-import { getLastCommit } from './public-state';
 import {
   type NormalizedSelectorDependencies,
   sameSelectorDependencies,
   selectorDependenciesWantCommits,
 } from './selector-dependencies';
+import { getLastCommit } from './state-live-queries';
+import { projectLiveEditorViewCommit } from './view-commit';
 import { countCoreWork } from './work';
 
 type IndexToken = Readonly<{

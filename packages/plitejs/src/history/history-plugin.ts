@@ -36,29 +36,30 @@ import {
   historyReplayClaim,
 } from '../core/commit';
 import { DOCUMENT_SETTLED_TAG } from '../core/document-admission';
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
+import { getSelection } from '../core/editor-static-api';
+import {
+  isSingleStepHistoryReplay,
+  readEditorHistoryReplayReceipt,
+  recordEditorHistoryReplayReceipt,
+  registerEditorHistoryRuntime,
+} from '../core/history-bridge';
 import { getViewLensSession } from '../core/lens-host';
+import {
+  documentReplacement,
+  getActiveEditorUpdateId,
+  getActiveEditorUpdateIds,
+  getEditorUpdateRoot,
+  isInTransaction,
+  isBuildingTransactionSpec,
+} from '../core/owner-store';
 import { cloneAuthoredPluginDescriptor } from '../core/plugin-definition';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
 } from '../core/plugin-registry';
-import {
-  applyDocumentChange,
-  documentReplacement,
-  emitAnyEditorEffect,
-  getActiveEditorUpdateId,
-  getActiveEditorUpdateIds,
-  getEditorDocumentValue,
-  getEditorUpdateRoot,
-  isBuildingTransactionSpec,
-  isInTransaction,
-  isSingleStepHistoryReplay,
-  readEditorHistoryReplayReceipt,
-  recordEditorHistoryReplayReceipt,
-  registerEditorHistoryRuntime,
-  registerEditorTransactionGuard,
-} from '../core/public-state';
+import { registerEditorTransactionGuard } from '../core/record-commit-enforcement';
 import {
   deriveValue,
   getValueRecords,
@@ -68,10 +69,12 @@ import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
 } from '../core/schema-validation';
+import { emitAnyEditorEffect } from '../core/state-field-runtime';
 import {
   getEffectTypeRuntime,
   getStateFieldRuntime,
 } from '../core/state-handles';
+import { applyDocumentChange } from '../core/transaction-step';
 import { invertEffect } from '../core/transaction-values';
 import { lookupElementId } from '../core/unique-directory';
 import {
@@ -83,9 +86,8 @@ import {
 } from '../core/update-policy';
 import { consumeCommitCarets } from '../core/view-carets';
 import { refuseWritePolicy } from '../core/view-presentation';
+import { isProposeOnlyView } from '../core/view-scope';
 import { countCoreWork } from '../core/work';
-import { isProposeOnlyView } from '../editor-runtime-view';
-import { getSelection } from '../interfaces/editor';
 import { EditorLensError } from '../interfaces/lens';
 import { type Batch, History } from './history';
 import {

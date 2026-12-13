@@ -1,8 +1,9 @@
-import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import {
-  documentReplacement,
   getLastDeliveredCommitVersion,
   getLastStartedCommit,
+} from '../core/commit-observers';
+import { getEditorRuntimeOwner } from '../core/editor-runtime';
+import {
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
   isEditorHistoryRestore,
@@ -12,11 +13,12 @@ import {
   registerHistoryTargetShortcutBridge,
   settleMountedEditorHistoryInput,
   withCoordinatorHistoryReplayContext,
-} from '../core/public-state';
+} from '../core/history-bridge';
 import {
   canBindEditorHistoryCoordinator,
   registerEditorHistoryCoordinator,
-} from '../editor-runtime-view';
+} from '../core/history-coordinator';
+import { documentReplacement } from '../core/owner-store';
 import type {
   AnyEditor,
   Editor,

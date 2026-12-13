@@ -15,6 +15,7 @@ import {
   type CompiledSchemaProperty,
   uniquePropertiesOf,
 } from './schema-compiler';
+import { keptUniqueHolder, type UniqueIncumbent } from './unique-directory';
 import { uniqueKeyOf } from './unique-hash-map';
 
 const DRAWS = 8;
@@ -189,39 +190,6 @@ export const repairLoadedUniqueValues = (
   const change = renameChange(renames, indexOf);
 
   return { change, value: change.apply(document) };
-};
-
-/**
- * A value's holder when a local update began, and whether its key has left
- * the document since.
- */
-export type UniqueIncumbent = Readonly<{
-  key: NodeKey;
-  left: () => boolean;
-  root: string;
-}>;
-
-/**
- * `all` gives the holders in document order. An import, a load, a replacement
- * or a commit tagged `collaboration` has no incumbent.
- */
-export const keptUniqueHolder = <T extends Holder>(
-  holders: Readonly<{
-    all: () => readonly T[];
-    keyed: (key: NodeKey) => T | undefined;
-  }>,
-  incumbent: UniqueIncumbent | null
-): T | undefined => {
-  const kept = incumbent && holders.keyed(incumbent.key);
-
-  if (kept) return kept;
-  const all = holders.all();
-
-  return (
-    (incumbent?.left()
-      ? all.find(({ root }) => root === incumbent.root)
-      : undefined) ?? all[0]
-  );
 };
 
 export const repairUniqueHolders = (

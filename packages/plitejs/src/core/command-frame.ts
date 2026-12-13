@@ -66,6 +66,17 @@ import {
   type PositionMap,
   runEditorDraftGuards,
 } from './document-recorder';
+import { getEditorDocumentValue } from './document-revisions';
+import {
+  assertRootPlaced,
+  getCurrentSelection,
+  getCurrentSelectionRoot,
+  getTypedMarks,
+  carryCurrentCaret,
+  setTypedMarks,
+  withTransactionSpecDraftRead,
+  withEditorUpdateRootScope,
+} from './draft-selection';
 import { type DraftSpan, settleDraftTrack } from './draft-track';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { topologyHolding } from './identity-owner';
@@ -75,46 +86,26 @@ import {
   getOwnerStore,
   isEditorDryRun,
   mergeStagedPluginReconfiguration,
-  peekOwnerStore,
-} from './owner-store';
-import { MAIN_ROOT_KEY } from './public-root';
-import {
-  advanceSnapshotIndex,
-  assertRootPlaced,
-  carryDraftNodeKeys,
-  commitRecordedDraft,
-  keysReadIn,
-  createEditorDocumentChangeBuilder,
-  createTransactionSpecContext,
-  disposeTransactionSpecContext,
   ensureContextSpecKeyOverlay,
-  finalizeWithoutOrphanedRoots,
   getActiveEditorUpdateId,
   getActiveEditorUpdateTags,
-  getCurrentSelection,
-  getCurrentSelectionRoot,
-  getEditorDocumentValue,
   getEditorUpdateRoot,
-  getSnapshot,
   getTransactionSnapshot,
-  retainTransactionSnapshotIndex,
   getTransactionSpecContext,
-  getTypedMarks,
+  isInCommandFrame,
+  type TransactionDraft,
+  keysReadIn,
+} from './owner-store';
+import { advanceSnapshotIndex } from './projection-index';
+import { MAIN_ROOT_KEY } from './public-root';
+import {
+  carryDraftNodeKeys,
+  commitRecordedDraft,
   type RecordedDraft,
   recordedCarets,
   recorderBookmarks,
-  carryCurrentCaret,
-  elementIdOf,
-  getNodeTargetRoot,
-  lookupElementId,
-  resolveNodeTargetLocation,
-  UNPLACED_TARGET,
   runEditorDocumentRecorder,
-  setTypedMarks,
-  type TransactionSpecContext,
-  withTransactionSpecDraftRead,
-  withEditorUpdateRootScope,
-} from './public-state';
+} from './recorded-draft';
 import { changedRootsOf } from './root-ownership';
 import { mapSelectionThroughChange } from './selection-protocol';
 import {
@@ -123,7 +114,21 @@ import {
   uniqueTopologyOf,
 } from './snapshot-index';
 import { getUpdateAnnotationRuntime } from './state-handles';
+import { getSnapshot, retainTransactionSnapshotIndex } from './state-snapshots';
+import {
+  elementIdOf,
+  getNodeTargetRoot,
+  resolveNodeTargetLocation,
+  UNPLACED_TARGET,
+} from './state-target-routing';
+import {
+  createTransactionSpecContext,
+  disposeTransactionSpecContext,
+  finalizeWithoutOrphanedRoots,
+} from './transaction-spec';
+import { createEditorDocumentChangeBuilder } from './transaction-step';
 import { mapEffect } from './transaction-values';
+import { lookupElementId } from './unique-directory';
 import { markUpdateIsolatesHistory } from './update-policy';
 import {
   type CarriedCarets,
@@ -149,9 +154,6 @@ export const getCommandFrameStoredValue = (
  *
  * @internal
  */
-export const isInCommandFrame = (editor: Editor): boolean =>
-  peekOwnerStore(editor)?.draft.inCommandFrame ?? false;
-
 type FramedOn = Readonly<{
   children: readonly Descendant[];
   generation: number;
@@ -323,7 +325,7 @@ export const assertFrameSelectionPlaced = (editor: Editor) => {
 
 const assertWritesPlaced = (
   editor: Editor,
-  snapshot: TransactionSpecContext['snapshot']
+  snapshot: TransactionDraft['snapshot']
 ) => {
   for (const root of changedRootsOf(snapshot.builder.change).keys()) {
     assertRootPlaced(editor, snapshot, root);
@@ -551,7 +553,7 @@ const projectedIndex = (projected: CommandProjection, root: string) => {
 
 const enterFrameDraft = (
   editor: Editor,
-  frame: TransactionSpecContext,
+  frame: TransactionDraft,
   stored: EditorDocumentValue,
   projected: CommandProjection,
   storedIndex: (root: string) => SnapshotIndex,

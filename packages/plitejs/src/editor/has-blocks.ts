@@ -1,5 +1,5 @@
+import { isBlock as editorIsBlock } from '../core/editor-static-api';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { isBlock as editorIsBlock } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 
 export const hasBlocks: EditorStaticApi['hasBlocks'] = (editor, element) =>

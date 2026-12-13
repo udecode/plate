@@ -89,6 +89,7 @@ import {
   type InternalRecordSetLens,
   getInternalEditorLens,
 } from './lens';
+import { liftProjectedDocumentChange } from './lens-change-lift';
 import {
   type PrunedElementMapping,
   type PrunedElementMappingStack,
@@ -113,6 +114,10 @@ import {
   streamOffsetToInlineChildIndex,
   verifyProtectedTextSlicesPreserved,
 } from './lens-text-mask';
+import {
+  createLensWriteAdapter,
+  type LensWriteAdapter,
+} from './lens-write-adapter';
 import { runEditorObserver } from './lifecycle-error';
 import {
   getEditorSessionRecords,
@@ -287,7 +292,7 @@ export type LiftedViewRange = Readonly<{
 }>;
 
 /** Return the active `ActiveLensDraftScope` on `editor`'s owner draft, if any. */
-export const getActiveLensDraftScope = (
+const getActiveLensDraftScope = (
   editor: EditorRuntimeCarrier
 ): ActiveLensDraftScope | undefined =>
   peekOwnerStore(getEditorRuntimeOwner(editor))?.draft.activeLensDraft as
@@ -540,7 +545,7 @@ const createRecordReadApiForStores = (
   }) as EditorStateRecordsApi;
 };
 
-export const toIndexRecordsApi = (
+const toIndexRecordsApi = (
   recordsApi: EditorStateRecordsApi
 ): IndexReadRecordsApi =>
   Object.freeze({
@@ -596,7 +601,7 @@ const createFallbackSchemaView = (owner: Editor): IndexSchemaView => {
 
 export { diffProjectedDocuments };
 
-export const collectOwnedRootsInChildren = (
+const collectOwnedRootsInChildren = (
   children: readonly Descendant[],
   owner: Editor,
   out: Set<string>
@@ -697,6 +702,11 @@ export class LensSession {
   readonly lens: EditorLens;
   readonly owner: Editor;
   readonly indexCaches = new WeakMap<object, unknown>();
+  readonly draftSessionKey: object = { session: this, txDraft: true };
+
+  private draftIndexRevision = 0;
+  private lastDraftDoc: EditorDocumentValue | null = null;
+  private lastDraftSession: unknown = null;
 
   private cacheKey:
     | Readonly<{
@@ -2767,6 +2777,63 @@ export class LensSession {
       snapshot: snap,
       subscribeDirty: (listener: () => void) => this.subscribeDirty(listener),
     });
+  }
+
+  toDraftProjection(snap: LensProjectionSnapshot): ActiveLensProjection {
+    if (
+      snap.document !== this.lastDraftDoc ||
+      snap.sessionRecords !== this.lastDraftSession
+    ) {
+      this.draftIndexRevision += 1;
+      this.lastDraftDoc = snap.document;
+      this.lastDraftSession = snap.sessionRecords;
+    }
+    return Object.freeze({
+      document: snap.document,
+      indexRevision: this.draftIndexRevision,
+      readRecords: toIndexRecordsApi(snap.recordsApi),
+      session: this.draftSessionKey,
+      sessionRecords: snap.sessionRecords,
+      snapshot: snap,
+    });
+  }
+
+  requireDraftScope(): ActiveLensDraftScope {
+    const scope = getActiveLensDraftScope(this.owner);
+    if (!scope) {
+      throw new EditorLensError(
+        'non-interference',
+        'Missing active lens draft scope.'
+      );
+    }
+    return scope;
+  }
+
+  liftProjectedChange(
+    rawChange: DocumentChange,
+    snap: LensProjectionSnapshot,
+    draftScope: ActiveLensDraftScope
+  ): DocumentChange {
+    return liftProjectedDocumentChange(
+      this.owner,
+      this,
+      snap.baseDoc,
+      snap.baseSessionRecords,
+      rawChange,
+      draftScope
+    );
+  }
+
+  collectOwnedRoots(children: readonly Descendant[], out: Set<string>): void {
+    collectOwnedRootsInChildren(children, this.owner, out);
+  }
+
+  hasInsertPrepare(): boolean {
+    return this.internal.stages.some(
+      (s) =>
+        s.blocks?.prepareInsert !== undefined ||
+        s.blocks?.canInsert !== undefined
+    );
   }
 
   /** Project `baseDoc` (or live owner document when omitted) with live session records. */
@@ -6257,6 +6324,27 @@ export class LensSession {
     }
 
     return false;
+  }
+
+  /** Create the live write-lifting adapter for one lens transaction view. */
+  createWriteAdapter<V extends Value>(
+    viewRoot: string,
+    getOwnerTx: () => EditorUpdateTransaction<V>,
+    assertActive: () => void,
+    runWrite: <T>(fn: () => T) => T = (fn) => {
+      assertActive();
+
+      return fn();
+    }
+  ): LensWriteAdapter<V> {
+    return createLensWriteAdapter<V>(
+      this.owner as Editor<V>,
+      this,
+      viewRoot,
+      getOwnerTx,
+      assertActive,
+      runWrite
+    );
   }
 
   /** Helper to build a root-scoped snapshot from a projected commit. */

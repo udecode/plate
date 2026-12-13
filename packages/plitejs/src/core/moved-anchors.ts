@@ -23,20 +23,17 @@ import {
 import type { DocumentIndex } from './change/document-index';
 import { coversContent } from './change/range-content';
 import { isEditorDraftView } from './document-recorder';
+import { withEditorRootChildren } from './draft-selection';
 import { type DraftTrack, settleDraftTrack } from './draft-track';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
   getEditorSchema,
 } from './editor-runtime';
+import { getTransactionSnapshot, isInTransaction } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
-import {
-  getTransactionLanding,
-  getTransactionSnapshot,
-  isInTransaction,
-  withEditorRootChildren,
-} from './public-state';
 import { withTrackedPastes } from './slice-landing';
+import { getTransactionLanding } from './transaction-spec';
 import { areEditorJsonValuesEqual } from './value-codec';
 
 type TokenKind = 'text' | `${'block' | 'void'}-${'open' | 'close'}`;

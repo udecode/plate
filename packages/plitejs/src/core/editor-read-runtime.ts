@@ -53,16 +53,16 @@ import {
   getCommonLocationRoot,
   MAIN_ROOT_KEY,
 } from '../internal/root-location';
-import type { InternalEditorReadRuntime } from './editor-runtime';
-import { getFragment } from './get-fragment';
-import { usesImplicitSelectionLocation } from './public-root';
 import {
   getCurrentSelectionRoot,
-  getEditorChildrenRoot,
-  getLiveSelection,
   withEditorRootChildren,
   withEditorRootChildrenGenerator,
-} from './public-state';
+} from './draft-selection';
+import type { InternalEditorReadRuntime } from './editor-runtime';
+import { getFragment } from './get-fragment';
+import { getEditorChildrenRoot } from './owner-store';
+import { usesImplicitSelectionLocation } from './public-root';
+import { getLiveSelection } from './state-live-queries';
 
 const getQueryRoot = (
   editor: Editor,

@@ -12,27 +12,29 @@ import { PointApi } from '../interfaces/point';
 import { RangeApi } from '../interfaces/range';
 import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { rootNodesOf } from './change/document-index';
-import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
+import { getEditorDocumentValue } from './document-revisions';
+import { withEditorRootChildren } from './draft-selection';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+  getRuntimeActiveTransaction as getActiveEditorTransaction,
+} from './editor-runtime';
 import { resolveGridSelectionInValue } from './grid-selection';
+import { getEditorReadDepth, getReadProjection } from './owner-store';
 import { definePluginPoint } from './plugin-point';
 import {
   getCompiledEditorSchema,
   getPluginContributions,
 } from './plugin-registry';
 import { MAIN_ROOT_KEY } from './public-root';
-import {
-  getActiveEditorTransaction,
-  getEditorDocumentRoots,
-  getEditorDocumentValue,
-  getEditorReadDepth,
-  getEditorStateView,
-  getReadProjection,
-  resolveLocationRoot,
-  withEditorRootChildren,
-  withEditorViewRead,
-} from './public-state';
 import { publishEditorRefusal } from './refusal';
 import { readRootEntries } from './root-entries';
+import {
+  getEditorDocumentRoots,
+  withEditorViewRead,
+} from './state-live-queries';
+import { resolveLocationRoot } from './state-target-routing';
+import { getEditorStateView } from './state-view';
 
 export type NonWritableContentPredicate = (
   element: Element,

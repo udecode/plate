@@ -11,7 +11,7 @@ const ROOT_DIR = path.resolve(
   '../..'
 );
 const SRC_ROOT = path.join(ROOT_DIR, 'packages/plitejs/src');
-const MAX_RUNTIME_SCC_SIZE = 135;
+const MAX_RUNTIME_SCC_SIZE = 25;
 
 const collectRuntimeFiles = (dir, out = []) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -215,16 +215,7 @@ if (maxSccSize > MAX_RUNTIME_SCC_SIZE) {
   );
 }
 
-const hostFiles = [
-  {
-    file: 'packages/plitejs/src/core/public-state.ts',
-    symbol: 'ensureCoreStateHostsRegistered',
-  },
-  {
-    file: 'packages/plitejs/src/editor-runtime-view.ts',
-    symbol: 'ensureTransactionViewRuntimeHostRegistered',
-  },
-];
+const hostFiles = [];
 
 for (const { file, symbol } of hostFiles) {
   const fullPath = path.join(ROOT_DIR, file);

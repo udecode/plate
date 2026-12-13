@@ -1,10 +1,10 @@
 import { dispatchCommand } from '../core/command-registry';
+import { getCurrentSelection } from '../core/draft-selection';
 import { editorCommands } from '../core/editor-commands';
-import { getCurrentSelection } from '../core/public-state';
 import {
   after as editorAfter,
   before as editorBefore,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
 import type { Point } from '../interfaces/point';
 import { RangeApi } from '../interfaces/range';
 import type { SelectionMutationMethods } from '../interfaces/transforms/selection';

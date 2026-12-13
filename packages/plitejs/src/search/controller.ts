@@ -1,9 +1,9 @@
 import { hasAuthoredRuntime } from '../core/authored-runtime';
 import {
-  getActiveEditorTransaction,
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getActiveEditorTransaction } from '../core/transaction-view';
 import { createEditorViewRuntime } from '../editor-runtime-view';
 import type {
   DecorationRefresh,

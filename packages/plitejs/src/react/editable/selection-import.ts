@@ -8,9 +8,9 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
+import { asSelectionMotion } from '../../core/draft-selection';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { isEditorLensView } from '../../core/lens-host';
-import { asSelectionMotion } from '../../core/public-state';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import { getSelectionStateCaret } from '../../core/selection-state';
 import {
@@ -62,11 +62,7 @@ import {
   readRootNodes,
 } from './content-root-owners';
 import { getHiddenAnchor, readParkedSelection } from './dom-coverage-selection';
-import {
-  getMountedEditableDOMRuntime,
-  getMountedEditableDOMRuntimes,
-  isDOMTargetInAnotherSelectionView,
-} from './editable-dom-runtime';
+import { isDOMTargetInAnotherSelectionView } from './editable-dom-runtime';
 import type {
   EditableInputController,
   SelectionChangeOrigin,
@@ -89,6 +85,10 @@ import {
   isCopyChainContentCurrent,
   markCopyChainUsed,
 } from './interaction-owner';
+import {
+  getMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntimes,
+} from './mounted-dom-runtimes';
 import {
   getSelection as editorGetSelection,
   getSelectionDOMRange,

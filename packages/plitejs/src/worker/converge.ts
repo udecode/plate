@@ -16,10 +16,7 @@ import { cloneValue } from '../core/clone';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getEditorSessionRecords, getOwnerStore } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
-import {
-  applyDocumentChange,
-  applyUnnamedDocumentChange,
-} from '../core/public-state';
+import { clearSnapshotCache } from '../core/projection-index';
 import {
   getValueRecords,
   recordStoreToJson,
@@ -31,7 +28,10 @@ import {
   resolveSelectionBookmark,
   type SelectionBookmark,
 } from '../core/selection-bookmark';
-import { clearSnapshotCache } from '../core/transaction-runner';
+import {
+  applyDocumentChange,
+  applyUnnamedDocumentChange,
+} from '../core/transaction-step';
 import { REMOTE_SNAPSHOT_UPDATE, REMOTE_UPDATE } from '../core/update-policy';
 import type { Editor, EditorDocumentValue } from '../interfaces/editor';
 import type { EditorSelection } from '../interfaces/selection';

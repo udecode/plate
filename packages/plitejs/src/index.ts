@@ -109,11 +109,8 @@ export type {
 export { property, schema, target } from './core/schema-definition';
 export type { PropertyBuilderApi } from './core/schema-definition';
 export { EditorSchemaValidationError } from './core/schema-validation';
-export {
-  documentReplacement,
-  setEditorReadOnly,
-  setEditorViewing,
-} from './core/public-state';
+export { documentReplacement } from './core/owner-store';
+export { setEditorReadOnly, setEditorViewing } from './core/view-state';
 export { defineStateField } from './core/state-field';
 export { defineRecordSet } from './core/record-schema';
 export { EditorRecordConstraintError } from './core/record-constraints';
@@ -302,7 +299,7 @@ export {
   type CreateSensitivityLensOptions,
 } from './core/sensitivity-lens';
 export { createEditorView } from './editor-runtime-view';
-export { isEditor } from './interfaces/editor';
+export { isEditor } from './editor/is-editor';
 export type {
   BlockInsertOptions,
   CompatibleEditorCommand,
@@ -535,7 +532,7 @@ export type {
   EditorRuntimeCarrier,
   EditorRuntimeOwnerOf,
 } from './core/editor-runtime';
-export { getPublicEditorRuntimeOwner as getEditorRuntimeOwner } from './editor-runtime-view';
+export { getPublicEditorRuntimeOwner as getEditorRuntimeOwner } from './core/view-mount';
 
 export {
   createSpeculativeDecorationSource,

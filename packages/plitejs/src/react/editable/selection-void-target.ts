@@ -14,10 +14,7 @@ import { isNonEditableAttribute } from '../../internal/shadow-dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
-import {
-  findMountedEditableDOMRuntime,
-  focusPressedView,
-} from './editable-dom-runtime';
+import { focusPressedView } from './editable-dom-runtime';
 import type { EditableInputController } from './input-controller';
 import { setEditableSelectionOrigin } from './input-state';
 import {
@@ -25,6 +22,7 @@ import {
   classifyEditorEditableTarget,
   isNonSelectableClassifiedTarget,
 } from './interaction-owner';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { eventTargetToElement } from './root-interaction-resolver';
 import {
   dispatchCommand,

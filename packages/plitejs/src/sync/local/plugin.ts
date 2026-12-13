@@ -15,16 +15,10 @@ import {
 } from '../../core/change/v4/types';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
+import { subscribe } from '../../core/listener-state';
 import { definePlugin } from '../../core/plugin';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
-import {
-  applyDocumentChange,
-  notifyEditorAdmissionChange,
-  notifyOwnerReadOnlyContributors,
-  registerEditorAdmissionCheck,
-  registerOwnerReadOnlyContributor,
-  subscribe,
-} from '../../core/public-state';
+import { registerEditorAdmissionCheck } from '../../core/record-commit-enforcement';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import {
   getRecordIds,
@@ -34,6 +28,7 @@ import {
 } from '../../core/record-store';
 import { EditorRefusalError } from '../../core/refusal';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
+import { applyDocumentChange } from '../../core/transaction-step';
 import {
   REMOTE_SNAPSHOT_UPDATE,
   REMOTE_UPDATE,
@@ -42,6 +37,9 @@ import {
   getOwnerCompositionScope,
   isOwnerComposing,
   subscribeOwnerComposition,
+  notifyEditorAdmissionChange,
+  notifyOwnerReadOnlyContributors,
+  registerOwnerReadOnlyContributor,
 } from '../../core/view-state';
 import type {
   EditorBranchConflict,

@@ -29,9 +29,20 @@ import {
 } from '../../core/command-registry';
 import { concatContentSlices } from '../../core/content-slice';
 import {
+  getSetSite,
+  hasActiveTransactionDocumentChange,
+  setSpeculativeTransactionSelection,
+} from '../../core/draft-selection';
+import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
 } from '../../core/editor-runtime';
+import {
+  above as editorAbove,
+  getSelection as getEditorSelection,
+  isInline as editorIsInline,
+  void as editorVoid,
+} from '../../core/editor-static-api';
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import {
   armCutSession,
@@ -43,27 +54,16 @@ import {
   hasNonWritableAt,
   hasReadOnlyOwnerRoot,
 } from '../../core/non-writable';
+import { getEditorReadDepth } from '../../core/owner-store';
 import { getInstalledPlugin } from '../../core/plugin';
 import { toInternalRoot, toPublicRoot } from '../../core/public-root';
-import {
-  getActiveEditorTransaction,
-  getEditorDocumentRoots,
-  getEditorReadDepth,
-  getNodeTargetRoot,
-  getSetSite,
-  hasActiveTransactionDocumentChange,
-  setSpeculativeTransactionSelection,
-} from '../../core/public-state';
 import { captureSliceLanding } from '../../core/slice-landing';
+import { getEditorDocumentRoots } from '../../core/state-live-queries';
+import { getNodeTargetRoot } from '../../core/state-target-routing';
+import { getActiveEditorTransaction } from '../../core/transaction-view';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import { withLandingBlock } from '../../editor/insert-default-child';
-import {
-  above as editorAbove,
-  type AnyEditor,
-  getSelection as getEditorSelection,
-  isInline as editorIsInline,
-  void as editorVoid,
-} from '../../interfaces/editor';
+import type { AnyEditor } from '../../interfaces/editor';
 import {
   clearDOMClipboardFormatKey,
   DEFAULT_CLIPBOARD_FORMAT_KEY,

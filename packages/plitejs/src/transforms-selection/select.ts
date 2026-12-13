@@ -1,11 +1,11 @@
 import {
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getEditorUpdateRoot,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { range as editorRange } from '../core/editor-static-api';
+import { getEditorUpdateRoot } from '../core/owner-store';
 import { normalizeSelectionRoot } from '../core/selection-helpers';
 import { type Location, LocationApi, SelectionApi } from '../interfaces';
-import { range as editorRange } from '../interfaces/editor';
 import type { SelectionMutationMethods } from '../interfaces/transforms/selection';
 import {
   getPointRoot,

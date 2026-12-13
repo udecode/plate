@@ -32,12 +32,12 @@ import {
   advanceElementOwnedRootIndex,
   rebaseElementOwnedRootIndex,
 } from '../../core/element-owned-root-index';
-import { toInternalRoot } from '../../core/public-root';
 import {
   getEditorProjectionSnapshotIndex,
   hasEditorProjectionSnapshotIndex,
   reconcileProjectedCommitKeys,
-} from '../../core/public-state';
+} from '../../core/projection-index';
+import { toInternalRoot } from '../../core/public-root';
 import {
   deriveValue,
   getRecordSetVersion,

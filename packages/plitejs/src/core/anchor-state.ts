@@ -128,6 +128,7 @@ export type AnchorStateListener = {
   onPromote?: (runtimeId: number, committedValue: EditorDocumentValue) => void;
   prepareCommit: () => () => void;
   root: string;
+  snapshotState?: () => () => void;
 };
 
 export type AnchorPlace = Readonly<
@@ -1758,6 +1759,106 @@ const commitPreparedAnchorListener = (
 export const clearStagedAnchorHistory = (editor: Editor) => {
   STAGED_ANCHOR_HISTORY.delete(editor);
   STAGED_ANCHOR_PLACEMENTS.delete(editor);
+};
+
+export type AnchorDraftCheckpoint = Readonly<{
+  activeState: ActiveAnchorState | undefined;
+  activeTransaction: ReadonlySet<AnchorStateListener> | null;
+  history:
+    | Readonly<{
+        recovery: AnchorHistoryRecovery | null;
+        target: AnchorHistoryRecoveryTarget;
+      }>
+    | undefined;
+  indexes: ReadonlyMap<string, DocumentIndex> | null;
+  listeners: ReadonlySet<AnchorStateListener> | null;
+  listenerSnapshots: ReadonlyMap<AnchorStateListener, () => void> | null;
+  placement: AnchorPlacement | undefined;
+  transactionBeforeValue: EditorDocumentValue | null;
+  value: EditorDocumentValue | undefined;
+}>;
+
+export const checkpointAnchorDraft = (
+  editor: Editor
+): AnchorDraftCheckpoint => {
+  const activeState = getActiveAnchorState(editor);
+  let listenerSnapshots: Map<AnchorStateListener, () => void> | null = null;
+
+  if (activeState && activeState.listeners.size > 0) {
+    listenerSnapshots = new Map();
+    for (const listener of activeState.listeners) {
+      const restore = listener.snapshotState?.();
+
+      if (restore) listenerSnapshots.set(listener, restore);
+    }
+  }
+
+  return {
+    activeState,
+    activeTransaction: activeState?.activeTransaction
+      ? new Set(activeState.activeTransaction)
+      : null,
+    history: STAGED_ANCHOR_HISTORY.get(editor),
+    indexes: activeState ? new Map(activeState.indexes) : null,
+    listeners:
+      activeState && activeState.listeners.size > 0
+        ? new Set(activeState.listeners)
+        : null,
+    listenerSnapshots,
+    placement: STAGED_ANCHOR_PLACEMENTS.get(editor),
+    transactionBeforeValue: activeState?.transactionBeforeValue ?? null,
+    value: activeState?.value,
+  };
+};
+
+export const restoreAnchorDraft = (
+  editor: Editor,
+  checkpoint: AnchorDraftCheckpoint
+): void => {
+  if (checkpoint.history === undefined) STAGED_ANCHOR_HISTORY.delete(editor);
+  else STAGED_ANCHOR_HISTORY.set(editor, checkpoint.history);
+  if (checkpoint.placement === undefined) {
+    STAGED_ANCHOR_PLACEMENTS.delete(editor);
+  } else {
+    STAGED_ANCHOR_PLACEMENTS.set(editor, checkpoint.placement);
+  }
+
+  const state = checkpoint.activeState;
+
+  if (!state) return;
+
+  if (checkpoint.listeners) {
+    for (const listener of [...state.listeners]) {
+      if (!checkpoint.listeners.has(listener)) {
+        removeAnchorListener(state, listener);
+        listener.onDiscard?.();
+      }
+    }
+  } else if (state.listeners.size > 0) {
+    for (const listener of [...state.listeners]) {
+      removeAnchorListener(state, listener);
+      listener.onDiscard?.();
+    }
+  }
+
+  if (checkpoint.value !== undefined && state.value !== checkpoint.value) {
+    for (const listener of [...state.listeners]) {
+      const restore = checkpoint.listenerSnapshots?.get(listener);
+
+      if (restore) {
+        restore();
+        indexAnchorListener(state, listener);
+      }
+    }
+    state.value = checkpoint.value;
+    state.indexes = checkpoint.indexes
+      ? new Map(checkpoint.indexes)
+      : new Map();
+    state.transactionBeforeValue = checkpoint.transactionBeforeValue;
+    state.activeTransaction = checkpoint.activeTransaction
+      ? new Set(checkpoint.activeTransaction)
+      : null;
+  }
 };
 
 export const isolateStagedAnchorHistory = <T>(

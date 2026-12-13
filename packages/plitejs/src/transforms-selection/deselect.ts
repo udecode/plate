@@ -1,4 +1,4 @@
-import { getCurrentSelection } from '../core/public-state';
+import { getCurrentSelection } from '../core/draft-selection';
 import type { SelectionMutationMethods } from '../interfaces/transforms/selection';
 import { writeSelection } from './set-selection';
 

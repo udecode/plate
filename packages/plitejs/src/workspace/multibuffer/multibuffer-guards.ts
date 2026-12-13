@@ -13,12 +13,12 @@ import {
   isEditorDryRun,
   registerEditorMergeBoundaryGuard,
 } from '../../core/owner-store';
-import { getChildList } from '../../core/public-state';
-import { EditorReadOnlyError, EditorRefusalError } from '../../core/refusal';
 import {
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
-} from '../../core/transaction-runner';
+} from '../../core/record-commit-enforcement';
+import { EditorReadOnlyError, EditorRefusalError } from '../../core/refusal';
+import { getChildList } from '../../core/state-live-queries';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import { ElementApi } from '../../interfaces/element';
 import {

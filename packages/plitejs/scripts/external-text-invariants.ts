@@ -107,7 +107,7 @@ const { nonWritableContent } = await import('../src/core/non-writable');
 const { EditorContent, EditorRoot, useEditorFocused } =
   await import('../src/react/index');
 const { findMountedEditableDOMRuntime, getMountedEditableDOMRuntime } =
-  await import('../src/react/editable/editable-dom-runtime');
+  await import('../src/react/editable/mounted-dom-runtimes');
 
 type ExternalTextActions =
   import('../src/react/external-text').ExternalTextActions;

@@ -12,6 +12,7 @@ import type {
 } from '../interfaces';
 import type {
   AnyEditor as Editor,
+  ContentSlice,
   EditorAboveOptions,
   EditorCanTransaction,
   EditorCommit,
@@ -32,12 +33,15 @@ import type {
   EditorStateSchemaApi,
   EditorStateView,
   EditorStaticApi,
+  EditorTransactionSliceApi,
+  EditorTransactionSpecBuilder,
   EditorUpdateContext,
   EditorUpdateTag,
   EditorUpdateTransaction,
   RootKey,
   NodeKey,
   Selection,
+  TransactionSpec,
   Value,
 } from '../interfaces/editor';
 import {
@@ -138,6 +142,47 @@ export type InternalEditorCanOptions = Readonly<{
   root?: string;
   skipCorrections?: boolean;
   tags?: readonly EditorUpdateTag[];
+}>;
+
+export type InternalOwnerTransactionHooks<
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = any,
+> = Readonly<{
+  correctDocument: (options?: {
+    force?: boolean;
+    root?: string;
+    seed?: Readonly<{
+      change: DocumentChange;
+      place: (path: Path) => Path | null;
+    }>;
+  }) => void;
+  createEditorViewRuntime: (
+    sourceEditor: Editor,
+    options?: { root?: RootKey },
+    presentation?: ViewPresentation
+  ) => Editor;
+  createSliceFitTransactionSpec: (
+    slice: ContentSlice,
+    options?: Parameters<EditorTransactionSliceApi<V>['replace']>[1]
+  ) => TransactionSpec | false;
+  createTransactionSpec: (
+    target: Editor<V, TPlugins>,
+    fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+  ) => TransactionSpec;
+  extendTransactionSpec: (
+    target: Editor<V, TPlugins>,
+    base: TransactionSpec,
+    fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+  ) => TransactionSpec;
+  getActiveEditorTransaction: (
+    target: Editor<V, TPlugins>
+  ) => EditorUpdateTransaction<V, TPlugins> | null;
+  getActiveUpdateView: (
+    target: Editor<V, TPlugins>
+  ) => EditorUpdateTransaction<V, TPlugins>;
+  getUpdateView: (
+    target: Editor<V, TPlugins>
+  ) => EditorUpdateTransaction<V, TPlugins>;
 }>;
 
 export type InternalEditorTransactionRuntime<V extends Value = Value> = {
@@ -272,12 +317,43 @@ export type EditorRuntimeSlot = {
   runtime: InternalEditorRuntime;
   self: Editor;
   txInterestMask: number;
+  viewScope?: unknown;
 };
 
 export const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
 const EDITOR_RUNTIME = new WeakMap<Editor, InternalEditorRuntime>();
+const OWNER_TRANSACTION_HOOKS = new WeakMap<
+  Editor,
+  InternalOwnerTransactionHooks
+>();
 const EDITOR_RUNTIME_OWNER = new WeakMap<Editor, Editor>();
 const EDITOR_RUNTIME_ROOT = new WeakMap<Editor, RootKey>();
+const VIEW_RUNTIME_SCOPES = new WeakMap<object, unknown>();
+
+export const setEditorRuntimeViewScope = (
+  runtime: InternalEditorRuntime,
+  scope: unknown
+): void => {
+  VIEW_RUNTIME_SCOPES.set(runtime, scope);
+};
+
+export const getEditorRuntimeViewScopeByRuntime = (runtime: object): unknown =>
+  VIEW_RUNTIME_SCOPES.get(runtime);
+
+export const getEditorRuntimeViewScope = (editor: unknown): unknown => {
+  if (typeof editor !== 'object' || editor === null) return undefined;
+  const slot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
+
+  if (slot !== undefined && slot.self === editor) {
+    return slot.viewScope;
+  }
+
+  const runtime = EDITOR_RUNTIME.get(editor as Editor);
+
+  return runtime ? VIEW_RUNTIME_SCOPES.get(runtime) : undefined;
+};
 
 let editorMemoryGovernorAttacher:
   | ((owner: Editor, governor: MemoryPressureGovernor) => () => void)
@@ -301,15 +377,32 @@ export const getEditorRuntimeSlot = (
   return slot !== undefined && slot.self === editor ? slot : undefined;
 };
 
-export const setEditorRuntime = <V extends Value>(
-  editor: Editor<V>,
+export const setEditorRuntime = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = any,
+>(
+  editor: Editor<V, TPlugins>,
   runtime: InternalEditorRuntime<V>,
   owner: Editor = editor,
-  root: RootKey = 'main'
+  root: RootKey = 'main',
+  ownerHooks?: InternalOwnerTransactionHooks<V, TPlugins>,
+  viewScope?: unknown
 ) => {
   const runtimeValue = runtime as unknown as InternalEditorRuntime;
+  const resolvedViewScope =
+    viewScope !== undefined ? viewScope : VIEW_RUNTIME_SCOPES.get(runtimeValue);
+
+  if (resolvedViewScope !== undefined) {
+    VIEW_RUNTIME_SCOPES.set(runtimeValue, resolvedViewScope);
+  }
 
   EDITOR_RUNTIME.set(editor, runtimeValue);
+  if (ownerHooks) {
+    OWNER_TRANSACTION_HOOKS.set(
+      owner,
+      ownerHooks as unknown as InternalOwnerTransactionHooks
+    );
+  }
   EDITOR_RUNTIME_OWNER.set(editor, owner);
   EDITOR_RUNTIME_ROOT.set(editor, root);
   registerTelemetryHost(editor, { resolveOwner: () => owner });
@@ -338,6 +431,7 @@ export const setEditorRuntime = <V extends Value>(
     existing.owner = owner;
     existing.root = root;
     existing.ownerSlot = owner === editor ? existing : resolvedOwnerSlot;
+    existing.viewScope = resolvedViewScope;
   } else if (Object.isExtensible(editor)) {
     const slot: EditorRuntimeSlot = {
       owner,
@@ -347,6 +441,7 @@ export const setEditorRuntime = <V extends Value>(
       runtime: runtimeValue,
       self: editor,
       txInterestMask: 0,
+      viewScope: resolvedViewScope,
     };
 
     slot.ownerSlot = owner === editor ? slot : resolvedOwnerSlot;
@@ -454,13 +549,21 @@ const COMPILED_SCHEMA_BY_API = new WeakMap<
   EditorStateSchemaApi<any>,
   () => CompiledEditorSchema | null
 >();
+const INTERNAL_SCHEMA_BY_API = new WeakMap<object, InternalEditorSchemaApi>();
+const REPRESENTATION_EDITOR_BY_API = new WeakMap<object, Editor>();
 
 /** @internal */
 export const registerCompiledEditorSchemaApi = (
   schemaApi: EditorStateSchemaApi<any>,
-  getCompiled: () => CompiledEditorSchema | null
+  getCompiled: () => CompiledEditorSchema | null,
+  internal?: InternalEditorSchemaApi,
+  representationEditor?: Editor
 ) => {
   COMPILED_SCHEMA_BY_API.set(schemaApi, getCompiled);
+  if (internal) INTERNAL_SCHEMA_BY_API.set(schemaApi, internal);
+  if (representationEditor) {
+    REPRESENTATION_EDITOR_BY_API.set(schemaApi, representationEditor);
+  }
 };
 
 /** @internal */
@@ -469,9 +572,21 @@ export const copyCompiledEditorSchemaApi = (
   to: EditorStateSchemaApi<any>
 ) => {
   const compiled = COMPILED_SCHEMA_BY_API.get(from);
+  const internal = INTERNAL_SCHEMA_BY_API.get(from);
+  const representation = REPRESENTATION_EDITOR_BY_API.get(from);
 
   if (compiled) COMPILED_SCHEMA_BY_API.set(to, compiled);
+  if (internal) INTERNAL_SCHEMA_BY_API.set(to, internal);
+  if (representation) REPRESENTATION_EDITOR_BY_API.set(to, representation);
 };
+
+/** @internal */
+export const lookupInternalEditorSchemaApi = (schemaApi: object) =>
+  INTERNAL_SCHEMA_BY_API.get(schemaApi);
+
+/** @internal */
+export const lookupRepresentationEditorApi = (schemaApi: object) =>
+  REPRESENTATION_EDITOR_BY_API.get(schemaApi);
 
 /**
  * Resolve the exact compiled artifact behind a candidate schema API.
@@ -481,3 +596,102 @@ export const copyCompiledEditorSchemaApi = (
 export const getCompiledEditorSchemaFromApi = (
   schemaApi: EditorStateSchemaApi<any>
 ) => COMPILED_SCHEMA_BY_API.get(schemaApi)?.() ?? null;
+
+const getOwnerTransactionHooks = <V extends Value>(editor: Editor<V>) => {
+  const hooks = OWNER_TRANSACTION_HOOKS.get(getEditorRuntimeOwner(editor));
+
+  if (!hooks) {
+    throw new Error('Missing owner transaction hooks for editor.');
+  }
+
+  return hooks as unknown as InternalOwnerTransactionHooks<V>;
+};
+
+export const getRuntimeUpdateView = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>
+): EditorUpdateTransaction<V, TPlugins> =>
+  getOwnerTransactionHooks(editor).getUpdateView(
+    editor
+  ) as unknown as EditorUpdateTransaction<V, TPlugins>;
+
+export const getRuntimeActiveUpdateView = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>
+): EditorUpdateTransaction<V, TPlugins> =>
+  getOwnerTransactionHooks(editor).getActiveUpdateView(
+    editor
+  ) as unknown as EditorUpdateTransaction<V, TPlugins>;
+
+export const getRuntimeActiveTransaction = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>
+): EditorUpdateTransaction<V, TPlugins> | null => {
+  const hooks = OWNER_TRANSACTION_HOOKS.get(getEditorRuntimeOwner(editor));
+
+  return (
+    (hooks?.getActiveEditorTransaction(
+      editor as unknown as Editor
+    ) as unknown as EditorUpdateTransaction<V, TPlugins> | null) ?? null
+  );
+};
+
+export const runRuntimeCreateEditorView = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  sourceEditor: Editor<V, TPlugins>,
+  options?: { root?: RootKey },
+  presentation?: ViewPresentation
+): Editor<V, TPlugins> =>
+  getOwnerTransactionHooks(sourceEditor).createEditorViewRuntime(
+    sourceEditor,
+    options,
+    presentation
+  );
+
+export const runRuntimeCorrectDocument = (
+  editor: Editor,
+  options?: Parameters<InternalOwnerTransactionHooks['correctDocument']>[0]
+) => {
+  getOwnerTransactionHooks(editor).correctDocument(options);
+};
+
+export const runRuntimeCreateSliceFitSpec = (
+  editor: Editor,
+  ...args: Parameters<
+    InternalOwnerTransactionHooks['createSliceFitTransactionSpec']
+  >
+) => getOwnerTransactionHooks(editor).createSliceFitTransactionSpec(...args);
+
+export const runRuntimeCreateTransactionSpec = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>,
+  fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+) =>
+  getOwnerTransactionHooks(editor).createTransactionSpec(
+    editor,
+    fn as (transaction: EditorTransactionSpecBuilder<V, any>) => void
+  );
+
+export const runRuntimeExtendTransactionSpec = <
+  V extends Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editor: Editor<V, TPlugins>,
+  base: TransactionSpec,
+  fn: (transaction: EditorTransactionSpecBuilder<V, TPlugins>) => void
+) =>
+  getOwnerTransactionHooks(editor).extendTransactionSpec(
+    editor,
+    base,
+    fn as (transaction: EditorTransactionSpecBuilder<V, any>) => void
+  );

@@ -1,21 +1,21 @@
 import type { NodeList } from '../core/change/document-index';
 import { getEditorRuntime, getEditorSchema } from '../core/editor-runtime';
-import { getLiveNode, getLiveText } from '../core/public-state';
-import { isNonEditable } from '../core/writable-text';
-import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   above as editorAbove,
-  isEditor as editorIsEditor,
   isElementReadOnly as editorIsElementReadOnly,
   isInline as editorIsInline,
   isVoid as editorIsVoid,
   point as editorPoint,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { getLiveNode, getLiveText } from '../core/state-live-queries';
+import { isNonEditable } from '../core/writable-text';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import { type Descendant, NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { getDefined } from '../internal/get-defined';
 import { getCharacterDistance } from '../utils/string';
+import { isEditor as editorIsEditor } from './is-editor';
 import { type Reach, skipsPoint } from './reach';
 
 type Direction = 'backward' | 'forward';

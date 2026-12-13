@@ -30,6 +30,7 @@ export class EditorReadOnlyError extends Error {
 }
 
 const LISTENERS = new WeakMap<object, Set<(refusal: unknown) => void>>();
+const PUBLISHED_ERRORS = new WeakSet<EditorRefusalError>();
 
 /**
  * Hear each refusal an update of `editor`'s document reports, after its
@@ -64,4 +65,14 @@ export const publishEditorRefusal = (editor: Editor, refusal: unknown) => {
       (listener) => listener(refusal)
     )
   );
+};
+
+/** @internal */
+export const publishEditorRefusalOnce = (
+  editor: Editor,
+  error: EditorRefusalError
+) => {
+  if (PUBLISHED_ERRORS.has(error)) return;
+  PUBLISHED_ERRORS.add(error);
+  publishEditorRefusal(editor, error.refusal);
 };

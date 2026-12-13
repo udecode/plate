@@ -1,15 +1,15 @@
 import type { NodeList } from '../core/change/document-index';
 import { getEditorRuntime } from '../core/editor-runtime';
-import type {
-  AnyEditor as Editor,
-  EditorNodesOptions,
-  NodeForTypeSelector,
-} from '../interfaces/editor';
 import {
   getSnapshot as editorGetSnapshot,
   isElementReadOnly as editorIsElementReadOnly,
   isVoid as editorIsVoid,
   path as editorPath,
+} from '../core/editor-static-api';
+import type {
+  AnyEditor as Editor,
+  EditorNodesOptions,
+  NodeForTypeSelector,
 } from '../interfaces/editor';
 import { LocationApi } from '../interfaces/location';
 import {

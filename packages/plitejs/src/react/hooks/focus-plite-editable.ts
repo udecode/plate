@@ -1,7 +1,7 @@
 import { type Value, RangeApi, SelectionApi } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { hasOpenDraft } from '../../core/owner-store';
 import { toInternalRoot } from '../../core/public-root';
-import { hasOpenDraft } from '../../core/public-state';
 import { getPlacementGeneration, placedSince } from '../../core/view-carets';
 import { getSelection } from '../../dom';
 import { findDOMRootRuntime } from '../../dom/internal';
@@ -23,11 +23,11 @@ import {
 } from '../../dom/plugin/dom-root-runtime';
 import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { getDOMRangeSelectionPoints } from '../../dom/utils/selection-writes';
+import { readModelSelectionDOMPreference } from '../editable/model-selection-dom-preference';
 import {
   findMountedEditableDOMRuntime,
   getMountedEditableDOMRuntime,
-} from '../editable/editable-dom-runtime';
-import { readModelSelectionDOMPreference } from '../editable/model-selection-dom-preference';
+} from '../editable/mounted-dom-runtimes';
 import {
   type Editor,
   getSelectionDOMRange,

@@ -42,7 +42,6 @@ import {
   openAndroidComposition,
   scheduleAndroidCompositionEnd,
 } from './android-composition';
-import { hasMountedEditableCompositionOwner } from './editable-dom-runtime';
 import { dropsNativeEdits } from './editing-kernel';
 import type { EditableCompositionStateSetter } from './input-controller';
 import { createNativeGroupingId, updateNativeTextInput } from './input-history';
@@ -72,6 +71,7 @@ import {
   isEditableEventHandled,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { hasMountedEditableCompositionOwner } from './mounted-dom-runtimes';
 import { dispatchUserText, getUserTextLanding } from './mutation-controller';
 import {
   type Editor,

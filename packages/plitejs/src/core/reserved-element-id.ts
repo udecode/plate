@@ -47,6 +47,20 @@ const randomElementIdScope = (length = ELEMENT_ID_SCOPE_LENGTH): string => {
 
 let activeElementIdMintOverride: ElementIdMint | null = null;
 
+export type ElementIdMintCheckpoint = Readonly<{
+  override: ElementIdMint | null;
+}>;
+
+export const checkpointElementIdMint = (): ElementIdMintCheckpoint => ({
+  override: activeElementIdMintOverride,
+});
+
+export const restoreElementIdMint = (
+  checkpoint: ElementIdMintCheckpoint
+): void => {
+  activeElementIdMintOverride = checkpoint.override;
+};
+
 export const withElementIdMint = <T>(mint: ElementIdMint, run: () => T): T => {
   const previous = activeElementIdMintOverride;
 

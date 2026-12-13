@@ -25,10 +25,8 @@ import {
   ELEMENT_TO_EDITOR,
 } from '../../dom/utils/weak-maps';
 import type { PliteDecorationStore } from '../decoration-context';
-import {
-  EditableDOMRuntime,
-  findMountedEditableDOMRuntime,
-} from '../editable/editable-dom-runtime';
+import { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import { findMountedEditableDOMRuntime } from '../editable/mounted-dom-runtimes';
 import {
   type Editor,
   getNodeKey as editorGetNodeKey,

@@ -3,62 +3,42 @@ import type {
   EditorDocumentValue,
   EditorUniqueHolder,
   NodeKey,
-  RootKey,
-  Selection,
-  SnapshotIndex,
 } from '../interfaces/editor';
 import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
-import type { ProjectionLane } from '../utils/node-keys';
 import { getActiveScopeFrame } from './active-scope';
-import type { DocumentChangeStep } from './change/builder';
 import {
-  DocumentChange,
-  documentChangeWritesOnlyElementProperties,
+  type DocumentChange,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentRootChange,
   valueRootNodes,
 } from './change/document-change';
-import type { NodeList } from './change/document-index';
 import { visitRootNames } from './change/lazy-root';
 import type { JsonEditorValue } from './change/tokens';
-import {
-  admissionBound,
-  DOCUMENT_SETTLED_TAG,
-  documentAdmissionPoint,
-  onlyDocumentAdmission,
-  withoutRepairOrphans,
-} from './document-admission';
+import { withEditorRootChildren } from './draft-selection';
 import { getEditorRuntimeOwner } from './editor-runtime';
+import { topologyHolding } from './identity-owner';
 import {
-  type Topology,
-  topologyChangedHolders,
-  topologyHolding,
-} from './identity-owner';
-import { reportEditorLifecycleError } from './lifecycle-error';
-import {
-  type ApplyDocumentChangeOptions,
-  type ChildrenSource,
   documentReplacement,
   getActiveEditorUpdateTags,
   getOwnerStore,
   getReadProjection,
-  getTransactionSnapshot,
   getTransactionSpecContext,
+  noteKeyRead,
   peekOwnerStore,
   rootSourceOf,
   type StateRootDirectory,
   type TransactionSnapshot,
   withContextsBelow,
 } from './owner-store';
+import { getCompiledEditorSchema } from './plugin-registry';
 import {
-  getCompiledEditorSchema,
-  getPluginContributions,
-} from './plugin-registry';
+  getEditorProjectionSnapshotIndex,
+  withEditorDocumentProjection,
+} from './projection-index';
 import { MAIN_ROOT_KEY } from './public-root';
-import type { RecordStore } from './record-store';
 import {
   internedUniquePropertiesOf,
   uniquePropertiesOf,
@@ -74,48 +54,49 @@ import {
   snapshotIndexOf,
   uniqueTopologyOf,
 } from './snapshot-index';
-import { getUniqueDirectoryHost } from './state-hosts';
-import { keptUniqueHolder, repairUniqueHolders } from './unique-values';
-import { applyEditorUpdateTag } from './update-policy';
+import {
+  getChildrenSource,
+  getEditorDocumentRoots,
+} from './state-live-queries';
+import {
+  getEditorRuntimeRootKeys,
+  retainTransactionSnapshotIndex,
+  runtimeRootIndex,
+} from './state-snapshots';
 import { countCoreWork } from './work';
 
-export type UniqueDirectoryHost = Readonly<{
-  applyTransactionSpecDocumentChangeStep: (
-    editor: Editor,
-    step: DocumentChangeStep,
-    options?: ApplyDocumentChangeOptions
-  ) => void;
-  getChangeValue: (
-    roots: Readonly<Record<string, readonly Descendant[]>>,
-    records: RecordStore
-  ) => JsonEditorValue;
-  getChildrenSource: (editor: Editor) => ChildrenSource;
-  getEditorDocumentRoots: (
-    editor: Editor
-  ) => Readonly<Record<string, readonly Descendant[]>>;
-  getEditorProjectionSnapshotIndex: (
-    editor: Editor,
-    children: ChildrenSource | NodeList<unknown>,
-    lane?: ProjectionLane,
-    storedChildren?: ChildrenSource | NodeList<unknown>
-  ) => SnapshotIndex;
-  getEditorRuntimeRootKeys: (editor: Editor) => readonly RootKey[];
-  noteKeyRead: (editor: Editor, key: NodeKey) => void;
-  retainTransactionSnapshotIndex: (
-    editor: Editor,
-    transactionSnapshot: TransactionSnapshot,
-    root: string
-  ) => SnapshotIndex;
-  runtimeRootIndex: (owner: Editor, root: string) => SnapshotIndex;
-  withEditorDocumentProjection: <T>(
-    editor: Editor,
-    value: EditorDocumentValue | undefined,
-    read: () => T,
-    selection?: Readonly<{ root: string; selection: () => Selection }>,
-    lane?: ProjectionLane
-  ) => T;
-  withEditorRootChildren: <T>(editor: Editor, root: string, fn: () => T) => T;
+/**
+ * A value's holder when a local update began, and whether its key has left
+ * the document since.
+ */
+export type UniqueIncumbent = Readonly<{
+  key: NodeKey;
+  left: () => boolean;
+  root: string;
 }>;
+
+/**
+ * `all` gives the holders in document order. An import, a load, a replacement
+ * or a commit tagged `collaboration` has no incumbent.
+ */
+export const keptUniqueHolder = <T extends Readonly<{ root: string }>>(
+  holders: Readonly<{
+    all: () => readonly T[];
+    keyed: (key: NodeKey) => T | undefined;
+  }>,
+  incumbent: UniqueIncumbent | null
+): T | undefined => {
+  const kept = incumbent && holders.keyed(incumbent.key);
+
+  if (kept) return kept;
+  const all = holders.all();
+
+  return (
+    (incumbent?.left()
+      ? all.find(({ root }) => root === incumbent.root)
+      : undefined) ?? all[0]
+  );
+};
 
 export const rootsThatCanMoveHolders = (
   change: DocumentChange,
@@ -151,7 +132,7 @@ export const rootsThatCanMoveHolders = (
   ]);
 };
 
-const onlyRemovesHolders = (change: DocumentChange, root: string) =>
+export const onlyRemovesHolders = (change: DocumentChange, root: string) =>
   !change.createRoots.has(root) &&
   !change.deleteRoots.has(root) &&
   getInternalDocumentRootChange(change, root)?.sections.every(
@@ -190,7 +171,7 @@ export const advanceStoredRootDirectory = (
   drafted?: Readonly<{ change: DocumentChange; directory: StateRootDirectory }>
 ) => {
   const store = getOwnerStore(owner);
-  const roots = getUniqueDirectoryHost().getEditorDocumentRoots(owner);
+  const roots = getEditorDocumentRoots(owner);
   const properties = internedUniquePropertiesOf(getCompiledEditorSchema(owner));
   const stored = store.rootDirectory;
   const advanced = drafted?.directory.advanced;
@@ -228,7 +209,7 @@ export const advanceStoredRootDirectory = (
 
 export const seedUniqueMaps = (editor: Editor) => {
   const owner = getEditorRuntimeOwner(editor);
-  const roots = getUniqueDirectoryHost().getEditorDocumentRoots(editor);
+  const roots = getEditorDocumentRoots(editor);
 
   for (const root of Object.keys(roots)) {
     indexUniqueValues(owner, rootSourceOf(roots, root));
@@ -239,11 +220,8 @@ export const seedUniqueMaps = (editor: Editor) => {
 // Reads the index without `getSnapshot`, whose selection read an authored
 // preview works out over every root.
 export const shownRootIndex = (owner: Editor, root: string) =>
-  getUniqueDirectoryHost().withEditorRootChildren(owner, root, () =>
-    getUniqueDirectoryHost().getEditorProjectionSnapshotIndex(
-      owner,
-      getUniqueDirectoryHost().getChildrenSource(owner)
-    )
+  withEditorRootChildren(owner, root, () =>
+    getEditorProjectionSnapshotIndex(owner, getChildrenSource(owner))
   );
 
 // Store a numeric roots id rather than the `roots` object so values held in
@@ -382,11 +360,7 @@ export const transactionRootDirectory = (
       root,
       children,
       children
-        ? getUniqueDirectoryHost().retainTransactionSnapshotIndex(
-            owner,
-            snapshot,
-            root
-          )
+        ? retainTransactionSnapshotIndex(owner, snapshot, root)
         : undefined
     );
   }
@@ -443,7 +417,7 @@ const stateUniqueHolder = (
 
   // A command frame's commit carries only the keys read while it ran, so the
   // key named here keeps naming the element the commit leaves the value on.
-  if (holder) getUniqueDirectoryHost().noteKeyRead(owner, holder.key);
+  if (holder) noteKeyRead(owner, holder.key);
 
   return holder ?? null;
 };
@@ -465,7 +439,7 @@ const draftHolding = (owner: Editor, property: string, value: unknown) => {
     }
     const topology = uniqueTopologyOf(
       owner,
-      getUniqueDirectoryHost().runtimeRootIndex(owner, root),
+      runtimeRootIndex(owner, root),
       valueRootNodes(shown, root)
     );
     const holding = topology && topologyHolding(topology, property, value);
@@ -506,7 +480,11 @@ const draftUniqueHolder = (
   );
 };
 
-const updateIncumbent = (owner: Editor, property: string, value: unknown) => {
+export const updateIncumbent = (
+  owner: Editor,
+  property: string,
+  value: unknown
+) => {
   const update = peekOwnerStore(owner)?.draft.specContexts[0];
 
   if (
@@ -519,7 +497,7 @@ const updateIncumbent = (owner: Editor, property: string, value: unknown) => {
     return null;
   }
   const stored = withContextsBelow(owner, update, () =>
-    getUniqueDirectoryHost().withEditorDocumentProjection(
+    withEditorDocumentProjection(
       owner,
       update.baseViewDocument,
       () => stateUniqueHolders(owner, property, value)[0],
@@ -532,14 +510,9 @@ const updateIncumbent = (owner: Editor, property: string, value: unknown) => {
     ? {
         key: stored.key,
         left: () =>
-          getUniqueDirectoryHost()
-            .getEditorRuntimeRootKeys(owner)
-            .every(
-              (root) =>
-                !getUniqueDirectoryHost()
-                  .runtimeRootIndex(owner, root)
-                  .pathOf(stored.key)
-            ),
+          getEditorRuntimeRootKeys(owner).every(
+            (root) => !runtimeRootIndex(owner, root).pathOf(stored.key)
+          ),
         root: stored.root,
       }
     : null;
@@ -554,7 +527,7 @@ const holdersAt = (
   );
 
 // Holders come in document order: main, then the named roots by name.
-const stateUniqueHolders = (
+export const stateUniqueHolders = (
   owner: Editor,
   property: string,
   value: unknown
@@ -565,9 +538,7 @@ const stateUniqueHolders = (
   if (!projection && getTransactionSpecContext(owner)) {
     return draftHolders(draftHolding(owner, property, value));
   }
-  const stored = projection
-    ? undefined
-    : getUniqueDirectoryHost().getEditorDocumentRoots(owner);
+  const stored = projection ? undefined : getEditorDocumentRoots(owner);
   const named = projection?.roots ?? stored ?? {};
   const holdersIn = (root: string) => {
     if (root !== MAIN_ROOT_KEY && !Object.hasOwn(named, root)) return [];
@@ -578,7 +549,7 @@ const stateUniqueHolders = (
       ? snapshotIndexOf(owner, children, 'stored')
       : projection
         ? shownRootIndex(owner, root)
-        : getUniqueDirectoryHost().runtimeRootIndex(owner, root);
+        : runtimeRootIndex(owner, root);
 
     return holdersAt(
       root,
@@ -605,242 +576,4 @@ const stateUniqueHolders = (
   return rootsHoldingValue(directory(), property, value)
     .toSorted()
     .flatMap(holdersIn);
-};
-
-export const admitTransactionDraft = (editor: Editor) => {
-  const snapshot = getTransactionSnapshot(editor);
-
-  if (!snapshot || snapshot.activeChange.change.empty) return;
-
-  const admission = onlyDocumentAdmission(
-    getPluginContributions(editor, documentAdmissionPoint)
-  );
-  const schema = getCompiledEditorSchema(editor);
-  const unique = uniquePropertiesOf(schema).size > 0;
-
-  if (!admission && !unique) return;
-  const replace = snapshot.reason === 'replace';
-  const rootsThatCanRepeat = () => {
-    const { change } = snapshot.builder;
-    const roots = rootsThatCanMoveHolders(
-      change,
-      replace,
-      snapshot.builder.value as EditorDocumentValue,
-      snapshot.roots
-    );
-
-    return replace
-      ? roots
-      : new Set([...roots].filter((root) => !onlyRemovesHolders(change, root)));
-  };
-
-  const unadmittedRoots = admission ? null : rootsThatCanRepeat();
-
-  if (unadmittedRoots?.size === 0) return;
-
-  const stored = getUniqueDirectoryHost().getChangeValue(
-    snapshot.roots,
-    snapshot.records
-  ) as EditorDocumentValue;
-  const collaboration =
-    getActiveEditorUpdateTags(editor).includes('collaboration');
-  const replaces =
-    snapshot.annotations.get(documentReplacement.key)?.value === true;
-  const loads = replaces && !collaboration;
-  const owner = getEditorRuntimeOwner(editor);
-  const write = admissionBound('commit');
-  let rootsToCheck: Set<string> | null = null;
-  let takeBack: {
-    admitted: EditorDocumentValue;
-    change: DocumentChange | null;
-  } | null = null;
-  const applyRepair = (
-    after: EditorDocumentValue,
-    repaired: DocumentChange,
-    options: Readonly<{ renames?: boolean; settles?: 'all' | undefined }> = {}
-  ) => {
-    const repair = withoutRepairOrphans(schema, after, {
-      change: repaired,
-      value: repaired.apply(after),
-    }).change;
-
-    getUniqueDirectoryHost().applyTransactionSpecDocumentChangeStep(
-      editor,
-      options.renames
-        ? snapshot.builder.applyPropertyWrites(repair)
-        : snapshot.builder.apply(repair),
-      {
-        notifyTransactionListeners: false,
-        selectionMapping: 'representation',
-        settles: options.settles,
-      }
-    );
-
-    // A settling repair's canonical merge settles too, so the take-back
-    // never lands inside the text the merge joined.
-    const constructed = snapshot.builder.finalize();
-
-    if (constructed) {
-      getUniqueDirectoryHost().applyTransactionSpecDocumentChangeStep(
-        editor,
-        constructed,
-        {
-          notifyTransactionListeners: false,
-          selectionMapping: 'representation',
-          settles: options.settles,
-        }
-      );
-    }
-    const change = constructed ? repair.compose(constructed.change) : repair;
-
-    snapshot.admissionBase ??= after;
-    snapshot.admissionRepair =
-      snapshot.admissionRepair?.compose(change) ?? change;
-    if (!options.renames) {
-      rootsToCheck ??= new Set();
-      for (const root of rootsThatCanMoveHolders(
-        change,
-        false,
-        after,
-        undefined
-      )) {
-        rootsToCheck.add(root);
-      }
-    }
-    if (takeBack) takeBack.change = takeBack.change?.compose(change) ?? change;
-
-    return change;
-  };
-  const admit = (from: EditorDocumentValue, by: DocumentChange) => {
-    if (!admission) return;
-    let before = from;
-    let change = by;
-
-    for (;;) {
-      const after = snapshot.builder.value as EditorDocumentValue;
-      const repaired = admission.commit({
-        after,
-        before,
-        change,
-        editor,
-        indexOf: (root) => snapshot.builder.getIndex(root),
-        loads,
-      });
-
-      if (!repaired) return;
-      write();
-      change = DocumentChange.isDocumentChange(repaired)
-        ? applyRepair(after, repaired)
-        : (repaired.reduce<DocumentChange | null>((applied, part) => {
-            const next = applyRepair(
-              snapshot.builder.value as EditorDocumentValue,
-              part.change,
-              part.settles ? { settles: 'all' } : {}
-            );
-
-            return applied ? applied.compose(next) : next;
-          }, null) ?? DocumentChange.empty);
-      before = after;
-    }
-  };
-  const checkedTopology = new Map<string, Topology>();
-  const repeatsIn = (roots: ReadonlySet<string>) => {
-    const after = snapshot.builder.value as EditorDocumentValue;
-    const held: Array<readonly [property: string, value: unknown]> = [];
-
-    rootsToCheck = null;
-    for (const root of roots) {
-      if (root !== MAIN_ROOT_KEY && !Object.hasOwn(after.roots ?? {}, root)) {
-        continue;
-      }
-      const before = Object.hasOwn(snapshot.roots, root)
-        ? rootSourceOf(snapshot.roots, root)
-        : null;
-      const index = snapshot.builder.getIndex(root);
-      const topology = getDefined(
-        uniqueTopologyOf(
-          owner,
-          getUniqueDirectoryHost().retainTransactionSnapshotIndex(
-            owner,
-            snapshot,
-            root
-          ),
-          valueRootNodes(after, root)
-        )
-      );
-
-      topologyChangedHolders(
-        checkedTopology.get(root) ??
-          (before &&
-            uniqueTopologyOf(
-              owner,
-              snapshot.baseRuntimeIndexes.get(root)?.() ??
-                snapshotIndexOf(owner, before),
-              before
-            )),
-        topology,
-        (property, path) => held.push([property, index.node(path)[property]])
-      );
-      checkedTopology.set(root, topology);
-    }
-
-    return repairUniqueHolders({
-      held,
-      holdersOf: (key, value) => stateUniqueHolders(owner, key, value),
-      incumbentOf: (key, value) => updateIncumbent(owner, key, value),
-      indexOf: (root) => snapshot.builder.getIndex(root),
-      schema,
-    });
-  };
-
-  admit(stored, snapshot.activeChange.change);
-  rootsToCheck = unadmittedRoots ?? rootsThatCanRepeat();
-  let settledAt: DocumentChange | null = null;
-
-  for (;;) {
-    const after = snapshot.builder.value as EditorDocumentValue;
-    const renamed = unique && rootsToCheck ? repeatsIn(rootsToCheck) : null;
-
-    if (renamed) {
-      write();
-      const rename = applyRepair(after, renamed, { renames: true });
-
-      admit(after, rename);
-      continue;
-    }
-    if (!admission?.settle || settledAt === snapshot.builder.change) break;
-    const settled = admission.settle(after, schema, {
-      before: stored,
-      change: snapshot.builder.change,
-      editor,
-      indexOf: (root) => snapshot.builder.getIndex(root),
-    });
-
-    if (!settled) break;
-    write();
-    applyEditorUpdateTag(snapshot.tags, DOCUMENT_SETTLED_TAG);
-    takeBack ??= { admitted: after, change: null };
-
-    const settlement = applyRepair(after, settled, {
-      settles: snapshot.settlementSplit?.kind === 'carried' ? 'all' : undefined,
-    });
-
-    settledAt = snapshot.builder.change;
-    admit(after, settlement);
-  }
-  if (!takeBack?.change) return;
-  const { admitted, change } = takeBack;
-
-  if (!documentChangeWritesOnlyElementProperties(change, admitted)) {
-    reportEditorLifecycleError({
-      cause: new Error(
-        'The settle stage wrote more than element properties, so history replays it.'
-      ),
-      editor,
-      phase: 'after-commit',
-      pluginName: '$editor',
-    });
-    return;
-  }
-  snapshot.settlement = { admitted, change };
 };

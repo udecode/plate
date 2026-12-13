@@ -19,7 +19,6 @@ import {
   validateMutationBudget,
 } from '../../core/mutation-budget';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
-import { applyDocumentChange } from '../../core/public-state';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import { getValueRecords, withValueRecords } from '../../core/record-store';
 import {
@@ -46,6 +45,7 @@ import {
   isWireContractSuperset,
   validateSyncWireContractShape,
 } from '../../core/sync-wire-superset';
+import { applyDocumentChange } from '../../core/transaction-step';
 import {
   commitOrigin,
   isValidIdempotencyKey,

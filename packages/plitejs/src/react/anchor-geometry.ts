@@ -21,8 +21,9 @@ import {
   isEditorLensView,
 } from '../core/lens-host';
 import { getOwnerStore } from '../core/owner-store';
-import { subscribeEditorViewState } from '../core/public-state';
 import { readMountedRootViewEditors } from '../core/root-target';
+import { getViewPresentation } from '../core/view-presentation';
+import { subscribeEditorViewState } from '../core/view-state';
 import {
   createViewportRect,
   EDITOR_TO_ELEMENT,
@@ -36,7 +37,6 @@ import {
   readContainerFrame,
 } from '../dom/utils/container-frame';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
-import { getViewPresentation } from '../editor-runtime-view';
 import { getPathByNodeKey } from './editable/runtime-editor-api';
 import {
   bindGeometryDOMObservers,

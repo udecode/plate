@@ -1,8 +1,8 @@
+import { getEditorDocumentValue } from '../core/document-revisions';
 import {
-  getEditorDocumentValue,
   hasEditorHistoryRuntime,
   hasEditorPendingHistoryReplay,
-} from '../core/public-state';
+} from '../core/history-bridge';
 import { areEditorSchemaIdentitiesEqual } from '../core/schema-compiler';
 import type { AnyEditor, Editor, SnapshotInput } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';

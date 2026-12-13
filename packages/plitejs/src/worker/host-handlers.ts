@@ -5,12 +5,12 @@ import {
 import { isRecord, jsonEqual } from '../core/change/json';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
-import { applyDocumentChange } from '../core/public-state';
 import { EditorRefusalError } from '../core/refusal';
 import {
   createSelectionBookmark,
   resolveSelectionBookmark,
 } from '../core/selection-bookmark';
+import { applyDocumentChange } from '../core/transaction-step';
 import type { Editor } from '../interfaces/editor';
 import type { EditorSelection } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';

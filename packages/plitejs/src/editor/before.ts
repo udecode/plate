@@ -1,11 +1,11 @@
 import { getEditorSchema } from '../core/editor-runtime';
-import type { EditorStaticApi } from '../interfaces/editor';
 import {
   above as editorAbove,
   point as editorPoint,
   positions as editorPositions,
   string as editorString,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import type { EditorStaticApi } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 import { PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';

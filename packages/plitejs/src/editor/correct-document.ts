@@ -11,20 +11,21 @@ import {
   matchesEditorCorrection,
   runEditorCorrection,
 } from '../core/correction';
+import { withEditorUpdateRootChildren } from '../core/draft-selection';
+import {
+  getEditorUpdateRoot,
+  isInTransaction,
+  withEditorUpdateRoot,
+} from '../core/owner-store';
 import { getPluginRegistry } from '../core/plugin-registry';
 import { toPublicRoot } from '../core/public-root';
+import { getChildList } from '../core/state-live-queries';
+import { getNodeKey, getPathByNodeKey } from '../core/state-snapshots';
+import { runEditorTransaction } from '../core/transaction-runner';
 import {
   getActiveTransactionDocumentChange,
-  getChildList,
-  getEditorUpdateRoot,
-  getNodeKey,
-  getPathByNodeKey,
-  isInTransaction,
-  runEditorTransaction,
-  withEditorUpdateRoot,
-  withEditorUpdateRootChildren,
   withTransactionDocumentChangeObserver,
-} from '../core/public-state';
+} from '../core/transaction-step';
 import type {
   AnyEditor as Editor,
   EditorCorrection,

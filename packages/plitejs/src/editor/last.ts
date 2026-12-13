@@ -1,6 +1,6 @@
+import { path as editorPath } from '../core/editor-static-api';
 import { LocationApi, NodeApi, RangeApi } from '../interfaces';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { path as editorPath } from '../interfaces/editor';
 import { node } from './node';
 
 const hasLocationPath = (

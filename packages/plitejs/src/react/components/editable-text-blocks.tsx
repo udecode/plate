@@ -17,12 +17,10 @@ import {
   type Element as ElementNode,
   type Text as TextNode,
 } from '../..';
+import { getLastDeliveredCommitVersion } from '../../core/commit-observers';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import {
-  flushEditorViewState,
-  getLastDeliveredCommitVersion,
-} from '../../core/public-state';
 import { markRootViewInteraction } from '../../core/root-target';
+import { flushEditorViewState } from '../../core/view-state';
 import { countCoreWork } from '../../core/work';
 import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
@@ -61,14 +59,12 @@ import {
   resolveEffectiveRole,
   resolveVirtualizedFlowItemRole,
 } from '../editable/aria-roles';
-import {
-  type EditableDropResult,
-  type EditableHistoryReplayEvent,
-  type EditablePasteResult,
-  type EditablePointerSelectionEndHandler,
-  findMountedEditableDOMRuntime,
-  type NodeSelectionFocus,
-  getMountedEditableDOMRuntime,
+import type {
+  EditableDropResult,
+  EditableHistoryReplayEvent,
+  EditablePasteResult,
+  EditablePointerSelectionEndHandler,
+  NodeSelectionFocus,
 } from '../editable/editable-dom-runtime';
 import { assertExternalTextSchema } from '../editable/external-text-binding';
 import { assignForwardedRef } from '../editable/input-router';
@@ -76,6 +72,10 @@ import {
   createViewHandlerBinder,
   isDOMHandler,
 } from '../editable/interaction-owner';
+import {
+  findMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntime,
+} from '../editable/mounted-dom-runtimes';
 import { useRootInteractionController } from '../editable/root-interaction-controller';
 import {
   readPlaceholderValue,

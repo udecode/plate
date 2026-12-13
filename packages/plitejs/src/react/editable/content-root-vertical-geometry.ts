@@ -16,10 +16,8 @@ import {
   resolveUsableRangeRect,
 } from './content-root-coordinate-navigation';
 import type { ContentRootNavigationDirection } from './content-root-navigation-actions';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 
 const VISUAL_LINE_TOLERANCE = 2;
 

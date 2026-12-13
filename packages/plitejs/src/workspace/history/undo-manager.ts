@@ -4,7 +4,7 @@ import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
-import { registerHistoryTargetShortcutBridge } from '../../core/public-state';
+import { registerHistoryTargetShortcutBridge } from '../../core/history-bridge';
 import type {
   AnyEditor,
   EditorDocumentValue,

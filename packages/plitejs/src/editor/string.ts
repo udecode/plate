@@ -1,7 +1,7 @@
 import { isEditorContent } from '../core/content';
+import { range as editorRange } from '../core/editor-static-api';
 import { LocationApi, NodeApi } from '../interfaces';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { range as editorRange } from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
 import { RangeApi } from '../interfaces/range';
 import { nodes } from './nodes';

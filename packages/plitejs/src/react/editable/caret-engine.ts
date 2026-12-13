@@ -15,7 +15,7 @@ import {
   type Selection,
   SelectionApi,
 } from '../..';
-import { asSelectionMotion } from '../../core/public-state';
+import { asSelectionMotion } from '../../core/draft-selection';
 import { capturePlacement } from '../../core/view-carets';
 import { getSelection, Hotkeys, usesAppleDOMHotkeys } from '../../dom';
 import {
@@ -60,16 +60,16 @@ import {
   shouldModelOwnPlainVerticalLargeDocumentPlugin,
 } from './dom-coverage-vertical-selection';
 import {
-  findMountedEditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
-import {
   dispatchEditableSelectStart,
   getDocumentBoundaryKeyboardMove,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
 import { scheduleEditableDOMSelectionClear } from './input-state';
 import { getLineBoundarySelection } from './line-boundary';
+import {
+  findMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntime,
+} from './mounted-dom-runtimes';
 import type { EditableRepairRequest } from './mutation-controller';
 import {
   before as editorBefore,

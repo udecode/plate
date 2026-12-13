@@ -1,10 +1,10 @@
 import {
-  afterActiveTransactionEnds,
-  getActiveEditorTransaction,
-  isEditorDryRun,
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { isEditorDryRun } from '../core/owner-store';
+import { afterActiveTransactionEnds } from '../core/transaction-spec';
+import { getActiveEditorTransaction } from '../core/transaction-view';
 import type {
   Anchor,
   Descendant,

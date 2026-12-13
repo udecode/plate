@@ -10,8 +10,8 @@ import { type Anchor, createScopedAnchor } from './anchor';
 import {
   getCurrentSelection,
   getCurrentSelectionRoot,
-  getEditorUpdateRoot,
-} from './public-state';
+} from './draft-selection';
+import { getEditorUpdateRoot } from './owner-store';
 
 export const isSelectionInUpdateRoot = (
   editor: AnyEditor,

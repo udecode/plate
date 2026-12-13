@@ -1,9 +1,9 @@
 import type { NodeKey, Path } from '../..';
 import {
-  type AnyEditor,
   getChildren as editorGetChildren,
   getNodeKey as editorGetNodeKey,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
+import type { AnyEditor } from '../../interfaces/editor';
 import { type Descendant, NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
 import type { Text } from '../../interfaces/text';

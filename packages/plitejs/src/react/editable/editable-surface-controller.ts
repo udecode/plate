@@ -10,8 +10,8 @@ import type {
 
 import type { NodeKey, Range, RootKey } from '../..';
 import { runCleanupsLifo } from '../../core/editor-view-lifetime';
-import { getLastCommit } from '../../core/public-state';
 import { markRootViewInteraction } from '../../core/root-target';
+import { getLastCommit } from '../../core/state-live-queries';
 import { getPlacementGeneration } from '../../core/view-carets';
 import {
   closestShadowAware,
@@ -64,7 +64,6 @@ import {
   type EditableHistoryReplayEvent,
   type EditablePasteResult,
   type EditablePointerSelectionEndHandler,
-  getMountedEditableDOMRuntimes,
   isEditableDOMSelectionPartial,
   isHistoryReplayInFlight,
   type NodeSelectionFocus,
@@ -95,6 +94,7 @@ import {
   registerEnclosingEditableRuntime,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { getMountedEditableDOMRuntimes } from './mounted-dom-runtimes';
 import { createRootInteractionController } from './root-interaction-controller';
 import { createRuntimeBeforeInputEvents } from './runtime-before-input-events';
 import { connectRuntimeBrowserHandle } from './runtime-browser-handle-events';

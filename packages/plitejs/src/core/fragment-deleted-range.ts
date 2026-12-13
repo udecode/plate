@@ -4,9 +4,10 @@ import { RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { getLocationRoot } from '../internal/root-location';
-import { resolveDeletedRange } from '../transforms-text';
+import { resolveDeletedRange } from '../transforms-text/delete-text';
+import { withEditorRootChildren } from './draft-selection';
 import { readWholeBlockLanding, tripleClickedBlock } from './editor-commands';
-import { getEditorUpdateRoot, withEditorRootChildren } from './public-state';
+import { getEditorUpdateRoot } from './owner-store';
 import { readLastCommitAnnotation } from './transaction-values';
 
 export const resolveFragmentDeletedRange = (

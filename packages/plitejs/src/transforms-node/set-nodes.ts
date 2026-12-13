@@ -1,18 +1,7 @@
 import { createScopedAnchor } from '../core/anchor';
 import { getEditorCommandDocument } from '../core/command-document';
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
-import { refuseVetoedWrite } from '../core/node-write-veto';
-import {
-  applyBuiltDocumentChange,
-  getActiveUpdateRoot,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
-import { withoutPlacement } from '../core/view-carets';
-import { node as editorNode } from '../editor/node';
-import { nodes as getNodes } from '../editor/nodes';
-import { type Location, LocationApi } from '../interfaces';
-import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   isBlock as editorIsBlock,
   isEnd as editorIsEnd,
@@ -21,7 +10,16 @@ import {
   parent as editorParent,
   range as editorRange,
   unhangRange as editorUnhangRange,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import { refuseVetoedWrite } from '../core/node-write-veto';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
+import { withoutPlacement } from '../core/view-carets';
+import { node as editorNode } from '../editor/node';
+import { nodes as getNodes } from '../editor/nodes';
+import { type Location, LocationApi } from '../interfaces';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   type Node,
   NodeApi,

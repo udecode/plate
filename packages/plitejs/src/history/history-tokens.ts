@@ -26,12 +26,12 @@ import {
 } from '../core/change/document-change';
 import { getEditorRuntime } from '../core/editor-runtime';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
-import { getCompiledEditorSchema } from '../core/plugin-registry';
 import type {
   EditorHistoryEntry,
   EditorHistoryReplayReceipt,
   EditorHistoryStep,
-} from '../core/public-state';
+} from '../core/owner-store';
+import { getCompiledEditorSchema } from '../core/plugin-registry';
 import type { InternalEditorUpdateOptions } from '../core/update-policy';
 import { countCoreWork } from '../core/work';
 import type { Batch, History } from './history';

@@ -1,11 +1,11 @@
 import { assertFrameSelectionPlaced } from '../core/command-frame';
-import type { Location } from '../interfaces';
-import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   getChildren as editorGetChildren,
   getSnapshot as editorGetSnapshot,
   point as editorPoint,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import type { Location } from '../interfaces';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import { RangeApi } from '../interfaces/range';
 
 /**

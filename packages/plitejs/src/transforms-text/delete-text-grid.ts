@@ -5,12 +5,16 @@ import {
   getCompiledEditorSchemaFromApi,
   type InternalEditorSchemaApi,
 } from '../core/editor-schema';
-import { toPublicRoot } from '../core/public-root';
 import {
-  applyBuiltDocumentChange,
-  getActiveUpdateRoot,
-} from '../core/public-state';
+  after as editorAfter,
+  before as editorBefore,
+  getChildren as editorGetChildren,
+  void as editorVoid,
+} from '../core/editor-static-api';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { toPublicRoot } from '../core/public-root';
 import type { CompiledEditorSchema } from '../core/schema-compiler';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import {
   canReplaceChildrenWithText,
   isTextCell,
@@ -31,14 +35,8 @@ import {
   RangeApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  after as editorAfter,
-  before as editorBefore,
-  getChildren as editorGetChildren,
-  void as editorVoid,
-} from '../interfaces/editor';
 import { stripLocationRoots } from '../internal/root-location';
-import { removeNodes } from '../transforms-node';
+import { removeNodes } from '../transforms-node/remove-nodes';
 import { getCurrentNode } from './delete-text-plan';
 
 type GridSafeStep =

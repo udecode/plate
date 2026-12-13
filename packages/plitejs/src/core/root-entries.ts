@@ -16,18 +16,18 @@ import {
   getEditorRuntimeOwner,
 } from './editor-runtime';
 import { NO_ROOT_OWNERS, type OwnerPlace } from './identity-owner';
-import { getCompiledEditorSchema } from './plugin-registry';
 import {
-  getEditorDocumentRoots,
-  getEditorRootOwnerPlaces,
   getReadProjection,
-  getReadProjectionLane,
-  isBuildingTransactionSpec,
   isEditorDryRun,
   isInTransaction,
-} from './public-state';
+  isBuildingTransactionSpec,
+} from './owner-store';
+import { getCompiledEditorSchema } from './plugin-registry';
+import { getReadProjectionLane } from './projection-index';
 import { contentRootSlotsOf } from './schema-compiler';
 import { readRootOwnerPlaces, uniqueTopologyOf } from './snapshot-index';
+import { getEditorDocumentRoots } from './state-live-queries';
+import { getEditorRootOwnerPlaces } from './state-snapshots';
 import { countCoreWork } from './work';
 
 type CompiledSchema = ReturnType<typeof getCompiledEditorSchema>;

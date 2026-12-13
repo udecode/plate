@@ -20,6 +20,7 @@ import {
   type JsonNode,
   nodeProps,
   PreparedTokenSlice,
+  PROPERTY_SECTION_LENGTH,
 } from '../core/change/tokens';
 import type { PropertyModification } from '../core/change/transform';
 import type { FrameRefusalReason } from '../core/command-document';
@@ -234,7 +235,7 @@ export const elementTouches = (
 
     position += length;
     if (inserted === -1) continue;
-    if (inserted === -2) {
+    if (inserted === PROPERTY_SECTION_LENGTH) {
       for (let at = from; at < position; at++) {
         const entry = before.nodeStartingAt(at);
 

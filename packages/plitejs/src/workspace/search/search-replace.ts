@@ -2,8 +2,8 @@ import {
   hasAuthoredRuntime,
   isAuthoredPreview,
 } from '../../core/authored-runtime';
+import { withEditorUpdateRootScope } from '../../core/draft-selection';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
-import { withEditorUpdateRootScope } from '../../core/public-state';
 import { createEditorViewRuntime } from '../../editor-runtime-view';
 import type { Editor, EditorLens, Range, RootKey } from '../../index';
 import { ElementApi, PathApi } from '../../index';

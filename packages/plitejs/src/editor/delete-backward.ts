@@ -1,26 +1,24 @@
 import { createScopedAnchor } from '../core/anchor';
 import { dispatchCommand } from '../core/command-registry';
+import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { type DeleteCommand, editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';
+import {
+  above as editorAbove,
+  hasPath as editorHasPath,
+  void as editorVoid,
+} from '../core/editor-static-api';
 import { isGridStructureElement } from '../core/node-selection';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
-import {
-  applyBuiltDocumentChange,
-  getChildren,
-  getEditorStateView,
-  getEditorUpdateRoot,
-  readPoint,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
+import { getEditorUpdateRoot } from '../core/owner-store';
 import { completeChildrenAt } from '../core/representation';
-import {
-  above as editorAbove,
-  type AnyEditor as Editor,
-  hasPath as editorHasPath,
-  void as editorVoid,
-} from '../interfaces/editor';
+import { getChildren } from '../core/state-live-queries';
+import { readPoint } from '../core/state-target-routing';
+import { getEditorStateView } from '../core/state-view';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import { type Element, ElementApi } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

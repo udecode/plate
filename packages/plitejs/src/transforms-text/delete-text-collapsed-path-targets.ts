@@ -1,7 +1,20 @@
 import { getEditorSchema } from '../core/editor-runtime';
-import { assertEditorMergeBoundary } from '../core/owner-store';
+import {
+  above as editorAbove,
+  after as editorAfter,
+  before as editorBefore,
+  hasPath as editorHasPath,
+  isBlock as editorIsBlock,
+  isEmpty as editorIsEmpty,
+  point as editorPoint,
+  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
+} from '../core/editor-static-api';
+import {
+  assertEditorMergeBoundary,
+  getActiveUpdateRoot,
+} from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import { getActiveUpdateRoot, getChildList } from '../core/public-state';
+import { getChildList } from '../core/state-live-queries';
 import { isEditablePath, isWritablePoint } from '../core/writable-text';
 import { nodes as getNodes } from '../editor/nodes';
 import {
@@ -13,16 +26,6 @@ import {
   PointApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  above as editorAbove,
-  after as editorAfter,
-  before as editorBefore,
-  hasPath as editorHasPath,
-  isBlock as editorIsBlock,
-  isEmpty as editorIsEmpty,
-  point as editorPoint,
-  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
-} from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 import { readGridRole } from './delete-text-grid';
 import {

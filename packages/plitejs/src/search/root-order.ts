@@ -1,7 +1,7 @@
 import {
   withEditorUpdateRootScope,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
 import type {
   Anchor,
   Descendant,

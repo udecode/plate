@@ -1,7 +1,7 @@
 import { readAuthoredView } from '../../core/authored-runtime';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { HISTORY_FOREIGN_WRITER_TAG } from '../../core/update-policy';
-import { isProposeOnlyView } from '../../editor-runtime-view';
+import { isProposeOnlyView } from '../../core/view-scope';
 import type {
   Editor,
   EditorDocumentValue,

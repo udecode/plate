@@ -10,7 +10,7 @@ import {
   type Value,
 } from '../..';
 import type { NodeList } from '../../core/change/document-index';
-import { getSetSite } from '../../core/public-state';
+import { getSetSite } from '../../core/draft-selection';
 import { countCoreWork } from '../../core/work';
 import type { AnyEditor, EditorRootOwner } from '../../interfaces/editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';

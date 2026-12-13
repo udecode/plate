@@ -28,7 +28,7 @@ const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/u;
 const FORBIDDEN_NON_LENS_MODULES = [
   'lens-bootstrap',
   'lens-runtime',
-  'lens-transaction',
+  'lens-write-adapter',
   'lens-change-lift',
   'lens-change-project',
   'lens-text-mask',

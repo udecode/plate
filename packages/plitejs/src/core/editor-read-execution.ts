@@ -14,7 +14,7 @@ import { editorReads } from './editor-reads';
 import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
 import { getPluginContributions } from './plugin-registry';
 import { joinKeepsPrefixOccupant } from './prefix-occupant-join';
-import { getReadProjectionLane } from './public-state';
+import { getReadProjectionLane } from './projection-index';
 import { executeEditorRead } from './read-registry';
 
 const holdsPendingBreak = (

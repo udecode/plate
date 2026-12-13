@@ -1,8 +1,8 @@
-import type { EditorStaticApi } from '../interfaces/editor';
 import {
   above as editorAbove,
   isVoid as editorIsVoid,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import type { EditorStaticApi } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
 

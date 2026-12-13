@@ -1,13 +1,20 @@
 import { createScopedAnchor } from '../core/anchor';
 import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
-import { getCompiledEditorSchema } from '../core/plugin-registry';
 import {
-  applyBuiltDocumentChange,
-  findLiveNodeKeys,
-  getReadProjectionLane,
-  isBuildingTransactionSpec,
-  runEditorTransaction,
-} from '../core/public-state';
+  isBlock as editorIsBlock,
+  isEnd as editorIsEnd,
+  isInline as editorIsInline,
+  isStart as editorIsStart,
+  point as editorPoint,
+  unhangRange as editorUnhangRange,
+  void as editorVoid,
+} from '../core/editor-static-api';
+import { isBuildingTransactionSpec } from '../core/owner-store';
+import { getCompiledEditorSchema } from '../core/plugin-registry';
+import { getReadProjectionLane } from '../core/projection-index';
+import { findLiveNodeKeys } from '../core/state-snapshots';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { nodes as getNodes } from '../editor/nodes';
 import {
   type Descendant,
@@ -21,16 +28,7 @@ import {
   RangeApi,
   SelectionApi,
 } from '../interfaces';
-import {
-  type AnyEditor,
-  isBlock as editorIsBlock,
-  isEnd as editorIsEnd,
-  isInline as editorIsInline,
-  isStart as editorIsStart,
-  point as editorPoint,
-  unhangRange as editorUnhangRange,
-  void as editorVoid,
-} from '../interfaces/editor';
+import type { AnyEditor } from '../interfaces/editor';
 import type {
   NodeInsertNodesOptions,
   NodeMutationMethods,

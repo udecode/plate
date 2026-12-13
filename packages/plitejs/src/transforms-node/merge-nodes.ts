@@ -1,14 +1,24 @@
 import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
 import { getEditorSchema } from '../core/editor-runtime';
-import { refuseVetoedWrite } from '../core/node-write-veto';
-import { assertEditorMergeBoundary } from '../core/owner-store';
-import { MAIN_ROOT_KEY } from '../core/public-root';
 import {
-  applyBuiltDocumentChange,
+  above as editorAbove,
+  getChildren as editorGetChildren,
+  hasPath as editorHasPath,
+  isBlock as editorIsBlock,
+  levels as editorLevels,
+  parent as editorParent,
+  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
+  unhangRange as editorUnhangRange,
+} from '../core/editor-static-api';
+import { refuseVetoedWrite } from '../core/node-write-veto';
+import {
+  assertEditorMergeBoundary,
   getActiveUpdateRoot,
-  runEditorTransaction,
-} from '../core/public-state';
+} from '../core/owner-store';
+import { MAIN_ROOT_KEY } from '../core/public-root';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { isNonEditable } from '../core/writable-text';
 import { node as getNode } from '../editor/node';
 import { nodes as getNodes } from '../editor/nodes';
@@ -19,16 +29,6 @@ import type {
   EditorAboveOptions,
   EditorLevelsOptions,
   EditorPreviousOptions,
-} from '../interfaces/editor';
-import {
-  above as editorAbove,
-  getChildren as editorGetChildren,
-  hasPath as editorHasPath,
-  isBlock as editorIsBlock,
-  levels as editorLevels,
-  parent as editorParent,
-  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
-  unhangRange as editorUnhangRange,
 } from '../interfaces/editor';
 import { type Ancestor, type Node, NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

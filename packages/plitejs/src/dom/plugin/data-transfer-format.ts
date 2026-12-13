@@ -35,6 +35,10 @@ import {
   getCompiledEditorSchemaFromApi,
   getInternalEditorSchemaFromApi,
 } from '../../core/editor-schema';
+import {
+  isBlock as editorIsBlock,
+  getSelection as getEditorSelection,
+} from '../../core/editor-static-api';
 import { reportEditorLifecycleError } from '../../core/plugin';
 import { definePluginPoint } from '../../core/plugin-point';
 import {
@@ -44,25 +48,21 @@ import {
 } from '../../core/plugin-registry';
 import { MAIN_ROOT_KEY, toPublicRoot } from '../../core/public-root';
 import {
-  afterActiveTransactionEnds,
-  attachTransactionSpecAfterCommit,
-  getActiveEditorTransaction,
-  getEditorStateView,
-  toEditorCoreStateView,
-} from '../../core/public-state';
-import {
   getCompiledSchemaPropertyId,
   type CompiledEditorSchema,
   type CompiledSchemaProperty,
 } from '../../core/schema-compiler';
 import { EditorSchemaValidationError } from '../../core/schema-validation';
 import { captureSliceLanding } from '../../core/slice-landing';
+import { toEditorCoreStateView } from '../../core/state-snapshots';
+import { getEditorStateView } from '../../core/state-view';
+import {
+  afterActiveTransactionEnds,
+  attachTransactionSpecAfterCommit,
+} from '../../core/transaction-spec';
+import { getActiveEditorTransaction } from '../../core/transaction-view';
 import { isTextCell } from '../../core/writable-text';
 import { nodes as getNodes } from '../../editor/nodes';
-import {
-  isBlock as editorIsBlock,
-  getSelection as getEditorSelection,
-} from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
 import { readRemovalLanding } from '../../transforms-text/delete-text';
 import { isPlainTextPaste } from '../utils/dom';

@@ -4,15 +4,15 @@ import type { HistoryReplayOptions, HistoryScopeFilter } from '../..';
 import {
   getHistoryTargetShortcutBridge,
   hasEditorHistoryRuntime,
-} from '../../core/public-state';
+} from '../../core/history-bridge';
 import { subscribeRootViewPresentation } from '../../core/root-target';
+import { isProposeOnlyView } from '../../core/view-scope';
 import { closestShadowAware, isDOMElement } from '../../dom';
 import { isShadowRootNode } from '../../dom/foreign-surface';
 import {
   findForeignSurfaceRecord,
   subscribeEditorDOMScope,
 } from '../../dom/internal';
-import { isProposeOnlyView } from '../../editor-runtime-view';
 import type {
   EditableDOMRuntime,
   EditorHistoryFocusPolicy,

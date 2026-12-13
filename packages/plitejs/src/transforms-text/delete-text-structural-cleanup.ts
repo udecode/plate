@@ -2,7 +2,9 @@ import type { Anchor } from '../core/anchor';
 import type { NodeList } from '../core/change/document-index';
 import { jsonEqual } from '../core/change/json';
 import { getEditorSchema } from '../core/editor-runtime';
-import { applyBuiltDocumentChange, getChildList } from '../core/public-state';
+import { hasPath as editorHasPath } from '../core/editor-static-api';
+import { getChildList } from '../core/state-live-queries';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { node as getNode } from '../editor/node';
 import {
   type Descendant,
@@ -14,9 +16,10 @@ import {
   type Text,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import { hasPath as editorHasPath } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
-import { insertNodes, mergeNodes, removeNodes } from '../transforms-node';
+import { insertNodes } from '../transforms-node/insert-nodes';
+import { mergeNodes } from '../transforms-node/merge-nodes';
+import { removeNodes } from '../transforms-node/remove-nodes';
 
 export type DeleteStructuralCleanupPlan = {
   effectiveEndBlockPath?: Path | null;

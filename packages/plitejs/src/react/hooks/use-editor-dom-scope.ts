@@ -5,6 +5,8 @@ import {
   getEditorRuntimeOwner,
   hasEditorRuntime,
 } from '../../core/editor-runtime';
+import { isMountedPresentationWrapper } from '../../core/view-mount';
+import { getViewFollowTarget } from '../../core/view-scope';
 import type { DOMApi } from '../../dom';
 import {
   DOMEditor,
@@ -15,10 +17,6 @@ import {
   setEditorDOMScrollElement,
   subscribeEditorDOMScope,
 } from '../../dom/internal';
-import {
-  getViewFollowTarget,
-  isMountedPresentationWrapper,
-} from '../../editor-runtime-view';
 
 type DOMScopeEditor = {
   api: {

@@ -139,14 +139,18 @@ const commitFactsImportPattern = {
 };
 
 const setRootImporters = [
+  'packages/plitejs/src/core/draft-selection.ts',
   'packages/plitejs/src/core/editor-commands.ts',
+  'packages/plitejs/src/core/implicit-target.ts',
   'packages/plitejs/src/core/node-selection.ts',
+  'packages/plitejs/src/core/recorded-draft.ts',
   'packages/plitejs/src/core/selection-protocol.ts',
   'packages/plitejs/src/core/selection-state.ts',
   'packages/plitejs/src/core/slice-fit.ts',
-  'packages/plitejs/src/core/state-view.ts',
-  'packages/plitejs/src/core/transaction-runner.ts',
+  'packages/plitejs/src/core/state-snapshots.ts',
+  'packages/plitejs/src/core/transaction-commit-phases.ts',
   'packages/plitejs/src/core/transaction-spec.ts',
+  'packages/plitejs/src/core/transaction-step.ts',
   'packages/plitejs/src/core/view-carets.ts',
   'packages/plitejs/src/editor/delete-slice.ts',
   'packages/plitejs/src/transforms-text/delete-text.ts',

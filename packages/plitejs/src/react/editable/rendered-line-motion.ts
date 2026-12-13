@@ -13,13 +13,13 @@ import type { DOMPoint } from '../../dom/utils/dom';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
 import { selectionSyncRepair } from './caret-engine';
-import { findMountedEditableDOMRuntime } from './editable-dom-runtime';
 import { dispatchEditableSelectStart, isImeKeyDown } from './input-controller';
 import {
   type EditableInputController,
   endSelectionImport,
 } from './input-state';
 import { findNestedEditable } from './interaction-owner';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import type { EditableRepairRequest } from './mutation-controller';
 import { dispatchCommand, editorCommands } from './runtime-editor-api';
 

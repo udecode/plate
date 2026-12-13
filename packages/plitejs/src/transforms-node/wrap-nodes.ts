@@ -1,17 +1,26 @@
 import { createScopedAnchor } from '../core/anchor';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
+  above as editorAbove,
+  after as editorAfter,
+  before as editorBefore,
+  isBlock as editorIsBlock,
+  isEdge as editorIsEdge,
+  isEnd as editorIsEnd,
+  isStart as editorIsStart,
+  leaf as editorLeaf,
+  range as editorRange,
+} from '../core/editor-static-api';
+import {
   contentPaths,
   hasReadOnlyElement,
   planInlineWrap,
   trimToContent,
 } from '../core/inline-wrap';
 import { refuseVetoedWrite } from '../core/node-write-veto';
-import {
-  applyBuiltDocumentChange,
-  getActiveUpdateRoot,
-  runEditorTransaction,
-} from '../core/public-state';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import { withoutPlacement } from '../core/view-carets';
 import { node as getNode } from '../editor/node';
@@ -27,17 +36,6 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  above as editorAbove,
-  after as editorAfter,
-  before as editorBefore,
-  isBlock as editorIsBlock,
-  isEdge as editorIsEdge,
-  isEnd as editorIsEnd,
-  isStart as editorIsStart,
-  leaf as editorLeaf,
-  range as editorRange,
-} from '../interfaces/editor';
 import { type Path, PathApi } from '../interfaces/path';
 import type {
   NodeMutationMethods,

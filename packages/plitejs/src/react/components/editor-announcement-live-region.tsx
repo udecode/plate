@@ -1,8 +1,8 @@
 import React, { useCallback, useRef } from 'react';
 
 import type { Editor, Value } from '../..';
+import { getLastDeliveredCommitVersion } from '../../core/commit-observers';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { getScreenReaderAnnouncements } from '../../core/screen-reader-announcement';
 import { subscribeEditorDOMScope } from '../../dom/plugin/dom-editor';
 import {
@@ -12,7 +12,7 @@ import {
   getFlatTreeParentElement,
   pageOf,
 } from '../../dom/utils/dom';
-import { getMountedEditableDOMRuntimes } from '../editable/editable-dom-runtime';
+import { getMountedEditableDOMRuntimes } from '../editable/mounted-dom-runtimes';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 
 const VISUALLY_HIDDEN_CSS =

@@ -76,22 +76,26 @@ export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
 } from '../core/branch-host';
-export { setEditorDefaultAuthor } from '../core/public-state';
+export { setEditorDefaultAuthor } from '../core/owner-store';
+export { getViewPresentation } from '../core/view-presentation';
 export {
-  createAuthoredEditorView,
   getCarriedCaretEditor,
   getCarriedRootEditor,
-  getViewAuthor,
-  getViewPresentation,
-  projectEditorView,
   readOptionalRuntimeRootEditorLookup,
-  readShownDocument,
-  readShownElementById,
-  readShownRecords,
-  readViewPage,
   retainViewPresentation,
   withMountedPresentation,
+} from '../core/view-mount';
+export {
+  createAuthoredEditorView,
+  projectEditorView,
 } from '../editor-runtime-view';
+export {
+  getViewAuthor,
+  readShownDocument,
+  readShownRecords,
+  readViewPage,
+} from '../core/view-scope';
+export { readShownElementById } from '../core/state-view';
 export {
   getStateViewPresentation,
   onPresentationRelease,
@@ -138,41 +142,55 @@ export {
 export { exportContentSlice } from '../core/editor-read-execution';
 export { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 export {
-  attachTransactionSpecAfterCommit,
   didCommitChangePersistedValue,
+  getCommitDocumentValue,
+  fingerprintEditorDocumentValue,
+} from '../core/document-revisions';
+export {
   getActiveEditorUpdateId,
   getActiveEditorUpdateIds,
   getActiveEditorUpdateTags,
-  getActiveEditorTransaction,
-  getActiveTransactionEndedHandlers,
-  getCommitDocumentValue,
-  afterActiveTransactionEnds,
   getEditorUpdateRoot,
-  fitSlicePlacements,
   getMutationVersion,
   getSnapshotVersion,
-  getUpdateStartValue,
-  withTransactionSpecDraftRead,
-  withEditorDocumentProjection,
   isEditorDryRun,
+} from '../core/owner-store';
+export { fitSlicePlacements } from '../core/slice-fit';
+export { setEditorStateViewTransform } from '../core/state-view';
+export { readElementPropertyWrites } from '../core/state-live-queries';
+export { resolveLocationRoot } from '../core/state-target-routing';
+export { setTargetRuntime as setEditorTargetRuntime } from '../core/target-runtime';
+export {
   isEditorPublishingCommit,
   scheduleAfterCommitNotification,
-  setEditorPluginInputValidator,
-  setEditorStateViewTransform,
-  setTargetRuntime as setEditorTargetRuntime,
+} from '../core/commit-observers';
+export {
+  getUpdateStartValue,
+  withTransactionSpecDraftRead,
+  withEditorUpdateRootScope,
+} from '../core/draft-selection';
+export {
   readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
-  readElementPropertyWrites,
-  notifyEditorAdmissionChange,
+} from '../core/history-bridge';
+export { withEditorDocumentProjection } from '../core/projection-index';
+export {
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
-  resolveLocationRoot,
-  fingerprintEditorDocumentValue,
+} from '../core/record-commit-enforcement';
+export { setEditorPluginInputValidator } from '../core/transaction-commit-phases';
+export {
+  attachTransactionSpecAfterCommit,
+  getActiveTransactionEndedHandlers,
+  afterActiveTransactionEnds,
+} from '../core/transaction-spec';
+export { getActiveEditorTransaction } from '../core/transaction-view';
+export {
+  notifyEditorAdmissionChange,
   subscribeCaretTarget,
   subscribeEditorViewState,
   subscribeSharedEditorViewState,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
+} from '../core/view-state';
 export { EditorRefusalError, subscribeEditorRefusals } from '../core/refusal';
 export {
   hasNonWritableAt,
@@ -201,10 +219,8 @@ export {
   withStoredAuthoredRead,
 } from '../core/authored-runtime';
 export { readEditorSyncAccess } from '../core/sync-runtime';
-export {
-  isProposeOnlyView,
-  projectEditorViewCommit,
-} from '../editor-runtime-view';
+export { isProposeOnlyView } from '../core/view-scope';
+export { projectEditorViewCommit } from '../core/view-commit';
 export {
   isDocumentView,
   withDocumentViewRead,

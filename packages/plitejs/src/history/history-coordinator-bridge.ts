@@ -11,16 +11,18 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../core/editor-runtime';
+import {
+  hasEditorHistoryRuntime,
+  withSingleStepHistoryReplay,
+} from '../core/history-bridge';
 import { getViewLensSession } from '../core/lens-host';
 import {
-  afterActiveTransactionEnds,
-  hasEditorHistoryRuntime,
-  isBuildingTransactionSpec,
   isInTransaction,
-  normalizeSnapshotDocumentValue,
-  withSingleStepHistoryReplay,
-} from '../core/public-state';
-import { isProposeOnlyView } from '../editor-runtime-view';
+  isBuildingTransactionSpec,
+} from '../core/owner-store';
+import { normalizeSnapshotDocumentValue } from '../core/snapshot-replace';
+import { afterActiveTransactionEnds } from '../core/transaction-spec';
+import { isProposeOnlyView } from '../core/view-scope';
 import type { HistoryJSON } from './history';
 import { decodeHistoryValue } from './history-codec';
 import {

@@ -1,26 +1,8 @@
 import { type Anchor, createScopedAnchor } from '../core/anchor';
 import type { SplitChainLevel } from '../core/change/atomic-ops';
 import { valueRootIndex } from '../core/change/document-change';
+import { getCurrentSelection } from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
-import {
-  applyBuiltDocumentChange,
-  finalizeTransactionRepresentation,
-  getActiveDocumentChangeBuilder,
-  getActiveUpdateRoot,
-  getCurrentSelection,
-  runEditorTransaction,
-} from '../core/public-state';
-import { mapCanonicalRepresentationPoint } from '../core/representation';
-import { isSelectionInUpdateRoot } from '../core/update-root-selection';
-import { node as getNode } from '../editor/node';
-import { nodes as getNodes } from '../editor/nodes';
-import {
-  type Element,
-  type Location,
-  LocationApi,
-  SelectionApi,
-} from '../interfaces';
-import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   after as editorAfter,
   isBlock as editorIsBlock,
@@ -32,7 +14,25 @@ import {
   parent as editorParent,
   point as editorPoint,
   void as editorVoid,
-} from '../interfaces/editor';
+} from '../core/editor-static-api';
+import {
+  getActiveDocumentChangeBuilder,
+  getActiveUpdateRoot,
+} from '../core/owner-store';
+import { mapCanonicalRepresentationPoint } from '../core/representation';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { finalizeTransactionRepresentation } from '../core/transaction-spec';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
+import { isSelectionInUpdateRoot } from '../core/update-root-selection';
+import { node as getNode } from '../editor/node';
+import { nodes as getNodes } from '../editor/nodes';
+import {
+  type Element,
+  type Location,
+  LocationApi,
+  SelectionApi,
+} from '../interfaces';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import {
   type Ancestor,
   type Node,

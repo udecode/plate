@@ -54,9 +54,6 @@
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);",
       "ReactEditor.resolveDocumentOrShadowRoot(editor)"
     ],
-    "packages/plitejs/src/react/editable/editable-dom-runtime.ts": [
-      ": findEditorDOMRootRuntime(editor);"
-    ],
     "packages/plitejs/src/react/editable/input-router.ts": [
       "const root = ReactEditor.resolveDocumentOrShadowRoot(editor);"
     ],
@@ -273,19 +270,6 @@
     "packages/plitejs/src/core/lens-runtime.ts": [
       "export type LensBaseRecordsTx = Pick<EditorUpdateTransaction, 'records'>;"
     ],
-    "packages/plitejs/src/core/slice-fit.ts": [
-      "state: Pick<EditorCoreStateView<V>, 'nodes'>,"
-    ],
-    "packages/plitejs/src/core/state-view.ts": [
-      "state: Pick<EditorCoreStateView<V>, 'nodes'>,",
-      "state: Pick<EditorStateView, 'ranges'>,",
-      "state: Pick<EditorStateView, 'ranges'>,",
-      "state: Pick<EditorStateView, 'ranges'>,",
-      "state: SelectionQueryState<V> & Pick<EditorCoreStateView<V>, 'points'>,",
-      "state: SelectionQueryState<V> & Pick<EditorCoreStateView<V>, 'points'>,",
-      "type SelectionBlockState<V extends Value = Value> = Pick<",
-      "type SelectionQueryState<V extends Value = Value> = Pick<"
-    ],
     "packages/plitejs/src/core/whole-block-landing.ts": [
       "type LandingStateView = Pick<"
     ],
@@ -293,8 +277,7 @@
       "read: Pick<Editor<V>['read'], 'schema' | 'value'>;"
     ],
     "packages/plitejs/src/editor-runtime-view.ts": [
-      "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;",
-      "Pick<EditorStateView<V, readonly unknown[]>, 'transaction'>;"
+      "let pluginApis: Pick<Editor<V, TPlugins>, 'api' | 'plugin'> | null = null;"
     ],
     "packages/plitejs/src/history/history-selection.ts": [
       "tx: Pick<EditorUpdateTransaction<V>, 'selection'>,"
@@ -523,27 +506,8 @@
       "context: Parameters<typeof getCompiledPropertyMergeStrategy>[3] & {",
       "placement: Parameters<typeof getCompiledPropertyMergeStrategy>[1];"
     ],
-    "packages/plitejs/src/core/lens-transaction.ts": [
-      "(...args: Parameters<typeof baseTx.marks>) =>",
-      "field: Parameters<typeof viewTx.setField>[0],",
-      "value: Parameters<typeof viewTx.setField>[1]",
-      "wrapped.getField = (field: Parameters<typeof viewTx.getField>[0]) => {"
-    ],
     "packages/plitejs/src/core/transaction-spec.ts": [
       "options?: Parameters<typeof createTransactionSpecContext>[1]"
-    ],
-    "packages/plitejs/src/editor-runtime-view.ts": [
-      "((...args: Parameters<typeof base>) =>",
-      "((...args: Parameters<typeof base>) =>",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "((...args: Parameters<typeof base>) => {",
-      "insert: customPolicy((base) => (...args: Parameters<typeof base>) => {"
     ],
     "packages/plitejs/src/react/editable/caret-engine.ts": [
       "options?: Parameters<typeof selectionSyncRepair>[0]"
@@ -845,9 +809,6 @@
     ],
     "packages/platejs/src/react/utils/pipeHandler.internal.ts": [
       "// oxlint-disable-next-line typescript/no-deprecated"
-    ],
-    "packages/plitejs/src/core/state-view.ts": [
-      "// oxlint-disable-next-line typescript/no-unnecessary-type-assertion"
     ],
     "packages/plitejs/src/pagination/react/surface.tsx": [
       "// oxlint-disable-next-line react-hooks/exhaustive-deps"

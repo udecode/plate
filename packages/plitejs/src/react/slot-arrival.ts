@@ -16,15 +16,15 @@ import {
   placedSince,
 } from '../core/view-carets';
 import type { ViewPresentation } from '../core/view-presentation';
+import { getViewPresentation } from '../core/view-presentation';
 import { containsShadowAware } from '../dom';
 import {
   focusedElementOnPage,
   isInactivePageFocus,
 } from '../dom/plugin/dom-root-runtime';
-import { getViewPresentation } from '../editor-runtime-view';
 import type { ContentRootInstanceHop } from './context';
-import { findMountedEditableDOMRuntime } from './editable/editable-dom-runtime';
 import { markCopyChainUsed } from './editable/interaction-owner';
+import { findMountedEditableDOMRuntime } from './editable/mounted-dom-runtimes';
 import { toInternalRoot } from './editable/runtime-editor-api';
 import { focusPliteEditable } from './hooks/focus-plite-editable';
 import type { ReactRuntimeEditor } from './plugin/react-editor';

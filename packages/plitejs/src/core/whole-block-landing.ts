@@ -24,19 +24,17 @@ import { getDefined } from '../internal/get-defined';
 import { readSharedGridCell } from '../transforms-text/delete-text-grid';
 import { struckGridPartAt, struckOneTextAt } from './content-landing';
 import { withoutUnheldDefaults } from './default-storage';
+import { withEditorRootChildren } from './draft-selection';
+import { getRuntimeActiveTransaction as getActiveEditorTransaction } from './editor-runtime';
 import {
   getCompiledEditorSchemaFromApi,
   getInternalEditorSchemaFromApi,
 } from './editor-schema';
 import { hasReadOnlyAncestorOrOwner } from './non-writable';
 import { toPublicRoot } from './public-root';
-import {
-  getActiveEditorTransaction,
-  getChildList,
-  getEditorStateView,
-  withEditorRootChildren,
-} from './public-state';
 import { toCompiledNodeContext } from './schema-compiler';
+import { getChildList } from './state-live-queries';
+import { getEditorStateView } from './state-view';
 import { defineUpdateAnnotation } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
 import { holdsWritableText } from './writable-text';

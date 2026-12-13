@@ -9,8 +9,8 @@ import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
+import { getEditorReadDepth } from '../../core/owner-store';
 import { toInternalRoot } from '../../core/public-root';
-import { getEditorReadDepth } from '../../core/public-state';
 import {
   holdsCaret,
   resolveParkedCaret,

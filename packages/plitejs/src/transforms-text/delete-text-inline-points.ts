@@ -1,4 +1,8 @@
 import { getEditorSchema } from '../core/editor-runtime';
+import {
+  hasPath as editorHasPath,
+  point as editorPoint,
+} from '../core/editor-static-api';
 import { isNonEditable } from '../core/writable-text';
 import {
   NodeApi,
@@ -8,10 +12,6 @@ import {
   PointApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  hasPath as editorHasPath,
-  point as editorPoint,
-} from '../interfaces/editor';
 import {
   type DeleteRangePlan,
   getCurrentNode,

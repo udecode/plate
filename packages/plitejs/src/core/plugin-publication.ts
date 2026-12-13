@@ -32,12 +32,14 @@ import {
   onlyDocumentAdmission,
   repairLoadedDocument,
 } from './document-admission';
+import { getEditorDocumentValue } from './document-revisions';
 import {
   EDITOR_STRUCTURE_FIELDS,
   type EditorRecordIssue,
   readDocumentRecord,
   rejectEditorRecord,
 } from './document-shape';
+import { withTransactionSpecDraftRead } from './draft-selection';
 import { getEditorLifetime } from './editor-lifetime';
 import {
   getEditorRuntimeOwner,
@@ -54,6 +56,7 @@ import {
 import { loadElementIds } from './element-id';
 import { freezeMap as freezeImmutableMap } from './freeze-collections';
 import { runEditorObserver } from './lifecycle-error';
+import { hasOpenDraft } from './owner-store';
 import {
   getPluginCompartmentInput,
   getPluginCompartmentOwner,
@@ -140,16 +143,6 @@ import {
   registerTxGroupInRegistry,
   validateConfiguredPluginRegistry,
 } from './plugin-registry';
-import {
-  activateStateField,
-  getEditorDocumentValue,
-  getLiveSelection,
-  hasOpenDraft,
-  loadOpenedRecords,
-  runTrustedUpdate,
-  stagePluginCandidate,
-  withTransactionSpecDraftRead,
-} from './public-state';
 import { createReadRegistration } from './read-definition';
 import { registerReadInRegistry } from './read-registry';
 import {
@@ -169,7 +162,12 @@ import {
 } from './schema-compiler';
 import { registerSchemaContribution } from './schema-contribution-registry';
 import { EditorSchemaValidationError } from './schema-validation';
+import { activateStateField } from './state-field-runtime';
+import { getLiveSelection } from './state-live-queries';
+import { loadOpenedRecords } from './state-snapshots';
 import { readEditorSyncPolicy } from './sync-runtime';
+import { stagePluginCandidate } from './transaction-commit-phases';
+import { runTrustedUpdate } from './transaction-runner';
 
 let nextDynamicPluginPublication = 0;
 

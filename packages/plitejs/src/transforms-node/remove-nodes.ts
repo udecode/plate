@@ -1,11 +1,15 @@
 import { createScopedAnchor } from '../core/anchor';
 import {
-  applyBuiltDocumentChange,
-  getChildren,
   getCurrentSelection,
-  runEditorTransaction,
   withEditorUpdateRootScope,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import {
+  isBlock as editorIsBlock,
+  unhangRange as editorUnhangRange,
+} from '../core/editor-static-api';
+import { getChildren } from '../core/state-live-queries';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { withoutPlacement } from '../core/view-carets';
 import { node as getNode } from '../editor/node';
 import { nodes as getNodes } from '../editor/nodes';
@@ -20,10 +24,6 @@ import {
   type Span,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  isBlock as editorIsBlock,
-  unhangRange as editorUnhangRange,
-} from '../interfaces/editor';
 import type {
   NodeMutationMethods,
   NodeRemoveNodesOptions,

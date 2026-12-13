@@ -8,17 +8,19 @@ import {
 import { documentAdmissionPoint } from '../src/core/document-admission';
 import {
   hasEditorHistorySessionFlushOwners,
-  registerEditorAdmissionCheck,
-  registerEditorTransactionGuard,
   withPreFlushedEditorHistorySession,
-} from '../src/core/public-state';
-import { EditorRefusalError } from '../src/core/refusal';
+} from '../src/core/history-bridge';
 import {
   getEditorHistoryCoordinator,
-  projectEditorView,
   registerEditorHistoryCoordinator,
   subscribeEditorHistoryCoordinator,
-} from '../src/editor-runtime-view';
+} from '../src/core/history-coordinator';
+import {
+  registerEditorAdmissionCheck,
+  registerEditorTransactionGuard,
+} from '../src/core/record-commit-enforcement';
+import { EditorRefusalError } from '../src/core/refusal';
+import { projectEditorView } from '../src/editor-runtime-view';
 import { settledParts } from '../src/history/history-batch-prep';
 import {
   createHistoryCoordinator,

@@ -1,12 +1,12 @@
-import type {
-  AnyEditor,
-  EditorNextOptions,
-  EditorStaticApi,
-} from '../interfaces/editor';
 import {
   after as editorAfter,
   getSnapshot as editorGetSnapshot,
   last as editorLast,
+} from '../core/editor-static-api';
+import type {
+  AnyEditor,
+  EditorNextOptions,
+  EditorStaticApi,
 } from '../interfaces/editor';
 import { LocationApi, type Span } from '../interfaces/location';
 import { type Descendant, NodeApi } from '../interfaces/node';

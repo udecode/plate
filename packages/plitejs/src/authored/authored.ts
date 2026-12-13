@@ -80,6 +80,10 @@ import {
   isDocumentView,
   isDocumentViewReading,
 } from '../core/document-view-read';
+import {
+  getCurrentSelection,
+  getCurrentSelectionRoot,
+} from '../core/draft-selection';
 import { getEditorLifetime } from '../core/editor-lifetime';
 import {
   getEditorRuntime,
@@ -94,9 +98,24 @@ import {
   withoutGeneration,
 } from '../core/editor-schema';
 import { loadElementIds } from '../core/element-id';
+import {
+  findEditorUndoStepIds,
+  hasEditorHistoryRuntime,
+  hasEditorPendingHistoryReplay,
+  readEditorHistoryRevertRoots,
+  undoEditorHistoryStepById,
+} from '../core/history-bridge';
 import { getViewLensSession, isEditorLensView } from '../core/lens-host';
 import { notifyObservers } from '../core/lifecycle-error';
-import { getEditorSessionRecords, getOwnerStore } from '../core/owner-store';
+import {
+  getEditorSessionRecords,
+  getOwnerStore,
+  getActiveEditorUpdateId,
+  getActiveEditorUpdateTags,
+  getTransactionSnapshot,
+  isEditorDryRun,
+  isDocumentRecordsReplacement,
+} from '../core/owner-store';
 import { definePlugin } from '../core/plugin';
 import {
   getCompiledEditorSchema,
@@ -106,31 +125,8 @@ import {
   type AuthoredLocationMap,
   authoredLocationMap,
 } from '../core/project-range';
+import { withEditorDocumentProjection } from '../core/projection-index';
 import { readingCovered } from '../core/property-validity';
-import {
-  advanceRecordingFrontier,
-  applyDocumentChange,
-  currentRecordingFrontierCheckpoint,
-  findEditorUndoStepIds,
-  getActiveEditorUpdateId,
-  getCurrentSelection,
-  getCurrentSelectionRoot,
-  getActiveEditorUpdateTags,
-  getTransactionSnapshot,
-  hasEditorHistoryRuntime,
-  hasEditorPendingHistoryReplay,
-  hasPriorDraftActivity,
-  hasUnrecordedDraftSteps,
-  isEditorDryRun,
-  isDocumentRecordsReplacement,
-  isPresentationComposing,
-  notifyEditorViewState,
-  notifyPresentationViewState,
-  readEditorHistoryRevertRoots,
-  subscribePresentationComposition,
-  undoEditorHistoryStepById,
-  withEditorDocumentProjection,
-} from '../core/public-state';
 import {
   applyRecordOps,
   composeRecordOps,
@@ -141,6 +137,12 @@ import {
   type RecordStore,
   withValueRecords,
 } from '../core/record-store';
+import {
+  advanceRecordingFrontier,
+  currentRecordingFrontierCheckpoint,
+  hasPriorDraftActivity,
+  hasUnrecordedDraftSteps,
+} from '../core/recorded-draft';
 import {
   EditorReadOnlyError,
   EditorRefusalError,
@@ -169,6 +171,7 @@ import {
   subscribeSyncPolicy,
   type SyncAuthoredCapability,
 } from '../core/sync-runtime';
+import { applyDocumentChange } from '../core/transaction-step';
 import {
   type TxDeclaredMethod,
   txOnly,
@@ -187,15 +190,21 @@ import {
   isProposeOnlyPresentation,
   refuseWritePolicy,
   type ViewPresentation,
+  getViewPresentation,
 } from '../core/view-presentation';
-import { countCoreWork } from '../core/work';
-import type { Comparison } from '../diff';
 import {
   getViewAuthor,
   getViewDocument,
-  getViewPresentation,
   isProposeOnlyView,
-} from '../editor-runtime-view';
+} from '../core/view-scope';
+import {
+  isPresentationComposing,
+  notifyEditorViewState,
+  notifyPresentationViewState,
+  subscribePresentationComposition,
+} from '../core/view-state';
+import { countCoreWork } from '../core/work';
+import type { Comparison } from '../diff';
 import type {
   AnyEditor as Editor,
   EditorDocumentValue,

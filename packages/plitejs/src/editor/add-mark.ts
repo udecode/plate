@@ -1,15 +1,15 @@
+import {
+  getSelectionRoot,
+  withEditorUpdateRootScope,
+  withTransactionSpecDraftRead,
+} from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
   hasReadOnlyAncestorOrOwner,
   hasReadOnlyOwnerRoot,
   schemaHasReadOnlyElement,
 } from '../core/non-writable';
-import {
-  getSelectionRoot,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-  withTransactionSpecDraftRead,
-} from '../core/public-state';
+import { runEditorTransaction } from '../core/transaction-runner';
 import type { EditorStaticApi } from '../interfaces/editor';
 import { type Node, NodeApi } from '../interfaces/node';
 import type { Path } from '../interfaces/path';

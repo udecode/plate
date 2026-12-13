@@ -1,13 +1,14 @@
 import { assertFrameSelectionPlaced } from '../core/command-frame';
-import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
-import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
-import { toPublicRoot } from '../core/public-root';
 import {
-  continueTransactionSpecOrDiscardPrefix,
-  getActiveUpdateRoot,
   withEditorRootChildren,
   withTransactionSpecDraftRead,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
+import { parent as editorParent } from '../core/editor-static-api';
+import { hasReadOnlyAncestorOrOwner } from '../core/non-writable';
+import { getActiveUpdateRoot } from '../core/owner-store';
+import { toPublicRoot } from '../core/public-root';
+import { continueTransactionSpecOrDiscardPrefix } from '../core/transaction-spec';
 import type {
   AnyEditor,
   Editor,
@@ -15,7 +16,6 @@ import type {
   RootKey,
   TransactionSpec,
 } from '../interfaces/editor';
-import { parent as editorParent } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';

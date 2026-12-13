@@ -9,6 +9,7 @@ import {
   type Range,
   SelectionApi,
 } from '../..';
+import { isBlock } from '../../core/editor-static-api';
 import {
   checkFilesLanding,
   checkInsertLanding,
@@ -16,7 +17,7 @@ import {
   transferEntries,
 } from '../../core/transfer';
 import type { TransferCheck, TransferEdge } from '../../core/transfer-types';
-import { type AnyEditor, isBlock } from '../../interfaces/editor';
+import type { AnyEditor } from '../../interfaces/editor';
 import {
   type DragSession,
   beginDragSession,

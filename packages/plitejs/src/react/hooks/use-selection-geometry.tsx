@@ -1,8 +1,8 @@
 import { useMemo, type RefObject } from 'react';
 
+import { getSnapshot } from '../../core/editor-static-api';
 import { getSelectionDOMRange } from '../../core/selection-protocol';
 import type { Editor } from '../../index';
-import { getSnapshot } from '../../interfaces/editor';
 import { resolveNativeViewSelectionDOMRange } from '../editable/selection-projected-dom';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import {

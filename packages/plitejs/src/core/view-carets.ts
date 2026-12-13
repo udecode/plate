@@ -1,4 +1,3 @@
-import { getOwnViewPresentation } from '../editor-runtime-view';
 import type {
   AnyEditor as Editor,
   EditorCommit,
@@ -28,28 +27,34 @@ import {
 } from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
+import { getEditorDocumentValue } from './document-revisions';
 import { isDocumentView } from './document-view-read';
+import {
+  getCurrentSelection,
+  getCurrentSelectionRoot,
+  invalidateEditorTransactionSpecs,
+  withEditorRootChildren,
+  withEditorUpdateRootScope,
+} from './draft-selection';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
   getEditorRuntimeOwner,
+  getRuntimeActiveTransaction as getActiveEditorTransaction,
 } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
-import { flushDeferredSpecBookmarks } from './owner-store';
-import { toInternalRoot, toPublicRoot } from './public-root';
 import {
-  getActiveEditorTransaction,
-  getCurrentSelection,
-  getCurrentSelectionRoot,
-  getEditorDocumentValue,
+  PLACEMENT_HIGHEST_MINTED as HIGHEST_MINTED,
+  PLACEMENT_KEPT as KEPT,
+  currentPlacement,
+  flushDeferredSpecBookmarks,
+  withoutPlacement,
+  withPlacement,
   getTransactionSnapshot,
   getTransactionSpecContext,
-  invalidateEditorTransactionSpecs,
-  retainTransactionSnapshotIndex,
   setDraftCaret,
-  withEditorRootChildren,
-  withEditorUpdateRootScope,
-} from './public-state';
+} from './owner-store';
+import { toInternalRoot, toPublicRoot } from './public-root';
 import { hasRecord, type RecordStore } from './record-store';
 import {
   filterRecordSelectionIds,
@@ -59,13 +64,17 @@ import {
   resolveSurvivingNodeEndpoints,
 } from './selection-helpers';
 import type { SettledCaret } from './set-root';
+import { retainTransactionSnapshotIndex } from './state-snapshots';
 import { changeEditedRanges } from './stored-element-id';
 import {
   isViewPresentationRetained,
   onPresentationRelease,
   type ViewPresentation,
+  getOwnViewPresentation,
 } from './view-presentation';
 import { countCoreWork } from './work';
+
+export { currentPlacement, withoutPlacement, withPlacement };
 
 export type CaretOwner = Readonly<{
   presentation: ViewPresentation;
@@ -202,18 +211,12 @@ const COMMIT_CARETS = new WeakMap<
 type Landing = Readonly<{ commit: EditorCommit; placed: boolean }>;
 
 const LANDINGS = new WeakMap<Carets, Landing>();
-const KEPT = new WeakMap<Editor, Map<number, boolean>>();
 const RANGE_BREAKS = new WeakMap<Editor, number>();
 const WATCHED = new WeakMap<Editor, Map<ViewPresentation, () => void>>();
 const CARET_OWNER_LISTENERS = new WeakMap<Editor, Set<() => void>>();
 const PLACEMENT_LISTENERS = new WeakMap<
   Editor,
   Set<(generation: number) => void>
->();
-const HIGHEST_MINTED = new WeakMap<Editor, number>();
-const SCOPED_PLACEMENTS = new WeakMap<
-  Editor,
-  Readonly<{ context: object | undefined; placement: Placement | null }>
 >();
 
 export const samePair = (left: CaretPair | null, right: CaretPair | null) =>
@@ -438,7 +441,7 @@ export const getBookmark = (
 ) => book.marks.get(presentation)?.get(root);
 
 export const hasBookmarksIn = (book: CaretBook, root: string) =>
-  book.nodes.has(root);
+  (book.nodes.get(root)?.size ?? 0) > 0;
 
 const bookmarksOn = (
   book: CaretBook,
@@ -933,7 +936,7 @@ export const mapBookThroughStep = (
   );
 
   for (const [root, change] of step.roots) {
-    if (!book.nodes.has(root)) continue;
+    if (!hasBookmarksIn(book, root)) continue;
     if (changeEditedRanges(change, 'from', true).length === 0) continue;
 
     const before = step.before(root);
@@ -1217,49 +1220,8 @@ export const restoreHistoryCarets = (
   if (book !== caret.book) setDraftCaret(owner, { ...caret, book });
 };
 
-/**
- * Runs `fn` with the selection writes of the current draft credited to
- * `placement`, as a view's own writes are wherever they run. With `null` they
- * place nothing, as a repair restoring a selection must not, and a view's
- * write inside a repair places nothing either.
- */
-export const withPlacement = <T>(
-  editor: Editor,
-  placement: Placement | null,
-  fn: () => T
-): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const previous = SCOPED_PLACEMENTS.get(owner);
-
-  SCOPED_PLACEMENTS.set(owner, {
-    context: getTransactionSpecContext(owner),
-    placement: currentPlacement(owner) === null ? null : placement,
-  });
-  try {
-    return fn();
-  } finally {
-    if (previous === undefined) SCOPED_PLACEMENTS.delete(owner);
-    else SCOPED_PLACEMENTS.set(owner, previous);
-  }
-};
-
 export const withViewPlacement = <T>(view: Editor, fn: () => T): T =>
   withPlacement(view, getOwnViewPresentation(view) ?? 'base', fn);
-
-export const withoutPlacement = <T>(editor: Editor, fn: () => T): T =>
-  withPlacement(editor, null, fn);
-
-export const currentPlacement = (editor: Editor): Placement | null => {
-  const owner = getEditorRuntimeOwner(editor);
-  const context = getTransactionSpecContext(owner);
-  const scoped = SCOPED_PLACEMENTS.get(owner);
-
-  return scoped && scoped.context === context
-    ? scoped.placement
-    : context
-      ? context.placement
-      : 'base';
-};
 
 const draftLens = (editor: Editor, root: string): KeyLens =>
   retainTransactionSnapshotIndex(
@@ -1326,23 +1288,6 @@ export const discardPlacement = (editor: Editor, generation: number) => {
       owner,
       Math.max(getCommittedCarets(owner).generation, generation - 1)
     );
-  }
-};
-
-export const isolatePlacementMints = <T>(editor: Editor, fn: () => T): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const previousHighest = HIGHEST_MINTED.get(owner);
-  const previousKept = KEPT.get(owner);
-  const savedKept = previousKept ? new Map(previousKept) : undefined;
-
-  try {
-    return fn();
-  } finally {
-    if (previousHighest === undefined) HIGHEST_MINTED.delete(owner);
-    else HIGHEST_MINTED.set(owner, previousHighest);
-
-    if (savedKept === undefined) KEPT.delete(owner);
-    else KEPT.set(owner, savedKept);
   }
 };
 

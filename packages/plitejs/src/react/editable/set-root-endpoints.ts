@@ -1,5 +1,5 @@
 import { NodeApi, type Path, PathApi, type Point, type RootKey } from '../..';
-import { getSetSite } from '../../core/public-state';
+import { getSetSite } from '../../core/draft-selection';
 import type { AnyEditor } from '../../interfaces/editor';
 import { MAIN_ROOT_KEY } from '../root-key';
 import {

@@ -1,6 +1,7 @@
 import { defineIndex } from '../core/index-bootstrap';
 import { readCommittedBucketIndex } from '../core/index-engine';
 import { definePlugin } from '../core/plugin-definition';
+import { registerEditorRecordCommitHook } from '../core/record-commit-enforcement';
 import { defineRecordSet } from '../core/record-schema';
 import {
   getRecordSetVersion,
@@ -9,7 +10,6 @@ import {
   type RecordStore,
 } from '../core/record-store';
 import { property } from '../core/schema-definition';
-import { registerEditorRecordCommitHook } from '../core/transaction-runner';
 import type { EditorUpdateTransaction } from '../interfaces/editor';
 import type {
   EditorBucketIndex,

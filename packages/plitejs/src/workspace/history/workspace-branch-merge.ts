@@ -13,6 +13,7 @@ import {
   isInternalRecordsOnlyChange,
 } from '../../core/change/document-change';
 import { cloneJson } from '../../core/change/json';
+import { runWithCohortObserverGuard } from '../../core/commit-observers';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntime,
@@ -22,7 +23,6 @@ import { getOwnerStore } from '../../core/owner-store';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { getValueRecords } from '../../core/record-store';
 import { schemaSetValuedResolver } from '../../core/schema-compiler/properties';
-import { runWithCohortObserverGuard } from '../../core/transaction-runner';
 import { HISTORY_FOREIGN_WRITER_TAG } from '../../core/update-policy';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import { assertClosedWorkspaceOptions, WorkspaceError } from '../errors';

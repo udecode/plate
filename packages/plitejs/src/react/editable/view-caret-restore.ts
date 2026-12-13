@@ -7,13 +7,13 @@ import {
   type Value,
 } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { toInternalRoot } from '../../core/public-root';
 import {
-  afterOpenDrafts,
-  getActiveEditorTransaction,
   getEditorReadDepth,
+  afterOpenDrafts,
   hasOpenDraft,
-} from '../../core/public-state';
+} from '../../core/owner-store';
+import { toInternalRoot } from '../../core/public-root';
+import { getActiveEditorTransaction } from '../../core/transaction-view';
 import {
   getPlacementGeneration,
   holdsCaret,
@@ -38,7 +38,7 @@ import {
   writePliteViewSelection,
 } from '../view-selection';
 import { findContentRootOwners } from './content-root-owners';
-import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 
 type CaretView = ReactRuntimeEditor & AnyEditor;
 

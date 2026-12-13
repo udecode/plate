@@ -13,10 +13,6 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { isEditorLensView } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import { toPublicRoot } from '../../core/public-root';
-import {
-  getActiveCaretRoot,
-  subscribeActiveCaretRoot,
-} from '../../core/public-state';
 import { sameResult } from '../../core/same-result';
 import {
   type EditorSelectorDependencies,
@@ -24,6 +20,10 @@ import {
   selectorDependenciesSubscriptionKey,
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
+import {
+  getActiveCaretRoot,
+  subscribeActiveCaretRoot,
+} from '../../core/view-state';
 import type { AnyEditor, BaseEditor } from '../../interfaces/editor';
 import { PliteEditingAreaContext } from '../context';
 import type { EditorContextValue } from '../plugin/with-react';

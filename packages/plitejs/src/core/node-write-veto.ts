@@ -5,17 +5,16 @@ import type {
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
 import type { Path } from '../interfaces/path';
-import { getEditorRuntimeOwner } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getRuntimeActiveTransaction as getActiveEditorTransaction,
+} from './editor-runtime';
+import { getEditorReadDepth, getReadProjection } from './owner-store';
 import { definePluginPoint } from './plugin-point';
 import { getPluginContributions } from './plugin-registry';
-import {
-  getActiveEditorTransaction,
-  getEditorReadDepth,
-  getEditorStateView,
-  getReadProjection,
-  withEditorViewRead,
-} from './public-state';
 import { EditorRefusalError } from './refusal';
+import { withEditorViewRead } from './state-live-queries';
+import { getEditorStateView } from './state-view';
 
 /**
  * A local write that changes what `node` is or what holds it, before it

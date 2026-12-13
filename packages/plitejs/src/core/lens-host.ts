@@ -1,9 +1,4 @@
-import type {
-  AnyEditor as Editor,
-  EditorUpdateTransaction,
-  RootKey,
-  Value,
-} from '../interfaces/editor';
+import type { AnyEditor as Editor, RootKey } from '../interfaces/editor';
 import { type EditorLens, EditorLensError } from '../interfaces/lens';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -20,13 +15,6 @@ import { filterRecordSelectionIds } from './selection-helpers';
 
 export type LensRuntimeHost = Readonly<{
   lensSessionOf: (owner: Editor, lens: EditorLens) => LensSession;
-  wrapLensTransaction: <V extends Value>(
-    owner: Editor,
-    viewTx: EditorUpdateTransaction<V>,
-    baseTx: EditorUpdateTransaction<V>,
-    session: LensSession,
-    viewRoot: RootKey
-  ) => EditorUpdateTransaction<V>;
 }>;
 
 const LENS_SESSIONS = new WeakMap<object, LensSession>();

@@ -7,7 +7,7 @@ import {
   SelectionApi,
 } from '../..';
 import { projectSelectionToView } from '../../core/authored-runtime';
-import { getChildList } from '../../core/public-state';
+import { getChildList } from '../../core/state-live-queries';
 import { liftShownTarget } from '../../core/view-carets';
 import { getSelection, isDOMElement, isDOMText } from '../../dom';
 import { findDOMRootRuntime } from '../../dom/internal';
@@ -22,7 +22,6 @@ import {
   readHiddenEndTarget,
   readParkedSelection,
 } from './dom-coverage-selection';
-import { getMountedEditableDOMRuntime } from './editable-dom-runtime';
 import type { EditableSelectionPolicy } from './editing-kernel';
 import type {
   EditableInputController,
@@ -38,6 +37,7 @@ import {
   isModelSelectionPreferred,
   setEditableSelectionOrigin,
 } from './input-state';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { failInvariant, toInternalRoot } from './runtime-editor-api';
 import {
   decideSelectionImport,

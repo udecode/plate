@@ -62,8 +62,10 @@ import {
   getContentSliceCanonicalAuthority,
 } from './content-slice';
 import { carriesContentMark, carriesDefault } from './default-storage';
-import { getEditorSchema } from './editor-runtime';
-import { getCompiledEditorSchemaFromApi } from './editor-schema';
+import {
+  getEditorSchema,
+  getCompiledEditorSchemaFromApi,
+} from './editor-runtime';
 import { profileCoreDuration } from './profiling';
 import type {
   CompiledEditorSchema,

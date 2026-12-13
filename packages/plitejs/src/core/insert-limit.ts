@@ -20,7 +20,7 @@ import {
   ContentSlice as ContentSliceValue,
   prepareContentSliceVariant,
 } from './content-slice';
-import { getEditorMaxLength } from './public-state';
+import { getEditorMaxLength } from './view-state';
 
 type InsertLimitSource<V extends Value = Value> =
   | Editor<V>

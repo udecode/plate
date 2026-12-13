@@ -1,5 +1,5 @@
+import { getSetSite } from '../../core/draft-selection';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { getSetSite } from '../../core/public-state';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import { getSelectionStateCaret } from '../../core/selection-state';
 import { sealsText } from '../../core/set-root';

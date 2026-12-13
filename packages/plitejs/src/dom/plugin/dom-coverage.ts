@@ -6,16 +6,16 @@ import {
   type Path as ModelPath,
   type Range as ModelRange,
 } from '../..';
-import { countCoreWork } from '../../core/work';
 import {
-  type AnyEditor as EditorType,
   after as editorAfter,
   before as editorBefore,
   getNodeKey as editorGetNodeKey,
   getPathByNodeKey as editorGetPathByNodeKey,
   hasPath as editorHasPath,
   getSnapshot,
-} from '../../interfaces/editor';
+} from '../../core/editor-static-api';
+import { countCoreWork } from '../../core/work';
+import type { AnyEditor as EditorType } from '../../interfaces/editor';
 import { type DOMElement, type DOMPoint, isDOMElement } from '../utils/dom';
 
 const DOM_COVERAGE_BOUNDARY_ATTRIBUTE = 'data-editor-dom-coverage-boundary';

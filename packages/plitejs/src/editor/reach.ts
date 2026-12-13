@@ -1,9 +1,7 @@
 import { isEditorNodeSelectable } from '../core/editor-read-execution';
 import { getEditorSchema } from '../core/editor-runtime';
-import {
-  type AnyEditor as Editor,
-  above as editorAbove,
-} from '../interfaces/editor';
+import { above as editorAbove } from '../core/editor-static-api';
+import type { AnyEditor as Editor } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';

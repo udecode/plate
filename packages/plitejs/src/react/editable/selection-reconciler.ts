@@ -60,10 +60,7 @@ import {
   writePliteViewSelection,
 } from '../view-selection';
 import { getInputEventTargetRanges } from './dom-input-event';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import {
   type EditableInputController,
   executeEditableSelectionExport,
@@ -85,6 +82,7 @@ import {
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
+import { getMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import {
   isVoid as editorIsVoid,
   above as editorAbove,

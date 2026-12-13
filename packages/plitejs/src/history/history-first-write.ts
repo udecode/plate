@@ -6,7 +6,7 @@ import type {
 } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getViewLensSession } from '../core/lens-host';
-import { enterEditorRead } from '../core/public-state';
+import { enterEditorRead } from '../core/owner-store';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
 import type { Batch, History } from './history';

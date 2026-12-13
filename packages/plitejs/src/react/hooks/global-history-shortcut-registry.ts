@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { readLatestShownWritableView } from '../../core/root-target';
+import { isProposeOnlyView } from '../../core/view-scope';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -10,16 +11,13 @@ import {
   isDOMElement,
   isDOMNode,
 } from '../../dom';
-import { isProposeOnlyView } from '../../editor-runtime-view';
 import { asShadowElement, getShadowRootOf } from '../../internal/shadow-dom';
-import {
-  type EditableDOMRuntime,
-  getMountedEditableDOMRuntimes,
-} from '../editable/editable-dom-runtime';
+import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import {
   getHistoryDirectionFromNativeEvent,
   type HistoryDirection,
 } from '../editable/history-keyboard';
+import { getMountedEditableDOMRuntimes } from '../editable/mounted-dom-runtimes';
 import {
   getHistoryRuntime,
   type HistoryGateScope,

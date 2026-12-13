@@ -32,41 +32,50 @@ import {
   probeInEditorCommandFrame,
   runInEditorCommandFrame,
 } from './command-frame';
+import { withTransactionSpecDraftRead } from './draft-selection';
 import {
-  applyCommandEvaluationResult,
-  assertSelectionCommandUnchanged,
-  createLazySpecSentinel,
-  runTopLevelCommandUpdate,
-  runWithCommandPlacement,
-} from './command-live';
-import { getEditorRuntimeOwner } from './editor-runtime';
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+  getRuntimeActiveTransaction as getActiveEditorTransaction,
+} from './editor-runtime';
+import {
+  hasCommandTargetRuntime,
+  type ImplicitTargetResolution,
+  resolveCommandImplicitTarget,
+} from './implicit-target';
 import { isEditorLensView } from './lens-host';
+import {
+  getActiveDocumentChangeBuilder,
+  getActiveEditorUpdateTags,
+  getTransactionSnapshot,
+  getTransactionSpecContext,
+  isEditorDryRun,
+  isInTransaction,
+  enterEditorRead,
+  isBuildingTransactionSpec,
+} from './owner-store';
 import {
   type CompiledCommandPipeline,
   type CompiledCommandRegistry,
   getPluginRegistry,
 } from './plugin-registry';
-import {
-  applyTransactionSpec,
-  continueTransactionSpec,
-  enterEditorRead,
-  getActiveEditorUpdateTags,
-  getActiveEditorTransaction,
-  hasCommandTargetRuntime,
-  type ImplicitTargetResolution,
-  isBuildingTransactionSpec,
-  isEditorDryRun,
-  isInTransaction,
-  isTransactionSpec,
-  isTransactionSpecContinuation,
-  resolveCommandImplicitTarget,
-  withTransactionSpecDraftRead,
-} from './public-state';
+import { EditorRecordConstraintError } from './record-constraints';
 import {
   EditorReadOnlyError,
   EditorRefusalError,
-  publishEditorRefusal,
+  publishEditorRefusalOnce,
 } from './refusal';
+import { getTargetRuntime, withEditorTargetRuntime } from './target-runtime';
+import { checkpointDraft, rollbackDraft } from './transaction-draft';
+import {
+  applyTransactionSpec,
+  continueTransactionSpec,
+  isTransactionSpec,
+  isTransactionSpecContinuation,
+  registerLazyTransactionSpecResolver,
+} from './transaction-spec';
+import { runWithCoalescedTransactionChange } from './transaction-step';
+import { withViewPlacement } from './view-carets';
 
 export { defineCommand } from './command-definition';
 
@@ -585,6 +594,261 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   }
 };
 
+const runWithCommandPlacement = <T>(
+  editor: BaseEditor<any, any>,
+  fn: () => T
+): T =>
+  withViewPlacement(editor, () => {
+    const owner = getEditorRuntimeOwner(editor);
+    const isolatesOwnerRuntime =
+      editor !== owner &&
+      getEditorRuntimeRoot(editor) !== getEditorRuntimeRoot(owner) &&
+      !getTargetRuntime(editor);
+
+    return isolatesOwnerRuntime
+      ? withEditorTargetRuntime(owner, null, fn)
+      : fn();
+  });
+
+const createLazySpecSentinel = (
+  build: () => EditorCommandResult | undefined
+): TransactionSpec => {
+  let done = false;
+  let value: EditorCommandResult | undefined;
+  const materialize = () => {
+    if (!done) {
+      value = build();
+      done = true;
+    }
+
+    return value;
+  };
+  const resolve = () => {
+    const real = materialize();
+
+    return real && typeof real === 'object' ? real : null;
+  };
+  const no = () => false;
+  const lazySentinel = new Proxy(
+    {},
+    {
+      defineProperty: no,
+      deleteProperty: no,
+      get(_target, prop) {
+        const real = resolve();
+
+        return real ? Reflect.get(real, prop, real) : undefined;
+      },
+      getOwnPropertyDescriptor(_target, prop) {
+        const real = resolve();
+        const desc = real ? Reflect.getOwnPropertyDescriptor(real, prop) : null;
+
+        return desc ? { ...desc, configurable: true } : undefined;
+      },
+      has(_target, prop) {
+        const real = resolve();
+
+        return real ? Reflect.has(real, prop) : false;
+      },
+      ownKeys() {
+        const real = resolve();
+
+        return real ? Reflect.ownKeys(real) : [];
+      },
+      preventExtensions: no,
+      set: no,
+      setPrototypeOf: no,
+    }
+  ) as unknown as TransactionSpec;
+
+  registerLazyTransactionSpecResolver(
+    lazySentinel,
+    () => materialize() ?? false
+  );
+
+  return lazySentinel;
+};
+
+const assertSelectionUnchanged = (commandId: string, changed: boolean) => {
+  if (changed) {
+    throw new Error(
+      `Command "${commandId}" declares selection: true, so it cannot change content.`
+    );
+  }
+};
+
+const assertSelectionCommandUnchanged = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  spec: TransactionSpec
+) => {
+  if (getCommandRuntime(command).selection) {
+    assertSelectionUnchanged(command.id, !spec.changes.empty);
+  }
+};
+
+const LIVE_COMMAND_CANCELLED = new Error('cancelled');
+
+const runTopLevelCommandUpdate = <TEditor extends BaseEditor<any, any>>(
+  editor: TEditor,
+  fn: (
+    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
+  ) => boolean | undefined
+): boolean | undefined => {
+  try {
+    return editor.update((tx) => {
+      if (fn(tx) === false) {
+        throw LIVE_COMMAND_CANCELLED;
+      }
+
+      return true;
+    });
+  } catch (error) {
+    if (error === LIVE_COMMAND_CANCELLED) return false;
+    throw error;
+  }
+};
+
+const runLiveWriterInTransaction = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  editor: TEditor,
+  owner: Editor,
+  command: EditorCommand<Input, TEditor>,
+  writer: CommandLiveWriter,
+  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
+  rollbackOnCancel = false
+): boolean | undefined => {
+  const selectionOnly = getCommandRuntime(command).selection;
+  const runInTx = (
+    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
+    useCheckpoint: boolean
+  ): boolean => {
+    const draft = useCheckpoint ? getTransactionSpecContext(owner) : undefined;
+    const checkpoint = draft ? checkpointDraft(owner, draft) : null;
+    const beforeDoc = selectionOnly
+      ? getActiveDocumentChangeBuilder(owner).value
+      : undefined;
+    const shared = selectionOnly
+      ? getTransactionSnapshot(owner)?.stagedSharedFields
+      : undefined;
+    const beforeShared = shared ? new Map(shared) : undefined;
+
+    return runWithCoalescedTransactionChange(
+      owner,
+      () => {
+        let applied: boolean | void;
+
+        try {
+          applied = writer(tx);
+        } catch (error) {
+          if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
+          throw error;
+        }
+
+        if (applied === false) {
+          if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
+
+          return false;
+        }
+        if (selectionOnly) {
+          const sharedChanged = Boolean(
+            shared &&
+            beforeShared &&
+            ([...beforeShared.keys()].some((k) => !shared.has(k)) ||
+              [...shared].some(([k, entry]) => {
+                const prev = beforeShared.get(k);
+
+                return prev
+                  ? !entry.compare(prev.value, entry.value) ||
+                      Boolean(prev.clearRegister) !==
+                        Boolean(entry.clearRegister)
+                  : !entry.compare(entry.baselineValue, entry.value) ||
+                      (entry.clearRegister === true &&
+                        entry.baselineValue !== undefined);
+              }))
+          );
+
+          try {
+            assertSelectionUnchanged(
+              command.id,
+              getActiveDocumentChangeBuilder(owner).value !== beforeDoc ||
+                sharedChanged
+            );
+          } catch (error) {
+            if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
+            throw error;
+          }
+        }
+        tx.tags.add('semantic-command');
+
+        return true;
+      },
+      (applied) => applied,
+      { deferObservers: true }
+    );
+  };
+
+  const currentTx =
+    activeTx ??
+    (isInTransaction(owner) ? getActiveEditorTransaction(owner) : null);
+
+  if (currentTx) {
+    return runInTx(currentTx, rollbackOnCancel);
+  }
+
+  return runTopLevelCommandUpdate(editor, (tx) => runInTx(tx, false));
+};
+
+const applyCommandEvaluationResult = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  editor: TEditor,
+  command: EditorCommand<Input, TEditor>,
+  evaluation: Readonly<{
+    liveWriter?: CommandLiveWriter;
+    result: EditorCommandResult;
+  }>,
+  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
+  rollbackOnCancel = false
+): boolean | undefined => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (evaluation.liveWriter) {
+    return runLiveWriterInTransaction(
+      editor,
+      owner,
+      command,
+      evaluation.liveWriter,
+      activeTx,
+      rollbackOnCancel
+    );
+  }
+
+  const { result } = evaluation;
+
+  if (result === false) return false;
+  assertSelectionCommandUnchanged(command, result);
+
+  if (!isInTransaction(owner)) {
+    return runTopLevelCommandUpdate(editor, (tx) => {
+      tx.tags.add('semantic-command');
+      applyTransactionSpec(owner, result);
+
+      return true;
+    });
+  }
+
+  getActiveEditorTransaction(owner)?.tags.add('semantic-command');
+  applyTransactionSpec(owner, result);
+
+  return true;
+};
+
 const runCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
@@ -641,7 +905,8 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
             false,
             canRunLive
           ),
-          activeTx
+          activeTx,
+          wasInTransaction
         );
   };
   const run = (activeTx?: LiveCommandTransaction) => {
@@ -670,10 +935,13 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       } catch (error) {
         if (error instanceof EditorRefusalError) {
           if (!isEditorDryRun(editor)) {
-            publishEditorRefusal(editor, error.refusal);
+            publishEditorRefusalOnce(editor, error);
+          }
+          if (error instanceof EditorRecordConstraintError) {
+            throw error;
           }
 
-          return false;
+          return undefined;
         }
         throw error;
       }

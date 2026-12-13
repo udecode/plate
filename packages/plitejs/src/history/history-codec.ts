@@ -33,7 +33,6 @@ import {
   getPluginRegistry as getInternalPluginRegistry,
 } from '../core/plugin-registry';
 import { MAIN_ROOT_KEY } from '../core/public-root';
-import { normalizeSnapshotDocumentValue } from '../core/public-state';
 import {
   getRecordEntries,
   getRecordText,
@@ -53,6 +52,7 @@ import {
   encodeEditorSelection,
 } from '../core/selection-protocol';
 import { isBoundToSharedRoom } from '../core/shared-room';
+import { normalizeSnapshotDocumentValue } from '../core/snapshot-replace';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import { decodeEditorEffect, encodeEditorEffect } from '../core/value-codec';
 import type { AnyEditor, SerializedEditorEffect } from '../interfaces/editor';

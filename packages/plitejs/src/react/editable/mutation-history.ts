@@ -1,15 +1,16 @@
+import { getEditorDocumentValue } from '../../core/document-revisions';
 import {
   getEditorRuntimeOwner,
   getEditorSchema,
 } from '../../core/editor-runtime';
-import { toInternalRoot } from '../../core/public-root';
 import {
-  type EditorHistoryHeadRoots,
-  getEditorDocumentValue,
   hasEditorHistoryRuntime,
   readEditorHistoryHeadRoots,
   readEditorHistoryRevertRoots,
-} from '../../core/public-state';
+} from '../../core/history-bridge';
+import { getEditableHistoryCoordinator } from '../../core/history-coordinator';
+import type { EditorHistoryHeadRoots } from '../../core/owner-store';
+import { toInternalRoot } from '../../core/public-root';
 import {
   readLatestShownWritableView,
   readRootViewPresentationRevision,
@@ -17,12 +18,9 @@ import {
   type ShownWritableViews,
 } from '../../core/root-target';
 import type { ViewPresentation } from '../../core/view-presentation';
+import { isProposeOnlyView } from '../../core/view-scope';
 import { countCoreWork } from '../../core/work';
 import { closestShadowAware } from '../../dom';
-import {
-  getEditableHistoryCoordinator,
-  isProposeOnlyView,
-} from '../../editor-runtime-view';
 import type {
   Editor,
   EditorDocumentValue,
@@ -36,14 +34,16 @@ import type {
 import { readNamedRootChildren } from '../../internal/root-location';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { MAIN_ROOT_KEY } from '../root-key';
+import type {
+  EditableDOMRuntime,
+  EditorHistoryFocusPolicy,
+  HistoryReplayOrigin,
+  HistoryRootCheck,
+} from './editable-dom-runtime';
 import {
-  type EditableDOMRuntime,
-  type EditorHistoryFocusPolicy,
   getMountedEditableDOMRuntime,
   getMountedEditableDOMRuntimes,
-  type HistoryReplayOrigin,
-  type HistoryRootCheck,
-} from './editable-dom-runtime';
+} from './mounted-dom-runtimes';
 
 export type HistoryGateScope = Readonly<{
   owner: Editor;

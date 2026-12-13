@@ -6,7 +6,7 @@ import {
 } from '../..';
 import { projectSelectionToView } from '../../core/authored-runtime';
 import { reportEditorLifecycleError } from '../../core/lifecycle-error';
-import { getMutationVersion } from '../../core/public-state';
+import { getMutationVersion } from '../../core/owner-store';
 import { markRootViewUsed } from '../../core/root-target';
 import { isValidEditorSelection } from '../../core/selection-protocol';
 import { setCanonicalSelectionAsView } from '../../core/view-carets';

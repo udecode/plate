@@ -1,5 +1,5 @@
+import { isInline as editorIsInline } from '../core/editor-static-api';
 import type { EditorStaticApi } from '../interfaces/editor';
-import { isInline as editorIsInline } from '../interfaces/editor';
 import { NodeApi } from '../interfaces/node';
 
 export const hasInlines: EditorStaticApi['hasInlines'] = (editor, element) =>

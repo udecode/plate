@@ -31,7 +31,15 @@ import {
   readShownPreview,
 } from '../../core/authored-runtime';
 import { isRootSelectionChanged } from '../../core/commit';
+import {
+  getLastDeliveredCommitVersion,
+  runWithObserverDrainGuard,
+} from '../../core/commit-observers';
 import { subscribePublishedCommits } from '../../core/commit-publication';
+import {
+  didCommitChangePersistedValue,
+  getCommitDocumentValue,
+} from '../../core/document-revisions';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
 import { getEditorRuntimeRoot } from '../../core/editor-runtime';
@@ -39,34 +47,32 @@ import { runCleanupsLifo } from '../../core/editor-view-lifetime';
 import { composeLenses } from '../../core/lens';
 import { getEditorViewLens, isEditorLensView } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
-import {
-  didCommitChangePersistedValue,
-  flushEditorViewState,
-  getCommitDocumentValue,
-  getLastCommit,
-  getLastDeliveredCommitVersion,
-  runWithObserverDrainGuard,
-} from '../../core/public-state';
 import { registerSlotCarryHost } from '../../core/root-target';
+import { getLastCommit } from '../../core/state-live-queries';
+import {
+  getCarriedMount,
+  withMountedPresentation,
+} from '../../core/view-mount';
 import {
   retainPresentation,
   type ViewPresentation,
+  getViewPresentation,
 } from '../../core/view-presentation';
-import { subscribeOwnViewReadOnlyChange } from '../../core/view-state';
 import {
   createViewLockScope,
   flushViewLockScope,
-  getCarriedMount,
   getViewAuthor,
-  getViewPresentation,
   isEditorViewOwnReadOnly,
   isProposeOnlyView,
   joinViewLockScope,
   linkViewLockScope,
   setViewLockScopeLocked,
   type ViewLockScope,
-  withMountedPresentation,
-} from '../../editor-runtime-view';
+} from '../../core/view-scope';
+import {
+  subscribeOwnViewReadOnlyChange,
+  flushEditorViewState,
+} from '../../core/view-state';
 import type { AnyEditor } from '../../interfaces/editor';
 import {
   ElementContext,

@@ -18,6 +18,7 @@ import {
   type JsonEditorValue,
   type JsonNode,
   nodeProps,
+  PROPERTY_SECTION_LENGTH,
 } from '../../core/change/tokens';
 import type { DraftGuardReplayOrigin } from '../../core/document-recorder';
 import { getValueRecords, recordOpsBetween } from '../../core/record-store';
@@ -2034,7 +2035,7 @@ export const refuseGridUpdate = ({
       const inserted = sections[section + 1];
 
       if (inserted < 0) {
-        const propsWritten = inserted === -2 ? length : 0;
+        const propsWritten = inserted === PROPERTY_SECTION_LENGTH ? length : 0;
 
         for (let at = from; at < from + propsWritten; at += 1) {
           const range = stored.nodeStartingAt(at);

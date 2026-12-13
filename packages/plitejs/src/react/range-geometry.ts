@@ -5,8 +5,8 @@ import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
 } from '../core/editor-runtime';
-import { subscribeEditorViewState } from '../core/public-state';
 import { readMountedRootViewEditors } from '../core/root-target';
+import { subscribeEditorViewState } from '../core/view-state';
 import {
   createViewportRect,
   DOMEditor,

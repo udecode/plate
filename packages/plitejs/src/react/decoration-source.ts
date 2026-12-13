@@ -26,8 +26,8 @@ import {
 } from '../core/commit';
 import { withDocumentViewRead } from '../core/document-view-read';
 import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
+import { getSnapshotVersion } from '../core/owner-store';
 import { toPublicRoot } from '../core/public-root';
-import { getSnapshotVersion } from '../core/public-state';
 import { getReaderRange } from '../internal/root-location';
 import {
   type CompiledNodeDecoration,

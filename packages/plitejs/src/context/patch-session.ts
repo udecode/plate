@@ -68,8 +68,10 @@ export const createStructuralPatchSession = (
 
   const emit = (next: StructuralPatchSessionSnapshot): void => {
     current = next;
-    for (const listener of listeners) {
-      listener(current);
+    for (const listener of [...listeners]) {
+      if (listeners.has(listener)) {
+        listener(current);
+      }
     }
   };
 

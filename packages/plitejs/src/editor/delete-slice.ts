@@ -1,26 +1,23 @@
 import { createScopedAnchor } from '../core/anchor';
 import { dispatchCommand } from '../core/command-registry';
+import { getSetSite, withEditorUpdateRootScope } from '../core/draft-selection';
 import { editorCommands } from '../core/editor-commands';
-import {
-  getActiveEditorTransaction,
-  getEditorStateView,
-  getEditorUpdateRoot,
-  getSetSite,
-  runEditorTransaction,
-  withEditorUpdateRootScope,
-} from '../core/public-state';
+import { getRuntimeActiveTransaction as getActiveEditorTransaction } from '../core/editor-runtime';
+import { void as editorVoid } from '../core/editor-static-api';
+import { getEditorUpdateRoot } from '../core/owner-store';
 import { refuseCrossing } from '../core/set-root';
+import { getEditorStateView } from '../core/state-view';
+import { runEditorTransaction } from '../core/transaction-runner';
 import { preservesSelectionForExplicitTarget } from '../core/update-root-selection';
 import {
   canApplyRawWholeBlockLanding,
   readWholeBlockLanding,
   writeWholeBlockLanding,
 } from '../core/whole-block-landing';
-import {
-  type AnyEditor,
-  type EditorSliceDeletionOptions,
-  type EditorStaticApi,
-  void as editorVoid,
+import type {
+  AnyEditor,
+  EditorSliceDeletionOptions,
+  EditorStaticApi,
 } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
 import type { Point } from '../interfaces/point';

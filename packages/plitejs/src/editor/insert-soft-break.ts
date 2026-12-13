@@ -1,21 +1,19 @@
 import {
-  getActiveEditorTransaction,
   getCurrentMarks,
-  getEditorStateView,
-  runEditorTransaction,
   setCurrentMarks,
   setTypedMarks,
   withEditorUpdateRootScope,
-} from '../core/public-state';
+} from '../core/draft-selection';
+import { getRuntimeActiveTransaction as getActiveEditorTransaction } from '../core/editor-runtime';
+import { getSelection as editorGetSelection } from '../core/editor-static-api';
+import { getEditorStateView } from '../core/state-view';
+import { runEditorTransaction } from '../core/transaction-runner';
 import {
   canApplyRawWholeBlockLanding,
   readRangeLanding,
   writeWholeBlockLanding,
 } from '../core/whole-block-landing';
-import {
-  type EditorStaticApi,
-  getSelection as editorGetSelection,
-} from '../interfaces/editor';
+import type { EditorStaticApi } from '../interfaces/editor';
 import { RangeApi } from '../interfaces/range';
 import { withoutTypedMarks } from '../transforms-text/insert-text';
 import {

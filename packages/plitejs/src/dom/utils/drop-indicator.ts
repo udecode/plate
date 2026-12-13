@@ -1,4 +1,6 @@
 import type { NodeKey } from '../..';
+import { hasEditorRuntime } from '../../core/editor-runtime';
+import { notifyObservers } from '../../core/lifecycle-error';
 
 /** Where a block drop would land in one view, with the line to paint. */
 export type DropIndicator = Readonly<{
@@ -52,7 +54,20 @@ export const publishDropIndicator = (
   entry.value = value;
   if (value) PAINTED.add(view);
   else PAINTED.delete(view);
-  for (const listener of entry.listeners) listener();
+  if (hasEditorRuntime(view)) {
+    notifyObservers(view, entry.listeners, 'commit-listener', (listener) => {
+      listener();
+    });
+  } else {
+    for (const listener of [...entry.listeners]) {
+      if (!entry.listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch {
+        // Isolate throwing listeners on non-editor views.
+      }
+    }
+  }
 };
 
 export const clearDropIndicators = () => {

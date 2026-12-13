@@ -1,12 +1,11 @@
 import type { JsonNode } from '../core/change/tokens';
+import { getSetSite } from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
+import { isBlock as editorIsBlock } from '../core/editor-static-api';
+import { getEditorUpdateRoot } from '../core/owner-store';
 import { toPublicRoot } from '../core/public-root';
-import {
-  applyBuiltDocumentChange,
-  getChildList,
-  getEditorUpdateRoot,
-  getSetSite,
-} from '../core/public-state';
+import { getChildList } from '../core/state-live-queries';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { canReplaceChildrenWithText } from '../core/writable-text';
 import { isStructuralEdge, readTextEdge } from '../editor/point';
 import {
@@ -16,7 +15,6 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import { isBlock as editorIsBlock } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
 import { readSharedGridCell } from './delete-text-grid';
 import type { DeleteRangePlan } from './delete-text-plan';

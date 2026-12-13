@@ -32,10 +32,7 @@ import {
   shouldModelOwnPlainVerticalDOMCoveragePlugin,
   shouldModelOwnPlainVerticalLargeDocumentPlugin,
 } from './dom-coverage-vertical-selection';
-import {
-  type EditableDOMRuntime,
-  findMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+import type { EditableDOMRuntime } from './editable-dom-runtime';
 import { prepareEditableKeyDownKernel } from './editing-kernel';
 import {
   isModifierOnlyKeyboardIntent,
@@ -56,6 +53,7 @@ import {
   type NestedEditable,
 } from './interaction-owner';
 import { applyEditableKeyDown } from './keyboard-input-strategy';
+import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { moveByRenderedLines } from './rendered-line-motion';
 import {
   getSnapshot as editorGetSnapshot,

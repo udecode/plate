@@ -1,25 +1,43 @@
 import { createScopedAnchor } from '../core/anchor';
 import { jsonEqual } from '../core/change/json';
 import { refuseTextWriteInStruck } from '../core/content-landing';
+import {
+  getCurrentSelection,
+  getSetSite,
+  withEditorUpdateRootChildren,
+} from '../core/draft-selection';
 import { getEditorSchema } from '../core/editor-runtime';
 import { holdsOneText } from '../core/editor-schema';
+import {
+  above as editorAbove,
+  after as editorAfter,
+  before as editorBefore,
+  first as editorFirst,
+  getChildren as editorGetChildren,
+  hasPath as editorHasPath,
+  isBlock as editorIsBlock,
+  last as editorLast,
+  leaf as editorLeaf,
+  parent as editorParent,
+  point as editorPoint,
+  positions as editorPositions,
+  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
+  string as editorString,
+} from '../core/editor-static-api';
 import {
   hasReadOnlyAncestorOrOwner,
   hasReadOnlyOwnerRoot,
 } from '../core/non-writable';
-import { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 import {
-  applyBuiltDocumentChange,
   getActiveUpdateRoot,
-  getChildList,
-  getCurrentSelection,
   getEditorUpdateRoot,
-  getSetSite,
-  runEditorTransaction,
   withEditorUpdateRoot,
-  withEditorUpdateRootChildren,
-} from '../core/public-state';
+} from '../core/owner-store';
+import { joinKeepsPrefixOccupant } from '../core/prefix-occupant-join';
 import { crossesMembers, refuseCrossing } from '../core/set-root';
+import { getChildList } from '../core/state-live-queries';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import {
   isSelectionInOtherRoot,
   isSelectionInUpdateRoot,
@@ -61,22 +79,6 @@ import {
   TextApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  above as editorAbove,
-  after as editorAfter,
-  before as editorBefore,
-  first as editorFirst,
-  getChildren as editorGetChildren,
-  hasPath as editorHasPath,
-  isBlock as editorIsBlock,
-  last as editorLast,
-  leaf as editorLeaf,
-  parent as editorParent,
-  point as editorPoint,
-  positions as editorPositions,
-  shouldMergeNodesRemovePrevNode as editorShouldMergeNodesRemovePrevNode,
-  string as editorString,
-} from '../interfaces/editor';
 import type { TextMutationMethods } from '../interfaces/transforms/text';
 import { getDefined } from '../internal/get-defined';
 import {
@@ -84,11 +86,9 @@ import {
   withoutUnheldDefaultsBeside,
 } from '../internal/range-text-marks';
 import { getLocationRoot, stripLocationRoots } from '../internal/root-location';
-import {
-  mergeNodes,
-  removeNodes,
-  splitNodesKeepingType,
-} from '../transforms-node';
+import { mergeNodes } from '../transforms-node/merge-nodes';
+import { removeNodes } from '../transforms-node/remove-nodes';
+import { splitNodesKeepingType } from '../transforms-node/split-nodes';
 import { select } from '../transforms-selection/select';
 import {
   getEmptyBlockBesideGrid,

@@ -1,15 +1,13 @@
 import type { RefObject } from 'react';
 
 import { type EditorCommit, SelectionApi } from '../..';
+import { getLastDeliveredCommitVersion } from '../../core/commit-observers';
 import {
   getEditorRuntime,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
-import {
-  flushEditorViewState,
-  getLastDeliveredCommitVersion,
-} from '../../core/public-state';
 import { getPlacementGeneration } from '../../core/view-carets';
+import { flushEditorViewState } from '../../core/view-state';
 import { containsShadowAware } from '../../dom';
 import {
   type DOMRootSelectionExportOptions,

@@ -20,14 +20,14 @@ import {
   hasEditorHistorySessionFlushOwners,
   readEditorHistoryHeadRoots,
   withPreFlushedEditorHistorySession,
-} from '../../core/public-state';
-import { subscribeRootViewPresentation } from '../../core/root-target';
-import type { ViewPresentation } from '../../core/view-presentation';
-import { isComposingKeyEvent } from '../../dom';
+} from '../../core/history-bridge';
 import {
   getEditorHistoryCoordinator,
   subscribeEditorHistoryCoordinator,
-} from '../../editor-runtime-view';
+} from '../../core/history-coordinator';
+import { subscribeRootViewPresentation } from '../../core/root-target';
+import type { ViewPresentation } from '../../core/view-presentation';
+import { isComposingKeyEvent } from '../../dom';
 import type { EditorHistoryFocusPolicy as EditableEditorHistoryFocusPolicy } from '../editable/editable-dom-runtime';
 import {
   getHistoryDirectionFromNativeEvent,

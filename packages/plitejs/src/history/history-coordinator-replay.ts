@@ -1,12 +1,12 @@
-import { MAIN_ROOT_KEY } from '../core/public-root';
 import {
   dispatchMountedEditorHistory,
   hasEditorHistoryRuntime,
   type MountedEditorHistoryOutcome,
   readCoordinatorHistoryReplayContext,
   readEditorHistoryReplayReceipt,
-} from '../core/public-state';
-import { isProposeOnlyView } from '../editor-runtime-view';
+} from '../core/history-bridge';
+import { MAIN_ROOT_KEY } from '../core/public-root';
+import { isProposeOnlyView } from '../core/view-scope';
 import type {
   AnyEditor,
   HistoryReplayOptions,

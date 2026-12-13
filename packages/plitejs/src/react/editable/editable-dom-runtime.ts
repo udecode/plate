@@ -16,26 +16,27 @@ import {
   RangeApi,
   type RootKey,
   type TransferOutcome,
-  type Value,
 } from '../..';
-import { reportEditorLifecycleError } from '../../core/lifecycle-error';
-import { getInstalledPlugin } from '../../core/plugin';
 import {
-  type EditorHistoryReplayReceipt,
-  getMutationVersion,
   type MountedEditorHistoryOutcome,
   readEditorHistoryReplayReceipt,
   registerMountedEditorHistoryBridge,
   withPreFlushedEditorHistorySession,
   withSingleStepHistoryReplay,
-  withUpdateTagContext,
-} from '../../core/public-state';
+} from '../../core/history-bridge';
+import { reportEditorLifecycleError } from '../../core/lifecycle-error';
+import {
+  type EditorHistoryReplayReceipt,
+  getMutationVersion,
+} from '../../core/owner-store';
+import { getInstalledPlugin } from '../../core/plugin';
 import {
   markRootViewUsed,
   readLatestShownWritableRootView,
   readRootContentTarget,
 } from '../../core/root-target';
 import { isModelOnlySelection } from '../../core/selection-protocol';
+import { withUpdateTagContext } from '../../core/transaction-draft';
 import {
   getPlacementGeneration,
   placedSince,
@@ -58,15 +59,12 @@ import {
   type DOMIntegrityMutationOwner,
   type DOMIntegrityRepairEvidence,
   findDOMRootRuntime,
-  findEditorDOMRootRuntime,
   findExternalTextSurface,
   hasComposingForeignSurfaceForRoot,
   isCanonicalDOMTextHostDisplay,
   observeDataTransferInsertion,
   observeRootBoundaryEvent,
   readEditableDOMSelectionEndpoints,
-  resolveDOMReach,
-  resolveDOMTargetView,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowRecordDOMText,
 } from '../../dom/internal';
@@ -147,7 +145,6 @@ import {
   endEditableSelectionUpdate,
   endHiddenAnchorPress,
   endSelectionImport,
-  type EditableInputController,
   exportEditableDOMSelection,
   getDeferredSelectionWriteStatus,
   isSelectionHeldForPendingImport,
@@ -163,6 +160,12 @@ import {
   type EditableTarget,
 } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
+import {
+  EDITABLE_RUNTIMES_BY_EDITOR_OWNER,
+  findMountedEditableDOMRuntime,
+  getMountedEditableDOMRuntimes,
+  markEditableDOMRuntimeInstance,
+} from './mounted-dom-runtimes';
 import {
   dispatchEditableCoordinatedHistory,
   getHistoryRuntime,
@@ -312,10 +315,6 @@ const isPrimaryPointer = (event: { isPrimary?: boolean }) =>
 
 const ELEMENT_NODE = 1;
 
-const EDITABLE_RUNTIMES_BY_EDITOR_OWNER = new WeakMap<
-  object,
-  Set<EditableDOMRuntime>
->();
 const ACTIVE_HISTORY_REPLAYS = new WeakMap<object, number>();
 
 export const isHistoryReplayInFlight = (editor: ReactRuntimeEditor) =>
@@ -382,15 +381,6 @@ export const isEditableDOMSelectionPartial = ({
   return viewportSelection || isRangeAcrossContentRootOwners(editor, selection);
 };
 
-/** Resolve the mounted root runtime that owns a DOM interaction target. */
-export const findMountedEditableDOMRuntime = (
-  node: Node
-): EditableDOMRuntime | null => {
-  const adapter = findDOMRootRuntime(node)?.adapter;
-
-  return adapter instanceof EditableDOMRuntime ? adapter : null;
-};
-
 export const focusPressedView = (target: EventTarget | null | undefined) => {
   const runtime = isDOMNode(target) ? findDOMRootRuntime(target) : null;
   const root = runtime?.rootRef.current;
@@ -450,62 +440,6 @@ export const findFocusedExternalTextRuntime = (
 
   return null;
 };
-
-/** Resolve the connected runtime for a mounted React editor view. */
-export const getMountedEditableDOMRuntimes = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  editor: ReactRuntimeEditor<V, TPlugins>
-): readonly EditableDOMRuntime[] =>
-  [
-    ...(EDITABLE_RUNTIMES_BY_EDITOR_OWNER.get(getEditorRuntimeOwner(editor)) ??
-      []),
-  ].filter((runtime) => runtime.connected && runtime.rootRef.current !== null);
-
-export const getMountedEditableDOMRuntime = <
-  V extends Value,
-  TPlugins extends readonly unknown[],
->(
-  editor: ReactRuntimeEditor<V, TPlugins>,
-  root?: Node
-): EditableDOMRuntime | null => {
-  const owner = root
-    ? findDOMRootRuntime(root)
-    : findEditorDOMRootRuntime(editor);
-  if (
-    owner?.adapter instanceof EditableDOMRuntime &&
-    Object.is(owner.editor, editor)
-  ) {
-    return owner.adapter;
-  }
-
-  const view = root
-    ? resolveDOMTargetView(editor, root)
-    : resolveDOMReach(editor);
-  const reached = getMountedEditableDOMRuntimes(editor).filter((runtime) =>
-    Object.is(runtime.editor, view)
-  );
-
-  if (reached.length <= 1) return reached[0] ?? null;
-
-  return reached.find((runtime) => runtime.lastActive) ?? null;
-};
-
-export const hasMountedEditableCompositionOwner = (
-  editor: ReactRuntimeEditor,
-  excludedInputController: EditableInputController
-) =>
-  [
-    ...(EDITABLE_RUNTIMES_BY_EDITOR_OWNER.get(getEditorRuntimeOwner(editor)) ??
-      []),
-  ].some(
-    (runtime) =>
-      runtime.connected &&
-      runtime.editor === editor &&
-      runtime.inputController !== excludedInputController &&
-      runtime.inputController.state.isComposing
-  );
 
 export const isRuntimeShown = (element: HTMLElement) =>
   !closestShadowAware(element, '[hidden], [inert]') &&
@@ -999,6 +933,7 @@ export class EditableDOMRuntime {
     editor: ReactRuntimeEditor;
     testRootFacts?: DOMRootRuntimeOptions<HTMLDivElement>['testRootFacts'];
   }) {
+    markEditableDOMRuntimeInstance(this);
     ensureMountedEditorHistoryBridgeRegistered();
     this.viewportRuntimeValue = viewportRuntime;
     this.nodeSelectionFocus = nodeSelectionFocus;

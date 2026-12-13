@@ -285,6 +285,65 @@ export const ignoreEditorDraftGuardRefusals = (editor: Editor) => {
 };
 
 /** @internal */
+export type DraftGuardsCheckpoint = Readonly<{
+  hadRefusalsIgnored: boolean;
+  hadReplayOrigin: boolean;
+  prevGuards: ReturnType<typeof DRAFT_GUARDS.get>;
+  prevReplayOrigin: ReturnType<typeof ACTIVE_REPLAY_ORIGIN.get>;
+}>;
+
+/** @internal */
+export const checkpointDraftGuards = (
+  editor: Editor
+): DraftGuardsCheckpoint => {
+  const owner = getEditorRuntimeOwner(editor);
+  const guards = DRAFT_GUARDS.get(owner);
+
+  return {
+    hadRefusalsIgnored: REFUSALS_IGNORED.has(owner),
+    hadReplayOrigin: ACTIVE_REPLAY_ORIGIN.has(owner),
+    prevGuards: guards
+      ? {
+          plain: new Set(guards.plain),
+          recorded: new Set(guards.recorded),
+          transaction: new Set(guards.transaction),
+          transactionGuards: new Set(guards.transactionGuards),
+        }
+      : undefined,
+    prevReplayOrigin: ACTIVE_REPLAY_ORIGIN.get(owner),
+  };
+};
+
+/** @internal */
+export const restoreDraftGuards = (
+  editor: Editor,
+  checkpoint: DraftGuardsCheckpoint
+): void => {
+  const owner = getEditorRuntimeOwner(editor);
+
+  if (checkpoint.hadReplayOrigin) {
+    ACTIVE_REPLAY_ORIGIN.set(owner, checkpoint.prevReplayOrigin ?? null);
+  } else {
+    ACTIVE_REPLAY_ORIGIN.delete(owner);
+  }
+  if (checkpoint.hadRefusalsIgnored) {
+    REFUSALS_IGNORED.add(owner);
+  } else {
+    REFUSALS_IGNORED.delete(owner);
+  }
+  if (checkpoint.prevGuards) {
+    DRAFT_GUARDS.set(owner, {
+      plain: new Set(checkpoint.prevGuards.plain),
+      recorded: new Set(checkpoint.prevGuards.recorded),
+      transaction: new Set(checkpoint.prevGuards.transaction),
+      transactionGuards: new Set(checkpoint.prevGuards.transactionGuards),
+    });
+  } else {
+    DRAFT_GUARDS.delete(owner);
+  }
+};
+
+/** @internal */
 export const isolateEditorTransactionDraftGuards = <T>(
   editor: Editor,
   fn: () => T

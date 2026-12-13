@@ -1,4 +1,4 @@
-import { withTransactionSpecDraftRead } from '../core/public-state';
+import { withTransactionSpecDraftRead } from '../core/draft-selection';
 import type {
   Descendant,
   Editor,

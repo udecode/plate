@@ -1,16 +1,14 @@
 import { createScopedAnchor } from '../core/anchor';
 import {
-  applyBuiltDocumentChange,
-  runEditorTransaction,
-} from '../core/public-state';
+  getChildren as editorGetChildren,
+  isBlock as editorIsBlock,
+} from '../core/editor-static-api';
+import { runEditorTransaction } from '../core/transaction-runner';
+import { applyBuiltDocumentChange } from '../core/transaction-step';
 import { node as getNode } from '../editor/node';
 import { nodes as getNodes } from '../editor/nodes';
 import { LocationApi, NodeApi, SelectionApi } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  isBlock as editorIsBlock,
-} from '../interfaces/editor';
 import { PathApi } from '../interfaces/path';
 import type {
   NodeMoveNodesOptions,

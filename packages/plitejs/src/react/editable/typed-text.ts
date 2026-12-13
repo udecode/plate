@@ -12,7 +12,7 @@ import {
   getEditorCommitValue,
 } from '../../core/commit';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { getSnapshotVersion } from '../../core/public-state';
+import { getSnapshotVersion } from '../../core/owner-store';
 import type {
   AnyEditor,
   Editor,
@@ -20,8 +20,8 @@ import type {
   Value,
 } from '../../interfaces/editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-import { getMountedEditableDOMRuntimes } from './editable-dom-runtime';
 import type { EditableInputController } from './input-state';
+import { getMountedEditableDOMRuntimes } from './mounted-dom-runtimes';
 
 /** Text a mounted Editable committed with typing intent. */
 export type TypedText = Readonly<{

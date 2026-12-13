@@ -4,7 +4,7 @@ import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   findMountedEditableDOMRuntime,
   getMountedEditableDOMRuntime,
-} from './editable-dom-runtime';
+} from './mounted-dom-runtimes';
 
 export type ModelSelectionDOMPoint = {
   node: globalThis.Node;
