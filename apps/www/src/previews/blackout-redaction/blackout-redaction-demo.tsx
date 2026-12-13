@@ -3,9 +3,10 @@
 import { cn } from 'cn';
 import {
   HighlighterIcon,
+  LockIcon,
   MousePointer2Icon,
   RotateCcwIcon,
-  LockIcon,
+  ScanIcon,
 } from 'lucide-react';
 import type { Value } from 'platejs';
 import { InkPlugin } from 'platejs/ink/react';
@@ -39,13 +40,15 @@ import {
   BlackoutClientView,
   BlackoutExportPopover,
   BlackoutMarkerController,
-  BlackoutPiiButton,
+  BlackoutPiiPanel,
   BlackoutRedactionKit,
+  BlackoutScanHighlightPlugin,
+  useBlackoutPiiScan,
   useBlackoutSummary,
 } from './blackout-redaction';
 
 const SHEET_CLASS =
-  'mx-auto max-w-2xl px-6 pt-14 pb-24 text-[16px] leading-[1.8] sm:px-12 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2+p]:mb-7 [&_h2+p]:text-sm [&_h2+p]:text-muted-foreground [&_p]:mb-4';
+  'mx-auto max-w-2xl px-5 pt-12 pb-16 text-[15px] leading-[1.65] sm:px-12 sm:pt-14 sm:pb-24 sm:text-[16px] sm:leading-[1.8] [&_h2]:mt-0 [&_h2]:mb-1 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:text-2xl [&_h2+*]:mb-4 [&_h2+*]:text-sm [&_h2+*]:text-muted-foreground sm:[&_h2+*]:mb-6 [&_h2~*+*]:mb-2.5 sm:[&_h2~*+*]:mb-3.5 [&_[data-slate-node="text"]:not(:only-child)_[data-redacted="true"]]:mx-0.5';
 
 const paragraph = (
   id: string,
@@ -66,7 +69,7 @@ const createInitialValue = (): Value => [
   },
   paragraph(
     'offer-meta',
-    'Meridian Labs, Inc. · San Francisco, CA · December 3, 2026'
+    'Meridian\u00A0Labs · San\u00A0Francisco,\u00A0CA · Dec\u00A03,\u00A02026'
   ),
   paragraph(
     'offer-role',
@@ -77,13 +80,13 @@ const createInitialValue = (): Value => [
     'Your annual base salary will be $285,000, paid semi-monthly, alongside a one-time signing bonus of $45,000 payable on your first payroll cycle. Subject to Board approval, you will receive 140,000 stock options (0.35% fully diluted) vesting over four years.'
   ),
   paragraph(
-    'offer-onboarding',
-    'To complete onboarding verification, please confirm your personal email maya.chen@proton.me, direct line +1 (415) 555-0192, and tax identifier 194-82-4821 through our encrypted HR portal. Your first payroll wire goes to IBAN DE89 3704 0044 0532 0130 00 once verified.'
-  ),
-  paragraph(
     'offer-internal',
     'Internal Comp Note: Board approved up to $315,000 base ceiling and accelerated 6-month cliff if candidate pushes back on Series B dilution.',
     true
+  ),
+  paragraph(
+    'offer-onboarding',
+    'To complete onboarding verification, please confirm your personal email maya.chen@proton.me, direct line +1 (415) 555-0192, and tax identifier 194-82-4821 through our encrypted HR portal. Your first payroll wire goes to IBAN DE89 3704 0044 0532 0130 00 once verified.'
   ),
   paragraph(
     'offer-counsel',
@@ -128,9 +131,13 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
   const editor = useEditor();
   const marking = useViewStore(InkPlugin, (state) => state.tool !== null);
   const [view, setView] = React.useState<'author' | 'client'>('author');
-  const [drawn, setDrawn] = React.useState(false);
+  const [interacted, setInteracted] = React.useState(false);
+  const [scanOpen, setScanOpen] = React.useState(false);
+  const [hoveredSpanId, setHoveredSpanId] = React.useState<string | null>(null);
+  const scan = useBlackoutPiiScan();
   const summary = useBlackoutSummary();
   const redactions = summary.redactedSpanCount + summary.droppedBlockCount;
+  const showingScan = scanOpen && view === 'author';
 
   // Arm the marker on first paint so a pencil, trackpad, mouse, or finger
   // drag blacks out text on first contact.
@@ -141,69 +148,103 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
     ink.api.setFingerDraws(true);
   }, [editor]);
 
+  React.useEffect(() => {
+    editor
+      .plugin(BlackoutScanHighlightPlugin)
+      .api.setHighlight(showingScan, scan.active, hoveredSpanId);
+  }, [editor, hoveredSpanId, scan.active, showingScan]);
+
   const setMarker = (on: boolean) => {
     editor.plugin(InkPlugin).api.setTool(on ? BLACKOUT_MARKER_TOOL : null);
   };
 
   return (
     <>
-      <FixedToolbar className="h-11 justify-start gap-0.5 rounded-none border-b px-1.5 sm:gap-1 sm:px-3">
-        <ToolbarGroup>
-          <ToolbarButton
-            className="gap-1.5 px-1.5 text-xs font-medium sm:px-2"
-            disabled={view === 'client'}
-            onClick={() => setMarker(true)}
-            pressed={marking}
-            tooltip="Marker"
-          >
-            <HighlighterIcon className="size-3.5" />
-            <span className="hidden sm:inline">Marker</span>
-          </ToolbarButton>
-          <ToolbarButton
-            className="gap-1.5 px-1.5 text-xs font-medium sm:px-2"
-            disabled={view === 'client'}
-            onClick={() => setMarker(false)}
-            pressed={!marking}
-            tooltip="Select · click a bar to unredact"
-          >
-            <MousePointer2Icon className="size-3.5" />
-            <span className="hidden sm:inline">Select</span>
-          </ToolbarButton>
-        </ToolbarGroup>
+      <FixedToolbar className="h-12 justify-start gap-0.5 rounded-none border-b px-1.5 sm:h-11 sm:gap-1 sm:px-3">
+        <fieldset className="contents" disabled={view === 'client'}>
+          <ToolbarGroup>
+            <ToolbarButton
+              className="size-10 gap-1.5 p-0 text-xs font-medium sm:h-7 sm:w-auto sm:px-2"
+              disabled={view === 'client'}
+              onClick={() => setMarker(true)}
+              pressed={view === 'author' && marking}
+              tooltip="Marker"
+            >
+              <HighlighterIcon className="size-3.5" />
+              <span className="hidden sm:inline">Marker</span>
+            </ToolbarButton>
+            <ToolbarButton
+              className="size-10 gap-1.5 p-0 text-xs font-medium sm:h-7 sm:w-auto sm:px-2"
+              disabled={view === 'client'}
+              onClick={() => setMarker(false)}
+              pressed={view === 'author' && !marking}
+              tooltip="Select · click a bar to unredact"
+            >
+              <MousePointer2Icon className="size-3.5" />
+              <span className="hidden sm:inline">Select</span>
+            </ToolbarButton>
+          </ToolbarGroup>
 
-        <ToolbarGroup>
-          <UndoToolbarButton aria-label="Undo" />
-          <RedoToolbarButton
-            aria-label="Redo"
-            className="hidden sm:inline-flex"
-          />
-          <BlackoutPiiButton />
-        </ToolbarGroup>
+          <ToolbarGroup>
+            <UndoToolbarButton
+              aria-label="Undo"
+              className="hidden sm:inline-flex"
+            />
+            <RedoToolbarButton
+              aria-label="Redo"
+              className="hidden sm:inline-flex"
+            />
+            <ToolbarButton
+              aria-expanded={showingScan}
+              aria-label="Scan for PII & privilege"
+              className="h-10 gap-1.5 px-2.5 text-xs font-medium sm:h-7 sm:px-2"
+              disabled={view === 'client'}
+              onClick={() => setScanOpen((open) => !open)}
+              pressed={showingScan}
+            >
+              <ScanIcon className="size-3.5" />
+              <span className="hidden md:inline">Scan PII & privilege</span>
+              <span className="md:hidden">Scan</span>
+              {scan.active.length > 0 && (
+                <span className="rounded-full bg-amber-500/15 px-1.5 text-xs font-semibold text-amber-700 tabular-nums dark:text-amber-300">
+                  {scan.active.length}
+                </span>
+              )}
+            </ToolbarButton>
+          </ToolbarGroup>
+        </fieldset>
 
-        <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <div className="ms-auto flex shrink-0 items-center gap-1 sm:gap-2">
+          <span
+            className="hidden min-w-[4.75rem] text-right text-xs text-muted-foreground tabular-nums md:inline"
+            data-slot="blackout-redaction-count"
+          >
+            {redactions} redacted
+          </span>
           <div
             aria-label="Document view"
-            className="flex items-center rounded-full border bg-muted/60 p-0.5 text-xs font-medium sm:p-1"
+            className="flex h-10 items-center rounded-md border bg-muted/60 p-0.5 text-xs font-medium sm:h-7"
             role="group"
           >
             {(['author', 'client'] as const).map((option) => (
               <button
                 aria-pressed={view === option}
                 className={cn(
-                  'inline-flex h-6 items-center gap-1 rounded-full px-2 text-muted-foreground transition-colors sm:gap-1.5 sm:px-2.5',
+                  'inline-flex h-full items-center rounded-[calc(var(--radius-md)-2px)] px-2.5 text-muted-foreground transition-colors',
                   view === option &&
-                    'bg-background text-foreground shadow-sm ring-1 ring-border'
+                    'bg-background text-foreground shadow-xs ring-1 ring-border/70'
                 )}
                 key={option}
-                onClick={() => setView(option)}
+                onClick={() => {
+                  setView(option);
+                  if (option === 'client') {
+                    setScanOpen(false);
+                    setHoveredSpanId(null);
+                  }
+                }}
                 type="button"
               >
                 {option === 'author' ? 'Author' : 'Client'}
-                {option === 'author' && redactions > 0 && (
-                  <span className="hidden rounded-full bg-zinc-950 px-1.5 text-[10px] text-zinc-100 tabular-nums sm:inline-flex dark:bg-zinc-100 dark:text-zinc-900">
-                    {redactions}
-                  </span>
-                )}
               </button>
             ))}
           </div>
@@ -219,43 +260,63 @@ function BlackoutWorkspace({ onReset }: { onReset: () => void }) {
         </div>
       </FixedToolbar>
 
-      <div className="relative min-h-0 min-w-0 flex-1">
-        <EditorFrame className="h-full">
-          <EditorContainer className="bg-background">
-            {view === 'author' ? (
-              <>
-                <Editor
-                  aria-label="Offer letter"
-                  className={SHEET_CLASS}
-                  variant="none"
-                />
-                <BlackoutMarkerController onRedact={() => setDrawn(true)} />
-              </>
-            ) : (
-              <BlackoutClientView className={SHEET_CLASS} />
-            )}
-          </EditorContainer>
-        </EditorFrame>
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
+          <EditorFrame className="h-full">
+            <EditorContainer className="bg-background">
+              {view === 'author' ? (
+                <>
+                  <Editor
+                    aria-label="Offer letter"
+                    className={SHEET_CLASS}
+                    variant="none"
+                  />
+                  <BlackoutMarkerController
+                    onRedact={() => setInteracted(true)}
+                  />
+                </>
+              ) : (
+                <BlackoutClientView className={SHEET_CLASS} />
+              )}
+            </EditorContainer>
+          </EditorFrame>
 
-        {view === 'client' ? (
-          <span
-            aria-live="polite"
-            className="pointer-events-none absolute top-3 left-1/2 z-30 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-background/95 px-3 py-1 text-xs font-medium whitespace-nowrap text-emerald-700 shadow-sm backdrop-blur-md dark:text-emerald-300"
-            data-slot="blackout-status"
-          >
-            <LockIcon className="size-3.5" />
-            Client view · {summary.ok ? '0' : 'some'} sensitive bytes ·{' '}
-            {summary.droppedBlockCount}{' '}
-            {summary.droppedBlockCount === 1 ? 'block' : 'blocks'} hidden
-          </span>
-        ) : marking && !drawn ? (
-          <span
-            className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-foreground/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-background shadow-sm"
-            data-slot="blackout-status"
-          >
-            Drag marker across sensitive lines
-          </span>
-        ) : null}
+          {view === 'client' ? (
+            <span
+              aria-live="polite"
+              className="pointer-events-none absolute top-3 left-1/2 z-30 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-background/95 px-3 py-1 text-xs font-medium whitespace-nowrap text-emerald-700 shadow-sm backdrop-blur-md dark:text-emerald-300"
+              data-slot="blackout-status"
+            >
+              <LockIcon className="size-3.5" />
+              Client view · {summary.ok ? '0' : 'some'} sensitive bytes ·{' '}
+              {summary.droppedBlockCount}{' '}
+              {summary.droppedBlockCount === 1 ? 'block' : 'blocks'} hidden
+            </span>
+          ) : marking && !interacted && !showingScan ? (
+            <span
+              className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full bg-foreground/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-background shadow-sm"
+              data-slot="blackout-status"
+            >
+              <span className="hidden sm:inline">
+                Drag marker across sensitive lines
+              </span>
+              <span className="sm:hidden">Tap Scan to find PII</span>
+            </span>
+          ) : null}
+        </div>
+
+        {showingScan && (
+          <BlackoutPiiPanel
+            className="absolute inset-x-3 top-3 z-40 max-h-[calc(100%-1.5rem)] rounded-lg border bg-popover shadow-lg lg:static lg:inset-auto lg:z-auto lg:max-h-none lg:w-80 lg:shrink-0 lg:rounded-none lg:border-0 lg:border-l lg:bg-background lg:shadow-none"
+            onClose={() => {
+              setScanOpen(false);
+              setHoveredSpanId(null);
+            }}
+            onHoverSpan={setHoveredSpanId}
+            onRedact={() => setInteracted(true)}
+            scan={scan}
+          />
+        )}
       </div>
     </>
   );

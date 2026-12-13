@@ -10,7 +10,14 @@ import {
   ScanIcon,
   XIcon,
 } from 'lucide-react';
-import { createEditor, type EditorDocumentValue, NodeApi } from 'platejs';
+import {
+  createEditor,
+  type Decoration,
+  definePlugin,
+  type EditorDocumentValue,
+  NodeApi,
+  TextApi,
+} from 'platejs';
 import type { InkMark } from 'platejs/ink';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
@@ -109,7 +116,7 @@ export function RedactionLeaf(props: EditorLeafProps<typeof RedactionPlugin>) {
         title: selecting ? 'Click to unredact' : undefined,
       }}
       className={cn(
-        'rounded-[3px] bg-zinc-950 px-1 py-px text-zinc-400/70 transition-colors hover:bg-zinc-900 hover:text-zinc-200 dark:bg-zinc-900 dark:text-zinc-400/80 dark:ring-1 dark:ring-zinc-700/80 dark:hover:text-zinc-100',
+        'rounded-[3px] bg-zinc-950 px-1 py-px text-transparent transition-colors [box-decoration-break:clone] selection:bg-zinc-700 selection:text-zinc-100 hover:bg-zinc-900 hover:text-zinc-200 dark:bg-zinc-100 dark:text-transparent dark:hover:bg-zinc-200 dark:hover:text-zinc-900',
         selecting && 'cursor-pointer'
       )}
     >
@@ -126,7 +133,7 @@ export function RedactionStaticLeaf(
     <EditorStaticLeaf
       {...props}
       attributes={{ ...props.attributes, 'data-redacted': 'true' }}
-      className="inline-flex items-center rounded-[3px] bg-zinc-950 px-1.5 py-0.5 align-baseline font-mono text-[10px] font-semibold tracking-[0.12em] text-zinc-400 select-none dark:bg-zinc-100 dark:text-zinc-900"
+      className="mx-0.5 inline-flex items-center rounded-[3px] bg-zinc-950 px-1.5 py-0.5 align-baseline font-mono text-[10px] font-semibold tracking-[0.12em] text-zinc-400 select-none dark:bg-zinc-100 dark:text-zinc-900"
     >
       {props.children}
     </EditorStaticLeaf>
@@ -153,9 +160,121 @@ export function BlackoutInkLayer(props: { children: React.ReactNode }) {
   );
 }
 
+/** Highlights pending PII and privilege spans directly on the document while reviewing. */
+export const BlackoutScanHighlightPlugin = definePlugin(
+  'blackoutScanHighlight',
+  {
+    api: ({ store }) => ({
+      setHighlight: (
+        visible: boolean,
+        spans: readonly SensitiveSpan[],
+        activeId: string | null = null
+      ) => {
+        store.set({ activeId, spans, visible });
+      },
+    }),
+    decorate: {
+      attributes: ({ decoration }) => {
+        const highRisk =
+          decoration.attributes?.['data-blackout-risk'] === 'high';
+        const active =
+          decoration.attributes?.['data-blackout-active'] !== undefined;
+
+        if (highRisk) {
+          return {
+            className: cn(
+              'rounded-[3px] bg-rose-500/12 underline decoration-rose-500/75 decoration-dashed underline-offset-4 transition-colors dark:bg-rose-500/20',
+              active &&
+                'bg-rose-500/24 ring-1 ring-rose-500/60 dark:bg-rose-500/32'
+            ),
+          };
+        }
+
+        return {
+          className: cn(
+            'rounded-[3px] bg-amber-500/14 underline decoration-amber-500/75 decoration-dashed underline-offset-4 transition-colors dark:bg-amber-500/22',
+            active &&
+              'bg-amber-500/28 ring-1 ring-amber-500/65 dark:bg-amber-500/36'
+          ),
+        };
+      },
+      observe: ({ refresh, store }) =>
+        store.subscribe(() => refresh({ nodeKeys: 'all' })),
+      read: ({ editor, entry: [node, path], store }) => {
+        if (
+          !TextApi.isText(node) ||
+          !store.get('visible') ||
+          node[REDACTION_MARK]
+        ) {
+          return [];
+        }
+
+        const spans = store.get('spans');
+
+        if (spans.length === 0 || path.length < 2) return [];
+
+        const block = editor.read.value().children[path[0]];
+
+        if (!block || !('id' in block) || typeof block.id !== 'string') {
+          return [];
+        }
+
+        const blockSpans = spans.filter((span) => span.blockId === block.id);
+
+        if (blockSpans.length === 0) return [];
+
+        let leafStart = 0;
+
+        for (const [leaf] of NodeApi.texts(block)) {
+          if (leaf === node) break;
+          leafStart += leaf.text.length;
+        }
+
+        const leafEnd = leafStart + node.text.length;
+        const activeId = store.get('activeId');
+        const decorations: Decoration[] = [];
+
+        for (const span of blockSpans) {
+          const start = Math.max(leafStart, span.start) - leafStart;
+          const end = Math.min(leafEnd, span.end) - leafStart;
+
+          if (end <= start) continue;
+
+          decorations.push({
+            attributes: {
+              'data-blackout-active': activeId === span.id ? '' : undefined,
+              'data-blackout-risk': HIGH_RISK_KINDS.has(span.kind)
+                ? 'high'
+                : 'standard',
+            },
+            key: `${span.id}:${path.join(',')}:${start}-${end}`,
+            range: {
+              anchor: { offset: start, path },
+              focus: { offset: end, path },
+            },
+          });
+        }
+
+        return decorations;
+      },
+      static: false,
+    },
+    initialState: (): {
+      activeId: string | null;
+      spans: readonly SensitiveSpan[];
+      visible: boolean;
+    } => ({
+      activeId: null,
+      spans: [],
+      visible: false,
+    }),
+  }
+);
+
 /** Redaction mark plus the black-marker ink layer, without the ink dock. */
 export const BlackoutRedactionKit = [
   RedactionPlugin.configure({ component: RedactionLeaf }),
+  BlackoutScanHighlightPlugin,
   InkPlugin.configure({ slots: { wrapContent: BlackoutInkLayer } }),
 ];
 
@@ -352,7 +471,7 @@ export function BlackoutExportPopover() {
       <PopoverTrigger asChild>
         <ToolbarButton
           aria-label="Clean export"
-          className="gap-1.5 px-2 text-xs font-medium"
+          className="size-10 gap-1.5 p-0 text-xs font-medium sm:h-7 sm:w-auto sm:px-2"
         >
           <LockIcon className="size-3.5" />
           <span className="hidden sm:inline">Clean export</span>
@@ -398,8 +517,8 @@ export function BlackoutExportPopover() {
           </Button>
         </div>
         <p className="text-muted-foreground">
-          Business sync applies this policy with computeRedactionPlan before
-          bytes leave the server, and the verify command checks it in CI.
+          Server-side sync enforces this redaction policy before bytes leave the
+          server, and CI verification checks for zero leaks.
         </p>
       </PopoverContent>
     </Popover>
@@ -469,16 +588,20 @@ const mergeProposals = (
 function PiiProposalRow({
   onAccept,
   onDismiss,
+  onHover,
   span,
 }: {
   onAccept: () => void;
   onDismiss: () => void;
+  onHover?: (id: string | null) => void;
   span: SensitiveSpan;
 }) {
   return (
     <li
       className="flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60"
       data-slot="blackout-pii-item"
+      onPointerEnter={() => onHover?.(span.id)}
+      onPointerLeave={() => onHover?.(null)}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -487,7 +610,7 @@ function PiiProposalRow({
               'rounded px-1.5 py-px text-xs font-medium',
               HIGH_RISK_KINDS.has(span.kind)
                 ? 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
-                : 'bg-muted text-foreground/80'
+                : 'bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
             )}
           >
             {SENSITIVE_LABELS[span.kind]}
@@ -510,17 +633,20 @@ function PiiProposalRow({
         <span className="truncate font-mono text-xs text-foreground">
           {span.text}
         </span>
-        <span className="truncate text-xs text-muted-foreground">
+        <span className="line-clamp-2 text-xs text-muted-foreground">
           {span.rationale}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1 pt-0.5">
         <Button
           aria-label={`Redact ${span.text}`}
-          className="size-7 bg-zinc-950 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+          className="size-7 text-foreground"
+          onBlur={() => onHover?.(null)}
           onClick={onAccept}
+          onFocus={() => onHover?.(span.id)}
           size="icon-xs"
           title="Redact"
+          variant="outline"
         >
           <CheckIcon className="size-3.5" />
         </Button>
@@ -539,17 +665,9 @@ function PiiProposalRow({
   );
 }
 
-/**
- * Toolbar popover that reviews PII and privilege proposals one by one: each
- * accept is one undoable transaction and a dismiss never touches the document.
- */
-export function BlackoutPiiButton({
-  aiScanner,
-}: {
-  aiScanner?: SensitiveAiScanner;
-} = {}) {
+/** Reactive PII & privilege scan state shared by the toolbar trigger and inspector panel. */
+export function useBlackoutPiiScan(aiScanner?: SensitiveAiScanner) {
   const editor = useEditor();
-  const [open, setOpen] = React.useState(false);
   const [aiSpans, setAiSpans] = React.useState<readonly SensitiveSpan[]>([]);
   const [aiStatus, setAiStatus] = React.useState<'error' | 'idle' | 'scanning'>(
     'idle'
@@ -565,7 +683,10 @@ export function BlackoutPiiButton({
     () => mergeProposals(value, aiSpans),
     [value, aiSpans]
   );
-  const active = proposals.filter((span) => !dismissed.has(span.id));
+  const active = React.useMemo(
+    () => proposals.filter((span) => !dismissed.has(span.id)),
+    [dismissed, proposals]
+  );
   const dismissedCount = proposals.length - active.length;
 
   React.useEffect(() => () => abortRef.current?.abort(), []);
@@ -598,133 +719,229 @@ export function BlackoutPiiButton({
 
   const restoreDismissed = () => setDismissed(new Set());
 
+  const redactOne = (span: SensitiveSpan) => {
+    redactSensitiveSpans(editor, [span]);
+  };
+
+  const redactAll = () => {
+    redactSensitiveSpans(editor, active);
+  };
+
+  return {
+    active,
+    aiScanner,
+    aiStatus,
+    dismiss,
+    dismissedCount,
+    redactAll,
+    redactOne,
+    restoreDismissed,
+    runAiScan,
+  };
+}
+
+/** Side-docked on desktop, floating card on mobile; keeps the document readable while reviewing. */
+export function BlackoutPiiPanel({
+  className,
+  onClose,
+  onHoverSpan,
+  onRedact,
+  scan,
+}: {
+  className?: string;
+  onClose?: () => void;
+  onHoverSpan?: (id: string | null) => void;
+  onRedact?: () => void;
+  scan: ReturnType<typeof useBlackoutPiiScan>;
+}) {
   return (
-    <Popover onOpenChange={setOpen} open={open}>
+    <aside
+      aria-label="PII & privilege scan"
+      className={cn('flex flex-col text-xs', className)}
+      data-slot="blackout-pii"
+    >
+      <div
+        className="flex items-center gap-2 border-b px-3 py-2.5"
+        data-slot="blackout-pii-header"
+      >
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-semibold">PII & privilege scan</span>
+          <span aria-live="polite" className="text-muted-foreground">
+            {scan.aiStatus === 'error'
+              ? 'AI scan failed · showing offline findings'
+              : `${scan.active.length} pending`}
+          </span>
+        </div>
+        {scan.dismissedCount > 0 && scan.active.length > 0 && (
+          <Button
+            className="text-muted-foreground"
+            onClick={scan.restoreDismissed}
+            size="xs"
+            variant="ghost"
+          >
+            <RotateCcwIcon />
+            Restore {scan.dismissedCount}
+          </Button>
+        )}
+        {scan.aiScanner && (
+          <Button
+            disabled={scan.aiStatus === 'scanning'}
+            onClick={scan.runAiScan}
+            size="xs"
+            variant="outline"
+          >
+            <PlateAiIcon
+              state={
+                scan.aiStatus === 'scanning'
+                  ? 'thinking'
+                  : scan.aiStatus === 'error'
+                    ? 'blocked'
+                    : 'idle'
+              }
+            />
+            {scan.aiStatus === 'scanning' ? 'Scanning…' : 'Run AI scan'}
+          </Button>
+        )}
+        {onClose && (
+          <Button
+            aria-label="Close scan panel"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            onClick={onClose}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
+      {scan.active.length === 0 ? (
+        <div
+          className="flex flex-1 flex-col items-center justify-center gap-1.5 px-4 py-6 text-center"
+          data-slot="blackout-pii-empty"
+        >
+          <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+            <CheckIcon className="size-4" />
+          </span>
+          <p className="text-sm font-medium">Nothing left to review</p>
+          <p className="text-muted-foreground">
+            {scan.dismissedCount > 0
+              ? `${scan.dismissedCount} dismissed ${scan.dismissedCount === 1 ? 'finding stays' : 'findings stay'} visible.`
+              : 'Every detected span is blacked out.'}
+          </p>
+          {scan.dismissedCount > 0 && (
+            <Button
+              className="mt-1"
+              onClick={scan.restoreDismissed}
+              size="xs"
+              variant="outline"
+            >
+              <RotateCcwIcon />
+              Restore dismissed
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ul
+          className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5"
+          data-slot="blackout-pii-list"
+        >
+          {scan.active.map((span) => (
+            <PiiProposalRow
+              key={span.id}
+              onAccept={() => {
+                scan.redactOne(span);
+                onHoverSpan?.(null);
+                onRedact?.();
+              }}
+              onDismiss={() => {
+                scan.dismiss(span.id);
+                onHoverSpan?.(null);
+              }}
+              onHover={onHoverSpan}
+              span={span}
+            />
+          ))}
+        </ul>
+      )}
+
+      <div
+        className="flex items-center gap-2 border-t px-3 py-2.5"
+        data-slot="blackout-pii-footer"
+      >
+        <span className="flex-1 text-muted-foreground">Undoable (⌘Z)</span>
+        <Button
+          disabled={scan.active.length === 0}
+          onClick={() => {
+            scan.redactAll();
+            onHoverSpan?.(null);
+            onRedact?.();
+            onClose?.();
+          }}
+          size="sm"
+        >
+          Redact all ({scan.active.length})
+        </Button>
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * Toolbar popover that reviews PII and privilege proposals one by one: each
+ * accept is one undoable transaction and a dismiss never touches the document.
+ */
+export function BlackoutPiiButton({
+  aiScanner,
+  disabled,
+  onOpenChange,
+  onRedact,
+}: {
+  aiScanner?: SensitiveAiScanner;
+  disabled?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onRedact?: () => void;
+} = {}) {
+  const [open, setOpen] = React.useState(false);
+  const popoverOpen = open && !disabled;
+  const scan = useBlackoutPiiScan(aiScanner);
+
+  const handleOpenChange = (next: boolean) => {
+    const resolved = !disabled && next;
+
+    setOpen(resolved);
+    onOpenChange?.(resolved);
+  };
+
+  return (
+    <Popover onOpenChange={handleOpenChange} open={popoverOpen}>
       <PopoverTrigger asChild>
         <ToolbarButton
           aria-label="Scan for PII & privilege"
-          className="gap-1.5 px-2 text-xs font-medium"
+          className="h-10 gap-1.5 px-2.5 text-xs font-medium sm:h-7 sm:px-2"
+          disabled={disabled}
         >
           <ScanIcon className="size-3.5" />
           <span className="hidden md:inline">Scan PII & privilege</span>
-          <span className="hidden sm:inline md:hidden">Scan</span>
-          {active.length > 0 && (
+          <span className="md:hidden">Scan</span>
+          {scan.active.length > 0 && (
             <span className="rounded-full bg-amber-500/15 px-1.5 text-xs font-semibold text-amber-700 tabular-nums dark:text-amber-300">
-              {active.length}
+              {scan.active.length}
             </span>
           )}
         </ToolbarButton>
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="flex w-[min(24rem,calc(100vw-1.5rem))] flex-col p-0 text-xs"
+        className="w-[min(24rem,calc(100vw-1.5rem))] p-0"
         collisionPadding={12}
-        data-slot="blackout-pii"
       >
-        <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2.5"
-          data-slot="blackout-pii-header"
-        >
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-sm font-semibold">PII & privilege scan</span>
-            <span aria-live="polite" className="text-muted-foreground">
-              {aiStatus === 'error'
-                ? 'AI scan failed · showing offline findings'
-                : `${active.length} pending`}
-            </span>
-          </div>
-          {dismissedCount > 0 && active.length > 0 && (
-            <Button
-              className="text-muted-foreground"
-              onClick={restoreDismissed}
-              size="xs"
-              variant="ghost"
-            >
-              <RotateCcwIcon />
-              Restore {dismissedCount} dismissed
-            </Button>
-          )}
-          {aiScanner && (
-            <Button
-              disabled={aiStatus === 'scanning'}
-              onClick={runAiScan}
-              size="xs"
-              variant="outline"
-            >
-              <PlateAiIcon
-                state={
-                  aiStatus === 'scanning'
-                    ? 'thinking'
-                    : aiStatus === 'error'
-                      ? 'blocked'
-                      : 'idle'
-                }
-              />
-              {aiStatus === 'scanning' ? 'Scanning…' : 'Run AI scan'}
-            </Button>
-          )}
-        </div>
-
-        {active.length === 0 ? (
-          <div
-            className="flex flex-col items-center gap-1.5 px-4 py-6 text-center"
-            data-slot="blackout-pii-empty"
-          >
-            <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-              <CheckIcon className="size-4" />
-            </span>
-            <p className="text-sm font-medium">Nothing left to review</p>
-            <p className="text-muted-foreground">
-              {dismissedCount > 0
-                ? `${dismissedCount} dismissed ${dismissedCount === 1 ? 'finding stays' : 'findings stay'} visible.`
-                : 'Every detected span is blacked out.'}
-            </p>
-            {dismissedCount > 0 && (
-              <Button
-                className="mt-1"
-                onClick={restoreDismissed}
-                size="xs"
-                variant="outline"
-              >
-                <RotateCcwIcon />
-                Restore dismissed
-              </Button>
-            )}
-          </div>
-        ) : (
-          <ul
-            className="flex max-h-[min(20rem,50vh)] flex-col gap-0.5 overflow-y-auto p-1.5"
-            data-slot="blackout-pii-list"
-          >
-            {active.map((span) => (
-              <PiiProposalRow
-                key={span.id}
-                onAccept={() => redactSensitiveSpans(editor, [span])}
-                onDismiss={() => dismiss(span.id)}
-                span={span}
-              />
-            ))}
-          </ul>
-        )}
-
-        <div
-          className="flex items-center gap-2 border-t px-3 py-2"
-          data-slot="blackout-pii-footer"
-        >
-          <span className="flex-1 text-muted-foreground">
-            Each redaction is undoable (⌘Z)
-          </span>
-          <Button
-            disabled={active.length === 0}
-            onClick={() => {
-              redactSensitiveSpans(editor, active);
-              setOpen(false);
-            }}
-            size="sm"
-          >
-            Redact all ({active.length})
-          </Button>
-        </div>
+        <BlackoutPiiPanel
+          className="max-h-[min(28rem,65vh)]"
+          onClose={() => handleOpenChange(false)}
+          onRedact={onRedact}
+          scan={scan}
+        />
       </PopoverContent>
     </Popover>
   );
