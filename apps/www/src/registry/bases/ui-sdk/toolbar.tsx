@@ -244,7 +244,7 @@ export function ToolbarInput({
     <ToolbarPrimitiveInput
       data-slot="toolbar-input"
       className={cn(
-        'flex h-full min-w-0 bg-transparent text-sm outline-none disabled:pointer-events-none disabled:opacity-50',
+        'flex h-full min-w-0 bg-transparent text-base outline-none disabled:pointer-events-none disabled:opacity-50 sm:text-sm',
         className
       )}
       {...props}

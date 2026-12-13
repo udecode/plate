@@ -3137,6 +3137,7 @@ class RootRecorder {
     plainFrom: number;
     plainTo: number;
   }> | null = null;
+  private readonly filledEmptyTextStarts = new Set<number>();
   private withdrawsWrap = false;
 
   constructor(index: DocumentIndex, options: RecorderOptions) {
@@ -3310,6 +3311,19 @@ class RootRecorder {
 
     for (const group of groups) {
       if (group.kind !== 'replace') continue;
+      const firstToken = group.slice.tokens[0];
+
+      if (firstToken?.kind === 'text' && firstToken.text.length > 0) {
+        const entry = this.index.nodeStartingAt(group.before - 1);
+
+        if (
+          entry?.kind === 'text' &&
+          entry.contentFrom === group.before &&
+          entry.contentTo === group.before
+        ) {
+          this.filledEmptyTextStarts.add(entry.from);
+        }
+      }
       if (this.settlesPlain(group)) {
         settledPlain.add(group);
         plain.set(
@@ -4501,8 +4515,13 @@ class RootRecorder {
     const entry = this.index.nodeStartingAt(at);
 
     // The canonical form drops some keys from an empty text, and a change to
-    // one there would record a suggestion that applies nothing.
-    if (entry && this.index.node(entry.path).text === '') {
+    // one there would record a suggestion that applies nothing. In editing
+    // mode, keep keys when the same step fills that empty text with content.
+    if (
+      entry &&
+      this.index.node(entry.path).text === '' &&
+      !(this.isEditing && this.filledEmptyTextStarts.has(at))
+    ) {
       const parents = entry.path
         .slice(1)
         .map((_, depth) =>

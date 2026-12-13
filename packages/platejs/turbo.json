@@ -6036,6 +6036,7 @@
     "test:partition:standard-basic-nodes": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:authored",
         "source-hash:partition:callout",
         "source-hash:partition:details",
         "source-hash:partition:lock",

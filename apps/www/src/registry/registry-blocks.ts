@@ -114,7 +114,6 @@ export const registryBlocks: Registry['items'] = [
   },
   {
     categories: ['Editors'],
-    dependencies: [],
     description: 'A basic editor',
     files: [
       {
