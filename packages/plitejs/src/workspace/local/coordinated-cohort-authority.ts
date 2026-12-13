@@ -5,7 +5,6 @@ import {
   rebaseDocumentChange,
 } from '../../core/change/document-change';
 import { cloneJson, jsonEqual } from '../../core/change/json';
-import { gridSchemaSpecOf } from '../../core/change/v4/grid';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
@@ -247,18 +246,17 @@ export const createCohortAuthority = async <
     const ed = scratch as unknown as Editor;
 
     try {
-      const compiled = getCompiledEditorSchema(ed);
-      const isSetValued = schemaSetValuedResolver(compiled);
-      const gridSpec = gridSchemaSpecOf(compiled);
+      const isSetValued = schemaSetValuedResolver(getCompiledEditorSchema(ed));
       const accepted = documentChangeBetween(baseDoc, authoritativeDoc, {
         isSetValued,
       });
       const incoming = DocumentChange.fromJSON(incomingChangeJson);
-      const rebased = rebaseDocumentChange(accepted, incoming, baseDoc, {
-        ...SYNC_REBASE,
-        gridSpec,
-        isSetValued,
-      });
+      const rebased = rebaseDocumentChange(
+        accepted,
+        incoming,
+        baseDoc,
+        SYNC_REBASE
+      );
 
       if (rebased.kind === 'pair' && !rebased.b.empty) {
         ed.update(REMOTE_UPDATE, () => {

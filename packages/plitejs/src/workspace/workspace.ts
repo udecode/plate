@@ -1642,8 +1642,7 @@ export const createWorkspaceInternal = <
         const rebasedResult = rebasePendingDocChanges(
           remoteChange,
           entry.confirmedDoc,
-          pendingRefs,
-          schemaContextByDoc.get(entry.id)
+          pendingRefs
         );
         let nextConfirmedDoc: EditorDocumentValue | null = null;
 
@@ -2644,8 +2643,7 @@ export const createWorkspaceInternal = <
                       const rebasedQueued = rebasePendingDocChanges(
                         extraRemote,
                         expectedDoc,
-                        queuedRefs,
-                        schemaContextByDoc.get(op.docId)
+                        queuedRefs
                       );
 
                       if (rebasedQueued !== null) {
@@ -2698,8 +2696,7 @@ export const createWorkspaceInternal = <
                     const rebasedAll = rebasePendingDocChanges(
                       remoteChange,
                       prevAuth,
-                      allPending,
-                      schemaContextByDoc.get(op.docId)
+                      allPending
                     );
 
                     if (rebasedAll !== null) {

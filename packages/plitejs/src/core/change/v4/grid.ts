@@ -126,11 +126,6 @@ const buildTemplateFromPlan = (
   };
 };
 
-const GRID_SCHEMA_SPEC_CACHE = new WeakMap<
-  CompiledEditorSchema,
-  GridSchemaSpec | null
->();
-
 /**
  * Derives a neutral grid specification purely from a compiled editor schema's
  * declared `grid` structures and `defaultPlan`s. Returns `null` when the schema
@@ -141,10 +136,6 @@ const GRID_SCHEMA_SPEC_CACHE = new WeakMap<
 export const gridSchemaSpecOf = (
   schema: CompiledEditorSchema
 ): GridSchemaSpec | null => {
-  if (GRID_SCHEMA_SPEC_CACHE.has(schema)) {
-    return GRID_SCHEMA_SPEC_CACHE.get(schema) ?? null;
-  }
-
   const grids = new Map<string, GridElementSpec>();
   const rows = new Map<string, GridRowSpec>();
   const cells = new Map<string, GridCellSpec>();
@@ -188,11 +179,9 @@ export const gridSchemaSpecOf = (
     }
   }
 
-  const spec = grids.size === 0 ? null : { cells, grids, rows };
+  if (grids.size === 0) return null;
 
-  GRID_SCHEMA_SPEC_CACHE.set(schema, spec);
-
-  return spec;
+  return { cells, grids, rows };
 };
 
 const collectAllIds = (value: JsonEditorValue): Set<string> => {
@@ -954,6 +943,116 @@ export const collectRepairIdsFromSteps = (
   }
 
   return ids;
+};
+
+/**
+ * Remaps all `repair.*` element IDs inside `steps` according to `rename`.
+ *
+ * @internal
+ */
+export const remapRepairIdsInSteps = (
+  steps: readonly V4Step[],
+  rename: ReadonlyMap<string, string>
+): V4Step[] => {
+  if (rename.size === 0) return [...steps];
+
+  const mapId = (id: string) => rename.get(id) ?? id;
+  const mapElementNode = (node: JsonElementNode): JsonElementNode => {
+    const nextId =
+      typeof node.id === 'string' && rename.has(node.id)
+        ? rename.get(node.id)
+        : node.id;
+    let changed = nextId !== node.id;
+    const nextChildren = node.children.map((child) => {
+      if (!isElementNode(child)) return child;
+
+      const mapped = mapElementNode(child);
+
+      if (mapped !== child) changed = true;
+
+      return mapped;
+    });
+
+    return changed
+      ? {
+          ...node,
+          ...(nextId === undefined ? {} : { id: nextId }),
+          children: nextChildren,
+        }
+      : node;
+  };
+  const mapPlace = <
+    T extends Readonly<{ id: string }> | Readonly<{ root: string }>,
+  >(
+    target: T
+  ): T =>
+    'id' in target && rename.has(target.id)
+      ? { ...target, id: mapId(target.id) }
+      : target;
+
+  return steps.map((step): V4Step => {
+    switch (step.op) {
+      case 'insert_node': {
+        return {
+          ...step,
+          node: mapElementNode(step.node),
+          to: mapPlace(step.to),
+        };
+      }
+      case 'move_node': {
+        return {
+          ...step,
+          id: mapId(step.id),
+          to: mapPlace(step.to),
+        };
+      }
+      case 'remove_node':
+      case 'set_props': {
+        return rename.has(step.id) ? { ...step, id: mapId(step.id) } : step;
+      }
+      case 'insert_text':
+      case 'delete_text':
+      case 'format_text': {
+        return rename.has(step.target)
+          ? { ...step, target: mapId(step.target) }
+          : step;
+      }
+      case 'split_node': {
+        return rename.has(step.id) || rename.has(step.newId)
+          ? {
+              ...step,
+              id: mapId(step.id),
+              newId: mapId(step.newId),
+            }
+          : step;
+      }
+      case 'join_nodes': {
+        return rename.has(step.target) || rename.has(step.source)
+          ? {
+              ...step,
+              source: mapId(step.source),
+              target: mapId(step.target),
+            }
+          : step;
+      }
+      case 'wrap_inline': {
+        return rename.has(step.target) ||
+          (typeof step.node.id === 'string' && rename.has(step.node.id))
+          ? {
+              ...step,
+              node: mapElementNode(step.node),
+              target: mapId(step.target),
+            }
+          : step;
+      }
+      case 'unwrap_inline': {
+        return rename.has(step.id) ? { ...step, id: mapId(step.id) } : step;
+      }
+      default: {
+        return step;
+      }
+    }
+  });
 };
 
 /**

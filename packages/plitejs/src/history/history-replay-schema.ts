@@ -2,9 +2,7 @@ import type { DocumentChange } from '../core/change/document-change';
 import type { NodeList } from '../core/change/document-index';
 import type { JsonRecord } from '../core/change/json';
 import type { JsonEditorValue, JsonNode } from '../core/change/tokens';
-import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import { getEditorSchema } from '../core/editor-runtime';
-import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { constructCanonicalDocumentChange } from '../core/representation';
 import type { Descendant, Element } from '../interfaces';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces/editor';
@@ -12,7 +10,6 @@ import { ElementApi } from '../interfaces/element';
 
 export const historyReplaySchemaOf = (editor: AnyEditor) => {
   const schema = getEditorSchema(editor);
-  const gridSpec = gridSchemaSpecOf(getCompiledEditorSchema(editor));
 
   return {
     allows: (
@@ -44,7 +41,6 @@ export const historyReplaySchemaOf = (editor: AnyEditor) => {
         key,
         value as EditorDocumentValue
       ),
-    gridSpec,
     isSetValued: schema.isSetValuedProperty,
     lines: {
       isInline: (node: JsonNode) =>
@@ -121,7 +117,6 @@ export const replayTransformOptions = (
     anchor: boolean;
   }>
 ) => ({
-  gridSpec: schema.gridSpec,
   isSetValued: schema.isSetValued,
   keepRecordWrites: true,
   replay: {

@@ -336,7 +336,6 @@ export const tryV4HistoryRebase = (
     canRemoveEmptyParent,
     deduplicateEqualRestores,
     exact,
-    gridSpec: schema.gridSpec,
     isSetValued: schema.isSetValued,
     keepRecordWrites: true,
     policy: 'history',

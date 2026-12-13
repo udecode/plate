@@ -452,15 +452,11 @@ const yieldTo = <V extends Value>(
   change: DocumentChange,
   edit: DocumentChange,
   base: EditorDocumentValue<V>,
-  schema?: Pick<
-    ReturnType<typeof historyReplaySchemaOf>,
-    'gridSpec' | 'isSetValued'
-  >
+  isSetValued?: DocumentSetPropertyResolver
 ): DocumentChange => {
   const res = rebaseDocumentChange(change, edit, base, {
     bindAfter: true,
-    gridSpec: schema?.gridSpec,
-    isSetValued: schema?.isSetValued,
+    isSetValued,
     keepRecordWrites: true,
   });
 
@@ -512,13 +508,14 @@ const mapHead = <V extends Value>(
     }
 
     const replaySchema = historyReplaySchemaOf(editor);
+    const { isSetValued } = replaySchema;
     const { mapped, nextBoundaries, nextRefusal } = mapSelectiveHistoryMapping({
       batchBase,
       batchEffectsCount: batchValue.effects.length,
       currentBoundaries: historyDeleteBoundariesOf(batchValue),
       hasSessionEffect: hasSessionHistoryEffect(batchValue.effects),
       isRestore: mapping.isRestore === true,
-      isSetValued: replaySchema.isSetValued,
+      isSetValued,
       mapDefault: () =>
         mapHistoryReplay(replaySchema, replay, batchBase, mapping, {
           anchor: anchor && mapping.anchors === true,
@@ -567,7 +564,7 @@ const mapHead = <V extends Value>(
     const unsettle =
       parts?.unsettle ??
       (previousUnsettle &&
-        yieldTo(previousUnsettle, mapping.change, batchBase, replaySchema));
+        yieldTo(previousUnsettle, mapping.change, batchBase, isSetValued));
     const nextUnsettle = parts
       ? parts.unsettle
       : unsettle && !unsettle.empty

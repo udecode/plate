@@ -20,8 +20,8 @@ import { applyV4Steps, elementStreamLength } from '../../core/change/v4/apply';
 import {
   collectRepairIdsFromSteps,
   type GridSchemaSpec,
+  remapRepairIdsInSteps,
 } from '../../core/change/v4/grid';
-import { remapV4StepsIds } from '../../core/change/v4/ids';
 import type { V4Step } from '../../core/change/v4/types';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
@@ -582,13 +582,13 @@ export const crossChain = (
         if (bJson.steps) {
           rebasedB = DocumentChange.fromJSON({
             ...bJson,
-            steps: [...remapV4StepsIds(bJson.steps, rename)],
+            steps: remapRepairIdsInSteps(bJson.steps, rename),
           });
         }
         if (aJson.steps) {
           rebasedA = DocumentChange.fromJSON({
             ...aJson,
-            steps: [...remapV4StepsIds(aJson.steps, rename)],
+            steps: remapRepairIdsInSteps(aJson.steps, rename),
           });
         }
       }

@@ -32,7 +32,6 @@ import {
 } from '../core/change/tokens';
 import { applyV4Steps } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
-import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Step } from '../core/change/v4/types';
 import {
@@ -641,8 +640,7 @@ const rebaseStepsOverForward = (
   forwardSteps: readonly V4Step[],
   candidateSteps: readonly V4Step[],
   mode: HistoryMissingParentPolicy,
-  isSetValued: DocumentSetPropertyResolver,
-  gridSpec?: GridSchemaSpec | null
+  isSetValued: DocumentSetPropertyResolver
 ):
   | Readonly<{
       missingParents: readonly string[];
@@ -665,7 +663,6 @@ const rebaseStepsOverForward = (
     computeAfter: false,
     deduplicateEqualRestores: true,
     formatConflictWinner: 'a',
-    gridSpec,
     insertTieBreak: 'b',
     isSetValued,
   });
@@ -710,7 +707,6 @@ const rebaseStepsOverForward = (
         computeAfter: false,
         deduplicateEqualRestores: true,
         formatConflictWinner: 'a',
-        gridSpec,
         insertTieBreak: 'b',
         isSetValued,
       }
@@ -734,7 +730,6 @@ const rebaseStepsOverForward = (
         computeAfter: false,
         deduplicateEqualRestores: true,
         formatConflictWinner: 'a',
-        gridSpec,
         insertTieBreak: 'b',
         isSetValued,
       });
@@ -1242,8 +1237,7 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
   keptEntryChange: DocumentChange = entry.batch.change,
   appliedRecords: ImmutableRecordOps = getInternalDocumentChangeRecords(
     keptEntryChange
-  ),
-  gridSpec?: GridSchemaSpec | null
+  )
 ): boolean => {
   const initialCancelSteps = stepsOfChange(
     entry.base,
@@ -1276,7 +1270,6 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
     const res = rebaseV4Changes(fwd.base, fwd.steps, cancelSteps, {
       deduplicateEqualRestores: true,
       formatConflictWinner: 'a',
-      gridSpec,
       insertTieBreak: 'b',
       isSetValued,
     });
@@ -1439,19 +1432,10 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
   currentDoc: EditorDocumentValue<V>,
   isSetValued: DocumentSetPropertyResolver,
   mode: HistoryMissingParentPolicy,
-  options: Readonly<{
-    effectiveForwards?: ReadonlyArray<SelectiveForwardStep<V> | null>;
-    extraForwardChanges?: ReadonlyArray<SelectiveForwardStep<V>>;
-    gridSpec?: GridSchemaSpec | null;
-    hasPreservedRefusal?: boolean;
-  }> = {}
+  extraForwardChanges: ReadonlyArray<SelectiveForwardStep<V>> = [],
+  effectiveForwards?: ReadonlyArray<SelectiveForwardStep<V> | null>,
+  hasPreservedRefusal = false
 ): SelectiveRebaseOutcome => {
-  const {
-    effectiveForwards,
-    extraForwardChanges = [],
-    gridSpec,
-    hasPreservedRefusal = false,
-  } = options;
   const entry = entries[targetIndex];
   const initialSteps = stepsOfChange(
     entry.base,
@@ -1512,8 +1496,7 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       forwardSteps,
       steps,
       mode,
-      isSetValued,
-      gridSpec
+      isSetValued
     );
 
     if (!rebased.ok) return rebased;
@@ -1531,8 +1514,7 @@ export const rebaseSelectiveEntryToHead = <V extends Value>(
       extra.steps,
       steps,
       mode,
-      isSetValued,
-      gridSpec
+      isSetValued
     );
 
     if (!rebased.ok) return rebased;
@@ -1630,8 +1612,7 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
   rawRest: DocumentChange | undefined,
   currentDoc: EditorDocumentValue<V>,
   isSetValued: DocumentSetPropertyResolver,
-  mode: HistoryMissingParentPolicy,
-  gridSpec?: GridSchemaSpec | null
+  mode: HistoryMissingParentPolicy
 ): Readonly<{ rest?: DocumentChange; unsettle?: DocumentChange }> => {
   const targetEntry = entries[targetIndex];
   const unsettleEntries = entries.map((entry, idx) =>
@@ -1644,8 +1625,7 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
     targetIndex,
     currentDoc,
     isSetValued,
-    mode,
-    { gridSpec }
+    mode
   );
 
   if (!unsettleOutcome.ok) return {};
@@ -1712,7 +1692,6 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
           computeAfter: false,
           deduplicateEqualRestores: true,
           formatConflictWinner: 'a',
-          gridSpec,
           insertTieBreak: 'b',
           isSetValued,
         }
@@ -1746,8 +1725,7 @@ export const rebaseSelectiveUnsettleAndRest = <V extends Value>(
         fwd.steps,
         restSteps,
         mode,
-        isSetValued,
-        gridSpec
+        isSetValued
       );
 
       if (!rebased.ok) return { unsettle: unsettleOutcome.change };
