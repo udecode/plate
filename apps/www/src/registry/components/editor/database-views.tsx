@@ -21,7 +21,13 @@ import {
   readCell,
   type ValueProperty,
 } from 'platejs/database';
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   Select,
@@ -139,6 +145,43 @@ export function useElementWidth<T extends HTMLElement>() {
   return [setElement, width] as const;
 }
 
+/** Tracks whether a horizontally scrollable strip overflows past its right edge. */
+export function useHorizontalScrollFade<T extends HTMLElement>(
+  refreshKey: string
+) {
+  const scrollRef = useRef<T>(null);
+  const [setWidthElement, clientWidth] = useElementWidth<T>();
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const attach = (node: T | null) => {
+    scrollRef.current = node;
+    setWidthElement(node);
+  };
+
+  useEffect(() => {
+    const list = scrollRef.current;
+    if (!list) return undefined;
+
+    const update = () => {
+      setCanScrollRight(
+        list.scrollLeft + list.clientWidth < list.scrollWidth - 2
+      );
+    };
+
+    const frame = window.requestAnimationFrame(update);
+    list.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      list.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [clientWidth, refreshKey]);
+
+  return { attach, canScrollRight, scrollRef };
+}
+
 /** Put a freshly added row's title into edit mode once it renders. */
 export function usePendingTitleEdit(
   pendingNewRowId: string | null | undefined,
@@ -174,7 +217,7 @@ export type LayoutProps = {
 };
 
 export const ROW_MENU_ITEM_CLASS =
-  'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4';
+  'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent md:min-h-0 md:rounded pointer-coarse:min-h-10 pointer-coarse:rounded-md [&_svg]:size-4';
 
 /** Dot color from the first status (or select) value on a row. */
 export function rowAccent(
@@ -389,13 +432,13 @@ export function GroupHeader({
       <button
         aria-expanded={!collapsed}
         aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${group.label}`}
-        className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+        className="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md"
         onClick={onToggle}
         type="button"
       >
         <ChevronRightIcon
           className={cn(
-            'size-3.5 transition-transform duration-150',
+            'size-4 transition-transform duration-150 md:size-3.5 pointer-coarse:size-4',
             !collapsed && 'rotate-90'
           )}
         />
@@ -407,11 +450,11 @@ export function GroupHeader({
       {onAdd && (
         <button
           aria-label={`New page in ${group.label}`}
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/group:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+          className="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 group-hover/group:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 md:size-5 md:min-h-0 md:min-w-0 md:rounded pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
           onClick={onAdd}
           type="button"
         >
-          <PlusIcon className="size-3.5" />
+          <PlusIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
         </button>
       )}
     </div>
@@ -430,7 +473,7 @@ export function NewRowButton({
   return (
     <button
       className={cn(
-        'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground',
+        'flex min-h-10 w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10',
         className
       )}
       onClick={onClick}
@@ -457,7 +500,7 @@ export function EmptyRows({
         <>
           <span>No matching rows.</span>
           <button
-            className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+            className="inline-flex min-h-10 items-center rounded-md border border-border bg-background px-3 text-sm text-foreground hover:bg-accent md:min-h-0 md:rounded md:px-2 md:py-0.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:rounded-md pointer-coarse:px-3 pointer-coarse:text-sm"
             onClick={onClearQuery}
             type="button"
           >
@@ -492,7 +535,7 @@ export function ViewSelect({
     >
       <SelectTrigger
         aria-label={label}
-        className="h-7 max-w-48 min-w-0 gap-1 text-xs data-[size=sm]:h-7"
+        className="h-10 min-h-10 max-w-48 min-w-0 gap-1 text-sm data-[size=sm]:h-10 md:h-7 md:min-h-0 md:text-xs md:data-[size=sm]:h-7 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:text-sm pointer-coarse:data-[size=sm]:h-10"
         size="sm"
       >
         <span className="shrink-0 text-muted-foreground">{label}</span>
@@ -503,7 +546,7 @@ export function ViewSelect({
       <SelectContent className={NO_MOTION}>
         {options.map((option) => (
           <SelectItem
-            className="text-xs"
+            className="min-h-10 text-sm md:min-h-0 md:text-xs pointer-coarse:min-h-10 pointer-coarse:text-sm"
             key={option.value}
             value={option.value}
           >
