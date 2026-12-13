@@ -214,6 +214,8 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'Install PaginationPlugin from platejs/pagination/react (or customize via PaginationContent in slots.wrapContent) on standard <EditorContent /> instead of wrapping with Plite PaginationSurface.',
   'plitejs/pagination/react#PaginationSurfaceProps':
     'Use PaginationContentProps or PaginationPlugin.configure(...) from platejs/pagination/react instead of Plite PaginationSurfaceProps.',
+  'plitejs/pagination/react#PliteUsePageBoxOptions':
+    'PliteUsePageBoxOptions is Plite-only (for host-keyed usePageBox(editableRef, options?)); use UsePageBoxOptions with usePageBox(options?) from platejs/pagination/react.',
   'plitejs/dom#readDOMSelectionRange':
     'readDOMSelectionRange is a Plite DOM helper not re-exported by platejs/dom.',
   'plitejs/dom#captureDOMSelection':
