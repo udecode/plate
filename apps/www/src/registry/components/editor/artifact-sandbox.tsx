@@ -8,7 +8,6 @@ import {
   EyeIcon,
   FrameIcon,
   GitBranchIcon,
-  Lightbulb,
   LockIcon,
   MoreHorizontalIcon,
   PaletteIcon,
@@ -770,11 +769,7 @@ export function ArtifactSandboxPane({
               }}
               type="button"
             >
-              {theme === 'dark' ? (
-                <PaletteIcon className={OVERFLOW_MENU_ICON} />
-              ) : (
-                <Lightbulb className={OVERFLOW_MENU_ICON} />
-              )}
+              <PaletteIcon className={OVERFLOW_MENU_ICON} />
               {themeLabel}
             </button>
             <button
@@ -877,7 +872,7 @@ export function ArtifactSandboxPane({
           type="button"
           variant="ghost"
         >
-          {theme === 'dark' ? <PaletteIcon /> : <Lightbulb />}
+          <PaletteIcon />
         </Button>
         <Button
           aria-label="Fullscreen"
@@ -1209,7 +1204,7 @@ function SandboxStatusBadge({
                     'extend-touch-target inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                     blocked
                       ? 'border-amber-500/40 bg-amber-500/10 px-2 text-amber-800 dark:text-amber-200'
-                      : 'size-7 justify-center border-border bg-muted/40 px-0 text-foreground hover:bg-muted/70 @[540px]:w-auto @[540px]:px-2.5'
+                      : 'size-7 justify-center border-transparent bg-transparent px-0 text-foreground hover:bg-muted/70 @[540px]:w-auto @[540px]:border-border @[540px]:bg-muted/40 @[540px]:px-2.5'
                   )}
                   data-slot="csp-shield"
                   data-state={blocked ? 'blocked' : 'clear'}
