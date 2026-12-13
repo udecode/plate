@@ -76,6 +76,8 @@ export const steps = [
       'www docs source parity, links, package specifiers, and doc color reads match tracked sources.',
     affected: (files) =>
       touches(
+        '.github/workflows/deploy.yml',
+        '.github/workflows/preview.yml',
         'apps/www/docs-redirects.json',
         'apps/www/package.json',
         'apps/www/scripts/check-docs-color-reads.mts',

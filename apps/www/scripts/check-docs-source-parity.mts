@@ -32,6 +32,11 @@ const HASH_OR_QUERY_REGEX = /[#?].*$/;
 const META_PAGE_HREF_REGEX = /\]\(([^)]+)\)$/;
 const TRAILING_SLASH_REGEX = /\/$/;
 const REPO_ROOT = path.resolve(process.cwd(), '../..');
+const WORKFLOW_DOCS_PROBE_FILES = [
+  path.join(REPO_ROOT, '.github/workflows/deploy.yml'),
+  path.join(REPO_ROOT, '.github/workflows/preview.yml'),
+];
+const WORKFLOW_DOCS_PROBE_REGEX = /\$DEPLOYMENT_URL(\/docs(?:\/[^\s"'`)]*)?)/gu;
 const CONTENT_DIR = path.join(REPO_ROOT, 'content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
 const PLITE_META_FILE = path.join(CONTENT_DIR, 'plite/meta.json');
@@ -1196,6 +1201,40 @@ async function checkPlateRegistryRefs() {
   );
 }
 
+async function checkWorkflowDocsProbes(sourceUrls: Set<string>) {
+  const redirects: Record<string, string> = docsRedirects;
+  const findings: string[] = [];
+
+  for (const fullPath of WORKFLOW_DOCS_PROBE_FILES) {
+    const rel = path.relative(REPO_ROOT, fullPath).replaceAll('\\', '/');
+    const source = await fs.readFile(fullPath, 'utf-8');
+
+    for (const [lineIndex, line] of source.split('\n').entries()) {
+      for (const match of line.matchAll(WORKFLOW_DOCS_PROBE_REGEX)) {
+        const route = normalizeDocsHref(match[1]);
+        const target = redirects[route];
+
+        if (target) {
+          findings.push(
+            `${rel}:${lineIndex + 1}: probes redirected docs route "${route}" (redirects to "${target}")`
+          );
+        } else if (!appOnlyDocsRoutes.has(route) && !sourceUrls.has(route)) {
+          findings.push(
+            `${rel}:${lineIndex + 1}: probes unknown docs route "${route}"`
+          );
+        }
+      }
+    }
+  }
+
+  assert(
+    findings.length === 0,
+    `Workflow docs route probe check found ${findings.length} violation(s):\n${findings
+      .map((line) => `- ${line}`)
+      .join('\n')}`
+  );
+}
+
 try {
   const sourcePaths = [...new Set(await getGeneratedSourcePaths())];
   const sourceRoutes = getSourceRoutes(sourcePaths);
@@ -1203,6 +1242,7 @@ try {
 
   checkDocsMetaOverlay(docsMeta);
   checkNavRoutes(docsMeta, sourceRoutes.en);
+  await checkWorkflowDocsProbes(sourceRoutes.en);
   await checkCnAppOnlyDocsRoutes();
   await checkChineseRoutes(sourceRoutes);
   checkChineseFallbackDocRoutes(sourceRoutes);

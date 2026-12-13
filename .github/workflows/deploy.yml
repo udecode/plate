@@ -389,7 +389,7 @@ jobs:
           pids=()
           run_probe "home" bash -euo pipefail -c 'status="$(curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --output /dev/null --write-out "%{http_code}" "$DEPLOYMENT_URL/")"; [[ "$status" == 200 ]] || { echo "Expected HTTP 200 for /, got $status" >&2; exit 1; }' &
           pids+=($!)
-          run_probe "docs-react" bash -euo pipefail -c 'status="$(curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --output /dev/null --write-out "%{http_code}" "$DEPLOYMENT_URL/docs/installation/react")"; [[ "$status" == 200 ]] || { echo "Expected HTTP 200 for /docs/installation/react, got $status" >&2; exit 1; }' &
+          run_probe "docs-installation" bash -euo pipefail -c 'status="$(curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --output /dev/null --write-out "%{http_code}" "$DEPLOYMENT_URL/docs/installation")"; [[ "$status" == 200 ]] || { echo "Expected HTTP 200 for /docs/installation, got $status" >&2; exit 1; }' &
           pids+=($!)
           run_probe "api-search" bash -euo pipefail -c 'curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status "type == \"array\" and length > 0" > /dev/null' &
           pids+=($!)
