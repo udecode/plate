@@ -465,6 +465,22 @@ function MediaPreviewDialogContent() {
   );
 }
 
+// Removing an <img> leaves its network download running; React can reattach the
+// ref within the same commit, so defer cancellation to a microtask.
+function cancelDetachedImage(image: HTMLImageElement | null) {
+  if (!image) return undefined;
+
+  return () => {
+    if (image.complete) return;
+
+    queueMicrotask(() => {
+      if (!image.isConnected && !image.complete) {
+        image.removeAttribute('src');
+      }
+    });
+  };
+}
+
 function PreviewImage({
   alt = '',
   ref,
@@ -498,7 +514,7 @@ function PreviewImage({
       {/* oxlint-disable-next-line nextjs/no-img-element -- [P1 local-invariant] The preview owns a runtime URL, imperative ref, and live CSS transform that Next Image cannot preserve. */}
       <img
         alt={alt}
-        ref={useComposedRef(imageRef, ref)}
+        ref={useComposedRef(imageRef, ref, cancelDetachedImage)}
         draggable={false}
         src={preview.currentPreview?.url}
         style={{

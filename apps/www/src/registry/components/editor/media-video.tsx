@@ -30,6 +30,21 @@ import {
   ResizeHandle,
 } from './resize-handle';
 
+// Removing a <video> leaves its media download open; React can reattach the
+// ref within the same commit, so defer cancellation to a microtask.
+function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return undefined;
+
+  return () => {
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+
+      video.removeAttribute('src');
+      if (typeof video.load === 'function') video.load();
+    });
+  };
+}
+
 export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
   const path = usePath();
   const locked = useIsLocked(path);
@@ -158,6 +173,7 @@ export function VideoElement(props: EditorElementProps<typeof VideoPlugin>) {
                   >
                     {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- [P0 behavior-boundary] User media has no caption-track field; an empty fabricated track would falsely claim accessibility. */}
                     <video
+                      ref={cancelDetachedVideo}
                       className="w-full max-w-full rounded-sm object-cover px-0"
                       src={unsafeUrl}
                       controls

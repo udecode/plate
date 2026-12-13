@@ -37,7 +37,9 @@ import {
 } from './prompt-message';
 
 const CITE_COMMENT_HIGHLIGHT = 'prompt-cite-comment';
+const CITE_COMMENT_HIGHLIGHT_ATTR = 'data-prompt-cite-comment-highlights';
 const CITE_JUMP_HIGHLIGHT = 'prompt-cite-jump';
+const CITE_JUMP_HIGHLIGHT_ATTR = 'data-prompt-cite-jump-highlights';
 const CITE_STYLE_ATTR = 'data-prompt-cite-styles';
 const VIEWPORT_PADDING = 8;
 const CITE_BUTTON_HEIGHT = 30;
@@ -60,8 +62,8 @@ const ensureCiteHighlightStyles = (doc: Document) => {
 
   style.setAttribute(CITE_STYLE_ATTR, '');
   style.textContent = [
-    `::highlight(${CITE_COMMENT_HIGHLIGHT}) { background-color: color-mix(in oklab, var(--primary, #2563eb) 22%, transparent); }`,
-    `::highlight(${CITE_JUMP_HIGHLIGHT}) { background-color: color-mix(in oklab, var(--primary, #2563eb) 28%, transparent); }`,
+    `:root[${CITE_COMMENT_HIGHLIGHT_ATTR}] ::highlight(${CITE_COMMENT_HIGHLIGHT}) { background-color: color-mix(in oklab, var(--primary, #2563eb) 22%, transparent); }`,
+    `:root[${CITE_JUMP_HIGHLIGHT_ATTR}] ::highlight(${CITE_JUMP_HIGHLIGHT}) { background-color: color-mix(in oklab, var(--primary, #2563eb) 28%, transparent); }`,
     `[data-cite-highlighted="true"] { background-color: color-mix(in oklab, var(--primary, #2563eb) 10%, transparent); transition: background-color 300ms ease; }`,
     `[data-prompt-cite-highlight="true"] { outline: 2px solid var(--editor-primary, var(--primary)); outline-offset: 2px; border-radius: 6px; }`,
   ].join('\n');
@@ -367,6 +369,7 @@ export function observePromptCiteCommentHighlight({
       registry.get(CITE_COMMENT_HIGHLIGHT) === highlight
     ) {
       registry.delete(CITE_COMMENT_HIGHLIGHT);
+      doc.documentElement.removeAttribute(CITE_COMMENT_HIGHLIGHT_ATTR);
     }
   };
 
@@ -420,6 +423,7 @@ export function observePromptCiteCommentHighlight({
     highlight = existing ?? new Highlight();
     highlight.add(range);
     if (!existing) registry.set(CITE_COMMENT_HIGHLIGHT, highlight);
+    doc.documentElement.setAttribute(CITE_COMMENT_HIGHLIGHT_ATTR, '');
   }
   observer.observe(viewport, {
     characterData: true,
@@ -464,6 +468,7 @@ const pulseJumpTarget = (
   if (range && typeof Highlight !== 'undefined' && registry) {
     highlight = new Highlight(range);
     registry.set(CITE_JUMP_HIGHLIGHT, highlight);
+    doc.documentElement.setAttribute(CITE_JUMP_HIGHLIGHT_ATTR, '');
   }
   source.setAttribute(attribute, 'true');
 
@@ -471,6 +476,7 @@ const pulseJumpTarget = (
     clearTimeout(timer);
     if (highlight && registry?.get(CITE_JUMP_HIGHLIGHT) === highlight) {
       registry.delete(CITE_JUMP_HIGHLIGHT);
+      doc.documentElement.removeAttribute(CITE_JUMP_HIGHLIGHT_ATTR);
     }
     source.removeAttribute(attribute);
     if (activeJumpCleanup.get(doc) === cleanup) {

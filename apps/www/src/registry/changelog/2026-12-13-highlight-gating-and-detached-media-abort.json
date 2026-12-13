@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-highlight-gating-and-detached-media-abort",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-highlight-gating-and-detached-media-abort.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Gate CSS ::highlight() rules behind active root attributes in prompt-cite and cancel unfinished image/video downloads on unmount in media-preview-dialog and media-video",
+  "targets": [
+    {
+      "name": "prompt-cite",
+      "files": ["apps/www/src/registry/components/editor/prompt-cite.tsx"],
+      "definitionFiles": [],
+      "diagnostics": []
+    },
+    {
+      "name": "media-preview-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/media-preview-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-video",
+      "files": ["apps/www/src/registry/components/editor/media-video.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-prompt-cite-gate-css-highlight-rules-96f3cf0a",
+      "kind": "fix",
+      "summary": "Gate CSS ::highlight() rules behind active root attributes in prompt-cite and cancel unfinished image/video downloads on unmount in media-preview-dialog and media-video",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-cite", "media-preview-dialog", "media-video"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-highlight-gating-and-detached-media-abort",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
