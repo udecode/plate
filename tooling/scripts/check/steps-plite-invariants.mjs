@@ -262,9 +262,7 @@ export const steps = [
       'packages/plitejs/src/core/plugin-publication.ts',
       'packages/plitejs/src/core/document-fit.ts',
       'packages/plitejs/src/core/editor-schema.ts',
-      'packages/plitejs/src/compiler/',
-      'packages/platejs/src/compiler/',
-      'packages/cli/src/'
+      'packages/plitejs/src/compiler/'
     ),
   },
   {
