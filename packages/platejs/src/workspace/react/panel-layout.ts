@@ -44,23 +44,38 @@ export const useWorkspacePanelResizeHandle = ({
   size,
 }: UseWorkspacePanelResizeHandleOptions): UseWorkspacePanelResizeHandleResult => {
   const [isDragging, setIsDragging] = useState(false);
-  const dragOriginRef = useRef({ initialSize: size, initialX: 0 });
   const latestSizeRef = useRef(size);
-  const callbacksRef = useRef({ onResizeEnd, onSizeChange });
+  const configRef = useRef({
+    maxSize,
+    minSize,
+    onResizeEnd,
+    onSizeChange,
+    side,
+  });
+  const stopDragRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     latestSizeRef.current = size;
   }, [size]);
 
   useEffect(() => {
-    callbacksRef.current = { onResizeEnd, onSizeChange };
-  }, [onResizeEnd, onSizeChange]);
+    configRef.current = { maxSize, minSize, onResizeEnd, onSizeChange, side };
+  }, [maxSize, minSize, onResizeEnd, onSizeChange, side]);
+
+  useEffect(
+    () => () => {
+      stopDragRef.current?.();
+    },
+    []
+  );
 
   const onMouseDown = useCallback((event: React.MouseEvent) => {
-    dragOriginRef.current = {
-      initialSize: latestSizeRef.current,
-      initialX: event.clientX,
-    };
+    stopDragRef.current?.();
+
+    const initialSize = latestSizeRef.current;
+    const initialX = event.clientX;
+    let moved = false;
+
     setIsDragging(true);
 
     if (typeof document !== 'undefined') {
@@ -68,39 +83,41 @@ export const useWorkspacePanelResizeHandle = ({
       document.body.style.pointerEvents = 'none';
       document.body.style.cursor = 'col-resize';
     }
-  }, []);
 
-  useEffect(() => {
-    if (!isDragging) return undefined;
-
-    const handleMouseMove = (event: MouseEvent) => {
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      moved = true;
+      const cfg = configRef.current;
       const nextSize = computeWorkspacePanelResize({
-        deltaX: event.clientX - dragOriginRef.current.initialX,
-        initialSize: dragOriginRef.current.initialSize,
-        maxSize,
-        minSize,
-        side,
+        deltaX: moveEvent.clientX - initialX,
+        initialSize,
+        maxSize: cfg.maxSize,
+        minSize: cfg.minSize,
+        side: cfg.side,
       });
 
       latestSizeRef.current = nextSize;
-      callbacksRef.current.onSizeChange(nextSize);
+      cfg.onSizeChange(nextSize);
     };
 
-    const handleMouseUp = () => {
-      setIsDragging(false);
-      clearBodyDragStyles();
-      callbacksRef.current.onResizeEnd?.(latestSizeRef.current);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-
-    return () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
       clearBodyDragStyles();
+      stopDragRef.current = null;
     };
-  }, [isDragging, maxSize, minSize, side]);
+
+    const handleMouseUp = () => {
+      cleanup();
+      setIsDragging(false);
+      if (moved) {
+        configRef.current.onResizeEnd?.(latestSizeRef.current);
+      }
+    };
+
+    stopDragRef.current = cleanup;
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  }, []);
 
   return {
     handleProps: { onMouseDown },
