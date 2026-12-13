@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { FileUp } from 'lucide-react';
+import { FileTextIcon } from 'lucide-react';
 import { FilePlugin } from 'platejs/media/react';
 import {
   type EditorElementProps,
@@ -15,9 +15,23 @@ import { Caption } from './caption';
 import { MediaToolbar } from './media-toolbar';
 import { MiddleTruncate } from './middle-truncate';
 
+const deriveExtension = (name?: string, url?: string) => {
+  const source = name || url || '';
+  const clean = source.split(/[?#]/u, 1)[0] ?? '';
+  const leaf = clean.split('/').findLast(Boolean) ?? '';
+  const dot = leaf.lastIndexOf('.');
+
+  if (dot <= 0 || dot === leaf.length - 1) return undefined;
+
+  const ext = leaf.slice(dot + 1);
+
+  return /^[a-z0-9]{1,6}$/iu.test(ext) ? ext.toUpperCase() : undefined;
+};
+
 export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const extension = deriveExtension(props.element.name, props.element.url);
 
   return (
     <MediaToolbar
@@ -27,11 +41,12 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
       plugin={FilePlugin}
       placement="top"
     >
-      <EditorElement {...props} className="group/selected rounded-sm">
+      <EditorElement {...props} className="group/selected my-2 rounded-md">
         <figure className="group relative m-0 [&>figcaption]:text-start">
-          <div className="py-1" contentEditable={false}>
+          <div contentEditable={false}>
             <a
-              className="flex cursor-pointer items-center rounded px-0.5 py-[3px] hover:bg-muted in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2"
+              aria-label={props.element.name || 'Download file'}
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm transition-colors hover:bg-muted/70 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2"
               download={props.element.name}
               href={props.element.url}
               rel="noopener noreferrer"
@@ -48,11 +63,18 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
                 }
               }}
             >
-              <div className={cn('flex min-w-0 items-center gap-1 p-1')}>
-                <FileUp className="size-5 shrink-0" />
-                <MiddleTruncate>
-                  {props.element.name || props.element.url}
-                </MiddleTruncate>
+              <div className={cn('flex min-w-0 items-center')}>
+                <div className="me-3 flex size-10 shrink-0 items-center justify-center rounded-sm bg-background/80 text-muted-foreground ring-1 ring-border/60">
+                  <FileTextIcon className="size-5" />
+                </div>
+                <div className="min-w-0">
+                  <MiddleTruncate className="flex text-foreground/90">
+                    {props.element.name || props.element.url}
+                  </MiddleTruncate>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {extension ? `${extension} file` : 'Attachment'}
+                  </div>
+                </div>
               </div>
             </a>
           </div>

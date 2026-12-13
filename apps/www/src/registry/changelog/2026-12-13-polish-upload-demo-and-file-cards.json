@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-polish-upload-demo-and-file-cards",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-polish-upload-demo-and-file-cards.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish Upload demo with frame-1 handoff brief, single toolbar, and unified file/upload cards",
+  "targets": [
+    {
+      "name": "upload",
+      "files": ["apps/www/src/registry/components/editor/upload.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file",
+      "files": ["apps/www/src/registry/components/editor/media-file.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "media-file-static",
+      "files": [
+        "apps/www/src/registry/components/editor/media-file-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "upload-demo",
+      "files": ["apps/www/src/registry/examples/upload-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-upload-polish-demo-frame-1-db8555a5",
+      "kind": "fix",
+      "summary": "Polish Upload demo with frame-1 handoff brief, single toolbar, and unified file/upload cards",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["upload", "media-file", "media-file-static", "upload-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-polish-upload-demo-and-file-cards",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
