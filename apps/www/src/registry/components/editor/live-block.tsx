@@ -1547,12 +1547,15 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
       return (
         <p
           className={cn(
-            'm-0! text-sm',
-            isBullet && 'text-xs',
-            props.tone === 'muted' && 'text-muted-foreground',
+            'm-0!',
+            isBullet
+              ? 'flex items-start gap-1.5 text-xs! leading-snug'
+              : 'text-sm!',
+            props.tone === 'muted'
+              ? 'text-muted-foreground!'
+              : 'text-foreground!',
             props.tone === 'muted' && !isBullet && 'line-through',
-            props.tone === 'strong' && 'leading-none font-medium tabular-nums',
-            isBullet && 'flex items-start gap-1.5 leading-snug'
+            props.tone === 'strong' && 'leading-none font-medium! tabular-nums'
           )}
           data-bullet={isBullet ? 'true' : undefined}
         >

@@ -268,10 +268,10 @@ const renderStaticNode = (
     case 'Text': {
       const toneClass =
         props.tone === 'muted'
-          ? 'text-xs text-muted-foreground'
+          ? 'm-0! text-xs! text-muted-foreground!'
           : props.tone === 'strong'
-            ? 'text-sm font-medium text-foreground'
-            : 'text-sm text-foreground';
+            ? 'm-0! text-sm! font-medium! text-foreground!'
+            : 'm-0! text-sm! text-foreground!';
 
       return (
         <p key={key} className={toneClass}>
