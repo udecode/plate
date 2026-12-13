@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Add transport-agnostic workspace document lifecycle and editor session controllers (`createDocumentLifecycleController`, `createDocumentWriteQueue`, `createDocumentTitleBurstController`, `runDocumentReplay`, `findCachedDocumentSummary`, `createLocalDocumentSaver`, `attachSyncedEditorHistory`, `registerDocumentHistoryEffects`, `resolveDocumentPermissions`, `computeDocumentSyncState`) in `platejs/workspace` and matching React hooks/bridges in `platejs/workspace/react`.
+Add neutral workspace document session and mutation primitives (`createKeyedWriteQueue`, `createDocumentTitleBurstController`, `runDocumentReplay`, `classifyDocumentReplayError`, `findCachedDocumentSummary`, `moveDocumentInLists`, `computeDocumentSyncState`, `createLocalDocumentSaver`, `attachSyncedEditorHistory`, `createDocumentHistoryEffectHandler`, `registerDocumentHistoryEffects`, `attachDocumentRoomCatchUp`, `hasUnsavedDocumentChanges`) in `platejs/workspace` and React hooks/bridges (`useDocumentTitleBurst`, `useWorkspaceLocalSave`, `useWorkspaceSyncSession`, `WorkspaceHistoryBridge`) in `platejs/workspace/react`.

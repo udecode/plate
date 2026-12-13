@@ -24,9 +24,6 @@
       "path": "../../plitejs/tsconfig.entrypoints/workspace.json"
     },
     {
-      "path": "./core.json"
-    },
-    {
       "path": "./react-core.json"
     },
     {

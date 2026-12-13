@@ -1,74 +1,55 @@
-import React, {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { InitialValue } from '../../core';
+import { type Editor, useEditor } from '../../react/core';
+import type { DocumentTitleBurstController } from '../document-mutations';
 import {
-  type CreateEditorOptions,
-  type Editor,
-  EditorRoot,
-  type RenderUnknownElementRenderer,
-  useCreateEditor,
-  useEditor,
-} from '../../react/core';
-import type {
-  DocumentLifecycleController,
-  DocumentTitleBurstController,
-} from '../document-lifecycle';
+  createLocalDocumentSaver,
+  type WorkspacePageSaveHandle,
+} from '../document-saver';
 import {
   attachDocumentRoomCatchUp,
   attachSyncedEditorHistory,
   computeDocumentSyncState,
-  createLocalDocumentSaver,
   type DocumentHistoryEffectHandler,
   registerDocumentHistoryEffects,
-  syncDocumentAuthoredAccess,
-  WORKSPACE_PLACEHOLDER_EDITOR_ID,
   type WorkspaceDocumentSyncState,
   type WorkspaceHistoryCoordinatorLike,
-  type WorkspacePageSaveHandle,
+  type WorkspaceSyncApiLike,
   type WorkspaceSyncStatusLike,
 } from '../document-session';
 
-const EMPTY_PLUGINS = [] as const;
-
 /**
- * React hook binding a debounced title-burst controller from
- * `createDocumentLifecycleController`, automatically flushing pending edits on unmount.
+ * React hook binding a debounced `DocumentTitleBurstController`, recreating and
+ * flushing the previous burst whenever `deps` (such as a cache client) change.
  */
-export const useDocumentTitleBurst = <
-  TUpdateInput extends { id: string; title?: string | null },
-  THeaderPatch extends Record<string, unknown>,
-  TArchiveResult,
-  TDuplicateResult extends { id: string },
->(
-  controller: Pick<
-    DocumentLifecycleController<
-      TUpdateInput,
-      THeaderPatch,
-      TArchiveResult,
-      TDuplicateResult
-    >,
-    'createTitleBurst'
-  >,
-  options?: Readonly<{ debounceMs?: number }>
+export const useDocumentTitleBurst = (
+  createBurst: () => DocumentTitleBurstController,
+  deps: readonly unknown[]
 ): Omit<DocumentTitleBurstController, 'dispose'> => {
-  const debounceMs = options?.debounceMs;
-  const [burst] = useState(() => controller.createTitleBurst({ debounceMs }));
+  const [burstState, setBurstState] = useState<{
+    burst: DocumentTitleBurstController;
+    deps: readonly unknown[];
+  }>(() => ({ burst: createBurst(), deps }));
 
-  useEffect(() => () => burst.dispose(), [burst]);
+  const depsChanged =
+    burstState.deps.length !== deps.length ||
+    burstState.deps.some((prev, index) => !Object.is(prev, deps[index]));
+
+  if (depsChanged) {
+    setBurstState({ burst: createBurst(), deps });
+  }
+
+  const activeBurst = burstState.burst;
+
+  useEffect(() => () => activeBurst.dispose(), [activeBurst]);
 
   return useMemo(
     () => ({
-      cancel: burst.cancel,
-      flush: burst.flush,
-      update: burst.update,
+      cancel: activeBurst.cancel,
+      flush: activeBurst.flush,
+      update: activeBurst.update,
     }),
-    [burst]
+    [activeBurst]
   );
 };
 
@@ -79,6 +60,7 @@ export type UseWorkspaceLocalSaveOptions<TSnapshot, TResult> = Readonly<{
   editor: Editor;
   enabled: boolean;
   onAfterSave?: (result: TResult, snapshot: TSnapshot) => void;
+  onError?: (error: unknown) => void;
   readSnapshot: () => TSnapshot | null;
   registerSaveHandle?: (
     editor: Editor,
@@ -101,6 +83,7 @@ export const useWorkspaceLocalSave = <TSnapshot, TResult>({
   editor,
   enabled,
   onAfterSave,
+  onError,
   readSnapshot,
   registerSaveHandle,
   registerSettle,
@@ -113,14 +96,15 @@ export const useWorkspaceLocalSave = <TSnapshot, TResult>({
     createLocalDocumentSaver<TSnapshot, TResult>({
       debounceMs,
       onAfterSave,
+      onError,
       readSnapshot,
       save,
     })
   );
 
   useEffect(() => {
-    saver.updateCallbacks({ onAfterSave, readSnapshot, save });
-  }, [onAfterSave, readSnapshot, save, saver]);
+    saver.updateCallbacks({ onAfterSave, onError, readSnapshot, save });
+  }, [onAfterSave, onError, readSnapshot, save, saver]);
 
   useEffect(() => {
     if (!enabled || !documentId) return undefined;
@@ -155,6 +139,7 @@ export type UseWorkspaceSyncSessionOptions = Readonly<{
   onRegisterEditor?: (editor: Editor) => () => void;
   onScopedDocumentEffect?: (documentId: string) => (() => void) | void;
   status?: WorkspaceSyncStatusLike | null;
+  sync?: WorkspaceSyncApiLike;
   syncEnabled: boolean;
 }>;
 
@@ -169,8 +154,9 @@ export type WorkspaceSyncSessionState = WorkspaceDocumentSyncState &
 
 /**
  * Coordinates workspace editor sync catch-up, sync-lock read-only gating,
- * token eviction on auth/room stop, room lifecycle attachment, optional
- * scoped config cleanup, and value versioning.
+ * token eviction on auth/room stop, room lifecycle attachment, and value
+ * versioning, automatically resetting catch-up and revocation state when
+ * `documentId` or `editor` changes.
  */
 export const useWorkspaceSyncSession = ({
   attachRoomLifecycle,
@@ -182,13 +168,42 @@ export const useWorkspaceSyncSession = ({
   onRegisterEditor,
   onScopedDocumentEffect,
   status,
+  sync,
   syncEnabled,
 }: UseWorkspaceSyncSessionOptions): WorkspaceSyncSessionState => {
   const [valueVersion, setValueVersion] = useState(0);
-  const [revokedDocumentId, setRevokedDocumentId] = useState<string | null>(
-    null
-  );
-  const [roomCaughtUp, setRoomCaughtUp] = useState(false);
+  const [sessionState, setSessionState] = useState<{
+    documentId: string | undefined;
+    editor: Editor;
+    revokedDocumentId: string | null;
+    roomCaughtUp: boolean;
+  }>({
+    documentId,
+    editor,
+    revokedDocumentId: null,
+    roomCaughtUp: false,
+  });
+
+  if (
+    sessionState.documentId !== documentId ||
+    sessionState.editor !== editor
+  ) {
+    setSessionState({
+      documentId,
+      editor,
+      revokedDocumentId: null,
+      roomCaughtUp: false,
+    });
+  }
+
+  const roomCaughtUp =
+    sessionState.documentId === documentId && sessionState.editor === editor
+      ? sessionState.roomCaughtUp
+      : false;
+  const revokedDocumentId =
+    sessionState.documentId === documentId && sessionState.editor === editor
+      ? sessionState.revokedDocumentId
+      : null;
 
   const syncState = computeDocumentSyncState({
     baseReadOnly,
@@ -203,11 +218,16 @@ export const useWorkspaceSyncSession = ({
     () =>
       attachDocumentRoomCatchUp({
         connection: status?.connection,
-        editor,
-        onCaughtUp: () => setRoomCaughtUp(true),
+        onCaughtUp: () =>
+          setSessionState((prev) =>
+            prev.documentId === documentId && prev.editor === editor
+              ? { ...prev, roomCaughtUp: true }
+              : prev
+          ),
         roomCaughtUp,
+        sync: syncEnabled ? sync : undefined,
       }),
-    [editor, roomCaughtUp, status?.connection]
+    [documentId, editor, roomCaughtUp, status?.connection, sync, syncEnabled]
   );
 
   useEffect(() => {
@@ -236,7 +256,12 @@ export const useWorkspaceSyncSession = ({
   return {
     ...syncState,
     markRevoked: () => {
-      if (documentId) setRevokedDocumentId(documentId);
+      if (!documentId) return;
+      setSessionState((prev) =>
+        prev.documentId === documentId && prev.editor === editor
+          ? { ...prev, revokedDocumentId: documentId }
+          : prev
+      );
     },
     onValueChange: () => {
       setValueVersion((version) => version + 1);
@@ -247,30 +272,10 @@ export const useWorkspaceSyncSession = ({
   };
 };
 
-/** Hydrates asynchronously-fetched remote comment threads into the editor once. */
-export const useHydrateRemoteCommentThreads = <TThreads,>(
-  editor: Editor,
-  threadsData: TThreads | undefined,
-  hydrate: (editor: Editor, data: TThreads) => void
-): void => {
-  const hydratedRef = useRef(Boolean(threadsData));
-  const hydrateRef = useRef(hydrate);
-
-  useEffect(() => {
-    hydrateRef.current = hydrate;
-  }, [hydrate]);
-
-  useEffect(() => {
-    if (hydratedRef.current || !threadsData) return;
-
-    hydratedRef.current = true;
-    hydrateRef.current(editor, threadsData);
-  }, [editor, threadsData]);
-};
-
 /**
- * Registers typed `HistoryPlugin` replay effects and attaches synced editor
- * history to a workspace history coordinator while mounted.
+ * Registers typed `HistoryPlugin` replay effects once per `(documentId, editor)`
+ * without tearing down handlers on keystrokes or read-only toggles, and attaches
+ * synced editor history to a workspace history coordinator while mounted.
  */
 export function WorkspaceHistoryBridge({
   documentId,
@@ -278,7 +283,8 @@ export function WorkspaceHistoryBridge({
   effects,
   getCoordinator,
   onRegisterActiveEditor,
-  syncEnabled = false,
+  placeholderEditorId,
+  sync,
 }: Readonly<{
   documentId: string | undefined;
   effectiveReadOnly: boolean;
@@ -288,30 +294,41 @@ export function WorkspaceHistoryBridge({
     documentId: string | undefined,
     editor: Editor
   ) => (() => void) | void;
-  syncEnabled?: boolean;
+  placeholderEditorId?: string;
+  sync?: WorkspaceSyncApiLike;
 }>) {
   const editor = useEditor();
+  const effectiveReadOnlyRef = useRef(effectiveReadOnly);
+  const effectsRef = useRef(effects);
   const getCoordinatorRef = useRef(getCoordinator);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    effectiveReadOnlyRef.current = effectiveReadOnly;
+    effectsRef.current = effects;
     getCoordinatorRef.current = getCoordinator;
-  }, [getCoordinator]);
+  }, [effectiveReadOnly, effects, getCoordinator]);
 
   useEffect(
     () => onRegisterActiveEditor?.(documentId, editor),
     [documentId, editor, onRegisterActiveEditor]
   );
 
-  useEffect(() => {
-    if (!documentId) return undefined;
+  const effectSignature = effects.map((handler) => handler.key).join('\0');
 
-    return registerDocumentHistoryEffects(editor, effects, {
-      isReadOnly: () => effectiveReadOnly,
+  useEffect(() => {
+    if (!documentId || effectsRef.current.length === 0) return undefined;
+
+    return registerDocumentHistoryEffects(editor, effectsRef.current, {
+      getHandlers: () => effectsRef.current,
+      isReadOnly: () => effectiveReadOnlyRef.current,
     });
-  }, [documentId, editor, effectiveReadOnly, effects]);
+  }, [documentId, editor, effectSignature]);
 
   useLayoutEffect(() => {
-    if (!documentId || editor.id === WORKSPACE_PLACEHOLDER_EDITOR_ID) {
+    if (
+      !documentId ||
+      (placeholderEditorId !== undefined && editor.id === placeholderEditorId)
+    ) {
       return undefined;
     }
 
@@ -319,109 +336,9 @@ export function WorkspaceHistoryBridge({
       coordinator: getCoordinatorRef.current(),
       documentId,
       editor,
-      syncEnabled,
+      sync,
     });
-  }, [documentId, editor, syncEnabled]);
+  }, [documentId, editor, placeholderEditorId, sync]);
 
   return null;
-}
-
-/**
- * Keeps an authored-changes view intent in sync with room access (`'suggest'`
- * forces `'propose'`, reverting to `'edit'` only when forced by this bridge).
- */
-export function WorkspaceAuthoredAccessBridge({
-  access,
-  setIntent,
-  syncEnabled,
-}: Readonly<{
-  access: string | undefined;
-  setIntent: (editor: Editor, intent: 'edit' | 'propose') => void;
-  syncEnabled: boolean;
-}>) {
-  const editor = useEditor();
-  const forcedProposeRef = useRef(false);
-  const setIntentRef = useRef(setIntent);
-
-  useEffect(() => {
-    setIntentRef.current = setIntent;
-  }, [setIntent]);
-
-  useEffect(() => {
-    syncDocumentAuthoredAccess({
-      access,
-      forcedProposeRef,
-      setIntent: (intent) => setIntentRef.current(editor, intent),
-      syncEnabled,
-    });
-  }, [access, editor, syncEnabled]);
-
-  return null;
-}
-
-/** Subscribes to live workspace room events while not stopped or pending creation. */
-export function WorkspaceRoomEventsBridge({
-  isPending = false,
-  onRevoked,
-  stopped,
-  subscribe,
-}: Readonly<{
-  isPending?: boolean;
-  onRevoked: () => void;
-  stopped: boolean;
-  subscribe: (onRevoked: () => void) => () => void;
-}>) {
-  const onRevokedRef = useRef(onRevoked);
-
-  useEffect(() => {
-    onRevokedRef.current = onRevoked;
-  }, [onRevoked]);
-
-  useEffect(() => {
-    if (stopped || isPending) return undefined;
-
-    return subscribe(() => onRevokedRef.current());
-  }, [isPending, stopped, subscribe]);
-
-  return null;
-}
-
-/** Lightweight read-only editor root for loading placeholders, published previews, and print shells. */
-export function WorkspaceReadOnlyRoot({
-  children,
-  deps = EMPTY_PLUGINS,
-  id = WORKSPACE_PLACEHOLDER_EDITOR_ID,
-  initialValue,
-  plugins = EMPTY_PLUGINS,
-  renderUnknownElement,
-  schema,
-}: React.PropsWithChildren<
-  Readonly<{
-    deps?: readonly unknown[];
-    id?: string;
-    initialValue?: InitialValue | (() => InitialValue);
-    plugins?: CreateEditorOptions['plugins'];
-    renderUnknownElement?: RenderUnknownElementRenderer;
-    schema?: CreateEditorOptions['schema'];
-  }>
->) {
-  const editor = useCreateEditor(
-    {
-      id,
-      ...(initialValue !== undefined ? { initialValue } : {}),
-      plugins,
-      ...(schema ? { schema } : {}),
-    },
-    deps as unknown[]
-  );
-
-  return (
-    <EditorRoot
-      editor={editor}
-      readOnly
-      renderUnknownElement={renderUnknownElement}
-    >
-      {children}
-    </EditorRoot>
-  );
 }

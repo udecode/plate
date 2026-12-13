@@ -32,6 +32,16 @@ export type LocalWriteQueue = Readonly<{
   withLock: <T>(fn: () => Promise<T>) => Promise<T>;
 }>;
 
+/** Keyed per-document serialized FIFO async write queue that never leaks rejections. */
+export type KeyedWriteQueue = Readonly<{
+  /** Drops idle tracking entries (does not cancel already-running tasks). */
+  clear: () => void;
+  /** Runs `task` after all prior tasks for `key` settle, continuing on rejection. */
+  enqueue: <T>(key: string, task: () => Promise<T>) => Promise<T>;
+  /** Returns `true` while at least one task for `key` is queued or in flight. */
+  hasPending: (key: string) => boolean;
+}>;
+
 /** Options configuring `createLocalWorkspaceStore`. */
 export type LocalWorkspaceStoreOptions<
   TState,
@@ -125,6 +135,52 @@ export const createLocalWriteQueue = (
   };
 
   return { enqueue, reset, withLock };
+};
+
+/**
+ * Creates a keyed per-entity FIFO async write queue backed by
+ * `createLocalWriteQueue`, cleaning up idle keys on settle and keeping
+ * subsequent writes running after task rejections with zero unhandled rejections.
+ */
+export const createKeyedWriteQueue = (): KeyedWriteQueue => {
+  const queues = new Map<string, LocalWriteQueue>();
+  const pendingCounts = new Map<string, number>();
+
+  const enqueue = <T>(key: string, task: () => Promise<T>): Promise<T> => {
+    let queue = queues.get(key);
+    if (!queue) {
+      queue = createLocalWriteQueue();
+      queues.set(key, queue);
+    }
+    pendingCounts.set(key, (pendingCounts.get(key) ?? 0) + 1);
+
+    const run = queue.enqueue(task);
+    run
+      .then(
+        () => {},
+        () => {}
+      )
+      .finally(() => {
+        const remaining = (pendingCounts.get(key) ?? 1) - 1;
+        if (remaining <= 0) {
+          pendingCounts.delete(key);
+          queues.delete(key);
+        } else {
+          pendingCounts.set(key, remaining);
+        }
+      });
+
+    return run;
+  };
+
+  return {
+    clear: () => {
+      queues.clear();
+      pendingCounts.clear();
+    },
+    enqueue,
+    hasPending: (key) => (pendingCounts.get(key) ?? 0) > 0,
+  };
 };
 
 /**
