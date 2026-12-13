@@ -33,6 +33,7 @@ import {
 import {
   decideUrl,
   encodeSafeUrlInput,
+  isScriptCapableUrl,
   isStoredUrl,
 } from '../../../internal/utils/urlPolicy';
 import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
@@ -55,6 +56,14 @@ type MarkdownLinkSourceMatch = {
 
 const SCHEME_TOKEN = /^([a-z][a-z\d+.-]*):(\S+)$/i;
 const WWW_TOKEN = /^www\.[^\s]+$/i;
+const DRAFT_SCHEME = /^([a-z][a-z\d+.-]*):/iu;
+const DRAFT_HIERARCHICAL = /^[a-z][a-z\d+.-]*:\/\//iu;
+const DRAFT_RELATIVE = /^(?:[#/?]|\.{1,2}\/)/u;
+const DRAFT_WEB_WITHOUT_SLASHES = /^https?:(?!\/\/)/iu;
+const DRAFT_EMAIL = /^[^\s#/:?@]+@[^\s#/:?@]+\.[^\s#/:?@]+$/u;
+const DRAFT_LOCALHOST = /^localhost(?::\d+)?(?:[#/?][^\t\n\r]*)?$/iu;
+const DRAFT_HOST =
+  /^(?:(?:\d{1,3}\.){3}\d{1,3}|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:\p{L}{2,}|xn--[a-z\d-]+))(?::\d+)?(?:[#/?][^\t\n\r]*)?$/iu;
 const LEADING_AUTOLINK_WRAPPERS = new Set(['(', '[', '{', '<', "'", '"']);
 const TRAILING_AUTOLINK_PUNCTUATION = new Set([
   '.',
@@ -227,6 +236,62 @@ const admitLinkInput = (allowedSchemes: readonly string[], input: string) => {
   return encoded === undefined
     ? undefined
     : getLinkHref(encoded, { allowedSchemes });
+};
+
+/** Result of parsing a user-entered link draft against `allowedSchemes`. */
+export type LinkDraftResult =
+  | Readonly<{ ok: true; url: string }>
+  | Readonly<{ ok: false; reason: 'disallowed' | 'empty' | 'invalid' }>;
+
+const parseLinkDraft = (
+  allowedSchemes: readonly string[],
+  input: string
+): LinkDraftResult => {
+  const draft = input.trim();
+
+  if (draft === '') return { ok: false, reason: 'empty' };
+  if (draft.startsWith('//') || DRAFT_WEB_WITHOUT_SLASHES.test(draft)) {
+    return { ok: false, reason: 'invalid' };
+  }
+
+  let candidate: string | undefined;
+
+  if (DRAFT_RELATIVE.test(draft) || DRAFT_HIERARCHICAL.test(draft)) {
+    candidate = draft;
+  } else {
+    const scheme = DRAFT_SCHEME.exec(draft)?.[1]?.toLowerCase();
+
+    if (
+      scheme !== undefined &&
+      (allowedSchemes.some((allowed) => allowed.toLowerCase() === scheme) ||
+        DEFAULT_ALLOWED_SCHEMES.includes(scheme))
+    ) {
+      candidate = draft;
+    } else if (isScriptCapableUrl(draft)) {
+      candidate = draft;
+    } else if (DRAFT_EMAIL.test(draft)) {
+      candidate = `mailto:${draft}`;
+    } else if (DRAFT_LOCALHOST.test(draft)) {
+      candidate = `http://${draft}`;
+    } else if (DRAFT_HOST.test(draft)) {
+      candidate = `https://${draft}`;
+    }
+  }
+
+  if (candidate === undefined) return { ok: false, reason: 'invalid' };
+
+  const encoded = encodeSafeUrlInput(candidate);
+
+  if (encoded === undefined) return { ok: false, reason: 'invalid' };
+
+  const decision = decideUrl('navigation', encoded, { allowedSchemes });
+
+  if (decision.ok) return { ok: true, url: decision.url };
+
+  return {
+    ok: false,
+    reason: decision.reason === 'scheme' ? 'disallowed' : 'invalid',
+  };
 };
 
 const defaultParseUrl = (text: string) => {
@@ -407,6 +472,14 @@ export const BaseLinkPlugin = definePlugin('link', {
       target?: string;
       title?: string;
     } => getLinkAttributes(store.get(), link),
+    /**
+     * Parses a user-entered link draft (bare domains, `localhost`, emails,
+     * relative/anchor paths, or explicit schemes) using `allowedSchemes` and
+     * safe percent-encoding, returning either the normalized URL or the failure
+     * reason (`empty`, `invalid`, or `disallowed`).
+     */
+    parseDraft: (input: string): LinkDraftResult =>
+      parseLinkDraft(store.get().allowedSchemes, input),
   }),
   initialState,
   schema: {

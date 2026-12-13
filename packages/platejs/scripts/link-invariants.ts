@@ -1,7 +1,9 @@
 import {
   BaseBoldPlugin,
+  BaseBookmarkPlugin,
   BaseCodeBlockPlugin,
   BaseCodePlugin,
+  BaseHeadingPlugin,
   BaseItalicPlugin,
   BaseLinkPlugin,
   BaseParagraphPlugin,
@@ -19,6 +21,7 @@ import {
   schema,
   type Value,
 } from 'platejs';
+import { exportDocx } from 'platejs/docx/export';
 import { parseHtml, serializeHtml } from 'platejs/html/server';
 import { MarkdownPlugin } from 'platejs/markdown';
 import { BaseMentionPlugin } from 'platejs/mention';
@@ -43,6 +46,7 @@ type Finding = Readonly<{
   caseId: string;
   detail: string;
   family:
+    | 'draft-and-anchors'
     | 'link-rules-wrap'
     | 'reference-codecs'
     | 'reference-drift-extraction'
@@ -1457,7 +1461,213 @@ const runReferenceDriftAndExtractionFamily = (
   }
 };
 
-const main = () => {
+const runDraftAndAnchorFamily = async (
+  findings: Finding[],
+  light: boolean,
+  caseFilter: string | null,
+  seedFilter: number | null
+) => {
+  const push = (caseId: string, detail: string) =>
+    findings.push({ caseId, detail, family: 'draft-and-anchors' });
+
+  if (shouldRunCase('draft:parity-and-classification', caseFilter)) {
+    const editor = createEditor({
+      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
+    });
+    const { parseDraft } = editor.plugin(BaseLinkPlugin).api;
+
+    const expectedValid = [
+      ['example.com', 'https://example.com'],
+      ['example.com/my file.pdf', 'https://example.com/my%20file.pdf'],
+      ['https://example.com/my file.pdf', 'https://example.com/my%20file.pdf'],
+      ['localhost:3000/my page', 'http://localhost:3000/my%20page'],
+      ['  https://example.com/a\n', 'https://example.com/a'],
+      ['team@example.com', 'mailto:team@example.com'],
+      ['#heading-intro', '#heading-intro'],
+      ['/docs/my file', '/docs/my%20file'],
+    ] as const;
+
+    for (const [input, expectedUrl] of expectedValid) {
+      const res = parseDraft(input);
+      if (!res.ok || res.url !== expectedUrl) {
+        push(
+          'draft:parity-and-classification',
+          `parseDraft(${JSON.stringify(input)}) expected ok:${expectedUrl}, got ${JSON.stringify(res)}`
+        );
+        continue;
+      }
+
+      const probe = createEditor({
+        plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+        initialValue: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
+      });
+      const upserted = probe.update.link.upsert({
+        at: {
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+          kind: 'text',
+        },
+        url: res.url,
+      });
+      if (upserted !== true) {
+        push(
+          'draft:parity-and-classification',
+          `upsert rejected parseDraft output ${JSON.stringify(res.url)}`
+        );
+      }
+    }
+
+    for (const invalid of [
+      '//evil.example',
+      'http:example.com',
+      'Note: hello',
+      'foo:bar',
+      'example.com:123456',
+      'localhost:999999',
+      'https://example.com\\path',
+    ]) {
+      const res = parseDraft(invalid);
+      if (res.ok || res.reason !== 'invalid') {
+        push(
+          'draft:parity-and-classification',
+          `parseDraft(${JSON.stringify(invalid)}) expected invalid, got ${JSON.stringify(res)}`
+        );
+      }
+    }
+
+    for (const disallowed of [
+      `${FLOOR_SCHEMES[0]}:alert(1)`,
+      'data:text/html,<script>alert(1)</script>',
+      'blob:https://example.com/1',
+      'ftp://example.com/x',
+    ]) {
+      const res = parseDraft(disallowed);
+      if (res.ok || res.reason !== 'disallowed') {
+        push(
+          'draft:parity-and-classification',
+          `parseDraft(${JSON.stringify(disallowed)}) expected disallowed, got ${JSON.stringify(res)}`
+        );
+      }
+    }
+  }
+
+  if (shouldRunCase('anchors:html-and-docx-reload-durability', caseFilter)) {
+    const plugins = [
+      BaseParagraphPlugin,
+      BaseHeadingPlugin,
+      BaseLinkPlugin,
+      BaseBookmarkPlugin,
+      HtmlPlugin,
+    ];
+    const doc = [
+      {
+        bookmark: 'sec_intro',
+        children: [{ text: 'Bookmarked Heading' }],
+        id: 'intro_id',
+        level: 2,
+        type: 'heading',
+      },
+      {
+        children: [{ text: 'Café Heading' }],
+        id: 'café',
+        level: 2,
+        type: 'heading',
+      },
+      {
+        children: [{ text: 'Temp Fill Heading' }],
+        id: 'fill.1',
+        level: 2,
+        type: 'heading',
+      },
+      {
+        children: [
+          {
+            children: [{ text: 'Intro' }],
+            type: 'link',
+            url: '#sec_intro',
+          },
+          { text: ' ' },
+          {
+            children: [{ text: 'Café' }],
+            type: 'link',
+            url: '#heading-caf%C3%A9',
+          },
+        ],
+        type: 'paragraph',
+      },
+    ] as Value;
+
+    const htmlRes = serializeHtml({ children: doc }, { plugins });
+    if (!htmlRes.ok) {
+      push(
+        'anchors:html-and-docx-reload-durability',
+        `HTML export failed on bookmarked+id heading: ${JSON.stringify(htmlRes.diagnostics)}`
+      );
+    } else {
+      if (
+        !htmlRes.data.includes('data-bookmark="sec_intro"') ||
+        !htmlRes.data.includes('id="sec_intro"')
+      ) {
+        push(
+          'anchors:html-and-docx-reload-durability',
+          `Bookmarked heading HTML missing id/data-bookmark: ${htmlRes.data}`
+        );
+      }
+      if (!htmlRes.data.includes('id="heading-café"')) {
+        push(
+          'anchors:html-and-docx-reload-durability',
+          `Durable heading HTML missing id="heading-café": ${htmlRes.data}`
+        );
+      }
+      if (htmlRes.data.includes('heading-fill.1')) {
+        push(
+          'anchors:html-and-docx-reload-durability',
+          `Temporary fill.1 ID leaked into heading HTML id: ${htmlRes.data}`
+        );
+      }
+    }
+
+    const reloaded = createEditor({ initialValue: doc, plugins });
+    const docxRes = await exportDocx(reloaded, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+    if (!docxRes.ok) {
+      push(
+        'anchors:html-and-docx-reload-durability',
+        `DOCX export failed on persisted anchors: ${JSON.stringify(docxRes.diagnostics)}`
+      );
+    }
+  }
+
+  const seedCount = light ? 8 : 24;
+  const badPorts = ['123456', '99999', '70000'] as const;
+  const hosts = ['example.com', 'localhost', 'platejs.org'] as const;
+
+  for (let seed = 1; seed <= seedCount; seed += 1) {
+    if (seedFilter !== null && seed !== seedFilter) continue;
+    const caseId = `draft:seed-${seed}`;
+    if (!shouldRunCase(caseId, caseFilter)) continue;
+
+    const rng = makeRng(seed * 313 + 7);
+    const host = pick(rng, hosts);
+    const port = pick(rng, badPorts);
+    const editor = createEditor({
+      plugins: [BaseParagraphPlugin, BaseLinkPlugin],
+      initialValue: [{ children: [{ text: 'x' }], type: 'paragraph' }],
+    });
+    const res = editor.plugin(BaseLinkPlugin).api.parseDraft(`${host}:${port}`);
+    if (res.ok || res.reason !== 'invalid') {
+      push(
+        caseId,
+        `malformed port ${host}:${port} expected invalid, got ${JSON.stringify(res)}`
+      );
+    }
+  }
+};
+
+const main = async () => {
   const { caseFilter, light, seedFilter } = parseArgs();
   const findings: Finding[] = [];
 
@@ -1465,6 +1675,7 @@ const main = () => {
   runLinkRulesAndWrapFamily(findings, light, caseFilter, seedFilter);
   runReferenceCodecFamily(findings, light, caseFilter, seedFilter);
   runReferenceDriftAndExtractionFamily(findings, light, caseFilter, seedFilter);
+  await runDraftAndAnchorFamily(findings, light, caseFilter, seedFilter);
 
   if (findings.length > 0) {
     console.error(
@@ -1481,4 +1692,4 @@ const main = () => {
   console.log(`link-invariants: ok (0 findings, ${light ? 'light' : 'full'})`);
 };
 
-main();
+await main();

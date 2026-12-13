@@ -364,15 +364,38 @@ export const buildOoxmlPackage = (
           }
           sameAsNamed = block.bookmark === block.namedBookmark;
         }
-        if (
-          block.bookmark &&
-          !sameAsNamed &&
-          !opaqueBookmarks.has(block.bookmark)
-        ) {
-          const id = nextBookmarkId;
+        const opaqueKeys: string[] = [];
 
-          nextBookmarkId += 1;
-          opaqueBookmarks.set(block.bookmark, { id, name: `bookmark_${id}` });
+        if (block.bookmark && !sameAsNamed) {
+          opaqueKeys.push(block.bookmark);
+        }
+        if (block.bookmarkAliases) {
+          for (const alias of block.bookmarkAliases) {
+            if (alias && alias !== block.namedBookmark) {
+              opaqueKeys.push(alias);
+            }
+          }
+        }
+        if (opaqueKeys.length > 0) {
+          const existing =
+            block.bookmark && !sameAsNamed
+              ? opaqueBookmarks.get(block.bookmark)
+              : undefined;
+          const targetEntry =
+            existing ??
+            (() => {
+              const id = nextBookmarkId;
+
+              nextBookmarkId += 1;
+
+              return { id, name: `bookmark_${id}` };
+            })();
+
+          for (const key of opaqueKeys) {
+            if (!opaqueBookmarks.has(key)) {
+              opaqueBookmarks.set(key, targetEntry);
+            }
+          }
         }
       } else if (block.kind === 'blockquote' || block.kind === 'toc') {
         registerBookmarks(block.children);
@@ -388,9 +411,33 @@ export const buildOoxmlPackage = (
 
   registerBookmarks(compiled.blocks);
   const emittedBookmarkIds = new Set<number>();
-  const resolveBookmarkTarget = (target: string) =>
-    namedBookmarksByLower.get(target.toLowerCase()) ??
-    opaqueBookmarks.get(target);
+  const decodeBookmarkTarget = (target: string) => {
+    try {
+      return decodeURIComponent(target);
+    } catch {
+      try {
+        return decodeURI(target);
+      } catch {
+        return target;
+      }
+    }
+  };
+  const resolveBookmarkTarget = (target: string) => {
+    const direct =
+      namedBookmarksByLower.get(target.toLowerCase()) ??
+      opaqueBookmarks.get(target);
+
+    if (direct) return direct;
+
+    const decoded = decodeBookmarkTarget(target);
+
+    if (decoded === target) return undefined;
+
+    return (
+      namedBookmarksByLower.get(decoded.toLowerCase()) ??
+      opaqueBookmarks.get(decoded)
+    );
+  };
 
   const resolveWordFieldInstruction = (instruction: string): string => {
     const match =
@@ -1594,8 +1641,15 @@ export const buildOoxmlPackage = (
       runLook: effectiveRunLook,
     };
 
-    const candidateHeadingBookmark = block.bookmark
-      ? opaqueBookmarks.get(block.bookmark)
+    const primaryOpaqueKey =
+      (block.bookmark && block.bookmark !== block.namedBookmark
+        ? block.bookmark
+        : undefined) ??
+      block.bookmarkAliases?.find(
+        (alias) => alias && alias !== block.namedBookmark
+      );
+    const candidateHeadingBookmark = primaryOpaqueKey
+      ? opaqueBookmarks.get(primaryOpaqueKey)
       : undefined;
     const headingBookmark =
       candidateHeadingBookmark &&

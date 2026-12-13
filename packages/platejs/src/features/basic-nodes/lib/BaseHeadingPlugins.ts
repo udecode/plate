@@ -72,6 +72,16 @@ const rules = {
   merge: { removeEmpty: true },
 } satisfies NonNullable<BasePluginDefinitionInput['rules']>;
 
+const FILL_ELEMENT_ID_RE = /^fill\.\d+$/;
+const BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+const INTERNAL_BOOKMARK_NAME_RE = /^bookmark_\d+$/i;
+const isDurableHeadingId = (id: unknown): id is string =>
+  typeof id === 'string' && id.length > 0 && !FILL_ELEMENT_ID_RE.test(id);
+const hasValidBookmarkSlug = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  BOOKMARK_SLUG_RE.test(value) &&
+  !INTERNAL_BOOKMARK_NAME_RE.test(value);
+
 const HEADING_DOM_SPECS = Object.freeze({
   1: Object.freeze({ tag: 'h1' }),
   2: Object.freeze({ tag: 'h2' }),
@@ -105,9 +115,13 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
         }),
         encode: ({ encodeInlines, key, node }) => {
           const bookmark = key();
+          const bookmarkAliases = isDurableHeadingId(node.id)
+            ? [`heading-${node.id}`]
+            : undefined;
 
           return {
             ...(bookmark === undefined ? {} : { bookmark }),
+            ...(bookmarkAliases === undefined ? {} : { bookmarkAliases }),
             children: encodeInlines(),
             kind: 'paragraph',
             style: `Heading${node.level}`,
@@ -131,7 +145,16 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
         encode: ({ content, node, preserve }) => {
           preserve('level');
 
-          return { children: content, tag: `h${node.level}` };
+          const htmlId =
+            isDurableHeadingId(node.id) && !hasValidBookmarkSlug(node.bookmark)
+              ? `heading-${node.id}`
+              : undefined;
+
+          return {
+            ...(htmlId === undefined ? {} : { attributes: { id: htmlId } }),
+            children: content,
+            tag: `h${node.level}`,
+          };
         },
         match: [{ tag: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] }],
       },

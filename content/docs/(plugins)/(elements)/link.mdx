@@ -230,6 +230,7 @@ Read link behavior through the installed plugin:
 | Method | Description |
 | --- | --- |
 | `api.getAttributes(link)` | Returns sanitized anchor attributes for a link element; `href` is absent when the URL is not allowed. |
+| `api.parseDraft(input)` | Parses a user-entered draft (bare domains, `localhost`, emails, relative or `#` anchors, and explicit schemes) with `allowedSchemes` and safe percent-encoding, returning `{ ok: true, url }` or `{ ok: false, reason: 'empty' \| 'invalid' \| 'disallowed' }`. |
 
 ## API Reference
 
@@ -285,7 +286,7 @@ export const TagPlugin = definePlugin('tag', {
 
 ## Registry link UI
 
-The copied `link` item owns floating UI state (`ui: closed | view | form`), positioning, hotkeys, validation, lock and suggestion edit guards, and toolbar commands. It exports the app-local `linkPlugin` descriptor and `LinkFloatingToolbar` component.
+The copied `link` item owns floating UI state (`ui: closed | view | form`), positioning, hotkeys, draft submission via `api.parseDraft`, lock and suggestion edit guards (`edit-guard`), persisted `#bookmark` and `#heading-<id>` anchor picking and jumping (`link-anchors`), SPA navigation (`LinkNavigationProvider`), page suggestions (`LinkSuggestionsProvider`), and toolbar commands. It exports the app-local `linkPlugin` descriptor and `LinkFloatingToolbar` component.
 
 <ComponentSource name="link" />
 

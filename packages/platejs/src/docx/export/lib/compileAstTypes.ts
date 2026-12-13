@@ -197,6 +197,7 @@ type ParagraphStyleName =
 type ParagraphProps = {
   align?: DocxBlockProps['align'];
   bookmark?: string;
+  bookmarkAliases?: readonly string[];
   codeLanguage?: string;
   firstLineIndentPx?: number;
   indentEndPx?: number;

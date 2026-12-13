@@ -65,6 +65,32 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
+      'Shared lock and authored-review writability check for copied editor components.',
+    files: [
+      {
+        path: 'lib/edit-guard.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'edit-guard',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
+      'Persisted internal document anchor discovery, unique bookmark slug derivation, label resolution, and in-editor anchor jump helpers.',
+    files: [
+      {
+        path: 'lib/link-anchors.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'link-anchors',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
       'Spoken editorial feedback clause parser, word timing helper, and fuzzy span matcher.',
     files: [
       {

@@ -260,7 +260,7 @@ export const BaseBookmarkPlugin = definePlugin('bookmark', {
         },
         encode: ({ value }) =>
           isValidBookmarkSlug(value)
-            ? { attributes: { 'data-bookmark': value } }
+            ? { attributes: { 'data-bookmark': value, id: value } }
             : null,
         match: [{ attributes: { 'data-bookmark': true } }],
       },

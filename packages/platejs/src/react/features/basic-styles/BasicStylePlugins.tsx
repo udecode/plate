@@ -1,11 +1,15 @@
 import {
+  createEditorView,
   ElementApi,
   type Descendant,
   type EditorCommit,
+  NodeApi,
   type NodeKey,
 } from '../../../core';
+import { MAIN_ROOT_KEY, resolveLocationRoot } from '../../../facade';
 import {
   BaseBookmarkPlugin,
+  type BookmarkRootOptions,
   BaseFontBackgroundColorPlugin,
   BaseFontColorPlugin,
   BaseFontFamilyPlugin,
@@ -116,25 +120,59 @@ export const FormattingPlugin = toReactPlugin(BaseFormattingPlugin, {
 export const BookmarkPlugin = toReactPlugin(BaseBookmarkPlugin).extend({
   api: ({ editor, read, update }) => ({
     /** Move selection (when editable), focus, scroll into view, and flash the target `#bookmark`. */
-    jump: (target: string): boolean => {
-      const entry = read.find(target);
+    jump: (target: string, options?: BookmarkRootOptions): boolean => {
+      const entry = read.find(target, options);
 
       if (!entry) return false;
 
+      const resolvedRoot =
+        options?.root ??
+        (() => {
+          const viewRoot = editor.read.view.root();
+
+          if (viewRoot && viewRoot !== MAIN_ROOT_KEY) return viewRoot;
+
+          const selection = editor.read.selection();
+
+          return selection
+            ? resolveLocationRoot(editor, selection)
+            : (viewRoot ?? MAIN_ROOT_KEY);
+        })();
       const readOnly = editor.read.view.isReadOnly();
       const domRoot = editor.api.dom.root();
 
-      if (!readOnly && !update.jump(entry.slug)) return false;
+      if (!readOnly && !update.jump(entry.slug, { root: resolvedRoot })) {
+        return false;
+      }
 
       if (domRoot) {
-        const key = editor.key(entry.path);
+        const rootView =
+          resolvedRoot === MAIN_ROOT_KEY
+            ? editor
+            : createEditorView(editor, { root: resolvedRoot });
+        const key = editor.key(entry.node) ?? rootView.key(entry.path);
         const scrollAndFlash = () => {
           if (!readOnly) editor.api.dom.focus();
 
-          const liveEntry = key ? editor.read.nodes.get(key) : undefined;
+          const liveEntry = key ? rootView.read.nodes.get(key) : undefined;
           const targetPath = liveEntry ? liveEntry[1] : entry.path;
           const startPoint = editor.read((state) =>
-            state.points.start(targetPath)
+            resolvedRoot === MAIN_ROOT_KEY
+              ? state.points.start(targetPath)
+              : (() => {
+                  const liveNode = liveEntry?.[0] ?? entry.node;
+                  const firstText = ElementApi.isElement(liveNode)
+                    ? NodeApi.texts(liveNode).next().value
+                    : undefined;
+
+                  return firstText
+                    ? {
+                        offset: 0,
+                        path: [...targetPath, ...firstText[1]],
+                        root: resolvedRoot,
+                      }
+                    : undefined;
+                })()
           );
 
           editor.api.dom.scrollIntoView(startPoint ?? targetPath, {
@@ -149,8 +187,14 @@ export const BookmarkPlugin = toReactPlugin(BaseBookmarkPlugin).extend({
           }
         };
 
-        if (key && editor.api.dom.reveal(key)) {
-          requestAnimationFrame(scrollAndFlash);
+        const view = editor.api.dom.resolveWindow() ?? globalThis;
+
+        if (
+          key &&
+          editor.api.dom.reveal(key) &&
+          typeof view?.requestAnimationFrame === 'function'
+        ) {
+          view.requestAnimationFrame(scrollAndFlash);
         } else {
           scrollAndFlash();
         }

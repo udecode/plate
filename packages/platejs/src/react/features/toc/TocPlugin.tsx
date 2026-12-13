@@ -185,10 +185,10 @@ export function navigateToTocHeading(
     if (!entry) return;
 
     if (scroll) {
+      const view = editor.api.dom.resolveWindow() ?? globalThis;
       const reducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        typeof view?.matchMedia === 'function' &&
+        view.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       editor.api.dom.scrollIntoView(entry[1], {
         behavior: options?.behavior ?? (reducedMotion ? 'auto' : 'smooth'),
@@ -211,8 +211,10 @@ export function navigateToTocHeading(
     }
   };
 
-  if (revealed && typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(navigate);
+  const view = editor.api.dom.resolveWindow() ?? globalThis;
+
+  if (revealed && typeof view?.requestAnimationFrame === 'function') {
+    view.requestAnimationFrame(navigate);
   } else {
     navigate();
   }
@@ -423,11 +425,18 @@ export function useTocActiveHeading(
       setActiveKey(nextKey ?? firstVisibleKey);
     };
 
+    let frameView:
+      | { cancelAnimationFrame?: (handle: number) => void }
+      | undefined;
+
     const schedule = () => {
       if (scheduled) return;
       scheduled = true;
-      if (typeof requestAnimationFrame === 'function') {
-        frame = requestAnimationFrame(update);
+      const view = resolvedEditor.api.dom.resolveWindow() ?? globalThis;
+
+      if (typeof view?.requestAnimationFrame === 'function') {
+        frameView = view;
+        frame = view.requestAnimationFrame(update);
       } else {
         update();
       }
@@ -471,8 +480,10 @@ export function useTocActiveHeading(
     window.addEventListener('resize', schedule);
 
     return () => {
-      if (frame && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(frame);
+      const cancelView = frameView ?? globalThis;
+
+      if (frame && typeof cancelView.cancelAnimationFrame === 'function') {
+        cancelView.cancelAnimationFrame(frame);
       }
       stopCommit();
       stopPaged();

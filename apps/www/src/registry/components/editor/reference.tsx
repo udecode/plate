@@ -1,14 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import {
-  type EditorDocumentValue,
-  type Element,
-  ElementApi,
-  IS_APPLE,
-} from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
-import { BaseLockPlugin } from 'platejs/lock';
+import { type EditorDocumentValue, type Element, IS_APPLE } from 'platejs';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
@@ -45,6 +38,7 @@ import {
 } from '@/registry/components/editor/inline-combobox';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { useMounted } from '@/registry/hooks/use-mounted';
+import { canEditNodeAt } from '@/registry/lib/edit-guard';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
 
 const DRIFT_REASON_LABELS: Record<string, string> = {
@@ -694,51 +688,7 @@ export function ReferenceElement(
   };
 
   const isMutationBlocked = useEditorSelector(
-    (current) => {
-      if (!path) return false;
-      const lock = current.plugin(BaseLockPlugin);
-      if (lock.installed && lock.read.isLocked(path)) return true;
-
-      const authored = current.plugin(AuthoredPlugin);
-      if (!authored.installed) return false;
-
-      const node = current.read.nodes.get(path)?.[0];
-      if (!node) return true;
-
-      const { reviewOf } = authored.read;
-      const nodeReview = reviewOf(node);
-      if (
-        nodeReview.hidden ||
-        nodeReview.marks.some(
-          ({ kind }) => kind === 'delete' || kind === 'unwrap'
-        ) ||
-        (ElementApi.isElement(node) &&
-          node.children.length > 0 &&
-          node.children.every((child) => {
-            const review = reviewOf(child);
-
-            return (
-              review.hidden ||
-              review.marks.some(({ kind }) => kind === 'delete')
-            );
-          }))
-      ) {
-        return true;
-      }
-
-      for (let depth = path.length - 1; depth > 0; depth -= 1) {
-        const ancestor = current.read.nodes.get(path.slice(0, depth))?.[0];
-        const review = ancestor ? reviewOf(ancestor) : undefined;
-        if (
-          review &&
-          (review.hidden || review.marks.some(({ kind }) => kind === 'delete'))
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    },
+    (current) => (path ? !canEditNodeAt(current, path) : false),
     { dependsOn: ['document', 'state'] }
   );
 

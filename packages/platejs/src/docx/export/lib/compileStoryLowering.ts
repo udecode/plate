@@ -500,6 +500,9 @@ export const createStoryLowerer = (state: StoryCompileState) => {
             ...(block.bookmark !== undefined
               ? { bookmark: block.bookmark }
               : {}),
+            ...(block.bookmarkAliases !== undefined
+              ? { bookmarkAliases: block.bookmarkAliases }
+              : {}),
             children,
             ...(block.codeLanguage !== undefined
               ? { codeLanguage: block.codeLanguage }

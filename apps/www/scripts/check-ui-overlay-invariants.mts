@@ -124,6 +124,17 @@ const SUGGESTION_HOVER_PILL_FILES = new Set([
   'private-apps/space/src/registry/components/editor/suggestion.tsx',
 ]);
 
+const LINK_INVARIANT_FILES = new Set([
+  'apps/www/src/registry/components/editor/link.tsx',
+  'apps/www/src/registry/lib/link-anchors.ts',
+  'private-apps/agent/src/registry/components/editor/link.tsx',
+  'private-apps/agent/src/registry/lib/link-anchors.ts',
+  'private-apps/paper/src/registry/components/editor/link.tsx',
+  'private-apps/paper/src/registry/lib/link-anchors.ts',
+  'private-apps/space/src/registry/components/editor/link.tsx',
+  'private-apps/space/src/registry/lib/link-anchors.ts',
+]);
+
 const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   canonical: string;
   template: string;
@@ -151,6 +162,14 @@ const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
   {
     canonical: 'components/editor/link.tsx',
     template: 'components/editor/link.tsx',
+  },
+  {
+    canonical: 'lib/edit-guard.ts',
+    template: 'lib/edit-guard.ts',
+  },
+  {
+    canonical: 'lib/link-anchors.ts',
+    template: 'lib/link-anchors.ts',
   },
   {
     canonical: 'components/editor/menu-close-focus.tsx',
@@ -394,6 +413,7 @@ function isExplicitlyTargetedFile(normalized: string): boolean {
     FIXED_TOOLBAR_FILES.has(normalized) ||
     FLOATING_POPOVER_FILES.has(normalized) ||
     SUGGESTION_HOVER_PILL_FILES.has(normalized) ||
+    LINK_INVARIANT_FILES.has(normalized) ||
     HTML_EXPORT_CALLER_FILES.has(normalized) ||
     DISCUSSION_FILES.has(normalized) ||
     DISCUSSION_SHARED_FILES.has(normalized) ||
@@ -538,8 +558,84 @@ export function checkUiOverlaySource(
   let reviewBarChecksRelatedOwnership = false;
   let reviewBarSelectContentCount = 0;
   let reviewBarAcceptAllTextCount = 0;
+  const linkNodeKeyVars = new Set<string>();
+
+  const isNodeKeyCall = (expr: ts.Expression): boolean =>
+    ts.isCallExpression(expr) &&
+    ts.isPropertyAccessExpression(expr.expression) &&
+    expr.expression.name.text === 'key';
 
   const visit = (node: ts.Node) => {
+    if (LINK_INVARIANT_FILES.has(normalized)) {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'FLOOR_SCHEMES'
+      ) {
+        violations.push({
+          file: normalized,
+          fix: 'Remove duplicated FLOOR_SCHEMES from copied link code and delegate draft URL parsing to BaseLinkPlugin.api.parseDraft.',
+          invariant: 'link-no-duplicated-floor-schemes',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        isNodeKeyCall(node.initializer)
+      ) {
+        linkNodeKeyVars.add(node.name.text);
+      }
+
+      if (
+        ts.isTemplateExpression(node) &&
+        (node.head.text === '#' || node.head.text.startsWith('#heading-'))
+      ) {
+        for (const span of node.templateSpans) {
+          if (
+            isNodeKeyCall(span.expression) ||
+            (ts.isIdentifier(span.expression) &&
+              linkNodeKeyVars.has(span.expression.text))
+          ) {
+            violations.push({
+              file: normalized,
+              fix: 'Never persist ephemeral Plite NodeKey values in # anchor URLs; use a persisted bookmark slug or durable non-fill element id.',
+              invariant: 'link-no-ephemeral-nodekey-url',
+              line: lineOf(sourceFile, span.expression),
+            });
+          }
+        }
+      }
+
+      if (ts.isCallExpression(node)) {
+        if (
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'requestAnimationFrame'
+        ) {
+          violations.push({
+            file: normalized,
+            fix: 'Resolve requestAnimationFrame via editor.api.dom.resolveWindow() instead of calling bare requestAnimationFrame.',
+            invariant: 'link-owner-window-apis',
+            line: lineOf(sourceFile, node),
+          });
+        } else if (
+          ts.isPropertyAccessExpression(node.expression) &&
+          ts.isIdentifier(node.expression.expression) &&
+          node.expression.expression.text === 'window' &&
+          node.expression.name.text === 'open'
+        ) {
+          violations.push({
+            file: normalized,
+            fix: 'Resolve window.open via editor.api.dom.resolveWindow() instead of calling bare window.open.',
+            invariant: 'link-owner-window-apis',
+            line: lineOf(sourceFile, node),
+          });
+        }
+      }
+    }
+
     if (
       TOOLBAR_OVERLAY_FILES.has(normalized) &&
       ts.isImportDeclaration(node) &&
@@ -1544,6 +1640,7 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   pushIfExists(RADIX_MENUBAR_FILES);
   pushIfExists(EXTRA_SUGGESTION_THREAD_CALLER_FILES);
   pushIfExists(FIXED_TOOLBAR_BLOCK_FILES);
+  pushIfExists(LINK_INVARIANT_FILES);
 
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
 }

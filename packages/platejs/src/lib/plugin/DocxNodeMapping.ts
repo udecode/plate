@@ -217,6 +217,8 @@ export type DocxBlock =
       align?: DocxBlockProps['align'];
       /** Optional opaque Word bookmark key mapped to `bookmark_<id>`. */
       bookmark?: string;
+      /** Additional anchor aliases (such as `heading-<id>`) resolving to this paragraph's opaque bookmark. */
+      bookmarkAliases?: readonly string[];
       /** Inline content of the paragraph. */
       children: readonly DocxInline[];
       /** Optional language identifier when `isCodeBlock` is true. */

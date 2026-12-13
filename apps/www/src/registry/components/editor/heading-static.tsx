@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import type { BaseHeadingPlugin } from 'platejs';
+import { type BaseHeadingPlugin, isValidBookmarkSlug } from 'platejs';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
 
@@ -19,8 +19,15 @@ export const headingVariants = cva('relative mb-1 scroll-mt-20', {
 export function HeadingElementStatic(
   props: EditorElementProps<typeof BaseHeadingPlugin>
 ) {
-  const { level } = props.element;
+  const { id, level } = props.element;
+  const bookmark =
+    'bookmark' in props.element ? props.element.bookmark : undefined;
   const tag = `h${level}` as const;
+  const headingId = isValidBookmarkSlug(bookmark)
+    ? bookmark
+    : id
+      ? `heading-${id}`
+      : undefined;
 
   return (
     <EditorElement
@@ -29,7 +36,7 @@ export function HeadingElementStatic(
       {...props}
       attributes={{
         ...props.attributes,
-        ...(props.element.id ? { id: `heading-${props.element.id}` } : {}),
+        ...(headingId ? { id: headingId } : {}),
       }}
     >
       {props.children}

@@ -1,6 +1,6 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { ElementApi } from 'platejs';
+import { ElementApi, isValidBookmarkSlug } from 'platejs';
 import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import { BaseTocPlugin } from 'platejs/toc';
@@ -45,8 +45,13 @@ export function TocElementStatic({
         {headingList.length > 0 ? (
           headingList.map((item) => {
             const entry = props.editor.read.nodes.get(item.key);
-            const headingId =
-              entry && ElementApi.isElement(entry[0]) ? entry[0].id : undefined;
+            const headingNode =
+              entry && ElementApi.isElement(entry[0]) ? entry[0] : undefined;
+            const anchorHref = isValidBookmarkSlug(headingNode?.bookmark)
+              ? `#${headingNode.bookmark}`
+              : headingNode?.id
+                ? `#heading-${encodeURIComponent(headingNode.id)}`
+                : undefined;
             const levelClassName = headingItemVariants({
               level: indentLevels[item.level - minLevel] ?? 1,
             });
@@ -56,7 +61,7 @@ export function TocElementStatic({
                     ?.displayPageNumber ?? null)
                 : (item.pageNumber ?? null);
 
-            return headingId ? (
+            return anchorHref ? (
               <a
                 key={item.key}
                 className={cn(
@@ -64,7 +69,7 @@ export function TocElementStatic({
                   levelClassName,
                   'cursor-pointer hover:bg-accent hover:text-foreground'
                 )}
-                href={`#heading-${headingId}`}
+                href={anchorHref}
               >
                 <span className="min-w-0 truncate underline decoration-[0.5px] underline-offset-4">
                   {item.title}

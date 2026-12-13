@@ -16,8 +16,6 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
-  type Descendant,
-  type Element,
   ElementApi,
   getLinkHref,
   isValidBookmarkSlug,
@@ -27,18 +25,14 @@ import {
   type Path,
   SelectionApi,
 } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   BookmarkPlugin,
   type EditableSiblingProps,
-  type Editor,
   type EditorElementProps,
   EditorElement,
-  HeadingPlugin,
   LinkPlugin,
-  NavigationFeedbackPlugin,
   useComposedRef,
   useEditor,
   useEditorReadOnly,
@@ -58,204 +52,21 @@ import {
   type UseFloatingRectOptions,
   useFloatingRect,
 } from '@/registry/hooks/use-floating-rect';
+import { canEditNodeAt } from '@/registry/lib/edit-guard';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
-
-const isInternalAnchorHref = (href: string): boolean =>
-  href.startsWith('#') && href.length > 1;
-
-const findBlockByAnchorTarget = (
-  children: readonly Descendant[],
-  editor: Editor,
-  target: string,
-  parentPath: Path = []
-): readonly [Element, Path] | undefined => {
-  const targetLower = target.toLowerCase();
-
-  for (let index = 0; index < children.length; index += 1) {
-    const child = children[index];
-
-    if (!ElementApi.isElement(child)) continue;
-
-    const path = [...parentPath, index];
-    const key = editor.key(child);
-
-    if (
-      key === target ||
-      (typeof child.id === 'string' && child.id === target) ||
-      (isValidBookmarkSlug(child.bookmark) &&
-        child.bookmark.toLowerCase() === targetLower)
-    ) {
-      return [child, path];
-    }
-
-    const nested = findBlockByAnchorTarget(
-      child.children,
-      editor,
-      target,
-      path
-    );
-
-    if (nested) return nested;
-  }
-
-  return undefined;
-};
-
-/**
- * Resolves an in-document `#bookmark` or `#heading` anchor href by moving
- * selection (when editable), scrolling into view (Pageless and Paged modes),
- * and flashing the target block.
- */
-const jumpToInternalAnchor = (editor: Editor, href: string): boolean => {
-  if (!isInternalAnchorHref(href)) return false;
-
-  const rawTarget = decodeLinkUrl(href.slice(1)).trim();
-
-  if (!rawTarget) return false;
-
-  const bookmarks = editor.plugin(BookmarkPlugin);
-
-  if (bookmarks.installed && bookmarks.api.jump(rawTarget)) {
-    return true;
-  }
-
-  const byKey = editor.read.nodes.get(rawTarget as NodeKey);
-  const resolved =
-    byKey && ElementApi.isElement(byKey[0])
-      ? ([byKey[0], byKey[1]] as const)
-      : findBlockByAnchorTarget(editor.read.children(), editor, rawTarget);
-
-  if (resolved) {
-    const [, targetPath] = resolved;
-    const key = editor.key(targetPath);
-    const readOnly = editor.read.view.isReadOnly();
-    const scrollAndFlash = () => {
-      const liveEntry = key ? editor.read.nodes.get(key) : undefined;
-      const livePath = liveEntry ? liveEntry[1] : targetPath;
-      const startPoint = editor.read((state) => state.points.start(livePath));
-
-      if (!readOnly && startPoint) {
-        editor.update((tx) => {
-          tx.selection.set({ anchor: startPoint, focus: startPoint });
-        });
-        editor.api.dom.focus();
-      }
-
-      editor.api.dom.scrollIntoView(startPoint ?? livePath, {
-        block: 'start',
-        scrollMode: 'always',
-      });
-
-      const navigation = editor.plugin(NavigationFeedbackPlugin);
-
-      if (key && navigation.installed) {
-        navigation.api.flashTarget({ key });
-      }
-    };
-
-    if (key && editor.api.dom.reveal(key)) {
-      const view = editor.api.dom.resolveWindow();
-
-      if (view?.requestAnimationFrame) {
-        view.requestAnimationFrame(scrollAndFlash);
-      } else {
-        scrollAndFlash();
-      }
-    } else {
-      scrollAndFlash();
-    }
-
-    return true;
-  }
-
-  const domRoot = editor.api.dom.root();
-
-  if (domRoot) {
-    const lowerTarget = rawTarget.toLowerCase();
-    const domTarget = Array.from(
-      domRoot.querySelectorAll<HTMLElement>('[id],[data-bookmark]')
-    ).find(
-      (element) =>
-        element.id === rawTarget ||
-        element.getAttribute('data-bookmark')?.toLowerCase() === lowerTarget
-    );
-
-    if (domTarget) {
-      domTarget.scrollIntoView?.({ block: 'start' });
-
-      return true;
-    }
-  }
-
-  return false;
-};
-
-type DocumentAnchorSuggestion = Readonly<{
-  badge?: string;
-  id: string;
-  kind: 'bookmark' | 'heading';
-  subtitle?: string;
-  title: string;
-  url: string;
-}>;
-
-const collectDocumentAnchors = (
-  editor: Editor
-): readonly DocumentAnchorSuggestion[] => {
-  const out: DocumentAnchorSuggestion[] = [];
-  const bookmarkedKeys = new Set<string>();
-  const bookmarks = editor.plugin(BookmarkPlugin);
-
-  if (bookmarks.installed) {
-    for (const entry of bookmarks.read.list()) {
-      const nodeKey = editor.key(entry.node);
-
-      if (nodeKey) bookmarkedKeys.add(nodeKey);
-
-      out.push({
-        id: `bookmark:${entry.slug}`,
-        kind: 'bookmark',
-        subtitle: entry.href,
-        title: entry.text.trim() || entry.href,
-        url: entry.href,
-      });
-    }
-  }
-
-  const headingPortal = editor.plugin(HeadingPlugin);
-
-  if (headingPortal.installed) {
-    const headingType = headingPortal.schema.type;
-    const visit = (children: readonly Descendant[]) => {
-      for (const child of children) {
-        if (!ElementApi.isElement(child)) continue;
-
-        if (child.type === headingType) {
-          const title = NodeApi.string(child).trim();
-          const key = editor.key(child);
-
-          if (title && key && !bookmarkedKeys.has(key)) {
-            const level = headingPortal.read.level(child) ?? 1;
-
-            out.push({
-              badge: `H${level}`,
-              id: `heading:${key}`,
-              kind: 'heading',
-              title,
-              url: `#${key}`,
-            });
-          }
-        }
-
-        visit(child.children);
-      }
-    };
-
-    visit(editor.read.children());
-  }
-
-  return out;
-};
+import {
+  areAnchorInfosEqual,
+  areDocumentAnchorsEqual,
+  collectDocumentAnchors,
+  decodeLinkUrl,
+  deriveUniqueBookmarkSlug,
+  encodeHeadingAnchorHref,
+  isDurableAnchorId,
+  isInternalAnchorHref,
+  jumpToInternalAnchor,
+  type PendingBookmarkAnchor,
+  resolveAnchorInfo,
+} from '@/registry/lib/link-anchors';
 
 export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
   const { api } = props.editor.plugin(LinkPlugin);
@@ -425,70 +236,23 @@ let nextFormOpenId = 0;
 
 const initialLinkState: { ui: FloatingLinkState } = { ui: { kind: 'closed' } };
 
+const EMPTY_LINK = 'Enter a link.';
 const INVALID_LINK = 'Enter a valid link, such as example.com.';
 const REFUSED_LINK = 'This link type is not allowed.';
 const LOCKED_LINK = 'This link can no longer be edited.';
 
-const DRAFT_SCHEME = /^([a-z][a-z\d+.-]*):/iu;
-const DRAFT_HIERARCHICAL = /^[a-z][a-z\d+.-]*:\/\//iu;
-const DRAFT_RELATIVE = /^(?:[#/?]|\.{1,2}\/)/u;
-const DRAFT_WEB_WITHOUT_SLASHES = /^https?:(?!\/\/)/iu;
-const DRAFT_EMAIL = /^[^\s#/:?@]+@[^\s#/:?@]+\.[^\s#/:?@]+$/u;
-const DRAFT_LOCALHOST = /^localhost(?::\d{1,5})?(?:[#/?]\S*)?$/iu;
-const DRAFT_HOST =
-  /^(?:(?:\d{1,3}\.){3}\d{1,3}|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:\p{L}{2,}|xn--[a-z\d-]+))(?::\d{1,5})?(?:[#/?]\S*)?$/iu;
-// Script-capable schemes stay as typed so the link policy refuses them with
-// an error instead of the form reading them as a host name.
-const FLOOR_SCHEMES = new Set([
-  'blob',
-  'data',
-  'filesystem',
-  'javascript',
-  'vbscript',
-]);
-
-// Turns what a person typed into the URL to store, or the reason it is not a
-// link. Order matters: an address with a scheme is never read as a host.
-const classifyLinkDraft = (
-  value: string,
-  allowedSchemes: readonly string[]
-): { error: string; url?: never } | { error?: never; url: string } => {
-  const draft = value.trim();
-
-  if (draft === '') return { error: 'Enter a link.' };
-  if (
-    draft.startsWith('//') ||
-    /\s/u.test(draft) ||
-    DRAFT_WEB_WITHOUT_SLASHES.test(draft)
-  ) {
-    return { error: INVALID_LINK };
+class PendingBookmarkRollbackError extends Error {
+  constructor() {
+    super('pending-bookmark-rollback');
+    this.name = 'PendingBookmarkRollbackError';
   }
-  if (DRAFT_RELATIVE.test(draft)) return { url: draft };
+}
 
-  const scheme = DRAFT_SCHEME.exec(draft)?.[1]?.toLowerCase();
+const draftErrorMessage = (reason: 'disallowed' | 'empty' | 'invalid') => {
+  if (reason === 'empty') return EMPTY_LINK;
+  if (reason === 'disallowed') return REFUSED_LINK;
 
-  if (
-    DRAFT_HIERARCHICAL.test(draft) ||
-    (scheme !== undefined &&
-      (FLOOR_SCHEMES.has(scheme) ||
-        allowedSchemes.some((allowed) => allowed.toLowerCase() === scheme)))
-  ) {
-    return { url: draft };
-  }
-  if (DRAFT_EMAIL.test(draft)) return { url: `mailto:${draft}` };
-  if (DRAFT_LOCALHOST.test(draft)) return { url: `http://${draft}` };
-  if (DRAFT_HOST.test(draft)) return { url: `https://${draft}` };
-
-  return { error: INVALID_LINK };
-};
-
-const decodeLinkUrl = (url: string) => {
-  try {
-    return decodeURI(url);
-  } catch (error) {
-    if (error instanceof URIError) return url;
-    throw error;
-  }
+  return INVALID_LINK;
 };
 
 const linkFloatingOptions = {
@@ -514,66 +278,11 @@ export const linkPlugin = LinkPlugin.extend({
        * Whether the link at `at` takes edits: its block is not locked and, in
        * a reviewed document, the link outlives its pending changes.
        */
-      canEditLink: (at: Path, root?: string) => {
-        const rootedPoint = root
-          ? { offset: 0, path: [...at, 0], root }
-          : undefined;
-        const lock = editor.plugin(BaseLockPlugin);
-
-        if (lock.installed && lock.read.isLocked(rootedPoint ?? at)) {
-          return false;
-        }
-
-        const authored = editor.plugin(AuthoredPlugin);
-
-        if (!authored.installed) return true;
-
-        const link = rootedPoint
-          ? editor.read.nodes.above({ at: rootedPoint, type: LinkPlugin })?.[0]
-          : editor.read.nodes.get(at, { type: LinkPlugin })?.[0];
-
-        if (!link) return false;
-
-        const { reviewOf } = authored.read;
-        const linkReview = reviewOf(link);
-
-        if (
-          linkReview.hidden ||
-          linkReview.marks.some(
-            ({ kind }) => kind === 'delete' || kind === 'unwrap'
-          ) ||
-          link.children.every((child) => {
-            const review = reviewOf(child);
-
-            return (
-              review.hidden ||
-              review.marks.some(({ kind }) => kind === 'delete')
-            );
-          })
-        ) {
-          return false;
-        }
-
-        for (let depth = at.length - 1; depth > 0; depth -= 1) {
-          const ancestor = rootedPoint
-            ? editor.read.nodes.above({
-                at: rootedPoint,
-                match: (_node, path) => path.length === depth,
-              })?.[0]
-            : editor.read.nodes.get(at.slice(0, depth))?.[0];
-          const review = ancestor ? reviewOf(ancestor) : undefined;
-
-          if (
-            review &&
-            (review.hidden ||
-              review.marks.some(({ kind }) => kind === 'delete'))
-          ) {
-            return false;
-          }
-        }
-
-        return true;
-      },
+      canEditLink: (at: Path, root?: string) =>
+        canEditNodeAt(editor, at, {
+          root,
+          type: editor.plugin(LinkPlugin).schema.type,
+        }),
       /** Closes the form, back to the link actions when the caret is in a link. */
       closeForm: () => {
         const ui = store.get('ui');
@@ -602,7 +311,9 @@ export const linkPlugin = LinkPlugin.extend({
   })
   .extend({
     api: ({ api, editor, store, update }) => ({
-      submit: () => {
+      submit: ({
+        pendingBookmark,
+      }: { pendingBookmark?: PendingBookmarkAnchor } = {}) => {
         const ui = store.get('ui');
 
         if (ui.kind !== 'form' || editor.read.view.isReadOnly()) {
@@ -610,14 +321,147 @@ export const linkPlugin = LinkPlugin.extend({
         }
 
         // Saves the draft and returns why it could not, or null once saved.
-        const save = () => {
-          if (ui.mode === 'insert') {
-            const draft = classifyLinkDraft(
-              ui.url,
-              store.get('allowedSchemes')
-            );
+        const save = (): string | null => {
+          if (pendingBookmark) {
+            const bookmarks = editor.plugin(BookmarkPlugin);
+            const isInsert = ui.mode === 'insert';
 
-            if (draft.url === undefined) return draft.error;
+            if (isInsert) {
+              const selection = editor.read.selection();
+              const lock = editor.plugin(BaseLockPlugin);
+
+              if (
+                !selection ||
+                (lock.installed && lock.read.isLocked(selection))
+              ) {
+                return LOCKED_LINK;
+              }
+            } else {
+              const editEntry =
+                ui.linkKey === null
+                  ? undefined
+                  : editor.read.nodes.get(ui.linkKey, { type: linkPlugin });
+
+              if (!editEntry || !api.canEditLink(editEntry[1], ui.linkRoot)) {
+                return LOCKED_LINK;
+              }
+            }
+
+            try {
+              const outcome = editor.update.result((tx): string | null => {
+                const headingEntry = tx.nodes.get(pendingBookmark.key);
+
+                if (!headingEntry || !ElementApi.isElement(headingEntry[0])) {
+                  return LOCKED_LINK;
+                }
+
+                const [headingNode, headingPath] = headingEntry;
+                let resolvedUrl: string;
+                let slugToMint: string | undefined;
+
+                if (isValidBookmarkSlug(headingNode.bookmark)) {
+                  resolvedUrl = `#${headingNode.bookmark}`;
+                } else if (isDurableAnchorId(headingNode.id)) {
+                  resolvedUrl = encodeHeadingAnchorHref(headingNode.id);
+                } else {
+                  if (!bookmarks.installed) return LOCKED_LINK;
+
+                  const existing = bookmarks.read
+                    .list(
+                      pendingBookmark.root
+                        ? { root: pendingBookmark.root }
+                        : undefined
+                    )
+                    .map((item) => item.slug);
+
+                  slugToMint = deriveUniqueBookmarkSlug(
+                    pendingBookmark.title,
+                    existing
+                  );
+                  resolvedUrl = `#${slugToMint}`;
+                }
+
+                if (isInsert) {
+                  const inserted = tx.plugin(linkPlugin).upsert({
+                    text: ui.text,
+                    url: resolvedUrl,
+                    ...(ui.newTab ? { target: '_blank' } : {}),
+                  });
+
+                  if (!inserted) return REFUSED_LINK;
+                } else {
+                  const editEntry =
+                    ui.linkKey === null
+                      ? undefined
+                      : tx.nodes.get(ui.linkKey, { type: linkPlugin });
+
+                  if (!editEntry) return LOCKED_LINK;
+
+                  const [liveLink, path] = editEntry;
+                  const targetAt = ui.linkRoot
+                    ? { offset: 0, path: [...path, 0], root: ui.linkRoot }
+                    : path;
+                  const updated = tx.plugin(linkPlugin).upsert({
+                    at: targetAt,
+                    text: ui.text,
+                    url: resolvedUrl,
+                    ...(ui.newTabDirty
+                      ? { target: ui.newTab ? '_blank' : null }
+                      : {}),
+                  });
+
+                  if (!updated && resolvedUrl !== liveLink.url) {
+                    return REFUSED_LINK;
+                  }
+                }
+
+                if (slugToMint !== undefined) {
+                  const liveHeading = tx.nodes.get(pendingBookmark.key);
+                  const liveHeadingNode = liveHeading?.[0] ?? headingNode;
+                  const liveHeadingPath = liveHeading?.[1] ?? headingPath;
+                  const firstText =
+                    pendingBookmark.root &&
+                    ElementApi.isElement(liveHeadingNode)
+                      ? NodeApi.texts(liveHeadingNode).next().value
+                      : undefined;
+                  const headingAt = pendingBookmark.root
+                    ? firstText
+                      ? {
+                          offset: 0,
+                          path: [...liveHeadingPath, ...firstText[1]],
+                          root: pendingBookmark.root,
+                        }
+                      : undefined
+                    : liveHeadingPath;
+                  const minted =
+                    headingAt !== undefined &&
+                    tx
+                      .plugin(BookmarkPlugin)
+                      .set(slugToMint, { at: headingAt });
+
+                  if (!minted) {
+                    throw new PendingBookmarkRollbackError();
+                  }
+                }
+
+                return null;
+              });
+
+              if (outcome.status === 'refused') return REFUSED_LINK;
+
+              return outcome.value;
+            } catch (error) {
+              if (error instanceof PendingBookmarkRollbackError) {
+                return LOCKED_LINK;
+              }
+              throw error;
+            }
+          }
+
+          if (ui.mode === 'insert') {
+            const draft = api.parseDraft(ui.url);
+
+            if (!draft.ok) return draftErrorMessage(draft.reason);
 
             const selection = editor.read.selection();
             const lock = editor.plugin(BaseLockPlugin);
@@ -660,10 +504,10 @@ export const linkPlugin = LinkPlugin.extend({
             ui.url === liveLink.url ||
             ui.url === api.decodeUrl(liveLink.url);
           const draft = isUneditedUrl
-            ? { url: liveLink.url }
-            : classifyLinkDraft(ui.url, store.get('allowedSchemes'));
+            ? ({ ok: true, url: liveLink.url } as const)
+            : api.parseDraft(ui.url);
 
-          if (draft.url === undefined) return draft.error;
+          if (!draft.ok) return draftErrorMessage(draft.reason);
 
           // An unchanged link saves nothing, which is not a refusal.
           const urlMatchesLive = draft.url === liveLink.url;
@@ -766,6 +610,7 @@ export const linkPlugin = LinkPlugin.extend({
         }
 
         const initialText = editor.read.text.string();
+        const linkRoot = SelectionApi.root(selection);
 
         nextFormOpenId += 1;
         store.set({
@@ -777,7 +622,7 @@ export const linkPlugin = LinkPlugin.extend({
             initialUrl: '',
             kind: 'form',
             linkKey: null,
-            linkRoot: undefined,
+            linkRoot,
             mode: 'insert',
             newTab: false,
             newTabDirty: false,
@@ -1069,41 +914,9 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   const shownUrl = decodeLinkUrl(url);
   const isAnchor = href !== undefined && isInternalAnchorHref(href);
   const anchorInfo = useEditorSelector(
-    (innerEditor) => {
-      if (!isAnchor || !href) return null;
-
-      const target = decodeLinkUrl(href.slice(1)).trim();
-
-      if (!target) return null;
-
-      const bookmarks = innerEditor.plugin(BookmarkPlugin);
-      const bookmarkEntry = bookmarks.installed
-        ? bookmarks.read.find(target)
-        : undefined;
-
-      if (bookmarkEntry) {
-        return {
-          isBookmark: true,
-          label: bookmarkEntry.href,
-        };
-      }
-
-      const byKey = innerEditor.read.nodes.get(target as NodeKey);
-
-      if (byKey && ElementApi.isElement(byKey[0])) {
-        const headingText = NodeApi.string(byKey[0]).trim();
-
-        if (headingText) {
-          return {
-            isBookmark: false,
-            label: headingText,
-          };
-        }
-      }
-
-      return { isBookmark: false, label: shownUrl };
-    },
-    { dependsOn: ['document'] }
+    (innerEditor) =>
+      isAnchor && href ? resolveAnchorInfo(innerEditor, href, shownUrl) : null,
+    { dependsOn: ['document'], equalityFn: areAnchorInfosEqual }
   );
 
   React.useEffect(() => {
@@ -1261,8 +1074,12 @@ function LinkForm({ shown }: { shown: boolean }) {
     [query, search]
   );
   const allAnchors = useEditorSelector(
-    (innerEditor) => collectDocumentAnchors(innerEditor),
-    { dependsOn: ['document'] }
+    (innerEditor) =>
+      collectDocumentAnchors(
+        innerEditor,
+        ui.kind === 'form' && ui.linkRoot ? { root: ui.linkRoot } : undefined
+      ),
+    { dependsOn: ['document'], equalityFn: areDocumentAnchorsEqual }
   );
   const anchorSuggestions = React.useMemo(() => {
     if (allAnchors.length === 0) return [];
@@ -1275,8 +1092,8 @@ function LinkForm({ shown }: { shown: boolean }) {
       .filter(
         (item) =>
           item.title.toLowerCase().includes(normalizedQuery) ||
-          item.url.toLowerCase().includes(normalizedQuery) ||
-          item.subtitle?.toLowerCase().includes(normalizedQuery)
+          Boolean(item.url?.toLowerCase().includes(normalizedQuery)) ||
+          Boolean(item.subtitle?.toLowerCase().includes(normalizedQuery))
       )
       .slice(0, 8);
   }, [allAnchors, query]);
@@ -1313,8 +1130,9 @@ function LinkForm({ shown }: { shown: boolean }) {
 
   const selectSuggestion = (suggestion: {
     isAnchor?: boolean;
+    pendingBookmark?: PendingBookmarkAnchor;
     title: string;
-    url: string;
+    url?: string;
   }) => {
     const current = store.get('ui');
 
@@ -1326,11 +1144,23 @@ function LinkForm({ shown }: { shown: boolean }) {
         error: null,
         ...(suggestion.isAnchor ? { newTab: false, newTabDirty: true } : {}),
         text: current.text || suggestion.title,
-        url: suggestion.url,
+        ...(suggestion.url !== undefined ? { url: suggestion.url } : {}),
         urlDirty: true,
       },
     });
-    api.submit();
+    const ok = api.submit(
+      suggestion.pendingBookmark
+        ? { pendingBookmark: suggestion.pendingBookmark }
+        : undefined
+    );
+
+    if (ok !== true) {
+      const after = store.get('ui');
+
+      if (after.kind === 'form') {
+        store.set({ ui: { ...current, error: after.error } });
+      }
+    }
   };
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1365,6 +1195,9 @@ function LinkForm({ shown }: { shown: boolean }) {
         event.stopPropagation();
         selectSuggestion({
           isAnchor: active.group === 'anchor',
+          ...(active.group === 'anchor' && active.item.pendingBookmark
+            ? { pendingBookmark: active.item.pendingBookmark }
+            : {}),
           title: active.item.title,
           url: active.item.url,
         });
@@ -1483,6 +1316,7 @@ function LinkForm({ shown }: { shown: boolean }) {
                     onClick={() =>
                       selectSuggestion({
                         isAnchor: true,
+                        pendingBookmark: suggestion.pendingBookmark,
                         title: suggestion.title,
                         url: suggestion.url,
                       })
