@@ -75,14 +75,14 @@ export function WorkspaceAiToolsViews({
       {view !== 'chat' && (
         <div
           aria-label="Workspace tools"
-          className="flex shrink-0 gap-1 border-b border-border/60 px-2 py-1.5"
+          className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/60 px-2 py-1.5 [scrollbar-width:none]"
           role="tablist"
         >
           {VIEWS.map((item) => (
             <button
               aria-selected={view === item.value}
               className={cn(
-                'flex h-7 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:shrink-0',
+                'flex h-7 shrink-0 flex-auto items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-3.5 [&_svg]:shrink-0',
                 view === item.value && 'bg-muted text-foreground'
               )}
               data-workspace-ai-tab={
@@ -95,7 +95,7 @@ export function WorkspaceAiToolsViews({
               type="button"
             >
               {item.icon}
-              <span className="truncate">{item.label}</span>
+              <span>{item.label}</span>
             </button>
           ))}
         </div>

@@ -61,10 +61,12 @@ import {
   type WorkspaceAiTraceStep,
   type WorkspaceAiView,
   describeRead,
+  parsePatchPreviewSegments,
   patchAfter,
   patchBefore,
   patchTarget,
   plural,
+  sanitizePatchPreview,
 } from '@/registry/components/editor/workspace-ai-drawer-model';
 import {
   type describeApproval,
@@ -221,12 +223,24 @@ export function PatchPreview({
   before: string;
   diff: boolean;
 }) {
+  const cleanBefore = React.useMemo(
+    () => (before ? sanitizePatchPreview(before) : ''),
+    [before]
+  );
+  const cleanAfter = React.useMemo(
+    () => (after ? sanitizePatchPreview(after) : ''),
+    [after]
+  );
   const segments = React.useMemo(
     () =>
-      diff && before && after
-        ? computeAIDraftDiff(before, after).segments
+      diff && cleanBefore && cleanAfter
+        ? computeAIDraftDiff(cleanBefore, cleanAfter).segments
         : null,
-    [after, before, diff]
+    [cleanAfter, cleanBefore, diff]
+  );
+  const formattedAfter = React.useMemo(
+    () => (!segments && after ? parsePatchPreviewSegments(after) : null),
+    [after, segments]
   );
 
   if (segments) {
@@ -247,8 +261,8 @@ export function PatchPreview({
       </p>
     );
   }
-  if (!after) {
-    return before ? (
+  if (!cleanAfter) {
+    return cleanBefore ? (
       diff ? (
         <p
           className={cn(
@@ -258,7 +272,7 @@ export function PatchPreview({
           )}
           data-slot="workspace-ai-patch-before"
         >
-          {before}
+          {cleanBefore}
         </p>
       ) : (
         <p
@@ -282,7 +296,15 @@ export function PatchPreview({
       )}
       data-slot="workspace-ai-patch-after"
     >
-      {after}
+      {formattedAfter?.map((segment, index) =>
+        segment.bold ? (
+          <strong className="font-semibold" key={index}>
+            {segment.text}
+          </strong>
+        ) : (
+          <React.Fragment key={index}>{segment.text}</React.Fragment>
+        )
+      )}
     </p>
   );
 }

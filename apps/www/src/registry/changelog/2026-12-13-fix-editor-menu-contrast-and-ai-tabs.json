@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-fix-editor-menu-contrast-and-ai-tabs",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-fix-editor-menu-contrast-and-ai-tabs.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix Workspace AI tabs, patch preview Markdown escaping, slash menu contrast, and database scroll fades",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board-dnd.ts",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-pickers.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table-parts.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar-filters.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-workspace-ai-drawer-fix-tabs-patch-preview-725cf35f",
+      "kind": "fix",
+      "summary": "Fix Workspace AI tabs, patch preview Markdown escaping, slash menu contrast, and database scroll fades",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "workspace-ai-drawer",
+        "agent-memory",
+        "slash",
+        "dnd",
+        "database"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-fix-editor-menu-contrast-and-ai-tabs",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

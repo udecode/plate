@@ -1971,7 +1971,7 @@ function SlashImageFallbackDialogContent({
       <div className="flex flex-col gap-3">
         <div className="relative w-full focus-within:[&>label]:pointer-events-none focus-within:[&>label]:top-0 focus-within:[&>label]:cursor-default focus-within:[&>label]:text-xs focus-within:[&>label]:font-medium focus-within:[&>label]:text-foreground">
           <label
-            className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground/70 transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
+            className="absolute top-1/2 block -translate-y-1/2 cursor-text px-1 text-sm text-muted-foreground transition-[top,font-size,color] has-[+input:not(:placeholder-shown)]:pointer-events-none has-[+input:not(:placeholder-shown)]:top-0 has-[+input:not(:placeholder-shown)]:cursor-default has-[+input:not(:placeholder-shown)]:text-xs has-[+input:not(:placeholder-shown)]:font-medium has-[+input:not(:placeholder-shown)]:text-foreground"
             htmlFor={urlInputId}
           >
             <span className="inline-flex bg-background px-2">Image URL</span>
@@ -2132,7 +2132,7 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
   return createPortal(
     <span
       aria-hidden="true"
-      className="pointer-events-none fixed z-40 rounded-md bg-foreground/5 whitespace-nowrap text-muted-foreground/75 select-none dark:bg-foreground/7 print:hidden"
+      className="pointer-events-none fixed z-40 rounded-md bg-foreground/5 whitespace-nowrap text-muted-foreground select-none dark:bg-foreground/7 print:hidden"
       data-slot="slash-query-hint"
       style={hint.style}
     >
@@ -2316,7 +2316,7 @@ function SlashComboboxContentView({
           >
             Close menu
           </button>
-          <kbd className="font-sans text-muted-foreground/80">esc</kbd>
+          <kbd className="font-sans text-muted-foreground">esc</kbd>
         </div>
       }
     >
@@ -2444,7 +2444,7 @@ function SlashComboboxContentView({
                 {shortcut ? (
                   <span
                     aria-hidden="true"
-                    className="ms-auto shrink-0 ps-3 font-mono text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground"
+                    className="ms-auto shrink-0 ps-3 font-mono text-xs font-medium text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground"
                   >
                     {shortcut}
                   </span>

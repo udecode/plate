@@ -356,7 +356,7 @@ export function BlockMenuSearch({
         <input
           ref={inputRef}
           aria-label="Search actions"
-          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground/70 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:text-base"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:text-base"
           placeholder="Search actions..."
           type="text"
           value={query}
@@ -563,7 +563,7 @@ export function BlockMenuQuickAction({
       </TooltipTrigger>
       <TooltipContent className="animate-none! transition-none!">
         {label}
-        {hint && <span className="ms-2 opacity-60">{hint}</span>}
+        {hint && <span className="ms-2 opacity-80">{hint}</span>}
       </TooltipContent>
     </Tooltip>
   );

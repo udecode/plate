@@ -844,7 +844,8 @@ export const patchTarget = (
   edit: WorkspaceAiEdit,
   blocks: Readonly<Record<string, string>>
 ) => {
-  const text = blocks[edit.blockId]?.replace(/^#+\s*/, '').trim();
+  const raw = blocks[edit.blockId];
+  const text = raw ? sanitizePlainSnippet(raw) : '';
   const label = text ? clip(text, 48) : `Block ${edit.blockId.slice(0, 8)}`;
 
   if (edit.mode === 'insert_after') return `After “${label}”`;
@@ -971,6 +972,86 @@ export const TABLE_ALIGNMENT_TOKEN_RE = /(?:^|\s):?-{3,}:?(?=\s|$)/g;
 const SNIPPET_BLOCK_PREFIX_RE = /^\s*(?:#{1,6}(?=\s|$)|>+\s?|\*\s+)/gm;
 const SNIPPET_ESCAPE_OR_SYNTAX_RE =
   /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])|(\|+)|([`~]+)|(?<![\p{L}\p{N}])(?:\*+|_+)(?=\S)|(?<=\S)(?:\*+|_+)(?![\p{L}\p{N}])/gu;
+
+const PATCH_LINE_PREFIX_RE = /^\s*(?:#{1,6}\s+|>+\s?)/;
+const PATCH_BOLD_RE =
+  /\*\*([^\n*][^\n]*?)\*\*|(?<![\p{L}\p{N}])__([^\n_][^\n]*?)__(?![\p{L}\p{N}])/gu;
+
+const unescapePatchText = (raw: string): string =>
+  raw
+    .replaceAll(/(?<!\\)!?\[((?:\\.|[^\]])*)\]\([^)]*\)/g, '$1')
+    .replaceAll(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1');
+
+const stripInlinePatchSyntax = (raw: string): string =>
+  raw.replaceAll(
+    SNIPPET_ESCAPE_OR_SYNTAX_RE,
+    (_match, escaped: string | undefined, spaced: string | undefined) =>
+      escaped ?? (spaced ? ' ' : '')
+  );
+
+/** Formats multi-line Markdown into unescaped plain preview text, keeping line breaks. */
+export const sanitizePatchPreview = (raw: string): string =>
+  raw
+    .replaceAll(/\r\n?/g, '\n')
+    .replaceAll(/```[^\n]*/g, '')
+    .split('\n')
+    .map((line) =>
+      stripInlinePatchSyntax(
+        unescapePatchText(line.replace(PATCH_LINE_PREFIX_RE, ''))
+      )
+        .replaceAll(/[ \t]{2,}/g, ' ')
+        .trimEnd()
+    )
+    .join('\n')
+    .replaceAll(/\n{3,}/g, '\n\n')
+    .trim();
+
+export type PatchPreviewSegment = Readonly<{
+  bold?: boolean;
+  text: string;
+}>;
+
+/** Splits a multi-line Markdown patch preview into unescaped plain and bold text runs. */
+export const parsePatchPreviewSegments = (
+  raw: string
+): readonly PatchPreviewSegment[] => {
+  const normalized = raw
+    .replaceAll(/\r\n?/g, '\n')
+    .replaceAll(/```[^\n]*/g, '')
+    .split('\n')
+    .map((line) => unescapePatchText(line.replace(PATCH_LINE_PREFIX_RE, '')))
+    .join('\n')
+    .replaceAll(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!normalized) return [];
+
+  const segments: PatchPreviewSegment[] = [];
+  let cursor = 0;
+
+  for (const match of normalized.matchAll(PATCH_BOLD_RE)) {
+    const start = match.index ?? 0;
+
+    if (start > cursor) {
+      const plain = stripInlinePatchSyntax(normalized.slice(cursor, start));
+
+      if (plain) segments.push({ text: plain });
+    }
+
+    const boldText = stripInlinePatchSyntax(match[1] ?? match[2] ?? '');
+
+    if (boldText) segments.push({ bold: true, text: boldText });
+    cursor = start + match[0].length;
+  }
+
+  if (cursor < normalized.length) {
+    const tail = stripInlinePatchSyntax(normalized.slice(cursor));
+
+    if (tail) segments.push({ text: tail });
+  }
+
+  return segments;
+};
 
 /** Strips raw Markdown syntax and table-alignment separator dashes from plain excerpts. */
 export const sanitizePlainSnippet = (raw: string): string =>

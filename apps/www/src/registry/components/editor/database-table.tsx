@@ -1740,7 +1740,7 @@ export function DatabaseTable({
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-10 bg-linear-to-l from-background from-15% via-background/80 via-55% to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-12 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
             data-database-scroll-fade="right"
           />
         )}

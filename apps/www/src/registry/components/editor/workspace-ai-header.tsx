@@ -98,9 +98,41 @@ export function WorkspaceAiHeader({
     togglePin,
     view,
   } = drawer;
+  const pointerOriginRef = React.useRef<{ x: number; y: number } | null>(null);
+  const [headerHover, setHeaderHover] = React.useState(false);
 
   return (
-    <header className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2">
+    <header
+      className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2"
+      data-header-hover={headerHover ? '' : undefined}
+      onPointerDown={(event) => {
+        if (event.pointerType !== 'mouse') {
+          pointerOriginRef.current = null;
+          setHeaderHover(false);
+        }
+      }}
+      onPointerLeave={() => {
+        pointerOriginRef.current = null;
+        setHeaderHover(false);
+      }}
+      onPointerMove={(event) => {
+        if (event.pointerType !== 'mouse') return;
+
+        const origin = pointerOriginRef.current;
+
+        if (!origin) {
+          pointerOriginRef.current = { x: event.clientX, y: event.clientY };
+
+          return;
+        }
+        if (
+          !headerHover &&
+          Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 4
+        ) {
+          setHeaderHover(true);
+        }
+      }}
+    >
       <div className="flex min-w-0 flex-1 items-center gap-1">
         {headerLeading}
         <Button
@@ -434,7 +466,7 @@ export function WorkspaceAiHeader({
           <DropdownMenuTrigger>
             <button
               aria-label="Chat actions"
-              className="extend-touch-target flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-4"
+              className="extend-touch-target flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground [&_svg]:size-4 [[data-header-hover]_&]:hover:bg-muted [[data-header-hover]_&]:hover:text-foreground"
               data-workspace-ai-thread-actions=""
               title="More actions"
               type="button"

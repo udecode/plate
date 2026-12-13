@@ -64,6 +64,7 @@ import {
   dateProperties,
   NO_MOTION,
   resolveDateProperty,
+  useElementWidth,
 } from './database-views';
 
 export { DatabaseFilterBar };
@@ -428,8 +429,36 @@ export function DatabaseViewTabs({
 }) {
   const [menuViewId, setMenuViewId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const tablistRef = useRef<HTMLDivElement>(null);
+  const [setTablistWidthElement, tablistClientWidth] =
+    useElementWidth<HTMLDivElement>();
+  const attachTablist = (node: HTMLDivElement | null) => {
+    tablistRef.current = node;
+    setTablistWidthElement(node);
+  };
   const canAdd = database.views.length < MAX_VIEWS;
+
+  useEffect(() => {
+    const list = tablistRef.current;
+    if (!list) return undefined;
+
+    const update = () => {
+      setCanScrollRight(
+        list.scrollLeft + list.clientWidth < list.scrollWidth - 2
+      );
+    };
+
+    const frame = window.requestAnimationFrame(update);
+    list.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      list.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [activeView.id, database.views.length, tablistClientWidth]);
 
   useEffect(() => {
     const list = tablistRef.current;
@@ -463,131 +492,144 @@ export function DatabaseViewTabs({
   };
 
   return (
-    <div
-      className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none] max-sm:pr-4"
-      onKeyDown={(event) => {
-        if (
-          menuViewId !== null ||
-          !(event.target instanceof HTMLElement) ||
-          event.target.getAttribute('role') !== 'tab'
-        ) {
-          return;
-        }
-        const tabs = [
-          ...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'),
-        ];
-        const index = tabs.indexOf(event.target);
+    <div className="relative max-w-full min-w-0">
+      <div
+        className="flex max-w-full min-w-0 flex-nowrap items-center gap-1 overflow-x-auto text-muted-foreground [scrollbar-width:none] max-sm:pr-6"
+        onKeyDown={(event) => {
+          if (
+            menuViewId !== null ||
+            !(event.target instanceof HTMLElement) ||
+            event.target.getAttribute('role') !== 'tab'
+          ) {
+            return;
+          }
+          const tabs = [
+            ...event.currentTarget.querySelectorAll<HTMLElement>(
+              '[role="tab"]'
+            ),
+          ];
+          const index = tabs.indexOf(event.target);
 
-        if (index === -1 || tabs.length < 2) return;
+          if (index === -1 || tabs.length < 2) return;
 
-        let nextIndex = -1;
+          let nextIndex = -1;
 
-        if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
-        else if (event.key === 'ArrowLeft') {
-          nextIndex = (index - 1 + tabs.length) % tabs.length;
-        } else if (event.key === 'Home') nextIndex = 0;
-        else if (event.key === 'End') nextIndex = tabs.length - 1;
+          if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
+          else if (event.key === 'ArrowLeft') {
+            nextIndex = (index - 1 + tabs.length) % tabs.length;
+          } else if (event.key === 'Home') nextIndex = 0;
+          else if (event.key === 'End') nextIndex = tabs.length - 1;
 
-        if (nextIndex === -1) return;
+          if (nextIndex === -1) return;
 
-        event.preventDefault();
-        tabs[nextIndex].focus();
-      }}
-      ref={tablistRef}
-      role="tablist"
-      tabIndex={-1}
-    >
-      {database.views.map((view, index) => {
-        const active = view.id === activeView.id;
-        const { icon } = LAYOUTS[view.layout];
+          event.preventDefault();
+          tabs[nextIndex].focus();
+        }}
+        ref={attachTablist}
+        role="tablist"
+        tabIndex={-1}
+      >
+        {database.views.map((view, index) => {
+          const active = view.id === activeView.id;
+          const { icon } = LAYOUTS[view.layout];
 
-        if (active && edit) {
-          return (
-            <ViewMenuPopover
-              database={database}
-              edit={edit}
-              key={view.id}
-              onOpenChange={(open) => setMenuViewId(open ? view.id : null)}
-              onSelectView={onSelectView}
-              open={menuViewId === view.id}
-              view={view}
-              viewIndex={index}
-            >
-              <button
-                aria-expanded={menuViewId === view.id}
-                aria-haspopup="dialog"
-                aria-selected
-                className={cn(
-                  tabButtonClassName,
-                  'bg-accent/80 font-medium text-foreground'
-                )}
-                onClick={() => {
-                  setMenuViewId((current) =>
-                    current === view.id ? null : view.id
-                  );
-                }}
-                role="tab"
-                title="Click for view options"
-                type="button"
+          if (active && edit) {
+            return (
+              <ViewMenuPopover
+                database={database}
+                edit={edit}
+                key={view.id}
+                onOpenChange={(open) => setMenuViewId(open ? view.id : null)}
+                onSelectView={onSelectView}
+                open={menuViewId === view.id}
+                view={view}
+                viewIndex={index}
               >
-                {icon}
-                <span className="max-w-36 truncate">
-                  {viewDisplayName(view)}
-                </span>
-              </button>
-            </ViewMenuPopover>
-          );
-        }
+                <button
+                  aria-expanded={menuViewId === view.id}
+                  aria-haspopup="dialog"
+                  aria-selected
+                  className={cn(
+                    tabButtonClassName,
+                    'bg-accent/80 font-medium text-foreground'
+                  )}
+                  onClick={() => {
+                    setMenuViewId((current) =>
+                      current === view.id ? null : view.id
+                    );
+                  }}
+                  role="tab"
+                  title="Click for view options"
+                  type="button"
+                >
+                  {icon}
+                  <span className="max-w-36 truncate">
+                    {viewDisplayName(view)}
+                  </span>
+                </button>
+              </ViewMenuPopover>
+            );
+          }
 
-        return (
-          <button
-            aria-selected={active}
-            className={cn(
-              tabButtonClassName,
-              active && 'bg-accent/80 font-medium text-foreground'
-            )}
-            key={view.id}
-            onClick={() => {
-              if (!active) onSelectView(view.id);
-            }}
-            role="tab"
-            type="button"
-          >
-            {icon}
-            <span className="max-w-36 truncate">{viewDisplayName(view)}</span>
-          </button>
-        );
-      })}
-      {edit && (
-        <Popover onOpenChange={setAddOpen} open={addOpen}>
-          <PopoverTrigger asChild>
+          return (
             <button
-              aria-label="Add view"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent hover:text-foreground disabled:opacity-50 [&_svg]:size-3.5"
-              disabled={!canAdd}
-              title={canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`}
+              aria-selected={active}
+              className={cn(
+                tabButtonClassName,
+                active && 'bg-accent/80 font-medium text-foreground'
+              )}
+              key={view.id}
+              onClick={() => {
+                if (!active) onSelectView(view.id);
+              }}
+              role="tab"
               type="button"
             >
-              <PlusIcon />
+              {icon}
+              <span className="max-w-36 truncate">{viewDisplayName(view)}</span>
             </button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="start"
-            className={cn(
-              'w-80 max-w-[calc(100vw-2rem)] p-2 text-sm',
-              NO_MOTION
-            )}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            <p className="px-1 pb-1.5 text-xs text-muted-foreground">
-              Add a view
-            </p>
-            <LayoutGrid database={database} onPick={handleAddView} />
-          </PopoverContent>
-        </Popover>
-      )}
-      {saving && (
-        <span className="ml-1 text-xs text-muted-foreground">Saving…</span>
+          );
+        })}
+        {edit && (
+          <Popover onOpenChange={setAddOpen} open={addOpen}>
+            <PopoverTrigger asChild>
+              <button
+                aria-label="Add view"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-accent hover:text-foreground disabled:opacity-50 [&_svg]:size-3.5"
+                disabled={!canAdd}
+                title={
+                  canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`
+                }
+                type="button"
+              >
+                <PlusIcon />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              className={cn(
+                'w-80 max-w-[calc(100vw-2rem)] p-2 text-sm',
+                NO_MOTION
+              )}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <p className="px-1 pb-1.5 text-xs text-muted-foreground">
+                Add a view
+              </p>
+              <LayoutGrid database={database} onPick={handleAddView} />
+            </PopoverContent>
+          </Popover>
+        )}
+        {saving && (
+          <span className="ml-1 text-xs text-muted-foreground">Saving…</span>
+        )}
+      </div>
+      {canScrollRight && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-linear-to-l from-background from-20% via-background/85 via-60% to-transparent"
+          data-database-tabs-scroll-fade="right"
+        />
       )}
     </div>
   );

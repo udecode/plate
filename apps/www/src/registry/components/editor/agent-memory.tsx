@@ -263,7 +263,7 @@ export function ProjectWorkspaceShell({
             className={cn(
               'shrink-0',
               incognito &&
-                'bg-violet-600 text-white hover:bg-violet-600/90 dark:bg-violet-500'
+                'bg-foreground text-background hover:bg-foreground/90'
             )}
             data-slot="incognito-toggle"
             data-state={incognito ? 'on' : 'off'}
@@ -278,7 +278,7 @@ export function ProjectWorkspaceShell({
 
         {incognito && (
           <div
-            className="flex shrink-0 items-start gap-2 border-b border-violet-500/25 bg-violet-500/10 px-3 py-2 text-xs text-violet-900 dark:text-violet-200"
+            className="flex shrink-0 items-start gap-2 border-b border-border bg-muted/60 px-3 py-2 text-xs text-foreground"
             data-slot="incognito-banner"
             role="status"
           >
@@ -1557,7 +1557,7 @@ export function MemoryPanel({
         data-slot="memory-panel"
         data-state="paused"
       >
-        <EyeOffIcon aria-hidden className="size-6 text-violet-500" />
+        <EyeOffIcon aria-hidden className="size-6 text-muted-foreground" />
         <p className="text-sm font-medium">Memory paused in Incognito</p>
         <p className="max-w-60 text-xs text-muted-foreground">
           Zero memories read or written. Turn Incognito off to use what the
@@ -1684,14 +1684,14 @@ export function MemoryPanel({
         }}
         value={tab}
       >
-        <TabsList className="mx-3 mt-2 grid h-8 w-auto shrink-0 grid-cols-3">
+        <TabsList className="mx-3 mt-2 flex h-8 w-auto shrink-0">
           {(Object.keys(TAB_LABELS) as MemoryPanelTab[]).map((value) => (
             <TabsTrigger
               key={value}
-              className="min-w-0 px-1.5 text-xs"
+              className="flex-auto px-2 text-xs whitespace-nowrap"
               value={value}
             >
-              <span className="truncate">{TAB_LABELS[value]}</span>
+              <span>{TAB_LABELS[value]}</span>
               <span className="text-muted-foreground tabular-nums">
                 {counts[value]}
               </span>
