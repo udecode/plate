@@ -22,6 +22,8 @@ import {
   typicalSeconds,
 } from './check-steps.mjs';
 import {
+  computeCheckConcurrency,
+  formatCompactFailureOutput,
   GLOBAL_PATHS,
   LOCKFILE,
   lockfileReach,
@@ -452,6 +454,7 @@ const schedule = async (entries, budget, start, stopped, seconds) => {
 const main = async () => {
   const rawArgs = process.argv.slice(2);
   let baseRef = null;
+  let explicitJobs = null;
   const args = [];
   for (let i = 0; i < rawArgs.length; i += 1) {
     if (rawArgs[i] === '--base') {
@@ -464,6 +467,22 @@ const main = async () => {
       i += 1;
       continue;
     }
+    if (rawArgs[i] === '--jobs' || rawArgs[i].startsWith('--jobs=')) {
+      let value;
+      if (rawArgs[i] === '--jobs') {
+        i += 1;
+        value = rawArgs[i];
+      } else {
+        value = rawArgs[i].slice('--jobs='.length);
+      }
+      const parsed = Number(value);
+      if (!value || !Number.isInteger(parsed) || parsed < 1) {
+        console.error('[check] --jobs needs a positive integer.');
+        return 1;
+      }
+      explicitJobs = parsed;
+      continue;
+    }
     args.push(rawArgs[i]);
   }
   const flags = [
@@ -471,6 +490,7 @@ const main = async () => {
     '--audit',
     '--browser',
     '--build',
+    '--compact',
     '--deep',
     '--light',
     '--list',
@@ -748,9 +768,16 @@ const main = async () => {
       return 1;
     }
   }
+  const compact = args.includes('--compact');
   const group = Boolean(process.env.GITHUB_ACTIONS);
   const results = new Map();
-  const share = workerBudget();
+  const hasExplicitConcurrency =
+    explicitJobs !== null ||
+    Boolean(process.env.CHECK_JOBS) ||
+    Boolean(process.env.CHECK_CORES);
+  const share = hasExplicitConcurrency
+    ? computeCheckConcurrency({ env: process.env, jobs: explicitJobs })
+    : Math.min(workerBudget(), computeCheckConcurrency({ env: process.env }));
   const typical = typicalSeconds(root);
   // Writers can read each other's output, so --write keeps one step at a time.
   let budget = 1;
@@ -832,9 +859,21 @@ const main = async () => {
     } else if (!interrupted) {
       cache.record(scope, result.seconds, reason);
     }
+    if (compact && !interrupted && result.status === 0) {
+      rmSync(log, { force: true });
+      console.info(`[check] ${step.name} ok in ${result.seconds}s`);
+      if (landSpeedGuard.level === 'warn') {
+        console.warn(landSpeedGuard.message);
+      }
+      return;
+    }
     if (group) console.info(`::group::${step.name}`);
     console.info(`${group ? '' : '\n'}[check] ${step.name}: ${command}`);
-    process.stdout.write(logOutput);
+    process.stdout.write(
+      compact && !interrupted && result.status !== 0
+        ? formatCompactFailureOutput(logOutput)
+        : logOutput
+    );
     rmSync(log, { force: true });
     const state = interrupted
       ? 'interrupted'

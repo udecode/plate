@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { cpus, freemem } from 'node:os';
 import { basename, dirname, join, matchesGlob, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -968,6 +969,117 @@ export const directPackageTestImporters = (files) => {
   return [...new Set([...direct, ...transitive])].sort((a, b) =>
     a.localeCompare(b)
   );
+};
+
+const GIB = 1024 ** 3;
+const COMPACT_FAILURE_RE = /\bFAIL\b|\(fail\)|error TS\d+|Error:/u;
+
+export const getAvailableRamBytes = () => {
+  if (process.platform === 'linux') {
+    try {
+      const meminfo = readFileSync('/proc/meminfo', 'utf-8');
+      const match = /^MemAvailable:\s+(\d+)\s+kB$/mu.exec(meminfo);
+      if (match) return Number(match[1]) * 1024;
+    } catch {
+      // Fall back to os.freemem().
+    }
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const out = spawnSync('vm_stat', [], {
+        encoding: 'utf-8',
+        timeout: 1000,
+      }).stdout;
+      const pageSizeMatch = /page size of (\d+) bytes/u.exec(out);
+      if (pageSizeMatch) {
+        const pageSize = Number(pageSizeMatch[1]);
+        const countOf = (label) => {
+          const match = new RegExp(`^${label}:\\s+(\\d+)\\.$`, 'mu').exec(out);
+          return match ? Number(match[1]) : 0;
+        };
+        const reclaimablePages =
+          countOf('Pages free') +
+          countOf('Pages inactive') +
+          countOf('Pages speculative') +
+          countOf('Pages purgeable');
+        if (reclaimablePages > 0) return reclaimablePages * pageSize;
+      }
+    } catch {
+      // Fall back to os.freemem().
+    }
+  }
+  return freemem();
+};
+
+/**
+ * Cap parallel check steps by both CPU cores and available RAM (6 GiB per worker)
+ * with floor 1, while honoring explicit `--jobs` / `CHECK_JOBS` / `CHECK_CORES` overrides.
+ */
+export const computeCheckConcurrency = ({
+  availRamBytes = getAvailableRamBytes(),
+  cpuCount = cpus().length,
+  env = process.env,
+  jobs,
+} = {}) => {
+  if (jobs !== undefined && jobs !== null) {
+    const parsed = Number(jobs);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      throw new Error(
+        `Invalid --jobs value "${jobs}" (expected positive integer).`
+      );
+    }
+    return parsed;
+  }
+  for (const key of ['CHECK_JOBS', 'CHECK_CORES']) {
+    const raw = env[key];
+    if (raw !== undefined && String(raw).trim() !== '') {
+      const parsed = Number(raw);
+      if (Number.isInteger(parsed) && parsed >= 1) return parsed;
+    }
+  }
+  return Math.max(
+    1,
+    Math.min(Math.floor(cpuCount / 2), Math.floor(availRamBytes / (6 * GIB)))
+  );
+};
+
+/**
+ * Trim a failing step's output to a focused ~40-line window centered around
+ * the first `FAIL`, `(fail)`, `error TS`, or `Error:` line (or the tail if none match).
+ */
+export const formatCompactFailureOutput = (
+  logOutput,
+  { windowLines = 40 } = {}
+) => {
+  if (!logOutput) return '';
+  const normalized = logOutput.replace(/\r\n/gu, '\n');
+  const hadTrailingNewline = normalized.endsWith('\n');
+  const lines = hadTrailingNewline
+    ? normalized.slice(0, -1).split('\n')
+    : normalized.split('\n');
+  if (lines.length <= windowLines) return logOutput;
+
+  const matchIndex = lines.findIndex((line) => COMPACT_FAILURE_RE.test(line));
+  const start =
+    matchIndex === -1
+      ? Math.max(0, lines.length - windowLines)
+      : Math.max(
+          0,
+          Math.min(
+            matchIndex - Math.floor(windowLines / 2),
+            lines.length - windowLines
+          )
+        );
+  const end = Math.min(lines.length, start + windowLines);
+  const out = [];
+  if (start > 0) {
+    out.push(`... (${start} lines omitted above)`);
+  }
+  out.push(...lines.slice(start, end));
+  if (end < lines.length) {
+    out.push(`... (${lines.length - end} lines omitted below)`);
+  }
+  return `${out.join('\n')}\n`;
 };
 
 export const invariantStep = (step) => {
