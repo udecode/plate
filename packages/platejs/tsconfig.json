@@ -12,6 +12,7 @@
       "platejs/ai/automations": ["./src/ai/automations/index.ts"],
       "platejs/ai/blocks": ["./src/ai/blocks/index.ts"],
       "platejs/ai/canvas": ["./src/ai/canvas/index.ts"],
+      "platejs/ai/demo": ["./src/ai/demo/index.ts"],
       "platejs/ai/memory": ["./src/ai/memory/index.ts"],
       "platejs/ai/policy": ["./src/ai/policy/index.ts"],
       "platejs/ai/prompt": ["./src/ai/prompt/index.ts"],

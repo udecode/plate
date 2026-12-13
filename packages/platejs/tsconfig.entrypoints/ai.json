@@ -16,6 +16,7 @@
     "../src/ai/automations/**/*",
     "../src/ai/blocks/**/*",
     "../src/ai/canvas/**/*",
+    "../src/ai/demo/**/*",
     "../src/ai/memory/**/*",
     "../src/ai/policy/**/*",
     "../src/ai/prompt/**/*",

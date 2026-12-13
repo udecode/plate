@@ -291,6 +291,7 @@ export const entrypointDags = {
       ),
       'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
       'ai/canvas': headless(directory('ai/canvas', [], [], { edgeSafe: true })),
+      'ai/demo': headless(directory('ai/demo', [], [], { edgeSafe: true })),
       'ai/memory': headless(
         directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
       ),
@@ -609,7 +610,11 @@ export const entrypointDags = {
         directory('testing/sim', [], ['plitejs/testing/sim'])
       ),
       workspace: headless(
-        directory('workspace', ['core', 'reference'], ['plitejs/workspace'])
+        directory(
+          'workspace',
+          ['core', 'edge-csv', 'reference'],
+          ['plitejs/workspace']
+        )
       ),
       'workspace/blobs': headless(
         directory('workspace/blobs', ['upload'], ['plitejs/workspace/blobs'])
@@ -755,6 +760,7 @@ export const entrypointDags = {
         'ai/automations',
         'ai/blocks',
         'ai/canvas',
+        'ai/demo',
         'ai/memory',
         'ai/policy',
         'ai/prompt',

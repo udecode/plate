@@ -12,6 +12,7 @@ export const plateAdditionalEntries = [
   'src/ai/automations/index.ts',
   'src/ai/blocks/index.ts',
   'src/ai/canvas/index.ts',
+  'src/ai/demo/index.ts',
   'src/ai/memory/index.ts',
   'src/ai/policy/index.ts',
   'src/ai/prompt/index.ts',
@@ -206,6 +207,17 @@ export default createPlatePackageConfig({
     {
       entry: 'dist/features/database/index.js',
       forbiddenPackages: ['ai', '@ai-sdk', 'react', 'react-dom', 'zod'],
+    },
+    {
+      entry: 'dist/ai/demo/index.js',
+      forbiddenPackages: [
+        'ai',
+        '@ai-sdk',
+        'lodash',
+        'react',
+        'react-dom',
+        'zod',
+      ],
     },
     {
       entry: 'dist/ai/index.js',

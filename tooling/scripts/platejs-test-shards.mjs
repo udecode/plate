@@ -89,6 +89,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'ai-artifacts',
       'ai-automations',
       'ai-blocks',
+      'ai-demo',
       'ai-canvas',
       'ai-memory',
       'ai-policy',

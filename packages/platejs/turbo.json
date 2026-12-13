@@ -38,6 +38,7 @@
         "!src/ai/automations/**",
         "!src/ai/blocks/**",
         "!src/ai/canvas/**",
+        "!src/ai/demo/**",
         "!src/ai/memory/**",
         "!src/ai/policy/**",
         "!src/ai/prompt/**",
@@ -101,6 +102,19 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/ai/canvas/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:ai-demo": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/ai/demo/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -433,6 +447,7 @@
         "!src/ai/automations/**",
         "!src/ai/blocks/**",
         "!src/ai/canvas/**",
+        "!src/ai/demo/**",
         "!src/ai/memory/**",
         "!src/ai/policy/**",
         "!src/ai/prompt/**",
@@ -2131,7 +2146,11 @@
     },
     "source-hash:partition:workspace": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:reference", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:edge-csv",
+        "source-hash:partition:reference",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/**",
         "!src/workspace/blobs/**",
@@ -2360,6 +2379,7 @@
         "test:partition:ai-artifacts",
         "test:partition:ai-automations",
         "test:partition:ai-blocks",
+        "test:partition:ai-demo",
         "test:partition:ai-memory",
         "test:partition:ai-policy",
         "test:partition:ai-react",
@@ -2501,6 +2521,7 @@
         "!src/ai/automations/**",
         "!src/ai/blocks/**",
         "!src/ai/canvas/**",
+        "!src/ai/demo/**",
         "!src/ai/memory/**",
         "!src/ai/policy/**",
         "!src/ai/prompt/**",
@@ -2523,6 +2544,9 @@
         "!test/ai/canvas/**",
         "!test/ai/canvas.*",
         "!test/ai/canvas-*",
+        "!test/ai/demo/**",
+        "!test/ai/demo.*",
+        "!test/ai/demo-*",
         "!test/ai/memory/**",
         "!test/ai/memory.*",
         "!test/ai/memory-*",
@@ -2622,6 +2646,32 @@
         "test/ai/blocks/**",
         "test/ai/blocks.*",
         "test/ai/blocks-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:ai-demo": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:ai-demo",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/ai/demo/**",
+        "test/ai/demo/**",
+        "test/ai/demo.*",
+        "test/ai/demo-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
@@ -3194,6 +3244,7 @@
         "!src/ai/automations/**",
         "!src/ai/blocks/**",
         "!src/ai/canvas/**",
+        "!src/ai/demo/**",
         "!src/ai/memory/**",
         "!src/ai/policy/**",
         "!src/ai/prompt/**",
@@ -3364,6 +3415,9 @@
         "!test/ai/canvas/**",
         "!test/ai/canvas.*",
         "!test/ai/canvas-*",
+        "!test/ai/demo/**",
+        "!test/ai/demo.*",
+        "!test/ai/demo-*",
         "!test/ai/memory/**",
         "!test/ai/memory.*",
         "!test/ai/memory-*",
@@ -5507,6 +5561,9 @@
         "!test/ai/canvas/**",
         "!test/ai/canvas.*",
         "!test/ai/canvas-*",
+        "!test/ai/demo/**",
+        "!test/ai/demo.*",
+        "!test/ai/demo-*",
         "!test/ai/memory/**",
         "!test/ai/memory.*",
         "!test/ai/memory-*",

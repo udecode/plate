@@ -46,6 +46,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./edge-csv.json"
+    },
+    {
       "path": "./reference.json"
     }
   ]

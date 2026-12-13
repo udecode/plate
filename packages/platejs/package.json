@@ -74,6 +74,11 @@
       "import": "./dist/ai/canvas/index.js",
       "default": "./dist/ai/canvas/index.js"
     },
+    "./ai/demo": {
+      "types": "./dist/ai/demo/index.d.ts",
+      "import": "./dist/ai/demo/index.js",
+      "default": "./dist/ai/demo/index.js"
+    },
     "./ai/memory": {
       "types": "./dist/ai/memory/index.d.ts",
       "import": "./dist/ai/memory/index.js",
@@ -747,6 +752,7 @@
     "test:partition:ai-artifacts": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-artifacts",
     "test:partition:ai-automations": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-automations",
     "test:partition:ai-blocks": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-blocks",
+    "test:partition:ai-demo": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-demo",
     "test:partition:ai-memory": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-memory",
     "test:partition:ai-policy": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-policy",
     "test:partition:ai-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs ai-react",

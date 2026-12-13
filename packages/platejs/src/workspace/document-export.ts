@@ -1,10 +1,13 @@
 import {
-  type Descendant,
   type Editor,
   type EditorDocumentValue,
   ElementApi,
   NodeApi,
 } from '../core';
+import {
+  hasDangerousCsvFormulaLead,
+  quoteCsvField,
+} from '../internal/edge-csv';
 
 /** Export formats orchestrated by `exportWorkspaceDocument`. */
 export type WorkspaceExportFormat =
@@ -23,74 +26,15 @@ export type WorkspaceExportPageFormat =
   | 'letter'
   | 'tabloid';
 
-/** Default export format options (`[value, label]`) shared across workspace export dialogs. */
-export const WORKSPACE_EXPORT_FORMAT_OPTIONS: ReadonlyArray<
-  readonly [WorkspaceExportFormat, string]
-> = [
-  ['pdf', 'PDF'],
-  ['html', 'HTML'],
-  ['docx', 'Word'],
-  ['markdown', 'Markdown'],
-  ['json', 'JSON'],
-  ['csv', 'CSV'],
-];
-
-/** Default PDF page format options (`[value, label]`) shared across workspace export dialogs. */
-export const WORKSPACE_EXPORT_PAGE_FORMAT_OPTIONS: ReadonlyArray<
-  readonly [WorkspaceExportPageFormat, string]
-> = [
-  ['a4', 'A4'],
-  ['a3', 'A3'],
-  ['letter', 'Letter'],
-  ['legal', 'Legal'],
-  ['tabloid', 'Tabloid'],
-];
-
-/** Standard 1-inch DOCX page margins in twips (1440 twips = 1 inch). */
-export const WORKSPACE_DOCX_DEFAULT_MARGINS = {
-  bottom: 1440,
-  left: 1440,
-  right: 1440,
-  top: 1440,
-} as const;
-
-/** Default DOCX export layout and projection options shared across workspace export dialogs. */
-export const WORKSPACE_DOCX_EXPORT_DEFAULTS = {
-  lossPolicy: 'allow',
-  margins: WORKSPACE_DOCX_DEFAULT_MARGINS,
-  orientation: 'portrait',
-  projection: 'proposed',
-} as const;
-
 /** Options configuring filename sanitization helpers. */
 export type WorkspaceExportFilenameOptions = Readonly<{
   /** Fallback stem used when the title is empty or strips to nothing (default `'untitled'`). */
   fallback?: string;
 }>;
 
-/** Minimal database property schema needed for CSV export. */
-export type WorkspaceExportDatabaseProperty = Readonly<{
-  id: string;
-  name: string;
-  options?: ReadonlyArray<Readonly<{ id: string; name: string }>>;
-  type: string;
-}>;
-
-/** Minimal database row payload needed for CSV export. */
-export type WorkspaceExportDatabaseRow = Readonly<{
-  cells: Readonly<Record<string, unknown>>;
-  title?: string | null;
-}>;
-
-/** Structural database snapshot accepted by `extractWorkspaceDatabaseCsvRows`. */
-export type WorkspaceExportDatabaseSnapshot = Readonly<{
-  properties: readonly WorkspaceExportDatabaseProperty[];
-  rows: readonly WorkspaceExportDatabaseRow[];
-}>;
-
 /** Options configuring `serializeWorkspaceCsv`. */
 export type WorkspaceCsvSerializeOptions = Readonly<{
-  /** Prefix spreadsheet formula-lead cells (`=`, `+`, `-`, `@`, etc.) with `'` per OWASP CWE-1236 (default `false`). */
+  /** Prefix spreadsheet formula-lead cells (`=`, `+`, `-`, `@`, `|`, and bidi/zero-width/unicode-space bypasses) with `'` per OWASP CWE-1236 (default `true`). */
   formulaSafe?: boolean;
 }>;
 
@@ -98,17 +42,11 @@ export type WorkspaceCsvSerializeOptions = Readonly<{
 export type WorkspaceHtmlDocumentOptions = Readonly<{
   /** CSS `color-scheme` meta value (default `'light'`). */
   colorScheme?: 'dark' | 'light' | 'light dark';
-  /** Include Google Fonts links for Inter and JetBrains Mono (default `true`). */
-  includeGoogleFonts?: boolean;
-  /** Include the KaTeX stylesheet link with SRI integrity hash (default `true`). */
-  includeKatexStylesheet?: boolean;
-  /** Additional raw CSS placed inside `<style>`. */
+  /** Additional raw `<style>` CSS (escaped against `</style>` breakout). */
   inlineCss?: string;
   /** Document language attribute (default `'en'`). */
   lang?: string;
-  /** App origin used to emit `<link rel="stylesheet" href="<origin>/css/tailwind.css">`. */
-  origin?: string;
-  /** Additional stylesheet URLs to link in `<head>`. */
+  /** Optional `http:` / `https:` stylesheet URLs to link in `<head>` (unsafe schemes are dropped). */
   stylesheetUrls?: readonly string[];
   /** Optional HTML `<title>` text (escaped automatically). */
   title?: string;
@@ -162,8 +100,8 @@ export type WorkspaceExportOptions = Readonly<{
   htmlDocument?: WorkspaceHtmlDocumentOptions;
   /** Whether to keep media nodes in Markdown export (default `true`). */
   includeMedia?: boolean;
-  /** Optional loader for standalone database rows when `format === 'csv'`. */
-  loadDatabaseCsv?: () => Promise<WorkspaceExportDatabaseSnapshot | null>;
+  /** Optional loader returning pre-projected CSV rows (for example from `buildDatabaseExportTable`) when `format === 'csv'`. */
+  loadCsvRows?: () => Promise<ReadonlyArray<readonly string[]> | null>;
   /** Custom HTML body renderer invoked when `format === 'html'`. */
   renderHtml?: (editor: Editor) => Promise<string>;
   /** Custom Markdown serializer invoked when `format === 'markdown'`. */
@@ -197,21 +135,7 @@ const UNSAFE_FILENAME_CHARS_RE = /[<>:"/\\|?*;]+/gu;
 const WHITESPACE_RUN_RE = /\s+/gu;
 const EDGE_PUNCTUATION_RE = /^[.\s_-]+|[.\s_-]+$/gu;
 const NON_ASCII_RE = /[^\u0020-\u007E]+/gu;
-const KATEX_STYLESHEET_URL =
-  'https://cdn.jsdelivr.net/npm/katex@0.16.18/dist/katex.css';
-const KATEX_STYLESHEET_INTEGRITY =
-  'sha384-9PvLvaiSKCPkFKB1ZsEoTjgnJn+O3KvEwtsz37/XrkYft3DTk2gHdYvd9oWgW3tV';
-
-const DEFAULT_EXPORT_MEDIA_TYPES: ReadonlySet<string> = new Set([
-  'audio',
-  'file',
-  'image',
-  'img',
-  'mediaEmbed',
-  'media_embed',
-  'upload',
-  'video',
-]);
+const RFC5987_EXTRA_ENCODE_RE = /[!'()*]/gu;
 
 const stripControlChars = (value: string): string => {
   let out = '';
@@ -234,10 +158,61 @@ const escapeHtml = (value: string) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
+const escapeInlineCss = (css: string) =>
+  css.replaceAll(/<\/(style)/giu, '<\\/$1');
+
+const parseSafeStylesheetUrl = (href: string): string | null => {
+  try {
+    const parsed = new URL(href.trim());
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+
+    return parsed.href;
+  } catch {
+    return null;
+  }
+};
+
 const normalizeExtension = (extension: string) =>
   extension.replace(/^\.+/u, '').trim().toLowerCase();
 
-const emptyParagraph = () => ({ children: [{ text: '' }], type: 'paragraph' });
+const encodeRfc5987Value = (value: string) =>
+  encodeURIComponent(value).replaceAll(
+    RFC5987_EXTRA_ENCODE_RE,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+
+const sanitizeRawFilename = (
+  raw: string,
+  expectedExtension?: string,
+  options: WorkspaceExportFilenameOptions = {}
+): string => {
+  let leaf = '';
+
+  for (const part of raw.replaceAll('\\', '/').split('/')) {
+    if (part) leaf = part;
+  }
+
+  const candidate = leaf || raw;
+
+  if (expectedExtension) {
+    return sanitizeExportFilename(candidate, expectedExtension, options);
+  }
+
+  const dot = candidate.lastIndexOf('.');
+
+  if (dot > 0 && dot < candidate.length - 1) {
+    const ext = candidate.slice(dot + 1).replaceAll(/[^a-z0-9]/giu, '');
+
+    if (ext) {
+      return sanitizeExportFilename(candidate.slice(0, dot), ext, options);
+    }
+  }
+
+  return sanitizeExportStem(candidate, options);
+};
 
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error && error.message.trim() ? error.message : fallback;
@@ -310,55 +285,40 @@ export const buildExportContentDisposition = (
     return `attachment; filename="${asciiFilename}"`;
   }
 
-  return `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(unicodeFilename)}`;
+  return `attachment; filename="${asciiFilename}"; filename*=UTF-8''${encodeRfc5987Value(unicodeFilename)}`;
 };
 
-/** Extracts a filename from a `Content-Disposition` response header. */
+/** Extracts and sanitizes a filename from a `Content-Disposition` response header. */
 export const parseExportContentDispositionFilename = (
   header: string | null | undefined
 ): string | null => {
   if (!header) return null;
 
+  let raw: string | null = null;
   const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/iu.exec(header);
 
   if (utf8Match?.[1]) {
     try {
       const decoded = decodeURIComponent(utf8Match[1].trim());
-      if (decoded) return decoded;
+      if (decoded) raw = decoded;
     } catch {
       // Fall through to plain filename parameter.
     }
   }
 
-  const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/iu.exec(header);
+  if (!raw) {
+    const quotedMatch = /filename\s*=\s*"([^"\r\n]+)"/iu.exec(header);
 
-  if (quotedMatch?.[1]) {
-    return quotedMatch[1].trim() || null;
+    if (quotedMatch?.[1]?.trim()) {
+      raw = quotedMatch[1].trim();
+    } else {
+      const unquotedMatch = /filename\s*=\s*([^;\r\n]+)/iu.exec(header);
+      raw = unquotedMatch?.[1]?.trim() || null;
+    }
   }
 
-  const unquotedMatch = /filename\s*=\s*([^;\r\n]+)/iu.exec(header);
-
-  return unquotedMatch?.[1]?.trim() || null;
+  return raw ? sanitizeRawFilename(raw) : null;
 };
-
-/** Removes media elements from a document tree while keeping container blocks non-empty. */
-export const stripWorkspaceExportMedia = <N extends Descendant>(
-  nodes: readonly N[],
-  mediaTypes: ReadonlySet<string> = DEFAULT_EXPORT_MEDIA_TYPES
-): N[] =>
-  nodes.flatMap((node) => {
-    if (!ElementApi.isElement(node)) return [node];
-    if (mediaTypes.has(node.type)) return [];
-
-    const children = stripWorkspaceExportMedia(node.children, mediaTypes);
-
-    return [
-      {
-        ...node,
-        children: children.length > 0 ? children : [emptyParagraph()],
-      },
-    ];
-  });
 
 /** Extracts deduplicated `databaseId` values referenced across document children and named roots. */
 export const extractWorkspaceDatabaseIds = (
@@ -410,12 +370,16 @@ export const extractWorkspaceDatabaseIds = (
 
 /**
  * Hydrates database export snapshots for every database node referenced in `editor`,
- * runs `run`, and always clears them in `finally`.
+ * passes `(snapshots, true)` during the active export window (even when no snapshot loaded),
+ * runs `run`, and always resets with `(null, false)` in `finally`.
  */
 export const withWorkspaceDatabaseExportSnapshots = async <TSnapshot, TResult>(
   editor: Editor,
   options: Readonly<{
-    apply: (snapshots: Record<string, NoInfer<TSnapshot>> | null) => void;
+    apply: (
+      snapshots: Record<string, NoInfer<TSnapshot>> | null,
+      active: boolean
+    ) => void;
     load: (databaseId: string) => Promise<TSnapshot | null | undefined>;
   }>,
   run: () => Promise<TResult> | TResult
@@ -424,10 +388,11 @@ export const withWorkspaceDatabaseExportSnapshots = async <TSnapshot, TResult>(
 
   if (dbIds.length === 0) return await run();
 
+  const { apply, load } = options;
   const entries = await Promise.all(
     dbIds.map(async (id) => {
       try {
-        const snapshot = await options.load(id);
+        const snapshot = await load(id);
 
         return snapshot ? ([id, snapshot] as const) : null;
       } catch {
@@ -441,12 +406,12 @@ export const withWorkspaceDatabaseExportSnapshots = async <TSnapshot, TResult>(
     if (entry) snapshots[entry[0]] = entry[1];
   }
 
-  options.apply(Object.keys(snapshots).length > 0 ? snapshots : null);
+  apply(Object.keys(snapshots).length > 0 ? snapshots : null, true);
 
   try {
     return await run();
   } finally {
-    options.apply(null);
+    apply(null, false);
   }
 };
 
@@ -464,57 +429,6 @@ export const serializeWorkspaceDocumentJson = (
     null,
     options.pretty === false ? undefined : 2
   );
-
-const formatCellScalar = (val: unknown): string => {
-  if (typeof val === 'string') return val;
-  if (typeof val === 'number' || typeof val === 'bigint') return String(val);
-  if (typeof val === 'boolean') return val ? 'true' : 'false';
-  if (val === null || val === undefined) return '';
-
-  return JSON.stringify(val);
-};
-
-/** Projects a structured workspace database snapshot into header + value CSV rows. */
-export const extractWorkspaceDatabaseCsvRows = (
-  database: WorkspaceExportDatabaseSnapshot
-): string[][] => {
-  const rows: string[][] = [database.properties.map((prop) => prop.name)];
-
-  for (const row of database.rows) {
-    rows.push(
-      database.properties.map((prop) => {
-        if (prop.type === 'title') return row.title ?? '';
-
-        const val = row.cells[prop.id];
-
-        if (val === null || val === undefined) return '';
-        if (typeof val === 'boolean') return val ? 'true' : 'false';
-        if (Array.isArray(val)) {
-          const optionMap = Array.isArray(prop.options)
-            ? new Map(prop.options.map((opt) => [opt.id, opt.name]))
-            : null;
-
-          return val
-            .map((entry) => {
-              const key = formatCellScalar(entry);
-              return optionMap?.get(key) ?? key;
-            })
-            .join(', ');
-        }
-        const scalar = formatCellScalar(val);
-        if (Array.isArray(prop.options)) {
-          const match = prop.options.find((opt) => opt.id === scalar);
-
-          return match?.name ?? scalar;
-        }
-
-        return scalar;
-      })
-    );
-  }
-
-  return rows;
-};
 
 /** Extracts CSV rows from top-level editor tables, or falls back to a `Content` column of non-empty blocks. */
 export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
@@ -548,87 +462,54 @@ export const extractWorkspaceDocumentCsvRows = (editor: Editor): string[][] => {
   return rows;
 };
 
-const hasCsvFormulaLead = (text: string): boolean => {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code === 0x09 || code === 0x0a || code === 0x0d) return true;
-    if (code <= 0x20 || code === 0x00_a0 || code === 0xfe_ff) continue;
-    const ch = text[i];
-    return (
-      ch === '=' ||
-      ch === '+' ||
-      ch === '-' ||
-      ch === '@' ||
-      ch === '\uFF1D' ||
-      ch === '\uFF0B' ||
-      ch === '\uFF0D' ||
-      ch === '\uFF20'
-    );
-  }
-  return false;
-};
-
-const quoteCsvCell = (field: string): string =>
-  field.includes(',') ||
-  field.includes('"') ||
-  field.includes('\n') ||
-  field.includes('\r')
-    ? `"${field.replaceAll('"', '""')}"`
-    : field;
-
-/** Serializes string rows into RFC-4180 CSV with optional OWASP CWE-1236 formula-lead neutralizing. */
+/**
+ * Serializes string rows into RFC-4180 CSV backed by Plate's shared OWASP CWE-1236
+ * formula-lead guard (`formulaSafe` defaults to `true`).
+ */
 export const serializeWorkspaceCsv = (
   rows: ReadonlyArray<readonly string[]>,
   options: WorkspaceCsvSerializeOptions = {}
-): string =>
-  rows
+): string => {
+  const formulaSafe = options.formulaSafe ?? true;
+
+  return rows
     .map((row) =>
       row
         .map((cell) => {
           const safeCell =
-            options.formulaSafe && hasCsvFormulaLead(cell) ? `'${cell}` : cell;
+            formulaSafe &&
+            hasDangerousCsvFormulaLead(cell, {
+              includePipe: true,
+              skipBidiAndZeroWidth: true,
+              skipUnicodeSpaces: true,
+            })
+              ? `'${cell}`
+              : cell;
 
-          return quoteCsvCell(safeCell);
+          return quoteCsvField(safeCell);
         })
         .join(',')
     )
     .join('\r\n');
+};
 
-/** Wraps rendered static editor HTML in a standalone HTML document shell. */
+/** Wraps rendered static editor HTML in a neutral standalone HTML document shell with zero external CDN requests by default. */
 export const buildWorkspaceExportHtmlDocument = (
   editorHtml: string,
   options: WorkspaceHtmlDocumentOptions = {}
 ): string => {
   const lang = options.lang ?? 'en';
   const colorScheme = options.colorScheme ?? 'light';
-  const includeGoogleFonts = options.includeGoogleFonts ?? true;
-  const includeKatexStylesheet = options.includeKatexStylesheet ?? true;
-  const stylesheetLinks = [
-    ...(options.origin
-      ? [
-          `<link rel="stylesheet" href="${escapeHtml(options.origin)}/css/tailwind.css" />`,
-        ]
-      : []),
-    ...(options.stylesheetUrls ?? []).map(
-      (href) => `<link rel="stylesheet" href="${escapeHtml(href)}" />`
-    ),
-    ...(includeKatexStylesheet
-      ? [
-          `<link rel="stylesheet" href="${KATEX_STYLESHEET_URL}" integrity="${KATEX_STYLESHEET_INTEGRITY}" crossorigin="anonymous" />`,
-        ]
-      : []),
-  ];
-  const googleFontLinks = includeGoogleFonts
-    ? [
-        '<link rel="preconnect" href="https://fonts.googleapis.com" />',
-        '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
-        '<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet" />',
-      ]
-    : [];
+  const stylesheetLinks = (options.stylesheetUrls ?? [])
+    .map(parseSafeStylesheetUrl)
+    .filter((href): href is string => href !== null)
+    .map((href) => `<link rel="stylesheet" href="${escapeHtml(href)}" />`);
   const titleTag = options.title?.trim()
     ? `<title>${escapeHtml(options.title.trim())}</title>`
     : '';
-  const extraCss = options.inlineCss ? `\n${options.inlineCss}` : '';
+  const safeInlineCss = options.inlineCss?.trim()
+    ? escapeInlineCss(options.inlineCss)
+    : '';
 
   return [
     '<!DOCTYPE html>',
@@ -638,14 +519,7 @@ export const buildWorkspaceExportHtmlDocument = (
     '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
     `    <meta name="color-scheme" content="${escapeHtml(colorScheme)}" />`,
     ...(titleTag ? [`    ${titleTag}`] : []),
-    ...googleFontLinks.map((tag) => `    ${tag}`),
-    '    <style>',
-    '      :root {',
-    "        --font-sans: 'Inter', sans-serif;",
-    "        --font-mono: 'JetBrains Mono', monospace;",
-    '      }',
-    ...(extraCss ? [extraCss] : []),
-    '    </style>',
+    ...(safeInlineCss ? [`    <style>\n${safeInlineCss}\n    </style>`] : []),
     ...stylesheetLinks.map((tag) => `    ${tag}`),
     '  </head>',
     '  <body>',
@@ -657,7 +531,7 @@ export const buildWorkspaceExportHtmlDocument = (
 
 /**
  * Sends a JSON POST request to a PDF export endpoint, throws on non-OK HTTP responses,
- * and returns the resulting `Blob` plus any `Content-Disposition` filename.
+ * and returns the resulting `Blob` plus any sanitized `Content-Disposition` filename.
  */
 export const fetchWorkspacePdfExport = async (
   url: string,
@@ -716,19 +590,19 @@ export const exportWorkspaceDocument = async (
         };
       }
       case 'csv': {
-        let rows: string[][];
+        let rows: ReadonlyArray<readonly string[]>;
 
-        if (options.loadDatabaseCsv) {
-          const snapshot = await options.loadDatabaseCsv();
+        if (options.loadCsvRows) {
+          const loaded = await options.loadCsvRows();
 
-          if (!snapshot) {
+          if (!loaded) {
             return {
-              error: 'Could not load database for CSV export.',
+              error: 'Could not load rows for CSV export.',
               ok: false,
             };
           }
 
-          rows = extractWorkspaceDatabaseCsvRows(snapshot);
+          rows = loaded;
         } else {
           rows = extractWorkspaceDocumentCsvRows(editor);
         }
@@ -819,9 +693,9 @@ export const exportWorkspaceDocument = async (
         return {
           blob: result.blob,
           ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
-          filename:
-            result.filename ??
-            sanitizeExportFilename(options.title, 'docx', filenameOpts),
+          filename: result.filename
+            ? sanitizeRawFilename(result.filename, 'docx', filenameOpts)
+            : sanitizeExportFilename(options.title, 'docx', filenameOpts),
           mimeType:
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           ok: true,
@@ -842,7 +716,7 @@ export const exportWorkspaceDocument = async (
         const filename =
           result instanceof Blob || !result.filename
             ? sanitizeExportFilename(options.title, 'pdf', filenameOpts)
-            : result.filename;
+            : sanitizeRawFilename(result.filename, 'pdf', filenameOpts);
 
         return {
           blob,
