@@ -718,7 +718,7 @@ export function PromptCiteReplyButton({
     <Button
       aria-label="Cite reply"
       className={cn(
-        'size-6 text-muted-foreground opacity-0 transition-opacity group-focus-within/cite-source:opacity-100 group-hover/cite-source:opacity-100 hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none max-sm:opacity-70 pointer-coarse:opacity-100',
+        'extend-touch-target size-6 text-muted-foreground opacity-0 transition-opacity group-focus-within/cite-source:opacity-100 group-hover/cite-source:opacity-100 hover:text-foreground focus-visible:opacity-100 motion-reduce:transition-none max-sm:size-7 max-sm:opacity-100 pointer-coarse:opacity-100',
         className
       )}
       data-slot="prompt-cite-reply"
@@ -740,7 +740,7 @@ export function PromptCiteReplyButton({
         });
       }}
     >
-      <QuoteIcon />
+      <QuoteIcon className="size-3 max-sm:size-3.5" />
     </Button>
   );
 }
