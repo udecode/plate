@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.65
+
+### Patch Changes
+
+- [`ad545af`](https://github.com/udecode/plate/commit/ad545af183e101a69edd6a3b87d3b76551dd0b81) by [@zbeyens](https://github.com/zbeyens) – Skip TypeScript type materialization when an editor has no JSON properties to materialize and before `plate migrate new` finishes schema diff and version validation
+
 ## 54.0.0-beta.64
 
 ## 54.0.0-beta.63
