@@ -1,4 +1,12 @@
-import type { OrgDeepResearchManagedPolicy } from 'platejs/ai/research';
+import {
+  createResearchPlan,
+  DEEP_RESEARCH_EXTRACTOR_VERSION,
+  normalizeResearchQuoteText,
+  type OrgDeepResearchManagedPolicy,
+  type ResearchSourceRecord,
+  type ResearchStepRecord,
+  sha256HexSync,
+} from 'platejs/ai/research';
 
 export const DEEP_RESEARCH_DEMO_ORG_POLICY: OrgDeepResearchManagedPolicy = {
   allowDirectRoomWrite: false,
@@ -27,3 +35,88 @@ export const DEEP_RESEARCH_DEMO_ORG_POLICY: OrgDeepResearchManagedPolicy = {
   maxSteps: 16,
   requireVerifiedCitations: true,
 };
+
+const RFC_URL = 'https://www.rfc-editor.org/rfc/rfc9110';
+const RFC_QUOTE =
+  're-check authorization boundaries across every 302 hop and never forward credentials across origins';
+
+export function createDemoDeepResearchFixtures() {
+  const text = `RFC 9110 requires clients to ${RFC_QUOTE}.`;
+  const canonicalText = normalizeResearchQuoteText(text);
+  const contentSha256 = sha256HexSync(canonicalText);
+  const sources: readonly ResearchSourceRecord[] = [
+    {
+      byteLength: new TextEncoder().encode(text).length,
+      canonicalText,
+      citationKey: 'rfc9110-egress',
+      contentSha256,
+      domain: 'www.rfc-editor.org',
+      egressVerified: true,
+      extractorVersion: DEEP_RESEARCH_EXTRACTOR_VERSION,
+      fetchedAtMs: 1_796_499_970_000,
+      finalUrl: RFC_URL,
+      requestedUrl: RFC_URL,
+      sourceId: 'src_rfc9110',
+      sourceKind: 'web',
+      strippedHiddenBlocks: 1,
+      taint: 'untrusted-web',
+      title: 'RFC 9110: HTTP Semantics & Redirect Boundaries',
+    },
+  ];
+  const steps: readonly ResearchStepRecord[] = [
+    {
+      completedAtMs: 1_796_499_990_000,
+      costMicrosUsd: 45_000,
+      detail: 'Fetched 1 allowlisted web source and verified 1/1 claim',
+      effectId: 'eff_01_verify',
+      kind: 'verify_citations',
+      provider: 'tavily',
+      sourceCount: 1,
+      startedAtMs: 1_796_499_985_000,
+      status: 'completed',
+      stepIndex: 0,
+      title: 'Fetch sources & verify citations',
+    },
+  ];
+
+  return {
+    orgPolicy: DEEP_RESEARCH_DEMO_ORG_POLICY,
+    plan: createResearchPlan({
+      effort: 'standard',
+      persistent: false,
+      planId: 'plan_demo_01',
+      prompt: 'Compare research egress firewalls and citation requirements.',
+      sourcesScope: 'both',
+      steps: [],
+      title: 'Research Egress & Grounding Brief',
+    }),
+    report: {
+      claims: [
+        {
+          citationKeys: ['rfc9110-egress'],
+          claimId: 'claim-egress',
+          evidences: [
+            {
+              citationKey: 'rfc9110-egress',
+              claimedQuote: RFC_QUOTE,
+              snippetSha256: sha256HexSync(
+                normalizeResearchQuoteText(RFC_QUOTE)
+              ),
+              sourceContentSha256: contentSha256,
+              sourceId: 'src_rfc9110',
+              sourceKind: 'web' as const,
+              url: RFC_URL,
+            },
+          ],
+          text: 'Outbound fetches re-validate allowlists across redirects without forwarding credentials.',
+        },
+      ],
+      runId: 'dr_demo_run_01',
+      sections: [{ claimIds: ['claim-egress'], heading: 'Egress Findings' }],
+      summary: 'Verified brief synthesizing web standards.',
+      title: 'Deep Research Brief: Egress & Citation Grounding',
+    },
+    sources,
+    steps,
+  };
+}
