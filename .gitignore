@@ -187,6 +187,24 @@ packages/platejs/docs/
 /private-apps/*/apps/web/src/lib/doc-share/README.md
 /private-apps/*/packages/client-runtime/src/mobile-sync/
 
+# Materialized on demand in monorepo worktrees from api/pro/registry/{agent-runtime,agent-starter,collab-do,deep-research,live-blocks,mcp-apps};
+# standalone buyer mirrors (plate-plus/agent) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/lib/agent-runtime/
+/private-apps/*/src/lib/agent-starter/
+/private-apps/*/src/lib/deep-research/
+/private-apps/*/src/lib/live-blocks/
+/private-apps/*/src/lib/mcp-apps/
+/private-apps/*/src/lib/sync/agent-room-mcp.ts
+/private-apps/*/src/lib/sync/blind-relay-room.ts
+/private-apps/*/src/lib/sync/comment-sync-bridge.ts
+/private-apps/*/src/lib/sync/document-room.ts
+/private-apps/*/src/lib/sync/ink-loop-worker.ts
+/private-apps/*/src/lib/sync/ink-review-agent.ts
+/private-apps/*/src/lib/sync/room-token.ts
+/private-apps/*/src/lib/sync/worker-http.ts
+/private-apps/*/src/lib/sync/workspace-shape-worker.ts
+/private-apps/*/src/lib/sync/README.md
+
 # Materialized on demand in monorepo worktrees from private-apps/shared/edge-guard;
 # standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
 /private-apps/*/src/server/edge-guard/
