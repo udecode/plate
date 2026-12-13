@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-artifact-header-title-priority-and-overflow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-artifact-header-title-priority-and-overflow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Prioritize artifact title width and fold narrow sandbox controls into overflow menu",
+  "targets": [
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-artifact-sandbox-prioritize-title-width-fold-e65f81bd",
+      "kind": "fix",
+      "summary": "Prioritize artifact title width and fold narrow sandbox controls into overflow menu",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-sandbox", "agent-artifact-workspace"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-artifact-header-title-priority-and-overflow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

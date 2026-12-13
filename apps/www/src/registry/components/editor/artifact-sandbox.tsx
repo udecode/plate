@@ -10,6 +10,7 @@ import {
   GitBranchIcon,
   Lightbulb,
   LockIcon,
+  MoreHorizontalIcon,
   PaletteIcon,
   Scan,
   ShieldCheckIcon,
@@ -86,6 +87,12 @@ export type ArtifactSandboxPaneProps = Readonly<{
    * header actions through a portal; `null` renders them nowhere yet.
    */
   headerTarget?: HTMLElement | null;
+  /**
+   * `undefined` renders a narrow overflow popover in the header; an element
+   * receives the folded controls through a portal; `null` defers to the host's
+   * closed overflow menu.
+   */
+  moreMenuTarget?: HTMLElement | null;
   /** Per-theme CSS variables merged over the pane's neutral host palette. */
   hostCssVariables?: Readonly<
     Partial<Record<McpUiTheme, Readonly<Record<string, string>>>>
@@ -140,6 +147,11 @@ const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
 const PROXY_SANDBOX = 'allow-scripts allow-same-origin';
 const HOST_INFO = { name: 'artifact-sandbox-pane', version: '1.0.0' };
 const MAX_EVENTS = 24;
+const SANDBOX_INLINE_CONTROLS_MIN_WIDTH = 760;
+const SANDBOX_PIP_INLINE_MIN_WIDTH = 860;
+const OVERFLOW_MENU_ITEM =
+  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted';
+const OVERFLOW_MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
 function DiffCodeBlockElement(props: CodeBlockElementProps) {
   return <CodeBlockElement {...props} defaultLineWrap />;
 }
@@ -244,6 +256,7 @@ export function ArtifactSandboxPane({
   headerTarget,
   hostCssVariables,
   html,
+  moreMenuTarget,
   onEvent,
   onHtmlChange,
   onMessage,
@@ -258,6 +271,7 @@ export function ArtifactSandboxPane({
   syncStatusSlot,
   title,
 }: ArtifactSandboxPaneProps) {
+  const sectionRef = React.useRef<HTMLElement>(null);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
   const sendRef = React.useRef<((payload: object) => void) | null>(null);
   const lifecycleRef = React.useRef<Lifecycle>('idle');
@@ -265,6 +279,8 @@ export function ArtifactSandboxPane({
   const resourceSentRef = React.useRef(false);
   const proxyReadyRef = React.useRef(false);
   const eventIdRef = React.useRef(0);
+  const [paneWidth, setPaneWidth] = React.useState<number | null>(null);
+  const [overflowOpen, setOverflowOpen] = React.useState(false);
   const [lifecycle, setLifecycle] = React.useState<Lifecycle>('idle');
   const [tab, setTab] = React.useState(defaultTab);
   const [viewport, setViewport] = React.useState<'desktop' | 'mobile'>(
@@ -667,6 +683,23 @@ export function ArtifactSandboxPane({
     if (sandboxProxyUrl) resendProxyResource();
   }, [html, sandboxProxyUrl]);
 
+  const overflowVisible = Boolean(moreMenuTarget) || overflowOpen;
+
+  React.useEffect(() => {
+    if (!overflowVisible) return undefined;
+    const node = sectionRef.current;
+    if (!node) return undefined;
+
+    const measure = () => {
+      setPaneWidth(Math.round(node.getBoundingClientRect().width));
+    };
+
+    measure();
+    window.addEventListener('resize', measure);
+
+    return () => window.removeEventListener('resize', measure);
+  }, [overflowVisible]);
+
   React.useEffect(() => {
     syncHostContext();
   }, [currentContextKey]);
@@ -675,8 +708,109 @@ export function ArtifactSandboxPane({
   const connectSrc = compiled.directives['connect-src']?.join(' ') ?? "'none'";
   const inlineSyncStatus =
     !sandboxStatus && headerTarget === undefined ? syncStatusSlot : null;
+  const toggleViewport = () =>
+    setViewport((current) => (current === 'mobile' ? 'desktop' : 'mobile'));
+  const toggleTheme = () =>
+    setTheme((current) => (current === 'dark' ? 'light' : 'dark'));
+  const toggleFullscreen = () =>
+    setDisplayMode((current) =>
+      current === 'fullscreen' ? 'inline' : 'fullscreen'
+    );
   const togglePip = () =>
     setDisplayMode((current) => (current === 'pip' ? 'inline' : 'pip'));
+  const viewportLabel =
+    viewport === 'mobile' ? 'Desktop width' : 'Mobile width';
+  const themeLabel =
+    theme === 'dark' ? 'Light widget theme' : 'Dark widget theme';
+  const fullscreenLabel =
+    displayMode === 'fullscreen' ? 'Exit fullscreen' : 'Fullscreen';
+  const pipLabel = displayMode === 'pip' ? 'Dock widget' : 'Picture in picture';
+  const showPrimaryOverflow =
+    paneWidth === null || paneWidth < SANDBOX_INLINE_CONTROLS_MIN_WIDTH;
+  const showPipOverflow =
+    paneWidth === null || paneWidth < SANDBOX_PIP_INLINE_MIN_WIDTH;
+
+  const renderOverflowMenuItems = (
+    withDivider: boolean,
+    onSelect?: () => void
+  ) => {
+    if (!showPrimaryOverflow && !showPipOverflow) return null;
+
+    return (
+      <>
+        <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
+          Sandbox
+        </p>
+        {showPrimaryOverflow ? (
+          <>
+            <button
+              aria-pressed={viewport === 'mobile'}
+              className={OVERFLOW_MENU_ITEM}
+              data-slot="sandbox-overflow-viewport"
+              onClick={() => {
+                toggleViewport();
+                onSelect?.();
+              }}
+              type="button"
+            >
+              {viewport === 'mobile' ? (
+                <FrameIcon className={OVERFLOW_MENU_ICON} />
+              ) : (
+                <Columns2 className={OVERFLOW_MENU_ICON} />
+              )}
+              {viewportLabel}
+            </button>
+            <button
+              aria-pressed={theme === 'dark'}
+              className={OVERFLOW_MENU_ITEM}
+              data-slot="sandbox-overflow-theme"
+              onClick={() => {
+                toggleTheme();
+                onSelect?.();
+              }}
+              type="button"
+            >
+              {theme === 'dark' ? (
+                <PaletteIcon className={OVERFLOW_MENU_ICON} />
+              ) : (
+                <Lightbulb className={OVERFLOW_MENU_ICON} />
+              )}
+              {themeLabel}
+            </button>
+            <button
+              aria-pressed={displayMode === 'fullscreen'}
+              className={OVERFLOW_MENU_ITEM}
+              data-slot="sandbox-overflow-fullscreen"
+              onClick={() => {
+                toggleFullscreen();
+                onSelect?.();
+              }}
+              type="button"
+            >
+              <Scan className={OVERFLOW_MENU_ICON} />
+              {fullscreenLabel}
+            </button>
+          </>
+        ) : null}
+        {showPipOverflow ? (
+          <button
+            aria-pressed={displayMode === 'pip'}
+            className={OVERFLOW_MENU_ITEM}
+            data-slot="sandbox-overflow-pip"
+            onClick={() => {
+              togglePip();
+              onSelect?.();
+            }}
+            type="button"
+          >
+            <SquareSplitHorizontal className={OVERFLOW_MENU_ICON} />
+            {pipLabel}
+          </button>
+        ) : null}
+        {withDivider ? <div className="my-1 h-px bg-border" /> : null}
+      </>
+    );
+  };
 
   const headerActions = (
     <>
@@ -714,39 +848,32 @@ export function ArtifactSandboxPane({
             data-state={tab === value ? 'active' : 'inactive'}
             onClick={() => setTab(value)}
             role="tab"
+            title={label}
             type="button"
           >
             {icon}
-            <span className="hidden @[460px]:inline">{label}</span>
+            <span className="hidden @[760px]:inline">{label}</span>
           </button>
         ))}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="hidden shrink-0 items-center gap-0.5 @[760px]:flex">
         <Button
-          aria-label={viewport === 'mobile' ? 'Desktop width' : 'Mobile width'}
-          className="extend-touch-target hidden size-7 @[460px]:inline-flex"
-          onClick={() =>
-            setViewport((current) =>
-              current === 'mobile' ? 'desktop' : 'mobile'
-            )
-          }
+          aria-label={viewportLabel}
+          className="extend-touch-target size-7"
+          onClick={toggleViewport}
           size="icon-sm"
-          title={viewport === 'mobile' ? 'Desktop width' : 'Mobile width'}
+          title={viewportLabel}
           type="button"
           variant="ghost"
         >
           {viewport === 'mobile' ? <FrameIcon /> : <Columns2 />}
         </Button>
         <Button
-          aria-label={
-            theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'
-          }
+          aria-label={themeLabel}
           className="extend-touch-target size-7"
-          onClick={() =>
-            setTheme((current) => (current === 'dark' ? 'light' : 'dark'))
-          }
+          onClick={toggleTheme}
           size="icon-sm"
-          title={theme === 'dark' ? 'Light widget theme' : 'Dark widget theme'}
+          title={themeLabel}
           type="button"
           variant="ghost"
         >
@@ -756,11 +883,7 @@ export function ArtifactSandboxPane({
           aria-label="Fullscreen"
           aria-pressed={displayMode === 'fullscreen'}
           className="extend-touch-target size-7"
-          onClick={() =>
-            setDisplayMode((current) =>
-              current === 'fullscreen' ? 'inline' : 'fullscreen'
-            )
-          }
+          onClick={toggleFullscreen}
           size="icon-sm"
           title="Fullscreen"
           type="button"
@@ -771,7 +894,7 @@ export function ArtifactSandboxPane({
         <Button
           aria-label="Picture in picture"
           aria-pressed={displayMode === 'pip'}
-          className="extend-touch-target hidden size-7 @[680px]:inline-flex"
+          className="extend-touch-target hidden size-7 @[860px]:inline-flex"
           onClick={togglePip}
           size="icon-sm"
           title="Picture in picture"
@@ -794,11 +917,36 @@ export function ArtifactSandboxPane({
         syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
         onTogglePip={togglePip}
       />
+      {moreMenuTarget === undefined ? (
+        <Popover onOpenChange={setOverflowOpen} open={overflowOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              aria-label="Sandbox options"
+              className="extend-touch-target size-7 @[860px]:hidden"
+              data-slot="sandbox-more-trigger"
+              size="icon-sm"
+              title="Sandbox options"
+              type="button"
+              variant="ghost"
+            >
+              <MoreHorizontalIcon className="size-4" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            align="end"
+            className="w-56 gap-0 p-1.5"
+            data-slot="sandbox-more-menu"
+          >
+            {renderOverflowMenuItems(false, () => setOverflowOpen(false))}
+          </PopoverContent>
+        </Popover>
+      ) : null}
     </>
   );
 
   return (
     <section
+      ref={sectionRef}
       aria-label={title}
       className={cn(
         '@container flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
@@ -813,7 +961,10 @@ export function ArtifactSandboxPane({
           className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 sm:gap-2 sm:px-3"
           data-slot="artifact-sandbox-header"
         >
-          <h3 className="min-w-0 flex-1 truncate text-sm font-medium">
+          <h3
+            className="min-w-[min(140px,100%)] flex-1 truncate text-sm font-medium"
+            title={title}
+          >
             {title}
           </h3>
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
@@ -823,6 +974,9 @@ export function ArtifactSandboxPane({
       ) : headerTarget ? (
         createPortal(headerActions, headerTarget)
       ) : null}
+      {moreMenuTarget
+        ? createPortal(renderOverflowMenuItems(true), moreMenuTarget)
+        : null}
       <div
         className={cn(
           'relative min-h-0 flex-1 bg-muted/40',

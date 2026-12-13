@@ -173,6 +173,7 @@ export type AgentWorkspaceExtraTab = Readonly<{
     helpers: Readonly<{
       appendPrompt: (text: string) => void;
       headerTarget?: HTMLElement | null;
+      moreMenuTarget?: HTMLElement | null;
     }>
   ) => React.ReactNode;
   title: string;
@@ -716,7 +717,7 @@ const sha256Hex = async (text: string) => {
 };
 
 const SEGMENT =
-  'inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
+  'inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs @[520px]:px-2';
 
 const SEGMENT_GROUP =
   'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';
@@ -1165,6 +1166,8 @@ export function AgentArtifactWorkspace({
   const markdownEditor = useCreateEditor({ plugins: CHAT_MARKDOWN_PLUGINS });
   const [extraHeaderTarget, setExtraHeaderTarget] =
     React.useState<HTMLDivElement | null>(null);
+  const [extraMoreTarget, setExtraMoreTarget] =
+    React.useState<HTMLDivElement | null>(null);
   const [layout, setLayout] = React.useState(defaultLayout);
   const [ownPanelMode, setOwnPanelMode] = React.useState(defaultPanelMode);
   const resolvedPanelMode = panelMode ?? ownPanelMode;
@@ -1271,6 +1274,16 @@ export function AgentArtifactWorkspace({
   const [shareBusy, setShareBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (!extraMoreTarget) return undefined;
+    const onClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('button')) {
+        setMoreOpen(false);
+      }
+    };
+    extraMoreTarget.addEventListener('click', onClick);
+    return () => extraMoreTarget.removeEventListener('click', onClick);
+  }, [extraMoreTarget]);
   const editorPlugins = React.useMemo(
     () => [
       ...ARTIFACT_PLUGINS,
@@ -2384,6 +2397,7 @@ export function AgentArtifactWorkspace({
           const versionPicker =
             isDocPane && activeCheckpoints.length > 0 ? (
               <ArtifactVersionPicker
+                className="px-1.5 @[520px]:px-2"
                 compareActive={activePreview?.compare ?? false}
                 liveId={liveCheckpoint?.id}
                 onCompare={activePreview ? toggleCompare : undefined}
@@ -2406,9 +2420,10 @@ export function AgentArtifactWorkspace({
                         ? `More, ${openComments.length} open review comments`
                         : 'More'
                     }
-                    className="relative size-7.5"
+                    className="extend-touch-target relative size-7 @[520px]:size-7.5"
                     data-slot="artifact-more-trigger"
                     size="icon-sm"
+                    title="More"
                     type="button"
                     variant="ghost"
                   >
@@ -2428,6 +2443,13 @@ export function AgentArtifactWorkspace({
                   className="w-72 gap-0 p-1.5"
                   data-slot="artifact-more-menu"
                 >
+                  {!isDocPane ? (
+                    <div
+                      className="empty:hidden"
+                      data-slot="artifact-extra-more-actions"
+                      ref={setExtraMoreTarget}
+                    />
+                  ) : null}
                   {isDocPane ? (
                     <button
                       className={MENU_ITEM}
@@ -2574,13 +2596,17 @@ export function AgentArtifactWorkspace({
           );
           const header = (
             <div
-              className="flex h-11 shrink-0 items-center gap-1 border-b px-1.5 sm:gap-2 sm:px-3"
+              className="flex h-11 shrink-0 items-center gap-1 border-b px-1.5 @[520px]:gap-2 @[520px]:px-3"
               data-slot="artifact-header"
             >
-              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
+              <div className="flex min-w-[140px] flex-1 items-center gap-1 @[520px]:gap-1.5">
                 {switcher}
                 {versionPicker}
-                {isDocPane ? artifactStatus : null}
+                {isDocPane && artifactStatus ? (
+                  <div className="hidden shrink-0 @[520px]:flex">
+                    {artifactStatus}
+                  </div>
+                ) : null}
               </div>
               <div className="ms-auto flex shrink-0 items-center gap-1">
                 {layout === 'inline' ? (
@@ -2592,7 +2618,9 @@ export function AgentArtifactWorkspace({
                     variant="ghost"
                   >
                     <Columns2Icon className="size-3.5" />
-                    <span className="hidden sm:inline">Open beside chat</span>
+                    <span className="hidden @[520px]:inline">
+                      Open beside chat
+                    </span>
                   </Button>
                 ) : null}
                 {layout === 'split' && !isDocPane ? (
@@ -2615,10 +2643,11 @@ export function AgentArtifactWorkspace({
                         className={SEGMENT}
                         data-state={paneMode === 'edit' ? 'on' : 'off'}
                         onClick={() => changePaneMode('edit')}
+                        title="Edit"
                         type="button"
                       >
                         <PencilIcon className="size-3.5" />
-                        <span className="hidden sm:inline">Edit</span>
+                        <span className="hidden @[520px]:inline">Edit</span>
                       </button>
                       <button
                         aria-label="Diff"
@@ -2626,10 +2655,11 @@ export function AgentArtifactWorkspace({
                         className={SEGMENT}
                         data-state={paneMode === 'diff' ? 'on' : 'off'}
                         onClick={() => changePaneMode('diff')}
+                        title="Diff"
                         type="button"
                       >
                         <GitBranchIcon className="size-3.5" />
-                        <span className="hidden sm:inline">Diff</span>
+                        <span className="hidden @[520px]:inline">Diff</span>
                       </button>
                     </div>
                     <Popover onOpenChange={setDesignOpen} open={designOpen}>
@@ -2637,7 +2667,7 @@ export function AgentArtifactWorkspace({
                         <Button
                           aria-label="Design"
                           aria-pressed={designOpen}
-                          className={HEADER_BUTTON}
+                          className="extend-touch-target size-7 gap-1.5 px-0 text-xs @[700px]:h-7.5 @[700px]:w-auto @[700px]:px-2"
                           data-slot="artifact-design-toggle"
                           data-state={designOpen ? 'on' : 'off'}
                           size="sm"
@@ -2646,7 +2676,7 @@ export function AgentArtifactWorkspace({
                           variant="ghost"
                         >
                           <PaletteIcon className="size-3.5" />
-                          <span className="hidden xl:inline">Design</span>
+                          <span className="hidden @[700px]:inline">Design</span>
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent
@@ -2676,14 +2706,15 @@ export function AgentArtifactWorkspace({
                     <PopoverTrigger asChild>
                       <Button
                         aria-label="Share"
-                        className={HEADER_BUTTON}
+                        className="extend-touch-target size-7 gap-1.5 px-0 text-xs @[600px]:h-7.5 @[600px]:w-auto @[600px]:px-2"
                         data-slot="artifact-share-trigger"
                         size="sm"
+                        title="Share"
                         type="button"
                         variant="ghost"
                       >
                         <Share2Icon className="size-3.5" />
-                        <span className="hidden xl:inline">Share</span>
+                        <span className="hidden @[600px]:inline">Share</span>
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent
@@ -3142,6 +3173,7 @@ export function AgentArtifactWorkspace({
                       {activeExtraTab.render({
                         appendPrompt,
                         headerTarget: extraHeaderTarget,
+                        moreMenuTarget: extraMoreTarget,
                       })}
                     </div>
                   </section>
@@ -3426,9 +3458,10 @@ function ArtifactSwitcher({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Switch artifact: ${activeTitle}`}
-          className="h-7.5 max-w-[200px] min-w-0 shrink gap-1.5 px-1.5 text-xs font-medium sm:max-w-[240px] sm:px-2"
+          className="h-7.5 max-w-[260px] min-w-[min(140px,100%)] shrink justify-start gap-1.5 px-1.5 text-xs font-medium @[520px]:px-2"
           data-slot="artifact-switcher"
           size="sm"
+          title={activeTitle}
           type="button"
           variant="ghost"
         >
