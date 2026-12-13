@@ -91,31 +91,32 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element][data-editor-inline][data-editor-authored-kind~=format]]:underline-offset-4',
   // Outlines instead of rings or borders: no layout shift, and they leave the
   // active hunk's ring (box-shadow) intact on empty and void blocks.
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:px-1.5',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:px-1.5',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]]:outline-editor-insert/50',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=insert]_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-transparent',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-xs',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:px-1.5',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:px-1.5',
+  '[&_[data-editor-node=element]:not([data-editor-inline]):not([data-editor-void=true])[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:opacity-70',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]]:outline-editor-delete/50',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=delete]_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-transparent',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-dotted',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=format]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-dashed',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=wrap]]:outline-editor-insert/70',
-  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-xs',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-1',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
+  '[&_[data-editor-node=element][data-editor-void=true][data-editor-authored-kind]]:outline-offset-2',
   urlChangeClassName,
 ].join(' ');
 
@@ -136,22 +137,24 @@ const splitDiffClassName = [
   '[&_[data-diff-side=after][data-diff-kind=format]]:decoration-editor-insert',
   // Outlines instead of rings or borders: no layout shift, and they leave the
   // active hunk's ring (box-shadow) intact on empty and void blocks.
-  '[&_[data-diff-block-kind]]:rounded-xs',
-  '[&_[data-diff-block-kind]]:px-1.5',
+  '[&_[data-diff-block-kind]]:rounded-[var(--editor-block-radius,var(--radius-xs))]',
+  '[&_[data-diff-block-kind]:not([data-editor-void=true])]:px-1.5',
   '[&_[data-diff-block-kind]]:outline-1',
+  '[&_[data-diff-block-kind][data-editor-void=true]]:outline-offset-2',
   '[&_[data-diff-block-kind=format]]:outline-dotted',
   '[&_[data-diff-block-kind=structure]]:outline-dashed',
   '[&_[data-diff-side=before][data-diff-block-kind]]:outline-editor-delete/50',
-  '[&_[data-diff-side=before][data-diff-block-kind=delete]]:bg-editor-delete/10',
+  '[&_[data-diff-side=before][data-diff-block-kind=delete]:not([data-editor-void=true])]:bg-editor-delete/10',
   '[&_[data-diff-side=after][data-diff-block-kind]]:outline-editor-insert/50',
-  '[&_[data-diff-side=after][data-diff-block-kind=insert]]:bg-editor-insert/10',
+  '[&_[data-diff-side=after][data-diff-block-kind=insert]:not([data-editor-void=true])]:bg-editor-insert/10',
 ].join(' ');
 
 const activeHunkClassName = [
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-2',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-primary',
-  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-inset',
+  '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true]):not([data-editor-void=true])]:ring-inset',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:box-decoration-clone',
+  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:outline-transparent',
 ].join(' ');
 
 const diffEditorBaseClassName =

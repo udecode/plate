@@ -1739,7 +1739,10 @@ export function LiveBlockElement(
   const title = spec?.title || element.title || 'Live block';
 
   return (
-    <EditorElement {...props} className="group/selected my-3">
+    <EditorElement
+      {...props}
+      className="group/selected my-3 rounded-xl [--editor-block-radius:var(--radius-xl)]"
+    >
       <div
         aria-disabled={pending || undefined}
         className={cn(
