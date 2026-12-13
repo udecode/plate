@@ -2,21 +2,13 @@
 
 import {
   ArrowRightIcon,
-  ArrowUpRightIcon,
-  BookOpenIcon,
   CheckIcon,
-  ChevronDownIcon,
+  ChevronRightIcon,
   CopyIcon,
-  GitBranchIcon,
   LockIcon,
-  PackageIcon,
-  PlayIcon,
   SearchIcon,
-  ShieldCheckIcon,
-  TerminalIcon,
-  WrenchIcon,
 } from 'lucide-react';
-import type { Route } from 'next';
+import Image from 'next/image';
 import Link from 'next/link';
 import * as React from 'react';
 
@@ -25,6 +17,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import {
+  getTierCheckoutHref,
+  PRICING_CHECKOUT_FLAGS,
+  PRO_OUTCOME_BUCKETS,
+} from '@/lib/pricing';
+import { TEMPLATE_DEMOS } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
@@ -34,125 +32,164 @@ import {
   BUSINESS_MODULES,
   BUSINESS_SKILLS,
   type CatalogEntitlement,
-  PRO_SKILLS,
-  PRO_SLICES,
-  PRO_TEMPLATES,
-  type ProSliceCategory,
-  getBusinessAllModulesInstallCommand,
   getBusinessModuleInstallCommand,
   getBusinessSkillSyncCommand,
   getCatalogAccess,
-  getComponentsJsonSnippet,
   getPlateVerifyCommand,
   getProSkillSyncCommand,
   getProSliceInstallCommand,
   getProSliceSyncCommand,
+  PRO_SKILLS,
+  PRO_SLICES,
+  PRO_TEMPLATES,
+  type ProSliceItem,
 } from './account-catalog';
 import {
+  BUSINESS_MODULE_COPY_CN,
   PRO_SKILL_DESC_CN,
   PRO_SLICE_COPY_CN,
   PRO_TEMPLATE_DESC_CN,
 } from './account-catalog-cn';
 
-const CATEGORY_LABELS: Record<
-  AccountLocale,
-  Record<ProSliceCategory, string>
-> = {
-  cn: {
-    collaboration: '协作与同步',
-    governance: '审批与合规',
-    publishing: '发布与导出',
-    workspace: '工作区与移动',
-  },
-  en: {
-    collaboration: 'Collab & Sync',
-    governance: 'Governance',
-    publishing: 'Publishing',
-    workspace: 'Workspace',
-  },
+type CatalogItem = {
+  command: string;
+  description: string;
+  id: string;
+  label: string;
+  summary: string;
+  deps?: readonly string[];
+  docHref?: string;
+  syncCommand?: string;
+};
+
+const CATALOG_TOTAL =
+  PRO_TEMPLATES.length +
+  PRO_SLICES.length +
+  PRO_SKILLS.length +
+  BUSINESS_MODULES.length +
+  BUSINESS_SKILLS.length +
+  1;
+
+const SLICE_BY_NAME = new Map<string, ProSliceItem>(
+  PRO_SLICES.map((slice) => [slice.name, slice])
+);
+
+export const PRO_CTA_LABEL: Record<AccountLocale, string> = {
+  cn: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? '开通 Pro' : '获取 Pro',
+  en: PRICING_CHECKOUT_FLAGS.proStripeHandoff ? 'Start Pro' : 'Get Pro',
+};
+
+const BUSINESS_CTA_LABEL: Record<AccountLocale, string> = {
+  cn: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
+    ? '开通 Business'
+    : '获取 Business',
+  en: PRICING_CHECKOUT_FLAGS.businessStripeHandoff
+    ? 'Start Business'
+    : 'Get Business',
 };
 
 const COPY = {
   cn: {
-    allCategories: '全部',
-    businessLockedFounding:
-      'Founding Plus 用户升级 Business 享 8 折（20% 忠诚折扣）。',
     businessDocs: 'Business 文档',
-    businessLockedHint: `升级至 Business 方案以解锁服务端安全策略内核、零网络合规 PDF Worker、${BUSINESS_CANARY_COUNT} 项安全金丝雀测试及 plate verify CI。`,
-    businessTab: 'Business 模块',
-    businessVerifyDescription: `在你的 CI 运行器中执行形式化模型检查与 ${BUSINESS_CANARY_COUNT} 项安全金丝雀测试（零客户 PII 离开你的环境）。`,
-    businessVerifyTitle: 'plate verify CI 运行器',
-    componentsJsonHide: '隐藏 components.json',
-    componentsJsonShow: '查看 components.json',
+    businessLocked: `升级至 Business 以解锁 ${BUSINESS_MODULES.length} 个安全模块、${BUSINESS_CANARY_COUNT} 项必败安全金丝雀与 plate verify CI。`,
+    businessTab: `Business (${BUSINESS_MODULES.length} + CI)`,
+    compare: '比较方案',
     copied: '已复制',
-    copyAllBusiness: `复制全部 ${BUSINESS_MODULES.length} 个模块`,
-    copyAllSkills: `复制同步全部 ${PRO_SKILLS.length} 项技能`,
-    copyCommand: '复制命令',
-    copyConfig: '复制 components.json',
+    copy: '复制',
     demo: '演示',
-    depsLabel: '依赖',
     docs: '文档',
-    filterPlaceholder: `筛选 ${PRO_SLICES.length} 个模块（如 collab-do、deck）...`,
-    flagshipHeading: '旗舰模板',
-    freeCatalogHint: `当前为免费方案。升级至 Pro 或 Business 后，可在此一键复制全部 ${PRO_SLICES.length} 个 @plate-pro/* 模块、${PRO_SKILLS.length} 项部署/升级技能与服务端安全模块的安装命令。`,
-    github: 'GitHub',
-    githubMirrorNote: '已加入 plate-plus GitHub 组织的成员也可直接运行：',
-    heading: '已解锁资源目录',
-    liveDemo: '在线演示',
-    lockedBadge: '需要 Business',
-    noMatches: '没有匹配的模块。',
+    filter: '按名称或关键词筛选',
+    foundingNote:
+      'Plate Plus 买家：使用购买时的 GitHub 账号登录即可恢复 Founding Plus。',
+    keyReady: '密钥就绪',
+    modulesTab: `模块 (${PRO_SLICES.length})`,
+    needsKey: '需要密钥',
+    noMatches: '没有匹配项。',
+    ofLabel: '项已解锁，共',
+    popular: '热门',
     proDocs: 'Pro 文档',
-    proSkillsTab: 'Pro 技能',
-    proSlicesTab: '模板与 @plate-pro/* 模块',
-    slicesHeading: 'Pro 模块',
-    syncCommandLabel: '3-way 增量同步命令',
-    templateAvailable: '已可用',
-    unlockedCountSuffix: '项已解锁',
-    upgradeCta: '查看方案与升级',
+    quickInstall: '快速安装',
+    quickInstallLead:
+      '克隆模板或复制任意模块。命令会读取 .env.local 中的 PLATE_API_KEY。',
+    requires: '依赖',
+    skillsTab: `技能 (${PRO_SKILLS.length})`,
+    sync: '增量同步',
+    templateKinds: {
+      agent: 'AI 智能体应用',
+      paper: '分页文档',
+      space: '协作工作区',
+    },
+    upgradeBusiness: [
+      'Pro 的全部内容',
+      `${BUSINESS_MODULES.length} 个安全模块 + plate verify CI`,
+      `${BUSINESS_CANARY_COUNT} 项必败金丝雀，零 PII 离开你的环境`,
+    ],
+    upgradeHeading: '解锁组织密钥、模板与模块',
+    upgradeLead:
+      '选择方案后，即可在此签发 API 密钥并邀请开发者加入 plate-plus。',
+    upgradePro: [
+      `${PRO_TEMPLATES.length} 个旗舰模板：Space、Paper、Agent`,
+      `${PRO_SLICES.length} 个 @plate-pro 模块 + ${PRO_SKILLS.length} 项部署技能`,
+      '组织 API 密钥，不限开发者人数',
+    ],
+    verifyDescription: `在你的 CI 中运行形式化检查与 ${BUSINESS_CANARY_COUNT} 项必败安全金丝雀，零客户 PII 离开你的环境。`,
+    verifyTitle: 'plate verify CI 运行器',
+    zeroPii: '零 PII',
   },
   en: {
-    allCategories: 'All',
-    businessLockedFounding:
-      'Founding Plus holders receive a 20% loyalty discount when upgrading to Business.',
     businessDocs: 'Business docs',
-    businessLockedHint: `Upgrade to Business to unlock the server security policy kernel, zero-network Compliance PDF worker, ${BUSINESS_CANARY_COUNT} must-fail security canaries, and plate verify CI.`,
-    businessTab: 'Business',
-    businessVerifyDescription: `Run formal model checks and the ${BUSINESS_CANARY_COUNT} must-fail security canaries inside your own CI runner with zero customer PII leaving your infrastructure.`,
-    businessVerifyTitle: 'plate verify CI runner',
-    componentsJsonHide: 'Hide components.json',
-    componentsJsonShow: 'Show components.json',
+    businessLocked: `Upgrade to Business to unlock ${BUSINESS_MODULES.length} security modules, ${BUSINESS_CANARY_COUNT} must-fail canaries, and plate verify CI.`,
+    businessTab: `Business (${BUSINESS_MODULES.length} + CI)`,
+    compare: 'Compare plans',
     copied: 'Copied',
-    copyAllBusiness: `Copy install all ${BUSINESS_MODULES.length} modules`,
-    copyAllSkills: `Copy sync all ${PRO_SKILLS.length} skills`,
-    copyCommand: 'Copy',
-    copyConfig: 'Copy components.json',
+    copy: 'Copy',
     demo: 'Demo',
-    depsLabel: 'Deps',
     docs: 'Docs',
-    filterPlaceholder: `Filter ${PRO_SLICES.length} modules (e.g. collab-do, deck)...`,
-    flagshipHeading: 'Flagship templates',
-    freeCatalogHint: `Your account is on the Free (MIT) tier. Upgrade to Pro or Business to unlock 1-click install commands for all ${PRO_SLICES.length} @plate-pro/* modules, ${PRO_SKILLS.length} Pro skills, and Business security modules.`,
-    github: 'GitHub',
-    githubMirrorNote: 'Members in the plate-plus GitHub org can also run:',
-    heading: 'Unlocked catalog',
-    liveDemo: 'Live demo',
-    lockedBadge: 'Business plan',
-    noMatches: 'No modules match that filter.',
+    filter: 'Filter by name or keyword',
+    foundingNote:
+      'Plate Plus buyer? Sign in with the GitHub account you paid with to restore Founding Plus.',
+    keyReady: 'Key ready',
+    modulesTab: `Modules (${PRO_SLICES.length})`,
+    needsKey: 'Needs a key',
+    noMatches: 'Nothing matches that filter.',
+    ofLabel: 'unlocked of',
+    popular: 'Popular',
     proDocs: 'Pro docs',
-    proSkillsTab: 'Pro skills',
-    proSlicesTab: 'Templates & modules',
-    slicesHeading: 'Pro modules',
-    syncCommandLabel: '3-way upgrade sync',
-    templateAvailable: 'Available now',
-    unlockedCountSuffix: 'unlocked',
-    upgradeCta: 'View plans',
+    quickInstall: 'Quick install',
+    quickInstallLead:
+      'Clone a template or copy any module. Commands read PLATE_API_KEY from .env.local.',
+    requires: 'Requires',
+    skillsTab: `Skills (${PRO_SKILLS.length})`,
+    sync: 'Upgrade sync',
+    templateKinds: {
+      agent: 'AI agent app',
+      paper: 'Paginated documents',
+      space: 'Collaborative workspace',
+    },
+    upgradeBusiness: [
+      'Everything in Pro',
+      `${BUSINESS_MODULES.length} security modules + plate verify CI`,
+      `${BUSINESS_CANARY_COUNT} must-fail canaries, zero PII leaves your infra`,
+    ],
+    upgradeHeading: 'Unlock org keys, templates, and modules',
+    upgradeLead:
+      'Pick a plan to issue API keys here and invite your developers to plate-plus.',
+    upgradePro: [
+      `${PRO_TEMPLATES.length} flagship templates: Space, Paper, Agent`,
+      `${PRO_SLICES.length} @plate-pro modules + ${PRO_SKILLS.length} deploy skills`,
+      'Org API keys, unlimited developers',
+    ],
+    verifyDescription: `Run formal checks and the ${BUSINESS_CANARY_COUNT} must-fail security canaries in your own CI with zero customer PII leaving your infrastructure.`,
+    verifyTitle: 'plate verify CI runner',
+    zeroPii: 'Zero PII',
   },
 } as const;
 
-function CopyButton({
+export function CopyButton({
   className,
   copiedLabel,
   label,
+  onCopied,
   size = 'sm',
   text,
   variant = 'outline',
@@ -161,8 +198,9 @@ function CopyButton({
   label: string;
   text: string;
   className?: string;
+  onCopied?: () => void;
   size?: 'sm' | 'xs';
-  variant?: 'ghost' | 'outline' | 'secondary';
+  variant?: 'default' | 'ghost' | 'outline';
 }) {
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
@@ -172,793 +210,590 @@ function CopyButton({
       onClick={(event) => {
         event.stopPropagation();
         copyToClipboard(text);
+        onCopied?.();
       }}
       size={size}
       type="button"
       variant={variant}
     >
-      {isCopied ? (
-        <CheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-      ) : (
-        <CopyIcon className="size-3.5" />
-      )}
-      <span>{isCopied ? copiedLabel : label}</span>
+      {isCopied ? <CheckIcon className="text-emerald-600" /> : <CopyIcon />}
+      {isCopied ? copiedLabel : label}
     </Button>
   );
 }
 
-export function CodeToken({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
-      {children}
-    </code>
-  );
-}
-
-export function CopyableCommandBar({
+export function CommandBar({
   className,
   command,
   copiedLabel,
   copyLabel,
+  onCopied,
 }: {
   command: string;
   copiedLabel: string;
   copyLabel: string;
   className?: string;
+  onCopied?: () => void;
 }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard();
-
   return (
     <div
       className={cn(
-        'flex w-full min-w-0 items-center rounded-md border bg-muted/40 transition-colors hover:border-foreground/25',
+        'flex min-w-0 items-center rounded-md border bg-muted/40',
         className
       )}
     >
       <code
-        className="min-w-0 flex-1 overflow-x-auto mask-r-from-[calc(100%-2.5rem)] mask-r-to-transparent py-2 pr-8 pl-3 font-mono text-xs leading-relaxed whitespace-pre text-foreground [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="min-w-0 flex-1 overflow-x-auto px-3 py-1.5 font-mono text-xs whitespace-pre [scrollbar-width:none]"
         title={command}
       >
         {command}
       </code>
-      <div className="shrink-0 border-l px-1 py-1">
-        <Button
-          aria-label={isCopied ? copiedLabel : copyLabel}
-          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground pointer-coarse:h-8"
-          onClick={(event) => {
-            event.stopPropagation();
-            copyToClipboard(command);
-          }}
-          size="sm"
-          type="button"
+      <div className="shrink-0 border-l px-1">
+        <CopyButton
+          className="text-muted-foreground"
+          copiedLabel={copiedLabel}
+          label={copyLabel}
+          onCopied={onCopied}
+          size="xs"
+          text={command}
           variant="ghost"
-        >
-          {isCopied ? (
-            <>
-              <CheckIcon className="size-3.5 text-emerald-600 sm:size-3 dark:text-emerald-400" />
-              <span className="max-sm:sr-only">{copiedLabel}</span>
-            </>
-          ) : (
-            <>
-              <CopyIcon className="size-3.5 sm:size-3" />
-              <span className="max-sm:sr-only">{copyLabel}</span>
-            </>
-          )}
-        </Button>
+        />
       </div>
     </div>
   );
 }
 
+function CatalogRow({
+  expanded,
+  item,
+  locale,
+  locked,
+  onCopied,
+  onToggle,
+  slot,
+}: {
+  expanded: boolean;
+  item: CatalogItem;
+  locale: AccountLocale;
+  locked: boolean;
+  onToggle: () => void;
+  onCopied?: () => void;
+  slot?: string;
+}) {
+  const t = COPY[locale];
+
+  return (
+    <div
+      className="border-t first:border-t-0"
+      data-slot={slot}
+      data-state={expanded ? 'open' : 'closed'}
+    >
+      <div className="flex items-center gap-2 py-1.5 pr-1.5 pl-2">
+        <button
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded py-1 text-left"
+          onClick={onToggle}
+          type="button"
+        >
+          {locked ? (
+            <LockIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <ChevronRightIcon
+              className={cn(
+                'size-3.5 shrink-0 text-muted-foreground transition-transform',
+                expanded && 'rotate-90'
+              )}
+            />
+          )}
+          <code className="truncate font-mono text-[13px] sm:w-[248px] sm:shrink-0">
+            {item.label}
+          </code>
+          <span className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground sm:block">
+            {item.summary}
+          </span>
+        </button>
+        {!locked && (
+          <CopyButton
+            className="text-muted-foreground"
+            copiedLabel={t.copied}
+            label={t.copy}
+            onCopied={onCopied}
+            size="xs"
+            text={item.command}
+            variant="ghost"
+          />
+        )}
+      </div>
+      {expanded && (
+        <div className="space-y-2 pr-3 pb-3 pl-7.5 text-xs">
+          <p className="max-w-3xl leading-relaxed text-muted-foreground">
+            {item.description}
+          </p>
+          {!locked && (
+            <>
+              <CommandBar
+                command={item.command}
+                copiedLabel={t.copied}
+                copyLabel={t.copy}
+                onCopied={onCopied}
+              />
+              {item.syncCommand && (
+                <CommandBar
+                  command={item.syncCommand}
+                  copiedLabel={t.copied}
+                  copyLabel={t.sync}
+                  onCopied={onCopied}
+                />
+              )}
+            </>
+          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            {item.deps && item.deps.length > 0 && (
+              <span>
+                {t.requires}{' '}
+                {item.deps.map((dep) => (
+                  <code key={dep} className="mr-1 font-mono text-foreground">
+                    {dep}
+                  </code>
+                ))}
+              </span>
+            )}
+            {item.docHref && (
+              <Link
+                className="font-medium text-foreground hover:underline"
+                href={hrefWithLocale(item.docHref, locale)}
+              >
+                {t.docs} →
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function matches(item: CatalogItem, query: string) {
+  if (!query) return true;
+  return [item.label, item.summary, item.description].some((value) =>
+    value.toLowerCase().includes(query)
+  );
+}
+
 export function UnlockedCatalog({
+  apiKeyCount,
   apiUrl,
   entitlement,
   locale,
-  pricingPath,
+  onInstallCopied,
 }: {
+  apiKeyCount: number;
   apiUrl: string;
   entitlement: CatalogEntitlement;
   locale: AccountLocale;
-  pricingPath: Route;
+  onInstallCopied?: () => void;
 }) {
   const t = COPY[locale];
-  const categoryLabels = CATEGORY_LABELS[locale];
   const access = getCatalogAccess(entitlement);
-
+  const businessUnlocked = access.hasBusiness || access.hasVerifyCi;
   const [query, setQuery] = React.useState('');
-  const [selectedCategory, setSelectedCategory] = React.useState<
-    'all' | ProSliceCategory
-  >('all');
-  const [expandedSlice, setExpandedSlice] = React.useState<string | null>(null);
-  const [showComponentsJson, setShowComponentsJson] = React.useState(false);
-
+  const [expanded, setExpanded] = React.useState<string | null>(null);
   const normalizedQuery = query.trim().toLowerCase();
-  const filteredSlices = React.useMemo(
+
+  const moduleGroups = React.useMemo(
     () =>
-      PRO_SLICES.filter((slice) => {
-        if (selectedCategory !== 'all' && slice.category !== selectedCategory) {
-          return false;
-        }
-        if (!normalizedQuery) return true;
+      PRO_OUTCOME_BUCKETS.map((bucket) => ({
+        id: bucket.id,
+        items: bucket.slices.flatMap((name): CatalogItem[] => {
+          const slice = SLICE_BY_NAME.get(name);
+          if (!slice) return [];
+          const cnCopy = locale === 'cn' ? PRO_SLICE_COPY_CN[name] : undefined;
+          return [
+            {
+              command: getProSliceInstallCommand(slice.name),
+              deps: slice.registryDependencies,
+              description: cnCopy?.description ?? slice.description,
+              docHref: slice.docHref,
+              id: slice.name,
+              label: `@plate-pro/${slice.name}`,
+              summary: cnCopy?.title ?? slice.title,
+              syncCommand: getProSliceSyncCommand(slice.name),
+            },
+          ];
+        }),
+        title: bucket.title[locale],
+      })),
+    [locale]
+  );
 
-        const cnSlice =
-          locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
+  const skillItems = PRO_SKILLS.map((skill): CatalogItem => ({
+    command: getProSkillSyncCommand(apiUrl, skill.name),
+    description:
+      locale === 'cn' ? PRO_SKILL_DESC_CN[skill.name] : skill.description,
+    id: skill.name,
+    label: skill.name,
+    summary: skill.title,
+  }));
 
+  const businessItems: CatalogItem[] = [
+    ...BUSINESS_MODULES.map((mod) => {
+      const cnCopy = locale === 'cn' ? BUSINESS_MODULE_COPY_CN[mod.name] : null;
+      return {
+        command: getBusinessModuleInstallCommand(mod.name),
+        deps: mod.registryDependencies,
+        description: cnCopy?.description ?? mod.description,
+        docHref: mod.docHref,
+        id: mod.name,
+        label: `@plate-business/${mod.name}`,
+        summary: cnCopy?.title ?? mod.title,
+      };
+    }),
+    ...BUSINESS_SKILLS.map((skill) => ({
+      command: getBusinessSkillSyncCommand(apiUrl),
+      description: skill.description,
+      id: skill.name,
+      label: skill.name,
+      summary: skill.title,
+    })),
+    {
+      command: getPlateVerifyCommand(),
+      description: t.verifyDescription,
+      id: 'plate-verify',
+      label: 'plate verify',
+      summary: t.verifyTitle,
+    },
+  ];
+
+  const isBusinessItemLocked = (item: CatalogItem) =>
+    item.id === 'plate-verify' ? !access.hasVerifyCi : !access.hasBusiness;
+
+  const renderRows = (
+    items: readonly CatalogItem[],
+    scope: string,
+    isLocked: (item: CatalogItem) => boolean = () => false,
+    slot?: string
+  ) =>
+    items
+      .filter((item) => matches(item, normalizedQuery))
+      .map((item) => {
+        const key = `${scope}:${item.id}`;
         return (
-          slice.name.toLowerCase().includes(normalizedQuery) ||
-          slice.title.toLowerCase().includes(normalizedQuery) ||
-          slice.description.toLowerCase().includes(normalizedQuery) ||
-          Boolean(
-            cnSlice &&
-            (cnSlice.title.toLowerCase().includes(normalizedQuery) ||
-              cnSlice.description.toLowerCase().includes(normalizedQuery))
-          )
+          <CatalogRow
+            key={key}
+            expanded={expanded === key}
+            item={item}
+            locale={locale}
+            locked={isLocked(item)}
+            onCopied={onInstallCopied}
+            onToggle={() => setExpanded(expanded === key ? null : key)}
+            slot={slot}
+          />
         );
-      }),
-    [locale, normalizedQuery, selectedCategory]
-  );
+      });
 
-  const componentsJsonSnippet = React.useMemo(
-    () => getComponentsJsonSnippet(apiUrl, access.hasBusiness),
-    [access.hasBusiness, apiUrl]
+  const emptyState = (
+    <p className="p-4 text-center text-sm text-muted-foreground">
+      {t.noMatches}
+    </p>
   );
-
-  if (!access.hasPro && !access.hasBusiness && !access.hasVerifyCi) {
-    return (
-      <section
-        className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none"
-        data-slot="unlocked-catalog"
-      >
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <PackageIcon className="size-4 text-muted-foreground" />
-              <h2 className="text-base font-semibold tracking-tight">
-                {t.heading}
-              </h2>
-            </div>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              {t.freeCatalogHint}
-            </p>
-          </div>
-          <Button asChild className="shrink-0" size="sm" variant="outline">
-            <Link href={pricingPath}>
-              {t.upgradeCta}
-              <ArrowRightIcon className="size-3.5" />
-            </Link>
-          </Button>
-        </div>
-      </section>
-    );
-  }
+  const visibleSkills = renderRows(skillItems, 'skill');
+  const visibleBusiness = renderRows(
+    businessItems,
+    'business',
+    isBusinessItemLocked,
+    'catalog-business-row'
+  );
 
   return (
     <section
-      className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none"
+      className="rounded-xl border bg-card"
       data-slot="unlocked-catalog"
       id="unlocked-catalog"
     >
-      <div className="grid gap-y-2 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-x-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <PackageIcon className="size-4 text-muted-foreground" />
+      <div className="flex flex-wrap items-start justify-between gap-3 p-5 pb-4">
+        <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight">
-            {t.heading}
+            {t.quickInstall}
           </h2>
-          <Badge variant="secondary">
-            {access.unlockedCount} {t.unlockedCountSuffix}
-          </Badge>
-        </div>
-
-        <div className="order-3 grid grid-cols-1 gap-2 sm:order-2 sm:flex sm:shrink-0 sm:flex-wrap sm:items-center">
-          <Button
-            className="px-2.5"
-            onClick={() => setShowComponentsJson((prev) => !prev)}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <ChevronDownIcon
-              className={cn(
-                'size-3.5 transition-transform',
-                showComponentsJson && 'rotate-180'
-              )}
-            />
-            {showComponentsJson ? t.componentsJsonHide : t.componentsJsonShow}
-          </Button>
-          <CopyButton
-            className="px-2.5"
-            copiedLabel={t.copied}
-            label={t.copyConfig}
-            text={componentsJsonSnippet}
-          />
-        </div>
-
-        <div className="order-2 sm:order-3 sm:col-span-2">
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {locale === 'cn' ? (
-              <>
-                先在下方生成组织 API 密钥并写入{' '}
-                <CodeToken>.env.local</CodeToken> 的{' '}
-                <CodeToken>PLATE_API_KEY</CodeToken>，将注册表配置添加到{' '}
-                <CodeToken>components.json</CodeToken>
-                ，然后点击任意已解锁项目一键复制安装命令。
-              </>
-            ) : (
-              <>
-                Set <CodeToken>PLATE_API_KEY</CodeToken> in{' '}
-                <CodeToken>.env.local</CodeToken> from Org API keys below, add
-                the registry config to <CodeToken>components.json</CodeToken>,
-                and click any unlocked item to copy its install command.
-              </>
-            )}
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            {t.quickInstallLead}
           </p>
-          <div
-            className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
-            data-slot="catalog-docs-links"
-          >
-            <Link
-              className="inline-flex items-center gap-1 font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              href={hrefWithLocale('/docs/pro', locale)}
-            >
-              <BookOpenIcon className="size-3.5" />
-              {t.proDocs}
-            </Link>
-            <Link
-              className="inline-flex items-center gap-1 font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              href={hrefWithLocale('/docs/business', locale)}
-            >
-              <ShieldCheckIcon className="size-3.5" />
-              {t.businessDocs}
-            </Link>
-          </div>
         </div>
+        {apiKeyCount > 0 ? (
+          <Badge className="gap-1" variant="secondary">
+            <CheckIcon className="text-emerald-600" />
+            {t.keyReady}
+          </Badge>
+        ) : (
+          <Badge asChild variant="outline">
+            <a href="#keys">{t.needsKey}</a>
+          </Badge>
+        )}
       </div>
 
-      {showComponentsJson && (
-        <div className="mt-4 overflow-hidden rounded-lg border bg-muted/40">
-          <pre className="overflow-x-auto mask-r-from-[calc(100%-2.5rem)] mask-r-to-transparent py-3.5 pr-10 pl-3.5 font-mono text-xs text-foreground">
-            <code>{componentsJsonSnippet}</code>
-          </pre>
-        </div>
-      )}
-
-      <Tabs className="mt-5" defaultValue="pro-slices">
-        <TabsList className="w-full max-w-full flex-nowrap justify-between gap-0.5 overflow-x-auto bg-muted/60 p-1 [scrollbar-width:none] sm:w-fit sm:justify-start sm:gap-1 [&::-webkit-scrollbar]:hidden">
-          <TabsTrigger
-            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
-            value="pro-slices"
-          >
-            <PackageIcon className="hidden size-3.5 sm:block" />
-            <span>{t.proSlicesTab}</span>
-            <span className="text-muted-foreground tabular-nums">
-              {PRO_TEMPLATES.length + PRO_SLICES.length}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger
-            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
-            value="pro-skills"
-          >
-            <WrenchIcon className="hidden size-3.5 sm:block" />
-            <span>{t.proSkillsTab}</span>
-            <span className="text-muted-foreground tabular-nums">
-              {PRO_SKILLS.length}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger
-            className="flex-none shrink-0 gap-1 px-1.5 text-xs tracking-tight sm:gap-1.5 sm:px-2 sm:tracking-normal"
-            value="business"
-          >
-            {access.hasBusiness || access.hasVerifyCi ? (
-              <ShieldCheckIcon className="hidden size-3.5 sm:block" />
-            ) : (
-              <LockIcon className="size-3 text-muted-foreground sm:size-3.5" />
-            )}
-            <span>{t.businessTab}</span>
-            <span className="text-muted-foreground tabular-nums">
-              {BUSINESS_MODULES.length + BUSINESS_SKILLS.length + 1}
-            </span>
-          </TabsTrigger>
-        </TabsList>
-
-        <TabsContent className="mt-4 space-y-3" value="pro-slices">
-          <section
-            aria-labelledby="catalog-templates-heading"
-            className="space-y-2.5"
-            data-slot="catalog-templates"
-          >
-            <h3
-              className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
-              id="catalog-templates-heading"
+      <div className="mx-5 divide-y rounded-lg border">
+        {PRO_TEMPLATES.map((template) => {
+          const images = TEMPLATE_DEMOS[template.name];
+          return (
+            <div
+              key={template.name}
+              className="flex flex-col gap-2.5 p-2.5 sm:flex-row sm:items-center sm:gap-3"
+              data-slot="catalog-template-card"
             >
-              {t.flagshipHeading}
-            </h3>
-            <div className="divide-y rounded-lg border">
-              {PRO_TEMPLATES.map((template) => (
-                <div
-                  key={template.name}
-                  className="flex flex-col gap-2.5 p-3.5"
-                  data-slot="catalog-template-card"
-                  data-state={template.availability}
-                >
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">
-                          {template.title}
-                        </span>
-                        <Badge
-                          className="h-5 px-1.5 text-xs font-normal"
-                          variant="secondary"
-                        >
-                          {t.templateAvailable}
-                        </Badge>
-                      </div>
-                      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:pt-0.5">
-                        {template.demoHref && (
-                          <a
-                            className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                            href={template.demoHref}
-                            rel="noreferrer"
-                            target="_blank"
-                          >
-                            <PlayIcon className="size-3" />
-                            {t.liveDemo}
-                            <ArrowUpRightIcon className="size-3" />
-                          </a>
-                        )}
-                        <a
-                          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                          href={template.repoUrl}
-                          rel="noreferrer"
-                          target="_blank"
-                        >
-                          <GitBranchIcon className="size-3" />
-                          {t.github}
-                          <ArrowUpRightIcon className="size-3" />
-                        </a>
-                        <Link
-                          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                          href={hrefWithLocale(template.docsHref, locale)}
-                        >
-                          <BookOpenIcon className="size-3" />
-                          {t.docs}
-                        </Link>
-                      </div>
-                    </div>
-                    <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                      {locale === 'cn'
+              <div className="flex min-w-0 items-center gap-3 sm:w-[248px] sm:shrink-0">
+                <Image
+                  alt=""
+                  className="h-9 w-14 shrink-0 rounded border object-cover object-top dark:hidden"
+                  height={72}
+                  src={images.lightImage}
+                  width={112}
+                />
+                <Image
+                  alt=""
+                  className="hidden h-9 w-14 shrink-0 rounded border object-cover object-top dark:block"
+                  height={72}
+                  src={images.darkImage}
+                  width={112}
+                />
+                <div className="min-w-0">
+                  <div
+                    className="truncate text-sm font-medium"
+                    title={
+                      locale === 'cn'
                         ? PRO_TEMPLATE_DESC_CN[template.name]
-                        : template.description}
-                    </p>
+                        : template.description
+                    }
+                  >
+                    {template.title}
                   </div>
-                  <CopyableCommandBar
-                    command={template.cloneCommand}
-                    copiedLabel={t.copied}
-                    copyLabel={t.copyCommand}
-                  />
+                  <div className="truncate text-xs text-muted-foreground">
+                    {t.templateKinds[template.name]}
+                  </div>
                 </div>
-              ))}
-            </div>
-          </section>
-
-          <h3 className="pt-2 font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            {t.slicesHeading}
-          </h3>
-
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                aria-label={t.filterPlaceholder}
-                className="h-8 pl-8 text-xs pointer-coarse:h-9 pointer-coarse:text-base"
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t.filterPlaceholder}
-                value={query}
+              </div>
+              <CommandBar
+                className="flex-1"
+                command={template.cloneCommand}
+                copiedLabel={t.copied}
+                copyLabel={t.copy}
+                onCopied={onInstallCopied}
               />
-            </div>
-            <div className="flex flex-nowrap items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {(
-                [
-                  'all',
-                  'collaboration',
-                  'governance',
-                  'publishing',
-                  'workspace',
-                ] as const
-              ).map((category) => (
-                <Button
-                  key={category}
-                  aria-pressed={selectedCategory === category}
-                  className="h-7 shrink-0 px-2.5 text-xs pointer-coarse:h-9"
-                  onClick={() => setSelectedCategory(category)}
-                  size="sm"
-                  type="button"
-                  variant={
-                    selectedCategory === category ? 'secondary' : 'ghost'
-                  }
-                >
-                  {category === 'all'
-                    ? t.allCategories
-                    : categoryLabels[category]}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          {filteredSlices.length === 0 ? (
-            <div className="rounded-lg border bg-muted/20 p-6 text-center text-sm text-muted-foreground">
-              {t.noMatches}
-            </div>
-          ) : (
-            <div className="divide-y rounded-lg border">
-              {filteredSlices.map((slice) => {
-                const isExpanded = expandedSlice === slice.name;
-                const installCmd = getProSliceInstallCommand(slice.name);
-                const syncCmd = getProSliceSyncCommand(slice.name);
-                const cnSlice =
-                  locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
-                const title = cnSlice ? cnSlice.title : slice.title;
-                const description = cnSlice
-                  ? cnSlice.description
-                  : slice.description;
-
-                return (
-                  <div
-                    key={slice.name}
-                    className="p-3.5 transition-colors hover:bg-muted/20 data-[state=open]:bg-muted/30 data-[state=open]:hover:bg-muted/35"
-                    data-slot="catalog-slice-row"
-                    data-state={isExpanded ? 'open' : 'closed'}
+              <div className="flex shrink-0 gap-3 text-xs text-muted-foreground">
+                {template.demoHref && (
+                  <a
+                    className="hover:text-foreground"
+                    href={template.demoHref}
+                    rel="noreferrer"
+                    target="_blank"
                   >
-                    <div className="flex flex-col gap-2.5">
-                      <div className="flex flex-col gap-1.5">
-                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                          <button
-                            aria-expanded={isExpanded}
-                            className="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-2 text-left"
-                            onClick={() =>
-                              setExpandedSlice(isExpanded ? null : slice.name)
-                            }
-                            type="button"
-                          >
-                            <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="text-sm font-semibold text-foreground">
-                                  {title}
-                                </span>
-                                <Badge
-                                  className="h-5 px-1.5 text-xs font-normal"
-                                  variant="outline"
-                                >
-                                  {categoryLabels[slice.category]}
-                                </Badge>
-                              </div>
-                              <code className="font-mono text-xs text-muted-foreground">
-                                @plate-pro/{slice.name}
-                              </code>
-                            </div>
-                            <ChevronDownIcon
-                              aria-hidden
-                              className={cn(
-                                'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform sm:hidden',
-                                isExpanded && 'rotate-180 text-foreground'
-                              )}
-                            />
-                          </button>
-
-                          <div className="flex shrink-0 items-center gap-3 sm:pt-0.5">
-                            {'demoHref' in slice && slice.demoHref && (
-                              <Link
-                                className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                                data-slot="catalog-slice-demo-link"
-                                href={hrefWithLocale(slice.demoHref, locale)}
-                              >
-                                {t.demo}
-                                <ArrowUpRightIcon className="size-3" />
-                              </Link>
-                            )}
-                            <Link
-                              className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                              data-slot="catalog-slice-docs-link"
-                              href={hrefWithLocale(slice.docHref, locale)}
-                            >
-                              {t.docs}
-                              <ArrowUpRightIcon className="size-3" />
-                            </Link>
-                            <button
-                              aria-expanded={isExpanded}
-                              aria-label={title}
-                              className="hidden cursor-pointer text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-                              onClick={() =>
-                                setExpandedSlice(isExpanded ? null : slice.name)
-                              }
-                              type="button"
-                            >
-                              <ChevronDownIcon
-                                aria-hidden
-                                className={cn(
-                                  'size-4 transition-transform',
-                                  isExpanded && 'rotate-180 text-foreground'
-                                )}
-                              />
-                            </button>
-                          </div>
-                        </div>
-                        <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                          {description}
-                        </p>
-                      </div>
-
-                      <CopyableCommandBar
-                        command={installCmd}
-                        copiedLabel={t.copied}
-                        copyLabel={t.copyCommand}
-                      />
-                    </div>
-
-                    {isExpanded && (
-                      <div className="mt-3 flex flex-col gap-2 border-t pt-3 text-xs">
-                        {slice.registryDependencies.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                            <span>{t.depsLabel}:</span>
-                            {slice.registryDependencies.map((dep) => (
-                              <code
-                                key={dep}
-                                className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground"
-                              >
-                                {dep}
-                              </code>
-                            ))}
-                          </div>
-                        )}
-                        <div className="flex flex-col gap-1.5">
-                          <span className="text-muted-foreground">
-                            {t.syncCommandLabel}:
-                          </span>
-                          <CopyableCommandBar
-                            command={syncCmd}
-                            copiedLabel={t.copied}
-                            copyLabel={t.copyCommand}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </TabsContent>
-
-        <TabsContent className="mt-4 space-y-3" value="pro-skills">
-          <div className="rounded-lg border bg-muted/30 p-3.5">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <TerminalIcon className="size-3.5 text-muted-foreground" />
-              <span>{t.copyAllSkills}</span>
-            </div>
-            <CopyableCommandBar
-              className="mt-2 bg-background"
-              command={getProSkillSyncCommand(apiUrl)}
-              copiedLabel={t.copied}
-              copyLabel={t.copyCommand}
-            />
-          </div>
-
-          <div className="divide-y rounded-lg border">
-            {PRO_SKILLS.map((skill) => {
-              const skillCmd = getProSkillSyncCommand(apiUrl, skill.name);
-
-              return (
-                <div
-                  key={skill.name}
-                  className="flex flex-col gap-2.5 p-3.5"
-                  data-slot="catalog-skill-row"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-col items-start gap-0.5">
-                      <span className="text-sm font-semibold text-foreground">
-                        {skill.title}
-                      </span>
-                      <code className="font-mono text-xs text-muted-foreground">
-                        {skill.name}
-                      </code>
-                    </div>
-                    <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                      {locale === 'cn'
-                        ? PRO_SKILL_DESC_CN[skill.name]
-                        : skill.description}
-                    </p>
-                  </div>
-                  <CopyableCommandBar
-                    command={skillCmd}
-                    copiedLabel={t.copied}
-                    copyLabel={t.copyCommand}
-                  />
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
-            <span>{t.githubMirrorNote}</span>
-            <CopyableCommandBar
-              command="npx skills add plate-plus/pro-skills -y"
-              copiedLabel={t.copied}
-              copyLabel={t.copyCommand}
-            />
-          </div>
-        </TabsContent>
-
-        <TabsContent className="mt-4 space-y-3" value="business">
-          {access.hasBusiness || access.hasVerifyCi ? (
-            <>
-              {access.hasBusiness && (
-                <div className="rounded-lg border bg-muted/30 p-3.5">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <ShieldCheckIcon className="size-3.5 text-muted-foreground" />
-                    <span>{t.copyAllBusiness}</span>
-                  </div>
-                  <CopyableCommandBar
-                    className="mt-2 bg-background"
-                    command={getBusinessAllModulesInstallCommand()}
-                    copiedLabel={t.copied}
-                    copyLabel={t.copyCommand}
-                  />
-                </div>
-              )}
-
-              <div className="divide-y rounded-lg border">
-                {access.hasBusiness &&
-                  BUSINESS_MODULES.map((mod) => (
-                    <div
-                      key={mod.name}
-                      className="flex flex-col gap-2.5 p-3.5"
-                      data-slot="catalog-business-row"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-col items-start gap-0.5">
-                          <span className="text-sm font-semibold text-foreground">
-                            {mod.title}
-                          </span>
-                          <code className="font-mono text-xs text-muted-foreground">
-                            @plate-business/{mod.name}
-                          </code>
-                        </div>
-                        <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                          {mod.description}
-                        </p>
-                      </div>
-                      <CopyableCommandBar
-                        command={getBusinessModuleInstallCommand(mod.name)}
-                        copiedLabel={t.copied}
-                        copyLabel={t.copyCommand}
-                      />
-                    </div>
-                  ))}
-
-                {access.hasBusiness &&
-                  BUSINESS_SKILLS.map((skill) => (
-                    <div
-                      key={skill.name}
-                      className="flex flex-col gap-2.5 p-3.5"
-                      data-slot="catalog-business-row"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-col items-start gap-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-semibold text-foreground">
-                              {skill.title}
-                            </span>
-                            <Badge
-                              className="h-5 px-1.5 text-xs font-normal"
-                              variant="outline"
-                            >
-                              Skill
-                            </Badge>
-                          </div>
-                          <code className="font-mono text-xs text-muted-foreground">
-                            {skill.name}
-                          </code>
-                        </div>
-                        <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                          {skill.description}
-                        </p>
-                      </div>
-                      <CopyableCommandBar
-                        command={getBusinessSkillSyncCommand(apiUrl)}
-                        copiedLabel={t.copied}
-                        copyLabel={t.copyCommand}
-                      />
-                    </div>
-                  ))}
-
-                {access.hasVerifyCi && (
-                  <div
-                    className="flex flex-col gap-2.5 p-3.5"
-                    data-slot="catalog-business-row"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-col items-start gap-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-foreground">
-                            {t.businessVerifyTitle}
-                          </span>
-                          <Badge
-                            className="h-5 px-1.5 text-xs font-normal"
-                            variant="outline"
-                          >
-                            CI
-                          </Badge>
-                        </div>
-                        <code className="font-mono text-xs text-muted-foreground">
-                          plate verify
-                        </code>
-                      </div>
-                      <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                        {t.businessVerifyDescription}
-                      </p>
-                    </div>
-                    <CopyableCommandBar
-                      command={getPlateVerifyCommand()}
-                      copiedLabel={t.copied}
-                      copyLabel={t.copyCommand}
-                    />
-                  </div>
+                    {t.demo}
+                  </a>
                 )}
-              </div>
-            </>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <p className="text-sm text-foreground">
-                    {t.businessLockedHint}
-                  </p>
-                  {entitlement.isFoundingPlus && (
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t.businessLockedFounding}
-                    </p>
-                  )}
-                </div>
-                <Button
-                  asChild
-                  className="shrink-0"
-                  size="sm"
-                  variant="outline"
+                <a
+                  className="hover:text-foreground"
+                  href={template.repoUrl}
+                  rel="noreferrer"
+                  target="_blank"
                 >
-                  <Link href={pricingPath}>
-                    {t.upgradeCta}
-                    <ArrowRightIcon className="size-3.5" />
-                  </Link>
-                </Button>
-              </div>
-
-              <div className="divide-y rounded-lg border opacity-75">
-                {BUSINESS_MODULES.map((mod) => (
-                  <div key={mod.name} className="flex flex-col gap-1.5 p-3.5">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                      <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                        <span className="text-sm font-semibold text-foreground">
-                          {mod.title}
-                        </span>
-                        <code className="font-mono text-xs text-muted-foreground">
-                          @plate-business/{mod.name}
-                        </code>
-                      </div>
-                      <Badge className="w-fit shrink-0" variant="outline">
-                        <LockIcon className="mr-1 size-3" />
-                        {t.lockedBadge}
-                      </Badge>
-                    </div>
-                    <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                      {mod.description}
-                    </p>
-                  </div>
-                ))}
+                  GitHub
+                </a>
+                <Link
+                  className="hover:text-foreground"
+                  href={hrefWithLocale(template.docsHref, locale)}
+                >
+                  {t.docs}
+                </Link>
               </div>
             </div>
+          );
+        })}
+      </div>
+
+      <Tabs className="mt-4 px-5" defaultValue="modules">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <TabsList className="flex w-full justify-start sm:w-auto">
+            <TabsTrigger
+              className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
+              value="modules"
+            >
+              {t.modulesTab}
+            </TabsTrigger>
+            <TabsTrigger
+              className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
+              value="skills"
+            >
+              {t.skillsTab}
+            </TabsTrigger>
+            <TabsTrigger
+              className="flex-1 px-2 text-xs sm:flex-initial sm:px-3 sm:text-sm"
+              value="business"
+            >
+              {!businessUnlocked && <LockIcon className="size-3" />}
+              {t.businessTab}
+            </TabsTrigger>
+          </TabsList>
+          <div className="relative sm:w-64">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label={t.filter}
+              className="h-8 pl-8 text-sm pointer-coarse:text-base"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t.filter}
+              value={query}
+            />
+          </div>
+        </div>
+
+        <TabsContent className="space-y-3" value="modules">
+          {moduleGroups.map((group) => {
+            const rows = renderRows(group.items, 'module');
+            if (rows.length === 0) return null;
+            return (
+              <div key={group.id}>
+                <h3 className="mb-1.5 text-xs font-medium text-muted-foreground">
+                  {group.title}
+                </h3>
+                <div className="rounded-lg border">{rows}</div>
+              </div>
+            );
+          })}
+          {moduleGroups.every(
+            (group) =>
+              !group.items.some((item) => matches(item, normalizedQuery))
+          ) && <div className="rounded-lg border">{emptyState}</div>}
+        </TabsContent>
+
+        <TabsContent value="skills">
+          <div className="rounded-lg border">
+            {visibleSkills.length > 0 ? visibleSkills : emptyState}
+          </div>
+        </TabsContent>
+
+        <TabsContent className="space-y-3" value="business">
+          {!businessUnlocked && (
+            <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+              <span>{t.businessLocked}</span>
+              <Link
+                className="shrink-0 font-medium hover:underline"
+                href={hrefWithLocale('/pricing#business-deliverables', locale)}
+              >
+                {BUSINESS_CTA_LABEL[locale]} →
+              </Link>
+            </div>
           )}
+          <div className="rounded-lg border">
+            {visibleBusiness.length > 0 ? visibleBusiness : emptyState}
+          </div>
         </TabsContent>
       </Tabs>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
+        <span className="tabular-nums">
+          {access.unlockedCount} {t.ofLabel} {CATALOG_TOTAL}
+        </span>
+        <div className="flex gap-4">
+          <Link
+            className="hover:text-foreground"
+            href={hrefWithLocale('/docs/pro', locale)}
+          >
+            {t.proDocs}
+          </Link>
+          <Link
+            className="hover:text-foreground"
+            href={hrefWithLocale('/docs/business', locale)}
+          >
+            {t.businessDocs}
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function UpgradeCard({ locale }: { locale: AccountLocale }) {
+  const t = COPY[locale];
+  const plans = [
+    {
+      bullets: t.upgradePro,
+      cta: PRO_CTA_LABEL[locale],
+      href: getTierCheckoutHref('pro'),
+      name: 'Pro',
+      pill: t.popular,
+      price: '$1,490/yr',
+      primary: true,
+    },
+    {
+      bullets: t.upgradeBusiness,
+      cta: BUSINESS_CTA_LABEL[locale],
+      href: getTierCheckoutHref('business'),
+      name: 'Business',
+      pill: t.zeroPii,
+      price: '$4,990/yr',
+      primary: false,
+    },
+  ];
+
+  return (
+    <section
+      className="rounded-xl border bg-card"
+      data-slot="unlocked-catalog"
+      id="upgrade"
+    >
+      <div className="p-5 pb-0">
+        <h2 className="text-base font-semibold tracking-tight">
+          {t.upgradeHeading}
+        </h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{t.upgradeLead}</p>
+      </div>
+      <div className="grid gap-3 p-5 md:grid-cols-2">
+        {plans.map((plan) => (
+          <div
+            key={plan.name}
+            className={cn(
+              'flex flex-col rounded-lg border p-4',
+              plan.primary && 'border-foreground/30'
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">{plan.name}</span>
+              <Badge variant={plan.primary ? 'default' : 'secondary'}>
+                {plan.pill}
+              </Badge>
+              <span className="ml-auto text-sm text-muted-foreground tabular-nums">
+                {plan.price}
+              </span>
+            </div>
+            <ul className="mt-3 flex-1 space-y-1.5 text-sm">
+              {plan.bullets.map((bullet) => (
+                <li key={bullet} className="flex gap-2">
+                  <CheckIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                  {bullet}
+                </li>
+              ))}
+            </ul>
+            <Button
+              asChild
+              className="mt-4"
+              size="sm"
+              variant={plan.primary ? 'default' : 'outline'}
+            >
+              <a href={plan.href}>
+                {plan.cta}
+                <ArrowRightIcon />
+              </a>
+            </Button>
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
+        <span>{t.foundingNote}</span>
+        <Link
+          className="font-medium text-foreground hover:underline"
+          href={hrefWithLocale('/pricing#compare-heading', locale)}
+        >
+          {t.compare} →
+        </Link>
+      </div>
     </section>
   );
 }

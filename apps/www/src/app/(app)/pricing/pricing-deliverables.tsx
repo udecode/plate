@@ -4,117 +4,120 @@ import {
   ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  ChevronDownIcon,
-  ServerIcon,
-  ShieldCheckIcon,
   XIcon,
 } from 'lucide-react';
-import type { Route } from 'next';
 import Link from 'next/link';
-import * as React from 'react';
+import type * as React from 'react';
 
-import { HomeTemplatesPreview } from '@/app/(app)/_components/home-templates-preview';
+import { TemplateScreenshot } from '@/app/(app)/_components/template-screenshot';
 import {
   BUSINESS_MODULES,
-  BUSINESS_SKILLS,
   PRO_SKILLS,
-  PRO_SLICES,
-  PRO_TEMPLATES,
-  type ProSliceOutcome,
 } from '@/app/(app)/account/account-catalog';
-import {
-  BUSINESS_CANARY_TITLES_CN,
-  BUSINESS_MODULE_COPY_CN,
-  PRO_SKILL_DESC_CN,
-  PRO_SLICE_COPY_CN,
-} from '@/app/(app)/account/account-catalog-cn';
 import { LabelPill } from '@/components/label-pill';
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible';
+import { Button } from '@/components/ui/button';
 import {
   BUSINESS_CANARY_COUNT,
-  BUSINESS_CANARY_GROUPS,
+  BUSINESS_MODULE_COUNT,
   PRICING_TIERS,
+  type PricingTier,
+  type PricingTierId,
+  PRO_OUTCOME_BUCKETS,
+  PRO_SKILL_COUNT,
   PRO_SLICE_COUNT,
-  PRO_SLICE_OUTCOMES,
-  SPACE_NATIVE_PREVIEW_SCOPE,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import {
   AgentGateFlow,
-  ProSliceVisual,
   VerifyCheckRun,
   WireRedactionPreview,
 } from './pricing-visuals';
 
-type DeliverablesLocale = 'cn' | 'en';
-type SliceTab = ProSliceOutcome | 'all';
-type ArtifactCopy = { description: string; infra?: string; title: string };
+export type PricingLocale = 'cn' | 'en';
 
-const SLICE_TABS: readonly SliceTab[] = [
-  'all',
-  ...PRO_SLICE_OUTCOMES.map((outcome) => outcome.id),
-];
+const TIERS = Object.fromEntries(
+  PRICING_TIERS.map((tier) => [tier.id, tier])
+) as Record<PricingTierId, PricingTier>;
+
+const CN_CTA_LABELS: Record<PricingTierId, readonly [string, string]> = {
+  business: ['获取 Business', '开通 Business'],
+  enterprise: ['申请书面报价', '申请书面报价'],
+  free: ['免费开始', '免费开始'],
+  pro: ['获取 Pro', '开通 Pro'],
+};
+
+const yearUnit = (locale: PricingLocale) => (locale === 'cn' ? '/年' : '/yr');
+
+export function formatAnnualPrice(
+  tierId: 'business' | 'pro',
+  locale: PricingLocale
+) {
+  return `$${(TIERS[tierId].annualPriceUsd ?? 0).toLocaleString('en-US')}${yearUnit(locale)}`;
+}
+
+export function TierCta({
+  className,
+  locale,
+  size,
+  suffix,
+  tierId,
+  variant = 'outline',
+}: {
+  locale: PricingLocale;
+  tierId: PricingTierId;
+  className?: string;
+  size?: React.ComponentProps<typeof Button>['size'];
+  suffix?: string;
+  variant?: React.ComponentProps<typeof Button>['variant'];
+}) {
+  const tier = TIERS[tierId];
+  const label =
+    locale === 'cn'
+      ? CN_CTA_LABELS[tierId][tier.checkoutMode === 'stripe-handoff' ? 1 : 0]
+      : tier.ctaLabel;
+  const href = hrefWithLocale(tier.ctaHref, locale);
+  const content = (
+    <>
+      {label}
+      {suffix && <span className="font-normal opacity-70">{suffix}</span>}
+    </>
+  );
+
+  return (
+    <Button
+      asChild
+      className={cn('shadow-none', className)}
+      size={size}
+      variant={variant}
+    >
+      {href.startsWith('/') ? (
+        <Link href={href}>
+          {content}
+          <ArrowRightIcon aria-hidden className="size-3.5" />
+        </Link>
+      ) : (
+        <a href={href}>
+          {content}
+          <ArrowUpRightIcon aria-hidden className="size-3.5" />
+        </a>
+      )}
+    </Button>
+  );
+}
 
 const COPY = {
   cn: {
     business: {
-      artifacts: {
-        ...BUSINESS_MODULE_COPY_CN,
-        verify: {
-          description:
-            '在你自己的 CI 中运行 26 个验证套件（默认 3 个：editor、sync-security、ai-sandbox，另加 23 个按需套件），把 SARIF 上传到 GitHub Code Scanning，并附带 `plate-security-hardening` 智能体技能。',
-          title: 'plate verify CI 与安全加固技能',
-        },
+      eyebrow: `${formatAnnualPrice('business', 'cn')} · 零 PII`,
+      gate: {
+        description:
+          'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
+        title: '智能体提议，人来批准',
       },
-      artifactsDescription:
-        '安装到 `src/server/plate-security/`，运行在你自己的服务器与 CI 中。',
-      artifactsTitle: '服务端模块与 CI',
-      catalogTrigger: `查看全部 ${BUSINESS_CANARY_COUNT} 项安全测试`,
-      checksDescription: '每项测试都会攻击一条信任边界，且必须被拦截。',
-      checksLink: '阅读 Security Proof 文档',
-      checksTitle: '自动化安全防泄漏测试',
-      docsLink: '浏览 Business 文档',
-      groups: {
-        agents: {
-          highlights: [
-            '智能体只能提交可追踪的修改建议',
-            '按智能体限制修改额度',
-            '每个智能卡片独立隔离 OAuth 权限',
-          ],
-          title: 'AI 智能体边界',
-        },
-        approvals: {
-          highlights: [
-            '审批锁定到具体修订版',
-            '每次签核都生成签名回执',
-            '锁定条款与模板',
-          ],
-          title: '审批与合规',
-        },
-        publishing: {
-          highlights: [
-            '只追加的审计链',
-            'Git 与 MDX 合并前安全门禁',
-            '付费墙与群发隔离',
-          ],
-          title: '发布与审计',
-        },
-        'read-isolation': {
-          highlights: [
-            '受限条款永不离开服务器',
-            '每次读取都执行字段、行与标签页 ACL',
-            '导出、演示文稿与发布页面自动脱敏',
-          ],
-          title: '读取隔离',
-        },
-      },
-      heading: 'Plate Business 包含什么',
+      moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个模块与 ${BUSINESS_CANARY_COUNT} 项测试`,
+      moduleStrip: `${BUSINESS_MODULE_COUNT} 个安全模块 + plate verify CI`,
       risks: [
         {
           fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
@@ -132,161 +135,97 @@ const COPY = {
           title: '基于过期文本的审批',
         },
       ],
-      subtitle: `包含 Pro 全部内容，另加 ${BUSINESS_MODULES.length} 个可组合自托管服务端安全模块与运行在你 CI 中的 plate verify。`,
-      trustBadge: '为受监管与多租户应用而建',
-      trustHeading: '生产环境承受不起的三类文档泄露',
-      verifyInfra: 'GitHub Actions 或本地运行器',
-      visuals: {
-        gate: {
-          description:
-            'SecurityKernel 把智能体对锁定章节的写入转为可追踪建议，再为人工决定签名。',
-          title: '智能体提议，人来批准',
-        },
+      subtitle: `Business 在你自己的同步服务器上安装 ${BUSINESS_MODULE_COUNT} 个安全模块与 plate verify CI。Plate 永远看不到任何文档。`,
+      tiles: {
         redaction: {
-          description:
-            '切换视图：受限区块完全移出同步帧，编号自动重排，不留任何存在痕迹。',
+          description: '受限区块完全移出同步帧，编号自动重排，不留存在痕迹。',
           title: '在线上脱敏，而不是用 CSS 隐藏',
         },
         verify: {
           description:
-            '点击「模拟回归」，预览信任边界失守时的 PR 拦截与 SARIF 告警。',
+            '模拟一次信任边界失守，预览失败的 PR 检查与 SARIF 告警。',
           title: '每个 PR 都运行 plate verify',
         },
       },
+      title: '生产环境承受不起的三类文档泄露',
     },
     delivery: {
       heading: '交付方式',
       steps: [
         {
-          body: '在 /cn/account 创建 Bearer `PLATE_API_KEY` 并邀请团队 GitHub 成员。',
+          body: '在 /cn/account 创建 Bearer 密钥并邀请团队 GitHub 成员。',
+          chip: 'PLATE_API_KEY=pk_plate_…',
           title: '创建组织密钥',
         },
         {
-          body: '通过 `shadcn` 或 `@platejs/cli` 将 TypeScript 源码与私有 README.md 直接复制到你的仓库。',
+          body: '将 TypeScript 源码与私有 README 直接复制到你的仓库。',
+          chip: 'npx shadcn add @plate-pro/doc-share',
           title: '安装源码与私有文档',
         },
         {
-          body: '运行在你的 Cloudflare、Vercel、Expo 或 VPC 基础设施中。Plate 零托管、零客户 PII。',
+          body: '部署到 Cloudflare、Vercel、Expo 或你的 VPC。Plate 零托管、零客户 PII。',
+          chip: 'plate-deploy-cloudflare',
           title: '部署到自有基础设施',
         },
       ],
     },
-    labels: {
-      all: '全部',
-      docs: '文档',
-      liveDemo: '在线演示',
-      path: '路径',
-      readDocs: '阅读文档',
-      runsOn: '运行环境',
-    },
     pro: {
-      blueprintsDescription:
-        'Space、Paper 与 Plate Agent 均提供独立 Web 应用模板；Space 单仓另含早期预览版 Electron 桌面端与 Expo 移动端伴随应用。',
-      blueprintsTitle: '旗舰模板',
-      docsLink: '浏览 Pro 文档',
+      browseLink: `在 Pro 文档中浏览全部 ${PRO_SLICE_COUNT} 个模块与 ${PRO_SKILL_COUNT} 个技能`,
+      docs: '文档',
       earlyPreview: '早期预览',
-      heading: 'Plate Pro 包含什么',
-      nativeScope: {
-        buyerOwned: '由买家自管',
-        heading: 'Space 桌面端与移动端范围',
-        includedToday: '当前已包含',
-        inProgress: '开发中（尚未原生化）',
-        subtitle:
-          '随 Space 单仓包含在 Pro 中（apps/desktop 基于 Electron 45.7，apps/mobile 基于 Expo SDK 58）。',
-        tryDownload: '扫码配对与下载页',
-      },
-      skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
-      skillsLink: '在 Pro 安装指南中配置',
-      skillsTitle: '编程智能体技能',
-      slicesDescription:
-        '每个模块都包含可直接修改的 TypeScript 源码与私有 README。已有 Expo 应用可单独接入 `@plate-pro/mobile-sync` 无头 SDK，为 WebView 编辑器添加离线同步。',
-      slicesTitle: '自有源码生产模块',
-      subtitle: `${PRO_TEMPLATES.length} 个 Web 应用模板、${PRO_SLICE_COUNT} 个源码模块和 ${PRO_SKILLS.length} 个编程智能体技能，另附早期预览版 Space 桌面端与移动端。`,
-      templateDocsAction: '模板文档',
+      eyebrow: formatAnnualPrice('pro', 'cn'),
+      packs: (count: number) => `${count} 个模块包`,
+      skills: `${PRO_SKILL_COUNT} 个技能`,
+      subtitle: `三款可直接克隆的生产级 Web 应用，另含 ${PRO_SLICE_COUNT} 个源码包与 ${PRO_SKILL_COUNT} 个部署技能，按需添加。`,
+      templates: [
+        {
+          bullets: [
+            '嵌套页面与数据库',
+            'Durable Object 实时同步',
+            'AI 对话、评论与修订建议',
+          ],
+          id: 'space',
+          name: 'Plate Space',
+          preview: '桌面端与移动端',
+          tagline: '运行在 Cloudflare Workers 上的 AI 协作工作区。',
+        },
+        {
+          bullets: [
+            '原生 DOM 分页',
+            '标尺与页边距',
+            '多作者修订与评论',
+            'DOCX 往返与 PDF 导出',
+          ],
+          id: 'paper',
+          name: 'Paper',
+          tagline: '在浏览器中起草、审阅与导出文档。',
+        },
+        {
+          bullets: [
+            'PromptEditor 富文本输入',
+            '实时文档、白板、手写与表格',
+            'Live Blocks 实时区块',
+            '沙箱化 MCP Apps',
+          ],
+          id: 'agent',
+          name: 'Plate Agent',
+          tagline: '与智能体对话，并直接编辑它生成的内容。',
+        },
+      ],
+      title: 'Pro 包含什么',
+      tryLive: '在线体验',
     },
   },
   en: {
     business: {
-      artifacts: {
-        'agent-security': {
-          description:
-            'Composable `withAgentSecurity(policy)` extension on Core for agent starter, workspace artifacts, composer, context chips, memory, automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent.',
-          title: 'Agent Security Pack',
-        },
-        'compliance-pdf': {
-          description:
-            'Zero-network PDF export with irreversible redaction, SSRF-safe media inlining, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
-          title: 'Compliance PDF Worker',
-        },
-        'records-security': {
-          description:
-            'Composable `withRecordsSecurity(policy)` extension on Core for records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX I/O, AI Autofill enrichment, and supertag schemas.',
-          title: 'Records Security Pack',
-        },
-        'security-kernel': {
-          description:
-            'Core `createPlateSecurity(policy, ...extensions)` kernel (~0.9 MB source, zero third-party sync deps) for redaction, doc-share, approvals, audit evidence export, SIEM sinks, IP/CIDR allowlists, and `export-clean`. Space and Paper vendor Core alone.',
-          title: 'Security Kernel (Core)',
-        },
-        'security-proof': {
-          description: `The automated ${BUSINESS_CANARY_COUNT}-canary breach suite covering all 4 composable security packs and Compliance PDF, plus the PlateSecurityProfile verifier for CI.`,
-          title: 'Security Proof Pack',
-        },
-        'vertical-security': {
-          description:
-            'Composable `withVerticalSecurity(policy)` extension on Core for governance, guardrails, playbooks, procedures, templates, workspace sync/blobs, vaults, GitSync, E2EE recovery, docs-feed, print-chrome, decks, doc audio, citations, EmailPress, format transfer, boards, smart chips, voice compliance, migration, graph ACLs, AI blocks, and Ink-Loop.',
-          title: 'Vertical Security Pack',
-        },
-        verify: {
-          description:
-            'Runs 26 verification suites (3 default: editor, sync-security, and ai-sandbox, plus 23 opt-in suites) in your own CI, uploads SARIF to GitHub Code Scanning, and ships the `plate-security-hardening` agent skill.',
-          title: 'plate verify CI & hardening skill',
-        },
+      eyebrow: `${formatAnnualPrice('business', 'en')} · Zero PII`,
+      gate: {
+        description:
+          'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
+        title: 'Agents propose. People approve.',
       },
-      artifactsDescription:
-        'Installed into `src/server/plate-security/` and run on your own servers and CI.',
-      artifactsTitle: 'Server modules & CI',
-      catalogTrigger: `Inspect all ${BUSINESS_CANARY_COUNT} security checks`,
-      checksDescription:
-        'Each check attacks one trust boundary and must be blocked.',
-      checksLink: 'Read the Security Proof docs',
-      checksTitle: 'Automated breach checks',
-      docsLink: 'Explore Business docs',
-      groups: {
-        agents: {
-          highlights: [
-            'Agents can only propose tracked changes',
-            'Per-agent edit budgets',
-            'OAuth scopes isolated per smart chip',
-          ],
-          title: 'AI agent boundaries',
-        },
-        approvals: {
-          highlights: [
-            'Approvals pinned to the exact revision',
-            'Signed receipt for every sign-off',
-            'Locked clauses and templates',
-          ],
-          title: 'Approvals & compliance',
-        },
-        publishing: {
-          highlights: [
-            'Append-only audit chain',
-            'Pre-merge gates for Git and MDX',
-            'Paywall and broadcast isolation',
-          ],
-          title: 'Publishing & audit',
-        },
-        'read-isolation': {
-          highlights: [
-            'Restricted clauses never leave the server',
-            'Field, row, and tab ACLs on every read',
-            'Redacted exports, decks, and published pages',
-          ],
-          title: 'Read isolation',
-        },
-      },
-      heading: 'What ships with Plate Business',
+      moduleLink: `All ${BUSINESS_MODULE_COUNT} modules & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
+      moduleStrip: `${BUSINESS_MODULE_COUNT} security modules + plate verify CI`,
       risks: [
         {
           fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',
@@ -307,19 +246,11 @@ const COPY = {
           title: 'Approvals on stale text',
         },
       ],
-      subtitle: `Everything in Pro, plus ${BUSINESS_MODULES.length} composable self-hosted server security modules and plate verify in your CI.`,
-      trustBadge: 'Built for regulated & multi-tenant apps',
-      trustHeading: "Three document leaks you can't afford in production",
-      verifyInfra: 'GitHub Actions or local runner',
-      visuals: {
-        gate: {
-          description:
-            'Security Kernel turns an agent write to a locked section into a tracked proposal, then signs the human decision.',
-          title: 'Agents propose. People approve.',
-        },
+      subtitle: `Business installs ${BUSINESS_MODULE_COUNT} security modules + plate verify CI on your own sync server. Plate never sees a document.`,
+      tiles: {
         redaction: {
           description:
-            'Flip the view. Restricted blocks leave the sync frame entirely, and numbering reflows so nothing hints they existed.',
+            'Restricted blocks leave the sync frame entirely, and numbering reflows so nothing hints they existed.',
           title: 'Redaction on the wire, not in CSS',
         },
         verify: {
@@ -328,316 +259,145 @@ const COPY = {
           title: 'plate verify on every pull request',
         },
       },
+      title: "Three document leaks you can't afford in production",
     },
     delivery: {
       heading: 'How delivery works',
       steps: [
         {
-          body: 'Mint a Bearer `PLATE_API_KEY` and invite GitHub teammates in /account.',
+          body: 'Mint a Bearer key and invite GitHub teammates in /account.',
+          chip: 'PLATE_API_KEY=pk_plate_…',
           title: 'Create an org key',
         },
         {
-          body: 'Copy TypeScript modules and private README.md guides into your repo with `shadcn` or `@platejs/cli`.',
+          body: 'Copy TypeScript modules and private READMEs into your repo.',
+          chip: 'npx shadcn add @plate-pro/doc-share',
           title: 'Install source & private docs',
         },
         {
           body: 'Deploy on Cloudflare, Vercel, Expo, or your VPC. Zero Plate hosting or customer PII.',
+          chip: 'plate-deploy-cloudflare',
           title: 'Run on your own infra',
         },
       ],
     },
-    labels: {
-      all: 'All',
-      docs: 'Docs',
-      liveDemo: 'Live demo',
-      path: 'Path',
-      readDocs: 'Read docs',
-      runsOn: 'Runs on',
-    },
     pro: {
-      blueprintsDescription:
-        'Space, Paper, and Plate Agent ship as web app templates. The Space monorepo also includes Electron desktop and Expo mobile companions in early preview.',
-      blueprintsTitle: 'Flagship templates',
-      docsLink: 'Explore Pro docs',
+      browseLink: `Browse all ${PRO_SLICE_COUNT} modules & ${PRO_SKILL_COUNT} skills in Pro docs`,
+      docs: 'Docs',
       earlyPreview: 'Early preview',
-      heading: 'What ships with Plate Pro',
-      nativeScope: {
-        buyerOwned: 'Buyer-owned',
-        heading: 'Space desktop & mobile scope',
-        includedToday: 'Included today',
-        inProgress: 'In progress (not yet native)',
-        subtitle:
-          'Included in Pro inside the Space monorepo (apps/desktop on Electron 45.7 and apps/mobile on Expo SDK 58).',
-        tryDownload: 'QR pair & downloads',
-      },
-      skillsDescription:
-        'Agent playbooks for deploys and upgrades, synced with your org key.',
-      skillsLink: 'Set up in Pro Installation',
-      skillsTitle: 'Coding-agent skills',
-      slicesDescription:
-        'Each pack includes editable TypeScript source and a private README. Already have an Expo app? Add offline sync to your WebView editor with `@plate-pro/mobile-sync`, a standalone headless SDK.',
-      slicesTitle: 'Production modules by outcome',
-      subtitle: `${PRO_TEMPLATES.length} web app templates, ${PRO_SLICE_COUNT} source modules, and ${PRO_SKILLS.length} coding-agent skills, plus Space desktop and mobile in early preview.`,
-      templateDocsAction: 'Docs',
+      eyebrow: formatAnnualPrice('pro', 'en'),
+      packs: (count: number) => `${count} packs`,
+      skills: `${PRO_SKILL_COUNT} skills`,
+      subtitle: `Three production web apps to clone, plus ${PRO_SLICE_COUNT} source packs and ${PRO_SKILL_COUNT} deploy skills you add as needed.`,
+      templates: [
+        {
+          bullets: [
+            'Nested pages & databases',
+            'Durable Object real-time sync',
+            'AI chat, comments & suggestions',
+          ],
+          id: 'space',
+          name: 'Plate Space',
+          preview: 'Desktop & mobile',
+          tagline: 'AI workspace on Cloudflare Workers.',
+        },
+        {
+          bullets: [
+            'Native DOM pagination',
+            'Ruler & page margins',
+            'Suggestions & comments',
+            'DOCX round-trip & PDF export',
+          ],
+          id: 'paper',
+          name: 'Paper',
+          tagline: 'Draft, review, and export documents.',
+        },
+        {
+          bullets: [
+            'Rich PromptEditor input',
+            'Live docs, boards, ink & tables',
+            'Live Blocks',
+            'Sandboxed MCP Apps',
+          ],
+          id: 'agent',
+          name: 'Plate Agent',
+          tagline: 'Chat with an agent and edit its work.',
+        },
+      ],
+      title: 'What ships with Pro',
+      tryLive: 'Try live',
     },
   },
 } as const;
 
 const QUIET_LINK =
-  'inline-flex items-center gap-1 rounded-sm font-medium text-foreground/80 underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
-
-const SECTION_LINK =
   'inline-flex items-center gap-1 rounded-sm text-sm font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50';
 
-function formatTierPrice(
-  tierId: 'business' | 'pro',
-  locale: DeliverablesLocale
-) {
-  const price = PRICING_TIERS.find(
-    (tier) => tier.id === tierId
-  )?.annualPriceUsd;
-
-  if (!price) return null;
-
-  return `$${price.toLocaleString('en-US')}${locale === 'cn' ? '/年' : '/yr'}`;
-}
-
-function getModulePath(files: readonly string[]) {
-  const [first = ''] = files;
-
-  return first.slice(0, first.lastIndexOf('/') + 1);
-}
-
-function BreakablePath({ text }: { text: string }) {
-  const parts = text.split('/');
-  const segments: Array<{ key: string; label: string; trailing: boolean }> = [];
-  let prefix = '';
-
-  for (let i = 0; i < parts.length; i += 1) {
-    const trailing = i < parts.length - 1;
-    const label = trailing ? `${parts[i]}/` : parts[i];
-
-    if (!label) continue;
-
-    prefix += label;
-    segments.push({ key: prefix, label, trailing });
-  }
-
-  return segments.map((segment) => (
-    <React.Fragment key={segment.key}>
-      <span className="whitespace-nowrap">{segment.label}</span>
-      {segment.trailing && <wbr />}
-    </React.Fragment>
-  ));
-}
-
-function InlineCode({ text }: { text: string }) {
-  return text.split('`').map((part, index) =>
-    index % 2 === 1 ? (
-      <code
-        key={part}
-        className={cn(
-          'rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground',
-          part.length <= 32 ? 'whitespace-nowrap' : 'break-words'
-        )}
-      >
-        {part}
-      </code>
-    ) : (
-      <React.Fragment key={part}>{part}</React.Fragment>
-    )
-  );
-}
-
-function PillTabs<T extends string>({
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  label: string;
-  onChange: (value: T) => void;
-  options: ReadonlyArray<{ count: number; id: T; label: string }>;
-  value: T;
-}) {
-  return (
-    <div aria-label={label} className="flex flex-wrap gap-1.5" role="group">
-      {options.map((option) => {
-        const active = option.id === value;
-
-        return (
-          <button
-            key={option.id}
-            aria-pressed={active}
-            className={cn(
-              'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9 pointer-coarse:px-3.5',
-              active
-                ? 'border-foreground bg-foreground text-background'
-                : 'bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'
-            )}
-            data-state={active ? 'active' : 'inactive'}
-            type="button"
-            onClick={() => {
-              onChange(option.id);
-            }}
-          >
-            {option.label}
-            <span
-              className={cn(
-                'font-mono tabular-nums',
-                active ? 'text-background/85' : 'text-muted-foreground'
-              )}
-            >
-              {option.count}
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function SectionHeader({
-  docsHref,
-  docsLabel,
-  headingId,
-  heading,
+  cta,
+  eyebrow,
+  id,
   label,
-  price,
   subtitle,
+  title,
 }: {
-  docsHref: Route;
-  docsLabel: string;
-  heading: string;
-  headingId: string;
+  cta: React.ReactNode;
+  eyebrow: string;
+  id: string;
   label: 'Business' | 'Pro';
-  price: string | null;
   subtitle: string;
+  title: string;
 }) {
   return (
-    <header className="flex flex-col gap-3 border-b pb-5 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
       <div className="max-w-2xl">
-        <div className="flex items-center gap-2">
+        <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
           <LabelPill label={label} />
-          {price && (
-            <span className="font-mono text-xs text-muted-foreground tabular-nums">
-              {price}
-            </span>
-          )}
-        </div>
+          {eyebrow}
+        </p>
         <h2
-          className="mt-2 text-2xl font-semibold tracking-tight"
-          id={headingId}
+          className="mt-2 text-2xl font-semibold tracking-tight text-balance"
+          id={id}
         >
-          {heading}
+          {title}
         </h2>
         <p className="mt-1.5 text-sm text-pretty text-muted-foreground">
           {subtitle}
         </p>
       </div>
-      <Link
-        className={cn(SECTION_LINK, 'shrink-0 self-start sm:self-auto')}
-        href={docsHref}
-      >
-        {docsLabel}
-        <ArrowRightIcon aria-hidden className="size-3.5" />
-      </Link>
-    </header>
-  );
-}
-
-function SubsectionHeader({
-  count,
-  description,
-  link,
-  title,
-}: {
-  description: string;
-  title: string;
-  count?: number;
-  link?: { href: Route; label: string };
-}) {
-  return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between sm:gap-6">
-      <div className="min-w-0">
-        <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold tracking-tight">
-          {count !== undefined && (
-            <span className="inline-flex h-5 min-w-6 items-center justify-center rounded-md border bg-muted/60 px-1.5 font-mono text-xs font-medium text-foreground tabular-nums">
-              {count}
-            </span>
-          )}
-          {title}
-        </h3>
-        <p className="mt-1 max-w-2xl text-sm text-pretty text-muted-foreground">
-          <InlineCode text={description} />
-        </p>
-      </div>
-      {link && (
-        <Link
-          className={cn(QUIET_LINK, 'shrink-0 self-start text-sm sm:self-auto')}
-          href={link.href}
-        >
-          {link.label}
-          <ArrowRightIcon aria-hidden className="size-3.5" />
-        </Link>
-      )}
+      {cta}
     </div>
   );
 }
 
-function VisualTile({
-  children,
-  className,
-  description,
-  title,
-}: {
-  children: React.ReactNode;
-  description: string;
-  title: string;
-  className?: string;
-}) {
-  return (
-    <figure
-      className={cn(
-        'flex min-w-0 flex-col rounded-xl border bg-muted/30 p-2',
-        className
-      )}
-    >
-      <div className="flex-1">{children}</div>
-      <figcaption className="px-2 pt-3 pb-1.5">
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        <p className="mt-0.5 text-xs leading-relaxed text-pretty text-muted-foreground">
-          {description}
-        </p>
-      </figcaption>
-    </figure>
-  );
-}
-
-export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
+export function DeliverySteps({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].delivery;
 
   return (
-    <section aria-labelledby="delivery-steps-heading" className="mt-12">
+    <section aria-labelledby="delivery-steps-heading" className="mt-14">
       <h2
         className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
         id="delivery-steps-heading"
       >
         {t.heading}
       </h2>
-      <ol className="mt-2.5 grid gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-3">
+      <ol className="mt-2.5 grid overflow-hidden rounded-xl border bg-card md:grid-cols-3">
         {t.steps.map((step, index) => (
-          <li key={step.title} className="flex min-w-0 gap-3 bg-card p-4">
+          <li
+            key={step.title}
+            className="flex min-w-0 gap-3 border-b p-4 last:border-b-0 md:border-r md:border-b-0 md:last:border-r-0"
+          >
             <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
               {String(index + 1).padStart(2, '0')}
             </span>
             <div className="min-w-0">
-              <p className="text-sm font-medium text-foreground">
-                {step.title}
-              </p>
+              <p className="text-sm font-medium">{step.title}</p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                <InlineCode text={step.body} />
+                {step.body}
               </p>
+              <code className="mt-2.5 hidden w-fit max-w-full truncate rounded-md border bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground md:flex">
+                {step.chip}
+              </code>
             </div>
           </li>
         ))}
@@ -646,509 +406,237 @@ export function DeliveryStepsStrip({ locale }: { locale: DeliverablesLocale }) {
   );
 }
 
-export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
+export function ProDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].pro;
-  const { labels } = COPY[locale];
-  const [tab, setTab] = React.useState<SliceTab>('all');
-  const templatesHref = hrefWithLocale('/docs/pro/templates', locale);
-  const visibleSlices =
-    tab === 'all'
-      ? PRO_SLICES
-      : PRO_SLICES.filter((slice) => slice.outcome === tab);
-  const outcomeLabels = Object.fromEntries(
-    PRO_SLICE_OUTCOMES.map((outcome) => [outcome.id, outcome.tabLabel[locale]])
-  ) as Record<ProSliceOutcome, string>;
+  const docsHref = hrefWithLocale('/docs/pro/templates', locale);
 
   return (
     <section
       aria-labelledby="pro-deliverables-heading"
-      className="mt-16 scroll-mt-20"
+      className="mt-16 scroll-mt-20 md:mt-20"
       id="pro-deliverables"
     >
       <SectionHeader
-        docsHref={hrefWithLocale('/docs/pro', locale)}
-        docsLabel={t.docsLink}
-        heading={t.heading}
-        headingId="pro-deliverables-heading"
+        cta={<TierCta locale={locale} tierId="pro" variant="default" />}
+        eyebrow={t.eyebrow}
+        id="pro-deliverables-heading"
         label="Pro"
-        price={formatTierPrice('pro', locale)}
         subtitle={t.subtitle}
+        title={t.title}
       />
 
-      <div className="mt-8">
-        <SubsectionHeader
-          count={PRO_TEMPLATES.length}
-          description={t.blueprintsDescription}
-          title={t.blueprintsTitle}
-        />
-        <div className="mt-4">
-          <HomeTemplatesPreview
-            actions={{
-              agent: [{ href: templatesHref, label: t.templateDocsAction }],
-              paper: [{ href: templatesHref, label: t.templateDocsAction }],
-              space: [{ href: templatesHref, label: t.templateDocsAction }],
-            }}
-            locale={locale}
-            templates={['space', 'paper', 'agent']}
-          />
-        </div>
-
-        <div
-          className="mt-4 rounded-xl border bg-muted/30 p-5"
-          data-slot="space-native-preview-scope"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h4 className="text-sm font-semibold tracking-tight text-foreground">
-                {t.nativeScope.heading}
-              </h4>
-              <LabelPill label={t.earlyPreview} />
+      <ul className="mt-6 grid gap-4 md:grid-cols-3">
+        {t.templates.map((template) => (
+          <li
+            key={template.id}
+            className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
+            data-pro-template={template.id}
+          >
+            <div className="relative aspect-[2/1] overflow-hidden border-b bg-muted md:aspect-[1200/760]">
+              <TemplateScreenshot
+                alt={template.name}
+                app={template.id}
+                className="size-full object-cover object-top"
+                sizes="(min-width: 768px) 360px, 100vw"
+              />
+              {template.id === 'space' && (
+                <div className="absolute right-3 -bottom-6 w-[22%] overflow-hidden rounded-t-[14px] border-4 border-b-0 border-zinc-950 bg-background shadow-lg">
+                  <TemplateScreenshot app="iphone" sizes="90px" />
+                </div>
+              )}
             </div>
-            <a
-              className={cn(QUIET_LINK, 'text-xs')}
-              href="https://space.platejs.org/download"
-              rel="noreferrer"
-              target="_blank"
-            >
-              {t.nativeScope.tryDownload}
-              <ArrowUpRightIcon aria-hidden className="size-3.5" />
-            </a>
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            {t.nativeScope.subtitle}
-          </p>
-          <div className="mt-4 grid gap-4 md:grid-cols-3">
-            {(
-              [
-                ['includedToday', t.nativeScope.includedToday],
-                ['inProgress', t.nativeScope.inProgress],
-                ['buyerOwned', t.nativeScope.buyerOwned],
-              ] as const
-            ).map(([key, columnTitle]) => (
-              <div
-                key={key}
-                className="rounded-lg border bg-card p-3.5 text-xs"
-              >
-                <p className="font-medium text-foreground">{columnTitle}</p>
-                <ul className="mt-2 space-y-1.5 leading-relaxed text-muted-foreground">
-                  {SPACE_NATIVE_PREVIEW_SCOPE[key][locale].map((item) => (
-                    <li key={item} className="flex items-start gap-1.5">
-                      <span
-                        aria-hidden
-                        className="mt-1.5 size-1 shrink-0 rounded-full bg-muted-foreground/60"
-                      />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-12">
-        <SubsectionHeader
-          count={PRO_SLICE_COUNT}
-          description={t.slicesDescription}
-          title={t.slicesTitle}
-        />
-        <div className="mt-4">
-          <PillTabs
-            label={t.slicesTitle}
-            options={SLICE_TABS.map((id) => ({
-              count:
-                id === 'all'
-                  ? PRO_SLICES.length
-                  : PRO_SLICES.filter((slice) => slice.outcome === id).length,
-              id,
-              label: id === 'all' ? labels.all : outcomeLabels[id],
-            }))}
-            value={tab}
-            onChange={setTab}
-          />
-        </div>
-        <ul
-          className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3"
-          data-slot="pro-slice-grid"
-        >
-          {visibleSlices.map((slice) => {
-            const cnSlice =
-              locale === 'cn' ? PRO_SLICE_COPY_CN[slice.name] : undefined;
-            const title = cnSlice ? cnSlice.title : slice.title;
-            const description = cnSlice
-              ? cnSlice.description
-              : slice.description;
-            const infra = cnSlice ? cnSlice.infra : slice.infra;
-
-            return (
-              <li
-                key={slice.name}
-                className="row-span-4 grid min-w-0 grid-rows-subgrid gap-0 overflow-hidden rounded-xl border bg-card transition-colors hover:border-foreground/20"
-                data-pro-slice={slice.name}
-              >
-                <ProSliceVisual
-                  files={slice.files}
-                  locale={locale}
-                  name={slice.name}
-                />
-                <div className="min-w-0 px-4 pt-4">
-                  <h4 className="text-sm font-medium text-foreground">
-                    {title}
-                  </h4>
-                  <code className="mt-0.5 block truncate font-mono text-[11px] text-muted-foreground">
-                    @plate-pro/{slice.name}
-                  </code>
-                  <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                    {description}
-                  </p>
-                </div>
-                <div className="flex min-w-0 items-center px-4 pt-3">
-                  <p
-                    className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
-                    data-slot="pro-slice-infra"
-                    title={infra}
-                  >
-                    <ServerIcon
+            <div className="flex flex-1 flex-col p-4">
+              <h3 className="text-sm font-semibold">{template.name}</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {template.tagline}
+              </p>
+              <ul className="mt-3 hidden flex-col gap-1.5 text-[13px] md:flex">
+                {[
+                  ...template.bullets,
+                  ...('preview' in template ? [template.preview] : []),
+                ].map((bullet) => (
+                  <li key={bullet} className="flex items-center gap-2">
+                    <CheckIcon
                       aria-hidden
-                      className="size-3 shrink-0 text-muted-foreground/75"
+                      className="size-3.5 shrink-0 text-muted-foreground"
                     />
-                    <span className="min-w-0 truncate">{infra}</span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-4 px-4 pt-3 pb-4 text-xs">
-                  {'demoHref' in slice && slice.demoHref && (
-                    <Link
-                      className={QUIET_LINK}
-                      href={hrefWithLocale(slice.demoHref, locale)}
-                    >
-                      {labels.liveDemo}
-                      <ArrowUpRightIcon aria-hidden className="size-3" />
-                    </Link>
+                    {bullet}
+                    {'preview' in template && bullet === template.preview && (
+                      <LabelPill label={t.earlyPreview} />
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-auto flex items-center gap-4 pt-4">
+                <a
+                  className={QUIET_LINK}
+                  href={`https://${template.id}.platejs.org`}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {t.tryLive}
+                  <ArrowUpRightIcon aria-hidden className="size-3.5" />
+                </a>
+                <Link
+                  className={cn(
+                    QUIET_LINK,
+                    'text-muted-foreground hover:text-foreground'
                   )}
-                  <Link
-                    className={QUIET_LINK}
-                    href={hrefWithLocale(slice.docHref, locale)}
-                  >
-                    {labels.docs}
-                    <ArrowRightIcon aria-hidden className="size-3" />
-                  </Link>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+                  href={docsHref}
+                >
+                  {t.docs}
+                  <ArrowRightIcon aria-hidden className="size-3.5" />
+                </Link>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
 
-      <div className="mt-12">
-        <SubsectionHeader
-          count={PRO_SKILLS.length}
-          description={t.skillsDescription}
-          link={{
-            href: hrefWithLocale('/docs/pro/installation', locale),
-            label: t.skillsLink,
-          }}
-          title={t.skillsTitle}
-        />
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {PRO_SKILLS.map((skill) => (
+      <div className="mt-4 overflow-hidden rounded-xl border bg-card">
+        <ul className="grid md:grid-cols-3">
+          {PRO_OUTCOME_BUCKETS.map((bucket) => (
             <li
-              key={skill.name}
-              className="min-w-0 rounded-xl border bg-muted/30 p-4"
-              data-pro-skill={skill.name}
+              key={bucket.id}
+              className="min-w-0 border-b p-4 md:border-r md:last:border-r-0"
+              data-pro-outcome={bucket.id}
             >
-              <code className="block truncate font-mono text-[13px] font-medium text-foreground">
-                {skill.name}
-              </code>
-              <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-muted-foreground">
-                {locale === 'cn'
-                  ? PRO_SKILL_DESC_CN[skill.name]
-                  : skill.description}
+              <p className="font-mono text-xs text-muted-foreground tabular-nums">
+                {t.packs(bucket.slices.length)}
+              </p>
+              <h3 className="mt-1 text-sm font-semibold">
+                {bucket.title[locale]}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {bucket.description[locale]}
+              </p>
+              <p className="mt-2 hidden font-mono text-xs leading-relaxed text-muted-foreground md:block">
+                {bucket.slices.join(' · ')}
               </p>
             </li>
           ))}
         </ul>
+        <div className="flex flex-col gap-2 px-4 py-3 text-xs md:flex-row md:items-center md:justify-between">
+          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground">
+            <span className="font-medium text-foreground">{t.skills}</span>
+            <span className="font-mono text-xs">
+              {PRO_SKILLS.map((skill) => skill.name).join(' · ')}
+            </span>
+          </p>
+          <Link
+            className={cn(QUIET_LINK, 'shrink-0 text-xs')}
+            href={hrefWithLocale('/docs/pro', locale)}
+          >
+            {t.browseLink}
+            <ArrowRightIcon aria-hidden className="size-3" />
+          </Link>
+        </div>
       </div>
     </section>
   );
 }
 
-export function BusinessDeliverables({
-  locale,
+function VisualTile({
+  children,
+  description,
+  title,
 }: {
-  locale: DeliverablesLocale;
+  children: React.ReactNode;
+  description: string;
+  title: string;
 }) {
+  return (
+    <figure className="flex min-w-0 flex-col gap-3">
+      <figcaption>
+        <p className="text-sm font-medium">{title}</p>
+        <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
+          {description}
+        </p>
+      </figcaption>
+      <div className="flex-1">{children}</div>
+    </figure>
+  );
+}
+
+export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
   const t = COPY[locale].business;
-  const { labels } = COPY[locale];
-  const [hardeningSkill] = BUSINESS_SKILLS;
-  const artifactCopy: Readonly<Record<string, ArtifactCopy>> = t.artifacts;
-  const artifacts = [
-    ...BUSINESS_MODULES.map((item) => ({
-      docHref: item.docHref,
-      identifiers: [`@plate-business/${item.name}`],
-      infra: artifactCopy[item.name]?.infra ?? item.infra,
-      name: item.name,
-      path: getModulePath(item.files),
-      description: artifactCopy[item.name]?.description ?? item.description,
-      title: artifactCopy[item.name]?.title ?? item.title,
-    })),
-    {
-      ...t.artifacts.verify,
-      docHref: '/docs/business/verify',
-      identifiers: ['plate verify', hardeningSkill.name],
-      infra: t.verifyInfra,
-      name: 'verify',
-      path: '.github/workflows/plate-verify.yml',
-    },
-  ];
 
   return (
     <section
       aria-labelledby="business-deliverables-heading"
-      className="mt-20 scroll-mt-20"
+      className="mt-16 scroll-mt-20 md:mt-20"
       id="business-deliverables"
     >
       <SectionHeader
-        docsHref={hrefWithLocale('/docs/business', locale)}
-        docsLabel={t.docsLink}
-        heading={t.heading}
-        headingId="business-deliverables-heading"
+        cta={<TierCta locale={locale} tierId="business" />}
+        eyebrow={t.eyebrow}
+        id="business-deliverables-heading"
         label="Business"
-        price={formatTierPrice('business', locale)}
         subtitle={t.subtitle}
+        title={t.title}
       />
 
-      <div
-        aria-labelledby="trust-boundaries-heading"
-        className="mt-8"
-        role="group"
-      >
-        <div className="max-w-2xl">
-          <p className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <ShieldCheckIcon aria-hidden className="size-3.5 text-foreground" />
-            {t.trustBadge}
-          </p>
-          <h3
-            className="mt-1.5 text-lg font-semibold tracking-tight text-balance"
-            id="trust-boundaries-heading"
+      <ol className="mt-6 grid gap-4 md:grid-cols-3">
+        {t.risks.map((risk, index) => (
+          <li
+            key={risk.title}
+            className="row-span-3 grid min-w-0 grid-rows-subgrid gap-0 rounded-xl border bg-card p-4"
           >
-            {t.trustHeading}
-          </h3>
-        </div>
+            <h3 className="flex items-baseline gap-2 text-sm font-semibold">
+              <span className="font-mono text-xs font-normal text-muted-foreground tabular-nums">
+                {String(index + 1).padStart(2, '0')}
+              </span>
+              {risk.title}
+            </h3>
+            <p className="mt-2.5 flex gap-2 text-[13px] leading-relaxed text-muted-foreground">
+              <XIcon
+                aria-hidden
+                className="mt-1 size-3.5 shrink-0 text-rose-600 dark:text-rose-400"
+                strokeWidth={2.5}
+              />
+              {risk.problem}
+            </p>
+            <p className="mt-2.5 flex gap-2 border-t border-dashed pt-2.5 text-[13px] leading-relaxed">
+              <CheckIcon
+                aria-hidden
+                className="mt-1 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                strokeWidth={2.5}
+              />
+              {risk.fix}
+            </p>
+          </li>
+        ))}
+      </ol>
 
-        <ol className="mt-4 grid gap-3 md:grid-cols-3">
-          {t.risks.map((risk, index) => (
-            <li
-              key={risk.title}
-              className="row-span-3 grid min-w-0 grid-rows-subgrid gap-0 rounded-xl border bg-card p-4"
-            >
-              <div className="flex items-baseline gap-2">
-                <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
-                <h4 className="text-sm font-semibold text-foreground">
-                  {risk.title}
-                </h4>
-              </div>
-              <p className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
-                <XIcon
-                  aria-hidden
-                  className="mt-1 size-3.5 shrink-0 text-rose-500/80"
-                  strokeWidth={2.5}
-                />
-                {risk.problem}
-              </p>
-              <p className="mt-2.5 flex items-start gap-2 border-t border-dashed pt-2.5 text-sm leading-relaxed text-foreground/90">
-                <CheckIcon
-                  aria-hidden
-                  className="mt-1 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                  strokeWidth={2.5}
-                />
-                {risk.fix}
-              </p>
-            </li>
-          ))}
-        </ol>
-
-        <div className="mt-3 grid gap-3 lg:grid-cols-12">
-          <VisualTile
-            className="lg:col-span-7"
-            description={t.visuals.redaction.description}
-            title={t.visuals.redaction.title}
-          >
-            <WireRedactionPreview locale={locale} />
-          </VisualTile>
-          <VisualTile
-            className="lg:col-span-5"
-            description={t.visuals.gate.description}
-            title={t.visuals.gate.title}
-          >
-            <AgentGateFlow locale={locale} />
-          </VisualTile>
-        </div>
+      <div className="mt-8 grid gap-6 lg:grid-cols-2 lg:gap-4">
+        <VisualTile {...t.tiles.redaction}>
+          <WireRedactionPreview locale={locale} />
+        </VisualTile>
+        <VisualTile {...t.tiles.verify}>
+          <VerifyCheckRun locale={locale} />
+        </VisualTile>
       </div>
 
-      <div className="mt-12">
-        <SubsectionHeader
-          count={artifacts.length}
-          description={t.artifactsDescription}
-          title={t.artifactsTitle}
-        />
-        <ul className="mt-4 grid gap-3 md:grid-cols-2">
-          {artifacts.map((artifact) => (
-            <li
-              key={artifact.name}
-              className="flex min-w-0 flex-col rounded-xl border bg-card p-5"
-              data-business-artifact={artifact.name}
-            >
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                {artifact.identifiers.map((identifier, index) => (
-                  <React.Fragment key={identifier}>
-                    {index > 0 && (
-                      <span
-                        aria-hidden
-                        className="text-xs text-muted-foreground/50"
-                      >
-                        ·
-                      </span>
-                    )}
-                    <code className="font-mono text-xs break-words text-muted-foreground">
-                      <BreakablePath text={identifier} />
-                    </code>
-                  </React.Fragment>
-                ))}
-              </div>
-              <h4 className="mt-3 text-base font-semibold tracking-tight">
-                {artifact.title}
-              </h4>
-              <p className="mt-1.5 line-clamp-3 text-sm leading-relaxed text-muted-foreground">
-                <InlineCode text={artifact.description} />
-              </p>
-              <dl className="mt-4 grid gap-1.5 text-xs">
-                <div className="flex min-w-0 gap-3">
-                  <dt className="w-16 shrink-0 text-muted-foreground">
-                    {labels.path}
-                  </dt>
-                  <dd className="min-w-0 font-mono break-words text-foreground/90">
-                    <BreakablePath text={artifact.path} />
-                  </dd>
-                </div>
-                <div className="flex min-w-0 gap-3">
-                  <dt className="w-16 shrink-0 text-muted-foreground">
-                    {labels.runsOn}
-                  </dt>
-                  <dd className="min-w-0 text-foreground/90">
-                    {artifact.infra}
-                  </dd>
-                </div>
-              </dl>
-              <div className="mt-auto pt-4">
-                <Link
-                  className={cn(QUIET_LINK, 'text-sm')}
-                  href={hrefWithLocale(artifact.docHref, locale)}
-                >
-                  {labels.readDocs}
-                  <ArrowRightIcon aria-hidden className="size-3.5" />
-                </Link>
-              </div>
-            </li>
-          ))}
-        </ul>
+      <div className="mt-8">
+        <VisualTile {...t.gate}>
+          <AgentGateFlow locale={locale} />
+        </VisualTile>
       </div>
 
-      <div className="mt-12">
-        <SubsectionHeader
-          count={BUSINESS_CANARY_COUNT}
-          description={t.checksDescription}
-          link={{
-            href: hrefWithLocale('/docs/business/security-proof', locale),
-            label: t.checksLink,
-          }}
-          title={t.checksTitle}
-        />
-        <div className="mt-4 grid gap-3 lg:grid-cols-12">
-          <VisualTile
-            className="lg:col-span-7"
-            description={t.visuals.verify.description}
-            title={t.visuals.verify.title}
-          >
-            <VerifyCheckRun locale={locale} />
-          </VisualTile>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:col-span-5">
-            {BUSINESS_CANARY_GROUPS.map((group) => (
-              <li
-                key={group.id}
-                className="flex min-w-0 flex-col rounded-xl border bg-card p-4"
-                data-business-check-group={group.id}
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="text-sm font-semibold text-foreground">
-                    {t.groups[group.id].title}
-                  </h4>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {group.canaries.length}
-                  </span>
-                </div>
-                <ul className="mt-2.5 flex flex-col gap-1.5">
-                  {t.groups[group.id].highlights.map((highlight) => (
-                    <li
-                      key={highlight}
-                      className="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground"
-                    >
-                      <CheckIcon
-                        aria-hidden
-                        className="mt-0.5 size-3 shrink-0 text-muted-foreground"
-                        strokeWidth={2.5}
-                      />
-                      {highlight}
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <Collapsible className="mt-3 overflow-hidden rounded-xl border bg-card">
-          <CollapsibleTrigger className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-foreground outline-none hover:bg-muted/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:ring-inset">
-            {t.catalogTrigger}
-            <ChevronDownIcon
-              aria-hidden
-              className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
-            />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <div
-              className="grid gap-px border-t bg-border sm:grid-cols-2 xl:grid-cols-4"
-              data-slot="business-canary-list"
-            >
-              {BUSINESS_CANARY_GROUPS.map((group) => (
-                <div key={group.id} className="min-w-0 bg-card p-4">
-                  <p className="flex items-baseline justify-between gap-2 text-xs font-medium text-muted-foreground">
-                    {t.groups[group.id].title}
-                    <span className="font-mono tabular-nums">
-                      {group.canaries.length}
-                    </span>
-                  </p>
-                  <ol className="mt-3 flex flex-col gap-2.5">
-                    {group.canaries.map((canary) => (
-                      <li key={canary.id} className="min-w-0">
-                        <p className="text-[13px] leading-snug text-foreground">
-                          {locale === 'cn'
-                            ? BUSINESS_CANARY_TITLES_CN[canary.id]
-                            : canary.title}
-                        </p>
-                        <code className="mt-0.5 block font-mono text-[11px] break-words text-muted-foreground">
-                          {canary.id}
-                        </code>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              ))}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
+      <div className="mt-4 flex flex-col gap-2 rounded-xl border bg-muted/30 px-4 py-3 text-xs lg:flex-row lg:items-center lg:justify-between">
+        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground">
+          <span className="font-medium text-foreground">{t.moduleStrip}</span>
+          <span className="font-mono text-xs">
+            {BUSINESS_MODULES.map((module) => module.name).join(' · ')}
+          </span>
+        </p>
+        <Link
+          className={cn(QUIET_LINK, 'shrink-0 text-xs')}
+          href={hrefWithLocale('/docs/business', locale)}
+        >
+          {t.moduleLink}
+          <ArrowRightIcon aria-hidden className="size-3" />
+        </Link>
       </div>
     </section>
   );

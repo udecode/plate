@@ -270,11 +270,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Server trust boundaries and formal proof CI on your infra.',
     cardHighlights: [
-      '4 composable security packs',
+      `${BUSINESS_MODULE_COUNT} security modules + plate verify CI`,
       'Zero-network Compliance PDF',
       'Sandboxed AI agent writes',
       'Audit chain & approvals',
-      'plate verify CI & Action',
+      'GitHub Action & SARIF alerts',
       `${BUSINESS_CANARY_COUNT} must-fail breach checks`,
     ],
     cardHighlightsIntro: 'Everything in Pro, plus:',
@@ -378,6 +378,75 @@ export const PRO_SLICE_GROUPS = (
   slices: PRO_SLICES.filter((slice) => slice.category === category),
 }));
 
+export type ProOutcomeBucketId = 'agents' | 'collab' | 'publishing';
+
+export const PRO_OUTCOME_BUCKETS: ReadonlyArray<{
+  description: PricingLocalizedText;
+  id: ProOutcomeBucketId;
+  slices: ReadonlyArray<(typeof PRO_SLICES)[number]['name']>;
+  title: PricingLocalizedText;
+}> = [
+  {
+    description: {
+      cn: '实时协作房间、分享链接、同步块与带白板视图的关系数据库。',
+      en: 'Real-time rooms, share links, synced blocks, and relational databases with boards.',
+    },
+    id: 'collab',
+    slices: [
+      'collab-do',
+      'doc-share',
+      'workspace-graph',
+      'database-block',
+      'board-workspace',
+      'connectors',
+      'vault-git',
+    ],
+    title: {
+      cn: '协作、同步与数据库',
+      en: 'Collab, sync & databases',
+    },
+  },
+  {
+    description: {
+      cn: '带记忆与自动化的智能体运行时、深度研究、实时区块与 MCP Apps。',
+      en: 'Agent runtime with memory and automations, deep research, live blocks, and MCP apps.',
+    },
+    id: 'agents',
+    slices: [
+      'agent-runtime',
+      'agent-starter',
+      'workspace-ai',
+      'deep-research',
+      'live-blocks',
+      'mcp-apps',
+    ],
+    title: {
+      cn: 'AI 智能体与工作流',
+      en: 'AI agents & workflows',
+    },
+  },
+  {
+    description: {
+      cn: '文档出版、幻灯片与语音；审批与法务红线；Expo 离线同步与浏览器验证。',
+      en: 'Docs press, decks, and voice. Approvals and legal redlines. Offline sync for Expo apps.',
+    },
+    id: 'publishing',
+    slices: [
+      'docs-press',
+      'deck',
+      'doc-voice',
+      'governance',
+      'legal-redlines',
+      'mobile-sync',
+      'playwright-suite',
+    ],
+    title: {
+      cn: '发布、治理与 Expo SDK',
+      en: 'Publishing, governance & Expo SDK',
+    },
+  },
+];
+
 export const PRO_SLICE_OUTCOMES: ReadonlyArray<{
   id: ProSliceOutcome;
   label: PricingLocalizedText;
@@ -435,32 +504,25 @@ const MATRIX_INCLUDED: PricingMatrixCell = {
   tone: 'yes',
 };
 
-const MATRIX_ZERO_PII: PricingMatrixCell = {
-  label: { cn: '零 PII', en: 'Zero PII' },
-  note: {
-    cn: 'Plate 不托管你的生产服务器，也不接触客户 PII',
-    en: 'Plate never hosts your production servers or touches customer PII',
-  },
-  tone: 'yes',
+const MATRIX_SELF_HOSTED: PricingMatrixCell = {
+  label: { cn: '自托管', en: 'Self-hosted' },
+  tone: 'custom',
 };
 
 const MATRIX_ONE_ORG: PricingMatrixCell = {
   label: { cn: '1 组织', en: '1 org' },
-  note: {
-    cn: '不限开发者与自有应用，不含 OEM 再分发',
-    en: 'Unlimited devs & own apps, no OEM redistribution',
-  },
   tone: 'custom',
 };
 
-const MATRIX_PERPETUAL: PricingMatrixCell = {
-  label: { cn: '永久保留', en: 'Perpetual' },
-  note: {
-    cn: '不续费也保留已安装代码',
-    en: 'Keep installed code (perpetual fallback)',
-  },
-  tone: 'yes',
+const MATRIX_KEEP_CODE: PricingMatrixCell = {
+  label: { cn: '保留已安装代码', en: 'Keep installed code' },
+  tone: 'custom',
 };
+
+const MATRIX_NUM = (value: string): PricingMatrixCell => ({
+  label: { cn: value, en: value },
+  tone: 'yes',
+});
 
 export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
   {
@@ -471,14 +533,7 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         cells: {
           business: MATRIX_INCLUDED,
           enterprise: MATRIX_INCLUDED,
-          free: {
-            label: { cn: 'MIT', en: 'MIT' },
-            note: {
-              cn: '每个 platejs 包、插件、编解码器与复制式 shadcn UI',
-              en: 'Every platejs package, plugin, codec & copied shadcn UI',
-            },
-            tone: 'yes',
-          },
+          free: MATRIX_INCLUDED,
           pro: MATRIX_INCLUDED,
         },
         id: 'mit',
@@ -488,27 +543,15 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         cells: {
           business: {
             label: { cn: '按年（约 $416/月）', en: 'Annual (~$416/mo)' },
-            note: {
-              cn: '仅按年计费，不含税',
-              en: 'Annual only, excl. VAT',
-            },
             tone: 'custom',
           },
           enterprise: {
             label: { cn: '年度发票', en: 'Annual invoice' },
-            note: {
-              cn: '定制年度发票，异步书面报价',
-              en: 'Custom annual invoice, async written quote',
-            },
             tone: 'custom',
           },
           free: { label: { cn: '免费', en: 'Free' }, tone: 'custom' },
           pro: {
             label: { cn: '按年（约 $124/月）', en: 'Annual (~$124/mo)' },
-            note: {
-              cn: '仅按年计费，不含税',
-              en: 'Annual only, excl. VAT',
-            },
             tone: 'custom',
           },
         },
@@ -520,13 +563,9 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
           business: MATRIX_ONE_ORG,
           enterprise: {
             label: { cn: '多实体 + OEM', en: 'Multi-entity + OEM' },
-            note: {
-              cn: '多实体组织范围与 OEM 再分发',
-              en: 'Multi-entity org scope & OEM redistribution',
-            },
-            tone: 'yes',
+            tone: 'custom',
           },
-          free: { label: { cn: '不限', en: 'Unlimited' }, tone: 'yes' },
+          free: { label: { cn: '不限', en: 'Unlimited' }, tone: 'custom' },
           pro: MATRIX_ONE_ORG,
         },
         id: 'scope',
@@ -534,24 +573,26 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_ZERO_PII,
-          enterprise: MATRIX_ZERO_PII,
-          free: { label: { cn: '自托管', en: 'Self-hosted' }, tone: 'yes' },
-          pro: MATRIX_ZERO_PII,
+          business: MATRIX_SELF_HOSTED,
+          enterprise: MATRIX_SELF_HOSTED,
+          free: MATRIX_SELF_HOSTED,
+          pro: MATRIX_SELF_HOSTED,
         },
         id: 'hosting',
         label: { cn: '托管与客户 PII', en: 'Hosting & customer PII' },
       },
       {
         cells: {
-          business: MATRIX_PERPETUAL,
+          business: MATRIX_KEEP_CODE,
           enterprise: {
-            label: { cn: '按合同', en: 'Contract' },
-            note: { cn: '按合同条款', en: 'Contract terms' },
+            label: { cn: '按合同条款', en: 'Contract terms' },
             tone: 'custom',
           },
-          free: { label: { cn: '永久 MIT', en: 'MIT forever' }, tone: 'yes' },
-          pro: MATRIX_PERPETUAL,
+          free: {
+            label: { cn: '永久 MIT', en: 'MIT forever' },
+            tone: 'custom',
+          },
+          pro: MATRIX_KEEP_CODE,
         },
         id: 'cancel',
         label: { cn: '不续费时', en: 'If you cancel' },
@@ -564,23 +605,23 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
     rows: [
       {
         cells: {
-          business: MATRIX_INCLUDED,
-          enterprise: MATRIX_INCLUDED,
+          business: MATRIX_NUM(`3 + ${PRO_SLICE_COUNT}`),
+          enterprise: MATRIX_NUM(`3 + ${PRO_SLICE_COUNT}`),
           free: MATRIX_NO,
-          pro: MATRIX_INCLUDED,
+          pro: MATRIX_NUM(`3 + ${PRO_SLICE_COUNT}`),
         },
         id: 'blueprints',
         label: {
-          cn: `全栈模板（Space、Paper、Agent、${PRO_SLICE_COUNT} 个模块）`,
-          en: `Full-stack templates (Space, Paper, Agent, ${PRO_SLICE_COUNT} modules)`,
+          cn: '旗舰 Web 应用与源码模块',
+          en: 'Flagship web apps & source packs',
         },
       },
       {
         cells: {
-          business: MATRIX_INCLUDED,
-          enterprise: MATRIX_INCLUDED,
+          business: MATRIX_NUM(String(PRO_SKILL_COUNT)),
+          enterprise: MATRIX_NUM(String(PRO_SKILL_COUNT)),
           free: MATRIX_NO,
-          pro: MATRIX_INCLUDED,
+          pro: MATRIX_NUM(String(PRO_SKILL_COUNT)),
         },
         id: 'deploy',
         label: {
@@ -590,10 +631,10 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_INCLUDED,
-          enterprise: MATRIX_INCLUDED,
+          business: MATRIX_NUM('16'),
+          enterprise: MATRIX_NUM('16'),
           free: MATRIX_NO,
-          pro: MATRIX_INCLUDED,
+          pro: MATRIX_NUM('16'),
         },
         id: 'playwright',
         label: {
@@ -609,15 +650,15 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
     rows: [
       {
         cells: {
-          business: MATRIX_INCLUDED,
-          enterprise: MATRIX_INCLUDED,
+          business: MATRIX_NUM(String(BUSINESS_MODULE_COUNT)),
+          enterprise: MATRIX_NUM(String(BUSINESS_MODULE_COUNT)),
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
         id: 'redaction',
         label: {
-          cn: '服务端脱敏、字段 ACL 与审计模块',
-          en: 'Server redaction, field ACLs & audit modules',
+          cn: '服务端安全模块',
+          en: 'Server security modules',
         },
       },
       {
@@ -632,27 +673,21 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
       },
       {
         cells: {
-          business: MATRIX_INCLUDED,
-          enterprise: MATRIX_INCLUDED,
+          business: MATRIX_NUM(String(BUSINESS_CANARY_COUNT)),
+          enterprise: MATRIX_NUM(String(BUSINESS_CANARY_COUNT)),
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },
         id: 'verify',
         label: {
-          cn: `plate verify CI 与 ${BUSINESS_CANARY_COUNT} 项安全测试`,
-          en: `plate verify CI & ${BUSINESS_CANARY_COUNT} security checks`,
+          cn: 'plate verify CI 防泄漏测试',
+          en: 'plate verify CI breach checks',
         },
       },
       {
         cells: {
           business: MATRIX_NO,
-          enterprise: {
-            ...MATRIX_INCLUDED,
-            note: {
-              cn: 'OEM 与客户源码再分发、定制 DPA、安全问卷、可选离线 plate verify',
-              en: 'OEM & client redistribution, custom DPA, security questionnaires, optional air-gapped plate verify',
-            },
-          },
+          enterprise: MATRIX_INCLUDED,
           free: MATRIX_NO,
           pro: MATRIX_NO,
         },

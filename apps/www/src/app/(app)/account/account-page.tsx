@@ -2,24 +2,22 @@
 
 import {
   ArrowRightIcon,
-  ArrowUpIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  CloudOffIcon,
-  CopyIcon,
+  ChevronDownIcon,
+  CircleCheckIcon,
   CreditCardIcon,
-  KeyRoundIcon,
   Link2Icon,
   LogOutIcon,
   RefreshCwIcon,
-  ShieldCheckIcon,
   Trash2Icon,
-  UserPlusIcon,
+  XIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 import * as React from 'react';
 
 import { Icons } from '@/components/icons';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,7 +28,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
   type AccountResponse,
   type AuthProviders,
@@ -43,13 +40,22 @@ import {
   useAccountSession,
 } from '@/lib/account-session';
 import { getTierCheckoutHref } from '@/lib/pricing';
+import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 
-import { type AccountLocale, getWhoamiCommand } from './account-catalog';
 import {
-  CodeToken,
-  CopyableCommandBar,
+  type AccountLocale,
+  getComponentsJsonSnippet,
+  getWhoamiCommand,
+} from './account-catalog';
+import {
+  CopyButton,
+  PRO_CTA_LABEL,
   UnlockedCatalog,
+  UpgradeCard,
 } from './unlocked-catalog';
+
+type ApiKey = AccountResponse['apiKeys'][number];
 
 type ApiKeyScopePreset =
   | 'skills:read'
@@ -61,6 +67,12 @@ type AccountState =
   | { error: string; status: 'error' }
   | { providers: AuthProviders; status: 'signed-out' }
   | { status: 'loading' };
+
+type SetupStep = 'install' | 'key' | 'setup';
+
+type SetupProgress = Record<SetupStep, boolean>;
+
+const SETUP_STEPS: readonly SetupStep[] = ['key', 'setup', 'install'];
 
 const PLAN_LABELS: Record<PlanTier, string> = {
   business: 'Business',
@@ -74,170 +86,173 @@ const PLAN_LABELS: Record<PlanTier, string> = {
 const COPY = {
   cn: {
     active: '已启用',
-    apiKeysHeading: '组织 API 密钥',
-    apiKeysHint:
-      '用于认证私有 Pro / Business 模块与技能注册表以及 plate verify CI。密钥以 SHA-256 哈希存储，仅显示一次。',
-    apiKeysRequired:
-      '需要 Pro、Business 或 Founding Plus 权限以签发 API 密钥。',
-    badge: 'Plate 账户',
-    billingCardLabel: '账单与结账',
-    billingDisabled: '尚未开启在线支付',
-    billingEnabled: '已启用 Stripe 账单',
-    businessCardLabel: 'Business 安全模块与 CI',
-    buyerNoGithubBadge: '无需 GitHub 账号',
-    catalogJumpLink: '在上方已解锁资源目录查看安装命令',
+    addBusiness: '添加安全与 CI →',
+    addSelf: '+ 添加 @',
+    apiKeysTile: 'API 密钥',
     checkingSession: '正在检查 api.platejs.org 会话...',
-    configureTitle: '配置项目',
+    checkoutTitle: '付款成功，方案已启用。约一分钟即可完成设置：',
     continueGitHub: '使用 GitHub 登录',
     continueGoogle: '使用 Google 登录',
-    copiedKey: '已复制',
+    copied: '已复制',
     copyCommand: '复制命令',
-    copyKey: '复制密钥',
-    copyOnceNotice: '请立即复制此 API 密钥，关闭后不会再次显示。',
+    copyComponents: '复制 components.json',
+    copyEnv: '复制 .env.local',
+    copyOnce: '密钥仅显示一次，请立即复制。',
+    created: '创建于',
     createKey: '创建 API 密钥',
     creatingKey: '创建中...',
     dismiss: '关闭',
+    done: '完成',
     errApiReach: '无法连接 api.platejs.org，请重试。',
-    errorHeading: '账户服务暂不可用',
     errCreateKey: '无法创建 API 密钥。',
     errEnterGithub: '请输入 GitHub 用户名。',
     errInvite: '无法发送 GitHub 组织邀请。',
+    errLink: '无法开始 GitHub 关联，请重试。',
+    errorHeading: '账户服务暂不可用',
     errRevokeKey: '无法撤销 API 密钥。',
     errRevokeSeat: '无法撤销组织席位。',
-    freeTier: '免费方案',
-    googleUnavailableNote: 'Google 登录暂未在 api.platejs.org 上启用。',
-    heading: '账户与组织权限',
-    inviteButton: '发送邀请',
-    inviteLabel: '团队成员 GitHub 用户名',
-    invitePlaceholder: 'GitHub 用户名（例如 octocat）',
-    inviting: '发送中...',
-    keyNameLabel: 'API 密钥名称',
-    keyPlaceholder: '密钥名称（例如 CI 或本地开发）',
+    errSignOut: '退出登录失败，请重试。',
+    expect200: '预期返回 200，并显示你的组织与方案。',
+    googleManagerNote:
+      '你无需 GitHub 账号，输入开发者的 GitHub 用户名即可邀请。',
+    googleUnavailable: 'Google 登录暂未在 api.platejs.org 上启用。',
+    heading: '账户',
+    invite: '邀请',
+    invited: '已邀请',
+    inviteLabel: 'GitHub 用户名',
+    inviting: '邀请中...',
+    keyCreated: '密钥已创建',
+    keyName: '密钥名称',
+    keyPlaceholder: '例如 CI 或本地开发',
     keyScopeAll: '全部权限（skills:read + verify:run）',
+    keyScopeAllShort: '全部权限',
     keyScopeLabel: '密钥权限范围',
     keyScopeSkills: '仅技能与模块（skills:read）',
+    keyScopeSkillsShort: '仅技能与模块',
     keyScopeVerify: '仅 CI 验证（verify:run）',
+    keyScopeVerifyShort: '仅 CI 验证',
+    keysHeading: '组织 API 密钥与 60 秒设置',
+    keysLead: '用于私有注册表与 plate verify。以哈希存储，仅显示一次。',
     lastUsed: '最后使用',
-    linkGitHub: '关联 GitHub（可选）',
+    linkGitHub: '关联 GitHub',
     linkingGitHub: '正在跳转 GitHub...',
     manageBilling: '管理账单',
+    mintFirst: '创建第一个密钥 ↓',
     neverUsed: '从未使用',
-    noKeys: '暂无有效 API 密钥。',
-    noLicenses: '暂未邀请团队成员。',
-    nonGitHubBuyerSeatHint:
-      '你无需拥有 GitHub 账号。直接在下方输入开发者的 GitHub 用户名即可为其开通组织访问权限。',
+    noGithub: '未关联 GitHub',
+    noKeys: '暂无密钥。在上方命名并创建。',
+    noSeats: '暂未邀请开发者。',
     notActive: '未启用',
-    orgSeatsCardLabel: '组织 GitHub 席位',
-    orgSeatsHeading: '组织 GitHub 席位 (plate-plus)',
-    orgSeatsHint:
-      '邀请单一法人组织内的成员加入私有 GitHub 组织（默认自助防滥用上限 25 席，发邮件至 zbeyens@udecode.dev 可免费提高上限）。',
-    orgSeatsRequired:
-      '需要 Pro、Business 或 Founding Plus Teams 权限以邀请组织成员。Founding Plus Personal 覆盖 1 个开发者席位；升级至 Pro 即可获得不限组织席位。',
-    perpetualNote:
-      '即使订阅结束，已安装的 MIT 与复制式代码仍会在你的仓库中永久可用。',
-    proCardLabel: 'Pro 模板与技能',
+    pending: '待发送',
+    preview: '预览',
     retry: '重试',
     revoke: '撤销',
-    signInBuyerNote:
-      '团队负责人、创始人与财务人员可使用 Google 登录管理账单、签发 API 密钥并邀请开发者的 GitHub 用户名，无需个人 GitHub 账号。',
+    seatsCap: (cap: number) =>
+      `每个组织不限开发者人数。为防滥用，席位上限为 ${cap}。`,
+    seatsHeading: '组织 GitHub 席位 (plate-plus)',
+    seatsLead: ['邀请开发者加入私有', 'GitHub 组织。'],
+    seatsTile: '组织 GitHub 席位',
+    signInFounding: 'Founding Plus：请使用购买时的 GitHub 账号。',
     signInHeading: '登录 Plate',
-    signInLead:
-      '已有 Plate Plus 终身买家将自动保留 Founding Plus 终身 Pro 权限（Personal 为 1 个开发者席位，Teams 自动升级为不限组织开发者）。',
+    signInLead: '管理方案、API 密钥与组织 GitHub 席位。',
+    signInManagers: '管理者：使用 Google 即可付款、签发密钥并邀请开发者。',
     signOut: '退出登录',
-    signedInSubtitle: '管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
     signingOut: '正在退出...',
     soloDev: '1 个开发者席位',
-    subtitle:
-      '使用 GitHub 或 Google 登录，管理组织方案、团队 GitHub 席位、账单门户与 API 密钥。',
-    unlimitedDevsCap: '可免费提高上限',
+    soloNote:
+      'Founding Plus Personal 包含 1 个开发者席位（你关联的 GitHub 账号）。升级至 Pro 即可不限组织开发者。',
+    steps: { install: '安装', key: '创建密钥', setup: '复制配置' },
     upgradeBusinessLoyalty: '升级到 Business（享 8 折）',
     upgradeProCredit: '升级到 Pro 组织版（首年减 $299）',
     upgradeProOrg: '升级到 Pro 组织版',
+    upgradeTile: '升级',
     viewPricing: '查看定价',
   },
   en: {
     active: 'Active',
-    apiKeysHeading: 'Org API keys',
-    apiKeysHint:
-      'Authenticates private Pro and Business module and skill registries plus plate verify CI runners. Keys are SHA-256 hashed at rest and shown once.',
-    apiKeysRequired:
-      'Pro, Business, or Founding Plus access is required to issue org API keys.',
-    badge: 'Plate Account',
-    billingCardLabel: 'Billing & checkout',
-    billingDisabled: 'Paid checkout not enabled yet',
-    billingEnabled: 'Stripe billing enabled',
-    businessCardLabel: 'Business security & CI',
-    buyerNoGithubBadge: 'No GitHub required',
-    catalogJumpLink: 'See install commands in Unlocked catalog',
+    addBusiness: 'Add security & CI →',
+    addSelf: '+ Add @',
+    apiKeysTile: 'API keys',
     checkingSession: 'Checking your session on api.platejs.org...',
-    configureTitle: 'Configure your project',
+    checkoutTitle:
+      'Payment received. Your plan is active. Finish setup in about a minute:',
     continueGitHub: 'Continue with GitHub',
     continueGoogle: 'Continue with Google',
-    copiedKey: 'Copied',
-    copyCommand: 'Copy',
-    copyKey: 'Copy key',
-    copyOnceNotice: 'Copy this API key now. It will not be shown again.',
+    copied: 'Copied',
+    copyCommand: 'Copy command',
+    copyComponents: 'Copy components.json',
+    copyEnv: 'Copy .env.local',
+    copyOnce: 'Shown once. Copy it now.',
+    created: 'Created',
     createKey: 'Create API key',
     creatingKey: 'Creating...',
     dismiss: 'Dismiss',
+    done: 'Done',
     errApiReach: 'Could not reach api.platejs.org. Please retry.',
-    errorHeading: 'Account service unavailable',
     errCreateKey: 'Could not create API key.',
     errEnterGithub: 'Enter a GitHub username.',
     errInvite: 'Could not send GitHub org invite.',
+    errLink: 'Could not start GitHub linking. Please retry.',
+    errorHeading: 'Account service unavailable',
     errRevokeKey: 'Could not revoke API key.',
     errRevokeSeat: 'Could not revoke org seat.',
-    freeTier: 'Free tier',
-    googleUnavailableNote:
-      'Google sign-in is not enabled on api.platejs.org yet.',
-    heading: 'Account & org access',
-    inviteButton: 'Send invite',
-    inviteLabel: 'Teammate GitHub username',
-    invitePlaceholder: 'GitHub username (e.g. octocat)',
+    errSignOut: 'Could not sign out. Please retry.',
+    expect200: 'Expect 200 with your org and active tier.',
+    googleManagerNote:
+      'No GitHub account needed for you. Invite your developers by username.',
+    googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
+    heading: 'Account',
+    invite: 'Invite',
+    invited: 'Invited',
+    inviteLabel: 'GitHub username',
     inviting: 'Inviting...',
-    keyNameLabel: 'API key name',
-    keyPlaceholder: 'Key name (e.g. CI or local dev)',
+    keyCreated: 'Key created',
+    keyName: 'Key name',
+    keyPlaceholder: 'e.g. CI or local dev',
     keyScopeAll: 'All scopes (skills:read + verify:run)',
+    keyScopeAllShort: 'All scopes',
     keyScopeLabel: 'API key scope',
     keyScopeSkills: 'Skills & modules only (skills:read)',
+    keyScopeSkillsShort: 'Skills & modules only',
     keyScopeVerify: 'CI verify only (verify:run)',
+    keyScopeVerifyShort: 'CI verify only',
+    keysHeading: 'Org API keys & 60-second setup',
+    keysLead:
+      'Authenticate the private registries and plate verify. Stored hashed, shown once.',
     lastUsed: 'Last used',
-    linkGitHub: 'Link GitHub (optional)',
+    linkGitHub: 'Link GitHub',
     linkingGitHub: 'Redirecting to GitHub...',
     manageBilling: 'Manage billing',
+    mintFirst: 'Mint your first key ↓',
     neverUsed: 'Never used',
-    noKeys: 'No active API keys yet.',
-    noLicenses: 'No teammates invited yet.',
-    nonGitHubBuyerSeatHint:
-      "No GitHub account required for you. Enter your developers' GitHub usernames below to grant org access.",
+    noGithub: 'No GitHub linked',
+    noKeys: 'No keys yet. Name one above and create it.',
+    noSeats: 'No developers invited yet.',
     notActive: 'Not active',
-    orgSeatsCardLabel: 'Org GitHub seats',
-    orgSeatsHeading: 'Org GitHub seats (plate-plus)',
-    orgSeatsHint:
-      'Invite teammates in your single legal entity to the private GitHub org. Self-serve seats default to 25 to prevent abuse; email zbeyens@udecode.dev to raise your cap at no extra fee.',
-    orgSeatsRequired:
-      'Pro, Business, or Founding Plus Teams access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
-    perpetualNote:
-      'Installed MIT and copied code keeps running in your repo forever even if a subscription ends.',
-    proCardLabel: 'Pro templates & skills',
+    pending: 'Pending',
+    preview: 'Preview',
     retry: 'Retry',
     revoke: 'Revoke',
-    signInBuyerNote:
-      "Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates' GitHub usernames without a GitHub account.",
+    seatsCap: (cap: number) =>
+      `Unlimited developers per org. Seats cap at ${cap} to deter abuse.`,
+    seatsHeading: 'Org GitHub seats (plate-plus)',
+    seatsLead: ['Invite developers to the private', 'GitHub org.'],
+    seatsTile: 'Org GitHub seats',
+    signInFounding: 'Founding Plus: use the GitHub account you paid with.',
     signInHeading: 'Sign in to Plate',
-    signInLead:
-      'Existing Plate Plus buyers keep lifetime Founding Plus Pro access. Personal includes 1 developer seat, and Teams includes unlimited org developers.',
+    signInLead: 'Manage your plan, API keys, and org GitHub seats.',
+    signInManagers:
+      'Managers: Google is enough to pay, mint keys, and invite developers.',
     signOut: 'Sign out',
-    signedInSubtitle:
-      'Manage your org plan, team GitHub seats, billing, and API keys.',
     signingOut: 'Signing out...',
     soloDev: '1 developer seat',
-    subtitle:
-      'Sign in with GitHub or Google to manage your org plan, team GitHub seats, billing, and API keys.',
-    unlimitedDevsCap: 'Raise cap on request',
+    soloNote:
+      'Founding Plus Personal covers 1 developer seat: your linked GitHub account. Upgrade to Pro for unlimited org developers.',
+    steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
     upgradeProOrg: 'Upgrade to Pro org',
+    upgradeTile: 'Upgrade',
     viewPricing: 'View pricing',
   },
 } as const;
@@ -291,9 +306,10 @@ function SignInConsentNotice({
 }) {
   return (
     <p
-      className={
-        className ?? 'text-center text-xs leading-relaxed text-muted-foreground'
-      }
+      className={cn(
+        'text-center text-xs leading-relaxed text-muted-foreground',
+        className
+      )}
     >
       {locale === 'cn' ? (
         <>
@@ -340,31 +356,235 @@ function SignInConsentNotice({
   );
 }
 
-function StatusIndicator({
-  active,
-  label,
-}: {
-  active: boolean;
-  label: string;
-}) {
+function StatusDot({ active, label }: { active: boolean; label: string }) {
   return (
     <span
-      className={
-        active
-          ? 'inline-flex items-center gap-1.5 text-sm font-medium text-foreground'
-          : 'inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground'
-      }
+      className={cn(
+        'inline-flex items-center gap-1.5 text-sm font-medium',
+        !active && 'text-muted-foreground'
+      )}
     >
       <span
         aria-hidden
-        className={
-          active
-            ? 'size-1.5 shrink-0 rounded-full bg-emerald-500'
-            : 'size-1.5 shrink-0 rounded-full bg-muted-foreground/40'
-        }
+        className={cn(
+          'size-1.5 rounded-full',
+          active ? 'bg-emerald-500' : 'bg-muted-foreground/40'
+        )}
       />
       {label}
     </span>
+  );
+}
+
+function Tile({
+  children,
+  label,
+}: {
+  children: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1 bg-card p-4">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+function CheckoutBanner({
+  locale,
+  onDismiss,
+  progress,
+}: {
+  locale: AccountLocale;
+  progress: SetupProgress;
+  onDismiss: () => void;
+}) {
+  const t = COPY[locale];
+
+  return (
+    <div
+      className="flex items-start gap-3 rounded-xl border bg-muted/40 p-4"
+      data-slot="account-checkout-banner"
+      role="status"
+    >
+      <CircleCheckIcon className="mt-0.5 size-5 shrink-0 text-emerald-600" />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium">{t.checkoutTitle}</p>
+        <ol className="mt-2 flex flex-col gap-1.5 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+          {SETUP_STEPS.map((step, index) => (
+            <li
+              key={step}
+              className={cn(
+                'inline-flex items-center gap-1.5',
+                !progress[step] && 'text-muted-foreground'
+              )}
+              data-state={progress[step] ? 'done' : 'todo'}
+            >
+              <span className="flex size-5 items-center justify-center rounded-full border bg-background text-xs tabular-nums">
+                {progress[step] ? (
+                  <CheckIcon className="size-3 text-emerald-600" />
+                ) : (
+                  index + 1
+                )}
+              </span>
+              {t.steps[step]}
+              {index < SETUP_STEPS.length - 1 && (
+                <ArrowRightIcon
+                  aria-hidden
+                  className="hidden size-3 text-muted-foreground sm:inline"
+                />
+              )}
+            </li>
+          ))}
+        </ol>
+      </div>
+      <Button
+        aria-label={t.dismiss}
+        onClick={onDismiss}
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+      >
+        <XIcon />
+      </Button>
+    </div>
+  );
+}
+
+function SetupItem({
+  children,
+  index,
+  title,
+}: {
+  children: React.ReactNode;
+  index: number;
+  title: string;
+}) {
+  return (
+    <li className="flex gap-3">
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-background text-xs tabular-nums">
+        {index}
+      </span>
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="font-mono text-xs font-medium">{title}</div>
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function SetupPanel({
+  componentsJson,
+  locale,
+  onCopied,
+  onDone,
+  token,
+}: {
+  componentsJson: string;
+  locale: AccountLocale;
+  token: string;
+  onCopied: () => void;
+  onDone: () => void;
+}) {
+  const t = COPY[locale];
+  const [showJson, setShowJson] = React.useState(false);
+
+  return (
+    <div
+      className="mt-4 rounded-lg border bg-muted/30 p-4"
+      data-slot="account-setup-panel"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <Badge className="gap-1" variant="outline">
+          <CheckIcon className="text-emerald-600" />
+          {t.keyCreated}
+        </Badge>
+        <span className="order-last w-full text-xs text-muted-foreground sm:order-none sm:w-auto sm:flex-1">
+          {t.copyOnce}
+        </span>
+        <Button
+          className="ml-auto sm:ml-0"
+          onClick={onDone}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          {t.done}
+        </Button>
+      </div>
+      <ol className="mt-3 space-y-4">
+        <SetupItem index={1} title=".env.local">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <code
+              className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap [scrollbar-width:none]"
+              title={`PLATE_API_KEY=${token}`}
+            >
+              PLATE_API_KEY=<span>{token}</span>
+            </code>
+            <CopyButton
+              copiedLabel={t.copied}
+              label={t.copyEnv}
+              onCopied={onCopied}
+              text={`PLATE_API_KEY=${token}`}
+              variant="default"
+            />
+          </div>
+        </SetupItem>
+        <SetupItem index={2} title="components.json">
+          <div className="flex flex-col gap-2 sm:flex-row sm:gap-0">
+            <CopyButton
+              className="w-full sm:w-auto sm:rounded-r-none"
+              copiedLabel={t.copied}
+              label={t.copyComponents}
+              onCopied={onCopied}
+              text={componentsJson}
+            />
+            <Button
+              aria-expanded={showJson}
+              className="w-full sm:w-auto sm:rounded-l-none sm:border-l-0"
+              onClick={() => setShowJson((open) => !open)}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t.preview}
+              <ChevronDownIcon
+                className={cn('transition-transform', showJson && 'rotate-180')}
+              />
+            </Button>
+          </div>
+          {showJson && (
+            <pre className="max-h-64 overflow-auto rounded-md border bg-background p-3 font-mono text-xs">
+              {componentsJson}
+            </pre>
+          )}
+        </SetupItem>
+        <SetupItem index={3} title="/whoami">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <code
+              className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-3 py-1.5 font-mono text-xs whitespace-nowrap [scrollbar-width:none]"
+              title={getWhoamiCommand(PLATE_API_URL).replace(
+                '$PLATE_API_KEY',
+                token
+              )}
+            >
+              {getWhoamiCommand(PLATE_API_URL).replace('$PLATE_API_KEY', token)}
+            </code>
+            <CopyButton
+              copiedLabel={t.copied}
+              label={t.copyCommand}
+              onCopied={onCopied}
+              text={getWhoamiCommand(PLATE_API_URL).replace(
+                '$PLATE_API_KEY',
+                token
+              )}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground">{t.expect200}</p>
+        </SetupItem>
+      </ol>
+    </div>
   );
 }
 
@@ -378,22 +598,39 @@ export function AccountPageClient({
   const [authCallbackError, setAuthCallbackError] = React.useState<
     string | null
   >(null);
+  const [checkoutSuccess, setCheckoutSuccess] = React.useState(false);
+  const [setupProgress, setSetupProgress] = React.useState<SetupProgress>({
+    install: false,
+    key: false,
+    setup: false,
+  });
 
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const errorCode = params.get('error');
-    if (!errorCode) return;
+    const isCheckoutSuccess = params.get('checkout') === 'success';
+    if (!errorCode && !isCheckoutSuccess) return;
 
+    const formatted = errorCode
+      ? formatAuthCallbackError(errorCode, locale)
+      : null;
+    queueMicrotask(() => {
+      if (formatted) setAuthCallbackError(formatted);
+      if (isCheckoutSuccess) setCheckoutSuccess(true);
+    });
     params.delete('error');
     params.delete('error_description');
+    params.delete('checkout');
     const nextSearch = params.toString();
     const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
     window.history.replaceState(null, '', nextUrl);
-    const formatted = formatAuthCallbackError(errorCode, locale);
-    queueMicrotask(() => {
-      setAuthCallbackError(formatted);
-    });
   }, [locale]);
+
+  const markSetupStep = React.useCallback((step: SetupStep) => {
+    setSetupProgress((current) =>
+      current[step] ? current : { ...current, [step]: true }
+    );
+  }, []);
 
   const isPostMountTransition = session.revision !== initialRevision;
   const cachedTransitionData =
@@ -405,10 +642,13 @@ export function AccountPageClient({
     <AccountPageContent
       key={session.revision}
       authCallbackError={authCallbackError}
+      checkoutProgress={checkoutSuccess ? setupProgress : null}
       forceFetch={isPostMountTransition}
       initialData={cachedTransitionData}
       locale={locale}
       onClearAuthCallbackError={() => setAuthCallbackError(null)}
+      onDismissCheckout={() => setCheckoutSuccess(false)}
+      onSetupStep={markSetupStep}
       providers={session.providers}
       providersVerified={session.providersVerified}
       sessionRevision={session.revision}
@@ -423,28 +663,33 @@ export function AccountPageClient({
 
 function AccountPageContent({
   authCallbackError,
+  checkoutProgress,
   forceFetch,
   initialData,
   locale,
   onClearAuthCallbackError,
+  onDismissCheckout,
+  onSetupStep,
   providers,
   providersVerified,
   sessionRevision,
   skipInitialFetch,
 }: {
   authCallbackError: string | null;
+  checkoutProgress: SetupProgress | null;
   forceFetch: boolean;
   initialData: AccountResponse | null;
   locale: AccountLocale;
-  onClearAuthCallbackError: () => void;
   providers: AuthProviders;
   providersVerified: boolean;
   sessionRevision: number;
   skipInitialFetch: boolean;
+  onClearAuthCallbackError: () => void;
+  onDismissCheckout: () => void;
+  onSetupStep: (step: SetupStep) => void;
 }) {
   const t = COPY[locale];
   const accountPath = locale === 'cn' ? '/cn/account' : '/account';
-  const pricingPath = locale === 'cn' ? '/cn/pricing' : '/pricing';
 
   const [initialForceFetch] = React.useState(forceFetch);
   const [initialSkipFetch] = React.useState(skipInitialFetch);
@@ -459,6 +704,7 @@ function AccountPageContent({
   });
   const isMountedRef = React.useRef(true);
   const sessionFetchIdRef = React.useRef(0);
+  const keyNameRef = React.useRef<HTMLInputElement>(null);
 
   const [isLinkingGitHub, setIsLinkingGitHub] = React.useState(false);
   const [linkError, setLinkError] = React.useState<string | null>(null);
@@ -484,8 +730,6 @@ function AccountPageContent({
 
   const [isSigningOut, setIsSigningOut] = React.useState(false);
   const [signOutError, setSignOutError] = React.useState<string | null>(null);
-  const { copyToClipboard: copyToken, isCopied: isTokenCopied } =
-    useCopyToClipboard();
 
   const applyFetchedState = React.useCallback(
     (
@@ -636,7 +880,6 @@ function AccountPageContent({
 
   const githubSignInHref = `${PLATE_API_URL}/sign-in?provider=github&returnTo=${encodeURIComponent(accountPath)}`;
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
-  const portalHref = `${PLATE_API_URL}/portal`;
 
   const handleLinkGitHub = async () => {
     setLinkError(null);
@@ -664,11 +907,7 @@ function AccountPageContent({
       }
       if (!result.ok || !result.payload.url) {
         setLinkError(
-          result.payload.error ??
-            result.payload.message ??
-            (locale === 'cn'
-              ? '无法开始 GitHub 关联，请重试。'
-              : 'Could not start GitHub linking. Please retry.')
+          result.payload.error ?? result.payload.message ?? t.errLink
         );
         return;
       }
@@ -703,11 +942,7 @@ function AccountPageContent({
         return;
       }
       if (!result.ok) {
-        setSignOutError(
-          locale === 'cn'
-            ? '退出登录失败，请重试。'
-            : 'Could not sign out. Please retry.'
-        );
+        setSignOutError(t.errSignOut);
         return;
       }
       const markedSignedOut = markAccountSessionSignedOut(sessionRevision);
@@ -737,6 +972,7 @@ function AccountPageContent({
         bodyPayload.scopes = keyScopePreset;
       }
       const result = await requestAccountMutation<{
+        apiKey?: ApiKey;
         error?: string;
         token?: string;
       }>('/api-keys', {
@@ -748,12 +984,38 @@ function AccountPageContent({
         setKeyError(t.errApiReach);
         return;
       }
-      if (!result.ok || !result.payload.token) {
+      const { apiKey, token } = result.payload;
+      if (!result.ok || !token) {
         setKeyError(result.payload.error ?? t.errCreateKey);
         return;
       }
-      setCreatedToken({ token: result.payload.token, userId: ownerUserId });
+      const mintedKey: ApiKey = apiKey ?? {
+        createdAt: new Date().toISOString(),
+        id: `pending:${token.slice(0, 14)}`,
+        keyPrefix: token.slice(0, 14),
+        lastUsedAt: null,
+        name: bodyPayload.name,
+        scopes: bodyPayload.scopes ?? '',
+      };
+      setState((current) =>
+        current.status === 'signed-in' && current.data.user.id === ownerUserId
+          ? {
+              ...current,
+              data: {
+                ...current.data,
+                apiKeys: [
+                  mintedKey,
+                  ...current.data.apiKeys.filter(
+                    (key) => key.id !== mintedKey.id
+                  ),
+                ],
+              },
+            }
+          : current
+      );
+      setCreatedToken({ token, userId: ownerUserId });
       setKeyName('');
+      onSetupStep('key');
       await refreshAccountInPlace();
     } finally {
       setIsCreatingKey(false);
@@ -782,12 +1044,9 @@ function AccountPageContent({
     }
   };
 
-  const handleInviteMember = async (
-    event: React.FormEvent<HTMLFormElement>
-  ) => {
-    event.preventDefault();
+  const inviteMember = async (rawUsername: string) => {
     setInviteError(null);
-    const username = inviteUsername.trim().replace(/^@/, '');
+    const username = rawUsername.trim().replace(/^@/, '');
     if (!username) {
       setInviteError(t.errEnterGithub);
       return;
@@ -836,37 +1095,55 @@ function AccountPageContent({
     }
   };
 
+  const account = state.status === 'signed-in' ? state.data : null;
+  const entitlement = account?.entitlement;
+  const seatActive =
+    state.status === 'signed-in'
+      ? (state.data.orgSeats?.active ?? state.data.licenses.length)
+      : 0;
+  const seatCap =
+    state.status === 'signed-in' ? (state.data.orgSeats?.cap ?? 25) : 0;
+  const showBusinessLoyalty = Boolean(
+    entitlement?.isFoundingPlus &&
+    !entitlement.hasBusinessModules &&
+    entitlement.tier !== 'pro'
+  );
+  const businessLoyaltyHref = showBusinessLoyalty
+    ? getTierCheckoutHref('business')
+    : null;
+  const showProUpgrade = Boolean(
+    entitlement?.isFoundingPlus && !entitlement.unlimitedOrgDevs
+  );
+  const businessActive = Boolean(
+    entitlement?.hasBusinessModules || entitlement?.hasPlateVerifyCi
+  );
+  const githubUsername = account?.user.githubUsername ?? null;
+  const displayName = account ? account.user.name || account.user.email : '';
+  const initials = displayName
+    .split(/\s+/)
+    .map((part) => part.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <div className="container-wrapper">
-      <div className="container max-w-4xl py-10 md:py-16">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div className="min-w-0">
-            <Badge className="mb-3" variant="outline">
-              {t.badge}
-            </Badge>
-            <h1 className="text-3xl font-bold tracking-tight md:text-4xl">
-              {t.heading}
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
-              {state.status === 'signed-in' ? t.signedInSubtitle : t.subtitle}
-            </p>
-          </div>
-          <Button
-            asChild
-            className="shrink-0 self-start sm:self-auto"
-            size="sm"
-            variant="outline"
-          >
-            <Link href={pricingPath}>
+      <div className="container flex max-w-6xl flex-col gap-4 py-8 md:py-12">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
+            {t.heading}
+          </h1>
+          <Button asChild size="sm" variant="outline">
+            <Link href={hrefWithLocale('/pricing', locale)}>
               {t.viewPricing}
-              <ArrowRightIcon className="size-3.5" />
+              <ArrowRightIcon />
             </Link>
           </Button>
         </div>
 
         {authCallbackError && (
           <div
-            className="mt-6 flex items-start justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+            className="flex items-start justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive"
             data-slot="account-auth-error"
             role="alert"
           >
@@ -884,174 +1161,161 @@ function AccountPageContent({
         )}
 
         {state.status === 'loading' && (
-          <div className="mt-8 rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+          <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
             {t.checkingSession}
           </div>
         )}
 
         {state.status === 'signed-out' && (
           <div
-            className="mt-8 rounded-xl border bg-card p-6"
+            className="mx-auto mt-4 flex w-full max-w-[400px] flex-col gap-3 rounded-xl border bg-card p-6"
             data-slot="account-signin-card"
           >
-            <div className="grid gap-6 md:grid-cols-[1fr_280px] md:items-center">
-              <div>
-                <h2 className="text-lg font-semibold tracking-tight">
-                  {t.signInHeading}
-                </h2>
-                <p className="mt-2 text-sm text-muted-foreground">
-                  {t.signInBuyerNote}
-                </p>
-                <p className="mt-3 text-sm text-muted-foreground">
-                  {t.signInLead}
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2.5">
-                <Button asChild className="w-full" size="default">
-                  <a href={githubSignInHref}>
-                    <Icons.gitHub className="size-4" />
-                    {t.continueGitHub}
-                  </a>
+            <div className="text-center">
+              <h2 className="text-lg font-semibold tracking-tight">
+                {t.signInHeading}
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t.signInLead}
+              </p>
+            </div>
+            <Button asChild className="w-full">
+              <a href={githubSignInHref}>
+                <Icons.gitHub />
+                {t.continueGitHub}
+              </a>
+            </Button>
+            {state.providers.google ? (
+              <Button asChild className="w-full" variant="outline">
+                <a href={googleSignInHref}>
+                  <Icons.google />
+                  {t.continueGoogle}
+                </a>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  className="w-full"
+                  disabled
+                  title={t.googleUnavailable}
+                  type="button"
+                  variant="outline"
+                >
+                  <Icons.google />
+                  {t.continueGoogle}
                 </Button>
-
-                {state.providers.google ? (
-                  <Button
-                    asChild
-                    className="w-full"
-                    size="default"
-                    variant="outline"
-                  >
-                    <a href={googleSignInHref}>
-                      <Icons.google className="size-4" />
-                      {t.continueGoogle}
-                    </a>
-                  </Button>
-                ) : (
-                  <Button
-                    className="w-full"
-                    disabled
-                    size="default"
-                    title={t.googleUnavailableNote}
-                    type="button"
-                    variant="outline"
-                  >
-                    <Icons.google className="size-4" />
-                    {t.continueGoogle}
-                  </Button>
-                )}
-
-                {!state.providers.google && (
-                  <p className="text-xs text-muted-foreground">
-                    {t.googleUnavailableNote}
-                  </p>
-                )}
-
-                <SignInConsentNotice locale={locale} />
-              </div>
+                <p className="text-center text-xs text-muted-foreground">
+                  {t.googleUnavailable}
+                </p>
+              </>
+            )}
+            <SignInConsentNotice locale={locale} />
+            <div className="space-y-1 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
+              <p>{t.signInManagers}</p>
+              <p>{t.signInFounding}</p>
             </div>
           </div>
         )}
 
         {state.status === 'error' && (
           <div
-            className="mt-8 rounded-xl border bg-card p-6"
+            className="mx-auto mt-4 flex w-full max-w-[400px] flex-col gap-3 rounded-xl border bg-card p-6"
             data-slot="account-error-card"
             role="alert"
           >
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-3.5">
-              <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-muted-foreground">
-                <CloudOffIcon aria-hidden className="size-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-base font-semibold tracking-tight">
-                  {t.errorHeading}
-                </h2>
-                <p className="mt-1 text-sm text-pretty text-muted-foreground">
-                  {state.error}
-                </p>
-                <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                  <Button
-                    className="max-sm:h-9"
-                    onClick={() => void loadAccount()}
-                    size="sm"
-                    type="button"
-                  >
-                    <RefreshCwIcon className="size-3.5" />
-                    {t.retry}
-                  </Button>
-                  <Button
-                    asChild
-                    className="max-sm:h-9"
-                    size="sm"
-                    variant="outline"
-                  >
-                    <a href={githubSignInHref}>
-                      <Icons.gitHub className="size-3.5" />
-                      {t.continueGitHub}
-                    </a>
-                  </Button>
-                  {!providersVerified || providers.google ? (
-                    <Button
-                      asChild
-                      className="max-sm:h-9"
-                      size="sm"
-                      variant="outline"
-                    >
-                      <a href={googleSignInHref}>
-                        <Icons.google className="size-3.5" />
-                        {t.continueGoogle}
-                      </a>
-                    </Button>
-                  ) : (
-                    <Button
-                      className="max-sm:h-9"
-                      disabled
-                      size="sm"
-                      title={t.googleUnavailableNote}
-                      type="button"
-                      variant="outline"
-                    >
-                      <Icons.google className="size-3.5" />
-                      {t.continueGoogle}
-                    </Button>
-                  )}
-                </div>
-                <SignInConsentNotice
-                  className="mt-3 text-center text-xs leading-relaxed text-muted-foreground sm:text-left"
-                  locale={locale}
-                />
-              </div>
+            <div className="text-center">
+              <h2 className="text-lg font-semibold tracking-tight">
+                {t.errorHeading}
+              </h2>
+              <p className="mt-1 text-sm text-pretty text-muted-foreground">
+                {state.error}
+              </p>
             </div>
+            <Button
+              className="w-full"
+              onClick={() => void loadAccount()}
+              type="button"
+            >
+              <RefreshCwIcon />
+              {t.retry}
+            </Button>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <Button asChild size="sm" variant="outline">
+                <a href={githubSignInHref}>
+                  <Icons.gitHub />
+                  {t.continueGitHub}
+                </a>
+              </Button>
+              {!providersVerified || providers.google ? (
+                <Button asChild size="sm" variant="outline">
+                  <a href={googleSignInHref}>
+                    <Icons.google />
+                    {t.continueGoogle}
+                  </a>
+                </Button>
+              ) : (
+                <Button
+                  disabled
+                  size="sm"
+                  title={t.googleUnavailable}
+                  type="button"
+                  variant="outline"
+                >
+                  <Icons.google />
+                  {t.continueGoogle}
+                </Button>
+              )}
+            </div>
+            <SignInConsentNotice locale={locale} />
           </div>
         )}
 
-        {state.status === 'signed-in' && (
-          <div className="mt-8 flex flex-col gap-6">
-            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0 flex-1 basis-64">
+        {account && entitlement && (
+          <>
+            {checkoutProgress && (
+              <CheckoutBanner
+                locale={locale}
+                onDismiss={onDismissCheckout}
+                progress={{
+                  ...checkoutProgress,
+                  key: checkoutProgress.key || account.apiKeys.length > 0,
+                }}
+              />
+            )}
+
+            <section className="overflow-hidden rounded-xl border bg-card">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-5">
+                <Avatar className="size-11 border">
+                  {account.user.image && (
+                    <AvatarImage alt="" src={account.user.image} />
+                  )}
+                  <AvatarFallback className="font-semibold text-foreground">
+                    {initials}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1 basis-48">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="min-w-0 text-lg font-semibold tracking-tight break-words">
-                      {state.data.user.name || state.data.user.email}
+                    <h2 className="text-lg font-semibold tracking-tight break-words">
+                      {displayName}
                     </h2>
                     <Badge variant="secondary">
-                      {PLAN_LABELS[state.data.entitlement.tier]}
+                      {PLAN_LABELS[entitlement.tier]}
                     </Badge>
-                    {!state.data.user.githubUsername && (
-                      <Badge variant="outline">{t.buyerNoGithubBadge}</Badge>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                    <span className="break-all">
+                      {githubUsername ? `@${githubUsername}` : 'Google'} ·{' '}
+                      {account.user.email}
+                    </span>
+                    {!githubUsername && (
+                      <Badge className="font-normal" variant="outline">
+                        {t.noGithub}
+                      </Badge>
                     )}
                   </div>
-                  <p className="mt-1 text-sm break-words text-muted-foreground">
-                    {state.data.user.githubUsername
-                      ? `@${state.data.user.githubUsername} · `
-                      : ''}
-                    {state.data.user.email}
-                  </p>
                 </div>
-
                 <div className="flex flex-wrap items-center gap-2">
-                  {!state.data.user.githubUsername && (
+                  {!githubUsername && (
                     <Button
                       data-slot="link-github-button"
                       disabled={isLinkingGitHub}
@@ -1060,16 +1324,15 @@ function AccountPageContent({
                       type="button"
                       variant="outline"
                     >
-                      <Link2Icon className="size-3.5" />
+                      <Link2Icon />
                       {isLinkingGitHub ? t.linkingGitHub : t.linkGitHub}
                     </Button>
                   )}
-                  {state.data.hasStripeCustomer && state.data.stripeEnabled && (
+                  {account.hasStripeCustomer && account.stripeEnabled && (
                     <Button asChild size="sm" variant="outline">
-                      <a href={portalHref}>
-                        <CreditCardIcon className="size-3.5" />
+                      <a href={`${PLATE_API_URL}/portal`}>
+                        <CreditCardIcon />
                         {t.manageBilling}
-                        <ArrowUpRightIcon className="size-3.5" />
                       </a>
                     </Button>
                   )}
@@ -1080,409 +1343,387 @@ function AccountPageContent({
                     type="button"
                     variant="outline"
                   >
-                    <LogOutIcon className="size-3.5" />
+                    <LogOutIcon />
                     {isSigningOut ? t.signingOut : t.signOut}
                   </Button>
                 </div>
               </div>
-              {state.data.entitlement.isFoundingPlus &&
-                (!state.data.entitlement.unlimitedOrgDevs ||
-                  (!state.data.entitlement.hasBusinessModules &&
-                    state.data.entitlement.tier !== 'pro')) && (
-                  <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
-                    {!state.data.entitlement.hasBusinessModules &&
-                      state.data.entitlement.tier !== 'pro' && (
-                        <Button asChild size="sm">
-                          <a href={getTierCheckoutHref('business')}>
-                            {t.upgradeBusinessLoyalty}
-                            <ArrowUpRightIcon className="size-3.5" />
-                          </a>
-                        </Button>
-                      )}
-                    {!state.data.entitlement.unlimitedOrgDevs && (
-                      <Button asChild size="sm" variant="outline">
-                        <a href={getTierCheckoutHref('pro')}>
-                          {(state.data.entitlement.proUpgradeCreditUsd ?? 0) > 0
-                            ? t.upgradeProCredit
-                            : t.upgradeProOrg}
-                          <ArrowUpRightIcon className="size-3.5" />
-                        </a>
-                      </Button>
-                    )}
-                  </div>
-                )}
-              {linkError && (
-                <p className="mt-2 text-xs text-destructive" role="alert">
-                  {linkError}
-                </p>
-              )}
-              {signOutError && (
-                <p className="mt-2 text-xs text-destructive" role="alert">
-                  {signOutError}
-                </p>
-              )}
 
-              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:mt-5 sm:gap-3 sm:border-t sm:pt-5 lg:grid-cols-4">
-                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
-                  <div className="text-xs text-muted-foreground">
-                    {t.proCardLabel}
-                  </div>
-                  <StatusIndicator
-                    active={state.data.entitlement.hasProBlueprints}
-                    label={
-                      state.data.entitlement.hasProBlueprints
-                        ? t.active
-                        : t.notActive
-                    }
-                  />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
-                  <div className="text-xs text-muted-foreground">
-                    {t.businessCardLabel}
-                  </div>
-                  <StatusIndicator
-                    active={
-                      state.data.entitlement.hasBusinessModules ||
-                      state.data.entitlement.hasPlateVerifyCi
-                    }
-                    label={
-                      state.data.entitlement.hasBusinessModules ||
-                      state.data.entitlement.hasPlateVerifyCi
-                        ? t.active
-                        : t.notActive
-                    }
-                  />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
-                  <div className="text-xs text-muted-foreground">
-                    {t.orgSeatsCardLabel}
-                  </div>
-                  <div className="text-sm font-medium">
-                    {state.data.entitlement.unlimitedOrgDevs ? (
-                      <div className="flex flex-wrap items-baseline gap-x-1.5">
-                        <span className="tabular-nums">
-                          {state.data.orgSeats?.active ??
-                            state.data.licenses.length}{' '}
-                          / {state.data.orgSeats?.cap ?? 25}
-                        </span>
-                        <span className="text-xs font-normal text-muted-foreground">
-                          {t.unlimitedDevsCap}
-                        </span>
-                      </div>
-                    ) : state.data.entitlement.hasProBlueprints ? (
-                      t.soloDev
-                    ) : (
-                      <span className="text-muted-foreground">
-                        {t.freeTier}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="flex min-w-0 flex-col gap-1 rounded-lg border bg-muted/30 p-3 sm:p-3.5">
-                  <div className="text-xs text-muted-foreground">
-                    {t.billingCardLabel}
-                  </div>
-                  <div
-                    className={
-                      state.data.stripeEnabled
-                        ? 'text-sm font-medium text-foreground'
-                        : 'text-sm font-medium text-muted-foreground'
-                    }
-                  >
-                    {state.data.stripeEnabled
-                      ? t.billingEnabled
-                      : t.billingDisabled}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            <UnlockedCatalog
-              apiUrl={PLATE_API_URL}
-              entitlement={state.data.entitlement}
-              locale={locale}
-              pricingPath={pricingPath}
-            />
-
-            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none">
-              <div className="flex items-center gap-2">
-                <KeyRoundIcon className="size-4 text-muted-foreground" />
-                <h2 className="text-base font-semibold tracking-tight">
-                  {t.apiKeysHeading}
-                </h2>
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t.apiKeysHint}
-              </p>
-
-              {visibleCreatedToken && (
-                <div className="mt-4 rounded-lg border border-foreground/20 bg-muted/40 p-4">
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <p className="text-xs font-medium text-foreground">
-                        {t.copyOnceNotice}
-                      </p>
-                      <code className="mt-1 block font-mono text-xs break-all text-foreground">
-                        {visibleCreatedToken}
-                      </code>
-                    </div>
-                    <Button
-                      className="shrink-0"
-                      onClick={() => copyToken(visibleCreatedToken)}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      {isTokenCopied ? (
-                        <CheckIcon className="size-3.5" />
-                      ) : (
-                        <CopyIcon className="size-3.5" />
-                      )}
-                      {isTokenCopied ? t.copiedKey : t.copyKey}
-                    </Button>
-                  </div>
-                </div>
-              )}
-
-              {state.data.entitlement.hasProBlueprints ? (
-                <>
-                  <form
-                    className="mt-4 flex flex-col gap-2 sm:flex-row"
-                    onSubmit={(event) => void handleCreateKey(event)}
-                  >
-                    <Input
-                      aria-label={t.keyNameLabel}
-                      className="pointer-coarse:text-base"
-                      maxLength={64}
-                      onChange={(event) => setKeyName(event.target.value)}
-                      placeholder={t.keyPlaceholder}
-                      value={keyName}
-                    />
-                    {state.data.entitlement.hasPlateVerifyCi && (
-                      <Select
-                        onValueChange={(value) =>
-                          setKeyScopePreset(value as ApiKeyScopePreset)
-                        }
-                        value={keyScopePreset}
-                      >
-                        <SelectTrigger
-                          aria-label={t.keyScopeLabel}
-                          className="w-full min-w-0 shrink-0 text-sm sm:w-auto [&_[data-slot=select-value]]:truncate"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="skills:read,verify:run">
-                            {t.keyScopeAll}
-                          </SelectItem>
-                          <SelectItem value="skills:read">
-                            {t.keyScopeSkills}
-                          </SelectItem>
-                          <SelectItem value="verify:run">
-                            {t.keyScopeVerify}
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    )}
-                    <Button
-                      className="shrink-0"
-                      disabled={isCreatingKey}
-                      type="submit"
-                    >
-                      {isCreatingKey ? t.creatingKey : t.createKey}
-                    </Button>
-                  </form>
-                  {keyError && (
-                    <p className="mt-2 text-xs text-destructive">{keyError}</p>
-                  )}
-
-                  <div className="mt-4 divide-y rounded-lg border">
-                    {state.data.apiKeys.length === 0 ? (
-                      <p className="p-4 text-sm text-muted-foreground">
-                        {t.noKeys}
-                      </p>
-                    ) : (
-                      state.data.apiKeys.map((key) => (
-                        <div
-                          key={key.id}
-                          className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-medium">
-                                {key.name}
-                              </span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground/85">
-                                {key.keyPrefix}...
-                              </code>
-                            </div>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              {locale === 'cn' ? '权限' : 'Scopes'}:{' '}
-                              {key.scopes
-                                .split(',')
-                                .map((scope) => scope.trim())
-                                .filter(Boolean)
-                                .join(', ')}{' '}
-                              · {locale === 'cn' ? '创建于' : 'Created'}{' '}
-                              {formatDate(key.createdAt, locale)} · {t.lastUsed}
-                              :{' '}
-                              {key.lastUsedAt
-                                ? formatDate(key.lastUsedAt, locale)
-                                : t.neverUsed}
-                            </p>
-                          </div>
-                          <Button
-                            className="self-start max-sm:-ml-2.5 sm:self-auto"
-                            disabled={revokingKeyId === key.id}
-                            onClick={() => void handleRevokeKey(key.id)}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                          >
-                            <Trash2Icon className="size-3.5" />
-                            {t.revoke}
-                          </Button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-
-                  <div className="mt-4 rounded-lg border bg-muted/30 p-3.5 text-xs">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                      <p className="font-medium text-foreground">
-                        {t.configureTitle}
-                      </p>
-                      <a
-                        className="inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                        href="#unlocked-catalog"
-                      >
-                        {t.catalogJumpLink}
-                        <ArrowUpIcon aria-hidden className="size-3" />
+              {(businessLoyaltyHref || showProUpgrade) && (
+                <div className="flex flex-wrap gap-2 px-5 pb-4">
+                  {businessLoyaltyHref && (
+                    <Button asChild size="sm">
+                      <a href={businessLoyaltyHref}>
+                        {t.upgradeBusinessLoyalty}
+                        <ArrowUpRightIcon />
                       </a>
-                    </div>
-                    <p className="mt-1 leading-relaxed text-muted-foreground">
-                      {locale === 'cn' ? (
-                        <>
-                          在 <CodeToken>.env.local</CodeToken> 中设置{' '}
-                          <CodeToken>PLATE_API_KEY</CodeToken>，然后使用{' '}
-                          <CodeToken>/whoami</CodeToken> 验证密钥与当前权限：
-                        </>
-                      ) : (
-                        <>
-                          Set <CodeToken>PLATE_API_KEY</CodeToken> in{' '}
-                          <CodeToken>.env.local</CodeToken> and verify your key
-                          and active tier with <CodeToken>/whoami</CodeToken>:
-                        </>
-                      )}
-                    </p>
-                    <CopyableCommandBar
-                      className="mt-2 bg-background hover:bg-muted/40"
-                      command={getWhoamiCommand(PLATE_API_URL)}
-                      copiedLabel={t.copiedKey}
-                      copyLabel={t.copyCommand}
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-                  {t.apiKeysRequired}
+                    </Button>
+                  )}
+                  {showProUpgrade && (
+                    <Button asChild size="sm" variant="outline">
+                      <a href={getTierCheckoutHref('pro')}>
+                        {(entitlement.proUpgradeCreditUsd ?? 0) > 0
+                          ? t.upgradeProCredit
+                          : t.upgradeProOrg}
+                        <ArrowUpRightIcon />
+                      </a>
+                    </Button>
+                  )}
                 </div>
               )}
-            </section>
-
-            <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:border-t max-sm:bg-transparent max-sm:px-0 max-sm:pt-6 max-sm:pb-0 max-sm:shadow-none">
-              <div className="flex items-center gap-2">
-                <UserPlusIcon className="size-4 text-muted-foreground" />
-                <h2 className="text-base font-semibold tracking-tight">
-                  {t.orgSeatsHeading}
-                </h2>
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t.orgSeatsHint}
-              </p>
-              {!state.data.user.githubUsername && (
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  {t.nonGitHubBuyerSeatHint}
+              {(linkError || signOutError) && (
+                <p className="px-5 pb-3 text-xs text-destructive" role="alert">
+                  {linkError ?? signOutError}
                 </p>
               )}
 
-              {state.data.entitlement.unlimitedOrgDevs ? (
-                <>
-                  <form
-                    className="mt-4 flex flex-col gap-2 sm:flex-row"
-                    onSubmit={(event) => void handleInviteMember(event)}
-                  >
-                    <Input
-                      aria-label={t.inviteLabel}
-                      className="pointer-coarse:text-base"
-                      onChange={(event) =>
-                        setInviteUsername(event.target.value)
-                      }
-                      placeholder={t.invitePlaceholder}
-                      value={inviteUsername}
-                    />
-                    <Button
-                      className="shrink-0"
-                      disabled={isInviting}
-                      type="submit"
-                    >
-                      {isInviting ? t.inviting : t.inviteButton}
-                    </Button>
-                  </form>
-                  {inviteError && (
-                    <p className="mt-2 text-xs text-destructive">
-                      {inviteError}
-                    </p>
-                  )}
-
-                  <div className="mt-4 divide-y rounded-lg border">
-                    {state.data.licenses.length === 0 ? (
-                      <p className="p-4 text-sm text-muted-foreground">
-                        {t.noLicenses}
-                      </p>
-                    ) : (
-                      state.data.licenses.map((lic) => (
-                        <div
-                          key={lic.id}
-                          className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                        >
-                          <div>
-                            <div className="text-sm font-medium">
-                              @{lic.githubUsername}
-                            </div>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              {locale === 'cn' ? '邀请于' : 'Invited'}{' '}
-                              {formatDate(lic.invitationSentAt, locale)}
-                            </p>
-                          </div>
-                          <Button
-                            className="self-start max-sm:-ml-2.5 sm:self-auto"
-                            disabled={revokingLicenseId === lic.id}
-                            onClick={() => void handleRevokeLicense(lic.id)}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                          >
-                            <Trash2Icon className="size-3.5" />
-                            {t.revoke}
-                          </Button>
-                        </div>
-                      ))
+              <div className="grid grid-cols-2 gap-px border-t bg-border md:grid-cols-4">
+                {entitlement.hasProBlueprints ? (
+                  <Tile label={t.apiKeysTile}>
+                    <span className="text-sm font-medium tabular-nums">
+                      {account.apiKeys.length}
+                    </span>
+                    {account.apiKeys.length === 0 && (
+                      <button
+                        className="w-fit cursor-pointer text-left text-xs text-muted-foreground hover:text-foreground"
+                        onClick={() => keyNameRef.current?.focus()}
+                        type="button"
+                      >
+                        {t.mintFirst}
+                      </button>
                     )}
-                  </div>
-                </>
-              ) : (
-                <div className="mt-4 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-                  {t.orgSeatsRequired}
-                </div>
-              )}
+                  </Tile>
+                ) : (
+                  <a
+                    className="flex min-w-0 flex-col gap-1 bg-primary p-4 text-primary-foreground hover:bg-primary/90"
+                    href="#upgrade"
+                  >
+                    <span className="text-xs opacity-70">{t.upgradeTile}</span>
+                    <span className="text-sm font-medium">
+                      {PRO_CTA_LABEL[locale]}
+                    </span>
+                    <span className="text-xs opacity-70">$1,490/yr →</span>
+                  </a>
+                )}
+                <Tile label="Pro">
+                  <StatusDot
+                    active={entitlement.hasProBlueprints}
+                    label={
+                      entitlement.hasProBlueprints ? t.active : t.notActive
+                    }
+                  />
+                </Tile>
+                <Tile label="Business">
+                  <StatusDot
+                    active={businessActive}
+                    label={businessActive ? t.active : t.notActive}
+                  />
+                  {!businessActive && entitlement.hasProBlueprints && (
+                    <Link
+                      className="w-fit text-xs text-muted-foreground hover:text-foreground"
+                      href={hrefWithLocale(
+                        '/pricing#business-deliverables',
+                        locale
+                      )}
+                    >
+                      {t.addBusiness}
+                    </Link>
+                  )}
+                </Tile>
+                <Tile label={t.seatsTile}>
+                  <span
+                    className={cn(
+                      'text-sm font-medium tabular-nums',
+                      !entitlement.unlimitedOrgDevs && 'text-muted-foreground'
+                    )}
+                  >
+                    {entitlement.hasProBlueprints &&
+                    !entitlement.unlimitedOrgDevs
+                      ? t.soloDev
+                      : `${seatActive} / ${seatCap}`}
+                  </span>
+                </Tile>
+              </div>
             </section>
 
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <ShieldCheckIcon className="size-3.5 shrink-0" />
-              <span>{t.perpetualNote}</span>
-            </div>
-          </div>
+            {entitlement.hasProBlueprints ? (
+              <>
+                <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+                  <section className="rounded-xl border bg-card p-5" id="keys">
+                    <h2 className="text-base font-semibold tracking-tight">
+                      {t.keysHeading}
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      {t.keysLead}
+                    </p>
+                    <form
+                      className="mt-4 flex flex-col gap-2 sm:flex-row"
+                      onSubmit={(event) => void handleCreateKey(event)}
+                    >
+                      <Input
+                        ref={keyNameRef}
+                        aria-label={t.keyName}
+                        className="pointer-coarse:text-base"
+                        id="key-name"
+                        maxLength={64}
+                        onChange={(event) => setKeyName(event.target.value)}
+                        placeholder={t.keyPlaceholder}
+                        value={keyName}
+                      />
+                      {entitlement.hasPlateVerifyCi && (
+                        <Select
+                          onValueChange={(value) =>
+                            setKeyScopePreset(value as ApiKeyScopePreset)
+                          }
+                          value={keyScopePreset}
+                        >
+                          <SelectTrigger
+                            aria-label={t.keyScopeLabel}
+                            className="w-full min-w-0 shrink-0 sm:w-44"
+                          >
+                            <SelectValue>
+                              {keyScopePreset === 'skills:read,verify:run'
+                                ? t.keyScopeAllShort
+                                : keyScopePreset === 'skills:read'
+                                  ? t.keyScopeSkillsShort
+                                  : t.keyScopeVerifyShort}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="skills:read,verify:run">
+                              {t.keyScopeAll}
+                            </SelectItem>
+                            <SelectItem value="skills:read">
+                              {t.keyScopeSkills}
+                            </SelectItem>
+                            <SelectItem value="verify:run">
+                              {t.keyScopeVerify}
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                      <Button
+                        className="shrink-0"
+                        disabled={isCreatingKey}
+                        type="submit"
+                      >
+                        {isCreatingKey ? t.creatingKey : t.createKey}
+                      </Button>
+                    </form>
+                    {keyError && (
+                      <p className="mt-2 text-xs text-destructive">
+                        {keyError}
+                      </p>
+                    )}
+
+                    {visibleCreatedToken && (
+                      <SetupPanel
+                        componentsJson={getComponentsJsonSnippet(
+                          PLATE_API_URL,
+                          entitlement.hasBusinessModules
+                        )}
+                        locale={locale}
+                        onCopied={() => onSetupStep('setup')}
+                        onDone={() => setCreatedToken(null)}
+                        token={visibleCreatedToken}
+                      />
+                    )}
+
+                    <ul className="mt-4 divide-y rounded-lg border">
+                      {account.apiKeys.length === 0 ? (
+                        <li className="p-4 text-sm text-muted-foreground">
+                          {t.noKeys}
+                        </li>
+                      ) : (
+                        account.apiKeys.map((key) => (
+                          <li
+                            key={key.id}
+                            className="flex items-center gap-2 py-2 pr-2 pl-3"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-medium">
+                                  {key.name}
+                                </span>
+                                <code className="font-mono text-xs text-muted-foreground">
+                                  {key.keyPrefix}...
+                                </code>
+                                {entitlement.hasPlateVerifyCi && key.scopes && (
+                                  <Badge
+                                    className="font-mono font-normal"
+                                    variant="outline"
+                                  >
+                                    {key.scopes}
+                                  </Badge>
+                                )}
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                {t.created} {formatDate(key.createdAt, locale)}{' '}
+                                · {t.lastUsed}:{' '}
+                                {key.lastUsedAt
+                                  ? formatDate(key.lastUsedAt, locale)
+                                  : t.neverUsed}
+                              </p>
+                            </div>
+                            <Button
+                              disabled={
+                                revokingKeyId === key.id ||
+                                key.id.startsWith('pending:')
+                              }
+                              onClick={() => void handleRevokeKey(key.id)}
+                              size="sm"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Trash2Icon />
+                              {t.revoke}
+                            </Button>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                  </section>
+
+                  <section
+                    className={cn(
+                      'rounded-xl border bg-card p-5',
+                      !githubUsername &&
+                        entitlement.unlimitedOrgDevs &&
+                        'max-lg:order-first'
+                    )}
+                    id="seats"
+                  >
+                    <h2 className="text-base font-semibold tracking-tight">
+                      {t.seatsHeading}
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                      {t.seatsLead[0]}{' '}
+                      <code className="font-mono text-xs whitespace-nowrap text-foreground">
+                        plate-plus
+                      </code>{' '}
+                      {t.seatsLead[1]}
+                    </p>
+
+                    {entitlement.unlimitedOrgDevs ? (
+                      <>
+                        <form
+                          className="mt-4 flex gap-2"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void inviteMember(inviteUsername);
+                          }}
+                        >
+                          <div className="relative min-w-0 flex-1">
+                            <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">
+                              @
+                            </span>
+                            <Input
+                              aria-label={t.inviteLabel}
+                              className="pl-7 pointer-coarse:text-base"
+                              onChange={(event) =>
+                                setInviteUsername(event.target.value)
+                              }
+                              placeholder={t.inviteLabel}
+                              value={inviteUsername}
+                            />
+                          </div>
+                          <Button
+                            className="shrink-0"
+                            disabled={isInviting}
+                            type="submit"
+                            variant={githubUsername ? 'outline' : 'default'}
+                          >
+                            {isInviting ? t.inviting : t.invite}
+                          </Button>
+                        </form>
+                        {!githubUsername && (
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {t.googleManagerNote}
+                          </p>
+                        )}
+                        {inviteError && (
+                          <p className="mt-2 text-xs text-destructive">
+                            {inviteError}
+                          </p>
+                        )}
+                        <ul className="mt-4 divide-y rounded-lg border">
+                          {account.licenses.length === 0 ? (
+                            <li className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm text-muted-foreground">
+                              {t.noSeats}
+                              {githubUsername && (
+                                <Button
+                                  disabled={isInviting}
+                                  onClick={() =>
+                                    void inviteMember(githubUsername)
+                                  }
+                                  size="sm"
+                                  type="button"
+                                  variant="outline"
+                                >
+                                  {t.addSelf}
+                                  {githubUsername}
+                                </Button>
+                              )}
+                            </li>
+                          ) : (
+                            account.licenses.map((lic) => (
+                              <li
+                                key={lic.id}
+                                className="flex items-center justify-between gap-2 py-2.5 pr-2 pl-3"
+                              >
+                                <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                                  <span className="min-w-0 truncate text-sm font-medium">
+                                    @{lic.githubUsername}
+                                  </span>
+                                  <Badge
+                                    className="w-fit shrink-0 font-normal"
+                                    variant="outline"
+                                  >
+                                    {lic.invitationSentAt
+                                      ? `${t.invited} ${formatDate(lic.invitationSentAt, locale)}`
+                                      : t.pending}
+                                  </Badge>
+                                </div>
+                                <Button
+                                  disabled={revokingLicenseId === lic.id}
+                                  onClick={() =>
+                                    void handleRevokeLicense(lic.id)
+                                  }
+                                  size="sm"
+                                  type="button"
+                                  variant="ghost"
+                                >
+                                  <Trash2Icon />
+                                  {t.revoke}
+                                </Button>
+                              </li>
+                            ))
+                          )}
+                        </ul>
+                        <p className="mt-3 text-xs text-muted-foreground">
+                          {t.seatsCap(seatCap)}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="mt-4 rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+                        {t.soloNote}
+                      </p>
+                    )}
+                  </section>
+                </div>
+
+                <UnlockedCatalog
+                  apiKeyCount={account.apiKeys.length}
+                  apiUrl={PLATE_API_URL}
+                  entitlement={entitlement}
+                  locale={locale}
+                  onInstallCopied={() => onSetupStep('install')}
+                />
+              </>
+            ) : (
+              <UpgradeCard locale={locale} />
+            )}
+          </>
         )}
       </div>
     </div>
