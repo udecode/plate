@@ -193,6 +193,7 @@ const COPY = {
         inProgress: '开发中（尚未原生化）',
         subtitle:
           '随 Space 单仓包含在 Pro 中（apps/desktop 基于 Electron 45.7，apps/mobile 基于 Expo SDK 58）。',
+        tryDownload: '扫码配对与下载页',
       },
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
@@ -368,6 +369,7 @@ const COPY = {
         inProgress: 'In progress (not yet native)',
         subtitle:
           'Included in Pro inside the Space monorepo (apps/desktop on Electron 45.7 and apps/mobile on Expo SDK 58).',
+        tryDownload: 'QR pair & downloads',
       },
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
@@ -696,11 +698,22 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
           className="mt-4 rounded-xl border bg-muted/30 p-5"
           data-slot="space-native-preview-scope"
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-sm font-semibold tracking-tight text-foreground">
-              {t.nativeScope.heading}
-            </h4>
-            <LabelPill label={t.earlyPreview} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-sm font-semibold tracking-tight text-foreground">
+                {t.nativeScope.heading}
+              </h4>
+              <LabelPill label={t.earlyPreview} />
+            </div>
+            <a
+              className={cn(QUIET_LINK, 'text-xs')}
+              href="https://space.platejs.org/download"
+              rel="noreferrer"
+              target="_blank"
+            >
+              {t.nativeScope.tryDownload}
+              <ArrowUpRightIcon aria-hidden className="size-3.5" />
+            </a>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {t.nativeScope.subtitle}
