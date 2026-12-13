@@ -5,7 +5,6 @@ import * as React from 'react';
 
 import {
   createPreviewPages,
-  createSinkPages,
   preloadCreatePreviewPage,
 } from '@/__registry__/create-preview';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
@@ -162,14 +161,17 @@ function PreviewContentFallback() {
   return (
     <div
       aria-busy="true"
-      className="min-h-screen bg-muted/40 p-4 sm:p-5 dark:bg-background"
+      className="flex min-h-screen flex-col bg-background p-4 sm:p-6"
     >
-      <div className="mx-auto flex max-w-[1520px] flex-col gap-4">
-        <div className="h-11 rounded-xl border bg-card/80" />
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <div className="h-72 rounded-xl border bg-card/80" />
-          <div className="h-72 rounded-xl border bg-card/80" />
-          <div className="h-72 rounded-xl border bg-card/80" />
+      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4">
+        <div className="h-10 rounded-lg border bg-muted/40" />
+        <div className="flex-1 rounded-xl border bg-card/80 p-6">
+          <div className="h-7 w-2/5 rounded-md bg-muted/60" />
+          <div className="mt-4 space-y-2.5">
+            <div className="h-4 w-full rounded bg-muted/40" />
+            <div className="h-4 w-5/6 rounded bg-muted/40" />
+            <div className="h-4 w-3/4 rounded bg-muted/40" />
+          </div>
         </div>
       </div>
     </div>
@@ -187,7 +189,7 @@ function readSearchConfig(search: string) {
 if (typeof window !== 'undefined') {
   const boot = readSearchConfig(window.location.search);
   ensureStyleLoaded(boot.style);
-  void preloadCreatePreviewPage(boot.base, boot.editor, boot.view);
+  void preloadCreatePreviewPage(boot.base, boot.editor);
 }
 
 export function CreatePreview({
@@ -256,13 +258,10 @@ function CreatePreviewBody({
     null
   );
   const { base, editor } = initialConfig;
-  const { menuColor, rtl, style, view } = config;
+  const { menuColor, rtl, style } = config;
   const preset = getPlateCreatePreset(config);
   const themeKey = getPlateCreateThemeKey(config);
-  const Page =
-    view === 'sink'
-      ? createSinkPages[base]
-      : createPreviewPages[`${base}/${editor}`];
+  const Page = createPreviewPages[`${base}/${editor}`];
 
   React.useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -276,10 +275,7 @@ function CreatePreviewBody({
       const next = readPlateCreateConfig(event.data);
       const path = getPlateCreatePreviewPath(next);
 
-      if (
-        next.base !== base ||
-        (next.view === 'editor' && next.editor !== editor)
-      ) {
+      if (next.base !== base || next.editor !== editor) {
         window.location.replace(path);
 
         return;
@@ -468,7 +464,6 @@ function CreatePreviewBody({
         data-preview-editor={editor}
         data-preview-rtl={rtl ? 'true' : 'false'}
         data-preview-style={style}
-        data-preview-view={view}
         dir={rtl ? 'rtl' : 'ltr'}
       >
         {themeFailed && (

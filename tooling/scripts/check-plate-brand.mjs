@@ -121,7 +121,6 @@ const PLITE_ALLOWLISTED_FILES = new Set([
 const V2_ONLY_FILES = new Set([
   'apps/www/src/app/(app)/terms/page.tsx',
   'apps/www/src/app/(app)/privacy/page.tsx',
-  'apps/www/src/app/(view)/create-preview/create-sink-cards.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
   'apps/www/src/lib/setup-prompts.ts',
@@ -135,7 +134,6 @@ const SINGLE_FILES = [
   'apps/www/src/app/cn/page.tsx',
   'apps/www/src/app/(app)/terms/page.tsx',
   'apps/www/src/app/(app)/privacy/page.tsx',
-  'apps/www/src/app/(view)/create-preview/create-sink-cards.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
   'apps/www/src/lib/pricing.ts',
@@ -154,7 +152,6 @@ const SCANNED_DIRS = [
   { dir: 'apps/www/src/app/(app)/blocks', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/pricing', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/app/cn/account', ext: /\.(?:ts|tsx)$/u },
-  { dir: 'apps/www/src/components/sink', ext: /\.(?:ts|tsx)$/u },
   { dir: 'apps/www/src/registry/examples', ext: /-demo\.tsx$/u },
   { dir: 'content/docs', ext: /\.mdx?$/u },
 ];

@@ -1,7 +1,7 @@
 'use client';
 
 import * as MenuPrimitive from '@ui-sdk/react/menu';
-import { CheckIcon } from 'lucide-react';
+import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
@@ -14,7 +14,10 @@ type PartProps<T extends React.JSXElementConstructor<any>> = Omit<
 > & { className?: string };
 
 const itemClassName =
-  "relative flex cursor-default items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-neutral-200 outline-hidden select-none focus:bg-white/12 focus:text-white data-disabled:pointer-events-none data-disabled:opacity-40 data-highlighted:bg-white/12 data-highlighted:text-white pointer-coarse:gap-3 pointer-coarse:py-2.5 pointer-coarse:pl-3 pointer-coarse:text-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+  "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-popover-foreground outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-40 data-highlighted:bg-accent data-highlighted:text-accent-foreground pointer-coarse:min-h-11 pointer-coarse:gap-3 pointer-coarse:pl-3 pointer-coarse:text-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+
+const contentClassName =
+  'cn-menu-target no-scrollbar max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border outline-none';
 
 export function Picker(props: React.ComponentProps<typeof MenuPrimitive.Menu>) {
   return <MenuPrimitive.Menu {...props} />;
@@ -27,7 +30,7 @@ export function PickerTrigger({
   return (
     <MenuPrimitive.MenuTrigger
       className={cn(
-        'relative w-36 shrink-0 cursor-pointer touch-manipulation rounded-xl p-3 ring-1 ring-white/12 transition-[background-color,box-shadow] select-none hover:bg-white/6 hover:ring-white/20 focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none focus-visible:ring-inset disabled:cursor-default disabled:opacity-50 data-open:bg-white/10 data-open:ring-white/25 md:w-full md:rounded-lg md:px-2.5 md:py-1.75',
+        'relative w-full min-w-0 cursor-pointer touch-manipulation rounded-lg px-2.5 py-1 text-left ring-1 ring-border transition-[background-color,box-shadow] outline-none select-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 data-open:bg-muted pointer-coarse:min-h-11',
         className
       )}
       render={(triggerProps) => (
@@ -45,18 +48,58 @@ export function PickerTrigger({
 export function PickerContent({
   className,
   collisionPadding = 12,
-  sideOffset = 10,
+  sideOffset = 8,
   ...props
 }: PartProps<typeof MenuPrimitive.MenuContent>) {
   return (
     <MenuPrimitive.MenuContent
-      className={cn(
-        'cn-menu-target no-scrollbar max-h-(--available-height) w-[calc(var(--available-width)-(--spacing(6)))] min-w-32 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/92 p-1.5 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none md:w-56 dark:bg-neutral-900/95',
-        className
-      )}
+      className={cn(contentClassName, className)}
       collisionPadding={collisionPadding}
       render={<div data-slot="dropdown-menu-content" />}
       sideOffset={sideOffset}
+      {...props}
+    />
+  );
+}
+
+export function PickerSub(
+  props: React.ComponentProps<typeof MenuPrimitive.MenuSub>
+) {
+  return <MenuPrimitive.MenuSub {...props} />;
+}
+
+export function PickerSubTrigger({
+  children,
+  className,
+  ...props
+}: Omit<PartProps<typeof MenuPrimitive.MenuSubTrigger>, 'children'> & {
+  children?: React.ReactNode;
+}) {
+  return (
+    <MenuPrimitive.MenuSubTrigger
+      className={cn(itemClassName, 'data-open:bg-accent', className)}
+      render={<div data-slot="dropdown-menu-sub-trigger" />}
+      {...props}
+    >
+      {children}
+      <ChevronRightIcon
+        aria-hidden="true"
+        className="ml-1 size-4 text-muted-foreground rtl:rotate-180"
+      />
+    </MenuPrimitive.MenuSubTrigger>
+  );
+}
+
+export function PickerSubContent({
+  className,
+  collisionPadding = 12,
+  ...props
+}: PartProps<typeof MenuPrimitive.MenuSubContent>) {
+  return (
+    <MenuPrimitive.MenuSubContent
+      className={cn(contentClassName, className)}
+      collisionPadding={collisionPadding}
+      render={<div data-slot="dropdown-menu-sub-content" />}
       {...props}
     />
   );
@@ -78,7 +121,7 @@ export function PickerLabel({
   return (
     <MenuPrimitive.MenuGroupLabel
       className={cn(
-        'px-2 pt-1.5 pb-1 text-xs font-medium text-neutral-400',
+        'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground',
         className
       )}
       render={<div data-slot="dropdown-menu-label" />}
@@ -100,6 +143,29 @@ export function PickerItem({
   );
 }
 
+export function PickerCheckboxItem({
+  children,
+  className,
+  ...props
+}: Omit<PartProps<typeof MenuPrimitive.MenuCheckboxItem>, 'children'> & {
+  children?: React.ReactNode;
+}) {
+  return (
+    <MenuPrimitive.MenuCheckboxItem
+      className={cn(itemClassName, 'pr-8', className)}
+      render={<div data-slot="dropdown-menu-checkbox-item" />}
+      {...props}
+    >
+      {children}
+      <span className="pointer-events-none absolute right-2 flex items-center justify-center">
+        <MenuPrimitive.MenuItemIndicator>
+          <CheckIcon className="size-4 pointer-coarse:size-5" />
+        </MenuPrimitive.MenuItemIndicator>
+      </span>
+    </MenuPrimitive.MenuCheckboxItem>
+  );
+}
+
 export function PickerShortcut({
   className,
   ...props
@@ -107,7 +173,7 @@ export function PickerShortcut({
   return (
     <span
       className={cn(
-        'ml-auto font-mono text-xs tracking-wider text-neutral-400 group-focus/dropdown-menu-item:text-neutral-300 group-data-highlighted/dropdown-menu-item:text-neutral-300',
+        'ml-auto font-mono text-xs tracking-wider text-muted-foreground',
         className
       )}
       data-slot="dropdown-menu-shortcut"
@@ -170,7 +236,7 @@ export function PickerRadioItem({
       {sample && (
         <span
           aria-hidden="true"
-          className="flex size-4 shrink-0 items-center justify-center text-neutral-300 *:[svg]:size-4"
+          className="flex size-4 shrink-0 items-center justify-center text-foreground/80 *:[svg]:size-4"
         >
           {sample}
         </span>
@@ -194,7 +260,7 @@ export function PickerSeparator({
 }: PartProps<typeof MenuPrimitive.MenuSeparator>) {
   return (
     <MenuPrimitive.MenuSeparator
-      className={cn('-mx-1.5 my-1.5 h-px bg-white/10', className)}
+      className={cn('-mx-1 my-1 h-px bg-border', className)}
       render={<div data-slot="dropdown-menu-separator" />}
       {...props}
     />

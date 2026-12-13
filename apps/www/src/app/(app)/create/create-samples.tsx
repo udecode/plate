@@ -76,7 +76,7 @@ export const baseSamples: Record<PlateRegistryBase, React.ReactNode> = {
 
 const swatch = (color: string) => (
   <span
-    className="size-3 rounded-full ring-1 ring-white/15"
+    className="size-3 rounded-full ring-1 ring-foreground/20"
     style={{ backgroundColor: color }}
   />
 );
@@ -211,3 +211,23 @@ export function AccentSample({
     </svg>
   );
 }
+
+const wordLabels: Record<string, string> = {
+  dm: 'DM',
+  eb: 'EB',
+  ibm: 'IBM',
+  jetbrains: 'JetBrains',
+};
+
+export const toLabel = (value: string) =>
+  value === 'inherit'
+    ? 'Same as body'
+    : value
+        .split('-')
+        .map(
+          (word) => wordLabels[word] ?? word[0].toUpperCase() + word.slice(1)
+        )
+        .join(' ');
+
+export const baseLabel = (base: PlateRegistryBase) =>
+  base === 'ui-sdk' ? 'UI SDK' : base === 'base' ? 'Base UI' : 'Radix';

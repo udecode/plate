@@ -22,39 +22,45 @@ import {
 
 export const PLATE_CREATE_EDITORS = [
   {
-    name: 'editor-markdown',
-    title: 'Markdown editor',
     description:
       'Lossless CommonMark and GFM editor with a Rich/Source toggle.',
+    name: 'editor-markdown',
+    shortTitle: 'Markdown',
+    title: 'Markdown editor',
   },
   {
-    name: 'editor-prompt',
-    title: 'Prompt editor',
-    description:
-      'AI chat and agent composer with @ context, / commands, and queue.',
-  },
-  {
-    name: 'editor-comment',
-    title: 'Comment editor',
-    description:
-      'Compact comment box with @mentions, :emoji:, links, and attachments.',
-  },
-  {
-    name: 'editor-basic',
-    title: 'Basic editor',
-    description: 'Classic fixed-toolbar rich-text field inside a shadcn card.',
-  },
-  {
-    name: 'editor-paged',
-    title: 'Paged editor',
-    description:
-      'Paginated document editor with ruler, headers, footers, and export.',
-  },
-  {
-    name: 'editor-ai',
-    title: 'AI editor',
     description:
       'Full block editor with AI, Copilot, comments, and suggestions.',
+    name: 'editor-ai',
+    shortTitle: 'AI',
+    title: 'AI editor',
+  },
+  {
+    description:
+      'Paginated document editor with ruler, headers, footers, and export.',
+    name: 'editor-paged',
+    shortTitle: 'Paged',
+    title: 'Paged editor',
+  },
+  {
+    description:
+      'AI chat and agent composer with @ context, / commands, and queue.',
+    name: 'editor-prompt',
+    shortTitle: 'Prompt',
+    title: 'Prompt editor',
+  },
+  {
+    description:
+      'Compact comment box with @mentions, :emoji:, links, and attachments.',
+    name: 'editor-comment',
+    shortTitle: 'Comment',
+    title: 'Comment editor',
+  },
+  {
+    description: 'Classic fixed-toolbar rich-text field inside a shadcn card.',
+    name: 'editor-basic',
+    shortTitle: 'Basic',
+    title: 'Basic editor',
   },
 ] as const;
 
@@ -62,11 +68,45 @@ export type PlateCreateEditor = (typeof PLATE_CREATE_EDITORS)[number]['name'];
 
 export const PLATE_DEFAULT_CREATE_EDITOR: PlateCreateEditor = 'editor-markdown';
 
-export const PLATE_CREATE_VIEWS = ['sink', 'editor'] as const;
+export const PLATE_CREATE_PRO_TEMPLATES = [
+  {
+    description: 'Multi-page workspace with databases and real-time sync.',
+    href: 'https://space.platejs.org',
+    name: 'space',
+    pricingHref: '/pricing',
+    title: 'Space',
+  },
+  {
+    description: 'Collaborative redlines, multi-tab dossiers, and DOCX/PDF.',
+    href: 'https://paper.platejs.org',
+    name: 'paper',
+    pricingHref: '/pricing',
+    title: 'Paper',
+  },
+  {
+    description: 'Persistent AI threads, Live Blocks, and MCP Apps.',
+    href: 'https://agent.platejs.org',
+    name: 'agent',
+    pricingHref: '/pricing',
+    title: 'Agent',
+  },
+] as const;
 
-export type PlateCreateView = (typeof PLATE_CREATE_VIEWS)[number];
+export const PLATE_CREATE_ADDON_KITS = [
+  { kitExport: 'TableKit', label: 'Table', name: 'table' },
+  { kitExport: 'MathKit', label: 'Math', name: 'math' },
+  { kitExport: 'CodeBlockKit', label: 'Code Block', name: 'code-block' },
+  { kitExport: 'MediaKit', label: 'Media', name: 'media' },
+  { kitExport: 'MentionKit', label: 'Mention', name: 'mention' },
+  { kitExport: 'CalloutKit', label: 'Callout', name: 'callout' },
+  { kitExport: 'FootnoteKit', label: 'Footnote', name: 'footnote' },
+  { kitExport: 'DndKit', label: 'Drag & Drop', name: 'dnd' },
+  { kitExport: 'TocKit', label: 'TOC', name: 'toc' },
+  { kitExport: 'DocxKit', label: 'DOCX', name: 'docx' },
+] as const;
 
-export const PLATE_DEFAULT_CREATE_VIEW: PlateCreateView = 'sink';
+export type PlateCreateAddonKit =
+  (typeof PLATE_CREATE_ADDON_KITS)[number]['name'];
 
 export const PLATE_CREATE_TEMPLATES = [
   { label: 'Next.js', value: 'next' },
@@ -100,7 +140,6 @@ export type PlateCreateConfig = PresetConfig & {
   base: PlateRegistryBase;
   editor: PlateCreateEditor;
   rtl: boolean;
-  view: PlateCreateView;
 };
 
 type BaseColor = PresetConfig['baseColor'];
@@ -167,7 +206,6 @@ export function createPlateCreateConfig(
     base: PLATE_DEFAULT_REGISTRY_BASE,
     editor: PLATE_DEFAULT_CREATE_EDITOR,
     rtl: false,
-    view: PLATE_DEFAULT_CREATE_VIEW,
     ...config,
   });
 }
@@ -179,23 +217,15 @@ export function readPlateCreateConfig({
   editor,
   preset,
   rtl,
-  view,
 }: Record<string, unknown>): PlateCreateConfig {
   const hasValidEditor =
     typeof editor === 'string' && isPlateCreateEditor(editor);
-  const resolvedView: PlateCreateView =
-    typeof view === 'string' && isPlateCreateView(view)
-      ? view
-      : hasValidEditor
-        ? 'editor'
-        : PLATE_DEFAULT_CREATE_VIEW;
 
   return createPlateCreateConfig({
     ...(typeof preset === 'string' ? decodePreset(preset) : null),
     ...(typeof base === 'string' && isPlateCreateBase(base) ? { base } : null),
     ...(hasValidEditor ? { editor } : null),
     ...(rtl === true || rtl === 'true' || rtl === '1' ? { rtl: true } : null),
-    view: resolvedView,
   });
 }
 
@@ -203,7 +233,6 @@ export function getPlateCreatePreset({
   base: _base,
   editor: _editor,
   rtl: _rtl,
-  view: _view,
   ...preset
 }: PlateCreateConfig) {
   return encodePreset(preset);
@@ -233,7 +262,7 @@ export function getPlateCreateCommand(
   return parts.join(' ');
 }
 
-export function getPlateAddCommand(
+export function getPlateApplyThemeCommand(
   config: PlateCreateConfig = PLATE_DEFAULT_CREATE_CONFIG,
   options?: {
     packageManager?: PlateCreatePackageManager;
@@ -241,20 +270,91 @@ export function getPlateAddCommand(
 ) {
   const runner = PACKAGE_MANAGER_RUNNERS[options?.packageManager ?? 'npm'];
 
-  return `${runner} shadcn@latest add @plate/${config.editor}`;
+  return `${runner} shadcn@latest apply ${getPlateCreatePreset(config)} --only theme`;
 }
 
-export function getShadcnCreateUrl(config: PlateCreateConfig) {
-  const params = new URLSearchParams({
-    base: config.base,
-    preset: getPlateCreatePreset(config),
-  });
+export function getPlateAddCommand(
+  config: PlateCreateConfig = PLATE_DEFAULT_CREATE_CONFIG,
+  options?: {
+    applyTheme?: boolean;
+    packageManager?: PlateCreatePackageManager;
+  }
+) {
+  const runner = PACKAGE_MANAGER_RUNNERS[options?.packageManager ?? 'npm'];
+  const addCommand = `${runner} shadcn@latest add @plate/${config.editor}`;
 
-  if (config.rtl) {
-    params.set('rtl', 'true');
+  if (options?.applyTheme) {
+    return `${getPlateApplyThemeCommand(config, options)} && ${addCommand}`;
   }
 
-  return `https://ui.shadcn.com/create?${params}`;
+  return addCommand;
+}
+
+export function getPlateCreatePrompt(
+  config: PlateCreateConfig = PLATE_DEFAULT_CREATE_CONFIG,
+  options?: {
+    addonKits?: readonly PlateCreateAddonKit[];
+    applyTheme?: boolean;
+    mode?: 'add' | 'create';
+    packageManager?: PlateCreatePackageManager;
+    template?: PlateCreateTemplate;
+  }
+) {
+  const mode = options?.mode ?? 'create';
+  const packageManager = options?.packageManager ?? 'npm';
+  const runner = PACKAGE_MANAGER_RUNNERS[packageManager];
+  const templateMeta =
+    PLATE_CREATE_TEMPLATES.find((item) => item.value === options?.template) ??
+    PLATE_CREATE_TEMPLATES[0];
+  const editorMeta =
+    PLATE_CREATE_EDITORS.find((item) => item.name === config.editor) ??
+    PLATE_CREATE_EDITORS[0];
+  const addonItems = (options?.addonKits ?? [])
+    .map((name) => PLATE_CREATE_ADDON_KITS.find((kit) => kit.name === name))
+    .filter((kit): kit is (typeof PLATE_CREATE_ADDON_KITS)[number] =>
+      Boolean(kit)
+    );
+
+  const primaryCommand =
+    mode === 'create'
+      ? getPlateCreateCommand(config, {
+          packageManager,
+          template: options?.template,
+        })
+      : getPlateAddCommand(config, {
+          applyTheme: options?.applyTheme,
+          packageManager,
+        });
+
+  const lines = [
+    'Make sure the Plate skill is installed. If not, install it with:',
+    '',
+    'npx skills add udecode/plate --skill plate',
+    '',
+    mode === 'create'
+      ? `Then create a new ${templateMeta.label} app with the ${editorMeta.title} using:`
+      : `Then add the ${editorMeta.title} to this project using:`,
+    '',
+    primaryCommand,
+  ];
+
+  if (addonItems.length > 0) {
+    const kitArgs = addonItems.map((kit) => `@plate/${kit.name}`).join(' ');
+    const kitExports = addonItems.map((kit) => kit.kitExport).join(', ');
+
+    lines.push(
+      '',
+      'Then install these additional MIT kits and wire their exported plugins into the editor:',
+      '',
+      `${runner} shadcn@latest add ${kitArgs}`,
+      '',
+      `Import and add ${kitExports} to the installed editor's plugins array following skills/plate and node_modules/platejs/dist/docs/llms.txt.`
+    );
+  }
+
+  lines.push('', 'Run the project typecheck and build and verify both pass.');
+
+  return lines.join('\n');
 }
 
 export function getPlateCreateOptions(config: PlateCreateConfig) {
@@ -284,9 +384,6 @@ const getPlateCreateSearch = (config: PlateCreateConfig) => {
     preset: getPlateCreatePreset(config),
   });
 
-  if (config.view === 'sink') {
-    params.set('view', 'sink');
-  }
   if (config.rtl) {
     params.set('rtl', 'true');
   }
@@ -308,8 +405,4 @@ export function isPlateCreateEditor(value: string): value is PlateCreateEditor {
 
 export function isPlateCreateBase(value: string): value is PlateRegistryBase {
   return PLATE_REGISTRY_BASES.includes(value as PlateRegistryBase);
-}
-
-export function isPlateCreateView(value: string): value is PlateCreateView {
-  return PLATE_CREATE_VIEWS.includes(value as PlateCreateView);
 }

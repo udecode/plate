@@ -148,6 +148,74 @@ export function isDefaultPlateCreateThemeConfig(config: PlateCreateConfig) {
   );
 }
 
+export const PLATE_EDITOR_THEME_TOKENS = {
+  dark: {
+    'editor-insert': 'oklch(0.765 0.177 163.223)',
+    'editor-suggestion-1': 'oklch(0.845 0.143 164.978)',
+    'editor-suggestion-2': 'oklch(0.811 0.111 293.571)',
+    'editor-suggestion-3': 'oklch(0.828 0.111 230.318)',
+    'editor-suggestion-4': 'oklch(0.833 0.145 321.434)',
+    'editor-suggestion-5': 'oklch(0.837 0.128 66.29)',
+    'editor-suggestion-6': 'oklch(0.865 0.127 207.078)',
+    'editor-suggestion-7': 'oklch(0.785 0.115 274.713)',
+  },
+  light: {
+    'editor-insert': 'oklch(0.508 0.118 165.612)',
+    'editor-suggestion-1': 'oklch(0.432 0.095 166.913)',
+    'editor-suggestion-2': 'oklch(0.432 0.232 292.759)',
+    'editor-suggestion-3': 'oklch(0.443 0.11 240.79)',
+    'editor-suggestion-4': 'oklch(0.452 0.211 324.591)',
+    'editor-suggestion-5': 'oklch(0.47 0.157 37.304)',
+    'editor-suggestion-6': 'oklch(0.45 0.085 224.283)',
+    'editor-suggestion-7': 'oklch(0.398 0.195 277.366)',
+  },
+  theme: {
+    'color-editor-delete': 'var(--editor-delete, var(--destructive))',
+    'color-editor-insert': 'var(--editor-insert)',
+    'color-editor-primary': 'var(--editor-primary, var(--primary))',
+    'color-editor-suggestion-1': 'var(--editor-suggestion-1)',
+    'color-editor-suggestion-2': 'var(--editor-suggestion-2)',
+    'color-editor-suggestion-3': 'var(--editor-suggestion-3)',
+    'color-editor-suggestion-4': 'var(--editor-suggestion-4)',
+    'color-editor-suggestion-5': 'var(--editor-suggestion-5)',
+    'color-editor-suggestion-6': 'var(--editor-suggestion-6)',
+    'color-editor-suggestion-7': 'var(--editor-suggestion-7)',
+  },
+} as const;
+
+const formatCssBlock = (
+  selector: string,
+  vars: Record<string, string>
+): string => {
+  const lines = Object.entries(vars).map(
+    ([name, value]) =>
+      `  ${name.startsWith('--') ? name : `--${name}`}: ${value};`
+  );
+
+  return `${selector} {\n${lines.join('\n')}\n}`;
+};
+
+export function formatPlateCreateThemeCss(theme: PlateCreateTheme): string {
+  const lightVars: Record<string, string> = {
+    ...theme.cssVars.light,
+    ...PLATE_EDITOR_THEME_TOKENS.light,
+  };
+  const darkVars: Record<string, string> = {
+    ...theme.cssVars.dark,
+    ...PLATE_EDITOR_THEME_TOKENS.dark,
+  };
+  const themeVars: Record<string, string> = {
+    ...theme.cssVars.theme,
+    ...PLATE_EDITOR_THEME_TOKENS.theme,
+  };
+
+  return [
+    formatCssBlock(':root', lightVars),
+    formatCssBlock('.dark', darkVars),
+    formatCssBlock('@theme inline', themeVars),
+  ].join('\n\n');
+}
+
 export function ensureExternalFontStylesheets(dependencies: readonly string[]) {
   if (typeof document === 'undefined') return;
 

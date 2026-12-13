@@ -24,7 +24,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <JotaiProvider>
       <ThemeProvider
         attribute="class"
-        defaultTheme="light"
+        defaultTheme={
+          process.env.NEXT_PUBLIC_PLATE_WWW_NO_SYSTEM_THEME === '1'
+            ? 'light'
+            : 'system'
+        }
         disableTransitionOnChange
         enableColorScheme
         enableSystem={process.env.NEXT_PUBLIC_PLATE_WWW_NO_SYSTEM_THEME !== '1'}

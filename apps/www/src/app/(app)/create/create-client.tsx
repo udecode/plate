@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils';
 
 import type { CreateShortcutAction } from './create-actions';
 import { type CreatePatch, Customizer } from './customizer';
+import { CliBar } from './get-code-dialog';
 
 const HOVER_SETTLE_MS = 50;
 const MAX_HISTORY = 50;
@@ -34,14 +35,6 @@ function getInitialCreateSearch() {
   return initialCreateSearch;
 }
 
-const PREVIEW_SWITCHER_ITEMS = [
-  { label: 'Sink', value: 'sink' as const },
-  ...PLATE_CREATE_EDITORS.map((editor) => ({
-    label: editor.title.replace(/\s+editor$/i, ''),
-    value: editor.name,
-  })),
-];
-
 function postConfig(
   frame: HTMLIFrameElement | null,
   config: PlateCreateConfig
@@ -53,7 +46,6 @@ function postConfig(
       preset: getPlateCreatePreset(config),
       rtl: config.rtl,
       type: 'plate-create-config',
-      view: config.view,
     },
     window.location.origin
   );
@@ -187,31 +179,31 @@ function CreateClientInner({
   }
 
   function undo() {
-    setHistory((current) => {
-      if (current.index <= 0) return current;
+    if (history.index <= 0) return;
 
-      const nextIndex = current.index - 1;
-      const target = current.entries[nextIndex];
+    const nextIndex = history.index - 1;
+    const target = history.entries[nextIndex];
 
-      setPickedMenuAccent(target.menuAccent);
-      window.history.replaceState(null, '', getPlateCreatePath(target));
-
-      return { ...current, index: nextIndex };
-    });
+    setHistory((current) =>
+      current.index > 0 ? { ...current, index: current.index - 1 } : current
+    );
+    setPickedMenuAccent(target.menuAccent);
+    window.history.replaceState(null, '', getPlateCreatePath(target));
   }
 
   function redo() {
-    setHistory((current) => {
-      if (current.index >= current.entries.length - 1) return current;
+    if (history.index >= history.entries.length - 1) return;
 
-      const nextIndex = current.index + 1;
-      const target = current.entries[nextIndex];
+    const nextIndex = history.index + 1;
+    const target = history.entries[nextIndex];
 
-      setPickedMenuAccent(target.menuAccent);
-      window.history.replaceState(null, '', getPlateCreatePath(target));
-
-      return { ...current, index: nextIndex };
-    });
+    setHistory((current) =>
+      current.index < current.entries.length - 1
+        ? { ...current, index: current.index + 1 }
+        : current
+    );
+    setPickedMenuAccent(target.menuAccent);
+    window.history.replaceState(null, '', getPlateCreatePath(target));
   }
 
   function preview(patch: CreatePatch) {
@@ -227,8 +219,6 @@ function CreateClientInner({
     window.clearTimeout(previewTimer.current);
     setOverride(null);
   }
-
-  const activeCanvas = config.view === 'sink' ? 'sink' : config.editor;
 
   const measureSwitcherFade = React.useCallback(() => {
     const el = switcherRef.current;
@@ -276,7 +266,7 @@ function CreateClientInner({
       ?.querySelector<HTMLElement>('[data-active="true"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     measureSwitcherFade();
-  }, [activeCanvas, measureSwitcherFade]);
+  }, [config.editor, measureSwitcherFade]);
 
   const switcherMaskClass =
     switcherFade.start && switcherFade.end
@@ -288,25 +278,63 @@ function CreateClientInner({
           : undefined;
 
   return (
-    <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden section-soft [--customizer-width:--spacing(48)] [--gap:--spacing(4)] md:[--gap:--spacing(6)] 2xl:[--customizer-width:--spacing(56)]">
+    <div className="relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden section-soft [--customizer-width:--spacing(64)] [--gap:--spacing(4)] md:[--gap:--spacing(6)]">
       <div
         className="flex min-h-0 flex-1 flex-col gap-(--gap) p-(--gap) pt-[calc(var(--gap)*0.25)] md:flex-row-reverse"
         data-slot="designer"
       >
-        <div className="relative flex flex-1 flex-col justify-center overflow-hidden rounded-[calc(var(--radius)*1.8)] ring-1 ring-border dark:ring-white/12">
-          <div className="relative z-0 mx-auto flex w-full flex-1 flex-col overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[calc(var(--radius)*1.8)] bg-background ring-1 ring-border">
+          <CliBar
+            className="relative z-20 hidden h-11 shrink-0 border-b bg-background md:flex"
+            config={config}
+          />
+          <div
+            ref={switcherRef}
+            aria-label="Editor"
+            className={cn(
+              'no-scrollbar relative z-20 flex shrink-0 scroll-ps-4 scroll-pe-10 items-center gap-1 overflow-x-auto border-b bg-background p-1.5 md:hidden',
+              switcherMaskClass
+            )}
+            data-slot="starter-strip"
+            role="group"
+          >
+            {PLATE_CREATE_EDITORS.map((item) => {
+              const active = config.editor === item.name;
+
+              return (
+                <button
+                  key={item.name}
+                  aria-pressed={active}
+                  className={cn(
+                    'h-8 shrink-0 cursor-pointer rounded-full px-3.5 text-sm transition-colors outline-none pointer-coarse:min-h-11 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+                    active
+                      ? 'bg-secondary font-medium text-foreground ring-1 ring-foreground/20'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                  )}
+                  data-active={active}
+                  onClick={() => pick({ editor: item.name })}
+                  type="button"
+                >
+                  {item.shortTitle}
+                </button>
+              );
+            })}
+          </div>
+          <div className="relative z-0 flex min-h-0 w-full flex-1 flex-col overflow-hidden">
             <div className="absolute inset-0 bg-muted dark:bg-muted/30" />
             {!previewReady && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-10 flex flex-col gap-4 bg-muted/40 p-4 sm:p-5 dark:bg-background"
+                className="pointer-events-none absolute inset-0 z-10 flex justify-center bg-muted p-4 sm:p-8 dark:bg-background"
               >
-                <div className="mx-auto flex w-full max-w-[1520px] flex-col gap-4">
-                  <div className="h-11 rounded-xl border bg-card/80" />
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    <div className="h-72 rounded-xl border bg-card/80" />
-                    <div className="h-72 rounded-xl border bg-card/80" />
-                    <div className="h-72 rounded-xl border bg-card/80" />
+                <div className="flex h-fit w-full max-w-3xl flex-col gap-4 rounded-xl border bg-card p-5">
+                  <div className="h-8 rounded-md bg-muted" />
+                  <div className="h-7 w-2/5 rounded-md bg-muted" />
+                  <div className="flex flex-col gap-2.5">
+                    <div className="h-4 rounded bg-muted" />
+                    <div className="h-4 w-11/12 rounded bg-muted" />
+                    <div className="h-4 w-4/5 rounded bg-muted" />
+                    <div className="h-4 w-3/5 rounded bg-muted" />
                   </div>
                 </div>
               </div>
@@ -318,44 +346,6 @@ function CreateClientInner({
               src={previewUrl}
               title="Plate create preview"
             />
-          </div>
-          <div className="relative z-20 shrink-0 border-t bg-background">
-            <div
-              ref={switcherRef}
-              aria-label="Preview view"
-              className={cn(
-                'no-scrollbar flex scroll-ps-8 scroll-pe-14 items-center justify-start gap-0.5 overflow-x-auto p-1.5 md:justify-end',
-                switcherMaskClass
-              )}
-              data-slot="preview-switcher"
-              role="group"
-            >
-              {PREVIEW_SWITCHER_ITEMS.map((item) => {
-                const active = activeCanvas === item.value;
-
-                return (
-                  <button
-                    key={item.value}
-                    aria-pressed={active}
-                    className={cn(
-                      'h-7 min-w-8 shrink-0 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-3.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                      active
-                        ? 'bg-muted text-foreground'
-                        : 'text-foreground/70 hover:bg-muted/60 hover:text-foreground'
-                    )}
-                    data-active={active}
-                    onClick={() =>
-                      item.value === 'sink'
-                        ? pick({ view: 'sink' })
-                        : pick({ editor: item.value, view: 'editor' })
-                    }
-                    type="button"
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
         <Customizer

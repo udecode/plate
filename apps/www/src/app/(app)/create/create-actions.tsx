@@ -1,5 +1,6 @@
 'use client';
 
+import { MenuIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import * as React from 'react';
 import { decodePreset, isPresetCode } from 'shadcn/preset';
@@ -23,7 +24,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { isEditableEventTarget } from '@/lib/is-editable-target';
@@ -44,35 +44,50 @@ import {
   PickerTrigger,
 } from './picker';
 
-export const button =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border bg-clip-padding px-2.5 text-sm font-medium whitespace-nowrap transition-[color,background-color,border-color,transform,opacity] outline-none select-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:outline-none active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
-
-export const outlineButton = cn(
-  button,
-  'touch-manipulation border-border bg-transparent! px-2! py-0! text-sm! transition-none hover:bg-muted! hover:text-foreground dark:border-input pointer-coarse:h-10!'
-);
-
 const PRESET_EXAMPLE = 'b2D0wqNxT';
+
+export type CreateLockField = 'iconLibrary' | 'radius' | 'style' | 'theme';
 
 const random = <T,>(values: readonly T[]) =>
   values[Math.floor(Math.random() * values.length)];
 
-function shuffle(config: PlateCreateConfig) {
+function shuffle(
+  config: PlateCreateConfig,
+  locked: ReadonlySet<CreateLockField>
+): Partial<PlateCreateConfig> {
   const options = getPlateCreateOptions(config);
-  const baseColor = random(options.baseColor);
-  const style = random(options.style);
+  // A theme named after a base color only fits that base color.
+  const baseColor =
+    locked.has('theme') &&
+    options.baseColor.some((value) => value === config.theme)
+      ? config.baseColor
+      : random(options.baseColor);
+  const style = locked.has('style')
+    ? config.style
+    : random(
+        locked.has('radius')
+          ? options.style.filter((value) =>
+              getPlateCreateOptions({
+                ...config,
+                style: value,
+              }).radius.includes(config.radius)
+            )
+          : options.style
+      );
   const fitted = getPlateCreateOptions({ ...config, baseColor, style });
 
   return {
     baseColor,
     font: random(options.font),
     fontHeading: random(options.fontHeading),
-    iconLibrary: random(options.iconLibrary),
+    iconLibrary: locked.has('iconLibrary')
+      ? config.iconLibrary
+      : random(options.iconLibrary),
     menuAccent: random(options.menuAccent),
     menuColor: random(options.menuColor),
-    radius: random(fitted.radius),
+    radius: locked.has('radius') ? config.radius : random(fitted.radius),
     style,
-    theme: random(fitted.theme),
+    theme: locked.has('theme') ? config.theme : random(fitted.theme),
   };
 }
 
@@ -104,14 +119,35 @@ function useIsMac() {
   );
 }
 
+// These dialogs open from buttons, shortcuts and the site header rather than a
+// Radix trigger, so Radix has no trigger to return focus to on close.
+export function useRestoreFocus() {
+  const opener = React.useRef<HTMLElement | null>(null);
+
+  return {
+    onCloseAutoFocus: (event: Event) => {
+      event.preventDefault();
+      opener.current?.focus();
+    },
+    onOpenAutoFocus: () => {
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    },
+  };
+}
+
 export function useCreateActions({
   config,
+  locked,
   onPick,
   onRedo,
   onUndo,
   shortcutRef,
 }: {
   config: PlateCreateConfig;
+  locked: ReadonlySet<CreateLockField>;
   onPick: (patch: Partial<PlateCreateConfig>) => void;
   onRedo: () => void;
   onUndo: () => void;
@@ -120,7 +156,7 @@ export function useCreateActions({
   const { resolvedTheme, setTheme } = useTheme();
   const [presetOpen, setPresetOpen] = React.useState(false);
   const [resetOpen, setResetOpen] = React.useState(false);
-  const randomize = () => onPick(shuffle(config));
+  const randomize = () => onPick(shuffle(config, locked));
   const toggleTheme = () =>
     setTheme(resolvedTheme === 'dark' ? 'light' : 'dark');
   const reset = () => {
@@ -221,20 +257,9 @@ export function CreateMenu({
 
   return (
     <Picker>
-      <PickerTrigger className="flex items-center justify-between gap-2 rounded-lg px-1.75">
-        <span className="font-medium">Menu</span>
-        <svg
-          aria-hidden="true"
-          className="size-5"
-          fill="none"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth={2}
-          viewBox="0 0 24 24"
-        >
-          <path d="M4 8.5H20M4 15.5H20" />
-        </svg>
+      <PickerTrigger className="flex h-7 w-auto items-center gap-1.5 rounded-md px-2 py-0 text-xs font-medium text-muted-foreground ring-0 hover:text-foreground data-open:text-foreground">
+        Menu
+        <MenuIcon aria-hidden="true" className="size-3.5" />
       </PickerTrigger>
       <PickerContent align="start" side="right">
         <PickerGroup>
@@ -268,19 +293,16 @@ export function CreateMenu({
 }
 
 export function OpenPreset({
-  className,
-  label,
   onOpen,
   onOpenChange,
   open,
 }: {
-  className?: string;
-  label: React.ReactNode;
   onOpen: (preset: string) => void;
   onOpenChange: (open: boolean) => void;
   open: boolean;
 }) {
   const [input, setInput] = React.useState('');
+  const restoreFocus = useRestoreFocus();
   const preset = readPresetInput(input);
   const invalid = input.trim().length > 0 && preset === null;
   const extracted = preset !== null && preset !== input.trim();
@@ -291,12 +313,7 @@ export function OpenPreset({
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
-      <DialogTrigger asChild>
-        <button className={cn(outlineButton, className)} type="button">
-          {label}
-        </button>
-      </DialogTrigger>
-      <DialogContent>
+      <DialogContent {...restoreFocus}>
         <form
           onSubmit={(event) => {
             event.preventDefault();
