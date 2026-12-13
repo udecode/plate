@@ -1,3 +1,4 @@
+import { getEditorSchema } from '../core/editor-runtime';
 import { NodeApi } from '../interfaces';
 import type { EditorStaticApi, NamedRootKey } from '../interfaces/editor';
 import {
@@ -91,11 +92,17 @@ export const unhangRange: EditorStaticApi['unhangRange'] = (
     anchor: withPointRoot({ offset: first.offset, path: first.path }, root),
     focus: withPointRoot({ offset: end.offset, path: end.path }, root),
   };
+  const schema = voids ? null : getEditorSchema(editor);
   let skip = true;
 
   for (const [node, path] of nodes(editor, {
     at: before,
     match: NodeApi.isText,
+    pass: schema
+      ? ([candidate]) =>
+          NodeApi.isElement(candidate) &&
+          schema.isOpaqueUnknownElement(candidate)
+      : undefined,
     reverse: true,
     voids,
   })) {
