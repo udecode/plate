@@ -8,17 +8,18 @@ import type { FoldController, FoldRegionInfo } from 'platejs/outline';
 import {
   type EditorElementProps,
   EditorElement,
-  NavigationFeedbackPlugin,
   type WrapRootProps,
   useEditor,
   useEditorEditableElement,
   useEditorScrollElement,
   useEditorSelector,
 } from 'platejs/react';
-import type { Heading } from 'platejs/toc';
+import { BaseTocPlugin, type Heading } from 'platejs/toc';
 import {
+  navigateToTocHeading,
   TocHoistLensView,
   TocPlugin,
+  useTocActiveHeading,
   useTocFoldSnapshot,
   useTocHeadingPage,
   useTocHoistState,
@@ -43,10 +44,35 @@ const tocIndentVariants = cva(
   }
 );
 
+const sidebarItemVariants = cva(
+  'flex h-auto min-w-0 flex-1 items-baseline justify-between gap-2 rounded-md px-1.5 py-1 text-start text-xs leading-5',
+  {
+    variants: {
+      active: {
+        false: 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+        true: 'bg-accent/80 font-medium text-foreground',
+      },
+    },
+  }
+);
+
+const sidebarRowVariants = cva(
+  'group/toc-item relative flex items-center gap-0.5',
+  {
+    variants: {
+      depth: {
+        0: 'ps-0.5',
+        1: 'ps-3',
+        2: 'ps-5',
+      },
+    },
+  }
+);
+
 type HeadingOutlineEntry = Readonly<{
+  foldStartIndex: number;
   id: string | null;
   item: Heading;
-  topLevelIndex: number;
 }>;
 
 const sameHeadingOutlineEntries = (
@@ -57,44 +83,55 @@ const sameHeadingOutlineEntries = (
   (previous.length === next.length &&
     previous.every(
       (entry, index) =>
+        entry.foldStartIndex === next[index]?.foldStartIndex &&
         entry.id === next[index]?.id &&
-        entry.topLevelIndex === next[index]?.topLevelIndex &&
         entry.item.key === next[index]?.item.key &&
         entry.item.level === next[index]?.item.level &&
         entry.item.title === next[index]?.item.title
     ));
 
 const indentLevels = [1, 2, 3, 4, 5, 6] as const;
+const sidebarDepths = [0, 1, 2] as const;
+const tickWidths = ['14px', '10px', '7px'] as const;
+const BLOCK_FLASH_ATTRIBUTES = Object.freeze({
+  className: 'rounded-md bg-highlight/30',
+});
+const SIDEBAR_FLASH_ATTRIBUTES = Object.freeze({
+  className: 'rounded-md bg-highlight/25',
+});
 
 const readHeadingOutlineEntries = (
   editor: ReturnType<typeof useEditor>
-): readonly HeadingOutlineEntry[] =>
-  editor
-    .plugin(TocPlugin)
-    .read.headings()
-    .map((item) => {
-      const entry = editor.read.nodes.get(item.key);
-      const raw =
-        entry && ElementApi.isElement(entry[0])
-          ? (entry[0] as Readonly<{ id?: unknown }>).id
-          : undefined;
+): readonly HeadingOutlineEntry[] => {
+  const toc = editor.plugin(BaseTocPlugin);
 
-      return {
-        id: typeof raw === 'string' && raw.length > 0 ? raw : null,
-        item,
-        topLevelIndex: entry && entry[1].length === 1 ? entry[1][0] : -1,
-      };
-    });
+  if (!toc.installed) return [];
+
+  return toc.read.headings().map((item) => {
+    const entry = editor.read.nodes.get(item.key);
+    const raw =
+      entry && ElementApi.isElement(entry[0])
+        ? (entry[0] as Readonly<{ id?: unknown }>).id
+        : undefined;
+    const region = toc.api.foldRegion({ key: item.key, kind: 'key' });
+
+    return {
+      foldStartIndex: region ? region.startIndex : -1,
+      id: typeof raw === 'string' && raw.length > 0 ? raw : null,
+      item,
+    };
+  });
+};
 
 const buildItemsWithOutline = (
   headingEntries: readonly HeadingOutlineEntry[],
   foldSnapshot: ReturnType<typeof useTocFoldSnapshot>,
   hoistState: ReturnType<typeof useTocHoistState>
 ) =>
-  headingEntries.map(({ id, item, topLevelIndex }) => {
+  headingEntries.map(({ foldStartIndex, id, item }) => {
     const regionIndex =
-      foldSnapshot && topLevelIndex >= 0
-        ? foldSnapshot.regions.findRegionAtStart(topLevelIndex)
+      foldSnapshot && foldStartIndex >= 0
+        ? foldSnapshot.regions.findRegionAtStart(foldStartIndex)
         : -1;
     const isHoisted = Boolean(
       hoistState?.status === 'active' &&
@@ -111,43 +148,6 @@ const buildItemsWithOutline = (
       item,
     };
   });
-
-/** Opens collapsed toggles and folded sections around a heading, then scrolls to it and flashes it. */
-const navigateToHeading = (
-  editor: ReturnType<typeof useEditor>,
-  key: Heading['key'],
-  {
-    flashClassName,
-    scroll,
-    topOffset,
-  }: { flashClassName: string; scroll: boolean; topOffset: number }
-) => {
-  const navigate = () => {
-    const entry = editor.read.nodes.get(key);
-
-    if (!entry) return;
-
-    if (scroll) {
-      editor.api.dom.scrollIntoView(entry[1], {
-        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
-          ? 'auto'
-          : 'smooth',
-        block: 'start',
-        scrollMargin: { top: topOffset },
-        scrollMode: 'always',
-      });
-    }
-    editor.plugin(NavigationFeedbackPlugin).api.flashTarget({
-      key,
-      attributes: { className: flashClassName },
-    });
-  };
-  if (editor.api.dom.reveal(key)) {
-    requestAnimationFrame(navigate);
-  } else {
-    navigate();
-  }
-};
 
 function TocFoldPlaceholder({
   controller,
@@ -196,7 +196,7 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
     return children;
   }
 
-  const tocApi = editor.plugin(TocPlugin).api;
+  const tocApi = editor.plugin(BaseTocPlugin).api;
 
   return (
     <>
@@ -277,32 +277,44 @@ function TocOutlineRoot({ children, editableRef }: WrapRootProps) {
   );
 }
 
-function TocHeadingButton({
-  collapsed,
-  foldable,
-  hasFoldable,
-  isHoisted,
-  isScroll,
-  item,
-  level,
-  topOffset,
-}: {
+type TocOutlineRowSharedProps = {
   collapsed: boolean;
   foldable: boolean;
   hasFoldable: boolean;
   isHoisted: boolean;
-  isScroll: boolean;
   item: Heading;
-  level: (typeof indentLevels)[number];
-  topOffset: number;
-}) {
+};
+
+type TocOutlineRowProps = TocOutlineRowSharedProps &
+  (
+    | {
+        isScroll: boolean;
+        level: (typeof indentLevels)[number];
+        topOffset: number;
+        variant: 'block';
+      }
+    | {
+        active: boolean;
+        depth: (typeof sidebarDepths)[number];
+        onNavigate: (key: Heading['key']) => void;
+        variant: 'sidebar';
+      }
+  );
+
+function TocOutlineRow(props: TocOutlineRowProps) {
+  const { collapsed, foldable, hasFoldable, isHoisted, item } = props;
   const editor = useEditor();
   const pageLocation = useTocHeadingPage(item.key);
   const pageNumber = pageLocation?.displayPageNumber ?? null;
+  const isSidebar = props.variant === 'sidebar';
 
   return (
     <div
-      className={tocIndentVariants({ level })}
+      className={
+        isSidebar
+          ? sidebarRowVariants({ depth: props.depth })
+          : tocIndentVariants({ level: props.level })
+      }
       data-slot="toc-item"
       data-state={collapsed ? 'collapsed' : 'expanded'}
     >
@@ -310,13 +322,16 @@ function TocHeadingButton({
         <Button
           aria-expanded={!collapsed}
           aria-label={`${collapsed ? 'Unfold' : 'Fold'} ${item.title}`}
-          className="size-6 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className={cn(
+            'shrink-0 text-muted-foreground hover:text-foreground',
+            isSidebar ? 'size-5 hover:bg-accent/60' : 'size-6 hover:bg-accent'
+          )}
           data-slot="toc-fold-toggle"
           data-state={collapsed ? 'collapsed' : 'expanded'}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            editor.plugin(TocPlugin).api.toggleFold(item.key);
+            editor.plugin(BaseTocPlugin).api.toggleFold(item.key);
           }}
           size="icon-xs"
           variant="ghost"
@@ -324,39 +339,62 @@ function TocHeadingButton({
           <ChevronRight
             aria-hidden
             className={cn(
-              'size-3.5 transition-transform duration-150',
+              'transition-transform duration-150',
+              isSidebar ? 'size-3' : 'size-3.5',
               !collapsed && 'rotate-90'
             )}
           />
         </Button>
       ) : hasFoldable ? (
-        <span aria-hidden className="size-6 shrink-0" />
+        <span
+          aria-hidden
+          className={cn('shrink-0', isSidebar ? 'size-5' : 'size-6')}
+        />
       ) : null}
       <Button
+        aria-current={isSidebar && props.active ? 'location' : undefined}
         className={cn(
-          'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
+          isSidebar
+            ? sidebarItemVariants({ active: props.active })
+            : 'flex h-auto min-w-0 flex-1 cursor-pointer items-baseline justify-between gap-2 rounded-sm px-1 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
           foldable &&
-            (isHoisted
-              ? 'pe-7'
-              : 'group-focus-within/toc-item:pe-7 group-hover/toc-item:pe-7')
+            (isSidebar
+              ? isHoisted
+                ? 'pe-6'
+                : 'group-focus-within/toc-item:pe-6 group-hover/toc-item:pe-6'
+              : isHoisted
+                ? 'pe-7'
+                : 'group-focus-within/toc-item:pe-7 group-hover/toc-item:pe-7')
         )}
         data-slot="toc-heading"
         onClick={(event) => {
           event.preventDefault();
-          navigateToHeading(editor, item.key, {
-            flashClassName: 'rounded-md bg-highlight/30',
-            scroll: isScroll,
-            topOffset,
-          });
+          if (isSidebar) {
+            props.onNavigate(item.key);
+          } else {
+            navigateToTocHeading(editor, item.key, {
+              flashAttributes: BLOCK_FLASH_ATTRIBUTES,
+              scroll: props.isScroll,
+              topOffset: props.topOffset,
+            });
+          }
         }}
         variant="ghost"
       >
-        <span className="min-w-0 truncate underline decoration-[0.5px] underline-offset-4">
+        <span
+          className={cn(
+            'min-w-0 truncate',
+            !isSidebar && 'underline decoration-[0.5px] underline-offset-4'
+          )}
+        >
           {item.title}
         </span>
         {pageNumber !== null && (
           <span
-            className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums"
+            className={cn(
+              'shrink-0 font-normal text-muted-foreground tabular-nums',
+              isSidebar ? 'text-[11px]' : 'text-xs'
+            )}
             data-slot="toc-page-number"
           >
             {pageNumber}
@@ -370,7 +408,8 @@ function TocHeadingButton({
           }
           aria-pressed={isHoisted}
           className={cn(
-            'absolute top-1/2 right-0.5 size-6 shrink-0 -translate-y-1/2 text-muted-foreground hover:bg-accent hover:text-foreground',
+            'absolute top-1/2 right-0.5 shrink-0 -translate-y-1/2 text-muted-foreground hover:text-foreground',
+            isSidebar ? 'size-5 hover:bg-accent/60' : 'size-6 hover:bg-accent',
             isHoisted
               ? 'bg-accent text-foreground opacity-100'
               : 'opacity-0 focus-visible:opacity-100 group-focus-within/toc-item:opacity-100 group-hover/toc-item:opacity-100'
@@ -380,7 +419,7 @@ function TocHeadingButton({
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            const tocApi = editor.plugin(TocPlugin).api;
+            const tocApi = editor.plugin(BaseTocPlugin).api;
 
             if (isHoisted) tocApi.unhoist();
             else tocApi.hoist(item.key);
@@ -388,7 +427,10 @@ function TocHeadingButton({
           size="icon-xs"
           variant="ghost"
         >
-          <Maximize2 aria-hidden className="size-3" />
+          <Maximize2
+            aria-hidden
+            className={isSidebar ? 'size-2.5' : 'size-3'}
+          />
         </Button>
       )}
     </div>
@@ -430,7 +472,7 @@ export function TocElement({
       >
         {itemsWithOutline.length > 0 ? (
           itemsWithOutline.map(({ collapsed, foldable, isHoisted, item }) => (
-            <TocHeadingButton
+            <TocOutlineRow
               collapsed={collapsed}
               foldable={foldable}
               hasFoldable={hasFoldable}
@@ -440,6 +482,7 @@ export function TocElement({
               key={item.key}
               level={indentLevels[item.level - minLevel] ?? 1}
               topOffset={topOffset}
+              variant="block"
             />
           ))
         ) : (
@@ -450,151 +493,6 @@ export function TocElement({
       </nav>
       {props.children}
     </EditorElement>
-  );
-}
-
-const sidebarItemVariants = cva(
-  'flex h-auto min-w-0 flex-1 items-baseline justify-between gap-2 rounded-md px-1.5 py-1 text-start text-xs leading-5',
-  {
-    variants: {
-      active: {
-        false: 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
-        true: 'bg-accent/80 font-medium text-foreground',
-      },
-    },
-  }
-);
-
-const sidebarRowVariants = cva(
-  'group/toc-item relative flex items-center gap-0.5',
-  {
-    variants: {
-      depth: {
-        0: 'ps-0.5',
-        1: 'ps-3',
-        2: 'ps-5',
-      },
-    },
-  }
-);
-
-const sidebarDepths = [0, 1, 2] as const;
-const tickWidths = ['14px', '10px', '7px'] as const;
-
-function TocSidebarItem({
-  active,
-  collapsed,
-  depth,
-  foldable,
-  hasFoldable,
-  isHoisted,
-  item,
-  topOffset,
-}: {
-  active: boolean;
-  collapsed: boolean;
-  depth: (typeof sidebarDepths)[number];
-  foldable: boolean;
-  hasFoldable: boolean;
-  isHoisted: boolean;
-  item: Heading;
-  topOffset: number;
-}) {
-  const editor = useEditor();
-  const pageLocation = useTocHeadingPage(item.key);
-  const pageNumber = pageLocation?.displayPageNumber ?? null;
-
-  return (
-    <div
-      className={sidebarRowVariants({ depth })}
-      data-slot="toc-item"
-      data-state={collapsed ? 'collapsed' : 'expanded'}
-    >
-      {foldable ? (
-        <Button
-          aria-expanded={!collapsed}
-          aria-label={`${collapsed ? 'Unfold' : 'Fold'} ${item.title}`}
-          className="size-5 shrink-0 text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-          data-slot="toc-fold-toggle"
-          data-state={collapsed ? 'collapsed' : 'expanded'}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            editor.plugin(TocPlugin).api.toggleFold(item.key);
-          }}
-          size="icon-xs"
-          variant="ghost"
-        >
-          <ChevronRight
-            aria-hidden
-            className={cn(
-              'size-3 transition-transform duration-150',
-              !collapsed && 'rotate-90'
-            )}
-          />
-        </Button>
-      ) : hasFoldable ? (
-        <span aria-hidden className="size-5 shrink-0" />
-      ) : null}
-      <Button
-        aria-current={active ? 'location' : undefined}
-        className={cn(
-          sidebarItemVariants({ active }),
-          foldable &&
-            (isHoisted
-              ? 'pe-6'
-              : 'group-focus-within/toc-item:pe-6 group-hover/toc-item:pe-6')
-        )}
-        data-slot="toc-heading"
-        onClick={(event) => {
-          event.preventDefault();
-          navigateToHeading(editor, item.key, {
-            flashClassName: 'rounded-md bg-highlight/25',
-            scroll: true,
-            topOffset,
-          });
-        }}
-        variant="ghost"
-      >
-        <span className="min-w-0 truncate">{item.title}</span>
-        {pageNumber !== null && (
-          <span
-            className="shrink-0 text-[11px] font-normal text-muted-foreground tabular-nums"
-            data-slot="toc-page-number"
-          >
-            {pageNumber}
-          </span>
-        )}
-      </Button>
-      {foldable && (
-        <Button
-          aria-label={
-            isHoisted ? `Unhoist ${item.title}` : `Hoist ${item.title}`
-          }
-          aria-pressed={isHoisted}
-          className={cn(
-            'absolute top-1/2 right-0.5 size-5 shrink-0 -translate-y-1/2 text-muted-foreground hover:bg-accent/60 hover:text-foreground',
-            isHoisted
-              ? 'bg-accent text-foreground opacity-100'
-              : 'opacity-0 focus-visible:opacity-100 group-focus-within/toc-item:opacity-100 group-hover/toc-item:opacity-100'
-          )}
-          data-slot="toc-hoist-toggle"
-          data-state={isHoisted ? 'active' : 'inactive'}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            const tocApi = editor.plugin(TocPlugin).api;
-
-            if (isHoisted) tocApi.unhoist();
-            else tocApi.hoist(item.key);
-          }}
-          size="icon-xs"
-          variant="ghost"
-        >
-          <Maximize2 aria-hidden className="size-2.5" />
-        </Button>
-      )}
-    </div>
   );
 }
 
@@ -612,7 +510,6 @@ export function TocSidebar({
   topOffset?: number;
 }) {
   const editor = useEditor();
-  const scrollElement = useEditorScrollElement(editor);
   const editable = useEditorEditableElement(editor);
   const foldSnapshot = useTocFoldSnapshot();
   const hoistState = useTocHoistState();
@@ -620,7 +517,17 @@ export function TocSidebar({
     dependsOn: 'document',
     equalityFn: sameHeadingOutlineEntries,
   });
-  const [activeKey, setActiveKey] = React.useState<Heading['key'] | null>(null);
+  const headingItems = React.useMemo(
+    () => headingEntries.map(({ item }) => item),
+    [headingEntries]
+  );
+  const showSidebar =
+    headingEntries.length >= 2 || hoistState?.status === 'active';
+  const { activeKey, navigate } = useTocActiveHeading(headingItems, {
+    enabled: showSidebar,
+    flashAttributes: SIDEBAR_FLASH_ATTRIBUTES,
+    topOffset,
+  });
   const [hasGutter, setHasGutter] = React.useState(false);
 
   React.useLayoutEffect(() => {
@@ -638,51 +545,12 @@ export function TocSidebar({
     return () => observer.disconnect();
   }, [editable]);
 
-  // The active heading is the last one whose top has passed `topOffset`.
-  React.useEffect(() => {
-    let frame = 0;
+  if (!showSidebar) return null;
 
-    const update = () => {
-      frame = 0;
-
-      const scrolls =
-        scrollElement &&
-        scrollElement.scrollHeight > scrollElement.clientHeight;
-      const top =
-        (scrolls ? scrollElement.getBoundingClientRect().top : 0) + topOffset;
-      let nextKey = headingEntries[0]?.item.key ?? null;
-
-      for (const { item: heading } of headingEntries) {
-        const entry = editor.read.nodes.get(heading.key);
-        const element = entry && editor.api.dom.resolveDOMNode(entry[0]);
-
-        if (!element) continue;
-        if (element.getBoundingClientRect().top > top + 1) break;
-        nextKey = heading.key;
-      }
-
-      setActiveKey(nextKey);
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-
-    schedule();
-    scrollElement?.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('resize', schedule);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      scrollElement?.removeEventListener('scroll', schedule);
-      window.removeEventListener('scroll', schedule);
-      window.removeEventListener('resize', schedule);
-    };
-  }, [editor, headingEntries, scrollElement, topOffset]);
-
-  if (headingEntries.length < 2 && hoistState?.status !== 'active') return null;
-
-  const minLevel = Math.min(...headingEntries.map(({ item }) => item.level));
+  const minLevel =
+    headingEntries.length > 0
+      ? Math.min(...headingEntries.map(({ item }) => item.level))
+      : 1;
   const depthOf = (item: Heading) => sidebarDepths[item.level - minLevel] ?? 2;
   const itemsWithOutline = buildItemsWithOutline(
     headingEntries,
@@ -731,7 +599,7 @@ export function TocSidebar({
             <div className="max-h-96 w-[240px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-md">
               {itemsWithOutline.map(
                 ({ collapsed, foldable, isHoisted, item }) => (
-                  <TocSidebarItem
+                  <TocOutlineRow
                     active={item.key === activeKey}
                     collapsed={collapsed}
                     depth={depthOf(item)}
@@ -740,7 +608,8 @@ export function TocSidebar({
                     isHoisted={isHoisted}
                     item={item}
                     key={item.key}
-                    topOffset={topOffset}
+                    onNavigate={navigate}
+                    variant="sidebar"
                   />
                 )
               )}

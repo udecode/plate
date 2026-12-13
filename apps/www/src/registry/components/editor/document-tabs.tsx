@@ -27,13 +27,13 @@ import {
 } from 'platejs/pagination/react';
 import {
   EditorContent,
-  NavigationFeedbackPlugin,
   type WrapContentProps,
   useEditorSelector,
   useModelEditor,
   useRootEditor,
 } from 'platejs/react';
-import { BaseTocPlugin, type Heading, readTocHeadings } from 'platejs/toc';
+import type { Heading } from 'platejs/toc';
+import { useTocActiveHeading, useTocHeadings } from 'platejs/toc/react';
 import {
   buildTabBundlePath,
   buildZipArchive,
@@ -85,6 +85,10 @@ import {
 
 const QUICK_EMOJIS = ['📄', '🧱', '📋', '🚀', '📊', '🔒', '🧪', '📌'] as const;
 const OUTLINE_TOP_OFFSET = 64;
+const EMPTY_OUTLINE_HEADINGS: readonly Heading[] = Object.freeze([]);
+const OUTLINE_FLASH_ATTRIBUTES = Object.freeze({
+  className: 'rounded-md bg-highlight/25',
+});
 
 type DocumentTabsContextValue = Readonly<{
   activeTab: DocumentTabRecord | null;
@@ -521,70 +525,22 @@ export function DocumentTabsWorkspace({
     error: boolean;
     text: string;
   } | null>(null);
-  const [activeHeadingKey, setActiveHeadingKey] = React.useState<
-    Heading['key'] | null
-  >(null);
-  const pinnedHeadingRef = React.useRef<Heading['key'] | null>(null);
+  const [canvasElement, setCanvasElement] =
+    React.useState<HTMLDivElement | null>(null);
 
-  const activeHeadings: readonly Heading[] = useEditorSelector(
-    activeEditor,
-    (innerEditor) => {
-      if (!activeTab) return [];
-      if (innerEditor.plugin(BaseTocPlugin).installed) {
-        return innerEditor.read((state) =>
-          readTocHeadings({ editor: innerEditor, state })
-        );
-      }
-      const fallback: Heading[] = [];
-      const nodes = innerEditor.read.children();
-      for (const node of nodes) {
-        if (typeof node !== 'object' || node === null) continue;
-        const rec = node as Record<string, unknown>;
-        const type = typeof rec.type === 'string' ? rec.type : '';
-        const level =
-          type === 'heading' && typeof rec.level === 'number'
-            ? rec.level
-            : /^h([1-6])$/.test(type)
-              ? Number(type.slice(1))
-              : null;
-        if (level && level >= 1 && level <= 6) {
-          const title = (Array.isArray(rec.children) ? rec.children : [])
-            .map((c) => {
-              const text =
-                typeof c === 'object' && c !== null && 'text' in c
-                  ? (c as { text?: unknown }).text
-                  : '';
+  const rawHeadings = useTocHeadings(activeEditor);
+  const activeHeadings: readonly Heading[] = activeTab
+    ? rawHeadings
+    : EMPTY_OUTLINE_HEADINGS;
 
-              return typeof text === 'string' ? text : '';
-            })
-            .join('')
-            .trim();
-          if (title) {
-            fallback.push({
-              key: (typeof rec.id === 'string'
-                ? rec.id
-                : title) as Heading['key'],
-              level: level as Heading['level'],
-              title,
-            });
-          }
-        }
-      }
-
-      return fallback;
-    },
-    {
-      dependsOn: 'document',
-      equalityFn: (left, right) =>
-        left.length === right.length &&
-        left.every(
-          (item, idx) =>
-            item.key === right[idx]?.key &&
-            item.level === right[idx]?.level &&
-            item.title === right[idx]?.title
-        ),
-    }
-  );
+  const { activeKey: activeHeadingKey, navigate: navigateToOutlineHeading } =
+    useTocActiveHeading(activeHeadings, {
+      editor: activeEditor,
+      enabled: showOutline,
+      flashAttributes: OUTLINE_FLASH_ATTRIBUTES,
+      scrollContainer: canvasElement,
+      topOffset: OUTLINE_TOP_OFFSET,
+    });
 
   const pageLayout = usePageLayout();
 
@@ -683,49 +639,8 @@ export function DocumentTabsWorkspace({
     }
   }, [flashStatus, model]);
 
-  const navigateToOutlineHeading = React.useCallback(
-    (key: Heading['key']) => {
-      pinnedHeadingRef.current = key;
-      setActiveHeadingKey(key);
-
-      const navigate = () => {
-        const entry = activeEditor.read.nodes.get(key);
-        if (!entry) return;
-
-        activeEditor.api.dom.scrollIntoView(entry[1], {
-          behavior:
-            typeof window !== 'undefined' &&
-            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-              ? 'auto'
-              : 'smooth',
-          block: 'start',
-          scrollMargin: { top: OUTLINE_TOP_OFFSET },
-          scrollMode: 'always',
-        });
-
-        const navigation = activeEditor.plugin(NavigationFeedbackPlugin);
-        if (navigation.installed) {
-          navigation.api.flashTarget({
-            attributes: { className: 'rounded-md bg-highlight/25' },
-            key,
-          });
-        }
-      };
-
-      if (activeEditor.api.dom.reveal(key)) {
-        requestAnimationFrame(navigate);
-      } else {
-        navigate();
-      }
-    },
-    [activeEditor]
-  );
-
-  const canvasRef = React.useRef<HTMLDivElement | null>(null);
-
   React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
+    if (!canvasElement) return undefined;
     const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
@@ -744,101 +659,16 @@ export function DocumentTabsWorkspace({
         selectTab(targetTabId);
       }
     };
-    canvas.addEventListener('click', onClick);
+    canvasElement.addEventListener('click', onClick);
 
     return () => {
-      canvas.removeEventListener('click', onClick);
+      canvasElement.removeEventListener('click', onClick);
     };
-  }, [extracted.byId, selectTab]);
+  }, [canvasElement, extracted.byId, selectTab]);
 
   const activeLayout: DocumentTabLayoutMode = activeTab?.layout ?? 'pageless';
   const activePreset: DocumentTabPagePreset =
     activeTab?.page?.preset ?? 'letter';
-
-  React.useEffect(() => {
-    pinnedHeadingRef.current = null;
-  }, [effectiveActiveTabId]);
-
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    let frame = 0;
-
-    if (
-      pinnedHeadingRef.current &&
-      !activeHeadings.some(
-        (heading) => heading.key === pinnedHeadingRef.current
-      )
-    ) {
-      pinnedHeadingRef.current = null;
-    }
-
-    const update = () => {
-      frame = 0;
-
-      if (pinnedHeadingRef.current) {
-        setActiveHeadingKey(pinnedHeadingRef.current);
-        return;
-      }
-
-      const scrolls = Boolean(
-        canvas && canvas.scrollHeight > canvas.clientHeight
-      );
-      const top =
-        (scrolls && canvas ? canvas.getBoundingClientRect().top : 0) +
-        OUTLINE_TOP_OFFSET;
-      let nextKey = activeHeadings[0]?.key ?? null;
-
-      for (const heading of activeHeadings) {
-        const entry = activeEditor.read.nodes.get(heading.key);
-        const element = entry && activeEditor.api.dom.resolveDOMNode(entry[0]);
-
-        if (!element) continue;
-        if (element.getBoundingClientRect().top > top + 1) break;
-        nextKey = heading.key;
-      }
-
-      setActiveHeadingKey(nextKey);
-    };
-
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-
-    const clearPinAndSchedule = () => {
-      if (pinnedHeadingRef.current) {
-        pinnedHeadingRef.current = null;
-      }
-      schedule();
-    };
-
-    schedule();
-    canvas?.addEventListener('scroll', schedule, { passive: true });
-    canvas?.addEventListener('wheel', clearPinAndSchedule, { passive: true });
-    canvas?.addEventListener('touchstart', clearPinAndSchedule, {
-      passive: true,
-    });
-    canvas?.addEventListener('pointerdown', clearPinAndSchedule, {
-      passive: true,
-    });
-    window.addEventListener('scroll', schedule, { passive: true });
-    window.addEventListener('wheel', clearPinAndSchedule, { passive: true });
-    window.addEventListener('touchstart', clearPinAndSchedule, {
-      passive: true,
-    });
-    window.addEventListener('resize', schedule);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      canvas?.removeEventListener('scroll', schedule);
-      canvas?.removeEventListener('wheel', clearPinAndSchedule);
-      canvas?.removeEventListener('touchstart', clearPinAndSchedule);
-      canvas?.removeEventListener('pointerdown', clearPinAndSchedule);
-      window.removeEventListener('scroll', schedule);
-      window.removeEventListener('wheel', clearPinAndSchedule);
-      window.removeEventListener('touchstart', clearPinAndSchedule);
-      window.removeEventListener('resize', schedule);
-    };
-  }, [activeEditor, activeHeadings, activeLayout, effectiveActiveTabId]);
 
   const breadcrumbs = React.useMemo(() => {
     const chain = resolveTabAncestry(extracted, effectiveActiveTabId);
@@ -1425,7 +1255,7 @@ export function DocumentTabsWorkspace({
           )}
 
           <div
-            ref={canvasRef}
+            ref={setCanvasElement}
             className={cn(
               'min-w-0 flex-1 overflow-y-auto',
               activeLayout === 'paged'
