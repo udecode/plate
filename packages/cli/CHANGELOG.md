@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.60
+
+### Patch Changes
+
+- [`3061805`](https://github.com/udecode/plate/commit/30618054d90858dfb68af390a1e0aef6870d5301) by [@zbeyens](https://github.com/zbeyens) – Report manual migration diagnostics in `plate codemod plite-to-plate` for `plitejs/pagination/react` `PliteUsePageBoxOptions` imports, directing callers to `UsePageBoxOptions` in `platejs/pagination/react`.
+
 ## 54.0.0-beta.59
 
 ## 54.0.0-beta.58

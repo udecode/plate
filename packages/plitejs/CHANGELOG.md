@@ -1,5 +1,17 @@
 # plite
 
+## 54.0.0-beta.60
+
+### Patch Changes
+
+- [`4e5840f`](https://github.com/udecode/plate/commit/4e5840fa4d3b94f6751a40077c0ca697551d1c41) by [@zbeyens](https://github.com/zbeyens) – Preserve inline marks when pasting HTML into an empty paragraph in documents containing tracked suggestions
+
+- [`401e960`](https://github.com/udecode/plate/commit/401e960b9fa1ed1df74dd89a0527cb21becaba03) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add Chromium all-zero collapsed-caret `DOMRect` fallback on blank lines and beside inline chips when scrolling into view or preserving reading position across container resize
+
+- [`8f2dafe`](https://github.com/udecode/plate/commit/8f2dafe478e27f8dac3e0e76233e32545276a979) by [@zbeyens](https://github.com/zbeyens) – Add host-keyed `usePageBox` (`PageBox`, `PageBoxMargins`, `PliteUsePageBoxOptions`) to `plitejs/pagination/react` with one shared observer registration per editable host, cached ancestor clip/trap classification (zero `getComputedStyle` on scroll), and O(log N) visible-page binary search; harden `normalizePageMargins` to clamp negative/non-finite inputs and remove scroll-time full-document block scans.
+
 ## 54.0.0-beta.59
 
 ### Patch Changes
