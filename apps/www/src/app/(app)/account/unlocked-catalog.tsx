@@ -349,7 +349,7 @@ export function UnlockedCatalog({
           </Badge>
         </div>
 
-        <div className="order-3 flex shrink-0 flex-wrap items-center gap-2 sm:order-2">
+        <div className="order-3 grid grid-cols-1 gap-2 sm:order-2 sm:flex sm:shrink-0 sm:flex-wrap sm:items-center">
           <Button
             className="px-2.5"
             onClick={() => setShowComponentsJson((prev) => !prev)}
@@ -415,9 +415,11 @@ export function UnlockedCatalog({
       </div>
 
       {showComponentsJson && (
-        <pre className="mt-4 overflow-x-auto rounded-lg border bg-muted/40 p-3.5 font-mono text-xs text-foreground">
-          <code>{componentsJsonSnippet}</code>
-        </pre>
+        <div className="mt-4 overflow-hidden rounded-lg border bg-muted/40">
+          <pre className="overflow-x-auto mask-r-from-[calc(100%-2.5rem)] mask-r-to-transparent py-3.5 pr-10 pl-3.5 font-mono text-xs text-foreground">
+            <code>{componentsJsonSnippet}</code>
+          </pre>
+        </div>
       )}
 
       <Tabs className="mt-5" defaultValue="pro-slices">
@@ -478,9 +480,9 @@ export function UnlockedCatalog({
                   data-slot="catalog-template-card"
                   data-state={template.availability}
                 >
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-foreground">
                           {template.title}
                         </span>
@@ -491,43 +493,43 @@ export function UnlockedCatalog({
                           {t.templateAvailable}
                         </Badge>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                        {locale === 'cn'
-                          ? PRO_TEMPLATE_DESC_CN[template.name]
-                          : template.description}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:pt-0.5">
-                      {template.demoHref && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:pt-0.5">
+                        {template.demoHref && (
+                          <a
+                            className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                            href={template.demoHref}
+                            rel="noreferrer"
+                            target="_blank"
+                          >
+                            <PlayIcon className="size-3" />
+                            {t.liveDemo}
+                            <ArrowUpRightIcon className="size-3" />
+                          </a>
+                        )}
                         <a
                           className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                          href={template.demoHref}
+                          href={template.repoUrl}
                           rel="noreferrer"
                           target="_blank"
                         >
-                          <PlayIcon className="size-3" />
-                          {t.liveDemo}
+                          <GitBranchIcon className="size-3" />
+                          {t.github}
                           <ArrowUpRightIcon className="size-3" />
                         </a>
-                      )}
-                      <a
-                        className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                        href={template.repoUrl}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        <GitBranchIcon className="size-3" />
-                        {t.github}
-                        <ArrowUpRightIcon className="size-3" />
-                      </a>
-                      <Link
-                        className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                        href={hrefWithLocale(template.docsHref, locale)}
-                      >
-                        <BookOpenIcon className="size-3" />
-                        {t.docs}
-                      </Link>
+                        <Link
+                          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                          href={hrefWithLocale(template.docsHref, locale)}
+                        >
+                          <BookOpenIcon className="size-3" />
+                          {t.docs}
+                        </Link>
+                      </div>
                     </div>
+                    <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                      {locale === 'cn'
+                        ? PRO_TEMPLATE_DESC_CN[template.name]
+                        : template.description}
+                    </p>
                   </div>
                   <CopyableCommandBar
                     command={template.cloneCommand}
@@ -608,17 +610,17 @@ export function UnlockedCatalog({
                     data-state={isExpanded ? 'open' : 'closed'}
                   >
                     <div className="flex flex-col gap-2.5">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
-                        <button
-                          aria-expanded={isExpanded}
-                          className="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-2 text-left"
-                          onClick={() =>
-                            setExpandedSlice(isExpanded ? null : slice.name)
-                          }
-                          type="button"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-col items-start gap-0.5">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                          <button
+                            aria-expanded={isExpanded}
+                            className="flex min-w-0 flex-1 cursor-pointer items-start justify-between gap-2 text-left"
+                            onClick={() =>
+                              setExpandedSlice(isExpanded ? null : slice.name)
+                            }
+                            type="button"
+                          >
+                            <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                 <span className="text-sm font-semibold text-foreground">
                                   {title}
@@ -634,56 +636,56 @@ export function UnlockedCatalog({
                                 @plate-pro/{slice.name}
                               </code>
                             </div>
-                            <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
-                              {description}
-                            </p>
-                          </div>
-                          <ChevronDownIcon
-                            aria-hidden
-                            className={cn(
-                              'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform sm:hidden',
-                              isExpanded && 'rotate-180 text-foreground'
-                            )}
-                          />
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-3 sm:pt-0.5">
-                          {'demoHref' in slice && slice.demoHref && (
-                            <Link
-                              className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                              data-slot="catalog-slice-demo-link"
-                              href={hrefWithLocale(slice.demoHref, locale)}
-                            >
-                              {t.demo}
-                              <ArrowUpRightIcon className="size-3" />
-                            </Link>
-                          )}
-                          <Link
-                            className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                            data-slot="catalog-slice-docs-link"
-                            href={hrefWithLocale(slice.docHref, locale)}
-                          >
-                            {t.docs}
-                            <ArrowUpRightIcon className="size-3" />
-                          </Link>
-                          <button
-                            aria-expanded={isExpanded}
-                            aria-label={title}
-                            className="hidden cursor-pointer text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-                            onClick={() =>
-                              setExpandedSlice(isExpanded ? null : slice.name)
-                            }
-                            type="button"
-                          >
                             <ChevronDownIcon
                               aria-hidden
                               className={cn(
-                                'size-4 transition-transform',
+                                'mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform sm:hidden',
                                 isExpanded && 'rotate-180 text-foreground'
                               )}
                             />
                           </button>
+
+                          <div className="flex shrink-0 items-center gap-3 sm:pt-0.5">
+                            {'demoHref' in slice && slice.demoHref && (
+                              <Link
+                                className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                                data-slot="catalog-slice-demo-link"
+                                href={hrefWithLocale(slice.demoHref, locale)}
+                              >
+                                {t.demo}
+                                <ArrowUpRightIcon className="size-3" />
+                              </Link>
+                            )}
+                            <Link
+                              className="inline-flex items-center gap-0.5 text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                              data-slot="catalog-slice-docs-link"
+                              href={hrefWithLocale(slice.docHref, locale)}
+                            >
+                              {t.docs}
+                              <ArrowUpRightIcon className="size-3" />
+                            </Link>
+                            <button
+                              aria-expanded={isExpanded}
+                              aria-label={title}
+                              className="hidden cursor-pointer text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+                              onClick={() =>
+                                setExpandedSlice(isExpanded ? null : slice.name)
+                              }
+                              type="button"
+                            >
+                              <ChevronDownIcon
+                                aria-hidden
+                                className={cn(
+                                  'size-4 transition-transform',
+                                  isExpanded && 'rotate-180 text-foreground'
+                                )}
+                              />
+                            </button>
+                          </div>
                         </div>
+                        <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                          {description}
+                        </p>
                       </div>
 
                       <CopyableCommandBar
@@ -760,7 +762,7 @@ export function UnlockedCatalog({
                         {skill.name}
                       </code>
                     </div>
-                    <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                    <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                       {locale === 'cn'
                         ? PRO_SKILL_DESC_CN[skill.name]
                         : skill.description}
@@ -821,7 +823,7 @@ export function UnlockedCatalog({
                             @plate-business/{mod.name}
                           </code>
                         </div>
-                        <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                        <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {mod.description}
                         </p>
                       </div>
@@ -857,7 +859,7 @@ export function UnlockedCatalog({
                             {skill.name}
                           </code>
                         </div>
-                        <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                        <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                           {skill.description}
                         </p>
                       </div>
@@ -891,7 +893,7 @@ export function UnlockedCatalog({
                           plate verify
                         </code>
                       </div>
-                      <p className="mt-1.5 text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                      <p className="mt-1.5 max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
                         {t.businessVerifyDescription}
                       </p>
                     </div>
@@ -932,12 +934,9 @@ export function UnlockedCatalog({
 
               <div className="divide-y rounded-lg border opacity-75">
                 {BUSINESS_MODULES.map((mod) => (
-                  <div
-                    key={mod.name}
-                    className="flex flex-col gap-2 p-3.5 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-col items-start gap-0.5">
+                  <div key={mod.name} className="flex flex-col gap-1.5 p-3.5">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                      <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                         <span className="text-sm font-semibold text-foreground">
                           {mod.title}
                         </span>
@@ -945,14 +944,14 @@ export function UnlockedCatalog({
                           @plate-business/{mod.name}
                         </code>
                       </div>
-                      <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
-                        {mod.description}
-                      </p>
+                      <Badge className="w-fit shrink-0" variant="outline">
+                        <LockIcon className="mr-1 size-3" />
+                        {t.lockedBadge}
+                      </Badge>
                     </div>
-                    <Badge className="w-fit shrink-0" variant="outline">
-                      <LockIcon className="mr-1 size-3" />
-                      {t.lockedBadge}
-                    </Badge>
+                    <p className="max-w-2xl text-xs leading-relaxed wrap-anywhere text-muted-foreground">
+                      {mod.description}
+                    </p>
                   </div>
                 ))}
               </div>

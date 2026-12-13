@@ -4,7 +4,6 @@ import {
   ArrowRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
-  BadgePercentIcon,
   CheckIcon,
   CloudOffIcon,
   CopyIcon,
@@ -105,7 +104,6 @@ const COPY = {
     errInvite: '无法发送 GitHub 组织邀请。',
     errRevokeKey: '无法撤销 API 密钥。',
     errRevokeSeat: '无法撤销组织席位。',
-    foundingDiscountBadge: 'Business 20% 忠诚折扣',
     freeTier: '免费方案',
     googleUnavailableNote: 'Google 登录暂未在 api.platejs.org 上启用。',
     heading: '账户与组织权限',
@@ -189,7 +187,6 @@ const COPY = {
     errInvite: 'Could not send GitHub org invite.',
     errRevokeKey: 'Could not revoke API key.',
     errRevokeSeat: 'Could not revoke org seat.',
-    foundingDiscountBadge: '20% Business loyalty discount',
     freeTier: 'Free tier',
     googleUnavailableNote:
       'Google sign-in is not enabled on api.platejs.org yet.',
@@ -295,45 +292,48 @@ function SignInConsentNotice({
   return (
     <p
       className={
-        className ??
-        'text-center text-xs leading-relaxed text-balance text-muted-foreground'
+        className ?? 'text-center text-xs leading-relaxed text-muted-foreground'
       }
     >
       {locale === 'cn' ? (
         <>
           登录即表示你同意{' '}
-          <Link
-            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-            href="/terms"
-          >
-            服务条款
-          </Link>{' '}
-          和{' '}
-          <Link
-            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-            href="/privacy"
-          >
-            隐私政策
-          </Link>
-          。
+          <span className="whitespace-nowrap">
+            <Link
+              className="underline underline-offset-4 hover:text-foreground"
+              href="/terms"
+            >
+              服务条款
+            </Link>{' '}
+            和{' '}
+            <Link
+              className="underline underline-offset-4 hover:text-foreground"
+              href="/privacy"
+            >
+              隐私政策
+            </Link>
+            。
+          </span>
         </>
       ) : (
         <>
           By signing in, you agree to our{' '}
-          <Link
-            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-            href="/terms"
-          >
-            Terms
-          </Link>{' '}
-          and{' '}
-          <Link
-            className="whitespace-nowrap underline underline-offset-4 hover:text-foreground"
-            href="/privacy"
-          >
-            Privacy Policy
-          </Link>
-          .
+          <span className="whitespace-nowrap">
+            <Link
+              className="underline underline-offset-4 hover:text-foreground"
+              href="/terms"
+            >
+              Terms
+            </Link>{' '}
+            and{' '}
+            <Link
+              className="underline underline-offset-4 hover:text-foreground"
+              href="/privacy"
+            >
+              Privacy Policy
+            </Link>
+            .
+          </span>
         </>
       )}
     </p>
@@ -891,7 +891,7 @@ function AccountPageContent({
 
         {state.status === 'signed-out' && (
           <div
-            className="mt-8 rounded-xl border bg-card p-6 md:p-8"
+            className="mt-8 rounded-xl border bg-card p-6"
             data-slot="account-signin-card"
           >
             <div className="grid gap-6 md:grid-cols-[1fr_280px] md:items-center">
@@ -955,11 +955,11 @@ function AccountPageContent({
 
         {state.status === 'error' && (
           <div
-            className="mt-8 rounded-xl border bg-card p-5 md:p-6"
+            className="mt-8 rounded-xl border bg-card p-6"
             data-slot="account-error-card"
             role="alert"
           >
-            <div className="flex items-start gap-3.5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-3.5">
               <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-muted-foreground">
                 <CloudOffIcon aria-hidden className="size-4" />
               </span>
@@ -970,8 +970,9 @@ function AccountPageContent({
                 <p className="mt-1 text-sm text-pretty text-muted-foreground">
                   {state.error}
                 </p>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
                   <Button
+                    className="max-sm:h-9"
                     onClick={() => void loadAccount()}
                     size="sm"
                     type="button"
@@ -979,14 +980,24 @@ function AccountPageContent({
                     <RefreshCwIcon className="size-3.5" />
                     {t.retry}
                   </Button>
-                  <Button asChild size="sm" variant="outline">
+                  <Button
+                    asChild
+                    className="max-sm:h-9"
+                    size="sm"
+                    variant="outline"
+                  >
                     <a href={githubSignInHref}>
                       <Icons.gitHub className="size-3.5" />
                       {t.continueGitHub}
                     </a>
                   </Button>
                   {!providersVerified || providers.google ? (
-                    <Button asChild size="sm" variant="outline">
+                    <Button
+                      asChild
+                      className="max-sm:h-9"
+                      size="sm"
+                      variant="outline"
+                    >
                       <a href={googleSignInHref}>
                         <Icons.google className="size-3.5" />
                         {t.continueGoogle}
@@ -994,6 +1005,7 @@ function AccountPageContent({
                     </Button>
                   ) : (
                     <Button
+                      className="max-sm:h-9"
                       disabled
                       size="sm"
                       title={t.googleUnavailableNote}
@@ -1006,7 +1018,7 @@ function AccountPageContent({
                   )}
                 </div>
                 <SignInConsentNotice
-                  className="mt-3 text-xs leading-relaxed text-muted-foreground"
+                  className="mt-3 text-center text-xs leading-relaxed text-muted-foreground sm:text-left"
                   locale={locale}
                 />
               </div>
@@ -1017,8 +1029,8 @@ function AccountPageContent({
         {state.status === 'signed-in' && (
           <div className="mt-8 flex flex-col gap-6">
             <section className="rounded-xl border bg-card p-6 max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
-              <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0 flex-1 basis-64">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="min-w-0 text-lg font-semibold tracking-tight break-words">
                       {state.data.user.name || state.data.user.email}
@@ -1029,12 +1041,6 @@ function AccountPageContent({
                     {!state.data.user.githubUsername && (
                       <Badge variant="outline">{t.buyerNoGithubBadge}</Badge>
                     )}
-                    {state.data.entitlement.isFoundingPlus && (
-                      <Badge variant="outline">
-                        <BadgePercentIcon className="mr-1 size-3.5" />
-                        {t.foundingDiscountBadge}
-                      </Badge>
-                    )}
                   </div>
                   <p className="mt-1 text-sm break-words text-muted-foreground">
                     {state.data.user.githubUsername
@@ -1044,28 +1050,7 @@ function AccountPageContent({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:justify-end">
-                  {state.data.entitlement.isFoundingPlus &&
-                    !state.data.entitlement.unlimitedOrgDevs && (
-                      <Button asChild size="sm" variant="secondary">
-                        <a href={getTierCheckoutHref('pro')}>
-                          {(state.data.entitlement.proUpgradeCreditUsd ?? 0) > 0
-                            ? t.upgradeProCredit
-                            : t.upgradeProOrg}
-                          <ArrowUpRightIcon className="size-3.5" />
-                        </a>
-                      </Button>
-                    )}
-                  {state.data.entitlement.isFoundingPlus &&
-                    !state.data.entitlement.hasBusinessModules &&
-                    state.data.entitlement.tier !== 'pro' && (
-                      <Button asChild size="sm">
-                        <a href={getTierCheckoutHref('business')}>
-                          {t.upgradeBusinessLoyalty}
-                          <ArrowUpRightIcon className="size-3.5" />
-                        </a>
-                      </Button>
-                    )}
+                <div className="flex flex-wrap items-center gap-2">
                   {!state.data.user.githubUsername && (
                     <Button
                       data-slot="link-github-button"
@@ -1100,6 +1085,32 @@ function AccountPageContent({
                   </Button>
                 </div>
               </div>
+              {state.data.entitlement.isFoundingPlus &&
+                (!state.data.entitlement.unlimitedOrgDevs ||
+                  (!state.data.entitlement.hasBusinessModules &&
+                    state.data.entitlement.tier !== 'pro')) && (
+                  <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                    {!state.data.entitlement.hasBusinessModules &&
+                      state.data.entitlement.tier !== 'pro' && (
+                        <Button asChild size="sm">
+                          <a href={getTierCheckoutHref('business')}>
+                            {t.upgradeBusinessLoyalty}
+                            <ArrowUpRightIcon className="size-3.5" />
+                          </a>
+                        </Button>
+                      )}
+                    {!state.data.entitlement.unlimitedOrgDevs && (
+                      <Button asChild size="sm" variant="outline">
+                        <a href={getTierCheckoutHref('pro')}>
+                          {(state.data.entitlement.proUpgradeCreditUsd ?? 0) > 0
+                            ? t.upgradeProCredit
+                            : t.upgradeProOrg}
+                          <ArrowUpRightIcon className="size-3.5" />
+                        </a>
+                      </Button>
+                    )}
+                  </div>
+                )}
               {linkError && (
                 <p className="mt-2 text-xs text-destructive" role="alert">
                   {linkError}
@@ -1307,8 +1318,12 @@ function AccountPageContent({
                             </div>
                             <p className="mt-0.5 text-xs text-muted-foreground">
                               {locale === 'cn' ? '权限' : 'Scopes'}:{' '}
-                              {key.scopes} ·{' '}
-                              {locale === 'cn' ? '创建于' : 'Created'}{' '}
+                              {key.scopes
+                                .split(',')
+                                .map((scope) => scope.trim())
+                                .filter(Boolean)
+                                .join(', ')}{' '}
+                              · {locale === 'cn' ? '创建于' : 'Created'}{' '}
                               {formatDate(key.createdAt, locale)} · {t.lastUsed}
                               :{' '}
                               {key.lastUsedAt
@@ -1317,6 +1332,7 @@ function AccountPageContent({
                             </p>
                           </div>
                           <Button
+                            className="self-start max-sm:-ml-2.5 sm:self-auto"
                             disabled={revokingKeyId === key.id}
                             onClick={() => void handleRevokeKey(key.id)}
                             size="sm"
@@ -1440,6 +1456,7 @@ function AccountPageContent({
                             </p>
                           </div>
                           <Button
+                            className="self-start max-sm:-ml-2.5 sm:self-auto"
                             disabled={revokingLicenseId === lic.id}
                             onClick={() => void handleRevokeLicense(lic.id)}
                             size="sm"
