@@ -98,7 +98,9 @@ export type DesiredTableMirrors = Readonly<{
 }>;
 
 export type ScrollAnchor = Readonly<{
+  container?: Node;
   el: HTMLElement;
+  range?: Range;
   viewportOffset: number;
 }>;
 

@@ -188,6 +188,7 @@ import {
   isDefaultScrollRevealOptions,
   isUsableScrollRect,
   readScrollMarginTop,
+  resolveCollapsedRangeRect,
   resolveScrollMargin,
   type ScrollIntoViewOptions,
   type ScrollMargin,
@@ -2955,8 +2956,12 @@ const DOMEditorImpl: DOMEditorInterface = {
         return;
       }
 
-      const rangeRect =
-        typeof domRange.getBoundingClientRect === 'function'
+      const rangeRect = domRange.collapsed
+        ? resolveCollapsedRangeRect(
+            domRange,
+            getRegisteredScrollElement(activeView)
+          )
+        : typeof domRange.getBoundingClientRect === 'function'
           ? domRange.getBoundingClientRect()
           : null;
       const baseRect =

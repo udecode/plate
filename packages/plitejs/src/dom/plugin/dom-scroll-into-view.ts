@@ -955,6 +955,80 @@ export const scrollRectIntoView = ({
   }
 };
 
+const measureNodeEdgeRect = (
+  node: Node,
+  boundary: Element | null | undefined,
+  atEnd: boolean
+): DOMRect | null => {
+  if (isDOMElement(node)) {
+    return node !== boundary && typeof node.getBoundingClientRect === 'function'
+      ? node.getBoundingClientRect()
+      : null;
+  }
+  if (node.nodeType !== 3 || !node.nodeValue) return null;
+
+  const doc = node.ownerDocument;
+
+  if (!doc || typeof doc.createRange !== 'function') return null;
+
+  const edge = doc.createRange();
+
+  edge.setStart(node, atEnd ? node.nodeValue.length : 0);
+  edge.collapse(true);
+
+  return typeof edge.getBoundingClientRect === 'function'
+    ? edge.getBoundingClientRect()
+    : null;
+};
+
+/**
+ * Resolve a non-zero `DOMRect` for a collapsed DOM `Range`.
+ * Chromium returns an all-zero rect for collapsed carets anchored directly on
+ * element nodes (blank lines or beside inline chips/zero-height separators);
+ * scanning neighboring child elements and text edges recovers the exact line.
+ */
+export const resolveCollapsedRangeRect = (
+  range: DOMRange,
+  boundary?: Element | null
+): DOMRect | null => {
+  if (typeof range.getBoundingClientRect !== 'function') return null;
+  const rect = range.getBoundingClientRect();
+
+  if (rect.height > 0) return rect;
+
+  const { startContainer, startOffset } = range;
+
+  if (range.collapsed && isDOMElement(startContainer)) {
+    for (const [start, step] of [
+      [startOffset, 1],
+      [startOffset - 1, -1],
+    ] as const) {
+      for (
+        let index = start;
+        index >= 0 && index < startContainer.childNodes.length;
+        index += step
+      ) {
+        const child = startContainer.childNodes[index];
+        const box = child
+          ? measureNodeEdgeRect(child, boundary, step < 0)
+          : null;
+
+        if (box && box.height > 0) return box;
+      }
+    }
+
+    const containerRect =
+      startContainer !== boundary &&
+      typeof startContainer.getBoundingClientRect === 'function'
+        ? startContainer.getBoundingClientRect()
+        : null;
+
+    if (containerRect && containerRect.height > 0) return containerRect;
+  }
+
+  return isUsableScrollRect(rect) ? rect : null;
+};
+
 export const scrollDOMRangeFocusIntoViewIfNeeded = (
   domRange: DOMRange,
   isBackward = false
@@ -970,11 +1044,8 @@ export const scrollDOMRangeFocusIntoViewIfNeeded = (
   // jsdom's Range has no getBoundingClientRect.
   if (typeof focusRange.getBoundingClientRect !== 'function') return;
 
-  // COMPAT: In Chrome, collapsed range getBoundingClientRect() can return all zeros on empty lines.
-  const domRect = focusRange.getBoundingClientRect();
-  const targetRect = isUsableScrollRect(domRect)
-    ? domRect
-    : leafEl.getBoundingClientRect();
+  const targetRect =
+    resolveCollapsedRangeRect(focusRange) ?? leafEl.getBoundingClientRect();
 
   if (!isUsableScrollRect(targetRect)) return;
 

@@ -383,6 +383,27 @@ export const attachPaginationController = (
     }
   };
 
+  const resizeTarget = scroller ?? editable;
+  let lastResizeWidth: number | null = null;
+  let resizeAnchor: ReturnType<typeof readActiveBlockAnchor> = null;
+
+  const captureResizeAnchor = () => {
+    lastResizeWidth ??= resizeTarget.clientWidth;
+    resizeAnchor = readActiveBlockAnchor(editable, scroller);
+  };
+
+  const onSelectionChange = () => {
+    const sel = doc.getSelection();
+
+    if (
+      sel?.isCollapsed &&
+      sel.rangeCount > 0 &&
+      editable.contains(sel.anchorNode)
+    ) {
+      captureResizeAnchor();
+    }
+  };
+
   const onScrollEvent = () => {
     const rawScrollOffset = readRawScrollOffset(editable, scroller);
     const isProgrammaticEcho =
@@ -392,6 +413,7 @@ export const attachPaginationController = (
     refs.lastProgrammaticScrollRef.current = null;
     if (!isProgrammaticEcho) {
       runner.cancelPendingScrollTo();
+      captureResizeAnchor();
     } else if (refs.pendingScrollTargetRef.current !== null) {
       return;
     }
@@ -401,6 +423,14 @@ export const attachPaginationController = (
   const resizeObserver =
     typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(() => {
+          const nextWidth = resizeTarget.clientWidth;
+          const widthChanged =
+            lastResizeWidth !== null && nextWidth !== lastResizeWidth;
+
+          lastResizeWidth = nextWidth;
+          if (widthChanged && resizeAnchor) {
+            restoreScrollAnchor(editable, scroller, resizeAnchor);
+          }
           refs.virtualConvergenceRef.current = 0;
           updateScrollWindow();
           schedulePass('full');
@@ -461,6 +491,7 @@ export const attachPaginationController = (
   const scrollTarget: EventTarget | null = scroller ?? win;
 
   scrollTarget?.addEventListener('scroll', onScrollEvent, { passive: true });
+  doc.addEventListener('selectionchange', onSelectionChange);
   scrollTarget?.addEventListener('wheel', runner.cancelPendingScrollTo, {
     passive: true,
   });
@@ -527,6 +558,7 @@ export const attachPaginationController = (
     childResizeObserver?.disconnect();
     observedBlockEls.clear();
     scrollTarget?.removeEventListener('scroll', onScrollEvent);
+    doc.removeEventListener('selectionchange', onSelectionChange);
     scrollTarget?.removeEventListener('wheel', runner.cancelPendingScrollTo);
     scrollTarget?.removeEventListener(
       'touchstart',

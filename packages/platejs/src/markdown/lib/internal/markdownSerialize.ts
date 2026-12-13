@@ -105,6 +105,11 @@ const lowerGfmAlertTextToHtml = (parent: { children: Parent['children'] }) => {
   for (let index = 0; index < parent.children.length; index++) {
     const child = parent.children[index];
 
+    if (child.type === 'inlineCode' && child.value === '') {
+      parent.children.splice(index, 1);
+      index -= 1;
+      continue;
+    }
     if (child.type === 'text' && isGfmAlertText(child)) {
       parent.children[index] = { type: 'html', value: child.value };
       continue;

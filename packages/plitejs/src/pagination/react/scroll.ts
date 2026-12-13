@@ -1,4 +1,7 @@
-import { findScrollableAncestor } from '../../react/scroll-root';
+import {
+  findScrollableAncestor,
+  resolveCollapsedRangeRect,
+} from '../../react/scroll-root';
 import {
   type PagedScrollAlign,
   type PagedScrollContext,
@@ -31,7 +34,14 @@ export const readActiveBlockAnchor = (
   editable: HTMLElement,
   scroller: HTMLElement | null
 ): ScrollAnchor | null => {
-  const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+  const win = editable.ownerDocument.defaultView;
+  const scrollerRect = scroller?.getBoundingClientRect() ?? null;
+  const scrollerTop = scrollerRect ? scrollerRect.top : 0;
+  const scrollerBottom = scrollerRect
+    ? scrollerRect.bottom
+    : win?.innerHeight ||
+      editable.ownerDocument.documentElement.clientHeight ||
+      900;
   const sel = getRootSelection(editable);
 
   if (sel && sel.rangeCount > 0 && editable.contains(sel.anchorNode)) {
@@ -41,6 +51,25 @@ export const readActiveBlockAnchor = (
       cur = cur.parentNode;
     }
     if (cur instanceof HTMLElement) {
+      if (sel.isCollapsed) {
+        const range = sel.getRangeAt(0).cloneRange();
+        const rect = resolveCollapsedRangeRect(range, scroller);
+
+        if (
+          rect &&
+          editable.contains(range.startContainer) &&
+          rect.top >= scrollerTop &&
+          rect.bottom <= scrollerBottom
+        ) {
+          return {
+            container: range.startContainer,
+            el: cur,
+            range,
+            viewportOffset: rect.top - scrollerTop,
+          };
+        }
+      }
+
       return {
         el: cur,
         viewportOffset: cur.getBoundingClientRect().top - scrollerTop,
@@ -65,8 +94,34 @@ export const restoreScrollAnchor = (
   scroller: HTMLElement | null,
   anchor: ScrollAnchor | null
 ) => {
-  if (!anchor || !anchor.el.isConnected) return;
+  if (!anchor) return;
   const scrollerTop = scroller ? scroller.getBoundingClientRect().top : 0;
+
+  if (anchor.range && anchor.container) {
+    // Replacing an anchored node relocates a live Range onto its parent element.
+    if (
+      anchor.range.startContainer !== anchor.container ||
+      !editable.contains(anchor.container)
+    ) {
+      return;
+    }
+
+    const rect = resolveCollapsedRangeRect(anchor.range, scroller);
+
+    if (!rect) return;
+    const delta = rect.top - scrollerTop - anchor.viewportOffset;
+
+    if (Math.abs(delta) <= 0.5) return;
+    if (scroller) {
+      scroller.scrollTop += delta;
+    } else {
+      editable.ownerDocument.defaultView?.scrollBy(0, delta);
+    }
+
+    return;
+  }
+
+  if (!anchor.el.isConnected) return;
   const delta =
     anchor.el.getBoundingClientRect().top - scrollerTop - anchor.viewportOffset;
 

@@ -1,3 +1,5 @@
+export { resolveCollapsedRangeRect } from '../dom/internal';
+
 const SCROLLABLE_OVERFLOW_PATTERN = /(auto|scroll|overlay)/;
 
 export const parseCSSPixels = (value: string | null | undefined) => {

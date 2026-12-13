@@ -1154,9 +1154,20 @@ export const decodeCompiledHtml = (
           return [];
         }
 
+        const fallbackType = getFallbackRootElementType();
+        const isDefinitionListBlock =
+          element.tagName === 'DL' ||
+          element.tagName === 'DT' ||
+          element.tagName === 'DD';
+        const canWrapFallbackInParent =
+          fallbackType !== null &&
+          (parentType === null ||
+            (isDefinitionListBlock &&
+              !state.schema.element(parentType)?.behavior?.void &&
+              state.schema.allowsElementType(parentType, fallbackType)));
         const fallbackRootType =
-          !structural && parentType === null && isHtmlBlockElement(element)
-            ? getFallbackRootElementType()
+          !structural && isHtmlBlockElement(element) && canWrapFallbackInParent
+            ? fallbackType
             : null;
         const createdType =
           structural?.rule.targetType ?? fallbackRootType ?? parentType;
@@ -1673,14 +1684,108 @@ export const decodeCompiledHtml = (
           structural.result,
           preservesWhiteSpace
         );
+        let structuralChildren = hasDecodedChildren
+          ? markedChildren
+          : createdElement.children;
+
+        // Propagate container-level block properties (such as `text-align` or
+        // `align` on `<th>`/`<td>`) to child blocks that accept them.
+        if (
+          !hasExplicitChildren &&
+          hasElementPropertyRules &&
+          fallbackType !== null &&
+          !state.schema.element(structuralType)?.behavior?.void &&
+          state.schema.allowsElementType(structuralType, fallbackType)
+        ) {
+          const inheritedClaims: StagedHtmlClaims = new Map();
+          const inheritedProps = decodeElementProperties(
+            element,
+            matched,
+            fallbackType,
+            source,
+            {},
+            inheritedClaims
+          );
+          const inheritedEntries = Object.entries(inheritedProps).filter(
+            ([key]) => !Object.hasOwn(properties, key)
+          );
+
+          if (inheritedEntries.length > 0) {
+            let appliedToChild = false;
+            const applyInherited = (block: EditorElement): EditorElement => {
+              let next: Record<string, unknown> | null = null;
+
+              for (const [key, value] of inheritedEntries) {
+                if (
+                  !Object.hasOwn(block, key) &&
+                  state.schema.property({
+                    key,
+                    placement: 'element',
+                    type: block.type,
+                  }) !== null
+                ) {
+                  next ??= { ...block };
+                  next[key] = value;
+                  appliedToChild = true;
+                }
+              }
+
+              return (next ?? block) as EditorElement;
+            };
+
+            const hasBlockChildren = structuralChildren.some(
+              (child) =>
+                ElementApi.isElement(child) && !isInlineDescendant(child, state)
+            );
+            const propagated: Descendant[] = [];
+            let inlineRun: Descendant[] = [];
+            const flushInline = () => {
+              if (inlineRun.length === 0) return;
+              if (
+                !preservesWhiteSpace &&
+                hasBlockChildren &&
+                inlineRun.every(
+                  (child) =>
+                    TextApi.isText(child) &&
+                    !preservedWhiteSpaceText.has(child) &&
+                    COLLAPSIBLE_SPACE_RE.test(child.text)
+                )
+              ) {
+                inlineRun = [];
+
+                return;
+              }
+              const wrapped = state.schema.create(fallbackType);
+
+              propagated.push(
+                applyInherited({ ...wrapped, children: [...inlineRun] })
+              );
+              inlineRun = [];
+            };
+
+            for (const child of structuralChildren) {
+              if (isInlineDescendant(child, state)) {
+                inlineRun.push(child);
+              } else if (ElementApi.isElement(child)) {
+                flushInline();
+                propagated.push(applyInherited(child));
+              }
+            }
+            flushInline();
+
+            if (appliedToChild) {
+              claim(inheritedClaims);
+              structuralChildren = propagated;
+            }
+          }
+        }
+
         const lifted = liftDisallowedBlocks(
           {
             ...createdElement,
             ...properties,
             ...(childRoots ? { childRoots } : {}),
-            children: hasDecodedChildren
-              ? markedChildren
-              : createdElement.children,
+            children: structuralChildren,
           },
           preservesWhiteSpace
         );

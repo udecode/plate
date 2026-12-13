@@ -136,6 +136,7 @@ import {
   resetImportedTableCellSpans,
 } from './internal/tableCellHtml';
 import {
+  extractTableColumnAlignments,
   extractTableTextGrid,
   parseImplicitTabSeparatedTable,
   parseTabSeparated,
@@ -1336,6 +1337,16 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
           };
         },
         match: [{ tag: 'table' }],
+        prepareDocument: ({ document }) => {
+          // Browsers draw `<tfoot>` after `<tbody>` even when HTML puts it first.
+          for (const table of document.querySelectorAll('table')) {
+            for (const tfoot of Array.from(
+              table.querySelectorAll(':scope > tfoot')
+            )) {
+              table.append(tfoot);
+            }
+          }
+        },
       },
       markdown: {
         decode: ({
@@ -1461,15 +1472,12 @@ const BaseTableSchemaPlugin = definePlugin(PLUGINS.table, {
               if (layout.kind === 'merged') {
                 const anchor = layout.grid.slots[rowIndex]?.[col];
 
-                if (!anchor) continue;
+                if (!anchor || anchor.row !== rowIndex || anchor.col !== col) {
+                  continue;
+                }
                 candidate = row.children[anchor.cellIndex];
 
-                if (
-                  anchor.row !== rowIndex ||
-                  anchor.col !== col ||
-                  !ElementApi.isElement(candidate) ||
-                  getColSpan(candidate as TableCellElement) > 1
-                ) {
+                if (!ElementApi.isElement(candidate)) {
                   eligible = false;
                   break;
                 }
@@ -2448,7 +2456,16 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
           if (rows.length === 0) return null;
           if (format === 'csv') return serializeCsv(rows);
-          if (format === 'markdown') return serializeMarkdownTable(rows);
+          if (format === 'markdown') {
+            return serializeMarkdownTable(
+              rows,
+              extractTableColumnAlignments(
+                targetTable,
+                state.nodes.isContent,
+                targetBounds
+              )
+            );
+          }
 
           return serializeTabSeparated(rows);
         },

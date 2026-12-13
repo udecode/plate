@@ -840,15 +840,21 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
         encode: ({ value }) => (isAlignment(value) ? { align: value } : null),
       },
       html: {
-        decode: ({ element, report }) => {
-          const raw = element.style.textAlign;
+        decode: ({ element, preserve, report }) => {
+          const styleRaw = element.style.textAlign;
+          const attrRaw = styleRaw ? null : element.getAttribute('align');
+          const raw = styleRaw || attrRaw || '';
           const parsed = parseHtmlAlignment(raw);
 
-          if (parsed === 'ignored') return undefined;
+          if (parsed === 'ignored') {
+            if (attrRaw !== null) preserve('align');
+
+            return undefined;
+          }
           if (parsed === undefined) {
             report({
               action: 'dropped',
-              kind: 'style',
+              kind: styleRaw ? 'style' : 'attribute',
               message: `HTML text alignment "${raw}" is not supported; it was omitted.`,
             });
 
@@ -858,11 +864,12 @@ export const BaseTextAlignPlugin = definePlugin(PLUGINS.textAlign, {
           if (parsed === 'start' && isBrowserComputedStyleElement(element)) {
             return undefined;
           }
+          if (attrRaw !== null) preserve('align');
 
           return parsed;
         },
         encode: ({ value }) => ({ style: { textAlign: value } }),
-        match: [{ style: { textAlign: '*' } }],
+        match: [{ style: { textAlign: '*' } }, { attributes: { align: true } }],
       },
     }),
   inject: {

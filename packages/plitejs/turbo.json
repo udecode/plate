@@ -899,7 +899,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:react",
+        "source-hash:partition:pagination-react",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],

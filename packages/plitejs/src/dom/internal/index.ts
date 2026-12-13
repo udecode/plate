@@ -118,6 +118,7 @@ export {
 } from '../plugin/dom-text-display';
 export {
   getVisibleViewportBox,
+  resolveCollapsedRangeRect,
   scrollDOMRangeFocusIntoViewIfNeeded,
 } from '../plugin/dom-scroll-into-view';
 export {

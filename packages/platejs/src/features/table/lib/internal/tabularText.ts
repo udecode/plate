@@ -144,7 +144,8 @@ const escapeGfmCell = (value: string): string =>
 
 /** Serialize a 2D string grid as a GFM Markdown pipe table. */
 export const serializeMarkdownTable = (
-  rows: ReadonlyArray<readonly string[]>
+  rows: ReadonlyArray<readonly string[]>,
+  alignments?: ReadonlyArray<'center' | 'left' | 'right' | null>
 ): string => {
   const normalized = padTabularRows(rows);
 
@@ -152,9 +153,95 @@ export const serializeMarkdownTable = (
   const [header, ...body] = normalized;
   const formatRow = (row: readonly string[]) =>
     `| ${row.map(escapeGfmCell).join(' | ')} |`;
-  const divider = `| ${header.map(() => '---').join(' | ')} |`;
+  const divider = `| ${header
+    .map((_, index) => {
+      const align = alignments?.[index];
+
+      if (align === 'left') return ':---';
+      if (align === 'center') return ':---:';
+      if (align === 'right') return '---:';
+
+      return '---';
+    })
+    .join(' | ')} |`;
 
   return [formatRow(header), divider, ...body.map(formatRow)].join('\n');
+};
+
+/** Extract uniform column text alignments across a table or selection bounds. */
+export const extractTableColumnAlignments = (
+  table: Element,
+  isContent: (node: Descendant) => boolean = () => true,
+  bounds?: TableSelectionBounds
+): Array<'center' | 'left' | 'right' | null> => {
+  const grid = compileTableGrid(table);
+
+  if (grid.height === 0 || grid.width === 0) return [];
+  const minRow = bounds ? Math.max(0, bounds.minRow) : 0;
+  const maxRow = bounds
+    ? Math.min(grid.height - 1, bounds.maxRow)
+    : grid.height - 1;
+  const minCol = bounds ? Math.max(0, bounds.minCol) : 0;
+  const maxCol = bounds
+    ? Math.min(grid.width - 1, bounds.maxCol)
+    : grid.width - 1;
+
+  const contentRows: number[] = [];
+
+  for (let rowIndex = minRow; rowIndex <= maxRow; rowIndex++) {
+    const row = table.children[rowIndex];
+
+    if (ElementApi.isElement(row) && isContent(row)) {
+      contentRows.push(rowIndex);
+    }
+  }
+  if (contentRows.length === 0) return [];
+
+  const contentCols: number[] = [];
+
+  for (let colIndex = minCol; colIndex <= maxCol; colIndex++) {
+    if (
+      contentRows.some((rowIndex) => {
+        const slot = grid.slots[rowIndex]?.[colIndex];
+
+        return Boolean(slot && isContent(slot.cell));
+      })
+    ) {
+      contentCols.push(colIndex);
+    }
+  }
+
+  return contentCols.map((colIndex) => {
+    let uniform: 'center' | 'left' | 'right' | undefined;
+
+    for (const rowIndex of contentRows) {
+      const slot = grid.slots[rowIndex]?.[colIndex];
+
+      if (
+        !slot ||
+        slot.row !== rowIndex ||
+        slot.col !== colIndex ||
+        !isContent(slot.cell)
+      ) {
+        continue;
+      }
+      for (const child of slot.cell.children) {
+        if (!ElementApi.isElement(child) || !isContent(child)) continue;
+        const align = Reflect.get(child, 'textAlign');
+
+        if (align !== 'left' && align !== 'center' && align !== 'right') {
+          return null;
+        }
+        if (uniform === undefined) {
+          uniform = align;
+        } else if (uniform !== align) {
+          return null;
+        }
+      }
+    }
+
+    return uniform ?? null;
+  });
 };
 
 // Spreadsheets write a bare field such as `"quoted"` or `6"` unquoted, so a
