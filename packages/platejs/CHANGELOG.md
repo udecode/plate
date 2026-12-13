@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.61
+
+### Patch Changes
+
+- [`97653d0`](https://github.com/udecode/plate/commit/97653d0bef873080904833bc96910adfced90296) by [@zbeyens](https://github.com/zbeyens) – Export pure live block path, URL, SpecStream, CRDT state merge, Markdown/plain-text, and workbook What-If helpers from `platejs/explainer`
+
+- [`eacb837`](https://github.com/udecode/plate/commit/eacb83722d24274af8aa57d6116b3a89dabe8204) by [@zbeyens](https://github.com/zbeyens) –
+  - Check all ranges of `MultiRangeSelection` and cells of `GridCellSelection` in `BaseLockPlugin` lock queries.
+  - Prevent `NodeSelectionDrag` marquee drags and focus restores on DOM-frozen editables and restrict `NodeSelectionHighlight` to block node selections.
+
 ## 54.0.0-beta.60
 
 ### Patch Changes
