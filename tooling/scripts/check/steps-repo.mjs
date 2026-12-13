@@ -902,8 +902,13 @@ export const steps = [
     affected: touches(
       'api/',
       'business/',
+      'plate-verify/src/types.ts',
       'apps/www/src/app/(app)/account/account-catalog.ts',
-      'apps/www/src/lib/pricing.ts'
+      'apps/www/src/lib/pricing.ts',
+      'content/docs/pro/',
+      'content/docs/business/',
+      'skills/plate/references/pricing.md',
+      'skills/plate/references/testing.md'
     ),
     key: [],
     filesOnly: true,
