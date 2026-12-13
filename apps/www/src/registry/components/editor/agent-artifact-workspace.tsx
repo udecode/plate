@@ -558,7 +558,6 @@ export function installWorkspacePaneFocusRecovery(
     const { tagName } = lost;
     const lostId = lost.id;
     const lostLabel = lost.getAttribute('aria-label');
-    const lostSlot = lost.dataset.slot;
     const lostTop = lost.getBoundingClientRect().top;
     const list = lost.closest<HTMLElement>(WORKSPACE_LIST_SELECTOR);
     const inMessages = Boolean(
@@ -594,8 +593,7 @@ export function installWorkspacePaneFocusRecovery(
           samePane(el) &&
           el.tagName === tagName &&
           ((lostId && el.id === lostId) ||
-            (lostLabel && el.getAttribute('aria-label') === lostLabel) ||
-            (lostSlot && el.dataset.slot === lostSlot))
+            (lostLabel && el.getAttribute('aria-label') === lostLabel))
       );
       if (remounted) {
         remounted.focus({ preventScroll: true });
