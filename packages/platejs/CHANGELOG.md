@@ -1,5 +1,27 @@
 # platejs
 
+## 54.0.0-beta.60
+
+### Patch Changes
+
+- [`e68b10f`](https://github.com/udecode/plate/commit/e68b10f4a1dcabe3285cad4bdce141c0cffb47f1) by [@zbeyens](https://github.com/zbeyens) – Add deterministic offline AI demo responder subpath (`platejs/ai/demo`) and neutral client-side document export primitives (`exportWorkspaceDocument`, `downloadWorkspaceExport`, `useWorkspaceExport`, safe CSV/HTML/filename/Content-Disposition helpers) to `platejs/workspace` and `platejs/workspace/react`
+
+- [`401e960`](https://github.com/udecode/plate/commit/401e960b9fa1ed1df74dd89a0527cb21becaba03) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Preserve table column alignment (`:---`, `:---:`, `---:`) from HTML `align` and `text-align` alongside `colSpan`/`rowSpan` grids and `<tfoot>` visual order in Markdown serialization
+  - Separate compact `<dl>`/`<dt>`/`<dd>` terms and definitions inside block containers and table cells, and suppress empty inline `<code>` backticks
+  - Skip zero-height hidden diagram source nodes when jumping to matches in `BaseFindPlugin`
+
+- [`8f2dafe`](https://github.com/udecode/plate/commit/8f2dafe478e27f8dac3e0e76233e32545276a979) by [@zbeyens](https://github.com/zbeyens) – Delegate `platejs/pagination/react` `usePageBox` and `PageOverlay` to `plitejs/pagination/react` without private Plite DOM selectors, and remove the duplicate reversed-argument `resolveBlockSectionIndex` export from `platejs/page-chrome` (import `resolveBlockSectionIndex` from `platejs/pagination`).
+
+- [`e51e83a`](https://github.com/udecode/plate/commit/e51e83a2eed94f059187ec08608504579e24631d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `useTocHeadings`, `useTocActiveHeading`, and `navigateToTocHeading` to `platejs/toc/react` for shared outline heading subscriptions, scroll-spy with click-pinning, and reveal-aware heading navigation.
+  - Fix `useTocHeadingPage` and `TocPlugin` fold placeholder updates when extending `BaseTocPlugin` via `toReactPlugin` or updating `renderFoldPlaceholder` via `store.set`.
+  - Remove internal-only `tocPageFlowIndex`, `TocPageFlowBlockHint`, `TocPageFlowSnapshot`, and `BaseTocPlugin.read.blockKey` exports from `platejs/toc`.
+
+- [`1b779ec`](https://github.com/udecode/plate/commit/1b779eca49e735ad8624b9f83b52180557d7b1be) by [@zbeyens](https://github.com/zbeyens) – Add neutral workspace document session and mutation primitives (`createKeyedWriteQueue`, `createDocumentTitleBurstController`, `runDocumentReplay`, `classifyDocumentReplayError`, `findCachedDocumentSummary`, `moveDocumentInLists`, `computeDocumentSyncState`, `createLocalDocumentSaver`, `attachSyncedEditorHistory`, `createDocumentHistoryEffectHandler`, `registerDocumentHistoryEffects`, `attachDocumentRoomCatchUp`, `hasUnsavedDocumentChanges`) in `platejs/workspace` and React hooks/bridges (`useDocumentTitleBurst`, `useWorkspaceLocalSave`, `useWorkspaceSyncSession`, `WorkspaceHistoryBridge`) in `platejs/workspace/react`.
+
 ## 54.0.0-beta.59
 
 ### Patch Changes
