@@ -1581,6 +1581,12 @@ const runDraftAndAnchorFamily = async (
         type: 'heading',
       },
       {
+        children: [{ text: 'Unreferenced Heading' }],
+        id: 'unreferenced_id',
+        level: 2,
+        type: 'heading',
+      },
+      {
         children: [
           {
             children: [{ text: 'Intro' }],
@@ -1592,6 +1598,12 @@ const runDraftAndAnchorFamily = async (
             children: [{ text: 'Café' }],
             type: 'link',
             url: '#heading-caf%C3%A9',
+          },
+          { text: ' ' },
+          {
+            children: [{ text: 'Temp' }],
+            type: 'link',
+            url: '#heading-fill.1',
           },
         ],
         type: 'paragraph',
@@ -1620,12 +1632,44 @@ const runDraftAndAnchorFamily = async (
           `Durable heading HTML missing id="heading-café": ${htmlRes.data}`
         );
       }
-      if (htmlRes.data.includes('heading-fill.1')) {
+      if (htmlRes.data.includes('id="heading-fill.1"')) {
         push(
           'anchors:html-and-docx-reload-durability',
           `Temporary fill.1 ID leaked into heading HTML id: ${htmlRes.data}`
         );
       }
+      if (htmlRes.data.includes('id="heading-unreferenced_id"')) {
+        push(
+          'anchors:html-and-docx-reload-durability',
+          `Unreferenced heading ID leaked into heading HTML id: ${htmlRes.data}`
+        );
+      }
+    }
+
+    const plainDoc = [
+      {
+        children: [{ text: 'Plain Heading' }],
+        level: 2,
+        type: 'heading',
+      },
+    ] as Value;
+    const plainFirst = serializeHtml({ children: plainDoc }, { plugins });
+    const plainParsed = plainFirst.ok
+      ? parseHtml(plainFirst.data, { plugins })
+      : null;
+    const plainSecond = plainParsed?.ok
+      ? serializeHtml(plainParsed.document, { plugins })
+      : null;
+    if (
+      !plainFirst.ok ||
+      !plainSecond?.ok ||
+      plainFirst.data !== '<h2>Plain Heading</h2>' ||
+      plainSecond.data !== plainFirst.data
+    ) {
+      push(
+        'anchors:html-and-docx-reload-durability',
+        `Unreferenced heading HTML round-trip was not idempotent: first=${JSON.stringify(plainFirst)} second=${JSON.stringify(plainSecond)}`
+      );
     }
 
     const reloaded = createEditor({ initialValue: doc, plugins });

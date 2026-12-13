@@ -75,12 +75,66 @@ const rules = {
 const FILL_ELEMENT_ID_RE = /^fill\.\d+$/;
 const BOOKMARK_SLUG_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const INTERNAL_BOOKMARK_NAME_RE = /^bookmark_\d+$/i;
+const HEADING_ANCHOR_PREFIX = '#heading-';
+const REFERENCED_HEADING_IDS = new WeakMap<object, ReadonlySet<string>>();
 const isDurableHeadingId = (id: unknown): id is string =>
   typeof id === 'string' && id.length > 0 && !FILL_ELEMENT_ID_RE.test(id);
 const hasValidBookmarkSlug = (value: unknown): value is string =>
   typeof value === 'string' &&
   BOOKMARK_SLUG_RE.test(value) &&
   !INTERNAL_BOOKMARK_NAME_RE.test(value);
+
+const collectHeadingAnchorTargets = (
+  nodes: readonly Descendant[],
+  targets: Set<string>
+): void => {
+  for (const child of nodes) {
+    if (!ElementApi.isElement(child)) continue;
+
+    const { url } = child;
+
+    if (typeof url === 'string' && url.startsWith(HEADING_ANCHOR_PREFIX)) {
+      const raw = url.slice(HEADING_ANCHOR_PREFIX.length);
+
+      if (raw.length > 0) {
+        targets.add(raw);
+        try {
+          const decoded = decodeURIComponent(raw);
+
+          if (decoded.length > 0) targets.add(decoded);
+        } catch {
+          // Malformed percent-encoding stays matched only by its raw fragment.
+        }
+      }
+    }
+    if (child.children.length > 0) {
+      collectHeadingAnchorTargets(child.children, targets);
+    }
+  }
+};
+
+const getReferencedHeadingIds = (
+  document: Readonly<{
+    children: readonly Descendant[];
+    roots?: Readonly<Record<string, readonly Descendant[]>>;
+  }>
+): ReadonlySet<string> => {
+  const cached = REFERENCED_HEADING_IDS.get(document);
+
+  if (cached) return cached;
+
+  const targets = new Set<string>();
+
+  collectHeadingAnchorTargets(document.children, targets);
+  if (document.roots) {
+    for (const rootNodes of Object.values(document.roots)) {
+      collectHeadingAnchorTargets(rootNodes, targets);
+    }
+  }
+  REFERENCED_HEADING_IDS.set(document, targets);
+
+  return targets;
+};
 
 const HEADING_DOM_SPECS = Object.freeze({
   1: Object.freeze({ tag: 'h1' }),
@@ -142,11 +196,13 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
 
           return isHeadingLevel(level) ? { level } : undefined;
         },
-        encode: ({ content, node, preserve }) => {
+        encode: ({ content, document, node, preserve }) => {
           preserve('level');
 
           const htmlId =
-            isDurableHeadingId(node.id) && !hasValidBookmarkSlug(node.bookmark)
+            isDurableHeadingId(node.id) &&
+            !hasValidBookmarkSlug(node.bookmark) &&
+            getReferencedHeadingIds(document).has(node.id)
               ? `heading-${node.id}`
               : undefined;
 
