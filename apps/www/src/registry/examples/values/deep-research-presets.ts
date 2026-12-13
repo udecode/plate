@@ -88,7 +88,16 @@ export function createDemoDeepResearchFixtures() {
       prompt:
         'Summarize HTTP redirect and authorization header requirements in RFC 9110.',
       sourcesScope: 'both',
-      steps: [],
+      steps: [
+        {
+          enabled: true,
+          id: 'step-rfc9110',
+          kind: 'verify_citations',
+          provider: 'tavily',
+          query: 'RFC 9110 redirect authorization header',
+          title: 'Fetch RFC 9110 §15.4 (redirects) and §11.6.2 (Authorization)',
+        },
+      ],
       title: 'HTTP Redirect & Authorization Brief',
     }),
     report: {
