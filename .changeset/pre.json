@@ -544,6 +544,7 @@
     "plite-caret-offset-zero-marks",
     "plite-causal-e2ee-blind-relay",
     "plite-causal-undo-replay",
+    "plite-change-algebra-grid-rebase",
     "plite-change-requests-quorums",
     "plite-clear-decorations-and-unmount-focus",
     "plite-clipboard-editing-fixes",

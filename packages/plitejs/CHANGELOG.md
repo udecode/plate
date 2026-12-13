@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.62
+
+### Patch Changes
+
+- [`a4ea7a0`](https://github.com/udecode/plate/commit/a4ea7a002dab767ed640fbfc2f7bdcee6c0878cb) by [@zbeyens](https://github.com/zbeyens) –
+  - Preserve table grid structure during selective undo, workspace undo, and workspace sync rebases, and guard v4 step inversion and mixed-coordinate rebases against invalid element coordinates
+
 ## 54.0.0-beta.61
 
 ### Patch Changes
