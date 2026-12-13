@@ -13,6 +13,28 @@ export {
   type WorkspaceSyncSessionState,
 } from './document-session';
 export {
+  useWorkspaceHoverPeek,
+  type UseWorkspaceHoverPeekOptions,
+  type UseWorkspaceHoverPeekResult,
+  useWorkspacePanelResizeHandle,
+  type UseWorkspacePanelResizeHandleOptions,
+  type UseWorkspacePanelResizeHandleResult,
+  useWorkspaceSheetEscape,
+  type UseWorkspaceSheetEscapeOptions,
+} from './panel-layout';
+export {
+  DEFAULT_WORKSPACE_TREE_DND_ATTRIBUTES,
+  useWorkspaceActiveRowReveal,
+  type UseWorkspaceActiveRowRevealOptions,
+  useWorkspaceInlineRename,
+  type UseWorkspaceInlineRenameOptions,
+  type UseWorkspaceInlineRenameResult,
+  useWorkspaceTreeDnd,
+  type UseWorkspaceTreeDndOptions,
+  type UseWorkspaceTreeDndResult,
+  type WorkspaceTreeDndAttributes,
+} from './sidebar-tree';
+export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,
