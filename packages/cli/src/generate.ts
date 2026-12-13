@@ -138,16 +138,14 @@ export const resolveEditorEntryPaths = (
 };
 
 /**
- * Compile editors without mutating generated artifacts.
+ * Evaluate editor modules and derive output paths without invoking TypeScript.
  *
  * @internal
  */
-export const compileEditors = async (
+export const prepareEditors = async (
   entries: readonly string[],
-  options: Pick<GenerateEditorOptions, 'cwd'> = {},
-  session?: NativeTypeScriptSession
-): Promise<readonly CompiledEditorArtifacts[]> => {
-  const cwd = resolve(options.cwd ?? process.cwd());
+  cwd: string
+) => {
   const entryPaths = resolveEditorEntryPaths(entries, cwd);
   const configPaths = entryPaths.map(
     (entryPath) => findEditorConfig(entryPath) ?? null
@@ -157,7 +155,8 @@ export const compileEditors = async (
       readEditor(entryPath, cwd, configPaths[index])
     )
   );
-  const prepared = editors.map((editor, index) => {
+
+  return editors.map((editor, index) => {
     const entryPath = entryPaths[index];
     const configPath = configPaths[index];
     const { schema } = editor;
@@ -178,6 +177,20 @@ export const compileEditors = async (
       typesPath,
     };
   });
+};
+
+type PreparedEditor = Awaited<ReturnType<typeof prepareEditors>>[number];
+
+/**
+ * Materialize JSON property types and render artifacts for prepared editors.
+ *
+ * @internal
+ */
+export const compilePreparedEditors = async (
+  prepared: readonly PreparedEditor[],
+  cwd: string,
+  session?: NativeTypeScriptSession
+): Promise<readonly CompiledEditorArtifacts[]> => {
   const materialized = await materializePropertyGroups(
     prepared.map(
       ({ bindings, configPath, editor, entryPath, owners, schema }) => ({
@@ -224,26 +237,17 @@ export const compileEditors = async (
   );
 };
 
-/**
- * Compile one editor without mutating generated artifacts.
- *
- * @internal
- */
-export const compileEditor = async (
-  entry: string,
-  options: Pick<GenerateEditorOptions, 'cwd'> = {}
-): Promise<CompiledEditorArtifacts> => {
-  const editors = await compileEditors([entry], options);
-
-  return editors[0];
-};
-
 export const generateEditors = async (
   entries: readonly string[],
   options: GenerateEditorOptions = {},
   session?: NativeTypeScriptSession
 ): Promise<readonly GeneratedEditorArtifacts[]> => {
-  const compiled = await compileEditors(entries, options, session);
+  const cwd = resolve(options.cwd ?? process.cwd());
+  const compiled = await compilePreparedEditors(
+    await prepareEditors(entries, cwd),
+    cwd,
+    session
+  );
   const artifacts = compiled.flatMap(
     ({ schemaPath, schemaSource, typesPath, typesSource }) => [
       { content: typesSource, path: typesPath },

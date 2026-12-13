@@ -6,12 +6,13 @@ import { pathToFileURL } from 'node:url';
 import type { EditorSchemaContractDiff } from 'platejs/compiler';
 
 import { replaceArtifacts } from './artifacts/journal';
-import { compileEditor } from './generate';
+import { compilePreparedEditors, prepareEditors } from './generate';
 import {
   SCHEMA_TYPES_END_MARKER,
   SCHEMA_TYPES_START_MARKER,
 } from './render-types';
 import { EDITOR_JSON_VALUE_REF_PATTERN } from './shared/type-format';
+import type { NativeTypeScriptSession } from './typescript';
 
 type PlateCompilerModule = Pick<
   typeof import('platejs/compiler'),
@@ -132,33 +133,34 @@ const migrationDirectoryName = (version: number, name: string) => {
 export const createEditorMigration = async (
   entry: string,
   name: string,
-  options: CreateMigrationOptions = {}
+  options: CreateMigrationOptions = {},
+  session?: NativeTypeScriptSession
 ): Promise<EditorMigrationArtifacts> => {
   const cwd = resolve(options.cwd ?? process.cwd());
-  const compiled = await compileEditor(entry, { cwd });
+  const [prepared] = await prepareEditors([entry], cwd);
   const readCommitted =
     options.readCommittedFile ?? ((path: string) => readGitFile(path, cwd));
-  const previousSchemaSource = readCommitted(compiled.schemaPath);
-  const previousTypesSource = readCommitted(compiled.typesPath);
+  const previousSchemaSource = readCommitted(prepared.schemaPath);
+  const previousTypesSource = readCommitted(prepared.typesPath);
   let previousInput: unknown;
 
   try {
     previousInput = JSON.parse(previousSchemaSource);
   } catch {
     throw new Error(
-      `Committed Plate schema artifact is not valid JSON: ${compiled.schemaPath}`
+      `Committed Plate schema artifact is not valid JSON: ${prepared.schemaPath}`
     );
   }
   const { diffEditorSchemaContracts, readEditorSchemaContract } =
-    await loadPlateCompiler(compiled.entryPath);
+    await loadPlateCompiler(prepared.entryPath);
   const previous = readEditorSchemaContract(previousInput);
 
   if (!previous) {
     throw new Error(
-      `Committed Plate schema artifact is invalid: ${compiled.schemaPath}`
+      `Committed Plate schema artifact is invalid: ${prepared.schemaPath}`
     );
   }
-  const diff = diffEditorSchemaContracts(previous, compiled.schema);
+  const diff = diffEditorSchemaContracts(previous, prepared.schema);
 
   if (diff.changes.length === 0) {
     throw new Error(
@@ -166,7 +168,7 @@ export const createEditorMigration = async (
     );
   }
   const from = previous.identity;
-  const to = compiled.schema.identity;
+  const to = prepared.schema.identity;
 
   if (
     from.kind !== 'named' ||
@@ -182,7 +184,7 @@ export const createEditorMigration = async (
   }
 
   const directory = join(
-    dirname(compiled.entryPath),
+    dirname(prepared.entryPath),
     'migrations',
     migrationDirectoryName(to.version, name)
   );
@@ -191,6 +193,7 @@ export const createEditorMigration = async (
   const migrationPath = join(directory, 'migration.ts');
   const paths = [fromTypesPath, toTypesPath, migrationPath];
   const fromTypes = schemaTypesSnapshot(previousTypesSource);
+  const [compiled] = await compilePreparedEditors([prepared], cwd, session);
   const toTypes = schemaTypesSnapshot(compiled.typesSource);
   const migration = `import type { DocumentMigration } from 'platejs/migrations';\n\nimport type { Document as FromDocument } from './from';\nimport type { Document as ToDocument } from './to';\n\n/** Add this target-version step to the application document migration chain. */\nexport const migrate: DocumentMigration<\n  FromDocument,\n  ToDocument,\n  ${from.version},\n  ${to.version}\n> = ({ document, legacy }) => {\n  // Return { document }, plus legacy (remaining top-level fields) and mapRanges when comments must follow changed text.\n  void document;\n  void legacy;\n  throw new Error('Implement schema migration: ${name}');\n};\n`;
 
