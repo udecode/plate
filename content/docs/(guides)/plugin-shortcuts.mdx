@@ -150,7 +150,7 @@ keyup action, use the plugin's `on.keyUp` handler.
 ## Let the browser handle a key
 
 A handled shortcut always prevents the browser's own action, and the first
-matching shortcut whose handler does not return `false` takes the key. So every
+matching shortcut whose handler does not return `false` takes the key. Every
 plugin that binds the key must let it through. To keep the browser's action on
 every key press, set each of those shortcuts to `null`. To keep it only in some
 places, wrap each plugin's handler with `extend` and return `false` there.
@@ -176,10 +176,10 @@ export const AppIndentPlugin = IndentPlugin.extend(({ plugin }) => ({
 
 With `IndentPlugin` as the only Tab owner, Tab in the first block is left to
 the browser, and Tab in any other block indents it. Other plugins bind Tab too,
-such as `ListPlugin`, `TablePlugin` and `CodeBlockPlugin`, so wrap their Tab
+such as `ListPlugin`, `TablePlugin`, and `CodeBlockPlugin`, so wrap their Tab
 shortcuts the same way when they are installed. A shortcut that links to a
 plugin method has no handler to wrap, so its wrapper calls that method. A
-shortcut cannot keep a `target` beside a `handler`. So when the linked shortcut
+shortcut cannot keep a `target` beside a `handler`; when a linked shortcut
 declares a `target`, such as `CopilotPlugin`'s `accept`, set it to `null` and
 declare the wrapper under a new name.
 
@@ -412,19 +412,20 @@ This creates the compiled shortcut ID `wordCount.reportWordCount`.
 
 | Plugin | Shortcut name | Keys |
 | --- | --- | --- |
-| `BoldPlugin` | `toggle` | `Mod+B` |
-| `ItalicPlugin` | `toggle` | `Mod+I` |
-| `UnderlinePlugin` | `toggle` | `Mod+U` |
-| `ParagraphPlugin` | `toggle` | `Mod+Alt+0`, `Mod+Shift+0` |
-| `CopilotPlugin` | `accept` | `Tab` |
-| `CopilotPlugin` | `reject` | `Escape` |
+| `BoldPlugin` | `toggle` | `mod+b` |
+| `ItalicPlugin` | `toggle` | `mod+i` |
+| `UnderlinePlugin` | `toggle` | `mod+u` |
+| `FormattingPlugin` | `clear` | `mod+\`, `mod+backslash` |
+| `ParagraphPlugin` | `toggle` | `mod+alt+digit0`, `mod+shift+digit0` |
+| `CopilotPlugin` | `accept` | `tab` |
+| `CopilotPlugin` | `reject` | `escape` |
 
 Other plugins often expose `toggle`, `insert`, or feature-specific transforms without default keys. Add shortcuts in your app when those commands should be keyboard-accessible.
 
 ## API Reference
 
-```ts title="Shortcut type"
-type Shortcut = {
+```ts title="EditorShortcut type"
+type EditorShortcut = {
   keys?: string | readonly string[];
   priority?: number;
 } & (

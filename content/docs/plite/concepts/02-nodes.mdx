@@ -42,13 +42,13 @@ const initialValue = [
 ];
 ```
 
-See [Document Meta](14-document-state) for persistence and
-[Roots](13-roots) for extra roots, content roots, and multi-root rendering.
+See [Document Meta](/docs/document-meta) for persistence and
+[Roots](/docs/roots) for extra roots, content roots, and multi-root rendering.
 
 ## Element
 
-Elements make up the structure of a Plite document. They are the nodes that are
-custom to your product domain.
+Elements define the structure of a Plite document. Your app defines its custom
+element types and properties.
 
 ```ts
 interface Element {
@@ -105,7 +105,7 @@ const boldText = {
 };
 ```
 
-Plite may split one text node into rendered leaf segments at Decoration
+Plite may split one text node into rendered leaf segments at decoration
 boundaries, but the document model remains text nodes inside elements.
 
 ## Finding nodes
@@ -171,7 +171,7 @@ Void elements render visible content without making their own children directly
 editable. Use voids for images, embeds, mentions, horizontal rules, and other
 objects that behave as a single editor unit.
 
-Declare void behavior in an plugin schema.
+Declare void behavior in a plugin schema.
 
 ```ts
 import { definePlugin, property } from "plitejs";
@@ -192,7 +192,7 @@ const Images = definePlugin("images", {
 
 The React runtime owns the hidden editable anchor and selection shell for voids.
 App renderers return the visible content through `EditorContent`'s `renderVoid`
-prop. See [Element API](../api/nodes/element#rendering-void-elements) for a
+prop. See [Element API](/docs/api/element#rendering-void-elements) for a
 complete rendering example.
 
 ## Node tree rules
@@ -207,7 +207,10 @@ Plite keeps document trees valid while transaction writes run.
 - Inline and void elements get empty text spacing where selection needs it.
 
 Changing a schema's content grammar changes its compiled identity, so saved
-envelopes need migration and existing sync rooms need migration or a new room
-lineage; see [Schema identity and persistence](19-schema#schema-identity-and-persistence).
-See [Normalizing](11-normalizing) for semantic corrections that run after
-schema-valid writes.
+envelopes need migration; see [Identity and upgrades](/docs/schema#identity-and-upgrades).
+Live sync rooms decouple additive schema deploys from full schema hashes with
+contract-projected wire fingerprints and `unknown: "preserve-remote"`, while
+breaking schema changes migrate through `createSyncServer`'s `migrate` hook; see
+[Sync](/docs/plite/libraries/plite-sync#schema-identity-evolution-and-multi-root-documents).
+See [Plugins](08-plugins#commands-and-corrections) for changed-range
+corrections that run after schema-valid writes.

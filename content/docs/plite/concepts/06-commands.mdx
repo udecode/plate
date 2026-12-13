@@ -9,9 +9,9 @@ writes inside `editor.update(...)`.
 
 ## Command shape
 
-For example, here are some of the built-in commands:
+Built-in commands run directly on `editor.update`:
 
-```javascript
+```ts
 editor.update.text.insert("A new string of text to be inserted.");
 editor.update.text.deleteBackward({ unit: "word" });
 editor.update.break.insert();
@@ -183,12 +183,13 @@ const canBold = editor.can((tx) => {
 });
 ```
 
-`editor.can` runs an isolated dry-run draft through corrections, schema
-admission, and pure admission checks (read-only state, authored review-tree
-legality, sync opening, and plugin admission checks). It never commits, mutates
-live editor state, or notifies listeners. Both `editor.can` and
-`editor.can.command` work inside `editor.read(...)` and `useEditorSelector(...)`
-and never join an active update.
+`editor.can` evaluates against the last committed state in an isolated dry-run
+draft. It runs corrections, schema admission, and pure admission checks
+(read-only state, authored review-tree legality, sync opening, and plugin
+admission checks) without committing, mutating live state, or notifying
+listeners. Both `editor.can` and `editor.can.command` work inside
+`editor.read(...)` and `useEditorSelector(...)`, never join an active update,
+and return `false` while the view is read-only.
 
 Return values from `editor.can(fn)` follow three rules:
 
@@ -203,9 +204,7 @@ Return values from `editor.can(fn)` follow three rules:
 applies and admission passes (producing a net change, or a valid spec for a
 `selection: true` command), and `false` otherwise.
 
-`editor.can` always evaluates against the last committed state (never joining an
-active update) and returns `false` while the view is read-only. It catches only
-editor refusals (read-only state, schema admission, transfer refusals, and
-plugin admission refusals). Programming errors such as `TypeError` still throw.
-Pass only pure transaction callbacks to `editor.can`, because changes to
-external JavaScript closures cannot be rolled back.
+`editor.can` catches only editor refusals (read-only state, schema admission,
+transfer refusals, and plugin admission refusals). Programming errors such as
+`TypeError` still throw. Pass pure transaction callbacks only, because changes
+to external closures cannot roll back.

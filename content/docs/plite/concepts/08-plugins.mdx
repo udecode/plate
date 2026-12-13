@@ -3,24 +3,9 @@ title: "Plugins"
 description: "Package reusable Plite schema, reads, updates, APIs, and lifecycle behavior."
 ---
 
-Plugins package reusable Plite behavior that should be installed, ordered,
-and removed as one unit. Plate builds its product-level plugin conventions on
-this smaller runtime primitive.
-
-## On this page
-
-- [Smallest Plugin](08-plugins#smallest-plugin)
-- [Read And Update Helpers](08-plugins#read-and-update-helpers)
-- [Plugin APIs](08-plugins#plugin-apis)
-- [Plugin Order](08-plugins#plugin-order)
-- [Typed Plugin Points](08-plugins#typed-plugin-points)
-- [Activation And Reconfiguration](08-plugins#activation-and-reconfiguration)
-- [Schema Contributions](08-plugins#schema-contributions)
-- [Read Middleware](08-plugins#read-middleware)
-- [Commands And Corrections](08-plugins#commands-and-corrections)
-- [Clipboard And Fragment Policy](08-plugins#clipboard-and-fragment-policy)
-- [Slot Reference](08-plugins#slot-reference)
-- [Type Inference](08-plugins#type-inference)
+Plugins package reusable Plite behavior that installs, orders, and removes as
+one unit. Plate builds its product-level plugin conventions on this smaller
+runtime model.
 
 ## Smallest plugin
 
@@ -61,7 +46,7 @@ const editor = createEditor({
 
 Use feature plugins for reusable behavior and partial schema contributions.
 Use one complete schema to close the document vocabulary. See
-[Schema](19-schema) for the declaration and compiler model.
+[Schema](/docs/schema) for the declaration and compiler model.
 
 ## Read and update helpers
 
@@ -112,12 +97,11 @@ other thenable throws, including when a caller ignores the result inside
 
 Calling an update method with an argument throws unless the method declares
 where it acts. Wrap it in `txLocate(false, method)` when its arguments hold no
-location, as with `setHref`; the method then runs in the view's own root or,
-on the editor, in the root that holds the caret, and a call that also passes a
-function runs in the root of the editor or view you call. Wrap it in
-`txLocate(locateAt(0), method)` when its first argument's `at` names the
-target; the method then runs in that target's root. A method without
-parameters needs no wrapper.
+location, as with `setHref`. That method runs in the view's own root, or in the
+root holding the caret when called on the editor. Passing a function runs it in
+the root of the editor or view you called. Wrap it in
+`txLocate(locateAt(0), method)` when its first argument's `at` names the target
+so it runs in that target's root. A parameterless method needs no wrapper.
 
 Reads cannot write by accident. Updates can still read transaction-local state
 after earlier writes in the same transaction. Wrap a method with `txOnly(...)`
@@ -312,15 +296,15 @@ them through `editor.plugin(Plugin)` after checking `installed`, or check
 still feed `initialValue` inference.
 
 Pass a `migrate` callback when a replacement schema rejects the current
-document or an effective equal-schema add, swap, or removal needs to convert
+document or when an equal-schema add, swap, or removal needs to convert
 document content in the same commit. When schema identity stays equal, rebound
-validators check the current document first, no-op publications and
+validators check the current document first. No-op publications and
 retained-dependency uninstalls skip `migrate`, equal-schema `migrate` throws in
 Suggesting mode, and equal-schema migration commits are tagged `history-skip`
-so prior undo entries map through the migration without pushing the migration
-onto undo. Compilation, migration, and validation finish before one
-document-plus-plugin commit; failure publishes nothing. See
-[Atomic Reconfiguration](19-schema#atomic-reconfiguration).
+so prior undo entries map through the migration without pushing it onto undo.
+Compilation, migration, and validation finish before one document-plus-plugin
+commit; failure publishes nothing. See
+[Identity and upgrades](/docs/schema#identity-and-upgrades).
 
 `editor.install(...)` is the host-level dynamic form. It and the function it
 returns throw while an editor update or read is open, and read-only or
@@ -393,11 +377,12 @@ const createCommentsPlugin = (prefix: string) =>
 ```
 
 Element declarations can describe `inline`, `void`, `atom`, `isolating`,
-`object`, `readOnly`, `selectable`, `markableVoid`, and `contentMarks` behavior
-(setting `contentMarks: false` rejects `role: "content"` formatting marks on
-direct text children while keeping `role: "metadata"` text properties allowed).
-See [Selection And DOM](16-selection-and-dom#object-elements-with-editable-children) and
-[Roots](13-roots#content-roots) for the associated selection and root laws.
+`object`, `ownsExit`, `readOnly`, `selectable`, `markableVoid`, and
+`contentMarks` behavior. Setting `contentMarks: false` rejects
+`role: "content"` formatting marks on direct text children while keeping
+`role: "metadata"` text properties allowed. See
+[Selection](/docs/selection#object-elements-with-editable-children) and
+[Roots](/docs/roots#content-roots) for the associated selection and root laws.
 
 ## Read middleware
 
@@ -462,7 +447,7 @@ DOM clipboard ingress is a typed plugin point owned by
 interceptor receives the `DataTransfer` as `input`; return a transaction spec
 from `state.transaction(...)` when it owns the payload, or `next()` to continue
 Plite's slice, DataTransfer-format, and plain-text import path. See
-[Clipboard And Paste](17-clipboard-and-paste).
+[Clipboard and Paste](/docs/clipboard).
 
 Wrap `editorReads.slice.export` with `readMiddleware` to sanitize copied,
 dragged or duplicated content. `tx.blocks.duplicate` runs it over the blocks it
@@ -495,8 +480,8 @@ the behavior needs that runtime phase.
 | `activate`       | synchronous resource ownership and cleanup registration       |
 | `validate`       | detached candidate validation                                 |
 
-Keep product conventions above these raw slots. Frameworks can build richer
-feature APIs on Plite's smaller plugin substrate.
+Keep product conventions above these raw slots. Frameworks build richer
+feature APIs on Plite's smaller plugin layer.
 
 ## Type inference
 

@@ -1,6 +1,6 @@
 ---
 title: "Browser"
-description: "Use the first-party browser proof harness for editor behavior tests."
+description: "Write Playwright browser tests for Plate editor behavior with @platejs/test/playwright."
 ---
 
 `@platejs/test` is Plate's test distribution. This guide covers its Playwright
@@ -10,7 +10,7 @@ product editing API; application code builds editors with `platejs`.
 
 ## Install
 
-```text
+```bash
 npm install -D @platejs/test @playwright/test
 ```
 
@@ -87,7 +87,7 @@ behavior.
 
 Do not use `locator.fill()` for contenteditable behavior. It can bypass the
 editor path you are trying to prove. Use keyboard input, clipboard helpers, or
-the Browser harness action that matches the claim.
+the `@platejs/test/playwright` action that matches the claim.
 
 ## Failed tests
 
@@ -95,7 +95,7 @@ Import `test` and `expect` from `@platejs/test/playwright`. When a test fails
 or times out unexpectedly, that `test` reads every editor in the test's browser
 before its contexts close and saves `editor-state.json` in the test's results
 folder, beside Playwright's screenshot and `error-context.md`. A test that
-passes, is skipped or fails as `test.fail()` expects saves nothing.
+passes, is skipped, or fails as `test.fail()` expects saves nothing.
 
 For each editor on every open page and frame, the file holds:
 
@@ -108,10 +108,9 @@ For each editor on every open page and frame, the file holds:
 
 Each field says whether it was read, cut to fit, or why it was not read. A
 field the capture could not read is not an empty value. The file also keeps
-every error Playwright recorded, in order. A document too large for the file
+up to 20 errors Playwright recorded, in order. A document too large for the file
 keeps only the blocks near each selection end. The capture stops reading after
-four seconds and
-never changes the test's result.
+four seconds and never changes the test's result.
 
 Some failures save no editor state:
 
@@ -141,8 +140,8 @@ Browser proof should usually assert more than model state:
 ## Low-level helpers
 
 Use low-level helpers when a test needs to locate the editable or inspect a
-rendered node by path. Editor actions stay on the curated harness so volatile
-browser-handle method names do not become public API.
+rendered node by path. Editor actions stay on the curated `BrowserEditorHarness`
+so volatile browser-handle method names do not become public API.
 
 ```ts
 import {
@@ -158,19 +157,19 @@ import {
 | `locateBrowserBlock` | Locate a rendered block by Plate path.                         |
 | `locateBrowserText`  | Locate a rendered text node by Plate path.                     |
 
-Prefer the harness methods when they already express the behavior. They keep
-model, DOM, native-selection, and screenshot proof in one place instead of
-spreading selectors through tests.
+Prefer the `BrowserEditorHarness` methods when they already express the
+behavior. They keep model, DOM, native-selection, and screenshot proof in one
+place instead of spreading selectors through tests.
 
 ## Replayable and imperative scenarios
 
 Canonical scenarios contain serializable steps. They can be replayed, reduced,
 and attached as evidence to repository-owned release proof.
 
-Use `scenario.runImperative(...)` only when browser work cannot be represented
-by the canonical step union. The imperative lane preserves one trace for
-interleaved setup and actions, but its result is explicitly non-replayable and
-cannot satisfy replay, reduction, or release gates.
+Use `editor.scenario.runImperative(...)` only when browser work cannot be
+represented by the canonical step union. The imperative lane preserves one
+trace for interleaved setup and actions, but its result is explicitly
+non-replayable and cannot satisfy replay, reduction, or release gates.
 
 A Playwright mobile viewport does not prove raw-device behavior. Raw-device
 claims require a real device runner and an artifact that records the resolved

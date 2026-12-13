@@ -23,7 +23,7 @@ registries finish a descriptor with one terminal `.configure()` call, including
 | `read` | Snapshot or transaction-local reads. |
 | `selectors` | Pure state-first derivations, including React subscriptions. |
 | `update` | Transaction-bound plugin mutations. |
-| Editor fields | Read middleware, commands, corrections, state/effect/facet/selection descriptors, contributions, lifecycle, activation, and validation. |
+| Editor fields | Read middleware, commands, corrections, state fields, effect types, contributions, lifecycle handlers, activation, and validation. |
 | `formats` | Plugin-owned format decoding and encoding. |
 
 Ordinary callbacks receive their inferred [Plugin Context](/docs/plugin-context),
@@ -87,15 +87,14 @@ editor.plugin(CounterPlugin).update.insertLabel();
 ```
 
 Inside a later update contribution, reuse an earlier update through the active
-transaction selector. Pass the capability name when the caller should not take
-a descriptor dependency:
+transaction selector by passing the plugin descriptor:
 
 ```ts
 export const CounterPairPlugin = CounterPlugin.extend(() => ({
   update: ({ tx }) => ({
     insertPair: () => {
-      tx.plugin(CounterPlugin.name).insertLabel();
-      tx.plugin(CounterPlugin.name).insertLabel();
+      tx.plugin(CounterPlugin).insertLabel();
+      tx.plugin(CounterPlugin).insertLabel();
     },
   }),
 }));
@@ -107,8 +106,8 @@ update there would open a nested transaction.
 ## Commands
 
 Declare editor behavior directly on the plugin: schema, commands,
-corrections, read middleware, state/effect/facet/selection descriptors,
-contributions, lifecycle, activation, and validation.
+corrections, read middleware, state fields, effect types, contributions,
+lifecycle handlers, activation, and validation.
 
 ```ts title="single-line-plugin.ts" showLineNumbers
 import { definePlugin, editorCommands } from 'platejs';
@@ -157,7 +156,7 @@ Use `defineCommand` from `platejs` when an action needs a typed, reusable intent
 that handlers can intercept. Its builder returns `false` or a frozen
 `TransactionSpec`. `state.transaction(...)` constructs that spec without
 publishing; `editor.update.command(descriptor, input)` applies the handled spec
-in one update and returns `undefined` when the editor refuses it. A command-backed one-shot update such as `editor.update.text.insert(...)` runs the installed command handlers, while the matching `tx.text.insert(...)` is a primitive for atomic composition and never redispatches a command.
+in one update and returns `undefined` when the editor refuses it. A command-backed one-shot update such as `editor.update.text.insert(...)` runs the installed command handlers, while `tx.text.insert(...)` writes directly inside an atomic transaction and never redispatches a command.
 
 Both `state.transaction(...)` and `state.transaction.extend(...)` callbacks
 must finish synchronously. A returned Promise or thenable throws and discards
@@ -316,7 +315,7 @@ so a hidden key still reaches the method there.
 
 TypeScript refuses an update method on a Plate plugin definition (up to two
 levels deep) that takes arguments and is wrapped in none of `txLocate`,
-`txSelection` or `txOnly`, so the plugin fails to compile. At runtime, calling
+`txSelection`, or `txOnly`, so the plugin fails to compile. At runtime, calling
 any undeclared update method with an argument throws at any depth. A method
 without parameters needs no wrapper.
 

@@ -5,7 +5,7 @@ description: "Use the Editor runtime for document meta, selection, canonical cha
 
 The `Editor` object is the runtime for one Plite document. It owns the document value, selection, canonical changes, schema behavior, plugins, and subscriptions.
 
-Application code uses these editor surfaces:
+Application code interacts with an editor through five channels:
 
 - read committed state with `editor.read(...)` or `editor.read.<group>.<method>()`
 - write through `editor.update(...)` or `editor.update.<group>.<method>()`
@@ -17,7 +17,7 @@ Application code uses these editor surfaces:
 
 Use direct read methods for one-shot reads:
 
-```javascript
+```ts
 const selection = editor.read.selection();
 const text = editor.read.text.string([]);
 const value = editor.read.value();
@@ -26,7 +26,7 @@ const value = editor.read.value();
 Use the callback form when several reads should share one consistent state
 view. Plite passes a grouped `state` object into the callback.
 
-```javascript
+```ts
 const info = editor.read((state) => {
   return {
     selection: state.selection(),
@@ -42,7 +42,7 @@ The callback is read-only. Starting a write from inside a read is rejected becau
 
 Use direct update methods for one-shot writes:
 
-```javascript
+```ts
 editor.update.text.insert("!");
 editor.update.nodes.set({ type: "heading-one" }, { at: [0] });
 editor.update.selection.set(editor.read.points.get([]) ?? null);
@@ -55,7 +55,7 @@ editor.update.value.replace({
 Use the callback form when one command groups related writes into a single
 commit. Plite passes a transaction object into the callback.
 
-```javascript
+```ts
 editor.update((tx) => {
   tx.text.insert("!");
   tx.nodes.set({ type: "heading-one" }, { at: [0] });
@@ -67,9 +67,10 @@ A successful callback publishes at most one commit for its writes. That gives
 history, change replay, sync adapters, and React rendering one consistent change
 to observe.
 
-Pass a policy first when the whole update needs history or lifecycle tags:
+Pass a policy first when the whole update needs history, attribution, origin, or
+lifecycle tags:
 
-```javascript
+```ts
 editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
   tx.slice.replace(importedSlice);
   tx.selection.collapse({ edge: "end" });
@@ -77,7 +78,7 @@ editor.update({ history: "new-batch", tags: "paste" }, (tx) => {
 ```
 
 The `history` policy needs the history plugin from `plitejs/history` installed
-on the editor; `tags` works on every editor.
+on the editor; `author`, `origin`, and `tags` work on every editor.
 
 Update callbacks are synchronous. Use the active `tx` for every nested command;
 starting another public `editor.update(...)` inside the callback is rejected and
@@ -89,7 +90,7 @@ Plite exposes committed state through subscriptions. Most application reads
 should use narrow state groups like `state.value`, `state.selection`, and
 plugin-owned state.
 
-```javascript
+```ts
 const unsubscribe = editor.subscribeCommit((change) => {
   if (change.changed.has("document") || change.dirtyStateKeys.length) {
     const documentValue = editor.read.value();
@@ -106,19 +107,24 @@ that intentionally needs the whole document, selection, compiled path index,
 and node-key index. Pending insertion marks belong to collapsed text
 selections, not to a parallel snapshot field.
 
-```javascript
+```ts
 const snapshot = editor.read((state) => state.runtime.snapshot());
 ```
 
 ## Update policies
 
-`EditorUpdatePolicy` has two public fields: `history` and `tags`. History modes
-are `"merge"`, `"new-batch"`, and `"skip"`; TypeScript exposes them only when
-the editor has a History transaction group. Tags are ordered lifecycle labels
-recorded on the commit.
+`EditorUpdatePolicy` has four public fields: `author`, `history`, `origin`, and
+`tags`.
 
-```javascript
-editor.update({ tags: ["paste", "import"] }, (tx) => {
+- `author` carries optional author attribution on the commit and into history.
+- `history` sets `"isolate"`, `"merge"`, `"new-batch"`, or `"skip"`. TypeScript
+  exposes `history` only when the editor has a History transaction group.
+- `origin` attaches an optional origin label for undo scoping, trigger loop
+  fencing, and replay.
+- `tags` records ordered lifecycle labels on the commit.
+
+```ts
+editor.update({ origin: "import", tags: ["paste", "import"] }, (tx) => {
   tx.text.insert(importedText);
 });
 ```
@@ -141,7 +147,7 @@ they need to persist.
 
 Use anchors when you need a local range to survive document edits.
 
-```javascript
+```ts
 const selection = editor.read.selection();
 const anchor = selection
   ? editor.anchor(selection, {
@@ -163,7 +169,7 @@ editor.update((tx) => {
 
 Anchors are local runtime values. Store shared document meta as document values,
 canonical changes, effects, and commits.
-Use [Document Meta](14-document-state) for values that need to persist with
+Use [Document Meta](/docs/document-meta) for values that need to persist with
 the document.
 
 ## Extending the editor
@@ -178,7 +184,7 @@ transactions. Live resources and subscriptions belong under `editor.api`.
 For example, `plitejs/sync` exposes connection status, kept-conflict review, and
 remote cursor snapshots there while the application owns transport hosting:
 
-```javascript
+```ts
 const status = editor.api.sync.status();
 const unsubscribe = editor.api.sync.subscribeStatus(renderStatus);
 
@@ -186,12 +192,11 @@ editor.api.sync.setOnline(true);
 const cursors = editor.api.sync.remoteCursors();
 ```
 
-The presence methods exist only when the binding was created with awareness.
 Call `unsubscribe()` with the owning application or view lifetime.
 
-Here's a small plugin that adds a table namespace:
+Here is a small plugin that adds a table namespace:
 
-```javascript
+```ts
 import { createEditor, definePlugin, txLocate } from "plitejs";
 
 const TablesPlugin = definePlugin("tables", {
@@ -219,7 +224,7 @@ const editor = createEditor({ plugins: [TablesPlugin] as const });
 The plugin adds helpers to grouped reads, atomic updates, and direct update
 methods.
 
-```javascript
+```ts
 const rows = editor.read((state) => state.tables.rowCount());
 
 editor.update.tables.insertRow();
@@ -231,7 +236,7 @@ editor.update((tx) => {
 
 Plugin authors can mark a method with `txOnly(...)` when it only makes sense
 inside an active transaction. Those methods stay on the transaction namespace
-and are omitted from the direct update surface.
+and are omitted from the direct update methods.
 
 ## Schema behavior
 
@@ -243,10 +248,10 @@ For example, image elements can be treated as block voids, and mention elements 
 ## Query groups
 
 Direct read methods cover common one-shot queries. The read callback exposes
-the grouped helpers when code needs a custom query or an plugin-owned
+the grouped helpers when code needs a custom query or a plugin-owned
 namespace.
 
-```javascript
+```ts
 const point = editor.read.points.start([0, 0]);
 const text = editor.read.text.string(range);
 

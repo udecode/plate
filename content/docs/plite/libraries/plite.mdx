@@ -20,17 +20,25 @@ const editor = createEditor({
 ```
 
 Use `isEditor` when library code needs to validate an unknown value before
-treating it as an editor.
+treating it as an editor. Pass `unknownRecords: "omit"` on `createEditor` to
+validate and project out undeclared non-`authored-*` persisted record sets from
+`initialValue` instead of failing closed (`"reject"` default).
 
 Use `createEditorView(editor, options)` when framework packages need a
-root-scoped view over a committed editor. App UI should normally use framework
-helpers such as `useCreateEditor` and `useEditor` in `plitejs/react`.
+root-scoped, lens-scoped, or `writePolicy: "propose-only"` view over a
+committed editor. App UI normally uses framework helpers such as
+`useCreateEditor` and `useEditor` in `plitejs/react`.
 
 Pass `document` to read an immutable document through the editor's schema and
-plugins without editing the editor, for example to render a preview:
+plugins without editing the editor, for example to render a preview. Set
+`unknownRecords` to `"preserve"` or `"omit"` when the snapshot carries
+undeclared non-`authored-*` record sets:
 
 ```ts
-const preview = createEditorView(editor, { document: { children: blocks } });
+const preview = createEditorView(editor, {
+  document: { children: blocks },
+  unknownRecords: "preserve",
+});
 
 preview.read.children(); // blocks
 ```
@@ -127,8 +135,8 @@ Plugin and schema types include `Plugin`,
 `StateFieldValueInput`, `EditorStateField`, and `EditorValuePersistence`.
 
 `PluginDependencyReference` is shallow and non-generic. Adapter
-authors use the finite dependency capability/provider types exported from
-`plitejs`; there is no public internal entrypoint.
+authors use the finite dependency capability and provider types exported from
+`plitejs`.
 
 Command, read-policy, and debug APIs include `EditorCommand`,
 `EditorCommandHandler`, `EditorCommandAroundHandler`,
@@ -213,7 +221,7 @@ and `tx.*` APIs when code needs custom logic or plugin-owned namespaces. Use
 the helper namespaces when library code needs pure operations on Plite data
 outside an editor transaction.
 
-Use [Schema](../concepts/19-schema) for the complete declaration, validation,
+Use [Schema](/docs/schema) for the complete declaration, validation,
 slice-fitting, identity, and migration contract.
 
 ## Internal subpath
@@ -224,9 +232,9 @@ workspace should use the root `plitejs` export.
 
 ## Related docs
 
-- [Editor](../api/nodes/editor)
-- [Transforms](../api/transforms)
-- [Interfaces](../concepts/01-interfaces)
+- [Editor API](/docs/api/editor-api)
+- [Editor Transforms](/docs/api/editor-transforms)
+- [Nodes](../concepts/02-nodes)
 - [Locations](../concepts/03-locations)
 - [Commands](../concepts/06-commands)
 - [Plugins](../concepts/08-plugins)
