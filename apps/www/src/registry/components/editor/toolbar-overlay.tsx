@@ -443,6 +443,12 @@ export type FixedToolbarOverflow = {
 export const FixedToolbarOverflowContext =
   React.createContext<FixedToolbarOverflow | null>(null);
 
+const FixedToolbarInOverflowContext = React.createContext(false);
+
+export function useIsInFixedToolbarOverflow() {
+  return React.useContext(FixedToolbarInOverflowContext);
+}
+
 function flattenToolbarItems(
   children: React.ReactNode,
   prefix = ''
@@ -504,13 +510,15 @@ export function ToolbarGroup({
                   />
                   {overflow.overflowContainer &&
                     createPortal(
-                      <div
-                        {...overflow.overflowTreeProps}
-                        className="flex shrink-0 items-center"
-                        style={{ order: overflowItem.order }}
-                      >
-                        {node}
-                      </div>,
+                      <FixedToolbarInOverflowContext.Provider value>
+                        <div
+                          {...overflow.overflowTreeProps}
+                          className="flex shrink-0 items-center"
+                          style={{ order: overflowItem.order }}
+                        >
+                          {node}
+                        </div>
+                      </FixedToolbarInOverflowContext.Provider>,
                       overflow.overflowContainer
                     )}
                 </React.Fragment>

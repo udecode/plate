@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useIsInFixedToolbarOverflow } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 /** `card` opens the menu without animation. */
@@ -57,6 +58,7 @@ function MountedMoreToolbarButton({
 }: React.ComponentProps<typeof MoreToolbarButton>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const inOverflow = useIsInFixedToolbarOverflow();
   const [open, setOpen] = React.useState(false);
   const formatShortcut = useFormatShortcut();
   const kbdEnabled = editor.plugin(KbdPlugin).installed && !readOnly;
@@ -90,6 +92,64 @@ function MountedMoreToolbarButton({
     },
     { dependsOn: ['document', 'selection', 'marks'] }
   );
+
+  if (inOverflow) {
+    return (
+      <>
+        <ToolbarButton
+          className={className}
+          disabled={!kbdEnabled}
+          pressed={kbdActive}
+          tooltip="Keyboard input"
+          onClick={() => {
+            if (editor.read.view.isReadOnly()) return;
+
+            editor.update((tx) => {
+              tx.plugin(KbdPlugin).toggle();
+              tx.selection.collapse({ edge: 'end' });
+            });
+            editor.api.dom.focus();
+          }}
+        >
+          <KeyboardIcon />
+        </ToolbarButton>
+
+        <ToolbarButton
+          aria-keyshortcuts={superscript?.ariaKeyShortcuts}
+          className={className}
+          disabled={!scriptEnabled}
+          pressed={scriptActive === 'sup'}
+          tooltip={
+            superscript ? `Superscript (${superscript.label})` : 'Superscript'
+          }
+          onClick={() => {
+            if (editor.read.view.isReadOnly()) return;
+
+            editor.plugin(ScriptPlugin).update.toggle('sup');
+            editor.api.dom.focus();
+          }}
+        >
+          <SuperscriptIcon />
+        </ToolbarButton>
+
+        <ToolbarButton
+          aria-keyshortcuts={subscript?.ariaKeyShortcuts}
+          className={className}
+          disabled={!scriptEnabled}
+          pressed={scriptActive === 'sub'}
+          tooltip={subscript ? `Subscript (${subscript.label})` : 'Subscript'}
+          onClick={() => {
+            if (editor.read.view.isReadOnly()) return;
+
+            editor.plugin(ScriptPlugin).update.toggle('sub');
+            editor.api.dom.focus();
+          }}
+        >
+          <SubscriptIcon />
+        </ToolbarButton>
+      </>
+    );
+  }
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>

@@ -6,8 +6,11 @@ import {
   Code2Icon,
   HighlighterIcon,
   ItalicIcon,
+  KeyboardIcon,
   PaintBucketIcon,
   StrikethroughIcon,
+  SubscriptIcon,
+  SuperscriptIcon,
   UnderlineIcon,
 } from 'lucide-react';
 import {
@@ -24,6 +27,8 @@ import {
   FontColorPlugin,
   HighlightPlugin,
   ItalicPlugin,
+  KbdPlugin,
+  ScriptPlugin,
   StrikethroughPlugin,
   UnderlinePlugin,
   useEditorReadOnly,
@@ -67,7 +72,6 @@ import {
 import { MarkToolbarButton } from './mark-toolbar-button';
 import { MediaToolbarButton } from './media-toolbar-button';
 import { ModeToolbarButton } from './mode-toolbar-button';
-import { MoreToolbarButton } from './more-toolbar-button';
 import { TableToolbarButton } from './table-toolbar-button';
 import { TurnIntoToolbarButton } from './turn-into-toolbar-button';
 
@@ -182,7 +186,25 @@ export function FixedToolbarButtons({
           </ToolbarGroup>
 
           <ToolbarGroup>
-            <MoreToolbarButton />
+            <MarkToolbarButton plugin={KbdPlugin} tooltip="Keyboard input">
+              <KeyboardIcon />
+            </MarkToolbarButton>
+
+            <MarkToolbarButton
+              plugin={ScriptPlugin}
+              tooltip="Superscript"
+              value="sup"
+            >
+              <SuperscriptIcon />
+            </MarkToolbarButton>
+
+            <MarkToolbarButton
+              plugin={ScriptPlugin}
+              tooltip="Subscript"
+              value="sub"
+            >
+              <SubscriptIcon />
+            </MarkToolbarButton>
           </ToolbarGroup>
         </>
       )}

@@ -112,7 +112,7 @@ const HIDDEN_RECT = Object.freeze({
   y: -9999,
 });
 
-function findEditorCanvas(anchor: Element | null): HTMLElement | null {
+export function findEditorCanvas(anchor: Element | null): HTMLElement | null {
   if (!anchor) return null;
 
   const view = anchor.ownerDocument?.defaultView;
@@ -139,21 +139,46 @@ function findEditorCanvas(anchor: Element | null): HTMLElement | null {
       : null;
 }
 
-// Body-portaled overlays need the editor container's visible horizontal span so
-// they stay off sidebars or drawers while the viewport still bounds vertically.
-function readCanvasBoundary(canvas: HTMLElement) {
+// Body-portaled overlays need the editor container's visible bounds below any
+// fixed toolbar so they stay off sidebars, drawers, and top toolbar controls.
+export function readCanvasBoundary(canvas: HTMLElement) {
   const view = canvas.ownerDocument.defaultView;
 
   if (!view) return undefined;
 
-  const { left, right } = canvas.getBoundingClientRect();
+  const {
+    bottom,
+    left,
+    right,
+    top: canvasTop,
+  } = canvas.getBoundingClientRect();
   const x = Math.max(0, left);
+  const width = Math.max(0, Math.min(view.innerWidth, right) - x);
+  let y = Math.max(0, canvasTop);
+
+  // Also clear a sticky/top-pinned FixedToolbar nested inside EditorContainer.
+  const innerFixedToolbar = canvas.querySelector<HTMLElement>(
+    '[data-slot="fixed-toolbar"]'
+  );
+
+  if (innerFixedToolbar) {
+    const toolbarRect = innerFixedToolbar.getBoundingClientRect();
+
+    if (
+      toolbarRect.height > 0 &&
+      toolbarRect.bottom > y &&
+      toolbarRect.top <= y + 8 &&
+      toolbarRect.bottom < bottom
+    ) {
+      y = Math.min(view.innerHeight, toolbarRect.bottom);
+    }
+  }
 
   return {
-    height: view.innerHeight,
-    width: Math.max(0, Math.min(view.innerWidth, right) - x),
+    height: Math.max(0, view.innerHeight - y),
+    width,
     x,
-    y: 0,
+    y,
   };
 }
 

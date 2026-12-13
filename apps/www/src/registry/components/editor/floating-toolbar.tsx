@@ -24,7 +24,11 @@ import {
   useFocusWithin,
   useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
-import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+import {
+  findEditorCanvas,
+  readCanvasBoundary,
+  useFloatingRect,
+} from '@/registry/hooks/use-floating-rect';
 
 const KeyboardToolbarContext = React.createContext(false);
 
@@ -629,11 +633,6 @@ function TextFloatingToolbar({
   );
 }
 
-const FLOATING_TOOLBAR_MIDDLEWARE = [
-  offset(8),
-  flip({ fallbackPlacements: ['bottom'], padding: 12 }),
-];
-
 function PositionedFloatingToolbar({
   barFocused,
   barRef,
@@ -678,11 +677,26 @@ function PositionedFloatingToolbar({
 
   const activeGeometry =
     expandedGeometry ?? (holdPosition ? heldGeometry : null);
+  const middleware = React.useMemo(
+    () => [
+      offset(8),
+      flip(() => {
+        const canvas = findEditorCanvas(editableElement);
+
+        return {
+          boundary: canvas ? readCanvasBoundary(canvas) : undefined,
+          fallbackPlacements: ['bottom'],
+          padding: 8,
+        };
+      }),
+    ],
+    [editableElement]
+  );
   const floating = useFloatingRect(activeGeometry, {
     anchor: editableElement,
     boundary: 'canvas',
     hideWhenClipped: !holdPosition,
-    middleware: FLOATING_TOOLBAR_MIDDLEWARE,
+    middleware,
     onOpenChange,
     open: true,
     placement: 'top',
