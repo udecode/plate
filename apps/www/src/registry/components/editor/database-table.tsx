@@ -92,6 +92,7 @@ import {
   GroupHeader,
   MOBILE_BLEED_CLASS,
   useCollapsedGroups,
+  useElementWidth,
 } from './database-views';
 
 export {
@@ -232,6 +233,13 @@ export function DatabaseTable({
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
     null
   );
+  const [setScrollWidthElement, scrollClientWidth] =
+    useElementWidth<HTMLDivElement>();
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const attachScrollElement = (node: HTMLDivElement | null) => {
+    setScrollElement(node);
+    setScrollWidthElement(node);
+  };
   const [newRowId, setNewRowId] = useState<string | null>(null);
   const [handledNewRowId, setHandledNewRowId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -331,6 +339,33 @@ export function DatabaseTable({
   const lastScrolledEditRef = useRef<string | null>(null);
   const visProperties = visibleProperties(database.properties, view);
   const [title] = visProperties;
+  const totalColsWidth =
+    visProperties.reduce(
+      (sum, property) =>
+        sum + (dragWidths[property.id] ?? columnWidth(property.id, view)),
+      0
+    ) + (edit ? 40 : 0);
+
+  useEffect(() => {
+    if (!scrollElement) return undefined;
+
+    const update = () => {
+      setCanScrollRight(
+        scrollElement.scrollLeft + scrollElement.clientWidth <
+          scrollElement.scrollWidth - 2
+      );
+    };
+
+    const frame = window.requestAnimationFrame(update);
+    scrollElement.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      scrollElement.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [scrollClientWidth, scrollElement, totalColsWidth]);
 
   const table = {
     properties: visProperties,
@@ -1345,338 +1380,179 @@ export function DatabaseTable({
           </button>
         </div>
       )}
-      <div
-        className={cn(
-          'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
-          MOBILE_BLEED_CLASS,
-          edit &&
-            '-ml-6 [--db-gutter:1.5rem] sm:-ml-15 sm:[--db-gutter:3.75rem]'
-        )}
-        data-database-table-scroll=""
-        ref={setScrollElement}
-      >
-        <table
-          {...gridWindow.getGridProps()}
-          aria-readonly={edit ? undefined : true}
+      <div className={cn('relative', MOBILE_BLEED_CLASS)}>
+        <div
           className={cn(
-            'min-w-full table-fixed border-separate border-spacing-0 text-sm',
-            edit && 'w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width))]'
+            'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
+            edit &&
+              '-ml-6 [--db-gutter:1.5rem] sm:-ml-15 sm:[--db-gutter:3.75rem]'
           )}
-          style={
-            edit
-              ? ({
-                  '--db-cols-width': `${
-                    visProperties.reduce(
-                      (sum, property) =>
-                        sum +
-                        (dragWidths[property.id] ??
-                          columnWidth(property.id, view)),
-                      0
-                    ) + 40
-                  }px`,
-                } as React.CSSProperties)
-              : {
-                  width: visProperties.reduce(
-                    (sum, property) =>
-                      sum +
-                      (dragWidths[property.id] ??
-                        columnWidth(property.id, view)),
-                    0
-                  ),
-                }
-          }
-          onBlur={(event) => {
-            lastGridFocus.current =
-              event.relatedTarget === null &&
-              (event.target as HTMLElement).closest('[data-column]') !== null;
-          }}
-          onClick={(event) => {
-            if (!event.shiftKey) editOnPointer(event.target);
-          }}
-          onFocus={(event) => {
-            const element = (event.target as HTMLElement).closest<HTMLElement>(
-              '[data-column]'
-            );
-
-            lastGridFocus.current = element !== null;
-            if (!element) return;
-
-            const cell = readCellElement(element);
-
-            setGrid((current) =>
-              current.cell.rowId === cell.rowId &&
-              current.cell.columnId === cell.columnId
-                ? current
-                : { ...current, cell, range: null, repaired: false }
-            );
-          }}
-          onKeyDown={onKeyDown}
-          onMouseDown={(event) => {
-            const element = (event.target as HTMLElement).closest<HTMLElement>(
-              '[data-column]'
-            );
-
-            if (!element) return;
-            if (!event.shiftKey) {
-              if (grid.range) {
-                setGrid((current) => ({ ...current, range: null }));
-              }
-              return;
-            }
-
-            const cell = readCellElement(element);
-
-            if (cell.rowId === null || cursor.rowId === null) return;
-
-            event.preventDefault();
-            selectRange(
-              {
-                anchor: grid.range?.anchor ?? cursor,
-                focus: cell,
-                rows: false,
-              },
-              cell,
-              true
-            );
-          }}
-          onPaste={onPaste}
-          ref={tableRef}
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-to-interactive-role -- ARIA in HTML allows any role on table
-          role="grid"
+          data-database-table-scroll=""
+          ref={attachScrollElement}
         >
-          <colgroup>
-            {edit && <col className={GUTTER_WIDTH} />}
-            {colSegments.map((colSeg) => {
-              if (colSeg.kind === 'missing') {
-                return (
-                  <col
-                    key={`col-spacer:${colSeg.start}-${colSeg.end}`}
-                    style={{ width: colSeg.size }}
-                  />
-                );
+          <table
+            {...gridWindow.getGridProps()}
+            aria-readonly={edit ? undefined : true}
+            className={cn(
+              'min-w-full table-fixed border-separate border-spacing-0 text-sm',
+              edit && 'w-[calc(var(--db-gutter,3.75rem)+var(--db-cols-width))]'
+            )}
+            style={
+              edit
+                ? ({
+                    '--db-cols-width': `${totalColsWidth}px`,
+                  } as React.CSSProperties)
+                : { width: totalColsWidth }
+            }
+            onBlur={(event) => {
+              lastGridFocus.current =
+                event.relatedTarget === null &&
+                (event.target as HTMLElement).closest('[data-column]') !== null;
+            }}
+            onClick={(event) => {
+              if (!event.shiftKey) editOnPointer(event.target);
+            }}
+            onFocus={(event) => {
+              const element = (
+                event.target as HTMLElement
+              ).closest<HTMLElement>('[data-column]');
+
+              lastGridFocus.current = element !== null;
+              if (!element) return;
+
+              const cell = readCellElement(element);
+
+              setGrid((current) =>
+                current.cell.rowId === cell.rowId &&
+                current.cell.columnId === cell.columnId
+                  ? current
+                  : { ...current, cell, range: null, repaired: false }
+              );
+            }}
+            onKeyDown={onKeyDown}
+            onMouseDown={(event) => {
+              const element = (
+                event.target as HTMLElement
+              ).closest<HTMLElement>('[data-column]');
+
+              if (!element) return;
+              if (!event.shiftKey) {
+                if (grid.range) {
+                  setGrid((current) => ({ ...current, range: null }));
+                }
+                return;
               }
 
-              const property = visProperties[colSeg.index];
+              const cell = readCellElement(element);
 
-              if (!property) return null;
+              if (cell.rowId === null || cursor.rowId === null) return;
 
-              return (
-                <col
-                  key={property.id}
-                  style={{
-                    width:
-                      dragWidths[property.id] ?? columnWidth(property.id, view),
-                  }}
-                />
+              event.preventDefault();
+              selectRange(
+                {
+                  anchor: grid.range?.anchor ?? cursor,
+                  focus: cell,
+                  rows: false,
+                },
+                cell,
+                true
               );
-            })}
-            {edit && <col className="w-10" />}
-          </colgroup>
-          <thead className="text-muted-foreground">
-            <tr
-              {...gridWindow.getRowProps(0)}
-              className="group/header"
-              data-grid-row-index={0}
-            >
-              {edit && (
-                <th
-                  className={cn(
-                    'sticky top-0 left-0 z-30 bg-background pr-0.5 text-left font-normal sm:pr-1',
-                    GUTTER_WIDTH
-                  )}
-                >
-                  <div className="flex items-center justify-end">
-                    <button
-                      aria-checked={
-                        allRowsSelected
-                          ? true
-                          : someRowsSelected
-                            ? 'mixed'
-                            : false
-                      }
-                      aria-label="Select all visible rows"
-                      className={cn(
-                        'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 max-sm:hidden',
-                        (allRowsSelected || someRowsSelected) &&
-                          'border-primary bg-primary text-primary-foreground',
-                        hasRowSelection
-                          ? 'opacity-100'
-                          : 'invisible opacity-0 group-hover/header:visible group-hover/header:opacity-100 hover:visible hover:opacity-100 focus-visible:visible focus-visible:opacity-100'
-                      )}
-                      data-select-all=""
-                      disabled={rows.length === 0}
-                      onClick={() => {
-                        if (allRowsSelected) {
-                          clearRowSelection();
-                        } else {
-                          setSelectedRowIds(new Set(rows.map((row) => row.id)));
-                          selectionAnchorIdRef.current = rows[0]?.id ?? null;
-                        }
-                      }}
-                      role="checkbox"
-                      tabIndex={-1}
-                      type="button"
-                    >
-                      {allRowsSelected ? (
-                        <CheckIcon className="size-3.5" />
-                      ) : someRowsSelected ? (
-                        <MinusIcon className="size-3.5" />
-                      ) : null}
-                    </button>
-                  </div>
-                </th>
-              )}
+            }}
+            onPaste={onPaste}
+            ref={tableRef}
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-to-interactive-role -- ARIA in HTML allows any role on table
+            role="grid"
+          >
+            <colgroup>
+              {edit && <col className={GUTTER_WIDTH} />}
               {colSegments.map((colSeg) => {
                 if (colSeg.kind === 'missing') {
                   return (
-                    <th
-                      className="sticky top-0 z-20 border-0 bg-background p-0"
+                    <col
                       key={`col-spacer:${colSeg.start}-${colSeg.end}`}
-                      {...gridWindow.getColSpacerProps(colSeg)}
+                      style={{ width: colSeg.size }}
                     />
                   );
                 }
 
                 const property = visProperties[colSeg.index];
 
-                return property ? header(property, colSeg.index) : null;
+                if (!property) return null;
+
+                return (
+                  <col
+                    key={property.id}
+                    style={{
+                      width:
+                        dragWidths[property.id] ??
+                        columnWidth(property.id, view),
+                    }}
+                  />
+                );
               })}
-              {edit && (
-                <th className="sticky top-0 z-20 w-10 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
-                  <AddPropertyMenu edit={edit}>
-                    <button
-                      aria-label="Add a property"
-                      className="rounded p-1 text-muted-foreground hover:bg-accent"
-                      data-database-add=""
-                      type="button"
-                    >
-                      <PlusIcon className="size-4" />
-                    </button>
-                  </AddPropertyMenu>
-                </th>
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {viewRows.length === 0 ? (
-              <tr>
+              {edit && <col className="w-10" />}
+            </colgroup>
+            <thead className="text-muted-foreground">
+              <tr
+                {...gridWindow.getRowProps(0)}
+                className="group/header"
+                data-grid-row-index={0}
+              >
                 {edit && (
-                  <td
-                    aria-label="Empty row gutter"
+                  <th
                     className={cn(
-                      'sticky left-0 z-10 bg-background',
+                      'sticky top-0 left-0 z-30 bg-background pr-0.5 text-left font-normal sm:pr-1',
                       GUTTER_WIDTH
                     )}
-                  />
-                )}
-                <td
-                  className={cn(
-                    cellClassName,
-                    'border-r-0 text-muted-foreground',
-                    !hasActiveQuery && edit && 'cursor-pointer hover:bg-muted'
-                  )}
-                  colSpan={colSegments.length + (edit ? 1 : 0)}
-                  onClick={
-                    !hasActiveQuery && edit ? () => addRow(edit) : undefined
-                  }
-                >
-                  {hasActiveQuery ? (
-                    <div className="flex items-center gap-2">
-                      <span>No matching rows.</span>
+                  >
+                    <div className="flex items-center justify-end">
                       <button
-                        className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent"
-                        onClick={onClearQuery}
+                        aria-checked={
+                          allRowsSelected
+                            ? true
+                            : someRowsSelected
+                              ? 'mixed'
+                              : false
+                        }
+                        aria-label="Select all visible rows"
+                        className={cn(
+                          'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 max-sm:hidden',
+                          (allRowsSelected || someRowsSelected) &&
+                            'border-primary bg-primary text-primary-foreground',
+                          hasRowSelection
+                            ? 'opacity-100'
+                            : 'invisible opacity-0 group-hover/header:visible group-hover/header:opacity-100 hover:visible hover:opacity-100 focus-visible:visible focus-visible:opacity-100'
+                        )}
+                        data-select-all=""
+                        disabled={rows.length === 0}
+                        onClick={() => {
+                          if (allRowsSelected) {
+                            clearRowSelection();
+                          } else {
+                            setSelectedRowIds(
+                              new Set(rows.map((row) => row.id))
+                            );
+                            selectionAnchorIdRef.current = rows[0]?.id ?? null;
+                          }
+                        }}
+                        role="checkbox"
+                        tabIndex={-1}
                         type="button"
                       >
-                        Clear search and filters
+                        {allRowsSelected ? (
+                          <CheckIcon className="size-3.5" />
+                        ) : someRowsSelected ? (
+                          <MinusIcon className="size-3.5" />
+                        ) : null}
                       </button>
                     </div>
-                  ) : (
-                    'No pages yet.'
-                  )}
-                </td>
-              </tr>
-            ) : (
-              rowSegments.map((rowSeg) => {
-                if (rowSeg.kind === 'missing') {
-                  const spacerProps = gridWindow.getRowSpacerProps(rowSeg);
-
-                  return (
-                    <tr
-                      key={`row-spacer:${rowSeg.start}-${rowSeg.end}`}
-                      {...spacerProps}
-                    >
-                      <td
-                        aria-hidden="true"
-                        className="border-0 p-0"
-                        colSpan={renderedColCount}
-                        style={{ height: spacerProps.style.height }}
-                      />
-                    </tr>
-                  );
-                }
-
-                if (rowSeg.index === 0) return null;
-
-                const entry = gridRows[rowSeg.index];
-
-                if (!entry || entry.kind === 'header') return null;
-
-                if (entry.kind === 'group') {
-                  const { group } = entry;
-
-                  return (
-                    <tr
-                      {...gridWindow.getRowProps(rowSeg.index)}
-                      data-database-group={group.key ?? ''}
-                      data-grid-row-index={rowSeg.index}
-                      key={entry.key}
-                    >
-                      <td
-                        className="border-b border-border p-0"
-                        colSpan={renderedColCount}
-                      >
-                        <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
-                          <GroupHeader
-                            collapsed={isCollapsed(group)}
-                            group={group}
-                            onAdd={
-                              edit && groupBy
-                                ? () =>
-                                    addRow(edit, undefined, {
-                                      [groupBy.id]: group.valueForNewRow,
-                                    })
-                                : undefined
-                            }
-                            onToggle={() => toggleGroup(group)}
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                }
-
-                return renderRow(entry.row, entry.dataRowIndex, rowSeg.index);
-              })
-            )}
-          </tbody>
-          {viewRows.length > 0 && (
-            <tfoot>
-              <tr data-database-calculations="">
-                {edit && (
-                  <td
-                    aria-label="Calculation gutter"
-                    className={cn(
-                      'sticky left-0 z-10 bg-background',
-                      GUTTER_WIDTH
-                    )}
-                  />
+                  </th>
                 )}
                 {colSegments.map((colSeg) => {
                   if (colSeg.kind === 'missing') {
                     return (
-                      <td
-                        className="border-0 p-0"
+                      <th
+                        className="sticky top-0 z-20 border-0 bg-background p-0"
                         key={`col-spacer:${colSeg.start}-${colSeg.end}`}
                         {...gridWindow.getColSpacerProps(colSeg)}
                       />
@@ -1685,35 +1561,189 @@ export function DatabaseTable({
 
                   const property = visProperties[colSeg.index];
 
-                  if (!property) return null;
-
-                  return (
-                    <td
-                      className={cn(
-                        'px-1 py-0.5 align-top',
-                        colSeg.index === 0
-                          ? cn(
-                              'sticky z-10 bg-background',
-                              edit ? TITLE_LEFT : 'left-0'
-                            )
-                          : 'relative'
-                      )}
-                      key={property.id}
-                    >
-                      <CalculationCell
-                        onPatchConfig={onPatchConfig}
-                        property={property}
-                        rows={viewRows}
-                        view={view}
-                      />
-                    </td>
-                  );
+                  return property ? header(property, colSeg.index) : null;
                 })}
-                {edit && <td aria-label="Calculation trailing spacer" />}
+                {edit && (
+                  <th className="sticky top-0 z-20 w-10 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
+                    <AddPropertyMenu edit={edit}>
+                      <button
+                        aria-label="Add a property"
+                        className="rounded p-1 text-muted-foreground hover:bg-accent"
+                        data-database-add=""
+                        type="button"
+                      >
+                        <PlusIcon className="size-4" />
+                      </button>
+                    </AddPropertyMenu>
+                  </th>
+                )}
               </tr>
-            </tfoot>
-          )}
-        </table>
+            </thead>
+            <tbody>
+              {viewRows.length === 0 ? (
+                <tr>
+                  {edit && (
+                    <td
+                      aria-label="Empty row gutter"
+                      className={cn(
+                        'sticky left-0 z-10 bg-background',
+                        GUTTER_WIDTH
+                      )}
+                    />
+                  )}
+                  <td
+                    className={cn(
+                      cellClassName,
+                      'border-r-0 text-muted-foreground',
+                      !hasActiveQuery && edit && 'cursor-pointer hover:bg-muted'
+                    )}
+                    colSpan={colSegments.length + (edit ? 1 : 0)}
+                    onClick={
+                      !hasActiveQuery && edit ? () => addRow(edit) : undefined
+                    }
+                  >
+                    {hasActiveQuery ? (
+                      <div className="flex items-center gap-2">
+                        <span>No matching rows.</span>
+                        <button
+                          className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground hover:bg-accent"
+                          onClick={onClearQuery}
+                          type="button"
+                        >
+                          Clear search and filters
+                        </button>
+                      </div>
+                    ) : (
+                      'No pages yet.'
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                rowSegments.map((rowSeg) => {
+                  if (rowSeg.kind === 'missing') {
+                    const spacerProps = gridWindow.getRowSpacerProps(rowSeg);
+
+                    return (
+                      <tr
+                        key={`row-spacer:${rowSeg.start}-${rowSeg.end}`}
+                        {...spacerProps}
+                      >
+                        <td
+                          aria-hidden="true"
+                          className="border-0 p-0"
+                          colSpan={renderedColCount}
+                          style={{ height: spacerProps.style.height }}
+                        />
+                      </tr>
+                    );
+                  }
+
+                  if (rowSeg.index === 0) return null;
+
+                  const entry = gridRows[rowSeg.index];
+
+                  if (!entry || entry.kind === 'header') return null;
+
+                  if (entry.kind === 'group') {
+                    const { group } = entry;
+
+                    return (
+                      <tr
+                        {...gridWindow.getRowProps(rowSeg.index)}
+                        data-database-group={group.key ?? ''}
+                        data-grid-row-index={rowSeg.index}
+                        key={entry.key}
+                      >
+                        <td
+                          className="border-b border-border p-0"
+                          colSpan={renderedColCount}
+                        >
+                          <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
+                            <GroupHeader
+                              collapsed={isCollapsed(group)}
+                              group={group}
+                              onAdd={
+                                edit && groupBy
+                                  ? () =>
+                                      addRow(edit, undefined, {
+                                        [groupBy.id]: group.valueForNewRow,
+                                      })
+                                  : undefined
+                              }
+                              onToggle={() => toggleGroup(group)}
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  }
+
+                  return renderRow(entry.row, entry.dataRowIndex, rowSeg.index);
+                })
+              )}
+            </tbody>
+            {viewRows.length > 0 && (
+              <tfoot>
+                <tr data-database-calculations="">
+                  {edit && (
+                    <td
+                      aria-label="Calculation gutter"
+                      className={cn(
+                        'sticky left-0 z-10 bg-background',
+                        GUTTER_WIDTH
+                      )}
+                    />
+                  )}
+                  {colSegments.map((colSeg) => {
+                    if (colSeg.kind === 'missing') {
+                      return (
+                        <td
+                          className="border-0 p-0"
+                          key={`col-spacer:${colSeg.start}-${colSeg.end}`}
+                          {...gridWindow.getColSpacerProps(colSeg)}
+                        />
+                      );
+                    }
+
+                    const property = visProperties[colSeg.index];
+
+                    if (!property) return null;
+
+                    return (
+                      <td
+                        className={cn(
+                          'px-1 py-0.5 align-top',
+                          colSeg.index === 0
+                            ? cn(
+                                'sticky z-10 bg-background',
+                                edit ? TITLE_LEFT : 'left-0'
+                              )
+                            : 'relative'
+                        )}
+                        key={property.id}
+                      >
+                        <CalculationCell
+                          onPatchConfig={onPatchConfig}
+                          property={property}
+                          rows={viewRows}
+                          view={view}
+                        />
+                      </td>
+                    );
+                  })}
+                  {edit && <td aria-label="Calculation trailing spacer" />}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+        {scrollElement && canScrollRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-10 bg-linear-to-l from-background from-15% via-background/80 via-55% to-transparent"
+            data-database-scroll-fade="right"
+          />
+        )}
       </div>
       {edit && (
         <button
