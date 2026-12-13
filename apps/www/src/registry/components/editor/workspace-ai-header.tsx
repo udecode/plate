@@ -103,7 +103,7 @@ export function WorkspaceAiHeader({
 
   return (
     <header
-      className="flex h-11 min-w-0 shrink-0 items-center gap-1 overflow-hidden border-b border-border/60 px-2"
+      className="flex min-h-12 min-w-0 shrink-0 items-center gap-0.5 overflow-hidden border-b border-border/60 px-1.5 pt-[env(safe-area-inset-top)] md:h-11 md:min-h-0 md:gap-1 md:px-2 pointer-coarse:min-h-12"
       data-header-hover={headerHover ? '' : undefined}
       onPointerDown={(event) => {
         if (event.pointerType !== 'mouse') {
@@ -133,13 +133,13 @@ export function WorkspaceAiHeader({
         }
       }}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 md:gap-1">
         {headerLeading}
         <Button
           aria-label={view === 'chat' ? 'Workspace tools' : 'Back to chat'}
           aria-pressed={view !== 'chat'}
           className={cn(
-            'extend-touch-target size-7 shrink-0 text-muted-foreground',
+            'extend-touch-target size-10 min-h-10 min-w-10 shrink-0 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10',
             view !== 'chat' && 'bg-muted text-foreground'
           )}
           data-workspace-ai-tab={view === 'chat' ? undefined : 'chat'}
@@ -160,7 +160,7 @@ export function WorkspaceAiHeader({
         ) : activeThread && renaming === activeThread.id ? (
           <input
             aria-label="Chat title"
-            className="h-7 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 md:text-sm"
+            className="h-10 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:text-sm pointer-coarse:h-10 pointer-coarse:text-base"
             data-workspace-ai-rename-input=""
             defaultValue={activeThread.title ?? ''}
             key={activeThread.id}
@@ -195,7 +195,7 @@ export function WorkspaceAiHeader({
           >
             <PopoverTrigger asChild>
               <button
-                className="flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium hover:bg-muted"
+                className="flex min-h-10 max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 py-1 text-sm font-medium hover:bg-muted md:min-h-0 pointer-coarse:min-h-10"
                 data-workspace-ai-thread-switcher=""
                 type="button"
               >
@@ -398,10 +398,10 @@ export function WorkspaceAiHeader({
           </Popover>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0 md:gap-0.5 pointer-coarse:gap-0">
         <Button
           aria-label="New chat"
-          className="extend-touch-target size-7 text-muted-foreground"
+          className="extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
           data-workspace-ai-new-chat=""
           onClick={newChat}
           size="icon-sm"
@@ -412,7 +412,7 @@ export function WorkspaceAiHeader({
         </Button>
         <Button
           aria-label="Share chat"
-          className="extend-touch-target size-7 text-muted-foreground"
+          className="extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
           data-workspace-ai-share=""
           disabled={!threadSaved}
           onClick={() => activeThread && shareThread(activeThread.id)}
@@ -435,7 +435,7 @@ export function WorkspaceAiHeader({
                 ? 'Switch to floating'
                 : 'Dock to sidebar'
             }
-            className="extend-touch-target size-7 text-muted-foreground"
+            className="extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
             data-workspace-ai-layout-toggle=""
             onClick={() =>
               onLayoutModeChange(
@@ -466,7 +466,7 @@ export function WorkspaceAiHeader({
           <DropdownMenuTrigger>
             <button
               aria-label="Chat actions"
-              className="extend-touch-target flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground [&_svg]:size-4 [[data-header-hover]_&]:hover:bg-muted [[data-header-hover]_&]:hover:text-foreground"
+              className="extend-touch-target flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 aria-expanded:bg-muted aria-expanded:text-foreground data-[popup-open]:bg-muted data-[popup-open]:text-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 [&_svg]:size-4 [[data-header-hover]_&]:hover:bg-muted [[data-header-hover]_&]:hover:text-foreground"
               data-workspace-ai-thread-actions=""
               title="More actions"
               type="button"
@@ -572,7 +572,7 @@ export function WorkspaceAiHeader({
         {(!embedded || onOpenChange) && (
           <Button
             aria-label="Collapse AI panel"
-            className="extend-touch-target size-7 text-muted-foreground"
+            className="extend-touch-target size-10 min-h-10 min-w-10 text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
             data-workspace-ai-collapse=""
             onClick={() => setOpen(false)}
             size="icon-sm"

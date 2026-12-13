@@ -1008,7 +1008,7 @@ export function AiBlockElement(
               </span>
             </div>
             <div
-              className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:grow"
+              className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 sm:grow md:gap-y-1"
               data-slot="ai-block-actions"
             >
               {isStale && (
@@ -1030,10 +1030,10 @@ export function AiBlockElement(
                 {scopeLabel}
               </span>
               {effectiveReadOnly ? null : (
-                <div className="ms-auto flex shrink-0 items-center gap-0.5">
+                <div className="ms-auto flex shrink-0 items-center gap-1.5 md:gap-0.5 pointer-coarse:gap-1.5">
                   <Button
                     aria-label="Edit AI prompt"
-                    className="extend-touch-target size-7 text-muted-foreground"
+                    className="extend-touch-target size-10 min-h-10 min-w-10 rounded-md border border-border/80 bg-background text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 md:border-transparent md:bg-transparent pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:border-border/80 pointer-coarse:bg-background"
                     disabled={busy}
                     size="icon"
                     type="button"
@@ -1045,7 +1045,7 @@ export function AiBlockElement(
                   </Button>
                   {busy ? (
                     <Button
-                      className="extend-touch-target h-7 gap-1.5 px-2 text-xs"
+                      className="extend-touch-target h-10 min-h-10 gap-1.5 rounded-md border border-border/80 bg-background px-3 text-xs md:h-7 md:min-h-0 md:border-transparent md:bg-transparent md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:border-border/80 pointer-coarse:bg-background pointer-coarse:px-3"
                       data-ai-block-action="stop"
                       size="sm"
                       type="button"
@@ -1059,10 +1059,10 @@ export function AiBlockElement(
                   ) : (
                     <Button
                       className={cn(
-                        'extend-touch-target h-7 gap-1.5 px-2 text-xs',
+                        'extend-touch-target h-10 min-h-10 gap-1.5 rounded-md border border-border/80 bg-background px-3 text-xs md:h-7 md:min-h-0 md:border-transparent md:bg-transparent md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:border-border/80 pointer-coarse:bg-background pointer-coarse:px-3',
                         isStale &&
                           cloudSafe.allowed &&
-                          'bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-200'
+                          'border-amber-500/30 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 md:border-transparent dark:text-amber-300 dark:hover:text-amber-200 pointer-coarse:border-amber-500/30'
                       )}
                       data-ai-block-action="refresh"
                       data-stale={isStale || undefined}
@@ -1156,7 +1156,7 @@ export function AiBlockElement(
                 {authoredView && (
                   <Button
                     aria-pressed={showingChanges}
-                    className="extend-touch-target h-7 px-2 text-xs text-muted-foreground"
+                    className="extend-touch-target h-10 min-h-10 px-3 text-xs text-muted-foreground md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
                     data-ai-block-action="show-changes"
                     size="sm"
                     type="button"
@@ -1168,7 +1168,7 @@ export function AiBlockElement(
                   </Button>
                 )}
                 <Button
-                  className="extend-touch-target h-7 px-2 text-xs"
+                  className="extend-touch-target h-10 min-h-10 px-3 text-xs md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
                   data-ai-block-action="reject"
                   size="sm"
                   type="button"
@@ -1179,7 +1179,7 @@ export function AiBlockElement(
                   Reject
                 </Button>
                 <Button
-                  className="extend-touch-target h-7 px-2.5 text-xs"
+                  className="extend-touch-target h-10 min-h-10 px-3 text-xs md:h-7 md:min-h-0 md:px-2.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
                   data-ai-block-action="accept"
                   size="sm"
                   type="button"
@@ -1315,7 +1315,7 @@ function AiBlockPromptForm({
           {PROMPT_STARTERS.map((starter) => (
             <Button
               key={starter.label}
-              className="extend-touch-target h-7 rounded-full px-2.5 text-xs font-normal text-muted-foreground"
+              className="extend-touch-target h-10 min-h-10 rounded-full px-3 text-xs font-normal text-muted-foreground md:h-7 md:min-h-0 md:px-2.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
               size="sm"
               type="button"
               variant="outline"
@@ -1334,7 +1334,7 @@ function AiBlockPromptForm({
           <DropdownMenuTrigger>
             <button
               aria-label="Context"
-              className="flex h-8 max-w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="flex h-10 min-h-10 max-w-full min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 md:h-8 md:min-h-0 md:px-2.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
               data-value={context}
               type="button"
             >
@@ -1381,11 +1381,22 @@ function AiBlockPromptForm({
         </DropdownMenu>
         <div className="ms-auto flex items-center gap-1.5">
           {onCancel ? (
-            <Button size="sm" type="button" variant="ghost" onClick={onCancel}>
+            <Button
+              className="h-10 min-h-10 px-3 md:h-8 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10"
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={onCancel}
+            >
               Cancel
             </Button>
           ) : null}
-          <Button disabled={!draft.trim()} size="sm" type="submit">
+          <Button
+            className="h-10 min-h-10 px-3 md:h-8 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10"
+            disabled={!draft.trim()}
+            size="sm"
+            type="submit"
+          >
             {prompt.trim() ? 'Update' : 'Generate'}
           </Button>
         </div>

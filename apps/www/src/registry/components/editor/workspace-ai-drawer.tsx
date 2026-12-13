@@ -271,7 +271,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
           aria-pressed={
             mode.value === 'connections' ? undefined : mode.value === activeMode
           }
-          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-2.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-foreground/20 aria-pressed:bg-muted aria-pressed:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0"
+          className="inline-flex h-10 min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 text-xs font-medium text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 aria-pressed:border-foreground/20 aria-pressed:bg-muted aria-pressed:text-foreground md:h-7 md:min-h-0 md:px-2.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3 [&_svg]:size-3.5 [&_svg]:shrink-0"
           data-workspace-ai-mode={mode.value}
           key={mode.value}
           onClick={() => activateMode(mode.value, true)}
@@ -296,10 +296,10 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
   const starters = starterPrompts.map((starter) => (
     <button
       className={cn(
-        'flex items-center gap-2 text-sm [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
+        'flex min-h-10 items-center gap-2 text-sm md:min-h-0 pointer-coarse:min-h-10 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
         hero
-          ? 'rounded-full border border-border/80 bg-background px-3 py-1.5 text-muted-foreground hover:bg-accent hover:text-foreground'
-          : 'rounded-md px-2 py-1.5 text-start text-foreground/90 hover:bg-muted'
+          ? 'rounded-full border border-border/80 bg-background px-3.5 py-2 text-muted-foreground hover:bg-accent hover:text-foreground md:px-3 md:py-1.5'
+          : 'rounded-md px-2 py-2 text-start text-foreground/90 hover:bg-muted md:py-1.5'
       )}
       data-workspace-ai-starter={starter.label}
       disabled={busy}

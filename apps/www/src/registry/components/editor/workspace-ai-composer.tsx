@@ -209,7 +209,7 @@ export function WorkspaceAiComposer({
               </PageChip>
             ) : (
               <button
-                className="max-w-full truncate rounded-md border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted"
+                className="min-h-10 max-w-full truncate rounded-md border border-dashed px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted md:min-h-0 md:px-1.5 md:py-0.5 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
                 data-workspace-ai-reattach=""
                 onClick={() => setDetachedPageId(null)}
                 type="button"
@@ -352,7 +352,7 @@ export function WorkspaceAiComposer({
               <PopoverTrigger asChild>
                 <Button
                   aria-label="Add attachments and tools"
-                  className="extend-touch-target relative size-7 shrink-0 rounded-full text-muted-foreground"
+                  className="extend-touch-target relative size-10 min-h-10 min-w-10 shrink-0 rounded-full text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                   data-workspace-ai-context=""
                   data-workspace-ai-tools-trigger=""
                   size="icon"
@@ -655,7 +655,7 @@ export function WorkspaceAiComposer({
               <DropdownMenuTrigger>
                 <button
                   aria-label="Approval mode"
-                  className="flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-foreground/90 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+                  className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-foreground/90 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:min-w-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2"
                   data-value={approvalMode}
                   data-workspace-ai-approval-select=""
                   title={APPROVAL_MODE_LABELS[approvalMode]}
@@ -713,7 +713,7 @@ export function WorkspaceAiComposer({
                 <DropdownMenuTrigger>
                   <button
                     aria-label="Select model"
-                    className="flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+                    className="flex h-10 min-h-10 min-w-10 items-center justify-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 md:h-7 md:min-h-0 md:min-w-0 md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2"
                     data-value={model}
                     data-workspace-ai-model-select=""
                     type="button"
@@ -759,7 +759,7 @@ export function WorkspaceAiComposer({
               </DropdownMenu>
               {queueEditing && (
                 <Button
-                  className="h-7 px-2 text-muted-foreground"
+                  className="h-10 min-h-10 px-2.5 text-muted-foreground md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
                   data-workspace-ai-queue-cancel-edit=""
                   onClick={promptQueue.cancelEdit}
                   size="xs"
@@ -772,7 +772,7 @@ export function WorkspaceAiComposer({
               )}
               {busy && !queueEditing && promptQueue.hasDraft && (
                 <Button
-                  className="h-7 px-2 text-muted-foreground"
+                  className="h-10 min-h-10 px-2.5 text-muted-foreground md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
                   data-workspace-ai-steer=""
                   onClick={promptQueue.steerDraft}
                   size="xs"
@@ -786,7 +786,7 @@ export function WorkspaceAiComposer({
               {busy && !queueEditing && (
                 <Button
                   aria-label="Stop"
-                  className="size-7 rounded-full"
+                  className="size-10 min-h-10 min-w-10 rounded-full md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                   data-workspace-ai-stop=""
                   onClick={() => {
                     promptQueue.pause();
@@ -808,7 +808,7 @@ export function WorkspaceAiComposer({
                         ? 'Queue message'
                         : 'Send'
                   }
-                  className="size-7 rounded-full"
+                  className="size-10 min-h-10 min-w-10 rounded-full md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                   data-workspace-ai-send={
                     queueEditing ? 'save' : busy ? 'queue' : 'send'
                   }

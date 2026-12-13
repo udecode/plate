@@ -156,7 +156,7 @@ export function CapabilityBadge({
   return (
     <span
       className={cn(
-        'shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-medium',
+        'inline-flex h-10 min-h-10 shrink-0 items-center rounded-md border px-2.5 text-xs font-medium md:h-auto md:min-h-0 md:px-1.5 md:py-0.5 md:text-[11px] pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-2.5 pointer-coarse:text-xs',
         CAPABILITY_TONE[label]
       )}
       data-workspace-ai-capability={label}
@@ -186,7 +186,7 @@ export function MenuSelect<T extends string>({
         <button
           {...props}
           className={cn(
-            'flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50',
+            'flex h-10 min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground shadow-xs outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 md:h-8 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10',
             className
           )}
           data-value={value}
@@ -386,7 +386,7 @@ export function ShowChangesButton({
   return (
     <Button
       aria-pressed={pressed}
-      className="extend-touch-target h-6 rounded-md border border-border/80 bg-muted/60 px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:border-border aria-pressed:bg-secondary aria-pressed:text-foreground"
+      className="extend-touch-target h-10 min-h-10 rounded-md border border-border/80 bg-muted/60 px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground aria-pressed:border-border aria-pressed:bg-secondary aria-pressed:text-foreground md:h-6 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
       data-workspace-ai-show-changes=""
       onClick={onToggle}
       onMouseDown={(event) => event.preventDefault()}
@@ -854,7 +854,7 @@ export function PageChip({
 }) {
   return (
     <span
-      className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-md bg-muted py-0.5 ps-1.5 pe-0.5 text-xs font-medium text-foreground/90"
+      className="inline-flex min-h-7 max-w-full min-w-0 items-center gap-1 rounded-md bg-muted py-0.5 ps-2 pe-1 text-xs font-medium text-foreground/90 md:min-h-0 md:ps-1.5 md:pe-0.5 pointer-coarse:min-h-7 pointer-coarse:ps-2 pointer-coarse:pe-1"
       {...props}
     >
       {icon ?? (
@@ -864,7 +864,7 @@ export function PageChip({
       {onRemove && (
         <button
           aria-label={removeLabel}
-          className="extend-touch-target rounded-sm p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+          className="extend-touch-target inline-flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-background hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-6"
           onClick={onRemove}
           type="button"
         >
