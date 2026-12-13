@@ -448,21 +448,6 @@ export const addMapping = <V extends Value>(
   });
 };
 
-const yieldTo = <V extends Value>(
-  change: DocumentChange,
-  edit: DocumentChange,
-  base: EditorDocumentValue<V>,
-  isSetValued?: DocumentSetPropertyResolver
-): DocumentChange => {
-  const res = rebaseDocumentChange(change, edit, base, {
-    bindAfter: true,
-    isSetValued,
-    keepRecordWrites: true,
-  });
-
-  return res.kind === 'pair' ? res.a : DocumentChange.empty;
-};
-
 export const crossingDropCount = (editor: AnyEditor) =>
   captureHistoryState(editor)?.crossingDrops ?? 0;
 
@@ -561,14 +546,19 @@ const mapHead = <V extends Value>(
       rest: replay.parts.rest.change,
       unsettle: replay.parts.unsettle.change,
     };
-    const unsettle =
-      parts?.unsettle ??
-      (previousUnsettle &&
-        yieldTo(previousUnsettle, mapping.change, batchBase, isSetValued));
+    const rebasedUnsettle =
+      !parts && previousUnsettle
+        ? rebaseDocumentChange(previousUnsettle, mapping.change, batchBase, {
+            bindAfter: true,
+            gridSpec: replaySchema.gridSpec,
+            isSetValued: replaySchema.isSetValued,
+            keepRecordWrites: true,
+          })
+        : null;
     const nextUnsettle = parts
       ? parts.unsettle
-      : unsettle && !unsettle.empty
-        ? unsettle
+      : rebasedUnsettle?.kind === 'pair' && !rebasedUnsettle.a.empty
+        ? rebasedUnsettle.a
         : undefined;
 
     batchValue = withHistoryRefusal(

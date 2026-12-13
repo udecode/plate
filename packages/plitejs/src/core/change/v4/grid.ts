@@ -126,6 +126,11 @@ const buildTemplateFromPlan = (
   };
 };
 
+const GRID_SCHEMA_SPEC_CACHE = new WeakMap<
+  CompiledEditorSchema,
+  GridSchemaSpec | null
+>();
+
 /**
  * Derives a neutral grid specification purely from a compiled editor schema's
  * declared `grid` structures and `defaultPlan`s. Returns `null` when the schema
@@ -136,6 +141,10 @@ const buildTemplateFromPlan = (
 export const gridSchemaSpecOf = (
   schema: CompiledEditorSchema
 ): GridSchemaSpec | null => {
+  if (GRID_SCHEMA_SPEC_CACHE.has(schema)) {
+    return GRID_SCHEMA_SPEC_CACHE.get(schema) ?? null;
+  }
+
   const grids = new Map<string, GridElementSpec>();
   const rows = new Map<string, GridRowSpec>();
   const cells = new Map<string, GridCellSpec>();
@@ -179,9 +188,11 @@ export const gridSchemaSpecOf = (
     }
   }
 
-  if (grids.size === 0) return null;
+  const spec = grids.size === 0 ? null : { cells, grids, rows };
 
-  return { cells, grids, rows };
+  GRID_SCHEMA_SPEC_CACHE.set(schema, spec);
+
+  return spec;
 };
 
 const collectAllIds = (value: JsonEditorValue): Set<string> => {
@@ -261,14 +272,16 @@ const isColumnSizesArray = (
       (typeof entry === 'number' && Number.isFinite(entry) && entry > 0)
   );
 
-const findGridsAndAncestors = (
-  value: JsonEditorValue,
-  spec: GridSchemaSpec
-): Readonly<{
+type GridDocumentIndex = Readonly<{
   elements: ReadonlyMap<string, JsonElementNode>;
   gridAncestorOf: ReadonlyMap<string, string>;
   grids: ReadonlyMap<string, JsonElementNode>;
-}> => {
+}>;
+
+const findGridsAndAncestors = (
+  value: JsonEditorValue,
+  spec: GridSchemaSpec
+): GridDocumentIndex => {
   const elements = new Map<string, JsonElementNode>();
   const gridAncestorOf = new Map<string, string>();
   const grids = new Map<string, JsonElementNode>();
@@ -304,42 +317,125 @@ const findGridsAndAncestors = (
   return { elements, gridAncestorOf, grids };
 };
 
-const stepTouchedElementIds = (step: V4Step): readonly string[] => {
-  switch (step.op) {
-    case 'delete_text':
-    case 'format_text':
-    case 'insert_text':
-    case 'wrap_inline': {
-      return [step.target];
-    }
-    case 'insert_node': {
-      const ids: string[] = [];
+const hasOwnKeyInSetProps = (
+  step: Extract<V4Step, { op: 'set_props' }>,
+  key: string | null
+): boolean => {
+  if (!key) return false;
 
-      if (typeof step.node.id === 'string') ids.push(step.node.id);
-      if ('id' in step.to) ids.push(step.to.id);
+  return (
+    (step.set !== undefined && Object.hasOwn(step.set, key)) ||
+    (step.unset !== undefined && step.unset.includes(key))
+  );
+};
 
-      return ids;
+const isGridStructuralType = (type: unknown, spec: GridSchemaSpec): boolean =>
+  typeof type === 'string' &&
+  (spec.grids.has(type) || spec.rows.has(type) || spec.cells.has(type));
+
+const isGridOrRowType = (type: unknown, spec: GridSchemaSpec): boolean =>
+  typeof type === 'string' && (spec.grids.has(type) || spec.rows.has(type));
+
+const collectStructurallyTouchedGrids = (
+  steps: readonly V4Step[],
+  indexes: readonly GridDocumentIndex[],
+  spec: GridSchemaSpec
+): Set<string> => {
+  const touched = new Set<string>();
+  const addIfMatching = (
+    id: string,
+    predicate: (node: JsonElementNode) => boolean
+  ) => {
+    for (const index of indexes) {
+      const node = index.elements.get(id);
+
+      if (!node || !predicate(node)) continue;
+
+      const gridId = index.gridAncestorOf.get(id);
+
+      if (gridId) touched.add(gridId);
     }
-    case 'move_node': {
-      return 'id' in step.to ? [step.id, step.to.id] : [step.id];
-    }
-    case 'remove_node':
-    case 'set_props': {
-      return [step.id];
-    }
-    case 'split_node': {
-      return [step.id, step.newId];
-    }
-    case 'join_nodes': {
-      return [step.target, step.source];
-    }
-    case 'unwrap_inline': {
-      return [step.id, step.parent];
-    }
-    default: {
-      return [];
+  };
+
+  for (const step of steps) {
+    switch (step.op) {
+      case 'insert_node': {
+        if ('id' in step.to) {
+          addIfMatching(step.to.id, (node) => isGridOrRowType(node.type, spec));
+        }
+        if (
+          typeof step.node.id === 'string' &&
+          isGridStructuralType(step.node.type, spec)
+        ) {
+          addIfMatching(step.node.id, (node) =>
+            isGridStructuralType(node.type, spec)
+          );
+        }
+        break;
+      }
+      case 'join_nodes': {
+        addIfMatching(step.target, (node) =>
+          isGridStructuralType(node.type, spec)
+        );
+        addIfMatching(step.source, (node) =>
+          isGridStructuralType(node.type, spec)
+        );
+        break;
+      }
+      case 'move_node': {
+        addIfMatching(step.id, (node) => isGridStructuralType(node.type, spec));
+        if ('id' in step.to) {
+          addIfMatching(step.to.id, (node) => isGridOrRowType(node.type, spec));
+        }
+        break;
+      }
+      case 'remove_node': {
+        addIfMatching(step.id, (node) => isGridStructuralType(node.type, spec));
+        break;
+      }
+      case 'set_props': {
+        addIfMatching(step.id, (node) => {
+          if (typeof node.type !== 'string') return false;
+          if (
+            hasOwnKeyInSetProps(step, 'type') &&
+            isGridStructuralType(node.type, spec)
+          ) {
+            return true;
+          }
+
+          const gridSpecEntry = spec.grids.get(node.type);
+
+          if (gridSpecEntry) {
+            return hasOwnKeyInSetProps(step, gridSpecEntry.columnSizesKey);
+          }
+
+          const cellSpec = spec.cells.get(node.type);
+
+          if (cellSpec) {
+            return (
+              hasOwnKeyInSetProps(step, cellSpec.columnSpanKey) ||
+              hasOwnKeyInSetProps(step, cellSpec.rowSpanKey)
+            );
+          }
+
+          return false;
+        });
+        break;
+      }
+      case 'split_node': {
+        addIfMatching(step.id, (node) => isGridStructuralType(node.type, spec));
+        addIfMatching(step.newId, (node) =>
+          isGridStructuralType(node.type, spec)
+        );
+        break;
+      }
+      default: {
+        break;
+      }
     }
   }
+
+  return touched;
 };
 
 type GridLayout = Readonly<{
@@ -490,6 +586,22 @@ const findConflictingSameCellSpanGridIds = (
   );
 };
 
+const didColumnsChange = (
+  from: GridLayout | 'overlap' | null,
+  to: GridLayout | 'overlap' | null
+): boolean => {
+  if (!from || !to || from === 'overlap' || to === 'overlap') return true;
+  if (from.colCount !== to.colCount) return true;
+
+  for (const [cellId, col] of from.cellStartCol) {
+    const nextCol = to.cellStartCol.get(cellId);
+
+    if (nextCol !== undefined && nextCol !== col) return true;
+  }
+
+  return false;
+};
+
 const mergeColumnSizes = ({
   afterAGrid,
   afterBGrid,
@@ -529,6 +641,13 @@ const mergeColumnSizes = ({
   const baseLayout = baseGrid ? analyzeGridLayout(baseGrid, spec) : null;
   const aLayout = afterAGrid ? analyzeGridLayout(afterAGrid, spec) : null;
   const bLayout = afterBGrid ? analyzeGridLayout(afterBGrid, spec) : null;
+
+  const aTouchedCols =
+    !jsonEqual(aSizes, baseSizes) || didColumnsChange(baseLayout, aLayout);
+  const bTouchedCols =
+    !jsonEqual(bSizes, baseSizes) || didColumnsChange(baseLayout, bLayout);
+
+  if (!(aTouchedCols && bTouchedCols)) return null;
 
   const mapCol = (
     cellIds: readonly string[],
@@ -825,23 +944,24 @@ export const canonicalizeRebasedGrids = ({
     return { aPrime, after: merged, bPrime, ok: true };
   }
 
+  const indexes = [baseIndex, aIndex, bIndex, mergedIndex] as const;
+  const aTouchedGrids = collectStructurallyTouchedGrids(
+    aSteps,
+    indexes,
+    gridSpec
+  );
+  const bTouchedGrids = collectStructurallyTouchedGrids(
+    bSteps,
+    indexes,
+    gridSpec
+  );
   const touchedGridIds = new Set<string>();
-  const addTouched = (steps: readonly V4Step[]) => {
-    for (const step of steps) {
-      for (const id of stepTouchedElementIds(step)) {
-        for (const index of [baseIndex, aIndex, bIndex, mergedIndex]) {
-          const gridId = index.gridAncestorOf.get(id);
 
-          if (gridId && mergedIndex.grids.has(gridId)) {
-            touchedGridIds.add(gridId);
-          }
-        }
-      }
+  for (const gridId of aTouchedGrids) {
+    if (bTouchedGrids.has(gridId) && mergedIndex.grids.has(gridId)) {
+      touchedGridIds.add(gridId);
     }
-  };
-
-  addTouched(aSteps);
-  addTouched(bSteps);
+  }
 
   if (touchedGridIds.size === 0) {
     return { aPrime, after: merged, bPrime, ok: true };
@@ -946,118 +1066,9 @@ export const collectRepairIdsFromSteps = (
 };
 
 /**
- * Remaps all `repair.*` element IDs inside `steps` according to `rename`.
- *
- * @internal
- */
-export const remapRepairIdsInSteps = (
-  steps: readonly V4Step[],
-  rename: ReadonlyMap<string, string>
-): V4Step[] => {
-  if (rename.size === 0) return [...steps];
-
-  const mapId = (id: string) => rename.get(id) ?? id;
-  const mapElementNode = (node: JsonElementNode): JsonElementNode => {
-    const nextId =
-      typeof node.id === 'string' && rename.has(node.id)
-        ? rename.get(node.id)
-        : node.id;
-    let changed = nextId !== node.id;
-    const nextChildren = node.children.map((child) => {
-      if (!isElementNode(child)) return child;
-
-      const mapped = mapElementNode(child);
-
-      if (mapped !== child) changed = true;
-
-      return mapped;
-    });
-
-    return changed
-      ? {
-          ...node,
-          ...(nextId === undefined ? {} : { id: nextId }),
-          children: nextChildren,
-        }
-      : node;
-  };
-  const mapPlace = <
-    T extends Readonly<{ id: string }> | Readonly<{ root: string }>,
-  >(
-    target: T
-  ): T =>
-    'id' in target && rename.has(target.id)
-      ? { ...target, id: mapId(target.id) }
-      : target;
-
-  return steps.map((step): V4Step => {
-    switch (step.op) {
-      case 'insert_node': {
-        return {
-          ...step,
-          node: mapElementNode(step.node),
-          to: mapPlace(step.to),
-        };
-      }
-      case 'move_node': {
-        return {
-          ...step,
-          id: mapId(step.id),
-          to: mapPlace(step.to),
-        };
-      }
-      case 'remove_node':
-      case 'set_props': {
-        return rename.has(step.id) ? { ...step, id: mapId(step.id) } : step;
-      }
-      case 'insert_text':
-      case 'delete_text':
-      case 'format_text': {
-        return rename.has(step.target)
-          ? { ...step, target: mapId(step.target) }
-          : step;
-      }
-      case 'split_node': {
-        return rename.has(step.id) || rename.has(step.newId)
-          ? {
-              ...step,
-              id: mapId(step.id),
-              newId: mapId(step.newId),
-            }
-          : step;
-      }
-      case 'join_nodes': {
-        return rename.has(step.target) || rename.has(step.source)
-          ? {
-              ...step,
-              source: mapId(step.source),
-              target: mapId(step.target),
-            }
-          : step;
-      }
-      case 'wrap_inline': {
-        return rename.has(step.target) ||
-          (typeof step.node.id === 'string' && rename.has(step.node.id))
-          ? {
-              ...step,
-              node: mapElementNode(step.node),
-              target: mapId(step.target),
-            }
-          : step;
-      }
-      case 'unwrap_inline': {
-        return rename.has(step.id) ? { ...step, id: mapId(step.id) } : step;
-      }
-      default: {
-        return step;
-      }
-    }
-  });
-};
-
-/**
- * Reports whether `steps` touch any grid element or descendant of a grid in
- * `before` or `after` under `gridSpec`.
+ * Reports whether `steps` structurally touch any grid in `before` or `after`
+ * under `gridSpec` (matching the scope that `canonicalizeRebasedGrids` can
+ * repair).
  *
  * @internal
  */
@@ -1076,16 +1087,8 @@ export const stepsTouchGrid = (
     return false;
   }
 
-  for (const step of steps) {
-    for (const id of stepTouchedElementIds(step)) {
-      if (
-        beforeIndex.gridAncestorOf.has(id) ||
-        afterIndex.gridAncestorOf.has(id)
-      ) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return (
+    collectStructurallyTouchedGrids(steps, [beforeIndex, afterIndex], gridSpec)
+      .size > 0
+  );
 };

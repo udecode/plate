@@ -1578,6 +1578,119 @@ const stepsCreateCollidingElementId = (a: V4Step, b: V4Step): boolean => {
  * exact cell document `doc`). Every pair either returns an exact TP-1
  * convergent `{ aPrime, bPrime, bOutcome }` or an explicit escalation reason.
  */
+const isStructuralChildOpOn = (
+  doc: DocSnapshotIndex,
+  destId: string,
+  other: V4Step
+): boolean =>
+  (other.op === 'split_node' &&
+    (other.id === destId || doc.elements.get(other.id)?.parentId === destId)) ||
+  (other.op === 'join_nodes' &&
+    (other.target === destId ||
+      other.source === destId ||
+      doc.elements.get(other.source)?.parentId === destId)) ||
+  (other.op === 'remove_node' &&
+    doc.elements.get(other.id)?.parentId === destId) ||
+  (other.op === 'insert_node' &&
+    'id' in other.to &&
+    !('offset' in other.to) &&
+    other.to.id === destId) ||
+  (other.op === 'move_node' &&
+    (('id' in other.to && !('offset' in other.to) && other.to.id === destId) ||
+      doc.elements.get(other.id)?.parentId === destId));
+
+const checkMismatchedCoordinateConflict = (
+  doc: DocSnapshotIndex,
+  step: V4Step,
+  other: V4Step
+): V4PairTransform | null => {
+  if (
+    isTextStep(step) ||
+    step.op === 'wrap_inline' ||
+    step.op === 'unwrap_inline'
+  ) {
+    const targetId = step.op === 'unwrap_inline' ? step.parent : step.target;
+    const destInfo = doc.elements.get(targetId);
+
+    if (
+      destInfo &&
+      !isTextBearingElement(destInfo.node) &&
+      isStructuralChildOpOn(doc, targetId, other)
+    ) {
+      return failPair(
+        step.op === 'wrap_inline' || step.op === 'unwrap_inline'
+          ? 'inline-wrap-crossing'
+          : 'move-conflict'
+      );
+    }
+
+    return null;
+  }
+
+  if (
+    (step.op !== 'insert_node' && step.op !== 'move_node') ||
+    !('id' in step.to)
+  ) {
+    return null;
+  }
+
+  const destId = step.to.id;
+  const usesOffset = 'offset' in step.to;
+
+  if (
+    !usesOffset &&
+    other.op === 'unwrap_inline' &&
+    (other.id === destId || other.parent === destId)
+  ) {
+    return failPair('inline-wrap-crossing');
+  }
+
+  const destInfo = doc.elements.get(destId);
+
+  if (!destInfo) return null;
+
+  const destTextBearing = isTextBearingElement(destInfo.node);
+
+  if (destTextBearing && !usesOffset) {
+    if (other.op === 'wrap_inline' && other.target === destId) {
+      return failPair('inline-wrap-crossing');
+    }
+    if (
+      (isTextStep(other) && other.target === destId) ||
+      (other.op === 'split_node' &&
+        (other.id === destId ||
+          doc.elements.get(other.id)?.parentId === destId)) ||
+      (other.op === 'join_nodes' &&
+        (other.target === destId ||
+          other.source === destId ||
+          doc.elements.get(other.source)?.parentId === destId)) ||
+      (other.op === 'remove_node' &&
+        doc.elements.get(other.id)?.parentId === destId) ||
+      (other.op === 'insert_node' &&
+        'offset' in other.to &&
+        other.to.id === destId) ||
+      (other.op === 'move_node' &&
+        (step.op === 'move_node' ||
+          ('id' in other.to && other.to.id === destId) ||
+          doc.elements.get(other.id)?.parentId === destId))
+    ) {
+      return failPair('move-conflict');
+    }
+
+    return null;
+  }
+
+  if (
+    !destTextBearing &&
+    usesOffset &&
+    isStructuralChildOpOn(doc, destId, other)
+  ) {
+    return failPair('move-conflict');
+  }
+
+  return null;
+};
+
 export const transformV4StepPair = (
   doc: DocSnapshotIndex,
   a: V4Step,
@@ -1633,6 +1746,12 @@ export const transformV4StepPair = (
   if (stepsCreateCollidingElementId(a, b)) {
     return failPair('move-conflict');
   }
+
+  const coordConflict =
+    checkMismatchedCoordinateConflict(doc, a, b) ??
+    checkMismatchedCoordinateConflict(doc, b, a);
+
+  if (coordConflict) return coordConflict;
 
   // 1. Mutable record ops (patch_record)
   if (a.op === 'patch_record' || b.op === 'patch_record') {
@@ -2999,6 +3118,10 @@ export const transformV4StepPair = (
   if (a.op === 'insert_node' && b.op === 'insert_node') {
     if (containerKeyOfPlace(a.to) !== containerKeyOfPlace(b.to)) {
       return keepPair(a, b);
+    }
+
+    if ('offset' in a.to !== 'offset' in b.to) {
+      return failPair('move-conflict');
     }
 
     const posA = 'offset' in a.to ? a.to.offset : a.to.index;
@@ -5117,17 +5240,15 @@ const tryDocFreeRebase = (
         )
     );
 
+  const pureText =
+    aSteps.every(isDocFreeTextStep) && bSteps.every(isDocFreeTextStep);
+
   if (
     needsTrailingLeafTieBreak ||
     options?.absorbDeleted ||
-    options?.gridSpec ||
+    (options?.gridSpec && !pureText) ||
     options?.keepEqualEdits ||
-    (options?.replayValidation &&
-      !(
-        allowTextUnderValidation &&
-        aSteps.every(isDocFreeTextStep) &&
-        bSteps.every(isDocFreeTextStep)
-      )) ||
+    (options?.replayValidation && !(allowTextUnderValidation && pureText)) ||
     !canUseDocFreeFastPath(base, aSteps, bSteps)
   ) {
     return null;
@@ -5424,7 +5545,7 @@ export function rebaseV4Changes(
               base,
               effectiveDocA,
               remapV4StepsIds(effectiveDocB, renameB),
-              rebaseOpts,
+              effectiveRebaseOpts,
               true
             );
 

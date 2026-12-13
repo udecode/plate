@@ -258,7 +258,13 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
     }
 
     case 'insert_node': {
-      return [{ id: step.node.id as string, op: 'remove_node' }];
+      if (typeof step.node.id !== 'string' || step.node.id.length === 0) {
+        throw new Error(
+          'Cannot invert v4 insert_node without a non-empty node id.'
+        );
+      }
+
+      return [{ id: step.node.id, op: 'remove_node' }];
     }
 
     case 'remove_node': {
@@ -284,6 +290,12 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
     }
 
     case 'split_node': {
+      if (step.id.length === 0 || step.newId.length === 0) {
+        throw new Error(
+          'Cannot invert v4 split_node without non-empty id and newId.'
+        );
+      }
+
       return [{ op: 'join_nodes', source: step.newId, target: step.id }];
     }
 
@@ -350,9 +362,15 @@ const invertOneStep = (state: MutableV4State, step: V4Step): V4Step[] => {
     }
 
     case 'wrap_inline': {
+      if (typeof step.node.id !== 'string' || step.node.id.length === 0) {
+        throw new Error(
+          'Cannot invert v4 wrap_inline without a non-empty node id.'
+        );
+      }
+
       return [
         {
-          id: step.node.id as string,
+          id: step.node.id,
           op: 'unwrap_inline',
           parent: step.target,
         },
@@ -439,9 +457,13 @@ const indexForRoot = (value: JsonEditorValue, root: string): DocumentIndex => {
 
 const isContextFreeStep = (step: V4Step): boolean =>
   (step.op === 'insert_text' && step.offset > 0) ||
-  step.op === 'insert_node' ||
-  step.op === 'split_node' ||
-  step.op === 'wrap_inline' ||
+  (step.op === 'insert_node' &&
+    typeof step.node.id === 'string' &&
+    step.node.id.length > 0) ||
+  (step.op === 'split_node' && step.id.length > 0 && step.newId.length > 0) ||
+  (step.op === 'wrap_inline' &&
+    typeof step.node.id === 'string' &&
+    step.node.id.length > 0) ||
   step.op === 'create_root';
 
 const invertContextFreeStep = (step: V4Step): V4Step[] => {
@@ -459,15 +481,33 @@ const invertContextFreeStep = (step: V4Step): V4Step[] => {
           ];
     }
     case 'insert_node': {
-      return [{ id: step.node.id as string, op: 'remove_node' }];
+      if (typeof step.node.id !== 'string' || step.node.id.length === 0) {
+        throw new Error(
+          'Cannot invert v4 insert_node without a non-empty node id.'
+        );
+      }
+
+      return [{ id: step.node.id, op: 'remove_node' }];
     }
     case 'split_node': {
+      if (step.id.length === 0 || step.newId.length === 0) {
+        throw new Error(
+          'Cannot invert v4 split_node without non-empty id and newId.'
+        );
+      }
+
       return [{ op: 'join_nodes', source: step.newId, target: step.id }];
     }
     case 'wrap_inline': {
+      if (typeof step.node.id !== 'string' || step.node.id.length === 0) {
+        throw new Error(
+          'Cannot invert v4 wrap_inline without a non-empty node id.'
+        );
+      }
+
       return [
         {
-          id: step.node.id as string,
+          id: step.node.id,
           op: 'unwrap_inline',
           parent: step.target,
         },

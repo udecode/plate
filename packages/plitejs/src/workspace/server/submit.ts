@@ -6,14 +6,20 @@ import {
 } from '../../core/change/document-change';
 import { cloneJson, jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import { gridSchemaSpecOf } from '../../core/change/v4/grid';
+import {
+  type EditorRuntimeCarrier,
+  getEditorRuntimeOwner,
+} from '../../core/editor-runtime';
 import {
   liftLensChange,
   projectDocumentChangeFromSnapshots,
 } from '../../core/lens-change-project';
 import { getViewLensSession } from '../../core/lens-host';
 import { getEditorSessionRecords } from '../../core/owner-store';
+import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { EditorReadOnlyError } from '../../core/refusal';
+import { schemaSetValuedResolver } from '../../core/schema-compiler/properties';
 import { runWithCohortObserverGuard } from '../../core/transaction-runner';
 import { createEditorView } from '../../editor-runtime-view';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
@@ -55,6 +61,16 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
     recordSeenReceipt,
     trimDocHistory,
   } = deps;
+
+  const docRebaseOptions = (editor: TEditor) => {
+    const compiled = getCompiledEditorSchema(getEditorRuntimeOwner(editor));
+
+    return {
+      ...SYNC_REBASE,
+      gridSpec: gridSchemaSpecOf(compiled),
+      isSetValued: schemaSetValuedResolver(compiled),
+    };
+  };
 
   const handlePeerSubmit = (
     peer: ConnectedPeer,
@@ -496,6 +512,7 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
         let didRebase = false;
 
         if (baseCanonicalVersion < doc.version && !finalCanonicalChange.empty) {
+          const rebaseOpts = docRebaseOptions(doc.editor);
           const gapEntries = doc.history.filter(
             (h) => h.version > baseCanonicalVersion
           );
@@ -510,7 +527,7 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
               gap.change,
               finalCanonicalChange,
               cursorDoc,
-              SYNC_REBASE
+              rebaseOpts
             );
 
             if (rebased.kind !== 'pair') {
@@ -720,6 +737,7 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
 
               if (baseProjEntry) {
                 try {
+                  const rebaseOpts = docRebaseOptions(doc.editor);
                   let curProjChange = submittedChange;
                   let cursorDoc =
                     baseProjEntry.document as unknown as JsonEditorValue;
@@ -732,7 +750,7 @@ export const createPeerSubmitHandler = <TEditor extends EditorRuntimeCarrier>(
                         h.change,
                         curProjChange,
                         cursorDoc,
-                        SYNC_REBASE
+                        rebaseOpts
                       );
 
                       if (reb.kind !== 'pair') {

@@ -2,7 +2,9 @@ import {
   type DocumentChange,
   rebaseDocumentChange,
 } from '../core/change/document-change';
+import type { DocumentSetPropertyResolver } from '../core/change/root-change';
 import type { JsonEditorValue } from '../core/change/tokens';
+import type { GridSchemaSpec } from '../core/change/v4/grid';
 import { isInternalRecordSet } from '../core/change/v4/types';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
@@ -140,7 +142,11 @@ export const REBASE_ALLOWED_KEYS = new Set([
 export const rebasePendingDocChanges = (
   remoteChange: DocumentChange,
   baseDoc: EditorDocumentValue,
-  pendingRefs: ReadonlyArray<{ change?: DocumentChange }>
+  pendingRefs: ReadonlyArray<{ change?: DocumentChange }>,
+  options?: Readonly<{
+    gridSpec?: GridSchemaSpec | null;
+    isSetValued?: DocumentSetPropertyResolver;
+  }>
 ): Readonly<{
   curRemote: DocumentChange;
   nextChanges: readonly DocumentChange[];
@@ -148,6 +154,18 @@ export const rebasePendingDocChanges = (
   let curRemote = remoteChange;
   let docBase = baseDoc as unknown as JsonEditorValue;
   const nextChanges: DocumentChange[] = [];
+  const rebaseOpts =
+    options?.gridSpec !== undefined || options?.isSetValued !== undefined
+      ? {
+          ...SYNC_REBASE,
+          ...(options.gridSpec !== undefined
+            ? { gridSpec: options.gridSpec }
+            : {}),
+          ...(options.isSetValued !== undefined
+            ? { isSetValued: options.isSetValued }
+            : {}),
+        }
+      : SYNC_REBASE;
 
   try {
     for (const ref of pendingRefs) {
@@ -156,7 +174,7 @@ export const rebasePendingDocChanges = (
         curRemote,
         ref.change,
         docBase,
-        SYNC_REBASE
+        rebaseOpts
       );
 
       if (rebased.kind !== 'pair') return null;

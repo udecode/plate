@@ -1550,7 +1550,8 @@ const createHistoryPlugin = <
             rawRest,
             currentDoc,
             schema.isSetValued,
-            mode
+            mode,
+            schema.gridSpec
           );
 
           if (rebasedParts.unsettle) {
