@@ -986,10 +986,7 @@ export const BUSINESS_MODULES = [
     ],
     infra: 'Self-hosted Cloudflare Worker / Playwright / Typst (zero egress)',
     name: 'compliance-pdf',
-    registryDependencies: [
-      '@plate-business/security-kernel',
-      '@plate-business/vertical-security',
-    ],
+    registryDependencies: ['@plate-business/security-kernel'],
     title: 'Compliance PDF Worker',
   },
   {
