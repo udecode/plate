@@ -18,20 +18,23 @@ import {
 } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { isLockRefusal } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
 } from 'platejs/react';
-import { isSyncRefusal } from 'platejs/sync';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
+import {
+  areRelatedSuggestionsOwnedByEditor,
+  decideSuggestionGroup,
+  formatSuggestionOutcomeMessage,
+  type SuggestionDecisionAction,
+} from '@/registry/lib/suggestion-review';
 
 const escapeCssString = (value: string) =>
   Array.from(value)
@@ -270,20 +273,9 @@ function SuggestionHoverPill({
   const relatedIds =
     blockedState?.groupKey === groupKey ? blockedState.related : [];
   const allRelatedOwned = useEditorSelector(
-    (current) => {
-      if (!syncDecideDenied || relatedIds.length === 0) return true;
-      const { read } = current.plugin(AuthoredPlugin);
-
-      return relatedIds.every((id) => {
-        const change = read.change(id);
-
-        return (
-          change !== null &&
-          current.userId !== undefined &&
-          change.authorId === current.userId
-        );
-      });
-    },
+    (current) =>
+      !syncDecideDenied ||
+      areRelatedSuggestionsOwnedByEditor(current, relatedIds),
     { dependsOn: ['document', 'authored'] }
   );
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
@@ -306,94 +298,35 @@ function SuggestionHoverPill({
   }, [refs, target]);
 
   const decide = (
-    action: 'accept' | 'reject',
+    action: SuggestionDecisionAction,
     related: readonly string[] = []
   ) => {
     const authored = editor.plugin(AuthoredPlugin);
-    const relatedChanges = related.flatMap((id) => {
-      const change = authored.read.change(id);
-      return change ? [change] : [];
+    const result = decideSuggestionGroup({
+      action,
+      editor,
+      group,
+      related,
+      syncDecideDenied,
     });
-    const resolveSettledThreads = watchSuggestionThreads(editor);
-    const groupChanges =
-      action === 'reject' && syncDecideDenied && isOwnGroup
-        ? (authored.read.groupMembers(group.id)?.flatMap((member) => {
-            const change = authored.read.change(member.id);
 
-            return change ? [change] : [];
-          }) ?? [])
-        : [];
-    const withdrawChanges = [...groupChanges, ...relatedChanges];
-    const shouldWithdrawOwn =
-      action === 'reject' &&
-      syncDecideDenied &&
-      isOwnGroup &&
-      groupChanges.length > 0 &&
-      withdrawChanges.every((change) => change.authorId === editor.userId);
-
-    const outcome = editor.update.result((tx) =>
-      shouldWithdrawOwn
-        ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-        : tx
-            .plugin(AuthoredPlugin)
-            .decide([
-              { action, groups: [group] },
-              ...(relatedChanges.length > 0
-                ? [{ action, changes: relatedChanges }]
-                : []),
-            ])
-    );
-
-    if (outcome.status === 'refused') {
-      const { refusal } = outcome;
-
-      toast.error(
-        isSyncRefusal(refusal) && refusal.reason === 'sync-decide-denied'
-          ? 'Your room permission does not allow accepting or rejecting other authors’ suggestions.'
-          : isLockRefusal(refusal)
-            ? 'This suggestion is inside a locked block. Unlock the block to accept or reject it.'
-            : 'This suggestion could not be decided right now.',
-        { id: 'suggestion-decision' }
-      );
+    if (result.status === 'applied' || result.status === 'unchanged') {
+      if (activeId && !authored.read.groupOf(activeId)) setActiveId(null);
+      onClose();
       return;
     }
 
-    const result = outcome.value;
+    if (result.status === 'blocked') {
+      if (result.with.length > 0) {
+        setBlockedState({ groupKey, related: result.with });
+      }
+      return;
+    }
 
-    switch (result.status) {
-      case 'applied':
-      case 'unchanged': {
-        resolveSettledThreads();
-        if (activeId && !authored.read.groupOf(activeId)) setActiveId(null);
-        onClose();
-        return;
-      }
-      case 'blocked': {
-        if (result.with.length > 0) {
-          setBlockedState({ groupKey, related: result.with });
-        }
-        return;
-      }
-      case 'invalid': {
-        toast.error('This decision would leave the document invalid.', {
-          id: 'suggestion-decision',
-        });
-        return;
-      }
-      case 'stale': {
-        toast.error(
-          'This suggestion changed. Review it again before deciding.',
-          { id: 'suggestion-decision' }
-        );
-        return;
-      }
-      default: {
-        const unsupportedStatus: never = result;
+    const message = formatSuggestionOutcomeMessage(result);
 
-        throw new Error(
-          `Unsupported authored result: ${String(unsupportedStatus)}`
-        );
-      }
+    if (message) {
+      toast.error(message, { id: 'suggestion-decision' });
     }
   };
 

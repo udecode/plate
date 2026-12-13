@@ -27,14 +27,14 @@ export const registryLib: Registry['items'] = [
   },
   {
     description:
-      'Auto-resolves settled change-target comment threads without pushing extra undo steps.',
+      'Shared suggestion review decision, own-change withdrawal, refusal classification, range lookup, and settled comment thread auto-resolution helpers.',
     files: [
       {
-        path: 'lib/suggestion-threads.ts',
+        path: 'lib/suggestion-review.ts',
         type: 'registry:lib',
       },
     ],
-    name: 'suggestion-threads',
+    name: 'suggestion-review',
     type: 'registry:lib',
   },
   {

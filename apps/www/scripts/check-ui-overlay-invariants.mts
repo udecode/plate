@@ -219,8 +219,39 @@ const HEADING_MENU_FILES = new Set([
   'private-apps/space/src/registry/components/editor/turn-into-toolbar-button.tsx',
 ]);
 
-const SUGGESTION_THREAD_OWNER_SUFFIX =
-  '/src/registry/lib/suggestion-threads.ts';
+const SUGGESTION_REVIEW_OWNER_SUFFIX = '/src/registry/lib/suggestion-review.ts';
+
+const SUGGESTION_REVIEW_SHARED_NAMES = new Set([
+  'areRelatedSuggestionsOwnedByEditor',
+  'classifySuggestionRefusal',
+  'decideSuggestionBatch',
+  'decideSuggestionGroup',
+  'firstSuggestionGroupRange',
+  'formatSuggestionOutcomeMessage',
+  'watchSuggestionThreads',
+]);
+
+const SUGGESTION_REVIEW_BAR_FILES = new Set([
+  'apps/www/src/registry/components/editor/suggestion-review-bar.tsx',
+  'private-apps/agent/src/registry/components/editor/suggestion-review-bar.tsx',
+  'private-apps/paper/src/registry/components/editor/suggestion-review-bar.tsx',
+  'private-apps/space/src/registry/components/editor/suggestion-review-bar.tsx',
+]);
+
+const SUGGESTION_DECISION_CALLER_FILES = new Set([
+  ...SUGGESTION_REVIEW_BAR_FILES,
+  'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
+  'apps/www/src/registry/components/editor/discussion-suggestion-card.tsx',
+  'apps/www/src/registry/components/editor/mode-toolbar-button.tsx',
+  'apps/www/src/registry/components/editor/suggestion.tsx',
+  'private-apps/agent/src/registry/components/editor/discussion-suggestion-card.tsx',
+  'private-apps/agent/src/registry/components/editor/suggestion.tsx',
+  'private-apps/paper/src/registry/components/editor/discussion-suggestion-card.tsx',
+  'private-apps/paper/src/registry/components/editor/mode-toolbar-button.tsx',
+  'private-apps/paper/src/registry/components/editor/suggestion.tsx',
+  'private-apps/space/src/registry/components/editor/discussion-suggestion-card.tsx',
+  'private-apps/space/src/registry/components/editor/suggestion.tsx',
+]);
 
 const EXTRA_SUGGESTION_THREAD_CALLER_FILES = new Set([
   'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
@@ -363,6 +394,10 @@ export function checkUiOverlaySource(
   let callsBuildDiscussionMarginStyle = false;
   let foundSharedMarginExcludedVariants = false;
   let fixedToolbarDepth = 0;
+  let reviewBarHasSyncOpening = false;
+  let reviewBarChecksRelatedOwnership = false;
+  let reviewBarSelectContentCount = 0;
+  let reviewBarAcceptAllTextCount = 0;
 
   const visit = (node: ts.Node) => {
     if (
@@ -384,20 +419,99 @@ export function checkUiOverlaySource(
       }
     }
 
-    if (
-      !normalized.endsWith(SUGGESTION_THREAD_OWNER_SUFFIX) &&
-      ((ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === 'watchSuggestionThreads') ||
-        (ts.isFunctionDeclaration(node) &&
-          node.name?.text === 'watchSuggestionThreads'))
-    ) {
-      violations.push({
-        file: normalized,
-        fix: "Import watchSuggestionThreads from '@/registry/lib/suggestion-threads' instead of duplicating it inline.",
-        invariant: 'no-duplicated-watch-suggestion-threads',
-        line: lineOf(sourceFile, node),
-      });
+    if (!normalized.endsWith(SUGGESTION_REVIEW_OWNER_SUFFIX)) {
+      const declaredName =
+        ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
+          ? node.name.text
+          : ts.isFunctionDeclaration(node)
+            ? node.name?.text
+            : undefined;
+
+      if (declaredName === 'watchSuggestionThreads') {
+        violations.push({
+          file: normalized,
+          fix: "Import watchSuggestionThreads from '@/registry/lib/suggestion-review' instead of duplicating it inline.",
+          invariant: 'no-duplicated-watch-suggestion-threads',
+          line: lineOf(sourceFile, node),
+        });
+      } else if (
+        declaredName &&
+        SUGGESTION_REVIEW_SHARED_NAMES.has(declaredName)
+      ) {
+        violations.push({
+          file: normalized,
+          fix: `Import ${declaredName} from '@/registry/lib/suggestion-review' instead of duplicating it inline.`,
+          invariant: 'single-suggestion-decision-owner',
+          line: lineOf(sourceFile, node),
+        });
+      } else if (
+        SUGGESTION_DECISION_CALLER_FILES.has(normalized) &&
+        declaredName === 'shouldWithdrawOwn'
+      ) {
+        violations.push({
+          file: normalized,
+          fix: "Route group suggestion decisions through decideSuggestionGroup from '@/registry/lib/suggestion-review' instead of duplicating own-change withdraw logic inline.",
+          invariant: 'single-suggestion-decision-owner',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (
+        SUGGESTION_DECISION_CALLER_FILES.has(normalized) &&
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'withdraw'
+      ) {
+        violations.push({
+          file: normalized,
+          fix: "Route own-change withdrawals through decideSuggestionGroup from '@/registry/lib/suggestion-review' instead of calling withdraw() inline.",
+          invariant: 'single-suggestion-decision-owner',
+          line: lineOf(sourceFile, node),
+        });
+      }
+
+      if (
+        SUGGESTION_DECISION_CALLER_FILES.has(normalized) &&
+        ts.isBinaryExpression(node) &&
+        (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+          node.operatorToken.kind ===
+            ts.SyntaxKind.ExclamationEqualsEqualsToken)
+      ) {
+        const leftText = node.left.getText(sourceFile);
+        const rightText = node.right.getText(sourceFile);
+        const isRawReasonCheck =
+          (rightText === "'sync-decide-denied'" ||
+            rightText === '"sync-decide-denied"') &&
+          (leftText.endsWith('.reason') || leftText === 'refusalReason');
+
+        if (isRawReasonCheck) {
+          violations.push({
+            file: normalized,
+            fix: "Classify suggestion decision refusals through classifySuggestionRefusal / decideSuggestionGroup / decideSuggestionBatch from '@/registry/lib/suggestion-review' instead of hand-inspecting refusal.reason.",
+            invariant: 'single-suggestion-decision-owner',
+            line: lineOf(sourceFile, node),
+          });
+        }
+      }
+    }
+
+    if (SUGGESTION_REVIEW_BAR_FILES.has(normalized)) {
+      if (ts.isIdentifier(node)) {
+        if (node.text === 'syncOpening') reviewBarHasSyncOpening = true;
+        if (node.text === 'areRelatedSuggestionsOwnedByEditor') {
+          reviewBarChecksRelatedOwnership = true;
+        }
+      }
+      if (
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        ts.isIdentifier(node.tagName) &&
+        node.tagName.text === 'SelectContent'
+      ) {
+        reviewBarSelectContentCount += 1;
+      }
+      if (ts.isJsxText(node) && node.text.trim() === 'Accept all') {
+        reviewBarAcceptAllTextCount += 1;
+      }
     }
 
     if (HEADING_MENU_FILES.has(normalized)) {
@@ -1000,6 +1114,30 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: "Import Tooltip, TooltipContent, and TooltipTrigger from './tooltip' (@plate/editor-tooltip) so toolbar tooltips inherit Plate's tooltip contract from one owner.",
       invariant: 'toolbar-uses-editor-tooltip',
+      line: 1,
+    });
+  }
+
+  if (
+    SUGGESTION_REVIEW_BAR_FILES.has(normalized) &&
+    (!reviewBarHasSyncOpening || !reviewBarChecksRelatedOwnership)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: "Guard SuggestionReviewBar actions with syncOpening (when syncStatus.connection === 'opening') and gate foreign Reject related with areRelatedSuggestionsOwnedByEditor from '@/registry/lib/suggestion-review'.",
+      invariant: 'suggestion-review-bar-sync-guards',
+      line: 1,
+    });
+  }
+
+  if (
+    SUGGESTION_REVIEW_BAR_FILES.has(normalized) &&
+    (reviewBarSelectContentCount > 1 || reviewBarAcceptAllTextCount > 1)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Share single AuthorFilterSelect and BulkDecisionButtons subcomponents across the wide SuggestionReviewBar row and the narrow Review options popover instead of duplicating SelectContent or Accept all JSX.',
+      invariant: 'suggestion-review-bar-no-duplicated-controls',
       line: 1,
     });
   }

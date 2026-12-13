@@ -12,12 +12,14 @@ import {
   type AuthoredGroupDetails,
   type AuthoredGroupPart,
   AuthoredPlugin,
-  type AuthoredResult,
 } from 'platejs/authored';
-import { isLockRefusal } from 'platejs/lock';
 import type { Editor } from 'platejs/react';
 
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
+import {
+  decideSuggestionGroup,
+  firstSuggestionGroupRange,
+  type SuggestionDecisionOutcome,
+} from '@/registry/lib/suggestion-review';
 
 export type SwipeAxisLock = 'horizontal' | 'none' | 'vertical';
 
@@ -68,11 +70,7 @@ export type MobileDiffCardData = Readonly<{
   segments: readonly MobileDiffSegment[];
 }>;
 
-export type MobileDiffDecisionOutcome =
-  | AuthoredResult
-  | Readonly<{ status: 'locked' }>
-  | Readonly<{ status: 'refused' }>
-  | Readonly<{ status: 'sync-decide-denied' }>;
+export type MobileDiffDecisionOutcome = SuggestionDecisionOutcome;
 
 export const SWIPE_LOCK_DISTANCE_PX = 10;
 export const SWIPE_AXIS_RATIO = 1.15;
@@ -552,106 +550,10 @@ export const buildMobileDiffCard = (
 };
 
 /** Return the first stored range belonging to a suggestion group, if any. */
-export const firstGroupRange = (
-  editor: Editor,
-  groupId: string
-): Range | null => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return null;
-
-  const members = authored.read.groupMembers(groupId);
-
-  if (members) {
-    for (const member of members) {
-      const range = authored.read.change(member.id)?.ranges[0];
-
-      if (range) return range;
-    }
-  }
-
-  return authored.read.change(groupId)?.ranges[0] ?? null;
-};
+export const firstGroupRange = firstSuggestionGroupRange;
 
 /**
  * Accept or reject one pending `AuthoredChangeGroup` (with optional dependent
  * related changes), resolving linked comment threads on success.
  */
-export const decideMobileDiffGroup = ({
-  action,
-  editor,
-  group,
-  related = [],
-  syncDecideDenied = false,
-}: Readonly<{
-  action: SwipeDirection;
-  editor: Editor;
-  group: AuthoredChangeGroup;
-  related?: readonly string[];
-  syncDecideDenied?: boolean;
-}>): MobileDiffDecisionOutcome => {
-  const authored = editor.plugin(AuthoredPlugin);
-
-  if (!authored.installed) return { status: 'refused' };
-
-  const relatedChanges: AuthoredChange[] = related.flatMap((id) => {
-    const change = authored.read.change(id);
-
-    return change ? [change] : [];
-  });
-  const isOwnGroup =
-    editor.userId !== undefined && group.authorId === editor.userId;
-  const groupChanges =
-    action === 'reject' && syncDecideDenied && isOwnGroup
-      ? (authored.read.groupMembers(group.id)?.flatMap((member) => {
-          const change = authored.read.change(member.id);
-
-          return change ? [change] : [];
-        }) ?? [])
-      : [];
-  const withdrawChanges = [...groupChanges, ...relatedChanges];
-  const shouldWithdrawOwn =
-    action === 'reject' &&
-    syncDecideDenied &&
-    isOwnGroup &&
-    groupChanges.length > 0 &&
-    withdrawChanges.every((change) => change.authorId === editor.userId);
-  const resolveSettledThreads = watchSuggestionThreads(editor);
-
-  const outcomeResult = editor.update.result((tx) =>
-    shouldWithdrawOwn
-      ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-      : tx
-          .plugin(AuthoredPlugin)
-          .decide([
-            { action, groups: [group] },
-            ...(relatedChanges.length > 0
-              ? [{ action, changes: relatedChanges }]
-              : []),
-          ])
-  );
-
-  if (outcomeResult.status === 'refused') {
-    const refusalReason =
-      typeof outcomeResult.refusal === 'object' &&
-      outcomeResult.refusal !== null
-        ? (outcomeResult.refusal as { reason?: unknown }).reason
-        : undefined;
-
-    if (refusalReason === 'sync-decide-denied') {
-      return { status: 'sync-decide-denied' };
-    }
-
-    return isLockRefusal(outcomeResult.refusal)
-      ? { status: 'locked' }
-      : { status: 'refused' };
-  }
-
-  const result = outcomeResult.value;
-
-  if (result.status === 'applied' || result.status === 'unchanged') {
-    resolveSettledThreads();
-  }
-
-  return result;
-};
+export const decideMobileDiffGroup = decideSuggestionGroup;

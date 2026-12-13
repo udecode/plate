@@ -10,13 +10,8 @@ import {
   XIcon,
 } from 'lucide-react';
 import { type Location, type NodeKey, setEditorViewing } from 'platejs';
-import {
-  type AuthoredChange,
-  AuthoredPlugin,
-  type AuthoredView,
-} from 'platejs/authored';
+import { AuthoredPlugin, type AuthoredView } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
-import { BaseLockPlugin, isLockRefusal } from 'platejs/lock';
 import { type Editor, useEditor, useEditorSelector } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
@@ -38,7 +33,10 @@ import {
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useUser } from '@/registry/components/editor/user-directory';
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
+import {
+  decideSuggestionBatch,
+  type SuggestionDecisionAction,
+} from '@/registry/lib/suggestion-review';
 
 const MODE_ITEMS = {
   editing: {
@@ -108,6 +106,7 @@ function ModeToolbarButtonContent({
   );
   const [open, setOpen] = React.useState(false);
   const suggestionsInstalled = authoredMode !== null;
+  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncReadOnly =
     syncApi !== null &&
     (syncStatus.connection === 'stopped' || syncStatus.access === 'read');
@@ -116,6 +115,7 @@ function ModeToolbarButtonContent({
   const suggestionDisabled = syncReadOnly;
   const decideDisabled =
     readOnly ||
+    syncOpening ||
     syncReadOnly ||
     (syncApi !== null && syncStatus.decide === false);
   const value =
@@ -268,7 +268,7 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
   );
 
   const decide = (
-    action: 'accept' | 'reject',
+    action: SuggestionDecisionAction,
     scope:
       | { kind: 'all' }
       | { authorId: string; kind: 'author'; name: string }
@@ -289,136 +289,65 @@ function DecideItems({ readOnly }: { readOnly: boolean }) {
         : scope.kind === 'author'
           ? ` by ${scope.name}`
           : ' in the selection';
-    const resolveSettledThreads = watchSuggestionThreads(editor);
-    const reportOutcome = (
-      status: 'applied' | 'blocked' | 'invalid' | 'stale' | 'unchanged',
-      skipped: number
-    ) => {
-      if (status === 'applied') resolveSettledThreads();
-      if (status === 'invalid') {
-        toast.error(
-          `${verb} ${where ? `the suggestions${where}` : 'every suggestion'} would leave the document invalid, so nothing changed.`
-        );
 
-        return;
-      }
-      if (status === 'blocked') {
-        toast.info(
-          skipped > 0
-            ? `The unlocked suggestions${where} depend on suggestions inside locked blocks, so nothing changed.`
-            : where
-              ? `The suggestions${where} depend on other suggestions, so nothing changed.`
-              : 'Some suggestions could not be decided right now, so nothing changed.'
-        );
+    const { allLocked, outcome, skipped } = decideSuggestionBatch({
+      action,
+      editor,
+      scope:
+        scope.kind === 'selection'
+          ? { kind: 'selection', places }
+          : scope.kind === 'author'
+            ? { authorId: scope.authorId, kind: 'author' }
+            : { kind: 'all' },
+      skipLocked: true,
+    });
 
-        return;
-      }
-      if (skipped > 0) {
-        toast.info(
-          `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'}${where} inside locked blocks.`
-        );
-      }
-    };
-
-    let fast = editor.update.result((tx) =>
-      tx
-        .plugin(AuthoredPlugin)
-        .decide(
-          scope.kind === 'selection'
-            ? places.map((at) => ({ action, at }))
-            : scope.kind === 'author'
-              ? { action, all: true, authorId: scope.authorId }
-              : { action, all: true }
-        )
-    );
-
-    // A selection over part of a card whose touched changes wait on the card's
-    // other changes decides the whole card rather than leave it blocked.
-    if (
-      scope.kind === 'selection' &&
-      fast.status !== 'refused' &&
-      fast.value.status === 'blocked'
-    ) {
-      const touching = new Map(
-        places
-          .flatMap((at) => authored.read.groups({ at }))
-          .map((group) => [group.id, group])
+    if (outcome.status === 'sync-decide-denied') {
+      toast.info(
+        'Your room permission does not allow accepting or rejecting other authors’ suggestions.'
       );
-      const { with: needed } = fast.value;
-
-      if (
-        needed.every((id) => {
-          const group = authored.read.groupOf(id);
-
-          return group !== null && touching.has(group.id);
-        })
-      ) {
-        fast = editor.update.result((tx) =>
-          tx
-            .plugin(AuthoredPlugin)
-            .decide({ action, groups: [...touching.values()] })
-        );
-      }
-    }
-
-    if (fast.status !== 'refused') {
-      reportOutcome(fast.value.status, 0);
 
       return;
     }
-    if (!isLockRefusal(fast.refusal)) {
+    if (outcome.status === 'locked') {
+      toast.info(
+        allLocked
+          ? `${where ? `Every suggestion${where} is` : 'Every suggestion is'} inside a locked block. Unlock the blocks to accept or reject them.`
+          : 'Some suggestions could not be decided because a locked block blocked the edit.'
+      );
+
+      return;
+    }
+    if (outcome.status === 'refused') {
       toast.info(
         'Some suggestions could not be decided right now, so nothing changed.'
       );
 
       return;
     }
-
-    const changes = new Map<string, AuthoredChange>();
-    const queries =
-      scope.kind === 'selection'
-        ? places.map((at) => ({ at }))
-        : [{ authorId: scope.kind === 'author' ? scope.authorId : undefined }];
-
-    for (const query of queries) {
-      for (let cursor: string | undefined; ;) {
-        const page = authored.read.changes({ ...query, cursor, limit: 200 });
-
-        for (const change of page.items) changes.set(change.id, change);
-        if (!page.cursor) break;
-        ({ cursor } = page);
-      }
-    }
-
-    const lock = editor.plugin(BaseLockPlugin);
-    const scoped = [...changes.values()];
-    const decidable = lock.installed
-      ? scoped.filter(
-          (change) => !change.ranges.some((range) => lock.read.isLocked(range))
-        )
-      : scoped;
-    const skipped = scoped.length - decidable.length;
-
-    if (decidable.length === 0) {
-      toast.info(
-        `${where ? `Every suggestion${where} is` : 'Every suggestion is'} inside a locked block. Unlock the blocks to accept or reject them.`
+    if (outcome.status === 'invalid') {
+      toast.error(
+        `${verb} ${where ? `the suggestions${where}` : 'every suggestion'} would leave the document invalid, so nothing changed.`
       );
 
       return;
     }
-    const fallback = editor.update.result((tx) =>
-      tx.plugin(AuthoredPlugin).decide({ action, changes: decidable })
-    );
-
-    if (fallback.status === 'refused') {
+    if (outcome.status === 'blocked') {
       toast.info(
-        'Some suggestions could not be decided because a locked block blocked the edit.'
+        skipped > 0
+          ? `The unlocked suggestions${where} depend on suggestions inside locked blocks, so nothing changed.`
+          : where
+            ? `The suggestions${where} depend on other suggestions, so nothing changed.`
+            : 'Some suggestions could not be decided right now, so nothing changed.'
       );
 
       return;
     }
-
-    reportOutcome(fallback.value.status, skipped);
+    if (skipped > 0) {
+      toast.info(
+        `Skipped ${skipped} suggestion${skipped === 1 ? '' : 's'}${where} inside locked blocks.`
+      );
+    }
   };
 
   return (

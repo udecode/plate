@@ -13,14 +13,11 @@ import type {
   AuthoredChangeGroup,
   AuthoredGroupDetails,
   AuthoredGroupPart,
-  AuthoredResult,
 } from 'platejs/authored';
 import { AuthoredPlugin } from 'platejs/authored';
 import { useActiveAuthored } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { isLockRefusal } from 'platejs/lock';
 import { useEditor, useEditorSelector } from 'platejs/react';
-import { isSyncRefusal } from 'platejs/sync';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
@@ -41,7 +38,14 @@ import {
   isAIAuthorId,
   useUser,
 } from '@/registry/components/editor/user-directory';
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
+import {
+  areRelatedSuggestionsOwnedByEditor,
+  decideSuggestionGroup,
+  firstSuggestionGroupRange,
+  formatSuggestionOutcomeMessage,
+  type SuggestionDecisionAction,
+  type SuggestionDecisionOutcome,
+} from '@/registry/lib/suggestion-review';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -311,11 +315,7 @@ export function SuggestionDiscussionCard({
   const groupKey = `${group.id}:${group.revision}`;
   const [outcomeState, setOutcomeState] = React.useState<{
     groupKey: string;
-    result:
-      | AuthoredResult
-      | { status: 'locked' }
-      | { status: 'refused' }
-      | { status: 'sync-decide-denied' };
+    result: SuggestionDecisionOutcome;
   } | null>(null);
   const outcome =
     outcomeState?.groupKey === groupKey ? outcomeState.result : null;
@@ -342,139 +342,39 @@ export function SuggestionDiscussionCard({
     equalityFn: sameSuggestionText,
     dependsOn: 'document',
   });
-  const setOutcome = (
-    result:
-      | AuthoredResult
-      | { status: 'locked' }
-      | { status: 'refused' }
-      | { status: 'sync-decide-denied' }
-  ) => setOutcomeState({ groupKey, result });
+  const setOutcome = (result: SuggestionDecisionOutcome) =>
+    setOutcomeState({ groupKey, result });
 
   const decide = (
-    action: 'accept' | 'reject',
+    action: SuggestionDecisionAction,
     related: readonly string[] = []
   ) => {
-    const relatedChanges = related.flatMap((id) => {
-      const change = authored.read.change(id);
-      return change ? [change] : [];
+    const result = decideSuggestionGroup({
+      action,
+      editor,
+      group,
+      related,
+      syncDecideDenied,
     });
-    const resolveSettledThreads = watchSuggestionThreads(editor);
-    const groupChanges =
-      action === 'reject' && syncDecideDenied && isOwnGroup
-        ? (authored.read.groupMembers(group.id)?.flatMap((member) => {
-            const change = authored.read.change(member.id);
-
-            return change ? [change] : [];
-          }) ?? [])
-        : [];
-    const withdrawChanges = [...groupChanges, ...relatedChanges];
-    const shouldWithdrawOwn =
-      action === 'reject' &&
-      syncDecideDenied &&
-      isOwnGroup &&
-      groupChanges.length > 0 &&
-      withdrawChanges.every((change) => change.authorId === editor.userId);
-
-    const outcomeResult = editor.update.result((tx) =>
-      shouldWithdrawOwn
-        ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-        : tx
-            .plugin(AuthoredPlugin)
-            .decide([
-              { action, groups: [group] },
-              ...(relatedChanges.length > 0
-                ? [{ action, changes: relatedChanges }]
-                : []),
-            ])
-    );
-
-    if (outcomeResult.status === 'refused') {
-      if (
-        isSyncRefusal(outcomeResult.refusal) &&
-        outcomeResult.refusal.reason === 'sync-decide-denied'
-      ) {
-        setOutcome({ status: 'sync-decide-denied' });
-      } else if (isLockRefusal(outcomeResult.refusal)) {
-        setOutcome({ status: 'locked' });
-      } else {
-        setOutcome({ status: 'refused' });
-      }
-
-      return;
-    }
-
-    const result = outcomeResult.value;
 
     if (result.status === 'applied' || result.status === 'unchanged') {
-      resolveSettledThreads();
       onDecisionApplied();
       return;
     }
+
     setOutcome(result);
   };
   const relatedIds = outcome?.status === 'blocked' ? outcome.with : [];
   const allRelatedOwned = useEditorSelector(
-    (current) => {
-      if (!syncDecideDenied || relatedIds.length === 0) return true;
-      const { read } = current.plugin(AuthoredPlugin);
-
-      return relatedIds.every((id) => {
-        const change = read.change(id);
-
-        return (
-          change !== null &&
-          current.userId !== undefined &&
-          change.authorId === current.userId
-        );
-      });
-    },
+    (current) =>
+      !syncDecideDenied ||
+      areRelatedSuggestionsOwnedByEditor(current, relatedIds),
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
-  const outcomeMessage = (() => {
-    if (!outcome) return null;
-    const { status } = outcome;
-
-    switch (status) {
-      case 'applied': {
-        return null;
-      }
-      case 'unchanged': {
-        return null;
-      }
-      case 'blocked': {
-        const base = `This decision also affects ${
-          relatedIds.length
-        } related suggestion${relatedIds.length === 1 ? '' : 's'}.`;
-
-        return syncDecideDenied && relatedIds.length > 0 && !canRejectRelated
-          ? `${base} Your room permission does not allow rejecting related suggestions by other authors.`
-          : base;
-      }
-      case 'invalid': {
-        return 'This decision would leave the document invalid.';
-      }
-      case 'locked': {
-        return 'This suggestion is inside a locked block. Unlock the block to accept or reject it.';
-      }
-      case 'refused': {
-        return 'This suggestion could not be decided right now.';
-      }
-      case 'sync-decide-denied': {
-        return 'Your room permission does not allow accepting or rejecting other authors’ suggestions.';
-      }
-      case 'stale': {
-        return 'This suggestion changed. Review it again before deciding.';
-      }
-      default: {
-        const unsupportedStatus: never = status;
-
-        throw new Error(
-          `Unsupported authored result: ${String(unsupportedStatus)}`
-        );
-      }
-    }
-  })();
+  const outcomeMessage = formatSuggestionOutcomeMessage(outcome, {
+    relatedDenied: syncDecideDenied && !canRejectRelated,
+  });
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
@@ -671,20 +571,7 @@ export function DiscussionPanelSuggestion({
     if (comments.installed && comments.api.activeIds().length > 0) {
       comments.api.setActive([]);
     }
-    const authored = editor.plugin(AuthoredPlugin);
-    if (!authored.installed) return;
-
-    const members = authored.read.groupMembers(group.id);
-    let range = authored.read.change(group.id)?.ranges[0] ?? null;
-    if (!range && members) {
-      for (const member of members) {
-        const candidate = authored.read.change(member.id)?.ranges[0];
-        if (candidate) {
-          range = candidate;
-          break;
-        }
-      }
-    }
+    const range = firstSuggestionGroupRange(editor, group.id);
     if (range) {
       editor.api.dom.scrollIntoView(range, {
         block: 'nearest',

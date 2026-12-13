@@ -37,6 +37,7 @@ import {
 } from '@/registry/components/editor/comment';
 import { resolvePendingChangeThreadGroupIds } from '@/registry/components/editor/discussion-shared';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
+import { firstSuggestionGroupRange } from '@/registry/lib/suggestion-review';
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
@@ -131,18 +132,8 @@ const firstSuggestionStart = (
   editor: ReturnType<typeof useEditor>,
   groupId: string
 ): Point | null => {
-  const authored = editor.plugin(AuthoredPlugin);
-  if (!authored.installed) return null;
+  const range = firstSuggestionGroupRange(editor, groupId);
 
-  const members = authored.read.groupMembers(groupId);
-  if (members) {
-    for (const member of members) {
-      const range = authored.read.change(member.id)?.ranges[0];
-      if (range) return RangeApi.start(range);
-    }
-  }
-
-  const range = authored.read.change(groupId)?.ranges[0];
   return range ? RangeApi.start(range) : null;
 };
 

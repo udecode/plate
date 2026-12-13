@@ -106,9 +106,6 @@
       "try {",
       "try {"
     ],
-    "apps/www/src/registry/components/editor/mode-toolbar-button.tsx": [
-      "for (let cursor: string | undefined; ;) {"
-    ],
     "apps/www/src/registry/components/editor/page-ruler.tsx": [
       "event.currentTarget.setPointerCapture?.(event.pointerId);",
       "event.currentTarget.setPointerCapture?.(event.pointerId);"
@@ -123,14 +120,6 @@
       "next?.col === previous?.col && next?.row === previous?.row,"
     ],
     "apps/www/src/registry/components/editor/slash.tsx": ["try {"],
-    "apps/www/src/registry/components/editor/suggestion-review-bar.tsx": [
-      "function SuggestionReviewBarContent({",
-      "function SuggestionReviewBarContent({",
-      "function SuggestionReviewBarContent({",
-      "function SuggestionReviewBarContent({",
-      "function SuggestionReviewBarContent({",
-      "function SuggestionReviewBarContent({"
-    ],
     "apps/www/src/registry/components/editor/sync-review.tsx": [
       "const preview = item.previewDocuments?.();",
       "try {",

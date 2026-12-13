@@ -33,6 +33,10 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { useUser } from '@/registry/components/editor/user-directory';
+import {
+  areRelatedSuggestionsOwnedByEditor,
+  formatSuggestionOutcomeMessage,
+} from '@/registry/lib/suggestion-review';
 
 import {
   buildMobileDiffCard,
@@ -141,41 +145,6 @@ const scrollGroupRangeIntoView = ({
     cancelAnimationFrame(frame);
     cancelScroll?.();
   };
-};
-
-const outcomeMessageOf = (
-  outcome: MobileDiffDecisionOutcome | null,
-  relatedCount: number
-): string | null => {
-  if (!outcome) return null;
-
-  switch (outcome.status) {
-    case 'applied':
-    case 'unchanged': {
-      return null;
-    }
-    case 'blocked': {
-      return `Affects ${relatedCount} related suggestion${relatedCount === 1 ? '' : 's'}.`;
-    }
-    case 'invalid': {
-      return 'This decision would leave the document invalid.';
-    }
-    case 'locked': {
-      return 'Unlock this block before accepting or rejecting.';
-    }
-    case 'refused': {
-      return 'This suggestion could not be decided right now.';
-    }
-    case 'sync-decide-denied': {
-      return "Room permission blocks deciding other authors' suggestions.";
-    }
-    case 'stale': {
-      return 'This suggestion changed; swipe again to confirm.';
-    }
-    default: {
-      return null;
-    }
-  }
 };
 
 const isEditableKeyTarget = (target: EventTarget | null): boolean => {
@@ -424,6 +393,7 @@ function MobileDiffReviewDeck({
 
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
 
   const cardRef = React.useRef<HTMLDivElement | null>(null);
@@ -477,12 +447,28 @@ function MobileDiffReviewDeck({
     editor.userId !== undefined &&
     activeGroup.authorId === editor.userId;
   const canAccept =
-    !readOnly && !isPreview && !syncDecideDenied && activeGroup !== null;
+    !readOnly &&
+    !isPreview &&
+    !syncOpening &&
+    !syncDecideDenied &&
+    activeGroup !== null;
   const canReject =
     !readOnly &&
     !isPreview &&
+    !syncOpening &&
     (!syncDecideDenied || isOwnActive) &&
     activeGroup !== null;
+  const relatedIds =
+    visibleOutcome?.result.status === 'blocked'
+      ? visibleOutcome.result.with
+      : [];
+  const allRelatedOwned = useEditorSelector(
+    (current) =>
+      !syncDecideDenied ||
+      areRelatedSuggestionsOwnedByEditor(current, relatedIds),
+    { dependsOn: ['document', 'authored'] }
+  );
+  const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
 
   const orderedGroups = React.useMemo(() => {
     if (groups.length === 0 || effectiveIndex <= 0) return groups;
@@ -868,14 +854,16 @@ function MobileDiffReviewDeck({
   const nextScale = 0.95 + peekProgress * 0.05;
   const nextTranslateY = 10 - peekProgress * 10;
 
-  const relatedIds =
-    visibleOutcome?.result.status === 'blocked'
-      ? visibleOutcome.result.with
-      : [];
-  const outcomeMessage = outcomeMessageOf(
-    visibleOutcome?.result ?? null,
-    relatedIds.length
-  );
+  const outcomeMessage =
+    visibleOutcome?.result.status === 'stale'
+      ? 'This suggestion changed; swipe again to confirm.'
+      : formatSuggestionOutcomeMessage(visibleOutcome?.result ?? null, {
+          compact: true,
+          relatedDenied:
+            syncDecideDenied &&
+            visibleOutcome?.action === 'reject' &&
+            !canRejectRelated,
+        });
 
   return (
     <section
@@ -1038,6 +1026,11 @@ function MobileDiffReviewDeck({
               {visibleOutcome?.result.status === 'blocked' &&
                 relatedIds.length > 0 && (
                   <Button
+                    disabled={
+                      visibleOutcome.action === 'accept'
+                        ? !canAccept
+                        : !canRejectRelated
+                    }
                     onClick={() =>
                       launchDecision(visibleOutcome.action, relatedIds)
                     }

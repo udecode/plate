@@ -15,7 +15,6 @@ import {
   type AuthoredChangeGroup,
   type AuthoredGroupQuery,
   AuthoredPlugin,
-  type AuthoredResult,
 } from 'platejs/authored';
 import {
   AuthoredReactPlugin,
@@ -23,7 +22,6 @@ import {
   useAuthoredGroups,
 } from 'platejs/authored/react';
 import { isHotkey } from 'platejs/dom';
-import { isLockRefusal } from 'platejs/lock';
 import {
   type Editor,
   type EditorRootAreas,
@@ -54,7 +52,15 @@ import {
   isAIAuthorId,
   useUser,
 } from '@/registry/components/editor/user-directory';
-import { watchSuggestionThreads } from '@/registry/lib/suggestion-threads';
+import {
+  areRelatedSuggestionsOwnedByEditor,
+  decideSuggestionBatch,
+  decideSuggestionGroup,
+  firstSuggestionGroupRange,
+  formatSuggestionOutcomeMessage,
+  type SuggestionDecisionAction,
+  type SuggestionDecisionOutcome,
+} from '@/registry/lib/suggestion-review';
 
 const PREV_HUNK_KEYS = [
   'shift+f7',
@@ -67,12 +73,6 @@ const REJECT_HUNK_KEYS = ['mod+shift+u', 'mod+alt+n'] as const;
 const MAX_SUMMARY_MEMBERS = 16;
 
 const FORM_CONTROL_TAGS = new Set(['INPUT', 'OPTION', 'SELECT', 'TEXTAREA']);
-
-type ReviewOutcome =
-  | AuthoredResult
-  | Readonly<{ status: 'locked' }>
-  | Readonly<{ status: 'refused' }>
-  | Readonly<{ status: 'sync-decide-denied' }>;
 
 type ReviewSummary = Readonly<{
   label: string;
@@ -200,21 +200,6 @@ const summarizeGroup = (editor: Editor, groupId: string): ReviewSummary => {
   return { label, reason };
 };
 
-const firstGroupRange = (editor: Editor, groupId: string): Range | null => {
-  const authored = editor.plugin(AuthoredPlugin);
-  const members = authored.read.groupMembers(groupId);
-
-  if (members) {
-    for (const member of members) {
-      const range = authored.read.change(member.id)?.ranges[0];
-
-      if (range) return range;
-    }
-  }
-
-  return authored.read.change(groupId)?.ranges[0] ?? null;
-};
-
 const revealInDetails = (view: Editor | null | undefined, range: Range) =>
   Boolean(view?.api.dom?.reveal(range));
 
@@ -260,41 +245,6 @@ const scrollGroupRangeIntoView = ({
     cancelAnimationFrame(frame);
     cancelScroll?.();
   };
-};
-
-const outcomeMessageOf = (
-  outcome: ReviewOutcome | null,
-  relatedCount: number
-): string | null => {
-  if (!outcome) return null;
-
-  switch (outcome.status) {
-    case 'applied':
-    case 'unchanged': {
-      return null;
-    }
-    case 'blocked': {
-      return `Affects ${relatedCount} related suggestion${relatedCount === 1 ? '' : 's'}.`;
-    }
-    case 'invalid': {
-      return 'This decision would leave the document invalid.';
-    }
-    case 'locked': {
-      return 'Unlock this block before accepting or rejecting.';
-    }
-    case 'refused': {
-      return 'This suggestion could not be decided right now.';
-    }
-    case 'sync-decide-denied': {
-      return "Room permission blocks deciding other authors' suggestions.";
-    }
-    case 'stale': {
-      return 'This suggestion changed; review it again.';
-    }
-    default: {
-      return null;
-    }
-  }
 };
 
 const REVIEW_VIEWS = [
@@ -385,6 +335,48 @@ function AuthorOption({
   );
 }
 
+function AuthorFilterSelect({
+  allCount,
+  authorCounts,
+  authors,
+  label,
+  onValueChange,
+  triggerClassName,
+  value,
+}: {
+  allCount: number;
+  authorCounts: ReadonlyMap<string, number>;
+  authors: readonly string[];
+  label: string;
+  onValueChange: (value: string | null) => void;
+  triggerClassName: string;
+  value: string;
+}) {
+  return (
+    <Select onValueChange={onValueChange} value={value}>
+      <SelectTrigger
+        aria-label="Filter suggestions by author"
+        className={triggerClassName}
+        size="sm"
+      >
+        <SelectValue>{label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
+          {`All authors (${allCount})`}
+        </SelectItem>
+        {authors.map((authorId) => (
+          <AuthorOption
+            key={authorId}
+            authorId={authorId}
+            count={authorCounts.get(authorId) ?? 0}
+          />
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 function ActiveAuthorLabel({
   authorId,
   className,
@@ -409,6 +401,126 @@ function ActiveAuthorLabel({
       )}
       <span className="max-w-32 truncate">{name}</span>
     </span>
+  );
+}
+
+function ActiveSuggestionMeta({
+  authorId,
+  isPreview,
+  previewEditBlocked,
+  summary,
+  variant,
+}: {
+  authorId: string;
+  isPreview: boolean;
+  previewEditBlocked: boolean;
+  summary: ReviewSummary;
+  variant: 'inline' | 'popover';
+}) {
+  if (variant === 'popover') {
+    return (
+      <div className="space-y-1 text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ActiveAuthorLabel authorId={authorId} className="shrink-0" />
+          <span>· {summary.label}</span>
+          {isPreview && !previewEditBlocked && (
+            <span className="text-amber-600 dark:text-amber-400">
+              · Read-only preview
+            </span>
+          )}
+        </div>
+        {summary.reason && (
+          <p className="text-foreground/80">{summary.reason}</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground @[34rem]/bar:order-1 @[34rem]/bar:min-w-44 @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
+      data-slot="suggestion-review-meta"
+      title={
+        summary.reason ? `${summary.label} — ${summary.reason}` : summary.label
+      }
+    >
+      <ActiveAuthorLabel authorId={authorId} />
+      <span className="hidden shrink-0 whitespace-nowrap @[34rem]/bar:inline">
+        · {summary.label}
+      </span>
+      {isPreview && !previewEditBlocked && (
+        <span
+          className="hidden shrink-0 whitespace-nowrap text-amber-600 @[34rem]/bar:inline dark:text-amber-400"
+          data-slot="suggestion-review-preview-notice"
+        >
+          · Read-only preview
+        </span>
+      )}
+      {summary.reason && (
+        <span className="@container/reason hidden min-w-0 flex-1 @[34rem]/bar:block">
+          <span
+            className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
+            data-slot="suggestion-review-reason"
+            title={summary.reason}
+          >
+            · {summary.reason}
+          </span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function BulkDecisionButtons({
+  disabled,
+  filterName,
+  onDecideAll,
+}: {
+  disabled: boolean;
+  filterName: string | null;
+  onDecideAll: (action: SuggestionDecisionAction) => void;
+}) {
+  return (
+    <>
+      <Button
+        aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
+        className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+        disabled={disabled}
+        onClick={() => onDecideAll('accept')}
+        size="xs"
+        title={
+          filterName
+            ? `Accept every suggestion by ${filterName}`
+            : 'Accept every suggestion'
+        }
+        type="button"
+        variant="ghost"
+      >
+        Accept all
+        {filterName && (
+          <span className="max-w-24 truncate">by {filterName}</span>
+        )}
+      </Button>
+      <Button
+        aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
+        className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+        disabled={disabled}
+        onClick={() => onDecideAll('reject')}
+        size="xs"
+        title={
+          filterName
+            ? `Reject every suggestion by ${filterName}`
+            : 'Reject every suggestion'
+        }
+        type="button"
+        variant="ghost"
+      >
+        Reject all
+        {filterName && (
+          <span className="max-w-24 truncate">by {filterName}</span>
+        )}
+      </Button>
+    </>
   );
 }
 
@@ -519,57 +631,42 @@ function SuggestionReviewBarContent({
     if (intent) lastIntentRef.current = intent;
   }, [intent]);
 
-  const setReviewView = (next: ReviewView) => {
-    setOutcomeState(null);
-    editor
-      .plugin(AuthoredPlugin)
-      .api.setView(
-        next === 'markup'
-          ? { intent: lastIntentRef.current }
-          : { preview: next === 'final' ? 'proposed' : 'accepted' }
-      );
-  };
-
   const allGroups = useAuthoredGroups();
-  const authorCounts = React.useMemo(() => {
-    const counts = new Map<string, number>();
+  const authorCounts = new Map<string, number>();
 
-    for (const group of allGroups) {
-      counts.set(group.authorId, (counts.get(group.authorId) ?? 0) + 1);
-    }
+  for (const group of allGroups) {
+    authorCounts.set(
+      group.authorId,
+      (authorCounts.get(group.authorId) ?? 0) + 1
+    );
+  }
 
-    return counts;
-  }, [allGroups]);
   const authors = [...authorCounts.keys()];
   const [selectedAuthor, setSelectedAuthor] = React.useState<string | null>(
     null
   );
-  const [previewEditBlocked, setPreviewEditBlocked] = React.useState(false);
+  const [blockedInView, setBlockedInView] = React.useState<
+    'final' | 'original' | null
+  >(null);
 
-  if (
-    selectedAuthor !== null &&
-    (authors.length <= 1 || !authors.includes(selectedAuthor))
-  ) {
-    setSelectedAuthor(null);
-  }
-  if (!isPreview && previewEditBlocked) {
-    setPreviewEditBlocked(false);
-  }
-
+  const previewEditBlocked = isPreview && blockedInView === reviewView;
   const authorFilter =
     selectedAuthor && authors.length > 1 && authors.includes(selectedAuthor)
       ? selectedAuthor
       : null;
+
+  if (selectedAuthor !== null && authorFilter === null) {
+    setSelectedAuthor(null);
+  }
+  if (blockedInView !== null && (!isPreview || reviewView !== blockedInView)) {
+    setBlockedInView(null);
+  }
   const filterUser = useUser(authorFilter);
   const filterName = authorFilter ? (filterUser?.name ?? authorFilter) : null;
 
-  const groups = React.useMemo(
-    () =>
-      authorFilter
-        ? allGroups.filter((group) => group.authorId === authorFilter)
-        : allGroups,
-    [allGroups, authorFilter]
-  );
+  const groups = authorFilter
+    ? allGroups.filter((group) => group.authorId === authorFilter)
+    : allGroups;
 
   const { activeId, setActiveId } = useActiveAuthored();
   const activeIndex = activeId
@@ -594,10 +691,10 @@ function SuggestionReviewBarContent({
     : null;
 
   const [outcomeState, setOutcomeState] = React.useState<{
-    action: 'accept' | 'reject';
+    action: SuggestionDecisionAction;
     authorFilter: string | null;
     groupKey: string | null;
-    result: ReviewOutcome;
+    result: SuggestionDecisionOutcome;
     scope: 'all' | 'group';
   } | null>(null);
   const outcome =
@@ -609,19 +706,36 @@ function SuggestionReviewBarContent({
 
   const syncApi = useSyncApi(editor);
   const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const syncOpening = syncApi !== null && syncStatus.connection === 'opening';
   const syncDecideDenied = syncApi !== null && syncStatus.decide === false;
   const isOwnActive =
     activeGroup !== null &&
     editor.userId !== undefined &&
     activeGroup.authorId === editor.userId;
   const canAccept =
-    !readOnly && !isPreview && !syncDecideDenied && activeGroup !== null;
+    !readOnly &&
+    !isPreview &&
+    !syncOpening &&
+    !syncDecideDenied &&
+    activeGroup !== null;
   const canReject =
     !readOnly &&
     !isPreview &&
+    !syncOpening &&
     (!syncDecideDenied || isOwnActive) &&
     activeGroup !== null;
-  const canDecideAll = !readOnly && !isPreview && !syncDecideDenied;
+  const canDecideAll =
+    !readOnly && !isPreview && !syncOpening && !syncDecideDenied;
+
+  const relatedIds =
+    outcome?.result.status === 'blocked' ? outcome.result.with : [];
+  const allRelatedOwned = useEditorSelector(
+    (current) =>
+      !syncDecideDenied ||
+      areRelatedSuggestionsOwnedByEditor(current, relatedIds),
+    { dependsOn: ['document', 'authored'] }
+  );
+  const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
 
   const activeGroupId = activeGroup?.id ?? null;
   const summary = useEditorSelector(
@@ -643,375 +757,267 @@ function SuggestionReviewBarContent({
     []
   );
 
-  const scrollToGroup = React.useCallback(
-    (groupId: string) => {
-      if (isPreview) return;
-      const range = firstGroupRange(editor, groupId);
-
-      if (!range) return;
-      cancelScrollRef.current?.();
-      cancelScrollRef.current = scrollGroupRangeIntoView({
-        areas,
-        editor,
-        range,
-        scrollMargin,
-      });
-    },
-    [areas, editor, isPreview, scrollMargin]
-  );
-
-  const step = React.useCallback(
-    (direction: -1 | 1) => {
-      // Preview hides review marks, so there is nothing on screen to step to.
-      if (groups.length === 0 || isPreview) return;
-      const nextIndex =
-        activeIndex < 0
-          ? direction > 0
-            ? Math.max(0, effectiveIndex)
-            : effectiveIndex > 0
-              ? effectiveIndex - 1
-              : groups.length - 1
-          : (activeIndex + direction + groups.length) % groups.length;
-      const next = groups[nextIndex];
-
-      if (!next) return;
-      setOutcomeState(null);
-      setLastIndex(nextIndex);
-      setActiveId(next.id);
-      scrollToGroup(next.id);
-    },
-    [activeIndex, effectiveIndex, groups, isPreview, scrollToGroup, setActiveId]
-  );
-
-  const decideGroup = React.useCallback(
-    (action: 'accept' | 'reject', related: readonly string[] = []) => {
-      if (!activeGroup || readOnly || isPreview) return;
-      if (action === 'accept' && !canAccept) return;
-      if (action === 'reject' && !canReject) return;
-
-      const authored = editor.plugin(AuthoredPlugin);
-      const previousIndex = Math.max(0, effectiveIndex);
-      const relatedChanges: AuthoredChange[] = related.flatMap((id) => {
-        const change = authored.read.change(id);
-
-        return change ? [change] : [];
-      });
-      const resolveSettledThreads = watchSuggestionThreads(editor);
-      const groupChanges =
-        action === 'reject' && syncDecideDenied && isOwnActive
-          ? (authored.read.groupMembers(activeGroup.id)?.flatMap((member) => {
-              const change = authored.read.change(member.id);
-
-              return change ? [change] : [];
-            }) ?? [])
-          : [];
-      const withdrawChanges = [...groupChanges, ...relatedChanges];
-      const shouldWithdrawOwn =
-        action === 'reject' &&
-        syncDecideDenied &&
-        isOwnActive &&
-        groupChanges.length > 0 &&
-        withdrawChanges.every((change) => change.authorId === editor.userId);
-
-      const outcomeResult = editor.update.result((tx) =>
-        shouldWithdrawOwn
-          ? tx.plugin(AuthoredPlugin).withdraw(withdrawChanges)
-          : tx
-              .plugin(AuthoredPlugin)
-              .decide([
-                { action, groups: [activeGroup] },
-                ...(relatedChanges.length > 0
-                  ? [{ action, changes: relatedChanges }]
-                  : []),
-              ])
+  const setReviewView = (next: ReviewView) => {
+    setOutcomeState(null);
+    setBlockedInView(null);
+    editor
+      .plugin(AuthoredPlugin)
+      .api.setView(
+        next === 'markup'
+          ? { intent: lastIntentRef.current }
+          : { preview: next === 'final' ? 'proposed' : 'accepted' }
       );
+  };
 
-      if (outcomeResult.status === 'refused') {
-        const refusalReason =
-          typeof outcomeResult.refusal === 'object' &&
-          outcomeResult.refusal !== null
-            ? (outcomeResult.refusal as { reason?: unknown }).reason
-            : undefined;
-        const result: ReviewOutcome =
-          refusalReason === 'sync-decide-denied'
-            ? { status: 'sync-decide-denied' }
-            : isLockRefusal(outcomeResult.refusal)
-              ? { status: 'locked' }
-              : { status: 'refused' };
+  const scrollToGroup = (groupId: string) => {
+    if (isPreview) return;
+    const range = firstSuggestionGroupRange(editor, groupId);
 
-        setOutcomeState({
-          action,
-          authorFilter,
-          groupKey: activeGroupKey,
-          result,
-          scope: 'group',
-        });
-        return;
-      }
-
-      const result = outcomeResult.value;
-
-      if (result.status === 'applied' || result.status === 'unchanged') {
-        resolveSettledThreads();
-        setOutcomeState(null);
-        const query: AuthoredGroupQuery | undefined = authorFilter
-          ? { authorId: authorFilter }
-          : undefined;
-        const remaining = authored.read.groups(query);
-        const nextIndex = Math.min(previousIndex, remaining.length - 1);
-        const next = remaining[nextIndex] ?? null;
-
-        setLastIndex(Math.max(0, nextIndex));
-        setActiveId(next?.id ?? null);
-        if (next) {
-          scrollToGroup(next.id);
-        }
-        return;
-      }
-
-      setOutcomeState({
-        action,
-        authorFilter,
-        groupKey: activeGroupKey,
-        result,
-        scope: 'group',
-      });
-    },
-    [
-      activeGroup,
-      activeGroupKey,
-      authorFilter,
-      canAccept,
-      canReject,
+    if (!range) return;
+    cancelScrollRef.current?.();
+    cancelScrollRef.current = scrollGroupRangeIntoView({
+      areas,
       editor,
-      effectiveIndex,
-      isOwnActive,
-      isPreview,
-      readOnly,
-      scrollToGroup,
-      setActiveId,
+      range,
+      scrollMargin,
+    });
+  };
+
+  const step = (direction: -1 | 1) => {
+    // Preview hides review marks, so there is nothing on screen to step to.
+    if (groups.length === 0 || isPreview) return;
+    const nextIndex =
+      activeIndex < 0
+        ? direction > 0
+          ? Math.max(0, effectiveIndex)
+          : effectiveIndex > 0
+            ? effectiveIndex - 1
+            : groups.length - 1
+        : (activeIndex + direction + groups.length) % groups.length;
+    const next = groups[nextIndex];
+
+    if (!next) return;
+    setOutcomeState(null);
+    setLastIndex(nextIndex);
+    setActiveId(next.id);
+    scrollToGroup(next.id);
+  };
+
+  const decideGroup = (
+    action: SuggestionDecisionAction,
+    related: readonly string[] = []
+  ) => {
+    if (!activeGroup || readOnly || isPreview) return;
+    if (action === 'accept' && !canAccept) return;
+    if (action === 'reject' && !canReject) return;
+
+    const authored = editor.plugin(AuthoredPlugin);
+    const previousIndex = Math.max(0, effectiveIndex);
+    const result = decideSuggestionGroup({
+      action,
+      editor,
+      group: activeGroup,
+      related,
       syncDecideDenied,
-    ]
-  );
+    });
 
-  const decideAll = React.useCallback(
-    (action: 'accept' | 'reject', related: readonly string[] = []) => {
-      if (!canDecideAll || groups.length === 0) return;
+    if (result.status === 'applied' || result.status === 'unchanged') {
+      setOutcomeState(null);
+      const query: AuthoredGroupQuery | undefined = authorFilter
+        ? { authorId: authorFilter }
+        : undefined;
+      const remaining = authored.read.groups(query);
+      const nextIndex = Math.min(previousIndex, remaining.length - 1);
+      const next = remaining[nextIndex] ?? null;
 
-      const authored = editor.plugin(AuthoredPlugin);
-      const relatedChanges: AuthoredChange[] = related.flatMap((id) => {
-        const change = authored.read.change(id);
-
-        return change ? [change] : [];
-      });
-      const allDecision = {
-        action,
-        all: true as const,
-        ...(authorFilter ? { authorId: authorFilter } : {}),
-      };
-      const resolveSettledThreads = watchSuggestionThreads(editor);
-      const outcomeResult = editor.update.result((tx) =>
-        tx
-          .plugin(AuthoredPlugin)
-          .decide(
-            relatedChanges.length > 0
-              ? [allDecision, { action, changes: relatedChanges }]
-              : allDecision
-          )
-      );
-
-      if (outcomeResult.status === 'refused') {
-        const refusalReason =
-          typeof outcomeResult.refusal === 'object' &&
-          outcomeResult.refusal !== null
-            ? (outcomeResult.refusal as { reason?: unknown }).reason
-            : undefined;
-        const result: ReviewOutcome =
-          refusalReason === 'sync-decide-denied'
-            ? { status: 'sync-decide-denied' }
-            : isLockRefusal(outcomeResult.refusal)
-              ? { status: 'locked' }
-              : { status: 'refused' };
-
-        setOutcomeState({
-          action,
-          authorFilter,
-          groupKey: null,
-          result,
-          scope: 'all',
-        });
-        return;
+      setLastIndex(Math.max(0, nextIndex));
+      setActiveId(next?.id ?? null);
+      if (next) {
+        scrollToGroup(next.id);
       }
+      return;
+    }
 
-      const result = outcomeResult.value;
-
-      if (result.status === 'applied' || result.status === 'unchanged') {
-        resolveSettledThreads();
-        setOutcomeState(null);
-        setLastIndex(0);
-        setActiveId(null);
-        if (result.status === 'applied') {
-          const decidedCount = Math.max(
-            groups.length,
-            allGroups.length - authored.read.groups().length
-          );
-          const scopeLabel =
-            filterName && related.length === 0 ? ` by ${filterName}` : '';
-
-          const rewindChangeId = result.ids[0];
-          const canUndoDecision =
-            rewindChangeId !== undefined &&
-            authored.read.canRewind({ changeId: rewindChangeId });
-
-          toast(
-            `${action === 'accept' ? 'Accepted' : 'Rejected'} ${decidedCount} suggestion${
-              decidedCount === 1 ? '' : 's'
-            }${scopeLabel}`,
-            canUndoDecision
-              ? {
-                  action: {
-                    label: 'Undo',
-                    onClick: () => {
-                      editor
-                        .plugin(AuthoredPlugin)
-                        .api.rewind({ changeId: rewindChangeId });
-                    },
-                  },
-                }
-              : undefined
-          );
-        }
-        return;
-      }
-
-      setOutcomeState({
-        action,
-        authorFilter,
-        groupKey: null,
-        result,
-        scope: 'all',
-      });
-    },
-    [
-      allGroups.length,
+    setOutcomeState({
+      action,
       authorFilter,
-      canDecideAll,
+      groupKey: activeGroupKey,
+      result,
+      scope: 'group',
+    });
+  };
+
+  const decideAll = (
+    action: SuggestionDecisionAction,
+    related: readonly string[] = []
+  ) => {
+    if (!canDecideAll || groups.length === 0) return;
+
+    const authored = editor.plugin(AuthoredPlugin);
+    const { outcome: result } = decideSuggestionBatch({
+      action,
       editor,
-      filterName,
-      groups.length,
-      setActiveId,
-    ]
-  );
+      related,
+      scope: authorFilter
+        ? { authorId: authorFilter, kind: 'author' }
+        : { kind: 'all' },
+      skipLocked: false,
+    });
+
+    if (result.status === 'applied' || result.status === 'unchanged') {
+      setOutcomeState(null);
+      setLastIndex(0);
+      setActiveId(null);
+      if (authorFilter) {
+        setSelectedAuthor(null);
+      }
+      if (result.status === 'applied') {
+        const decidedCount = Math.max(
+          groups.length,
+          allGroups.length - authored.read.groups().length
+        );
+        const scopeLabel =
+          filterName && related.length === 0 ? ` by ${filterName}` : '';
+        const rewindChangeId = result.ids[0];
+        const canUndoDecision =
+          rewindChangeId !== undefined &&
+          authored.read.canRewind({ changeId: rewindChangeId });
+
+        toast(
+          `${action === 'accept' ? 'Accepted' : 'Rejected'} ${decidedCount} suggestion${
+            decidedCount === 1 ? '' : 's'
+          }${scopeLabel}`,
+          canUndoDecision
+            ? {
+                action: {
+                  label: 'Undo',
+                  onClick: () => {
+                    editor
+                      .plugin(AuthoredPlugin)
+                      .api.rewind({ changeId: rewindChangeId });
+                  },
+                },
+              }
+            : undefined
+        );
+      }
+      return;
+    }
+
+    setOutcomeState({
+      action,
+      authorFilter,
+      groupKey: null,
+      result,
+      scope: 'all',
+    });
+  };
+
+  const onKeyDownEvent = React.useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || isComposingKey(event)) return;
+
+    const isPrev = isHotkey(PREV_HUNK_KEYS, event);
+    const isNext = isHotkey(NEXT_HUNK_KEYS, event);
+    const isAccept = isHotkey(ACCEPT_HUNK_KEYS, event);
+    const isReject = isHotkey(REJECT_HUNK_KEYS, event);
+
+    if (!isPrev && !isNext && !isAccept && !isReject) return;
+
+    const rawTarget = event.composedPath?.()[0] ?? event.target;
+    const target = rawTarget instanceof Node ? rawTarget : null;
+
+    if (!target || isInsideDocumentDiff(target)) return;
+
+    const bar = barRef.current;
+    const inBar = bar ? containsShadowAware(bar, target) : false;
+
+    if (!inBar) {
+      const editorHost = matchingEditorHost(editor, areas, target);
+
+      if (!editorHost) return;
+      if (isIgnoredKeyTarget(target, editorHost)) return;
+    }
+
+    if (isPrev || isNext) {
+      if (isPreview) return;
+      event.preventDefault();
+      step(isPrev ? -1 : 1);
+    } else if (isAccept && canAccept && (inBar || activeIndex >= 0)) {
+      event.preventDefault();
+      decideGroup('accept');
+    } else if (isReject && canReject && (inBar || activeIndex >= 0)) {
+      event.preventDefault();
+      decideGroup('reject');
+    }
+  });
 
   React.useEffect(() => {
     if (groups.length === 0) return undefined;
 
     const ownerDoc = barRef.current?.ownerDocument ?? document;
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isComposingKey(event)) return;
-
-      const isPrev = isHotkey(PREV_HUNK_KEYS, event);
-      const isNext = isHotkey(NEXT_HUNK_KEYS, event);
-      const isAccept = isHotkey(ACCEPT_HUNK_KEYS, event);
-      const isReject = isHotkey(REJECT_HUNK_KEYS, event);
-
-      if (!isPrev && !isNext && !isAccept && !isReject) return;
-
-      const rawTarget = event.composedPath?.()[0] ?? event.target;
-      const target = rawTarget instanceof Node ? rawTarget : null;
-
-      if (!target || isInsideDocumentDiff(target)) return;
-
-      const bar = barRef.current;
-      const inBar = bar ? containsShadowAware(bar, target) : false;
-
-      if (!inBar) {
-        const editorHost = matchingEditorHost(editor, areas, target);
-
-        if (!editorHost) return;
-        if (isIgnoredKeyTarget(target, editorHost)) return;
-      }
-
-      if (isPrev || isNext) {
-        if (isPreview) return;
-        event.preventDefault();
-        step(isPrev ? -1 : 1);
-      } else if (isAccept && canAccept && (inBar || activeIndex >= 0)) {
-        event.preventDefault();
-        decideGroup('accept');
-      } else if (isReject && canReject && (inBar || activeIndex >= 0)) {
-        event.preventDefault();
-        decideGroup('reject');
-      }
-    };
-
-    ownerDoc.addEventListener('keydown', onKeyDown);
+    ownerDoc.addEventListener('keydown', onKeyDownEvent);
 
     return () => {
-      ownerDoc.removeEventListener('keydown', onKeyDown);
+      ownerDoc.removeEventListener('keydown', onKeyDownEvent);
     };
-  }, [
-    activeIndex,
-    areas,
-    canAccept,
-    canReject,
-    decideGroup,
-    editor,
-    groups.length,
-    isPreview,
-    step,
-  ]);
+  }, [groups.length]);
+
+  const onPreviewKeyDownEvent = React.useEffectEvent((event: KeyboardEvent) => {
+    if (
+      isComposingKey(event) ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    const isEditKey =
+      event.key.length === 1 ||
+      event.key === 'Backspace' ||
+      event.key === 'Delete' ||
+      event.key === 'Enter';
+
+    if (!isEditKey) return;
+
+    const rawTarget = event.composedPath?.()[0] ?? event.target;
+    const target = rawTarget instanceof Node ? rawTarget : null;
+
+    if (!target || isInsideDocumentDiff(target)) return;
+
+    const editorHost = matchingEditorHost(editor, areas, target);
+
+    if (!editorHost || isIgnoredKeyTarget(target, editorHost)) return;
+
+    if (reviewView === 'final' || reviewView === 'original') {
+      setBlockedInView(reviewView);
+    }
+  });
 
   React.useEffect(() => {
     if (!isPreview) return undefined;
 
     const ownerDoc = barRef.current?.ownerDocument ?? document;
 
-    const onPreviewKeyDown = (event: KeyboardEvent) => {
-      if (
-        isComposingKey(event) ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey
-      ) {
-        return;
-      }
-
-      const isEditKey =
-        event.key.length === 1 ||
-        event.key === 'Backspace' ||
-        event.key === 'Delete' ||
-        event.key === 'Enter';
-
-      if (!isEditKey) return;
-
-      const rawTarget = event.composedPath?.()[0] ?? event.target;
-      const target = rawTarget instanceof Node ? rawTarget : null;
-
-      if (!target || isInsideDocumentDiff(target)) return;
-
-      const editorHost = matchingEditorHost(editor, areas, target);
-
-      if (!editorHost || isIgnoredKeyTarget(target, editorHost)) return;
-
-      setPreviewEditBlocked(true);
-    };
-
-    ownerDoc.addEventListener('keydown', onPreviewKeyDown, true);
+    ownerDoc.addEventListener('keydown', onPreviewKeyDownEvent, true);
 
     return () => {
-      ownerDoc.removeEventListener('keydown', onPreviewKeyDown, true);
+      ownerDoc.removeEventListener('keydown', onPreviewKeyDownEvent, true);
     };
-  }, [areas, editor, isPreview]);
+  }, [isPreview]);
 
   if (allGroups.length === 0) return null;
 
-  const relatedIds =
-    outcome?.result.status === 'blocked' ? outcome.result.with : [];
-  const outcomeMessage = outcomeMessageOf(
+  const outcomeMessage = formatSuggestionOutcomeMessage(
     outcome?.result ?? null,
-    relatedIds.length
+    {
+      compact: true,
+      relatedDenied:
+        syncDecideDenied &&
+        outcome?.action === 'reject' &&
+        (outcome.scope === 'all' ? !canDecideAll : !canRejectRelated),
+    }
   );
 
   const handleAuthorFilterChange = (value: string | null) => {
@@ -1033,12 +1039,17 @@ function SuggestionReviewBarContent({
     ? `${filterName} (${groups.length})`
     : `All authors (${allGroups.length})`;
 
+  const stepDisabled =
+    groups.length === 0 ||
+    (groups.length === 1 && activeIndex >= 0) ||
+    isPreview;
+
   return (
     <div
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-border bg-background px-2 py-1.5 text-xs print:hidden @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3',
+        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-border bg-background px-2 py-1.5 text-xs @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 print:hidden',
         // Touch targets: 32px controls on coarse pointers, whatever the bar width.
         'pointer-coarse:py-2 pointer-coarse:[&_[data-slot=button]]:h-8 pointer-coarse:[&_[data-slot=select-trigger]]:h-8',
         className
@@ -1055,11 +1066,7 @@ function SuggestionReviewBarContent({
         <Button
           aria-label="Previous suggestion (Shift+F7)"
           className="px-1 @[34rem]/bar:px-1.5"
-          disabled={
-            groups.length === 0 ||
-            (groups.length === 1 && activeIndex >= 0) ||
-            isPreview
-          }
+          disabled={stepDisabled}
           onClick={() => step(-1)}
           size="xs"
           title={
@@ -1084,11 +1091,7 @@ function SuggestionReviewBarContent({
         <Button
           aria-label="Next suggestion (F7)"
           className="px-1 @[34rem]/bar:px-1.5"
-          disabled={
-            groups.length === 0 ||
-            (groups.length === 1 && activeIndex >= 0) ||
-            isPreview
-          }
+          disabled={stepDisabled}
           onClick={() => step(1)}
           size="xs"
           title={
@@ -1104,39 +1107,13 @@ function SuggestionReviewBarContent({
       </div>
 
       {activeGroup && (
-        <div
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground @[34rem]/bar:order-1 @[34rem]/bar:min-w-44 @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
-          data-slot="suggestion-review-meta"
-          title={
-            summary.reason
-              ? `${summary.label} — ${summary.reason}`
-              : summary.label
-          }
-        >
-          <ActiveAuthorLabel authorId={activeGroup.authorId} />
-          <span className="hidden shrink-0 whitespace-nowrap @[34rem]/bar:inline">
-            · {summary.label}
-          </span>
-          {isPreview && !previewEditBlocked && (
-            <span
-              className="hidden shrink-0 whitespace-nowrap text-amber-600 @[34rem]/bar:inline dark:text-amber-400"
-              data-slot="suggestion-review-preview-notice"
-            >
-              · Read-only preview
-            </span>
-          )}
-          {summary.reason && (
-            <span className="@container/reason hidden min-w-0 flex-1 @[34rem]/bar:block">
-              <span
-                className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
-                data-slot="suggestion-review-reason"
-                title={summary.reason}
-              >
-                · {summary.reason}
-              </span>
-            </span>
-          )}
-        </div>
+        <ActiveSuggestionMeta
+          authorId={activeGroup.authorId}
+          isPreview={isPreview}
+          previewEditBlocked={previewEditBlocked}
+          summary={summary}
+          variant="inline"
+        />
       )}
 
       {showViewToggle && (
@@ -1148,30 +1125,15 @@ function SuggestionReviewBarContent({
       )}
 
       {authors.length > 1 && (
-        <Select
+        <AuthorFilterSelect
+          allCount={allGroups.length}
+          authorCounts={authorCounts}
+          authors={authors}
+          label={authorFilterLabel}
           onValueChange={handleAuthorFilterChange}
+          triggerClassName="hidden h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate @[34rem]/bar:inline-flex"
           value={authorFilterValue}
-        >
-          <SelectTrigger
-            aria-label="Filter suggestions by author"
-            className="hidden h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate @[34rem]/bar:inline-flex"
-            size="sm"
-          >
-            <SelectValue>{authorFilterLabel}</SelectValue>
-          </SelectTrigger>
-          <SelectContent align="end">
-            <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
-              {`All authors (${allGroups.length})`}
-            </SelectItem>
-            {authors.map((authorId) => (
-              <AuthorOption
-                key={authorId}
-                authorId={authorId}
-                count={authorCounts.get(authorId) ?? 0}
-              />
-            ))}
-          </SelectContent>
-        </Select>
+        />
       )}
 
       {authorFilter && filterName && (
@@ -1234,23 +1196,13 @@ function SuggestionReviewBarContent({
             data-slot="suggestion-review-more-content"
           >
             {activeGroup && (
-              <div className="space-y-1 text-muted-foreground">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <ActiveAuthorLabel
-                    authorId={activeGroup.authorId}
-                    className="shrink-0"
-                  />
-                  <span>· {summary.label}</span>
-                  {isPreview && (
-                    <span className="text-amber-600 dark:text-amber-400">
-                      · Read-only preview
-                    </span>
-                  )}
-                </div>
-                {summary.reason && (
-                  <p className="text-foreground/80">{summary.reason}</p>
-                )}
-              </div>
+              <ActiveSuggestionMeta
+                authorId={activeGroup.authorId}
+                isPreview={isPreview}
+                previewEditBlocked={previewEditBlocked}
+                summary={summary}
+                variant="popover"
+              />
             )}
 
             {showViewToggle && (
@@ -1262,30 +1214,15 @@ function SuggestionReviewBarContent({
             )}
 
             {authors.length > 1 && (
-              <Select
+              <AuthorFilterSelect
+                allCount={allGroups.length}
+                authorCounts={authorCounts}
+                authors={authors}
+                label={authorFilterLabel}
                 onValueChange={handleAuthorFilterChange}
+                triggerClassName="h-8 w-full text-xs *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
                 value={authorFilterValue}
-              >
-                <SelectTrigger
-                  aria-label="Filter suggestions by author"
-                  className="h-8 w-full text-xs *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
-                  size="sm"
-                >
-                  <SelectValue>{authorFilterLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent align="end">
-                  <SelectItem className="text-xs" value={ALL_AUTHORS_VALUE}>
-                    {`All authors (${allGroups.length})`}
-                  </SelectItem>
-                  {authors.map((authorId) => (
-                    <AuthorOption
-                      key={authorId}
-                      authorId={authorId}
-                      count={authorCounts.get(authorId) ?? 0}
-                    />
-                  ))}
-                </SelectContent>
-              </Select>
+              />
             )}
 
             {authorFilter && filterName && (
@@ -1299,34 +1236,11 @@ function SuggestionReviewBarContent({
 
             {groups.length > 1 && (
               <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
-                <Button
-                  aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
-                  className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+                <BulkDecisionButtons
                   disabled={!canDecideAll}
-                  onClick={() => decideAll('accept')}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  Accept all
-                  {filterName && (
-                    <span className="max-w-24 truncate">by {filterName}</span>
-                  )}
-                </Button>
-                <Button
-                  aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
-                  className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
-                  disabled={!canDecideAll}
-                  onClick={() => decideAll('reject')}
-                  size="xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  Reject all
-                  {filterName && (
-                    <span className="max-w-24 truncate">by {filterName}</span>
-                  )}
-                </Button>
+                  filterName={filterName}
+                  onDecideAll={decideAll}
+                />
               </div>
             )}
           </PopoverContent>
@@ -1339,44 +1253,11 @@ function SuggestionReviewBarContent({
             aria-hidden="true"
             className="mx-0.5 hidden h-4 w-px bg-border @[48rem]/bar:block"
           />
-          <Button
-            aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
-            className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+          <BulkDecisionButtons
             disabled={!canDecideAll}
-            onClick={() => decideAll('accept')}
-            size="xs"
-            title={
-              filterName
-                ? `Accept every suggestion by ${filterName}`
-                : 'Accept every suggestion'
-            }
-            type="button"
-            variant="ghost"
-          >
-            Accept all
-            {filterName && (
-              <span className="max-w-24 truncate">by {filterName}</span>
-            )}
-          </Button>
-          <Button
-            aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
-            className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
-            disabled={!canDecideAll}
-            onClick={() => decideAll('reject')}
-            size="xs"
-            title={
-              filterName
-                ? `Reject every suggestion by ${filterName}`
-                : 'Reject every suggestion'
-            }
-            type="button"
-            variant="ghost"
-          >
-            Reject all
-            {filterName && (
-              <span className="max-w-24 truncate">by {filterName}</span>
-            )}
-          </Button>
+            filterName={filterName}
+            onDecideAll={decideAll}
+          />
         </div>
       )}
 
@@ -1393,7 +1274,7 @@ function SuggestionReviewBarContent({
           {showViewToggle && (
             <Button
               onClick={() => {
-                setPreviewEditBlocked(false);
+                setBlockedInView(null);
                 setReviewView('markup');
               }}
               size="xs"
@@ -1415,6 +1296,13 @@ function SuggestionReviewBarContent({
           <span>{outcomeMessage}</span>
           {outcome?.result.status === 'blocked' && relatedIds.length > 0 && (
             <Button
+              disabled={
+                outcome.scope === 'all'
+                  ? !canDecideAll
+                  : outcome.action === 'accept'
+                    ? !canAccept
+                    : !canRejectRelated
+              }
               onClick={() =>
                 outcome.scope === 'all'
                   ? decideAll(outcome.action, relatedIds)
