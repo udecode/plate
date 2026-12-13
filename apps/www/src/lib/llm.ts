@@ -766,7 +766,7 @@ export function getExampleLLMPageMarkdown({
 const CATEGORY_INDEX_META: Record<
   string,
   {
-    category: 'api' | 'component' | 'example' | 'plugin';
+    category: 'api' | 'example' | 'plugin';
     description: string;
     title: string;
   }
@@ -776,11 +776,6 @@ const CATEGORY_INDEX_META: Record<
     description: 'Browse all Plate API reference pages.',
     title: 'API',
   },
-  components: {
-    category: 'component',
-    description: 'Browse all copied Plate UI components.',
-    title: 'Components',
-  },
   examples: {
     category: 'example',
     description: 'Browse all interactive Plate examples.',
@@ -788,14 +783,13 @@ const CATEGORY_INDEX_META: Record<
   },
   plugins: {
     category: 'plugin',
-    description: 'Browse all Plate plugins.',
+    description: 'Browse all Plate plugins and UI primitives.',
     title: 'Plugins',
   },
 };
 
 const CATEGORY_INDEX_HREFS = new Set([
   '/docs/api',
-  '/docs/components',
   '/docs/examples',
   '/docs/plugins',
 ]);
@@ -857,8 +851,7 @@ export function getCategoryIndexLLMPageMarkdown({
   return getPlateLLMPageMarkdown({
     content: sections.join('\n\n'),
     docUrl: docUrl ?? getAbsoluteUrl(defaultPath),
-    includeRegistryUrls:
-      meta.category === 'component' || meta.category === 'example',
+    includeRegistryUrls: meta.category === 'example',
     title: meta.title,
   });
 }

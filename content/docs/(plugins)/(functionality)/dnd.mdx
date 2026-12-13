@@ -1,9 +1,6 @@
 ---
 title: Drag & Drop
 description: Drag blocks to move them within a document or copy them between editors.
-docs:
-  - route: /docs/components/dnd
-    title: Block Draggable
 ---
 
 <ComponentPreview name="dnd-demo" caption="Hover a block to reveal its drag handle and drag it above or below another block to reorder." />
@@ -353,6 +350,16 @@ Takes the same input as `move` and keeps the source.
 
 [`editor.api.dom.drag.start`](/docs/api/dom#drag-and-drop), `editor.api.dom.drag.indicate` and `editor.api.dom.drag.resolveTarget` drive a drag from code, such as a custom handle that is not a native draggable.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/dnd
+```
+
+<ComponentProps name="dnd" />
 ## Pro and Business
 
 Plate Pro ships the `Plate Space` and `Paper` flagship templates with block drag handles, multi-column drop layouts, and cross-browser Playwright checks in [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite). See [Pricing](/pricing).

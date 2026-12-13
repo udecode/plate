@@ -5,7 +5,6 @@ import {
   CheckIcon,
   ChevronsUpDownIcon,
   Code2Icon,
-  LayersIcon,
   PuzzleIcon,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -31,22 +30,13 @@ const DOCS_LANES = [
     labelCn: '文档',
   },
   {
-    description: 'Headless editor features',
-    descriptionCn: '无头编辑器功能插件',
+    description: 'Plugins and UI primitives',
+    descriptionCn: '插件与 UI 原语',
     href: '/docs/plugins',
     icon: PuzzleIcon,
     id: 'plugins',
     label: 'Plugins',
     labelCn: '插件',
-  },
-  {
-    description: 'Copied Plate UI registry',
-    descriptionCn: '可复制的 Plate UI 组件',
-    href: '/docs/components',
-    icon: LayersIcon,
-    id: 'components',
-    label: 'Components',
-    labelCn: '组件',
   },
   {
     description: 'Core, hooks, and transforms',

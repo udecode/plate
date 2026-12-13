@@ -1,9 +1,6 @@
 ---
 title: Linting
 description: Check text blocks with your own rules, underline findings by severity, and fix or dismiss them from a popover or a list.
-docs:
-  - route: /docs/components/lint
-    title: Lint Component
 ---
 
 <ComponentPreview name="guardrails-demo" defaultTab="lint" caption="Hover or click underlined lint ranges to inspect diagnostics and apply quick fixes." />
@@ -463,6 +460,16 @@ npx shadcn@latest add @plate/guardrails
 
 `platejs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `platejs/diagnostics` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/lint
+```
+
+<ComponentProps name="lint" />
 ## Pro and Business
 
 For teams scaling compliance guardrails into production workflows, [Plate Pro](/pricing) includes [`@plate-pro/governance`](/docs/pro/slices/governance) (Vale-compatible rulepack import, org-over-team precedence merging with SHA-256 pinning, LanguageTool `AnnotatedText` and grounded LLM adapters with length-preserving pre-egress DLP scrubbing, and a Cloudflare check Worker deployed via `plate-deploy-cloudflare`). [Plate Business](/pricing) adds server-side `onAdmit`, comment-mutation, and pre-export compliance gates inside [`@plate-business/security-kernel`](/docs/business/security-kernel) and [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) plus automated evasion and export-leak CI checks in `plate verify`.

@@ -154,66 +154,23 @@
     "[Markdown](/docs/markdown)",
     "[HTML](/docs/html)",
     "[DOCX](/docs/docx)",
-    "---Components---",
-    "[Overview](/docs/components)",
-    "[Agent Trace Drawer](/docs/components/agent-trace-drawer)",
-    "[AI](/docs/components/ai)",
-    "[AI Menu](/docs/components/ai-menu)",
-    "[Block Context Menu](/docs/components/block-menu)",
-    "[Block Draggable](/docs/components/dnd)",
-    "[Caption](/docs/components/caption)",
-    "[Command Bar](/docs/components/command-bar)",
+    "---UI Primitives---",
     "[Editor](/docs/components/editor)",
     "[Fixed Toolbar](/docs/components/fixed-toolbar)",
     "[Floating Toolbar](/docs/components/floating-toolbar)",
-    "[Ghost Text](/docs/components/copilot)",
+    "[Toolbar Buttons](/docs/components/toolbar-buttons)",
+    "[Block Context Menu](/docs/components/block-menu)",
+    "[Command Bar](/docs/components/command-bar)",
     "[Inline Combobox](/docs/components/inline-combobox)",
-    "[Link Floating Toolbar](/docs/components/link)",
-    "[Media Toolbar](/docs/components/media-toolbar)",
-    "[Media Upload Toast](/docs/components/media)",
-    "[Procedure Runner](/docs/components/procedure-runner)",
-    "[Prompt Editor](/docs/components/prompt-editor)",
-    "[Remote Cursor Overlay](/docs/components/remote-cursor-overlay)",
     "[Resize Handle](/docs/components/resize-handle)",
+    "[Caption](/docs/components/caption)",
+    "[Agent Trace Drawer](/docs/components/agent-trace-drawer)",
+    "[Procedure Runner](/docs/components/procedure-runner)",
+    "[Remote Cursor Overlay](/docs/components/remote-cursor-overlay)",
     "[Select Editor](/docs/components/select-editor)",
     "[Suggestion Review Bar](/docs/components/suggestion-review-bar)",
-    "[Toolbar](/docs/components/toolbar)",
-    "[Toolbar Buttons](/docs/components/toolbar-buttons)",
-    "---Node Components---",
-    "[Blockquote Element](/docs/components/blockquote)",
-    "[Board Element](/docs/components/board)",
-    "[Callout Node](/docs/components/callout)",
-    "[Code Block Nodes](/docs/components/code-block)",
-    "[Code Leaf](/docs/components/code)",
-    "[Column Nodes](/docs/components/column)",
-    "[Comments UI](/docs/components/comment)",
-    "[Date Element](/docs/components/date)",
-    "[Details Element](/docs/components/details)",
-    "[Emoji Input Element](/docs/components/emoji)",
-    "[Equation Element](/docs/components/math)",
-    "[Find](/docs/components/find)",
-    "[Footnote Elements](/docs/components/footnote)",
-    "[Heading Element](/docs/components/heading)",
-    "[Highlight Leaf](/docs/components/highlight)",
-    "[Horizontal Rule Element](/docs/components/horizontal-rule)",
-    "[Image Element](/docs/components/media-image)",
-    "[Ink Kit](/docs/components/ink)",
-    "[Keyboard Input Leaf](/docs/components/kbd)",
-    "[Lint](/docs/components/lint)",
-    "[List](/docs/components/block-list)",
-    "[Media Audio Element](/docs/components/media-audio)",
-    "[Media Embed Element](/docs/components/media-embed)",
-    "[Media File Element](/docs/components/media-file)",
-    "[Media Preview Dialog](/docs/components/media-preview-dialog)",
-    "[Media Video Element](/docs/components/media-video)",
-    "[Mention Nodes](/docs/components/mention)",
     "[Paragraph Element](/docs/components/paragraph)",
     "[Records & Ledger](/docs/components/records)",
-    "[Reference](/docs/components/reference)",
-    "[Slash Input Element](/docs/components/slash)",
-    "[Suggestion UI](/docs/components/suggestion)",
-    "[Table Element](/docs/components/table)",
-    "[TOC Element](/docs/components/toc)",
     "---API---",
     "[Overview](/docs/api)",
     "[Plate](/docs/api/plate)",
@@ -776,21 +733,11 @@
       "/docs/docx": {
         "titleCn": "DOCX"
       },
-      "/docs/components": {
-        "title": "Components",
-        "titleCn": "组件"
-      },
-      "/docs/components/ai-menu": {
-        "titleCn": "AI Menu"
-      },
       "/docs/components/block-menu": {
         "titleCn": "Block Menu"
       },
       "/docs/components/caption": {
         "titleCn": "Caption"
-      },
-      "/docs/components/dnd": {
-        "titleCn": "Drag and Drop"
       },
       "/docs/components/editor": {
         "titleCn": "Editor"
@@ -798,29 +745,14 @@
       "/docs/components/select-editor": {
         "titleCn": "Select Editor"
       },
-      "/docs/components/prompt-editor": {
-        "titleCn": "Prompt Editor"
-      },
       "/docs/components/fixed-toolbar": {
         "titleCn": "Fixed Toolbar"
       },
       "/docs/components/floating-toolbar": {
         "titleCn": "Floating Toolbar"
       },
-      "/docs/components/copilot": {
-        "titleCn": "Copilot"
-      },
       "/docs/components/inline-combobox": {
         "titleCn": "Inline Combobox"
-      },
-      "/docs/components/link": {
-        "titleCn": "Link"
-      },
-      "/docs/components/media-toolbar": {
-        "titleCn": "Media Toolbar"
-      },
-      "/docs/components/media": {
-        "titleCn": "Media"
       },
       "/docs/components/resize-handle": {
         "titleCn": "Resize Handle"
@@ -828,103 +760,8 @@
       "/docs/components/remote-cursor-overlay": {
         "titleCn": "Remote Cursor Overlay"
       },
-      "/docs/components/toolbar": {
-        "titleCn": "Toolbar"
-      },
-      "/docs/components/ai": {
-        "titleCn": "AI"
-      },
-      "/docs/components/block-list": {
-        "titleCn": "List"
-      },
-      "/docs/components/blockquote": {
-        "titleCn": "Blockquote"
-      },
-      "/docs/components/callout": {
-        "titleCn": "Callout"
-      },
-      "/docs/components/code-block": {
-        "titleCn": "Code Block"
-      },
-      "/docs/components/code": {
-        "titleCn": "Code"
-      },
-      "/docs/components/column": {
-        "titleCn": "Column"
-      },
-      "/docs/components/comment": {
-        "title": "Comments UI",
-        "titleCn": "Comments UI"
-      },
-      "/docs/components/suggestion": {
-        "title": "Suggestion",
-        "titleCn": "Suggestion"
-      },
-      "/docs/components/date": {
-        "titleCn": "Date"
-      },
-      "/docs/components/math": {
-        "titleCn": "Math"
-      },
-      "/docs/components/emoji": {
-        "titleCn": "Emoji"
-      },
-      "/docs/components/footnote": {
-        "titleCn": "Footnote"
-      },
-      "/docs/components/heading": {
-        "titleCn": "Heading"
-      },
-      "/docs/components/highlight": {
-        "titleCn": "Highlight"
-      },
-      "/docs/components/horizontal-rule": {
-        "titleCn": "Horizontal Rule"
-      },
-      "/docs/components/media-image": {
-        "titleCn": "Media Image"
-      },
-      "/docs/components/media-preview-dialog": {
-        "titleCn": "Media Preview Dialog"
-      },
-      "/docs/components/kbd": {
-        "titleCn": "Keyboard Input"
-      },
-      "/docs/components/media-audio": {
-        "titleCn": "Media Audio"
-      },
-      "/docs/components/media-embed": {
-        "titleCn": "Media Embed"
-      },
-      "/docs/components/media-file": {
-        "titleCn": "Media File"
-      },
-      "/docs/components/media-video": {
-        "titleCn": "Media Video"
-      },
-      "/docs/components/mention": {
-        "titleCn": "Mention"
-      },
       "/docs/components/paragraph": {
         "titleCn": "Paragraph"
-      },
-      "/docs/components/find": {
-        "titleCn": "查找"
-      },
-      "/docs/components/lint": {
-        "titleCn": "文本检查"
-      },
-      "/docs/components/slash": {
-        "titleCn": "Slash Command"
-      },
-      "/docs/components/table": {
-        "titleCn": "Table"
-      },
-      "/docs/components/toc": {
-        "titleCn": "Table of Contents"
-      },
-      "/docs/components/details": {
-        "titleCn": "详细信息"
       },
       "/docs/api": {
         "title": "Overview",
@@ -1093,7 +930,6 @@
       "Building Plugins": "构建插件",
       "Collaboration": "协作",
       "Collaboration & Review": "协作与审阅",
-      "Components": "组件",
       "Core Concepts": "核心概念",
       "Document API": "文档 API",
       "Editor Behavior": "编辑器行为",
@@ -1104,7 +940,6 @@
       "Guides": "指南",
       "Inline": "行内元素",
       "Marks & Styles": "标记与样式",
-      "Node Components": "节点组件",
       "Overview": "概览",
       "Plate Business": "Plate Business",
       "Plugins": "插件",
@@ -1113,7 +948,8 @@
       "Serializing": "序列化",
       "Testing & Debugging": "测试与调试",
       "Visual & Canvas": "可视化与画布",
-      "Workspace": "工作区"
+      "Workspace": "工作区",
+      "UI Primitives": "UI 原语"
     }
   }
 }

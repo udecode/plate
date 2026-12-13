@@ -144,8 +144,7 @@ export function slugToCategory(slug?: string[]): DocsCategory {
   const path = normalizeDocsHref(`/docs/${slug?.join('/') || ''}`);
 
   if (name === 'examples') return 'example';
-  if (name === 'components') return 'component';
-  if (name === 'plugins') return 'plugin';
+  if (name === 'components' || name === 'plugins') return 'plugin';
   if (name === 'api') return 'api';
   if (navGroupsHaveHref(getDocsCategoryGroups('plugin'), path)) {
     return 'plugin';

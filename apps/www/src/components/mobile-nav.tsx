@@ -24,7 +24,7 @@ import type { SidebarNavItem } from '@/types/nav';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 const ABSOLUTE_HREF_REGEX = /^[a-z][a-z\d+\-.]*:/i;
-const FLATTEN_SECTIONS = new Set(['Components', 'Node Components']);
+const FLATTEN_SECTIONS = new Set<string>();
 
 const i18n = {
   cn: {

@@ -1,9 +1,6 @@
 ---
 title: Blockquote
 description: Container blockquotes with Markdown shortcuts, nested content, and lift commands.
-docs:
-  - route: /docs/components/blockquote
-    title: Blockquote Element
 ---
 
 <ComponentPreview name="basic-blocks-demo" caption="Type > followed by a space or click Blockquote in the toolbar to toggle a blockquote." />
@@ -30,7 +27,7 @@ The fastest way to add the blockquote plugin is with the `BasicBlocksKit`, which
 
 <ComponentSource name="basic-blocks" />
 
-- [`BlockquoteElement`](/docs/components/blockquote): Renders blockquote elements.
+- [`BlockquoteElement`](#components): Renders blockquote elements.
 
 ### Add kit
 
@@ -99,7 +96,7 @@ const editor = createEditor({
 });
 ```
 
-- `.configure({ component })`: Assigns [`BlockquoteElement`](/docs/components/blockquote) to render blockquote elements.
+- `.configure({ component })`: Assigns [`BlockquoteElement`](#components) to render blockquote elements.
 - `inputRules`: Registers `BlockquoteRules.markdown()` for the `> ` block-start rule.
 - `shortcuts.toggle`: Dispatches `editor.plugin(BlockquotePlugin).update.toggle()`.
 
@@ -186,3 +183,13 @@ tables. Returns `true` when at least one block lifted.
 ```tsx
 editor.plugin(BlockquotePlugin).update.untab();
 ```
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/blockquote
+```
+
+<ComponentProps name="blockquote" />

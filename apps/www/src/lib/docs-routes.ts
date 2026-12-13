@@ -4,6 +4,50 @@ const MDX_EXTENSION_REGEX = /\.mdx$/;
 const CN_EXTENSION_REGEX = /\.cn$/;
 const ROUTE_GROUP_REGEX = /^\(.+\)$/;
 
+export const RETIRED_COMPONENT_DOC_NAMES = new Set([
+  'ai',
+  'ai-menu',
+  'block-list',
+  'blockquote',
+  'board',
+  'callout',
+  'code',
+  'code-block',
+  'column',
+  'comment',
+  'copilot',
+  'date',
+  'details',
+  'dnd',
+  'emoji',
+  'find',
+  'footnote',
+  'heading',
+  'highlight',
+  'horizontal-rule',
+  'ink',
+  'kbd',
+  'link',
+  'lint',
+  'math',
+  'media',
+  'media-audio',
+  'media-embed',
+  'media-file',
+  'media-image',
+  'media-preview-dialog',
+  'media-toolbar',
+  'media-video',
+  'mention',
+  'prompt-editor',
+  'reference',
+  'slash',
+  'suggestion',
+  'table',
+  'toc',
+  'toolbar',
+]);
+
 /**
  * The docs URL a `content/docs` source path renders at, such as
  * `(plugins)/(functionality)/lint.cn.mdx` at `/cn/docs/lint`.
@@ -24,7 +68,11 @@ export function sourcePathToDocsRoute(sourcePath: string) {
 }
 
 export function hasComponentDocsPage(
-  item: Pick<RegistryItem, 'meta' | 'type'>
+  item: Pick<RegistryItem, 'meta' | 'name' | 'type'>
 ) {
-  return item.type === 'registry:component' && item.meta?.registry !== false;
+  return (
+    item.type === 'registry:component' &&
+    item.meta?.registry !== false &&
+    !RETIRED_COMPONENT_DOC_NAMES.has(item.name)
+  );
 }

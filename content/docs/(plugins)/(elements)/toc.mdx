@@ -36,7 +36,7 @@ The fastest way to add table of contents functionality is with the `TocKit`, whi
 
 <ComponentSource name="toc" />
 
-- [`TocElement`](/docs/components/toc): Renders table of contents elements.
+- [`TocElement`](#components): Renders table of contents elements.
 
 ### Add kit
 
@@ -106,7 +106,7 @@ const editor = createEditor({
 });
 ```
 
-- `.configure({ component })`: Assigns [`TocElement`](/docs/components/toc) to render table of contents elements.
+- `.configure({ component })`: Assigns [`TocElement`](#components) to render table of contents elements.
 - `TocElement.topOffset`: Sets the top offset when scrolling to headings.
 - `TocElement.isScroll`: Enables scrolling behavior to headings.
 
@@ -303,7 +303,7 @@ editor.plugin(BaseTocPlugin).update.insert();
 
 ## Registry UI
 
-The copied [`toc`](/docs/components/toc) component owns scrolling and
+The copied [`toc`](#components) component owns scrolling and
 navigation feedback. Keep those product-facing interaction choices beside the
 renderer; the package plugin owns heading discovery through
 `editor.plugin(TocPlugin).read.headings()`.
@@ -313,6 +313,16 @@ subtabs with per-tab heading outlines, `?tab=` deep links, independent Pageless
 or Paged layouts, and scoped Markdown or HTML exports, install the copied
 `@plate/document-tabs` registry component (`document-tabs-demo`).
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/toc
+```
+
+<ComponentProps name="toc" />
 ## Pro and Business
 
 Install [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for a self-hosted Cloudflare Worker and D1

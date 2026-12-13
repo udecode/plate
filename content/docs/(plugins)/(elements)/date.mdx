@@ -1,9 +1,6 @@
 ---
 title: Date
 description: Inline void date elements with one authored string value.
-docs:
-  - route: /docs/components/date
-    title: Date Element
 ---
 
 Date adds inline void elements that display a date label inside text. One required `value` preserves either a canonical `YYYY-MM-DD` date or authored text such as `sometime next week`.
@@ -211,3 +208,13 @@ DOCX export writes `node.value` as plain inline text.
 | `formatDateValue(date)` | `platejs/date` | Formats a `Date` object's local day as `YYYY-MM-DD`. |
 | `parseCanonicalDateValue(value)` | `platejs/date` | Returns a `Date` for a valid `YYYY-MM-DD` day, or `undefined`. |
 | `DateElement` | `platejs/date` | Element shape with one required `value`. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/date
+```
+
+<ComponentProps name="date" />

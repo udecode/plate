@@ -4,8 +4,6 @@ description: Inline markable void mentions completed from text typed after a tri
 docs:
   - route: /docs/combobox
     title: Combobox
-  - route: /docs/components/mention
-    title: Mention Nodes
   - route: /docs/components/inline-combobox
     title: Inline Combobox
   - route: /docs/prompt-editor
@@ -204,6 +202,16 @@ Exports with a fixed `@` prefix (`@${label ?? ref}`). DOCX export carries instal
 | `useCombobox` | `platejs/combobox/react` | Opens the popup on a typed `@` and completes the query. |
 | `inline-combobox` | Copied registry UI | Handles the listbox and keyboard navigation for the mention popup, and exports the `rankOptions` that orders its items. |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/mention
+```
+
+<ComponentProps name="mention" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for multi-source `@` context registries and server-side `<mention>` XML context expansion. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed context-chip ACLs and redaction before model calls. See [Pricing](/pricing).

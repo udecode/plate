@@ -4,8 +4,6 @@ description: Add inline code formatting.
 docs:
   - route: /docs/basic-marks
     title: Basic Marks
-  - route: /docs/components/code
-    title: Code Leaf
   - route: /docs/components/mark-toolbar-button
     title: Mark Toolbar Button
   - route: /docs/code-block
@@ -142,3 +140,13 @@ The package owns inline code semantics. The registry owns visual styling and too
 | `tx.code.toggle()` | `platejs` | Toggles the inline code mark at the selection. |
 | `CodeLeaf` | Registry UI | Styled client inline code leaf. |
 | `CodeLeafStatic` | Registry UI | Styled static inline code leaf. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/code
+```
+
+<ComponentProps name="code" />

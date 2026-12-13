@@ -4,8 +4,6 @@ description: Insert blocks and run editor actions from an inline slash menu.
 docs:
   - route: /docs/combobox
     title: Combobox
-  - route: /docs/components/slash
-    title: Slash Nodes
 ---
 
 <ComponentPreview name="slash-command-demo" caption="Type / in any paragraph to open the slash menu, filter commands, and insert blocks." />
@@ -31,7 +29,7 @@ The fastest way to add slash command functionality is with the `SlashKit`, which
 
 <ComponentSource name="slash" />
 
-- [`SlashCombobox`](/docs/components/slash): Renders the slash command popup with predefined options
+- [`SlashCombobox`](#components): Renders the slash command popup with predefined options
 
 ### Add kit
 
@@ -204,6 +202,16 @@ Available options include:
 | `SlashKit` | `slash` registry | Single-element kit containing `SlashPlugin`. |
 | `SlashCombobox` | `slash` registry | The slash menu, passing `trigger="/"` to `InlineCombobox`, built from the file's `groups` list merged with the plugin's `items`. Edit `groups` to remove or reorder built-in options. While you type, the menu lists matches best first and keeps list order only between equal matches. |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/slash
+```
+
+<ComponentProps name="slash" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for validated parameterized command orchestration, [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated slash-command browser proofs, and the `Plate Space` and `Paper` flagship templates. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-side command allowlists. See [Pricing](/pricing).

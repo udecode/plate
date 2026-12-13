@@ -2,8 +2,6 @@
 title: Heading
 description: One semantic heading element with levels 1 through 6.
 docs:
-  - route: /docs/components/heading
-    title: Heading Element
   - route: /docs/basic-blocks
     title: Basic Blocks
 ---
@@ -108,3 +106,13 @@ editor.plugin(HeadingPlugin).read.canSetLevel(2);
 | `HeadingPluginState` | Configurable state (`{ levels: readonly HeadingLevel[] }`, default `[1, 2, 3, 4, 5, 6]`). |
 | `HeadingRules.markdown()` | One block-start rule for `# ` through `###### ` honoring `initialState.levels`. |
 | `HeadingLevel` | `1`, `2`, `3`, `4`, `5`, or `6`. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/heading
+```
+
+<ComponentProps name="heading" />

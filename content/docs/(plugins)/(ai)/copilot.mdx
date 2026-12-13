@@ -1,9 +1,6 @@
 ---
 title: Copilot
 description: Streaming inline AI text completions with rich ghost text.
-docs:
-  - route: /docs/components/copilot
-    title: Ghost Text
 ---
 
 <ComponentPreview name="copilot-demo" caption="Press Ctrl+Space or type a trailing space to stream inline ghost text, then press Tab to accept." />
@@ -34,7 +31,7 @@ The fastest way to add Copilot is with `CopilotKit`, which includes a configured
 
 <ComponentSource name="copilot" />
 
-- [`GhostText`](/docs/components/copilot): Renders parsed inline ghost nodes after the caret without interfering with editable DOM nodes.
+- [`GhostText`](#components): Renders parsed inline ghost nodes after the caret without interfering with editable DOM nodes.
 
 ### Add kit
 
@@ -669,6 +666,16 @@ Imported from `platejs/react`. React hook backed by `useSyncExternalStore` that 
 
 Imported from `platejs/react`. React hook that returns the `SpeculativeLaneSnapshot` for `id` on the active context editor or an explicit `editor`, or `null` when absent.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/copilot
+```
+
+<ComponentProps name="copilot" />
 ## Pro and Business
 
 Plate Pro ships the `Plate Space` and `Paper` flagship templates with Copilot wired alongside inline AI editing, real-time sync, and self-host deploy skills (`plate-deploy-cloudflare`, `plate-deploy-vercel`). See [Pricing](/pricing).

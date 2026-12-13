@@ -4,8 +4,6 @@ description: Style keyboard shortcuts and key names.
 docs:
   - route: /docs/basic-marks
     title: Basic Marks
-  - route: /docs/components/kbd
-    title: Keyboard Input Leaf
   - route: /docs/components/more-toolbar-button
     title: More Toolbar Button
 ---
@@ -131,3 +129,13 @@ The package owns the mark. The registry owns keycap styling and toolbar placemen
 | `tx.kbd.toggle()` | `platejs` | Toggles the keyboard-input mark at the selection. |
 | `KbdLeaf` | Registry UI | Styled client keyboard-input leaf. |
 | `KbdLeafStatic` | Registry UI | Styled static keyboard-input leaf. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/kbd
+```
+
+<ComponentProps name="kbd" />

@@ -2,22 +2,8 @@
 title: Media
 description: Embed and manage images, videos, audio, files, and external embeds.
 docs:
-  - route: /docs/components/media-image
-    title: Image Element
-  - route: /docs/components/media-video
-    title: Video Element
-  - route: /docs/components/media-audio
-    title: Audio Element
-  - route: /docs/components/media-file
-    title: File Element
-  - route: /docs/components/media-embed
-    title: Media Embed Element
-  - route: /docs/components/media-toolbar
-    title: Media Popover
   - route: /docs/upload
     title: Upload Files
-  - route: /docs/components/media
-    title: Media Kit
   - route: /docs/components/media-toolbar-button
     title: Media Toolbar Button
 ---
@@ -82,13 +68,13 @@ and upload controls; `MediaKit` owns completed media.
 <ComponentSource name="media" />
 <ComponentSource name="upload" />
 
-- [`ImageElement`](/docs/components/media-image): Renders image elements.
-- [`VideoElement`](/docs/components/media-video): Renders video elements.
-- [`AudioElement`](/docs/components/media-audio): Renders audio elements.
-- [`FileElement`](/docs/components/media-file): Renders file elements.
-- [`MediaEmbedElement`](/docs/components/media-embed): Renders embedded media.
+- [`ImageElement`](#components): Renders image elements.
+- [`VideoElement`](#components): Renders video elements.
+- [`AudioElement`](#components): Renders audio elements.
+- [`FileElement`](#components): Renders file elements.
+- [`MediaEmbedElement`](#components): Renders embedded media.
 - [`UploadElement`](/docs/upload): Renders UploadKit's unbound, uploading, and failed draft slots.
-- [`MediaPreviewDialog`](/docs/components/media-preview-dialog): Provides view-scoped full-screen image preview (`MediaPreviewPlugin`).
+- [`MediaPreviewDialog`](#components): Provides view-scoped full-screen image preview (`MediaPreviewPlugin`).
 - `MediaUrlDialog`: Provides view-scoped URL insertion (`MediaUrlPlugin`) for toolbar buttons and slash commands.
 
 ### Add kit
@@ -691,6 +677,30 @@ export type ParsedMediaEmbed =
     };
 ```
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/media @plate/media-audio @plate/media-embed @plate/media-file @plate/media-image @plate/media-preview-dialog @plate/media-toolbar @plate/media-video
+```
+
+<ComponentProps name="media" />
+
+<ComponentProps name="media-audio" />
+
+<ComponentProps name="media-embed" />
+
+<ComponentProps name="media-file" />
+
+<ComponentProps name="media-image" />
+
+<ComponentProps name="media-preview-dialog" />
+
+<ComponentProps name="media-toolbar" />
+
+<ComponentProps name="media-video" />
 ## Pro and Business
 
 Plate Pro includes Cloudflare R2 media uploads in the `Plate Space` and `Paper` flagship templates, the [`@plate-pro/doc-voice`](/docs/pro/slices/doc-voice) Worker for audience-isolated document audio overviews and WebVTT sync, and the `plate-deploy-cloudflare` skill. Plate Business adds [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf), [`@plate-business/security-kernel`](/docs/business/security-kernel) (including SSRF-hardened media guards and pre-TTS document audio redaction), and [`plate verify --suite doc-audio`](/docs/business/verify). See [Pricing](/pricing).

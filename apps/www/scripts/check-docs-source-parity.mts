@@ -12,6 +12,10 @@ import {
   replaceMdxPrimitives,
   replaceReferenceTags,
 } from '@/lib/docs-markdown';
+import {
+  type DocsCategory,
+  getDocsCategoryGroups,
+} from '@/lib/docs-nav-metadata';
 import { hasComponentDocsPage, sourcePathToDocsRoute } from '@/lib/docs-routes';
 import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -61,7 +65,6 @@ const registry = getRegistryMetadata();
 
 const appOnlyDocsRoutes = new Set([
   '/docs/api',
-  '/docs/components',
   '/docs/examples',
   '/docs/examples/server-side',
   '/docs/examples/html-export',
@@ -345,6 +348,20 @@ async function checkDocsAnchors(sourcePaths: string[]) {
       getDocsAnchors(source),
     ])
   );
+  const appOnlyAnchorsByRoute = new Map<string, Set<string>>();
+  for (const [route, category] of [
+    ['/docs/api', 'api'],
+    ['/docs/examples', 'example'],
+    ['/docs/plugins', 'plugin'],
+  ] as ReadonlyArray<[string, DocsCategory]>) {
+    const anchors = new Set(
+      getDocsCategoryGroups(category)
+        .map((group) => group.title?.toLowerCase().replaceAll(' ', '-'))
+        .filter((id): id is string => Boolean(id))
+    );
+    appOnlyAnchorsByRoute.set(route, anchors);
+    appOnlyAnchorsByRoute.set(`/cn${route}`, anchors);
+  }
   const resolveRouteWithEnglishFallback = (route: string) =>
     sourcePathByRoute.get(route) ??
     sourcePathByRoute.get(route.replace(CN_DOCS_PREFIX_REGEX, ''));
@@ -360,6 +377,17 @@ async function checkDocsAnchors(sourcePaths: string[]) {
         const link = `${href}#${encodedAnchor}`;
         const anchor = decodeURIComponent(encodedAnchor);
         const route = normalizeDocsHref(href);
+        const appOnlyAnchors = href
+          ? appOnlyAnchorsByRoute.get(route)
+          : undefined;
+        if (appOnlyAnchors) {
+          if (!appOnlyAnchors.has(anchor)) {
+            errors.push(
+              `${sourcePath}:${index + 1}: ${link} has no #${anchor} on ${route}`
+            );
+          }
+          continue;
+        }
         const targetPath = href
           ? resolveRouteWithEnglishFallback(route)
           : sourcePath;
@@ -472,7 +500,7 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
   for (const requiredHref of [
     '/docs/collaboration',
     '/docs/ai-agents',
-    '/docs/components',
+    '/docs/components/editor',
     '/docs/table',
     '/docs/lock',
     '/docs/markdown',

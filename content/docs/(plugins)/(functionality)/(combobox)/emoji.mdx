@@ -4,8 +4,6 @@ description: Inline emoji search and toolbar emoji picking.
 docs:
   - route: /docs/combobox
     title: Combobox
-  - route: /docs/components/emoji
-    title: Emoji Combobox
   - route: /docs/components/emoji-toolbar-button
     title: Emoji Toolbar Button
 ---
@@ -229,3 +227,13 @@ Launch 🔥 soon
 | `resolveEmojiData` | `emoji-data` registry | frimousse data source for pickers, shared with the popup. |
 | `EmojiPicker` | `emoji-picker` registry UI | Popover picker; props are the trigger child and `onEmojiSelect(emoji)`. |
 | `EmojiToolbarButton` | `emoji-toolbar-button` registry UI | Toolbar trigger that inserts the picked emoji at the selection. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/emoji
+```
+
+<ComponentProps name="emoji" />

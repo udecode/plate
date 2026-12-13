@@ -5,13 +5,7 @@ import {
 } from '@/lib/docs-nav-helpers';
 import type { SidebarNavItem } from '@/types/nav';
 
-export type DocsSidebarLane =
-  | 'api'
-  | 'components'
-  | 'docs'
-  | 'plite'
-  | 'plugins'
-  | 'pro';
+export type DocsSidebarLane = 'api' | 'docs' | 'plite' | 'plugins' | 'pro';
 
 export type DocsSidebarRoot = {
   href: string;
@@ -37,7 +31,6 @@ const LANE_TO_CATEGORY: Record<
   DocsCategory
 > = {
   api: 'api',
-  components: 'component',
   docs: 'guide',
   plugins: 'plugin',
 };
@@ -105,7 +98,7 @@ function detectMainLane(
   pathname: string
 ): Exclude<DocsSidebarLane, 'plite' | 'pro'> {
   if (isUnder(pathname, '/docs/api')) return 'api';
-  if (isUnder(pathname, '/docs/components')) return 'components';
+  if (isUnder(pathname, '/docs/components')) return 'plugins';
   if (isUnder(pathname, '/docs/plugins')) return 'plugins';
 
   for (const section of sections) {
@@ -113,7 +106,6 @@ function detectMainLane(
 
     const category = getSidebarSectionCategory(section.title);
     if (category === 'plugin') return 'plugins';
-    if (category === 'component') return 'components';
     if (category === 'api') return 'api';
   }
 

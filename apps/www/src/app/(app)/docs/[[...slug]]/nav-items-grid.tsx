@@ -31,12 +31,6 @@ const CATEGORY_HEADERS: Record<
     title: 'API',
     titleCn: 'API',
   },
-  component: {
-    description: 'Browse copied Plate UI registry components.',
-    descriptionCn: '浏览可复制的 Plate UI 组件。',
-    title: 'Components',
-    titleCn: '组件',
-  },
   example: {
     description: 'Browse runnable Plate integration examples.',
     descriptionCn: '浏览可运行的 Plate 集成示例。',
@@ -44,8 +38,8 @@ const CATEGORY_HEADERS: Record<
     titleCn: '示例',
   },
   plugin: {
-    description: 'Browse headless editor plugins and behaviors.',
-    descriptionCn: '浏览无头编辑器功能与行为插件。',
+    description: 'Browse editor plugins, behaviors, and UI primitives.',
+    descriptionCn: '浏览编辑器功能插件与 UI 原语。',
     title: 'Plugins',
     titleCn: '插件',
   },
@@ -53,7 +47,6 @@ const CATEGORY_HEADERS: Record<
 
 const CATEGORY_INDEX_HREFS = new Set([
   '/docs/api',
-  '/docs/components',
   '/docs/examples',
   '/docs/plugins',
 ]);

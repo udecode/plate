@@ -1,9 +1,6 @@
 ---
 title: Board
 description: Create whiteboard blocks with notes, free text, shapes, pictures, arrows, frames, and pen lines.
-docs:
-  - route: /docs/components/board
-    title: Board Element
 ---
 
 <ComponentPreview name="board-demo" caption="Add notes, shapes, arrows, and frames on the whiteboard block; drag items and edit note text inline." />
@@ -737,6 +734,16 @@ The image shape, `boardImage`: an object block that holds at most one `image` el
 | `BoardArrowPath`, `BoardArrowhead`, `BoardArrowLabel` | `platejs/board/react` | Draw an arrow inside its `BoardShape`. `BoardArrowPath` is an SVG `path` whose `d` runs between the arrow's ends. `BoardArrowhead` is an SVG `g` that draws its children at the arrow's end, turned so that the positive x axis points along the arrow. It sets its own `transform` and `display`, so style the head through its children. `BoardArrowLabel` is an absolutely positioned `div` that holds the arrow's text, centered on the arrow's middle. It sets its own `left` and `top`, and a `style` can override its `position` and the `translate` that centers it. All three follow a moved, dragged, or resized shape, or a growing note or free text, without a render of the arrow. An arrow's `BoardShape` is an empty box at the board's origin, and `d` is in board coordinates. So draw the path and the head in a 1 by 1 `svg`, because Firefox draws nothing in an `svg` of zero size. Give that `svg` visible overflow and `pointer-events: none`, and put it inside an element with `contentEditable={false}`. A press picks an arrow only when it lands on one of the arrow's elements, so give one path `pointerEvents="stroke"`, such as a wide transparent `BoardArrowPath`. Until the arrow has a drawing, the path has no `d` and the head and the label are hidden. Each throws outside an arrow's `BoardShape`. |
 | `useStrokePath(element)` | `platejs/board/react` | The drawn path of a pen line in a mounted board. It returns the `BoardStrokePath` that `strokePath(id)` reads, or `undefined` when the element is not a pen line of that board. |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/board
+```
+
+<ComponentProps name="board" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/board-workspace`](/docs/pro/slices/board-workspace), a copy-owned visual canvas workspace combining `BaseBoardPlugin`, all seven shape plugins, `AuthoredPlugin`, confined headless and `SyncServer` board-agent tools (`board_read`, `board_edit` with `$ref` batch ops and propose-only mode), and ephemeral spatial canvas overlay projection (`board-agent-overlay`) wired for real-time sync with [`@plate-pro/collab-do`](/docs/pro/slices/collab-do). See [Pricing](/pricing).

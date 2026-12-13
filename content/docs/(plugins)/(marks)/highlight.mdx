@@ -4,8 +4,6 @@ description: Add marked inline text.
 docs:
   - route: /docs/basic-marks
     title: Basic Marks
-  - route: /docs/components/highlight
-    title: Highlight Leaf
   - route: /docs/components/mark-toolbar-button
     title: Mark Toolbar Button
   - route: /docs/find
@@ -143,3 +141,13 @@ The package owns the mark. The registry owns highlight color and toolbar placeme
 | `tx.highlight.toggle()` | `platejs` | Toggles the highlight mark at the selection. |
 | `HighlightLeaf` | Registry UI | Styled client highlight leaf. |
 | `HighlightLeafStatic` | Registry UI | Styled static highlight leaf. |
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/highlight
+```
+
+<ComponentProps name="highlight" />

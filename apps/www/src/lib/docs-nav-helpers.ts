@@ -2,7 +2,7 @@ import type { SidebarNavItem } from '@/types/nav';
 
 const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
 
-export type DocsCategory = 'api' | 'component' | 'example' | 'guide' | 'plugin';
+export type DocsCategory = 'api' | 'example' | 'guide' | 'plugin';
 
 const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   AI: 'plugin',
@@ -10,7 +10,6 @@ const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   Blocks: 'plugin',
   'Building Plugins': 'guide',
   'Collaboration & Review': 'plugin',
-  Components: 'component',
   'Core Concepts': 'guide',
   'Document API': 'api',
   'Editor Behavior': 'plugin',
@@ -20,12 +19,12 @@ const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   Guides: 'guide',
   Inline: 'plugin',
   'Marks & Styles': 'plugin',
-  'Node Components': 'component',
   Overview: 'guide',
   Plugins: 'plugin',
   'Pro & Business': 'guide',
   Serializing: 'plugin',
   'Testing & Debugging': 'guide',
+  'UI Primitives': 'plugin',
   'Visual & Canvas': 'plugin',
 };
 
@@ -79,7 +78,6 @@ export function getLocalizedNavTitle(
 export function isDocsCategory(value: string): value is DocsCategory {
   return (
     value === 'api' ||
-    value === 'component' ||
     value === 'example' ||
     value === 'guide' ||
     value === 'plugin'

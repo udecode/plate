@@ -2,10 +2,6 @@
 title: Link
 description: Insert, edit, and validate hyperlinks with floating toolbar controls.
 docs:
-  - route: /docs/components/link
-    title: Link Element
-  - route: /docs/components/link
-    title: Link Floating Toolbar
   - route: /docs/components/link-toolbar-button
     title: Link Toolbar Button
 ---
@@ -33,8 +29,8 @@ Install `LinkKit` to get pre-configured `linkPlugin`, floating toolbar UI, autol
 
 <ComponentSource name="link" />
 
-- [`LinkElement`](/docs/components/link): Renders link elements with `Cmd/Ctrl+click` navigation.
-- [`LinkFloatingToolbar`](/docs/components/link): Provides the link view popover (URL preview, copy, edit, remove) and edit/insert form.
+- [`LinkElement`](#components): Renders link elements with `Cmd/Ctrl+click` navigation.
+- [`LinkFloatingToolbar`](#components): Provides the link view popover (URL preview, copy, edit, remove) and edit/insert form.
 
 ### Add kit
 
@@ -104,8 +100,8 @@ const editor = createEditor({
 });
 ```
 
-- `slots.caret`: Renders [`LinkFloatingToolbar`](/docs/components/link) after the editable area on the view that holds the caret.
-- `.configure({ component: LinkElement })`: Renders link elements with [`LinkElement`](/docs/components/link).
+- `slots.caret`: Renders [`LinkFloatingToolbar`](#components) after the editable area on the view that holds the caret.
+- `.configure({ component: LinkElement })`: Renders link elements with [`LinkElement`](#components).
 
 ### Input rules
 
@@ -307,6 +303,16 @@ link.api.submit();
 link.api.unlink();
 ```
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/link
+```
+
+<ComponentProps name="link" />
 ## Pro and Business
 
 For cross-document links that survive page renames, Plate Pro ships [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) with a D1 and in-memory backlink index, cycle-guarded transclusion, and workspace citation drift checks alongside the `Plate Space` and `Paper` flagship templates.

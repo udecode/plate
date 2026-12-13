@@ -2,8 +2,6 @@
 title: Callout
 description: Highlight important information or notes inside styled callout blocks.
 docs:
-  - route: /docs/components/callout
-    title: Callout Element
   - route: /docs/components/procedure-runner
     title: Procedure Runner
   - route: /pricing
@@ -102,7 +100,7 @@ The fastest way to add the callout plugin is with the `CalloutKit`, which includ
 
 <ComponentSource name="callout" />
 
-- [`CalloutElement`](/docs/components/callout): Renders callout elements.
+- [`CalloutElement`](#components): Renders callout elements.
 
 ### Add kit
 
@@ -165,7 +163,7 @@ const editor = createEditor({
 });
 ```
 
-- `component`: Assigns [`CalloutElement`](/docs/components/callout) to render callout elements.
+- `component`: Assigns [`CalloutElement`](#components) to render callout elements.
 
 </Steps>
 
@@ -237,6 +235,16 @@ import type { CalloutAction, CalloutElement } from 'platejs/callout';
 | `confirm` | `string` *(optional)* | Optional confirmation prompt text shown before running the action (up to 500 characters). |
 | `payload` | `Readonly<Record<string, EditorJsonValue>>` *(optional)* | Optional plain-JSON metadata object (depth up to 6, up to 64 keys, no prototype-polluting keys). |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/callout
+```
+
+<ComponentProps name="callout" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/governance`](/docs/pro/slices/governance) with canonical template and rules SHA-256 revision pinning, Stop-Step DAG enforcement, `platejs/field` branch gating, workflow callout builders, and human and agent run tools. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for server-owned `ProcedureRunStore` persistence (Memory, DO SQLite, Postgres), WORM audit recovery, separation-of-duties sign-offs, and SSRF-safe signed webhooks, verified by `plate verify --suite ai-sandbox`. See [Pricing](/pricing).

@@ -209,6 +209,16 @@ Exports the resolved display text (`alias ?? label ?? ref`) without a prefix. DO
 | `ReferenceWorkspaceProvider`, `createReferenceWorkspaceStore`, `ReferenceElement`, `ReferenceCombobox`, `BacklinksPanel`, `ReferenceKit` | Copied registry UI (`reference`) | Workspace title store, rename-safe inline chip with async hover transclusion card, `[[` combobox, and Backlinks panel. |
 | `ReferenceElementStatic`, `BaseReferenceKit` | Copied registry UI (`reference-static`) | Server-safe static reference renderer and kit. |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/reference
+```
+
+<ComponentProps name="reference" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/workspace-graph`](/docs/pro/slices/workspace-graph) for a location-only D1 and in-memory backlink index with rename safety, a cycle- and node-budgeted transclusion resolver, and a workspace citation drift scanner. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for complete-atom reference redaction, authorized backlinks and transclusion, and hash-chained WORM citation audit logs, verified by `plate verify --suite sync-security`. See [Pricing](/pricing).

@@ -1,9 +1,6 @@
 ---
 title: Find
 description: Search and replace editable text across every content root with transient highlights and keyboard navigation.
-docs:
-  - route: /docs/components/find
-    title: Find Component
 ---
 
 <ComponentPreview name="find-demo" caption="Press Mod+F to search across the document, step through matches, or replace matching text." />
@@ -235,6 +232,16 @@ if (active) revealSearchMatch(active, virtualizer);
 | `Shift+Enter` / `Shift+Mod+G` / `Shift+F3` | Move to the previous result in reading order and scroll to it within the focused presentation (clearing the Find bar when open, and scrolling directly when closed while a query is active). |
 | `Escape` | From the Find bar or a focused editor while the bar is open, select the active match (when writable), close Find, clear the shared query, and focus the active match's root view or originating editable. |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/find
+```
+
+<ComponentProps name="find" />
 ## Pro and Business
 
 In-document Find and Replace stays free under MIT. Plate Pro ships the `Plate Space` and `Paper` flagship templates wiring `FindKit` alongside workspace search. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) wire-level read redaction so restricted sections and document tabs never reach unauthorized clients or their in-document Find index, verified in CI by `plate verify`. See [Pricing](/pricing).

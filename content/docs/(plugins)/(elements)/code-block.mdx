@@ -1,9 +1,6 @@
 ---
 title: Code Block
 description: Render syntax-highlighted code blocks with language selection and line wrapping.
-docs:
-  - route: /docs/components/code-block
-    title: Code Block Element
 ---
 
 <ComponentPreview name="code-block-demo" caption="Type inside the code block, change the language selector, or toggle line wrapping from its toolbar." />
@@ -33,7 +30,7 @@ The fastest way to add code blocks is with `CodeBlockKit`. It composes `CodeBloc
 
 <ComponentSource name="code-block" />
 
-- [`CodeBlockElement`](/docs/components/code-block): Renders code block containers. Its toolbar wraps long lines for that block only; pass `defaultLineWrap` to start wrapped. The wrap state lives in the view and is not stored in the document. `CodeBlockElementStatic` takes `lineWrap` instead.
+- [`CodeBlockElement`](#components): Renders code block containers. Its toolbar wraps long lines for that block only; pass `defaultLineWrap` to start wrapped. The wrap state lives in the view and is not stored in the document. `CodeBlockElementStatic` takes `lineWrap` instead.
 
 ### Add kit
 
@@ -452,7 +449,7 @@ const editor = createEditor({
 ```
 
 - `CodeBlockPlugin.configure({ component })`: Assigns
-  [`CodeBlockElement`](/docs/components/code-block) to render code block
+  [`CodeBlockElement`](#components) to render code block
   containers.
 - `inputRules`: Registers triple-backtick fence rules. `on: 'space'` commits ```` ```ts ```` on Space (revertible with Backspace), `on: 'break'` commits ```` ```ts ```` on Enter (revertible with undo), and `on: 'match'` commits a bare fence on the closing backtick. Pass `normalizeLanguage` to map fence aliases such as `ts` to `typescript`.
 - `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource preloads the 37 common Highlight.js grammars and the browser-safe Python grammar (`py`, `gyp`, `ipython`), and `CodeBlockElement` dynamically loads the 37 remaining picker grammars on demand via `loadCodeBlockLanguage()`. Static rendering (`BaseCodeBlockKit` and `renderStaticHtml`) has no client effect, and non-picker Highlight.js languages (such as `nginx`, `cmake`, `http`, or `properties`) are not lazy-loaded; for synchronous SSR or non-picker languages, pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) to `BaseCodeHighlightPlugin` or `CodeHighlightPlugin`, or call `await loadCodeBlockLanguage(lowlight, language)` on your own `lowlight` instance before `renderStaticHtml`.
@@ -564,6 +561,16 @@ editor.update.codeBlock.selectAll();
 - `tab()` and `untab()` indent or outdent selected physical lines by two spaces.
 - `selectAll()` selects the containing code block.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/code-block
+```
+
+<ComponentProps name="code-block" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for atomic Git and MDX pull-request sync that preserves code fences, languages, and `meta` strings, [`@plate-pro/mcp-apps`](/docs/pro/slices/mcp-apps) for a cross-origin sandbox proxy over HTML, SVG, and SEP-1865 MCP Apps widgets, and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, `.md`, and Typst or CSS `@page` PDF publishing of technical docs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for pre-merge Git/MDX security gates, MCP Apps CSP allowlists and tool-call firewalls, and wire-level redaction, verified in CI by [`plate verify`](/docs/business/verify). See [Pricing](/pricing).

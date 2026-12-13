@@ -103,15 +103,13 @@ function getRegistryStaticParams() {
 }
 
 function getRegistryFile({
-  category,
   slug,
 }: {
-  category: ReturnType<typeof slugToCategory>;
   slug?: string[];
 }) {
   const name = slug?.at(-1);
 
-  if (category === 'component') {
+  if (slug?.[0] === 'components') {
     return {
       docName: name,
       file: componentDocs.find((item) => item.name === name),
@@ -145,8 +143,7 @@ export async function generateDocMetadata(
   } else {
     const resolvedParams = await props.params;
     const slugParam = resolvedParams.slug;
-    const category = slugToCategory(slugParam);
-    const { docName, file } = getRegistryFile({ category, slug: slugParam });
+    const { docName, file } = getRegistryFile({ slug: slugParam });
 
     if (!docName || !file) {
       return {};
@@ -222,8 +219,7 @@ export async function renderDocPage(props: DocPageProps, locale: DocsLocale) {
   const doc = source.getPage(slug ?? [], locale) ?? null;
 
   if (!doc) {
-    const category = slugToCategory(slug);
-    const { docName, file } = getRegistryFile({ category, slug });
+    const { docName, file } = getRegistryFile({ slug });
 
     if (!docName || !file) {
       notFound();
@@ -248,7 +244,6 @@ async function DocPageContent({
 
   if (!doc) {
     const { docName, file } = getRegistryFile({
-      category,
       slug: slugParam,
     });
 

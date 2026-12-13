@@ -4,8 +4,6 @@ description: Add comments to text, reply in threads, and keep them attached as y
 docs:
   - route: /docs/discussion
     title: Discussion
-  - route: /docs/components/comment
-    title: Comment Threads
   - route: /docs/components/comment-toolbar-button
     title: Comment Toolbar Button
 ---
@@ -673,6 +671,16 @@ When building custom range-pinned comment overlays or inline markers, use `useRa
 
 `onSubmit(body)` returns `Promise<CommentMutationResult<string | undefined>>`. Return the awaited durable action's result; the composer clears input only for `status: 'applied'`. It preserves rich input while saving and blocks duplicate submissions. Failed actions retain the draft and display a retry message.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/comment
+```
+
+<ComponentProps name="comment" />
 ## Pro and Business
 
 <TemplateSpotlight id="comment" />

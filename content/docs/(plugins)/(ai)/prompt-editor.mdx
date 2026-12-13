@@ -2,7 +2,7 @@
 title: Prompt Editor
 description: Build chat message inputs with inline @ mention chips, ghost completion, Queue & Steer while streaming, and Quote-to-Composer chips.
 docs:
-  - route: /docs/components/prompt-editor
+  - route: #components
   - route: /docs/mention
     title: Mention
 ---
@@ -381,6 +381,16 @@ prompt.api.submit();
 
 Server-safe helpers in `@/components/editor/prompt-message`. `formatPromptCite` encodes a `PromptCite` as a single-line `<cite href="prompt-cite://v1/…"/>` token stored inline in the prompt string. Before sending a message to an LLM, `expandPromptCitations` replaces inline cite tokens with `[cite-N]` markers and appends a `<citations>` JSON payload separating quoted reference text from user-authored comments. When a message holds no citations, `expandPromptCitations` returns it unchanged.
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/prompt-editor
+```
+
+<ComponentProps name="prompt-editor" />
 ## Pro and Business
 
 <TemplateSpotlight id="prompt-editor" />

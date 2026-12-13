@@ -1,9 +1,6 @@
 ---
 title: Column
 description: Arrange content into resizable multi-column block layouts.
-docs:
-  - route: /docs/components/column
-    title: Column Nodes
 ---
 
 <ComponentPreview name="column-demo" caption="Drag the column divider to resize columns and move or edit blocks across side-by-side columns." />
@@ -29,8 +26,8 @@ The fastest way to add column functionality is with the `ColumnKit`, which inclu
 
 <ComponentSource name="column" />
 
-- [`ColumnGroupElement`](/docs/components/column): Renders column group containers.
-- [`ColumnElement`](/docs/components/column): Renders individual column items.
+- [`ColumnGroupElement`](#components): Renders column group containers.
+- [`ColumnElement`](#components): Renders individual column items.
 
 ### Add kit
 
@@ -94,7 +91,7 @@ const editor = createEditor({
 });
 ```
 
-- `component`: Assigns [`ColumnGroupElement`](/docs/components/column) to render column group containers and [`ColumnElement`](/docs/components/column) to render individual columns.
+- `component`: Assigns [`ColumnGroupElement`](#components) to render column group containers and [`ColumnElement`](#components) to render individual columns.
 
 ### Turn into toolbar button
 
@@ -190,3 +187,13 @@ Pressing Backspace at the start of a column whose only content block is an empty
 `editor.api.transfer.move({ nodes, to: { key, side: 'end' } })` places blocks
 beside a top-level block in a new group, or beside a block in a column as a new
 column of up to five. Adding a column gives it the group's mean flex weight without rewriting sibling widths. See [Build beside a block](/docs/dnd#build-beside-a-block).
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/column
+```
+
+<ComponentProps name="column" />

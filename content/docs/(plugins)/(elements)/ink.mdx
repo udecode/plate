@@ -1,9 +1,6 @@
 ---
 title: Ink
 description: Pen markup over document text and media, always visible across edits and wraps, with 1-tap Send to the document agent for inline suggestions and anchored comments.
-docs:
-  - route: /docs/components/ink
-    title: Ink Kit
 ---
 
 <ComponentPreview name="ink-demo" caption="Watch hand-drawn circles, underlines, highlights, and margin marks reflow live, drag the column edge, or click Send to turn ink into AI suggestions." />
@@ -329,6 +326,16 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 | `createEditorAgent` / `useEditorAgent({ ink: true })` | `platejs/ai`, `platejs/ai/react` | Opts into `<prefix>_read_ink` (`author?`, `roundId?`, `includePrior?`, returning `clusters`, `suggestions`, and pure-JS `svg` when Canvas 2D PNGs are absent, or `code: 'denied'` when `BaseInkPlugin` is uninstalled), `<prefix>_set_ink_digitized` (`roundId?`, `changeIds?`, `threadIds?`), and `<prefix>_comment` (`kind?: 'answer' \| 'note' \| 'question'` and `CommentInvalidReason` errors). Bridges mounted `InkPlugin.api.images` in React and strips raw PNG data URLs from WebMCP tool outputs. |
 | `createSyncServerAgent(server, { ink: true, ... })` | `platejs/ai` | Enables synchronous single-revision `<prefix>_read_ink` (returning pure-JS `svg`, `clusters`, `suggestions`, and `blockRevisions`) and `<prefix>_set_ink_digitized` on an authoritative sync room under `access: 'suggest'` or `'edit'` (edit-only; anchored comments stay client-side until synced comment records land). |
 
+
+## Components
+
+Install the copied UI components for this plugin:
+
+```bash
+npx shadcn@latest add @plate/ink
+```
+
+<ComponentProps name="ink" />
 ## Pro and Business
 
 Plate Pro ships [`@plate-pro/collab-do`](/docs/pro/slices/collab-do) for an end-to-end handwriting annotation and server-side AI review room built on `BaseInkPlugin`, `createSyncServerAgent({ ink: true })`, [`@plate-pro/collab-do`](/docs/pro/slices/collab-do), and a 1-command Cloudflare Worker deploy skill, plus [`@plate-pro/playwright-suite`](/docs/pro/slices/playwright-suite) for automated Ink draw-and-send browser proofs.
