@@ -35,11 +35,13 @@ import {
   PendingCommentComposer,
 } from '@/registry/components/editor/discussion-panel-model';
 import {
+  anchorRectsToEnclosingBlock,
   buildDiscussionMarginStyle,
   buildDiscussionPendingStyle,
   DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH,
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   isDiscussionMarginVariantEligible,
+  resolveEnclosingBlockBounds,
 } from '@/registry/components/editor/discussion-shared';
 import {
   type CommentItem,
@@ -816,6 +818,16 @@ function DiscussionPopover({
     },
     { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
   );
+  const anchorRangeEndKey = useEditorSelector(
+    (current) => {
+      if (!anchorRange) return null;
+
+      const index = threadIndex.areaBlockIndexOf(RangeApi.end(anchorRange));
+
+      return index === undefined ? null : current.key([index]);
+    },
+    { dependsOn: DISCUSSION_DOCUMENT_DEPENDENCIES }
+  );
   const anchorBlockKey = previewHidesRange ? shownTrigger : anchorRangeKey;
   const targetElement = target?.anchor ?? null;
   const measureAnchor = React.useMemo(() => {
@@ -850,13 +862,34 @@ function DiscussionPopover({
             ({ height, width }) => height > 0 || width > 0
           )
         : [];
+      const rangeRect =
+        lines.length === 0 ? domRange?.getBoundingClientRect() : undefined;
+      const paintedRects =
+        lines.length > 0
+          ? lines.reverse()
+          : rangeRect && (rangeRect.height > 0 || rangeRect.width > 0)
+            ? [rangeRect]
+            : [];
 
-      if (lines.length > 0) return lines.reverse();
+      if (paintedRects.length > 0) {
+        if (marginAnchor) return paintedRects;
 
-      const rangeRect = domRange?.getBoundingClientRect();
+        const blockBounds = resolveEnclosingBlockBounds(domRange, {
+          endFallback:
+            root === viewRoot && anchorRangeEndKey
+              ? editor.api.dom.resolveDOMNode(anchorRangeEndKey)
+              : null,
+          startFallback:
+            root === viewRoot && anchorBlockKey
+              ? editor.api.dom.resolveDOMNode(anchorBlockKey)
+              : null,
+        });
 
-      if (rangeRect && (rangeRect.height > 0 || rangeRect.width > 0)) {
-        return [rangeRect];
+        return anchorRectsToEnclosingBlock(
+          paintedRects,
+          blockBounds,
+          editableRef.current?.ownerDocument.defaultView
+        );
       }
 
       const trigger = anchorBlockKey
@@ -898,6 +931,7 @@ function DiscussionPopover({
   }, [
     anchorBlockKey,
     anchorRange,
+    anchorRangeEndKey,
     editableRef,
     editor,
     marginAnchor,

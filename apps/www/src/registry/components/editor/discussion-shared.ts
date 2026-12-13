@@ -1,6 +1,143 @@
 export const DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH = 1200;
 export const DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH = 900;
 export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 284;
+export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
+
+const ENCLOSING_BLOCK_SELECTOR =
+  '[data-editor-node="element"]:not([data-editor-inline])';
+
+const isPaintedRect = (
+  rect: Readonly<{ height: number; width: number }> | null | undefined
+): rect is DOMRectReadOnly =>
+  Boolean(rect && (rect.height > 0 || rect.width > 0));
+
+const resolveEnclosingBlockElement = (
+  node: Node | null | undefined,
+  fallback: Element | null | undefined
+): Element | null => {
+  const element =
+    node && 'nodeType' in node
+      ? node.nodeType === 1
+        ? (node as Element)
+        : node.parentElement
+      : null;
+
+  return element?.closest(ENCLOSING_BLOCK_SELECTOR) ?? fallback ?? null;
+};
+
+/**
+ * Reads the vertical bounds of the enclosing block element(s) for a DOM range
+ * so bottom-anchored comment popovers clear every line of the commented block.
+ */
+export function resolveEnclosingBlockBounds(
+  domRange: globalThis.Range | null | undefined,
+  fallbacks?: Readonly<{
+    endFallback?: Element | null;
+    startFallback?: Element | null;
+  }>
+): Readonly<{ bottom: number; top: number }> | null {
+  const startBlock = resolveEnclosingBlockElement(
+    domRange?.startContainer,
+    fallbacks?.startFallback
+  );
+  const endBlock = resolveEnclosingBlockElement(
+    domRange?.endContainer,
+    fallbacks?.endFallback ?? startBlock
+  );
+  const startRect = startBlock?.getBoundingClientRect();
+  const endRect =
+    endBlock && endBlock !== startBlock
+      ? endBlock.getBoundingClientRect()
+      : startRect;
+  const paintedStart = isPaintedRect(startRect) ? startRect : null;
+  const paintedEnd = isPaintedRect(endRect) ? endRect : null;
+  const fallbackRect = paintedStart ?? paintedEnd;
+
+  if (!fallbackRect) return null;
+
+  const top =
+    paintedStart && paintedEnd
+      ? Math.min(paintedStart.top, paintedEnd.top)
+      : fallbackRect.top;
+  const bottom =
+    paintedStart && paintedEnd
+      ? Math.max(paintedStart.bottom, paintedEnd.bottom)
+      : fallbackRect.bottom;
+
+  return bottom > top ? { bottom, top } : null;
+}
+
+/**
+ * Expands inline range rects vertically to the enclosing block's top/bottom
+ * edges (capped for tall multi-screen blocks) while preserving the selection's
+ * horizontal span so bottom/top popovers never occlude sibling lines.
+ */
+export function anchorRectsToEnclosingBlock(
+  rangeRects: readonly DOMRectReadOnly[],
+  blockBounds: Readonly<{ bottom: number; top: number }> | null,
+  view?: (Window & typeof globalThis) | null
+): readonly DOMRectReadOnly[] {
+  if (rangeRects.length === 0 || !blockBounds) return rangeRects;
+
+  let { bottom, left, right, top } = rangeRects[0];
+
+  for (let i = 1; i < rangeRects.length; i += 1) {
+    const rect = rangeRects[i];
+    left = Math.min(left, rect.left);
+    right = Math.max(right, rect.right);
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+
+  const { bottom: blockBottom, top: blockTop } = blockBounds;
+
+  if (
+    !Number.isFinite(blockTop) ||
+    !Number.isFinite(blockBottom) ||
+    blockBottom <= blockTop
+  ) {
+    return rangeRects;
+  }
+
+  const nextBottom =
+    blockBottom > bottom &&
+    blockBottom - bottom <= DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX
+      ? blockBottom
+      : bottom;
+  const nextTop =
+    blockTop < top && top - blockTop <= DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX
+      ? blockTop
+      : top;
+
+  if (nextTop === top && nextBottom === bottom) return rangeRects;
+
+  const Rect = view?.DOMRectReadOnly ?? globalThis.DOMRectReadOnly;
+  const init = {
+    height: nextBottom - nextTop,
+    width: right - left,
+    x: left,
+    y: nextTop,
+  };
+
+  return [
+    Rect?.fromRect
+      ? Rect.fromRect(init)
+      : {
+          ...init,
+          bottom: nextBottom,
+          left,
+          right,
+          top: nextTop,
+          toJSON: () => ({
+            ...init,
+            bottom: nextBottom,
+            left,
+            right,
+            top: nextTop,
+          }),
+        },
+  ];
+}
 
 export const DISCUSSION_MARGIN_EXCLUDED_VARIANTS =
   ':not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-variant="select"]):not([data-variant="ai"]):not([data-variant="aiChat"]):not([data-variant="none"])';
