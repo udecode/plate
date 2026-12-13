@@ -7,8 +7,16 @@ import {
 } from '@json-render/core';
 import katex from 'katex';
 import {
+  buildExplainerWorkbookSnapshot,
+  explainerChartPointsToProjection,
   formatStepValue,
   interpolateExplainerLatex,
+  isSafeLiveBlockUrl,
+  LIVE_BLOCK_COMPUTED_FUNCTIONS,
+  MAX_LIVE_BLOCK_DEPTH,
+  MAX_LIVE_BLOCK_NODES,
+  MAX_LIVE_BLOCK_REPEAT_ITEMS,
+  mergeLiveBlockState,
   renderMermaidFlowchartSvg,
   resolveExplainerRecordBindings,
   sanitizeExplainerBindings,
@@ -20,18 +28,10 @@ import * as React from 'react';
 
 import {
   BaseLiveBlockPlugin,
-  buildExplainerWorkbookSnapshot,
-  explainerChartPointsToProjection,
-  isSafeLiveBlockUrl,
-  LIVE_BLOCK_COMPUTED_FUNCTIONS,
   liveBlockDocStateSet,
   type LiveBlockElement,
-  MAX_LIVE_BLOCK_DEPTH,
-  MAX_LIVE_BLOCK_NODES,
-  MAX_LIVE_BLOCK_REPEAT_ITEMS,
-  mergeLiveBlockState,
   sanitizeLiveBlockSpec,
-} from './live-block-engine';
+} from './live-block-schema';
 import { RecordsChartSvg, readStaticWorkbook } from './records-static';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>

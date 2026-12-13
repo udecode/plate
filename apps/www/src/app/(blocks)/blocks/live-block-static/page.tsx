@@ -2,12 +2,14 @@ import { BaseParagraphPlugin, createEditor } from 'platejs';
 import { EditorStatic } from 'platejs/static';
 
 import {
-  createPricingLiveBlockSpec,
-  createTrackerLiveBlockSpec,
   LIVE_BLOCK_TYPE,
   liveBlockDocStateSet,
-} from '@/registry/components/editor/live-block-engine';
+} from '@/registry/components/editor/live-block-schema';
 import { BaseLiveBlockKit } from '@/registry/components/editor/live-block-static';
+import {
+  createPricingLiveBlockSpec,
+  createTrackerLiveBlockSpec,
+} from '@/registry/examples/values/live-block-presets';
 
 export default function LiveBlockStaticProofPage() {
   const pricing = createPricingLiveBlockSpec({

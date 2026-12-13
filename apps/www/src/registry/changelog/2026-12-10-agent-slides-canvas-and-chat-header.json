@@ -61,7 +61,7 @@
     {
       "name": "live-block",
       "files": [
-        "apps/www/src/registry/components/editor/live-block-engine.ts",
+        "apps/www/src/registry/components/editor/live-block-schema.ts",
         "apps/www/src/registry/components/editor/live-block-static.tsx",
         "apps/www/src/registry/components/editor/live-block.tsx"
       ],

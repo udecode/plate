@@ -448,7 +448,6 @@ export const steps = [
       'apps/www/scripts/check-ui-overlay-invariants.mts',
       'apps/www/src/app/globals.css',
       'apps/www/src/components/ui/menubar.tsx',
-      'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
       'apps/www/src/registry/hooks/use-floating-rect.ts',
       'apps/www/src/registry/lib/suggestion-review.ts',
       'apps/www/src/registry/components/editor/discussion-suggestion-card.tsx',

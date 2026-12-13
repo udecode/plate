@@ -19,9 +19,6 @@ export type AppPreviewEntry = AppPreviewMetadata &
 const APP_PREVIEW_COMPONENTS: Readonly<
   Record<string, React.LazyExoticComponent<React.ComponentType>>
 > = {
-  'artifact-fork-remix-demo': React.lazy(
-    () => import('@/previews/artifact-fork-remix/artifact-fork-remix-demo')
-  ),
   'blackout-redaction-demo': React.lazy(
     () => import('@/previews/blackout-redaction/blackout-redaction-demo')
   ),
@@ -29,17 +26,8 @@ const APP_PREVIEW_COMPONENTS: Readonly<
     () => import('@/previews/board-fairies/board-fairies-demo')
   ),
   'book-demo': React.lazy(() => import('@/previews/book/book-demo')),
-  'card-studio-demo': React.lazy(
-    () => import('@/previews/card-studio/card-studio-demo')
-  ),
-  'chat-table-morph-demo': React.lazy(
-    () => import('@/previews/chat-table-morph/chat-table-morph-demo')
-  ),
   'cursor-chat-demo': React.lazy(
     () => import('@/previews/cursor-chat/cursor-chat-demo')
-  ),
-  'element-pick-composer-demo': React.lazy(
-    () => import('@/previews/element-pick-composer/element-pick-composer-demo')
   ),
   'ink-gestures-demo': React.lazy(
     () => import('@/previews/ink-gestures/ink-gestures-demo')
@@ -47,25 +35,7 @@ const APP_PREVIEW_COMPONENTS: Readonly<
   'ink-steer-chat-demo': React.lazy(
     () => import('@/previews/ink-steer-chat/ink-steer-chat-demo')
   ),
-  'meeting-to-spec-demo': React.lazy(
-    () => import('@/previews/meeting-to-spec/meeting-to-spec-demo')
-  ),
-  'mobile-diff-demo': React.lazy(
-    () => import('@/previews/mobile-diff/mobile-diff-demo')
-  ),
   'pengpt-demo': React.lazy(() => import('@/previews/pengpt/pengpt-demo')),
-  'screenshot-to-table-demo': React.lazy(
-    () => import('@/previews/screenshot-to-table/screenshot-to-table-demo')
-  ),
-  'sketch-to-block-demo': React.lazy(
-    () => import('@/previews/sketch-to-block/sketch-to-block-demo')
-  ),
-  'tone-morph-demo': React.lazy(
-    () => import('@/previews/tone-morph/tone-morph-demo')
-  ),
-  'voice-ledger-demo': React.lazy(
-    () => import('@/previews/voice-ledger/voice-ledger-demo')
-  ),
   'voice-suggestions-demo': React.lazy(
     () => import('@/previews/voice-suggestions/voice-suggestions-demo')
   ),

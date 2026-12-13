@@ -22,17 +22,19 @@ import {
   LiveBlockKit,
 } from '@/registry/components/editor/live-block';
 import {
-  createPricingLiveBlockSpec,
-  createTrackerLiveBlockSpec,
   insertLiveBlock,
   LIVE_BLOCK_TYPE,
   type LiveBlockSpec,
-} from '@/registry/components/editor/live-block-engine';
+} from '@/registry/components/editor/live-block-schema';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   DataExplainerPanel,
   ExplainerToolbar,
 } from '@/registry/examples/live-explainer-demo';
+import {
+  createPricingLiveBlockSpec,
+  createTrackerLiveBlockSpec,
+} from '@/registry/examples/values/live-block-presets';
 
 type LiveExplainerTab = 'blocks' | 'explainer';
 

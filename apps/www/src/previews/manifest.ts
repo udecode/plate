@@ -9,18 +9,6 @@ export type AppPreviewMetadata = Readonly<{
 export const APP_PREVIEW_MANIFEST: Readonly<
   Record<string, AppPreviewMetadata>
 > = {
-  'artifact-fork-remix-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.',
-    files: [
-      'previews/artifact-fork-remix/artifact-fork-remix-demo.tsx',
-      'previews/artifact-fork-remix/artifact-fork-remix.tsx',
-      'previews/artifact-fork-remix/artifact-fork-remix-engine.ts',
-    ],
-    name: 'artifact-fork-remix-demo',
-    title: 'Artifact fork & remix',
-  },
   'blackout-redaction-demo': {
     containerClassName: 'h-dvh',
     description:
@@ -48,34 +36,10 @@ export const APP_PREVIEW_MANIFEST: Readonly<
   'book-demo': {
     containerClassName: 'h-dvh',
     description:
-      'Flip and edit all 61 chapters of Pride and Prejudice in one live 700-page Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
     files: ['previews/book/book-demo.tsx'],
     name: 'book-demo',
     title: 'Live Book Studio',
-  },
-  'card-studio-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Design, fold, and mail a physical card in 3D: unfold from front cover to a live Plate inside spread with multiplayer group signing and an ink pad, rewrite or translate the inside letter with inline AI/voice diffs, step through 250 CSV mail-merge recipients, toggle 3 mm bleed and crop marks, and download a 300 DPI print-ready PDF.',
-    files: [
-      'previews/card-studio/card-studio-demo.tsx',
-      'previews/card-studio/card-studio.tsx',
-      'previews/card-studio/card-studio-engine.ts',
-    ],
-    name: 'card-studio-demo',
-    title: 'Physical card studio',
-  },
-  'chat-table-morph-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Ask an AI chat to audit the Q4 roadmap: a trace pill ticks through two tools, then a live calculated budget table drops into chat and morphs into a Timeline or Chart that recalculates on every cell edit.',
-    files: [
-      'previews/chat-table-morph/chat-table-morph-demo.tsx',
-      'previews/chat-table-morph/chat-table-morph.tsx',
-      'previews/chat-table-morph/chat-table-morph-engine.ts',
-    ],
-    name: 'chat-table-morph-demo',
-    title: 'Chat table morph',
   },
   'cursor-chat-demo': {
     description:
@@ -87,18 +51,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     ],
     name: 'cursor-chat-demo',
     title: 'Cursor chat & emote burst',
-  },
-  'element-pick-composer-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Tweak a Pro Plan pricing card from chat: turn on Inspect, click the Upgrade button to drop it into the composer as a chip, ask for pill + emerald, and watch the validated prop patch pulse onto the live preview with a before/after diff and one-step undo.',
-    files: [
-      'previews/element-pick-composer/element-pick-composer-demo.tsx',
-      'previews/element-pick-composer/element-pick-composer.tsx',
-      'previews/element-pick-composer/element-pick-composer-engine.ts',
-    ],
-    name: 'element-pick-composer-demo',
-    title: 'Element pick composer',
   },
   'ink-gestures-demo': {
     containerClassName: 'h-dvh',
@@ -124,30 +76,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'ink-steer-chat-demo',
     title: 'Ink steer chat',
   },
-  'meeting-to-spec-demo': {
-    description:
-      'Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.',
-    files: [
-      'previews/meeting-to-spec/meeting-to-spec-demo.tsx',
-      'previews/meeting-to-spec/meeting-to-spec.tsx',
-      'previews/meeting-to-spec/meeting-to-spec-engine.ts',
-      'previews/meeting-to-spec/meeting-to-spec-value.ts',
-    ],
-    name: 'meeting-to-spec-demo',
-    title: 'Meeting to Spec',
-  },
-  'mobile-diff-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.',
-    files: [
-      'previews/mobile-diff/mobile-diff-demo.tsx',
-      'previews/mobile-diff/mobile-diff.tsx',
-      'previews/mobile-diff/mobile-diff-engine.ts',
-    ],
-    name: 'mobile-diff-demo',
-    title: 'Swipe-to-accept mobile diff',
-  },
   'pengpt-demo': {
     containerClassName: 'h-dvh',
     description:
@@ -160,54 +88,6 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     ],
     name: 'pengpt-demo',
     title: 'Handwriting-back (PenGPT)',
-  },
-  'screenshot-to-table-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Drop a receipt, whiteboard, or invoice photo onto a doc and watch a calculated Plate ledger table stream in row by row with live formulas and OWASP-safe CSV export.',
-    files: [
-      'previews/screenshot-to-table/screenshot-to-table-demo.tsx',
-      'previews/screenshot-to-table/screenshot-to-table.tsx',
-      'previews/screenshot-to-table/screenshot-to-table-engine.ts',
-    ],
-    name: 'screenshot-to-table-demo',
-    title: 'Screenshot-to-table',
-  },
-  'sketch-to-block-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.',
-    files: [
-      'previews/sketch-to-block/sketch-to-block-demo.tsx',
-      'previews/sketch-to-block/sketch-to-block.tsx',
-      'previews/sketch-to-block/sketch-to-block-engine.ts',
-    ],
-    name: 'sketch-to-block-demo',
-    title: 'Sketch to block',
-  },
-  'tone-morph-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Scrub a continuous thumb slider from Short to Casual to Legal as inline red/green tracked word diffs morph live around your prose, then accept or reject in one tap.',
-    files: [
-      'previews/tone-morph/tone-morph-demo.tsx',
-      'previews/tone-morph/tone-morph.tsx',
-      'previews/tone-morph/tone-morph-engine.ts',
-    ],
-    name: 'tone-morph-demo',
-    title: 'Tone & length morph slider',
-  },
-  'voice-ledger-demo': {
-    containerClassName: 'h-dvh',
-    description:
-      'Hold Space or tap a spoken take to fill a calculated Plate ledger cell by cell, with every row proposed as a tracked suggestion you accept or reject inline.',
-    files: [
-      'previews/voice-ledger/voice-ledger-demo.tsx',
-      'previews/voice-ledger/voice-ledger.tsx',
-      'previews/voice-ledger/voice-ledger-engine.ts',
-    ],
-    name: 'voice-ledger-demo',
-    title: 'Voice-to-ledger fill',
   },
   'voice-suggestions-demo': {
     containerClassName: 'h-dvh',

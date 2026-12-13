@@ -28,7 +28,7 @@ docs:
 
 安装该 registry 项会在你的应用中添加 `@json-render/core` 与 `@json-render/react`（保持 `platejs` 零新增依赖），并复制三个由你完全掌控的文件：
 
-- `components/editor/live-block-engine.ts`：目录模式（`liveBlockSchema`、`liveBlockCatalog`）、`BaseLiveBlockPlugin`、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、校验器、计算函数、Markdown/纯文本导出器、`migrateSketchBlockNode` 和 `liveBlockAgentAdapter`。
+- `components/editor/live-block-schema.ts`：目录模式（`liveBlockSchema`、`liveBlockCatalog`）、`BaseLiveBlockPlugin`、CRDT 记录集（`liveBlockDocStateSet`、`liveBlockSessionStateSet`）、`insertLiveBlock`、基于 `platejs/explainer` 的校验与导出封装以及 `liveBlockAgentAdapter`。
 - `components/editor/live-block.tsx`：绑定到 shadcn/ui 组件的客户端 `LiveBlockElement`、`LiveBlockPlugin`、`LiveBlockKit` 和 `applyLiveBlockSpecStreamLine`。
 - `components/editor/live-block-static.tsx`：面向 React Server Components 与 `renderStaticHtml` 的服务端专用 `LiveBlockStatic` 和 `BaseLiveBlockKit`。
 
@@ -46,9 +46,47 @@ import { BasicMarksKit } from '@/components/editor/basic-marks';
 import { Editor, EditorContainer } from '@/components/editor/editor';
 import { LiveBlockKit } from '@/components/editor/live-block';
 import {
-  createPricingLiveBlockSpec,
   LIVE_BLOCK_TYPE,
-} from '@/components/editor/live-block-engine';
+  type LiveBlockSpec,
+} from '@/components/editor/live-block-schema';
+
+const pricingSpec: LiveBlockSpec = {
+  elements: {
+    card: {
+      children: ['total', 'addSeat'],
+      props: { description: '实时调整席位数。', title: 'Pro 方案' },
+      type: 'Card',
+    },
+    addSeat: {
+      children: [],
+      on: {
+        press: {
+          action: 'stepState',
+          params: { delta: 1, max: 99, min: 1, statePath: '/seats' },
+        },
+      },
+      props: { label: '增加席位', size: 'sm', variant: 'default' },
+      type: 'Button',
+    },
+    root: {
+      children: ['card'],
+      props: { direction: 'vertical', gap: 'md' },
+      type: 'Stack',
+    },
+    total: {
+      children: [],
+      props: {
+        caption: '当前席位',
+        label: '席位数',
+        value: { $state: '/seats' },
+      },
+      type: 'Metric',
+    },
+  },
+  root: 'root',
+  state: { seats: 5 },
+  title: 'Pricing calculator',
+};
 
 const initialValue = [
   {
@@ -58,7 +96,7 @@ const initialValue = [
   {
     children: [{ text: '' }],
     id: 'pricing-1',
-    spec: createPricingLiveBlockSpec({ billing: 'monthly', seats: 5 }),
+    spec: pricingSpec,
     stateMode: 'document' as const,
     stateVersion: 1,
     title: 'Pricing calculator',
@@ -88,11 +126,26 @@ export function LiveBlockEditor() {
 
 ```ts
 import {
-  createTrackerLiveBlockSpec,
   insertLiveBlock,
-} from '@/components/editor/live-block-engine';
+  type LiveBlockSpec,
+} from '@/components/editor/live-block-schema';
 
-const spec = createTrackerLiveBlockSpec({ title: '发布检查表' });
+const spec: LiveBlockSpec = {
+  elements: {
+    root: {
+      children: ['progress'],
+      props: { direction: 'vertical', gap: 'sm' },
+      type: 'Stack',
+    },
+    progress: {
+      children: [],
+      props: { label: '发布进度', value: 75 },
+      type: 'Progress',
+    },
+  },
+  root: 'root',
+  title: '发布检查表',
+};
 const blockId = insertLiveBlock(editor, spec, { stateMode: 'document' });
 ```
 
@@ -115,7 +168,7 @@ import {
   LIVE_BLOCK_TYPE,
   liveBlockAgentAdapter,
   liveBlockToolSchema,
-} from '@/components/editor/live-block-engine';
+} from '@/components/editor/live-block-schema';
 
 const tools = getEditorTools({
   blocks: { [LIVE_BLOCK_TYPE]: liveBlockToolSchema },
@@ -176,18 +229,6 @@ const { data: html } = await renderStaticHtml(editor);
 - **有界图遍历：** 拒绝循环元素引用、超过 12 层的嵌套、超过 250 个展开节点、`slots` 以及超过 100 项的 `repeat` 数组。
 - **表达式求值后 URL 白名单：** 先解析 `$state`、`$template`、`$cond` 与 `$computed`，再校验 URL 属性（`href`、`src`、`poster`、`url`、`action`、`formAction`）。拦截 `javascript:`、`vbscript:`、`data:text/html` 与 `data:image/svg+xml`，远程媒体 URL 默认拒绝。
 - **禁用动态监听器与导航：** 剥离 `watch`、`pattern`（防 ReDoS）以及导航动作（`navigate`、`push`、`replace`、`openUrl`）。基础目录仅执行 `setState`、`toggleState`、`stepState`、`cycleState` 和 `resetState`。
-
-## 草图转实时块与迁移
-
-Demo #12（`sketch-to-block`）现在会将手绘白板框直接编译为由 `LiveBlockKit` 驱动的标准 `liveBlock` 节点。如果文档中存有旧版 `sketchBlock` JSON 节点，可在加载时使用 `migrateSketchBlockNode` 进行转换：
-
-```ts
-import { migrateSketchBlockNode } from '@/components/editor/live-block-engine';
-
-const migrated = migrateSketchBlockNode(legacyNode);
-```
-
-<ComponentPreview name="sketch-to-block-demo" caption="在画板上圈选草图，或点击 Make Real，即可在下方编译出实时块。" />
 
 ## Pro 与 Business
 

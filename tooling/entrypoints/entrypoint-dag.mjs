@@ -434,7 +434,9 @@ export const entrypointDags = {
         privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
       ),
       emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
-      explainer: headless(directory('explainer', [], [], { edgeSafe: true })),
+      explainer: headless(
+        directory('explainer', ['database/records'], [], { edgeSafe: true })
+      ),
       'format-blocks': headless(
         directory('format-blocks', [], [], { edgeSafe: true })
       ),

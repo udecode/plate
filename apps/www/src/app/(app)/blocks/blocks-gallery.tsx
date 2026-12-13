@@ -24,6 +24,9 @@ import {
   BLOCKS,
   type Block,
   type BlockTab,
+  DEMO_TOPIC_LABELS,
+  DEMO_TOPICS,
+  type DemoTopic,
   getBlocksForTab,
   getBlockTemplate,
   getTabCount,
@@ -36,7 +39,8 @@ const COPY = {
     clear: '清除',
     clearFilter: '清除筛选',
     demosDescription:
-      '基于 Plate 构建的交互式概念原型。可在线体验并查看源码，一键安装命令适用于区块与起步模板。',
+      '基于 Plate 构建的概念原型。标有 Demo 的条目只提供源码，可在线预览并查看代码；MIT、Pro 与 Business 区块及起步模板一条命令安装。',
+    demoTopics: '演示主题',
     filter: '筛选区块',
     filterPlaceholder: '筛选区块与演示',
     heading: '区块',
@@ -58,7 +62,8 @@ const COPY = {
     clear: 'Clear',
     clearFilter: 'Clear filter',
     demosDescription:
-      'Interactive concept prototypes built with Plate. Inspect live previews and source code; one-command installs apply to blocks and starters.',
+      'Concept prototypes built with Plate. Demo-badged items are source-only: preview them live and read the code. MIT, Pro, and Business blocks and starters install with one command.',
+    demoTopics: 'Demo topics',
     filter: 'Filter blocks',
     filterPlaceholder: 'Filter blocks & demos',
     heading: 'Blocks',
@@ -78,6 +83,18 @@ const COPY = {
 } as const;
 
 type BlocksLocale = keyof typeof COPY;
+
+type DemoTopicFilterValue = DemoTopic | 'all';
+
+const DEMO_BLOCKS = getBlocksForTab('demos');
+
+const DEMO_TOPIC_OPTIONS = (['all', ...DEMO_TOPICS] as const).map((value) => ({
+  count:
+    value === 'all'
+      ? DEMO_BLOCKS.length
+      : DEMO_BLOCKS.filter((block) => block.topic === value).length,
+  value,
+}));
 
 function getTemplateActions(
   name: 'agent' | 'paper' | 'space',
@@ -222,6 +239,7 @@ function BlocksGalleryContent({
   const [hashTarget, setHashTarget] = React.useState<HashTarget | null>(null);
   const [railOverflow, setRailOverflow] = React.useState<RailOverflow>('none');
   const [query, setQuery] = React.useState('');
+  const [demoTopic, setDemoTopic] = React.useState<DemoTopicFilterValue>('all');
   const deferredQuery = React.useDeferredValue(query);
   // Clearing applies at once so hash and tab targets render in the same pass.
   const filterQuery = query.trim() ? deferredQuery.trim() : '';
@@ -238,12 +256,14 @@ function BlocksGalleryContent({
 
   const selectTab = (value: BlockTab) => {
     setQuery('');
+    setDemoTopic('all');
     setHashTarget(null);
     updateTabUrl(value, { hash: '', mode: 'push' });
   };
 
   const clearQuery = () => {
     setQuery('');
+    setDemoTopic('all');
     inputRef.current?.focus({ preventScroll: true });
   };
 
@@ -261,6 +281,7 @@ function BlocksGalleryContent({
     }
 
     setQuery(value);
+    setDemoTopic('all');
   };
 
   useIsomorphicLayoutEffect(() => {
@@ -312,6 +333,7 @@ function BlocksGalleryContent({
       if (!block) return;
 
       setQuery('');
+      setDemoTopic('all');
       const currentTab = tabRef.current;
       if (!getBlocksForTab(currentTab).includes(block)) {
         updateTabUrl(block.category, { hash: `#${slug}`, mode: 'replace' });
@@ -441,6 +463,7 @@ function BlocksGalleryContent({
                   if (event.key === 'Escape' && query) {
                     event.preventDefault();
                     setQuery('');
+                    setDemoTopic('all');
                   }
                 }}
               />
@@ -495,19 +518,72 @@ function BlocksGalleryContent({
                 </p>
               )}
               {tab === 'demos' && (
-                <p className="text-sm text-pretty text-muted-foreground">
-                  {copy.demosDescription}
-                </p>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+                  <p className="max-w-2xl text-sm text-pretty text-muted-foreground">
+                    {copy.demosDescription}
+                  </p>
+                  <DemoTopicFilter
+                    locale={locale}
+                    value={demoTopic}
+                    onValueChange={setDemoTopic}
+                  />
+                </div>
               )}
               <BlockList
                 key={tab}
                 iframeHeights={iframeHeights}
                 locale={locale}
                 tab={tab}
+                topic={tab === 'demos' ? demoTopic : 'all'}
               />
             </div>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function DemoTopicFilter({
+  locale,
+  value,
+  onValueChange,
+}: {
+  locale: BlocksLocale;
+  value: DemoTopicFilterValue;
+  onValueChange: (value: DemoTopicFilterValue) => void;
+}) {
+  return (
+    <div className="-mx-4 -my-1 no-scrollbar overflow-x-auto px-4 py-1 sm:-mx-6 sm:px-6 lg:mx-0 lg:shrink-0 lg:overflow-visible lg:px-0">
+      <div
+        aria-label={COPY[locale].demoTopics}
+        className="flex w-max items-center gap-1.5"
+        role="group"
+      >
+        {DEMO_TOPIC_OPTIONS.map((option) => {
+          const active = option.value === value;
+
+          return (
+            <button
+              key={option.value}
+              aria-pressed={active}
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:h-9 pointer-coarse:px-3',
+                active
+                  ? 'border-foreground/60 bg-secondary text-foreground'
+                  : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+              )}
+              data-state={active ? 'on' : 'off'}
+              type="button"
+              onClick={() => onValueChange(option.value)}
+            >
+              {DEMO_TOPIC_LABELS[option.value][locale]}
+              <span className="text-muted-foreground tabular-nums">
+                {option.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -579,7 +655,7 @@ function FilteredBlocks({
             block={block}
             iframeHeight={iframeHeights?.[block.slug]}
             locale={locale}
-            showInstallCommand={block.category !== 'demos'}
+            showInstallCommand={block.tier !== 'Demo'}
           />
         ))}
       </div>
@@ -591,12 +667,16 @@ function BlockList({
   iframeHeights,
   locale,
   tab,
+  topic,
 }: {
   iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   tab: BlockTab;
+  topic: DemoTopicFilterValue;
 }) {
-  const blocks = getBlocksForTab(tab);
+  const blocks = getBlocksForTab(tab).filter(
+    (block) => topic === 'all' || block.topic === topic
+  );
 
   return (
     <div className="flex flex-col gap-14 md:gap-16">
@@ -606,7 +686,7 @@ function BlockList({
           block={block}
           iframeHeight={iframeHeights?.[block.slug]}
           locale={locale}
-          showInstallCommand={block.category !== 'demos'}
+          showInstallCommand={block.tier !== 'Demo'}
         />
       ))}
     </div>

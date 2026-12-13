@@ -22,6 +22,21 @@ export type Block = {
   slug: string;
   tier: BlockTier;
   title: string;
+  topic?: DemoTopic;
+};
+
+export const DEMO_TOPICS = ['ink', 'ai', 'docs'] as const;
+
+export type DemoTopic = (typeof DEMO_TOPICS)[number];
+
+export const DEMO_TOPIC_LABELS: Record<
+  DemoTopic | 'all',
+  { cn: string; en: string }
+> = {
+  ai: { cn: 'AI 与语音', en: 'AI & Voice' },
+  all: { cn: '全部', en: 'All' },
+  docs: { cn: '文档与协作', en: 'Docs & Collab' },
+  ink: { cn: '墨迹与白板', en: 'Ink & Board' },
 };
 
 export const BLOCK_TABS: readonly BlockTab[] = [
@@ -170,18 +185,6 @@ const SLICE_BLOCK_COPY: Record<
       'Visual whiteboard with sticky notes, shapes, arrows, frames, pen strokes, and full-page canvas mode.',
     title: 'Board',
   },
-  'branch-review-inbox-demo': {
-    description:
-      'Review multi-doc agent branch diffs across a folder tree, enforce write-scope limits, run locked-clause-safe find and replace, and merge approved files atomically.',
-    previewHeight: 'tall',
-    title: 'Branch review inbox',
-  },
-  'citations-demo': {
-    description:
-      'Margin sidenotes, cross-references and BibTeX/CSL bibliographies.',
-    previewHeight: 'compact',
-    title: 'Citations & sidenotes',
-  },
   'context-chips-demo': {
     description:
       'AI composer with @ context chips, $ skills, Tab-fill slots, slash commands, and a Cmd+K bar.',
@@ -198,10 +201,6 @@ const SLICE_BLOCK_COPY: Record<
       'Run a research plan that drafts a cited brief, where every [1] pill opens the exact quote it was verified against.',
     title: 'Deep research & verified citations',
   },
-  'discussion-demo': {
-    description: "Review each block's comments and suggestions in the margin.",
-    title: 'Floating discussion',
-  },
   'doc-audio-demo': {
     description:
       'Listen to a document read aloud with synced highlighting, generate a 2-speaker audio overview, and dictate with live voice commands.',
@@ -212,31 +211,11 @@ const SLICE_BLOCK_COPY: Record<
       'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',
     title: 'Document share & review',
   },
-  'document-tabs-demo': {
-    description:
-      'A launch dossier as nested tabs, each with its own page setup and outline.',
-    title: 'Document tabs',
-  },
   'emailpress-demo': {
     description:
       'Write once, preview as inbox email, dark mode, web page or plain text.',
     previewHeight: 'tall',
     title: 'Newsletter & email',
-  },
-  'gitsync-demo': {
-    description:
-      'A living RFC with diff-minimal .md/.mdx patching and pre-PR checks.',
-    title: 'Git/MDX sync',
-  },
-  'guardrails-demo': {
-    description:
-      'Compliance guardrails, style linting, and DLP rules with inline one-click fixes.',
-    title: 'Compliance guardrails',
-  },
-  'ink-demo': {
-    description:
-      'Pen markup over text and media, sent to the document agent in one tap.',
-    title: 'Ink review',
   },
   'mcp-app-artifact-demo': {
     description:
@@ -249,12 +228,6 @@ const SLICE_BLOCK_COPY: Record<
     previewHeight: 'tall',
     title: 'Clause playbook review',
   },
-  'procedure-demo': {
-    description:
-      'Run a rollback runbook with gated steps, inline fields and an ops agent.',
-    previewHeight: 'compact',
-    title: 'Procedures',
-  },
   'records-demo': {
     description:
       'Calculated ledger workbook with XLOOKUP/PMT formulas, AI Autofill views, role-scoped portals, row automations, and CSV/XLSX import-export.',
@@ -262,38 +235,16 @@ const SLICE_BLOCK_COPY: Record<
     sliceName: 'database-block',
     title: 'Records & calculated ledger',
   },
-  'reference-demo': {
-    description:
-      'Wikilinks, a rename-safe backlinks panel and hover transclusion.',
-    previewHeight: 'compact',
-    title: 'References & backlinks',
-  },
   'smart-chip-demo': {
     description:
       'Live GitHub, Linear, HubSpot and Salesforce chips with per-viewer access and guarded write-back.',
     title: 'Smart chips',
-  },
-  'supertags-demo': {
-    description:
-      'Attach reusable #supertags with inherited typed properties, edit live .base Table, Board, and Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
-    title: 'Workspace supertags & .base',
   },
   'synced-block-demo': {
     description:
       'Share one launch gate, vote and tracker between two documents.',
     previewHeight: 'tall',
     title: 'Synced blocks',
-  },
-  'template-demo': {
-    description:
-      'Locked templates with typed variables, conditional clauses, status pills, reusable building blocks, intake forms, and mail-merge.',
-    previewHeight: 'compact',
-    title: 'Locked templates & intake',
-  },
-  'workspace-migrator-demo': {
-    description:
-      'Drop a Notion ZIP, Obsidian vault, Logseq graph, Evernote .enex, Confluence dump, or .docx folder to migrate into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
-    title: 'Workspace migrator',
   },
 };
 
@@ -364,190 +315,111 @@ const MIT_BLOCKS: readonly Block[] = [
 
 // Interactive concept demos (hosted under `src/previews/` or non-published
 // `demoExamples`: viewable preview + source code, no `npx shadcn add` install).
-const CONCEPT_DEMOS: readonly Block[] = [
-  {
-    category: 'demos',
-    description:
-      'Flip and edit all 61 chapters of Pride and Prejudice in one live 700-page Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
-    docHref: '/docs/pagination',
-    slug: 'book-demo',
-    tier: 'Demo',
-    title: 'Live Book Studio',
-  },
-  {
-    category: 'demos',
-    description:
-      'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
-    docHref: '/docs/timeline',
-    previewHeight: 'compact',
-    slug: 'timeline-demo',
-    tier: 'Demo',
-    title: 'Timeline spotlight tour',
-  },
-  {
-    category: 'demos',
-    description:
-      'Ask a field journal a question and watch the answer handwrite onto a ruled sheet.',
-    docHref: '/docs/ink',
-    slug: 'pengpt-demo',
-    tier: 'Demo',
-    title: 'Handwriting reply',
-  },
-  {
-    category: 'demos',
-    description:
-      'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
-    docHref: '/docs/ink',
-    slug: 'ink-steer-chat-demo',
-    tier: 'Demo',
-    title: 'Ink steer chat',
-  },
-  {
-    category: 'demos',
-    description:
-      'Fold a 3D physical card with multiplayer ink signing, AI/voice letter diffs, 1-of-250 mail merge and 300 DPI print PDF.',
-    docHref: '/docs/suggestion',
-    slug: 'card-studio-demo',
-    tier: 'Demo',
-    title: 'Physical Card Studio',
-  },
-  {
-    category: 'demos',
-    description:
-      'Agent cursors cluster sticky notes into frames and draft a summary.',
-    docHref: '/docs/board',
-    slug: 'board-fairies-demo',
-    tier: 'Demo',
-    title: 'Board fairies',
-  },
-  {
-    category: 'demos',
-    description:
-      'Drag a marker to redact an offer letter, then verify the client copy.',
-    docHref: '/docs/pro/slices/legal-redlines',
-    slug: 'blackout-redaction-demo',
-    tier: 'Pro',
-    title: 'Blackout marker redaction',
-  },
-  {
-    category: 'demos',
-    description:
-      'Turn shorthand call notes into a tracked spec. Bold anchors stay, and wikilinks and backlinks appear.',
-    docHref: '/docs/pro/slices/doc-voice',
-    slug: 'meeting-to-spec-demo',
-    tier: 'Business',
-    title: 'Meeting to spec',
-  },
-  {
-    category: 'demos',
-    description:
-      'Review tracked suggestions on mobile. Swipe right to accept, left to reject.',
-    docHref: '/docs/pro/slices/legal-redlines',
-    slug: 'mobile-diff-demo',
-    tier: 'Pro',
-    title: 'Swipe-to-accept diff',
-  },
-  {
-    category: 'demos',
-    description:
-      'Speech bubbles on live carets and emoji bursts from teammate cursors.',
-    docHref: '/docs/sync',
-    previewHeight: 'compact',
-    slug: 'cursor-chat-demo',
-    tier: 'Demo',
-    title: 'Cursor chat & emote burst',
-  },
-  {
-    category: 'demos',
-    description:
-      'Scratch out words, slice paragraphs and circle phrases with a pen.',
-    docHref: '/docs/ink',
-    slug: 'ink-gestures-demo',
-    tier: 'Demo',
-    title: 'Ink-to-action gestures',
-  },
-  {
-    category: 'demos',
-    description:
-      'Click any preview element to drop it into the prompt editor as a chip and apply validated AI patches.',
-    docHref: '/docs/prompt-editor',
-    slug: 'element-pick-composer-demo',
-    tier: 'Demo',
-    title: 'Element pick composer',
-  },
-  {
-    category: 'demos',
-    description:
-      'Stream a live calculated budget table into AI chat and morph it into a Timeline or Chart.',
-    docHref: '/docs/table',
-    previewHeight: 'tall',
-    slug: 'chat-table-morph-demo',
-    tier: 'Demo',
-    title: 'Chat table morph',
-  },
-  {
-    category: 'demos',
-    description:
-      'Scrub, bookmark and diff an AI artifact, share a redacted link, and remix any version in one click.',
-    docHref: '/docs/diff',
-    slug: 'artifact-fork-remix-demo',
-    tier: 'Demo',
-    title: 'Artifact Fork & Remix',
-  },
-  {
-    category: 'demos',
-    description: 'Turn spoken feedback into anchored tracked suggestions.',
-    docHref: '/docs/suggestion',
-    slug: 'voice-suggestions-demo',
-    tier: 'Demo',
-    title: 'Voice-to-suggestions',
-  },
-  {
-    category: 'demos',
-    description:
-      'Speak to fill a calculated ledger, with each row a tracked suggestion.',
-    docHref: '/docs/table',
-    slug: 'voice-ledger-demo',
-    tier: 'Demo',
-    title: 'Voice-to-ledger fill',
-  },
-  {
-    category: 'demos',
-    description:
-      'Slide from Short to Casual to Legal as tracked word diffs morph live.',
-    docHref: '/docs/suggestion',
-    slug: 'tone-morph-demo',
-    tier: 'Demo',
-    title: 'Tone & length morph',
-  },
-  {
-    category: 'demos',
-    description:
-      'Scrub a signed authorship timeline that separates typed, pasted and AI text.',
-    docHref: '/docs/suggestion',
-    slug: 'writing-replay-demo',
-    tier: 'Demo',
-    title: 'Writing replay',
-  },
-  {
-    category: 'demos',
-    description:
-      'Drop a receipt photo and stream a calculated ledger table row by row.',
-    docHref: '/docs/table',
-    slug: 'screenshot-to-table-demo',
-    tier: 'Demo',
-    title: 'Screenshot-to-table',
-  },
-  {
-    category: 'demos',
-    description:
-      'Circle a hand-drawn sketch on a board and it becomes a live block.',
-    docHref: '/docs/live-block',
-    slug: 'sketch-to-block-demo',
-    tier: 'Demo',
-    title: 'Sketch to block',
-  },
-];
+// Each carries the `Demo` tier so its badge matches the missing install command.
+const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
+  [
+    {
+      category: 'demos',
+      description:
+        'Flip and edit all 61 chapters of Pride and Prejudice in one live 121,497-word Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+      docHref: '/docs/pagination',
+      slug: 'book-demo',
+      tier: 'Demo',
+      title: 'Live Book Studio',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
+        'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
+      docHref: '/docs/timeline',
+      previewHeight: 'compact',
+      slug: 'timeline-demo',
+      tier: 'Demo',
+      title: 'Timeline spotlight tour',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
+        'Ask a field journal a question and watch the answer handwrite onto a ruled sheet.',
+      docHref: '/docs/ink',
+      slug: 'pengpt-demo',
+      tier: 'Demo',
+      title: 'Handwriting reply',
+      topic: 'ai',
+    },
+    {
+      category: 'demos',
+      description:
+        'Scratch out or circle parts of an AI response with red ink, then tap Steer for scoped tracked diffs.',
+      docHref: '/docs/ink',
+      slug: 'ink-steer-chat-demo',
+      tier: 'Demo',
+      title: 'Ink steer chat',
+      topic: 'ai',
+    },
+    {
+      category: 'demos',
+      description:
+        'Agent cursors cluster sticky notes into frames and draft a summary.',
+      docHref: '/docs/board',
+      slug: 'board-fairies-demo',
+      tier: 'Demo',
+      title: 'Board fairies',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
+        'Drag a marker to redact an offer letter, then verify the client copy.',
+      docHref: '/docs/pro/slices/legal-redlines',
+      slug: 'blackout-redaction-demo',
+      tier: 'Demo',
+      title: 'Blackout marker redaction',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description:
+        'Speech bubbles on live carets and emoji bursts from teammate cursors.',
+      docHref: '/docs/sync',
+      previewHeight: 'compact',
+      slug: 'cursor-chat-demo',
+      tier: 'Demo',
+      title: 'Cursor chat & emote burst',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
+        'Scratch out words, slice paragraphs and circle phrases with a pen.',
+      docHref: '/docs/ink',
+      slug: 'ink-gestures-demo',
+      tier: 'Demo',
+      title: 'Ink-to-action gestures',
+      topic: 'ink',
+    },
+    {
+      category: 'demos',
+      description: 'Turn spoken feedback into anchored tracked suggestions.',
+      docHref: '/docs/suggestion',
+      slug: 'voice-suggestions-demo',
+      tier: 'Demo',
+      title: 'Voice-to-suggestions',
+      topic: 'ai',
+    },
+    {
+      category: 'demos',
+      description:
+        'Scrub a signed authorship timeline that separates typed, pasted and AI text.',
+      docHref: '/docs/suggestion',
+      slug: 'writing-replay-demo',
+      tier: 'Demo',
+      title: 'Writing replay',
+      topic: 'docs',
+    },
+  ];
 
 function dedupeBlocksBySlug(blocks: readonly Block[]): Block[] {
   const seen = new Set<string>();
@@ -574,39 +446,23 @@ export const BLOCKS = dedupeBlocksBySlug([
 const CATEGORY_LEAD_SLUGS: Partial<Record<BlockTab, readonly string[]>> = {
   collaboration: [
     'doc-share-demo',
-    'discussion-demo',
-    'ink-demo',
     'local-sync-demo',
     'synced-block-demo',
     'board-demo',
   ],
-  governance: [
-    'approvals-demo',
-    'branch-review-inbox-demo',
-    'agent-skills-tasks-demo',
-    'guardrails-demo',
-    'playbook-demo',
-    'procedure-demo',
-  ],
+  governance: ['approvals-demo', 'agent-skills-tasks-demo', 'playbook-demo'],
   publishing: [
     'pagination-demo',
     'deck-demo',
     'emailpress-demo',
     'doc-audio-demo',
-    'citations-demo',
-    'gitsync-demo',
-    'template-demo',
     'live-explainer-demo',
   ],
   workspace: [
     'context-chips-demo',
     'deep-research-demo',
     'vault-bridge-workbench-demo',
-    'workspace-migrator-demo',
-    'document-tabs-demo',
-    'reference-demo',
     'smart-chip-demo',
-    'supertags-demo',
     'agent-starter-demo',
     'records-demo',
     'mcp-app-artifact-demo',

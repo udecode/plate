@@ -6,6 +6,7 @@ import {
   BookOpenIcon,
   CheckIcon,
   CornerUpLeftIcon,
+  MoreHorizontalIcon,
   FileTextIcon,
   ListIcon,
   PrinterIcon,
@@ -276,9 +277,7 @@ const BOOK_PLUGINS = [
 ];
 
 const iconButton =
-  'size-11 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
-const iconButtonCompact =
-  'size-9 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
+  'extend-touch-target size-9 shrink-0 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground sm:size-8';
 
 const EMPTY_PAGES: readonly PageLayoutPage[] = [];
 
@@ -1673,9 +1672,7 @@ function BookReader({
           aria-label={
             coverMode === 'closed' ? 'Open the cover' : 'Close the cover'
           }
-          className={
-            canUndo && returnTo !== null ? iconButtonCompact : iconButton
-          }
+          className={iconButton}
           disabled={
             !paged || coverMode === 'opening' || coverMode === 'closing'
           }
@@ -1825,10 +1822,7 @@ function BookReader({
           )}
           <Button
             aria-label="Undo"
-            className={cn(
-              canUndo && returnTo !== null ? iconButtonCompact : iconButton,
-              !canUndo && 'hidden sm:inline-flex'
-            )}
+            className={cn(iconButton, !canUndo && 'hidden sm:inline-flex')}
             disabled={!canUndo}
             size="icon"
             variant="ghost"
@@ -1841,7 +1835,7 @@ function BookReader({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Rewrite with AI"
-                className="h-11 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent sm:h-8"
+                className="extend-touch-target h-9 shrink-0 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent sm:h-8"
                 size="sm"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
@@ -1885,9 +1879,7 @@ function BookReader({
             <PopoverTrigger asChild>
               <Button
                 aria-label="Find in book"
-                className={
-                  canUndo && returnTo !== null ? iconButtonCompact : iconButton
-                }
+                className={iconButton}
                 size="icon"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
@@ -1935,9 +1927,7 @@ function BookReader({
           </Popover>
           <Button
             aria-label="Contents"
-            className={
-              canUndo && returnTo !== null ? iconButtonCompact : iconButton
-            }
+            className={cn(iconButton, 'hidden sm:inline-flex')}
             size="icon"
             variant="ghost"
             onClick={() => setActiveOverlay('toc')}
@@ -2004,15 +1994,15 @@ function BookReader({
           <Popover open={exportOpen} onOpenChange={setOverlayOpen('export')}>
             <PopoverTrigger asChild>
               <Button
-                aria-label="Export"
-                className={
-                  canUndo && returnTo !== null ? iconButtonCompact : iconButton
-                }
+                className={iconButton}
                 size="icon"
                 variant="ghost"
                 onMouseDown={(event) => event.preventDefault()}
               >
-                <ShareIcon />
+                <MoreHorizontalIcon className="sm:hidden" />
+                <ShareIcon className="max-sm:hidden" />
+                <span className="sr-only sm:hidden">Export and more</span>
+                <span className="sr-only max-sm:hidden">Export</span>
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -2020,7 +2010,14 @@ function BookReader({
               className={cn('w-64 p-1', dark && 'dark')}
               data-book-portal="true"
             >
-              <div className="flex items-center justify-between gap-2 border-b px-2 py-2 sm:hidden">
+              <button
+                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none sm:hidden"
+                type="button"
+                onClick={() => setActiveOverlay('toc')}
+              >
+                <ListIcon className="size-4 text-muted-foreground" /> Contents
+              </button>
+              <div className="flex items-center justify-between gap-2 border-y px-2 py-2 sm:hidden">
                 <span className="text-xs text-muted-foreground">View</span>
                 <div className="flex items-center gap-0.5 rounded-md border p-0.5">
                   {(
@@ -2030,8 +2027,9 @@ function BookReader({
                     ] as ReadonlyArray<[BookViewMode, string]>
                   ).map(([id, label]) => (
                     <button
+                      aria-pressed={mode === id}
                       className={cn(
-                        'rounded px-2 py-0.5 text-xs',
+                        'extend-touch-target rounded px-2 py-0.5 text-xs',
                         mode === id
                           ? 'bg-accent text-foreground'
                           : 'text-muted-foreground'
@@ -2056,7 +2054,7 @@ function BookReader({
                       aria-label={`${option.label} paper`}
                       aria-pressed={option.id === themeId}
                       className={cn(
-                        'size-4 rounded-full border border-foreground/25 shadow-xs',
+                        'extend-touch-target size-4 rounded-full border border-foreground/25 shadow-xs',
                         option.id === themeId &&
                           'ring-2 ring-ring ring-offset-1 ring-offset-background'
                       )}

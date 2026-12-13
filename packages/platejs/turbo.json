@@ -976,7 +976,10 @@
     },
     "source-hash:partition:explainer": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:database-records",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/explainer/**",
         "!src/**/*.spec.*",

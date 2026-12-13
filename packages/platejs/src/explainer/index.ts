@@ -62,3 +62,46 @@ export {
   type ValidateExplainerLatexResult,
 } from './explainer-04';
 export { interpolateExplainerLatex } from './explainer-05';
+export {
+  getLiveBlockStateByPath,
+  isSafeLiveBlockUrl,
+  LIVE_BLOCK_COMPUTED_FUNCTIONS,
+  type LiveBlockComputedFunction,
+  type LiveBlockPatch,
+  type LiveBlockPatchOp,
+  type LiveBlockPathReader,
+  type LiveBlockPropResolutionContext,
+  type LiveBlockPropResolver,
+  type LiveBlockSpecShape,
+  type LiveBlockStateMode,
+  type LiveBlockStateModel,
+  type LiveBlockUIElement,
+  type LiveBlockUrlRole,
+  type LiveBlockVisibilityEvaluator,
+  MAX_LIVE_BLOCK_ARRAY_INDEX,
+  MAX_LIVE_BLOCK_BYTES,
+  MAX_LIVE_BLOCK_DEPTH,
+  MAX_LIVE_BLOCK_NODES,
+  MAX_LIVE_BLOCK_REPEAT_ITEMS,
+  type SanitizeLiveBlockCoreOptions,
+  sanitizeLiveBlockSpecCore,
+  sanitizeStatePath,
+} from './live-block-core';
+export {
+  applySafeLiveBlockSpecPatchesCore,
+  createLiveBlockSpecStreamCore,
+  type LiveBlockExportCoreOptions,
+  type LiveBlockSpecPatchApplier,
+  liveBlockSpecToMarkdownCore,
+  liveBlockSpecToPlainTextCore,
+  mergeLiveBlockState,
+  normalizeLiveBlockRecordValue,
+  sanitizeSpecPatch,
+  setLiveBlockStateByPath,
+} from './live-block-state';
+export {
+  buildExplainerWorkbookSnapshot,
+  type ExplainerWhatIfCellOverride,
+  evaluateExplainerWhatIfWorkbook,
+  explainerChartPointsToProjection,
+} from './live-block-workbook';

@@ -240,7 +240,6 @@ const SUGGESTION_REVIEW_BAR_FILES = new Set([
 
 const SUGGESTION_DECISION_CALLER_FILES = new Set([
   ...SUGGESTION_REVIEW_BAR_FILES,
-  'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
   'apps/www/src/registry/components/editor/discussion-suggestion-card.tsx',
   'apps/www/src/registry/components/editor/mode-toolbar-button.tsx',
   'apps/www/src/registry/components/editor/suggestion.tsx',
@@ -253,9 +252,7 @@ const SUGGESTION_DECISION_CALLER_FILES = new Set([
   'private-apps/space/src/registry/components/editor/suggestion.tsx',
 ]);
 
-const EXTRA_SUGGESTION_THREAD_CALLER_FILES = new Set([
-  'apps/www/src/previews/mobile-diff/mobile-diff-engine.ts',
-]);
+const EXTRA_SUGGESTION_THREAD_CALLER_FILES = new Set<string>();
 
 const FIXED_TOOLBAR_BLOCK_FILES = new Set([
   'apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx',

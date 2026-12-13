@@ -842,8 +842,23 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
   const referencedNames = new Set();
 
   const blocksCatalogSource = readOptional(root, BLOCKS_CATALOG_FILE);
-  for (const { slug } of parseBlocksCatalogEntries(blocksCatalogSource)) {
-    referencedNames.add(slug);
+  const accountSource = readOptional(root, ACCOUNT_CATALOG_FILE);
+  const proSlicesBySlug = accountSource
+    ? parseProSliceDemoSlugs(accountSource)
+    : new Map();
+  const manifestSource = readOptional(root, PREVIEWS_MANIFEST_FILE);
+  const manifestNames = manifestSource
+    ? parseAppPreviewManifestNames(manifestSource)
+    : new Set();
+
+  for (const entry of parseBlocksCatalogEntries(blocksCatalogSource)) {
+    if (entry.fromSliceCopy) {
+      if (manifestNames.has(entry.slug)) continue;
+      const sliceNames = proSlicesBySlug.get(entry.slug) ?? [];
+      if (sliceNames.length === 0) continue;
+      if (entry.sliceName && !sliceNames.includes(entry.sliceName)) continue;
+    }
+    referencedNames.add(entry.slug);
   }
 
   for (const docFile of collectEnDocFiles(path.join(root, CONTENT_DOCS_DIR))) {
@@ -853,6 +868,39 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
     )) {
       referencedNames.add(match[1]);
     }
+  }
+
+  // Keep intentional Pro-workbench and browser-tested demo routes live.
+  const proWorkbenchSource = readOptional(
+    root,
+    'private-apps/pro-workbench/src/server.ts'
+  );
+  for (const match of proWorkbenchSource.matchAll(
+    /['"]([a-z0-9-]+-demo)\.tsx['"]/gu
+  )) {
+    referencedNames.add(match[1]);
+  }
+  const browserTestsDirs = [
+    path.join(root, 'apps/www/tests/browser'),
+    path.join(root, 'api/pro/registry/playwright-suite'),
+  ];
+  const walkSpecs = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkSpecs(full);
+      } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+        const specSource = readFileSync(full, 'utf-8');
+        for (const match of specSource.matchAll(
+          /\/blocks\/([a-z0-9-]+-demo)\b/gu
+        )) {
+          referencedNames.add(match[1]);
+        }
+      }
+    }
+  };
+  for (const dir of browserTestsDirs) {
+    if (existsSync(dir)) walkSpecs(dir);
   }
 
   const registrySource = readOptional(root, REGISTRY_EXAMPLES_FILE);

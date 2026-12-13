@@ -1,7 +1,10 @@
 'use client';
 
 import { EyeIcon, PencilIcon, Undo2Icon } from 'lucide-react';
-import { syncMermaidToBoardGraph } from 'platejs/explainer';
+import {
+  type LiveBlockExplainerBinding,
+  syncMermaidToBoardGraph,
+} from 'platejs/explainer';
 import {
   EditorRoot,
   useCreateEditor,
@@ -22,9 +25,8 @@ import {
 import { LiveBlockKit } from '@/registry/components/editor/live-block';
 import {
   LIVE_BLOCK_TYPE,
-  type LiveBlockExplainerBinding,
   type LiveBlockSpec,
-} from '@/registry/components/editor/live-block-engine';
+} from '@/registry/components/editor/live-block-schema';
 import { LedgerTableKit } from '@/registry/components/editor/records';
 
 const p = (text: string) => ({ children: [{ text }], type: 'paragraph' });

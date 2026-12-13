@@ -43,11 +43,7 @@ import {
 } from './artifact-ux';
 import { BasicNodesKit } from './basic-nodes';
 import { LiveBlockKit } from './live-block';
-import {
-  createPricingLiveBlockSpec,
-  createTrackerLiveBlockSpec,
-  LIVE_BLOCK_TYPE,
-} from './live-block-engine';
+import { LIVE_BLOCK_TYPE, type LiveBlockSpec } from './live-block-schema';
 
 /** Design record target that styles the whole canvas frame. */
 export const DESIGN_FRAME_ID = 'design-studio-frame';
@@ -117,6 +113,49 @@ export const ArtifactDesignKit = [
   ...LiveBlockKit,
 ];
 
+const DEFAULT_DESIGN_BLOCK_SPEC: LiveBlockSpec = {
+  elements: {
+    card: {
+      children: ['metric', 'cta'],
+      props: {
+        description: 'Live blocks inherit design tokens from this frame.',
+        highlighted: true,
+        title: 'Pro workspace',
+      },
+      type: 'Card',
+    },
+    cta: {
+      children: [],
+      on: {
+        press: {
+          action: 'stepState',
+          params: { delta: 1, max: 99, min: 1, statePath: '/seats' },
+        },
+      },
+      props: { label: 'Add seat', size: 'sm', variant: 'default' },
+      type: 'Button',
+    },
+    metric: {
+      children: [],
+      props: {
+        caption: 'Active seats',
+        label: 'Team seats',
+        value: { $state: '/seats' },
+      },
+      type: 'Metric',
+    },
+    root: {
+      children: ['card'],
+      props: { direction: 'vertical', gap: 'md' },
+      type: 'Stack',
+    },
+  },
+  root: 'root',
+  state: { seats: 5 },
+  subtitle: 'Click to update state and preview token styles live',
+  title: 'Interactive block',
+};
+
 export function buildInitialDesignDoc(): EditorDocumentValue {
   return {
     children: [
@@ -135,20 +174,11 @@ export function buildInitialDesignDoc(): EditorDocumentValue {
       },
       {
         children: [{ text: '' }],
-        id: 'design-pricing-block',
-        spec: createPricingLiveBlockSpec(),
+        id: 'design-live-block',
+        spec: DEFAULT_DESIGN_BLOCK_SPEC,
         stateMode: 'document',
         stateVersion: 1,
-        title: 'Pricing calculator',
-        type: LIVE_BLOCK_TYPE,
-      },
-      {
-        children: [{ text: '' }],
-        id: 'design-tracker-block',
-        spec: createTrackerLiveBlockSpec(),
-        stateMode: 'document',
-        stateVersion: 1,
-        title: 'Launch checklist',
+        title: 'Interactive block',
         type: LIVE_BLOCK_TYPE,
       },
     ],
