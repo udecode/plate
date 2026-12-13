@@ -1,7 +1,7 @@
 import type { DragEvent } from 'react';
 
 import { NodeApi } from '../..';
-import { isDOMNode } from '../../dom';
+import { closestShadowAware, containsShadowAware, isDOMNode } from '../../dom';
 import { createDOMGeometryKernel } from '../../dom/internal';
 import {
   cancelDragRest,
@@ -74,9 +74,10 @@ const getEditableDropCursorRect = ({
     return null;
   }
 
-  const voidElement = targetElement.closest<HTMLElement>(
+  const voidElement = closestShadowAware(
+    targetElement,
     '[data-editor-node][data-editor-void="true"]'
-  );
+  ) as HTMLElement | null;
   const editorNode = editor.api.dom.resolveNode(voidElement ?? targetElement);
   const isVoidTarget =
     !!voidElement ||
@@ -264,7 +265,8 @@ export const createEditableSurfaceDragHandlers = ({
     onDragLeave: (e: DragEvent<HTMLDivElement>) => {
       const { relatedTarget } = e;
       const leftRoot =
-        !isDOMNode(relatedTarget) || !e.currentTarget.contains(relatedTarget);
+        !isDOMNode(relatedTarget) ||
+        !containsShadowAware(e.currentTarget, relatedTarget);
 
       if (leftRoot) {
         editor.api.dom.drag.indicate(null);

@@ -508,7 +508,7 @@ export const hasMountedEditableCompositionOwner = (
   );
 
 export const isRuntimeShown = (element: HTMLElement) =>
-  !element.closest('[hidden], [inert]') &&
+  !closestShadowAware(element, '[hidden], [inert]') &&
   (typeof element.checkVisibility !== 'function' ||
     element.checkVisibility()) &&
   isElementDrawn(element);
@@ -1521,9 +1521,9 @@ export class EditableDOMRuntime {
 
     if (
       !preference.anchor.node.isConnected ||
-      !editorElement.contains(preference.anchor.node) ||
+      !containsShadowAware(editorElement, preference.anchor.node) ||
       !preference.focus.node.isConnected ||
-      !editorElement.contains(preference.focus.node)
+      !containsShadowAware(editorElement, preference.focus.node)
     ) {
       this.clearModelSelectionDOMPreference();
       return null;

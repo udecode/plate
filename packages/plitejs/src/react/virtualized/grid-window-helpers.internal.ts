@@ -31,7 +31,11 @@ export const sameCell = (
     left.col === right.col);
 
 const isPrintableKey = (event: React.KeyboardEvent): boolean =>
-  event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+  typeof event.key === 'string' &&
+  event.key.length === 1 &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.altKey;
 
 export const sameSpans = (
   left: readonly GridCellSpan[] | undefined,

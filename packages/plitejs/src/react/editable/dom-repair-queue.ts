@@ -388,7 +388,7 @@ export const createDOMRepairQueue = ({
     if (
       !editorNode ||
       !textHost ||
-      !rootElement.contains(textHost) ||
+      !containsShadowAware(rootElement, textHost) ||
       applyTextInsert(editorNode.text, insert) !== target.text
     ) {
       return false;
@@ -408,7 +408,7 @@ export const createDOMRepairQueue = ({
     if (
       anchorNode == null ||
       anchorOffset == null ||
-      !textHost.contains(anchorNode)
+      !containsShadowAware(textHost, anchorNode)
     ) {
       return false;
     }
@@ -758,7 +758,7 @@ export const createDOMRepairQueue = ({
           !!targetVirtualizedRow &&
           !!anchorNode &&
           (anchorNode === targetVirtualizedRow ||
-            targetVirtualizedRow.contains(anchorNode));
+            containsShadowAware(targetVirtualizedRow, anchorNode));
         const targetPathlessDOMSelectionBelongsToTarget =
           targetTextHostStillOwnsPathlessDOMSelection ||
           targetVirtualizedRowStillOwnsPathlessDOMSelection;
@@ -1080,9 +1080,10 @@ export const createDOMRepairQueue = ({
                 ? domPoint[0]
                 : null
             : null;
-          const textHost = targetElement?.closest<HTMLElement>(
+          const textHost = closestShadowAware(
+            targetElement,
             '[data-editor-node="text"]'
-          );
+          ) as HTMLElement | null;
 
           if (!domPoint || !textHost) {
             if (kind === 'repair-caret-after-text-insert') {

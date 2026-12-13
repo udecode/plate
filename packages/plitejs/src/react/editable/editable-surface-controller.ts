@@ -14,12 +14,14 @@ import { getLastCommit } from '../../core/public-state';
 import { markRootViewInteraction } from '../../core/root-target';
 import { getPlacementGeneration } from '../../core/view-carets';
 import {
+  closestShadowAware,
   containsShadowAware,
   type DOMRange,
   getDefaultView,
   getSelection,
 } from '../../dom';
 import {
+  clearEditorDOMElement,
   EDITOR_TO_ELEMENT,
   EDITOR_TO_PENDING_INSERTION_MARKS,
   EDITOR_TO_WINDOW,
@@ -265,9 +267,9 @@ export const createEditableSurfaceController = ({
           ELEMENT_TO_NODE.delete(prevRoot);
         }
         runtime.clearLatestElementIfMatches(prevRoot);
-        EDITOR_TO_ELEMENT.delete(editor);
-        setEditorDOMEditableElement(editor, null);
-        setEditorDOMRootElement(editor, null);
+        clearEditorDOMElement(editor, prevRoot);
+        setEditorDOMEditableElement(editor, null, undefined, prevRoot);
+        setEditorDOMRootElement(editor, null, prevRoot);
         runtime.setRoot(null);
         assignForwardedRef(boundForwardedRef, null);
         boundForwardedRef = undefined;
@@ -693,16 +695,24 @@ export const createEditableSurfaceController = ({
 
       if (!runtime.externalMouseGestureActive) markViewUse(e);
       const targetElement = getDropCursorTargetElement(e.target);
-      const voidTarget = targetElement?.closest(
+      const voidTarget = closestShadowAware(
+        targetElement,
         '[data-editor-node][data-editor-void="true"]'
       );
       const inlineVoidTarget =
         voidTarget?.getAttribute('data-editor-inline') === 'true';
-      const draggableTarget = targetElement?.closest('[draggable="true"]');
+      const draggableTarget = closestShadowAware(
+        targetElement,
+        '[draggable="true"]'
+      );
       const draggableInlineVoidTarget =
         inlineVoidTarget &&
         (voidTarget?.getAttribute('draggable') === 'true' ||
-          Boolean(draggableTarget && voidTarget?.contains(draggableTarget)));
+          Boolean(
+            draggableTarget &&
+            voidTarget &&
+            containsShadowAware(voidTarget, draggableTarget)
+          ));
       const selectableOwnerTarget = Boolean(
         resolveEditableSelectableOwnerClickTarget(editor, e.target)
       );

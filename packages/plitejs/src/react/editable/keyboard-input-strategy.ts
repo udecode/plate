@@ -93,6 +93,7 @@ import {
   isImeKeyDown,
   isNamedInputMethodKey,
   isNativeTextControlTarget,
+  isPlainTextKeyboardIntent,
   setEditableModelSelectionPreference,
 } from './input-controller';
 import {
@@ -182,9 +183,6 @@ const getOwnerlessViewSelectionRange = (
     focus: viewSelection.focus.point,
   };
 };
-
-const isPlainTextKeyboardInput = (event: KeyboardEvent) =>
-  event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey;
 
 const selectionSpansNativeTextInputBoundary = ({
   editor,
@@ -642,7 +640,7 @@ export const applyEditableKeyDown = ({
       !nativeEvent.defaultPrevented &&
       projectedSelection &&
       !isPliteViewSelectionCollapsed(projectedSelection) &&
-      isPlainTextKeyboardInput(nativeEvent) &&
+      isPlainTextKeyboardIntent(nativeEvent) &&
       !nativeEvent.isComposing &&
       !ReactEditor.isComposing(editor) &&
       !hasComposingForeignSurfaceForRoot(root)
@@ -853,7 +851,7 @@ export const applyEditableKeyDown = ({
 
     if (
       hasExpandedProjectedSelection &&
-      isPlainTextKeyboardInput(nativeEvent)
+      isPlainTextKeyboardIntent(nativeEvent)
     ) {
       // native-override: model replaces an expanded projected cross-root selection instead of mutating one DOM root
       event.preventDefault();
@@ -884,7 +882,7 @@ export const applyEditableKeyDown = ({
     const isBlockModelSelection =
       SelectionApi.isNode(selection) || SelectionApi.isGrid(selection);
 
-    if (isBlockModelSelection && isPlainTextKeyboardInput(nativeEvent)) {
+    if (isBlockModelSelection && isPlainTextKeyboardIntent(nativeEvent)) {
       // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range, so model owns replacement text input
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
@@ -922,7 +920,7 @@ export const applyEditableKeyDown = ({
     if (
       selectionRoot &&
       selectionRoot !== viewRoot &&
-      isPlainTextKeyboardInput(nativeEvent)
+      isPlainTextKeyboardIntent(nativeEvent)
     ) {
       const targetEditor = getMountedViewEditor?.(selectionRoot);
 
@@ -1014,7 +1012,7 @@ export const applyEditableKeyDown = ({
       return keyDownHandled();
     }
 
-    if (isPlainTextKeyboardInput(nativeEvent)) {
+    if (isPlainTextKeyboardIntent(nativeEvent)) {
       if (
         selectionSpansNativeTextInputBoundary({
           editor,

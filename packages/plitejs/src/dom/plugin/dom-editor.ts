@@ -1035,11 +1035,34 @@ const setWeakElement = <TEditor extends object>(
   return true;
 };
 
+export const clearEditorDOMElement = (
+  editor: EditorType,
+  expectedElement?: HTMLElement | null
+) => {
+  if (
+    expectedElement !== undefined &&
+    EDITOR_TO_ELEMENT.get(editor) !== expectedElement
+  ) {
+    return;
+  }
+
+  EDITOR_TO_ELEMENT.delete(editor);
+};
+
 export const setEditorDOMRootElement = (
   editor: EditorType,
-  element: HTMLElement | null
+  element: HTMLElement | null,
+  expectedElement?: HTMLElement | null
 ) => {
   const previousRoot = EDITOR_TO_DOM_ROOT.get(editor) ?? null;
+
+  if (
+    element === null &&
+    expectedElement !== undefined &&
+    previousRoot !== expectedElement
+  ) {
+    return;
+  }
 
   if (setWeakElement(EDITOR_TO_DOM_ROOT, editor, element)) {
     destroyEditorDOMPhaseSchedulerFallbackForRoot(editor, previousRoot);
@@ -1050,7 +1073,8 @@ export const setEditorDOMRootElement = (
 export const setEditorDOMEditableElement = (
   editor: EditorType,
   element: HTMLElement | null,
-  root?: RootKey
+  root?: RootKey,
+  expectedElement?: HTMLElement | null
 ) => {
   const rootKey = getEditorDOMViewRoot(editor, root);
   const currentMap = EDITOR_TO_DOM_EDITABLE.get(editor);
@@ -1068,6 +1092,12 @@ export const setEditorDOMEditableElement = (
   }
 
   if (!currentMap?.has(rootKey)) return;
+  if (
+    expectedElement !== undefined &&
+    currentMap.get(rootKey) !== expectedElement
+  ) {
+    return;
+  }
 
   currentMap.delete(rootKey);
 
@@ -1279,7 +1309,7 @@ export const findDOMPointElementInRoot = (
     ? { path: point.path, offset: 0 }
     : point;
   const [node] = entry;
-  const editorElement = DOMEditorImpl.editable(editor);
+  const editorElement = root ?? DOMEditorImpl.editable(editor);
   const nodeKey = editorElement?.isConnected
     ? editorGetNodeKey(editor, point.path)
     : null;
@@ -3157,7 +3187,7 @@ const DOMEditorImpl: DOMEditorInterface = {
           : null;
       const potentialNonEditableNode = closestShadowAware(
         parentNode,
-        '[contenteditable="false"]'
+        '[contenteditable="false" i]'
       );
       const nonEditableNode =
         potentialNonEditableNode &&
@@ -3223,7 +3253,7 @@ const DOMEditorImpl: DOMEditorInterface = {
 
               const removals: Element[] = Array.from(
                 contents.querySelectorAll(
-                  '[data-editor-zero-width], [contenteditable=false]'
+                  '[data-editor-zero-width], [contenteditable="false" i]'
                 )
               );
 
@@ -3645,7 +3675,7 @@ const extractDOMRangeEndpoints = (
             (isDOMTableRowElement(node)
               ? node.hasAttribute('data-editor-root-chrome-ignore')
               : isDOMElement(node) &&
-                node.closest('[data-editor-root-chrome-ignore]'))
+                closestShadowAware(node, '[data-editor-root-chrome-ignore]'))
           );
         let firstRange: DOMRange | null = null;
         let lastRange: DOMRange | null = null;

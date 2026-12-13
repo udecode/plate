@@ -7,6 +7,7 @@ import {
 } from '../../interfaces/editor';
 import { NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
+import { closestShadowAware, containsShadowAware } from '../utils/dom';
 import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../utils/weak-maps';
 import { getPliteTextHostSegments } from './dom-geometry';
 import { findDOMRootRuntime } from './dom-root-runtime';
@@ -86,7 +87,7 @@ export const getTextHostId = (host: Element) => {
 const isBlank = (node: globalThis.Node) =>
   (node.nodeValue ?? '').replaceAll('\uFEFF', '') === '';
 
-const DISPLAY_ONLY = '[contenteditable="false"], [data-editor-placeholder]';
+const DISPLAY_ONLY = '[contenteditable="false" i], [data-editor-placeholder]';
 
 const drawsUnownedText = (host: Element, strings: ReadonlySet<Element>) => {
   const walker = host.ownerDocument.createTreeWalker(
@@ -98,9 +99,9 @@ const drawsUnownedText = (host: Element, strings: ReadonlySet<Element>) => {
     const parent = node.parentElement;
 
     if (parent && strings.has(parent)) continue;
-    const island = parent?.closest(DISPLAY_ONLY);
+    const island = closestShadowAware(parent, DISPLAY_ONLY);
 
-    if (island && host.contains(island)) continue;
+    if (island && containsShadowAware(host, island)) continue;
     if (!isBlank(node)) return true;
   }
   return false;
@@ -186,9 +187,9 @@ export const isEditableTextIn = (root: HTMLElement, node: globalThis.Node) => {
   const parent = node.parentElement;
 
   if (isBlank(node) || !parent || getTextRoot(parent) !== root) return false;
-  const island = parent.closest(DISPLAY_ONLY);
+  const island = closestShadowAware(parent, DISPLAY_ONLY);
 
-  return !island || island === root || !root.contains(island);
+  return !island || island === root || !containsShadowAware(root, island);
 };
 
 export const createTextWalker = (root: HTMLElement) =>

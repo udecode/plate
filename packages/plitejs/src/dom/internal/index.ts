@@ -31,6 +31,7 @@ export type {
 } from '../plugin/dom-coverage';
 export type { DOMEditorInterface } from '../plugin/dom-editor';
 export {
+  clearEditorDOMElement,
   createDOMEditorCapability,
   DOMEditor,
   getEditorDOMHostScrollElement,

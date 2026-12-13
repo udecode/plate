@@ -122,7 +122,9 @@ export const isNativeDraggableTarget = (
   return Boolean(draggable && ReactEditor.hasDOMNode(editor, draggable));
 };
 
-export const isPlainTextKeyboardIntent = (event: KeyboardEvent) =>
+export const isPlainTextKeyboardIntent = (
+  event: Pick<KeyboardEvent, 'altKey' | 'ctrlKey' | 'key' | 'metaKey'>
+) =>
   typeof event.key === 'string' &&
   event.key.length === 1 &&
   !event.altKey &&
@@ -144,8 +146,9 @@ const MODIFIER_ONLY_KEYS = new Set([
   'SymbolLock',
 ]);
 
-export const isModifierOnlyKeyboardIntent = (event: KeyboardEvent) =>
-  typeof event.key === 'string' && MODIFIER_ONLY_KEYS.has(event.key);
+export const isModifierOnlyKeyboardIntent = (
+  event: Pick<KeyboardEvent, 'key'>
+) => typeof event.key === 'string' && MODIFIER_ONLY_KEYS.has(event.key);
 
 export const isImeKeyDown = (nativeEvent: KeyboardEvent) =>
   nativeEvent.isComposing ||

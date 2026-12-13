@@ -252,7 +252,11 @@ const getExpectedDeferredTextInputRepairTarget = ({
   const text =
     textHost?.textContent?.replace(/\uFEFF/g, '') ?? editorText?.text;
 
-  if (!textHost || text == null || !rootElement.contains(textHost)) {
+  if (
+    !textHost ||
+    text == null ||
+    !containsShadowAware(rootElement, textHost)
+  ) {
     return null;
   }
 
@@ -413,7 +417,8 @@ const getReadOnlyDOMStringLengths = ({
   const selectionElement = isDOMElement(anchorNode)
     ? anchorNode
     : anchorNode?.parentElement;
-  const selectedString = selectionElement?.closest(
+  const selectedString = closestShadowAware(
+    selectionElement,
     '[data-editor-string="true"]'
   );
   const selectedIndex = isDOMHTMLElement(selectedString)
@@ -489,7 +494,7 @@ const getRuntimeDOMInputRepairTarget = ({
   const textHost = getPliteNodeElementByPath(editor, path, rootElement);
   const editorText = readRuntimeText(editor, path);
 
-  if (!textHost || !editorText || !rootElement.contains(textHost)) {
+  if (!textHost || !editorText || !containsShadowAware(rootElement, textHost)) {
     return null;
   }
 
@@ -748,7 +753,7 @@ export const getDOMInputRepairTarget = (
     if (
       runtimeTextHost &&
       runtimeText != null &&
-      rootElement.contains(runtimeTextHost) &&
+      containsShadowAware(rootElement, runtimeTextHost) &&
       readRuntimeText(editor, runtimePath)
     ) {
       const targetPath = [...runtimePath] as Path;
@@ -1005,7 +1010,10 @@ export const createEditableDOMInputHandler = ({
       : isDOMElement(anchorNode)
         ? anchorNode
         : null;
-    const textHost = anchorElement?.closest('[data-editor-node="text"]');
+    const textHost = closestShadowAware(
+      anchorElement,
+      '[data-editor-node="text"]'
+    );
     const editorText = readRuntimeText(editor, domRange.anchor.path)?.text;
     const domText = textHost?.textContent?.replace(/\uFEFF/g, '') ?? null;
 

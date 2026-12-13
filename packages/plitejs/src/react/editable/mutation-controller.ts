@@ -40,6 +40,7 @@ import { claimFocusRequest } from '../../dom/plugin/dom-editor';
 import { readClipboardCut } from '../../dom/utils/dom';
 import { getViewPresentation } from '../../editor-runtime-view';
 import { getDefined } from '../../internal/get-defined';
+import { isNonEditableAttribute } from '../../internal/shadow-dom';
 import { dividesTextCell } from '../../transforms-node/split-nodes';
 import { setExplicitReplacementMarks } from '../../transforms-text/insert-text';
 import {
@@ -1249,7 +1250,7 @@ export const focusEditableRepairTarget = (editor: ReactRuntimeEditor) => {
 
     if (editorElement) {
       if (
-        editorElement.getAttribute('contenteditable') === 'false' &&
+        isNonEditableAttribute(editorElement) &&
         !editorElement.hasAttribute('tabindex')
       ) {
         return false;

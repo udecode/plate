@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 
 import type { Editor, NodeKey, Path, Range } from '../..';
 import { DOMEditor } from '../../dom/internal';
+import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   createHeightMap,
   createUniformHeightMap,
@@ -687,7 +688,7 @@ export const useHeightMapViewport = ({
       for (const entry of entries) {
         const { target } = entry;
 
-        if (!(target instanceof HTMLElement) || !target.isConnected) continue;
+        if (!isDOMHTMLElement(target) || !target.isConnected) continue;
 
         const observedHeight = readEntryBlockSize(entry);
 

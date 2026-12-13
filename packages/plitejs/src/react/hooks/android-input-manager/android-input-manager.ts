@@ -1811,7 +1811,9 @@ export function createAndroidInputManager({
       return;
     }
 
-    const isZKey = event.key.toLowerCase() === 'z' || event.code === 'KeyZ';
+    const isZKey =
+      (typeof event.key === 'string' && event.key.toLowerCase() === 'z') ||
+      event.code === 'KeyZ';
 
     if (
       isZKey &&

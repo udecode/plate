@@ -38,6 +38,7 @@ import {
 } from './editable-dom-runtime';
 import { prepareEditableKeyDownKernel } from './editing-kernel';
 import {
+  isModifierOnlyKeyboardIntent,
   isNativeTextControlTarget,
   isPlainVerticalDocumentBoundary,
 } from './input-controller';
@@ -67,20 +68,8 @@ import type { RuntimeSelectionImportController } from './runtime-selection-engin
 import { resolveViewBoundaryDOMPoint } from './selection-projected-dom';
 
 const WHITESPACE_KEY_RE = /\s/;
-const MODIFIER_ONLY_KEYS = new Set([
-  'Alt',
-  'AltGraph',
-  'CapsLock',
-  'Control',
-  'Fn',
-  'FnLock',
-  'Meta',
-  'NumLock',
-  'ScrollLock',
-  'Shift',
-  'Symbol',
-  'SymbolLock',
-]);
+const readEventKey = (event: KeyboardEvent<HTMLDivElement>) =>
+  typeof event.key === 'string' ? event.key : '';
 
 const getVerticalNavigationFocus = (
   editor: ReactRuntimeEditor,
@@ -138,9 +127,10 @@ const shouldFlushPendingNativeTextInputForKeyDown = (
   decision: ReturnType<typeof prepareEditableKeyDownKernel>,
   event: KeyboardEvent<HTMLDivElement>
 ) => {
+  const key = readEventKey(event);
   const hasCommandModifier = event.altKey || event.ctrlKey || event.metaKey;
   const isTextShortcutBoundary =
-    event.key.length === 1 && WHITESPACE_KEY_RE.test(event.key);
+    key.length === 1 && WHITESPACE_KEY_RE.test(key);
   const isModelMutationBoundary =
     decision.intent === 'delete' ||
     decision.intent === 'insert-break' ||
@@ -175,15 +165,14 @@ const shouldFlushPendingNativeTextInputBeforeKeyDown = (
     return false;
   }
 
-  if (MODIFIER_ONLY_KEYS.has(event.key)) {
+  if (isModifierOnlyKeyboardIntent(event)) {
     return false;
   }
 
+  const key = readEventKey(event);
   const hasCommandModifier = event.altKey || event.ctrlKey || event.metaKey;
   const isPlainTextContinuation =
-    event.key.length === 1 &&
-    !hasCommandModifier &&
-    !WHITESPACE_KEY_RE.test(event.key);
+    key.length === 1 && !hasCommandModifier && !WHITESPACE_KEY_RE.test(key);
 
   return !isPlainTextContinuation;
 };
@@ -193,18 +182,19 @@ const shouldApplyKeyDownSelectionPolicy = (
   event: KeyboardEvent<HTMLDivElement>,
   inputController: EditableInputController
 ) => {
+  const key = readEventKey(event);
   const hasCommandModifier = event.altKey || event.ctrlKey || event.metaKey;
   const isTextShortcutBoundary =
-    event.key.length === 1 && WHITESPACE_KEY_RE.test(event.key);
+    key.length === 1 && WHITESPACE_KEY_RE.test(key);
 
-  if (decision.intent === null && MODIFIER_ONLY_KEYS.has(event.key)) {
+  if (decision.intent === null && isModifierOnlyKeyboardIntent(event)) {
     return false;
   }
 
   if (
     decision.intent === 'text-insert' &&
     getSelectionSource(inputController.state) === 'model-owned' &&
-    event.key.length === 1 &&
+    key.length === 1 &&
     !hasCommandModifier &&
     !isTextShortcutBoundary
   ) {
@@ -219,7 +209,7 @@ const shouldApplyKeyDownSelectionPolicy = (
     return true;
   }
 
-  return hasCommandModifier || isTextShortcutBoundary || event.key.length !== 1;
+  return hasCommandModifier || isTextShortcutBoundary || key.length !== 1;
 };
 
 const isNativeVerticalKeyFastPathFullyMounted = ({
@@ -324,7 +314,7 @@ export const createRuntimeKeyboardEvents = (
       event.nativeEvent.isComposing ||
       event.key === 'Process' ||
       event.key === 'Escape' ||
-      MODIFIER_ONLY_KEYS.has(event.key) ||
+      isModifierOnlyKeyboardIntent(event) ||
       inputController.state.isComposing ||
       hasComposingForeignSurfaceForRoot(event.currentTarget) ||
       isInteractiveEditableTarget(editor, target, event.currentTarget)
@@ -395,7 +385,7 @@ export const createRuntimeKeyboardEvents = (
         undefined)
       : undefined;
 
-    if (!isPhysicalVerticalMove && !MODIFIER_ONLY_KEYS.has(event.key)) {
+    if (!isPhysicalVerticalMove && !isModifierOnlyKeyboardIntent(event)) {
       verticalNavigation.clearVerticalGoal();
     }
 

@@ -17,7 +17,12 @@ import {
   getEditorCommitValue,
 } from '../../core/commit';
 import { mapSelectionThroughChange } from '../../core/selection-protocol';
-import { containsShadowAware, getSelection, isDOMElement } from '../../dom';
+import {
+  closestShadowAware,
+  containsShadowAware,
+  getSelection,
+  isDOMElement,
+} from '../../dom';
 import {
   isElementFocused,
   isSelectionProbeActive,
@@ -179,12 +184,16 @@ const readLineTextNodes = (line: Element) => {
     line,
     NodeFilter.SHOW_TEXT,
     {
-      acceptNode: (node) =>
-        node.parentElement?.closest(
-          '[contenteditable="false"], [data-editor-placeholder]'
-        )
+      acceptNode: (node) => {
+        const island = closestShadowAware(
+          node.parentElement,
+          '[contenteditable="false" i], [data-editor-placeholder]'
+        );
+
+        return island && island !== line && containsShadowAware(line, island)
           ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_ACCEPT,
+          : NodeFilter.FILTER_ACCEPT;
+      },
     }
   );
 

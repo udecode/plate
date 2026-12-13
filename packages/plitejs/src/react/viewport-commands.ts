@@ -49,6 +49,7 @@ export const isSelectAllHotkey = (
   return (
     !altKey &&
     !shiftKey &&
+    typeof key === 'string' &&
     key.toLowerCase() === 'a' &&
     (platform === 'apple' ? metaKey && !ctrlKey : ctrlKey && !metaKey)
   );

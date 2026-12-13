@@ -1951,9 +1951,23 @@ const focusedView = (
 ) => {
   let found: AnyEditor | null = null;
 
-  for (const top of mounted.topDocuments.keys()) {
+  for (const [top, runtimes] of mounted.topDocuments) {
+    let extraShadowRoots: Map<Element, ShadowRoot> | undefined;
+
+    for (const runtime of runtimes) {
+      const root = runtime.rootRef.current;
+
+      if (!root) continue;
+      for (const shadowRoot of shadowRootsAbove(root)) {
+        if (!shadowRootOf(shadowRoot.host)) {
+          extraShadowRoots ??= new Map();
+          extraShadowRoots.set(shadowRoot.host, shadowRoot);
+        }
+      }
+    }
+
     for (
-      let element = focusedElementOf(top);
+      let element = focusedElementOf(top, extraShadowRoots);
       element;
       element = outerElementOf(element)
     ) {
@@ -2594,15 +2608,18 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   holdsFocus() {
+    const root = this.rootRef.current;
     const top = this.registeredTopDocument;
 
+    if (!root || !top) return false;
+
     for (
-      let element = top && focusedElementOf(top);
+      let element = focusedElementOnPage(root);
       element;
       element = outerElementOf(element)
     ) {
       if (DOM_ROOT_RUNTIME_BY_ROOT.has(element as HTMLElement)) {
-        return element === this.rootRef.current;
+        return element === root;
       }
     }
 
@@ -2840,13 +2857,13 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       };
       const publishRootFocus = () => notifyEditorDOMScopeListeners(this.editor);
 
-      root.addEventListener('focusin', markInputRuntimeActive);
-      root.addEventListener('focusout', publishRootFocus);
-      root.addEventListener('pointerdown', markInputRuntimeActive);
+      root.addEventListener('focusin', markInputRuntimeActive, true);
+      root.addEventListener('focusout', publishRootFocus, true);
+      root.addEventListener('pointerdown', markInputRuntimeActive, true);
       this.rootInputActivationCleanup = () => {
-        root.removeEventListener('focusin', markInputRuntimeActive);
-        root.removeEventListener('focusout', publishRootFocus);
-        root.removeEventListener('pointerdown', markInputRuntimeActive);
+        root.removeEventListener('focusin', markInputRuntimeActive, true);
+        root.removeEventListener('focusout', publishRootFocus, true);
+        root.removeEventListener('pointerdown', markInputRuntimeActive, true);
       };
       if (isRuntimeRootActive(runtime)) {
         setEditorFocused(this.editor, true);

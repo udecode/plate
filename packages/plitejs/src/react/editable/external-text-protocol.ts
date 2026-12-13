@@ -57,11 +57,13 @@ const NAMED_KEY = /^[A-Z][\dA-Za-z]+$/;
 
 export const isNativeTextKey = (event: KeyboardEvent, appleHost: boolean) => {
   const { code, ctrlKey, key, metaKey } = event;
-  if (
-    isImeKeyDown(event) ||
-    isModifierOnlyKeyboardIntent(event) ||
-    NATIVE_KEYS.has(key)
-  ) {
+  if (isImeKeyDown(event)) {
+    return true;
+  }
+  if (typeof key !== 'string') {
+    return false;
+  }
+  if (isModifierOnlyKeyboardIntent(event) || NATIVE_KEYS.has(key)) {
     return true;
   }
   // Apple binds Control chords to text commands, such as Control+K, by

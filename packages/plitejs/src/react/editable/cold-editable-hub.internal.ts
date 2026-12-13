@@ -1,14 +1,22 @@
+import { asShadowElement, parentAcrossShadow } from '../../internal/shadow-dom';
 import { registerSelectionChangeWake } from './selection-change-listener';
 
 const WAKE_EVENTS = [
   'focusin',
   'pointerdown',
+  'mousedown',
+  'selectstart',
   'keydown',
   'beforeinput',
   'input',
   'compositionstart',
+  'paste',
+  'copy',
+  'cut',
   'dragstart',
   'dragenter',
+  'dragover',
+  'drop',
 ] as const;
 
 type ColdDocumentHub = {
@@ -46,9 +54,9 @@ const getOrCreateColdDocumentHub = (doc: Document): ColdDocumentHub => {
     }
 
     for (
-      let cur: Node | null = event.target as Node | null;
+      let cur: Element | null = asShadowElement(event.target);
       cur;
-      cur = cur.parentNode ?? (cur instanceof ShadowRoot ? cur.host : null)
+      cur = parentAcrossShadow(cur)
     ) {
       wakeElement(hub, cur, event);
     }
