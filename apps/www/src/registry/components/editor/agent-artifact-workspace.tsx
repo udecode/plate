@@ -444,6 +444,256 @@ const CHAT_MARKDOWN_PLUGINS = [
   InertRemoteMediaPlugin,
 ];
 
+const WORKSPACE_PANE_SELECTOR =
+  '[data-slot="agent-artifact-chat"], [data-slot="agent-artifact-pane"], [data-slot="agent-artifact-extra-pane"], [data-slot="agent-workspace-stage-override"]';
+
+const WORKSPACE_FOCUSABLE_SELECTOR =
+  'button, a[href], input, textarea, select, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
+
+const WORKSPACE_LIST_SELECTOR =
+  '[data-slot="agent-starter-prompts"], [data-slot="prompt-attachment-strip"], [data-slot="agent-workspace-messages"]';
+
+function isVisibleWithin(element: HTMLElement, boundary: HTMLElement): boolean {
+  if (!element.isConnected) return false;
+  const win = element.ownerDocument.defaultView;
+  let current: HTMLElement | null = element;
+
+  while (current) {
+    if (
+      current.hasAttribute('hidden') ||
+      current.hasAttribute('inert') ||
+      current.getAttribute('aria-hidden') === 'true'
+    ) {
+      return false;
+    }
+    const style = win?.getComputedStyle?.(current);
+    if (style?.display === 'none' || style?.visibility === 'hidden') {
+      return false;
+    }
+    if (current === boundary) break;
+    current = current.parentElement;
+  }
+
+  return true;
+}
+
+function isFocusableWithin(
+  element: HTMLElement,
+  boundary: HTMLElement
+): boolean {
+  if (
+    !element.isConnected ||
+    element.hasAttribute('disabled') ||
+    element.getAttribute('aria-disabled') === 'true'
+  ) {
+    return false;
+  }
+  return isVisibleWithin(element, boundary);
+}
+
+function findPanePrimaryTarget(pane: HTMLElement): HTMLElement | null {
+  const samePane = (el: HTMLElement) =>
+    el.closest(WORKSPACE_PANE_SELECTOR) === pane && isFocusableWithin(el, pane);
+  const selectors =
+    pane.dataset.slot === 'agent-artifact-chat'
+      ? [
+          '[data-slot="agent-prompt-composer"] textarea, [data-slot="agent-prompt-composer"] [contenteditable="true"]',
+          'textarea, [contenteditable="true"]',
+          WORKSPACE_FOCUSABLE_SELECTOR,
+        ]
+      : [
+          '[data-editor="true"][contenteditable="true"], textarea, [contenteditable="true"]',
+          WORKSPACE_FOCUSABLE_SELECTOR,
+        ];
+
+  for (const selector of selectors) {
+    for (const candidate of pane.querySelectorAll<HTMLElement>(selector)) {
+      if (samePane(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Scopes `focusout` recovery to the originating workspace pane so disabling or
+ * unmounting a control inside the side-chat pane keeps focus in the chat pane
+ * instead of dropping to `document.body` or stealing focus to the artifact editor.
+ */
+export function installWorkspacePaneFocusRecovery(
+  workspace: HTMLElement
+): () => void {
+  const doc = workspace.ownerDocument;
+  const win = doc.defaultView;
+  let pendingCancel: (() => void) | null = null;
+
+  const schedule = (fn: () => void) => {
+    pendingCancel?.();
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      const id = win.requestAnimationFrame(() => {
+        pendingCancel = null;
+        fn();
+      });
+      pendingCancel = () => win.cancelAnimationFrame(id);
+      return;
+    }
+    const id = setTimeout(() => {
+      pendingCancel = null;
+      fn();
+    }, 0);
+    pendingCancel = () => clearTimeout(id);
+  };
+
+  const onFocusOut = (event: FocusEvent) => {
+    const lost = event.target;
+    if (
+      !lost ||
+      !(lost instanceof (win?.HTMLElement ?? HTMLElement)) ||
+      event.relatedTarget
+    ) {
+      return;
+    }
+    const pane = lost.closest<HTMLElement>(WORKSPACE_PANE_SELECTOR);
+    if (!pane || !workspace.contains(pane)) return;
+
+    const { tagName } = lost;
+    const lostId = lost.id;
+    const lostLabel = lost.getAttribute('aria-label');
+    const lostSlot = lost.dataset.slot;
+    const lostTop = lost.getBoundingClientRect().top;
+    const list = lost.closest<HTMLElement>(WORKSPACE_LIST_SELECTOR);
+    const inMessages = Boolean(
+      lost.closest('[data-slot="agent-workspace-messages"]')
+    );
+
+    schedule(() => {
+      if (
+        !workspace.isConnected ||
+        !pane.isConnected ||
+        !isVisibleWithin(pane, workspace)
+      ) {
+        return;
+      }
+      if (
+        doc.activeElement &&
+        doc.activeElement !== doc.body &&
+        doc.activeElement !== doc.documentElement
+      ) {
+        return;
+      }
+      if (isFocusableWithin(lost, pane)) return;
+
+      const samePane = (el: HTMLElement) =>
+        el !== lost &&
+        el.closest(WORKSPACE_PANE_SELECTOR) === pane &&
+        isFocusableWithin(el, pane);
+
+      const remounted = Array.from(
+        pane.querySelectorAll<HTMLElement>(WORKSPACE_FOCUSABLE_SELECTOR)
+      ).find(
+        (el) =>
+          samePane(el) &&
+          el.tagName === tagName &&
+          ((lostId && el.id === lostId) ||
+            (lostLabel && el.getAttribute('aria-label') === lostLabel) ||
+            (lostSlot && el.dataset.slot === lostSlot))
+      );
+      if (remounted) {
+        remounted.focus({ preventScroll: true });
+        return;
+      }
+
+      if (
+        !lost.isConnected &&
+        !inMessages &&
+        list?.isConnected &&
+        pane.contains(list)
+      ) {
+        let best: HTMLElement | undefined;
+        let bestDistance = Number.POSITIVE_INFINITY;
+        for (const el of list.querySelectorAll<HTMLElement>(
+          WORKSPACE_FOCUSABLE_SELECTOR
+        )) {
+          if (!samePane(el) || el.tabIndex < 0) continue;
+          const dist = Math.abs(el.getBoundingClientRect().top - lostTop);
+          if (dist < bestDistance) {
+            bestDistance = dist;
+            best = el;
+          }
+        }
+        if (best) {
+          best.focus({ preventScroll: true });
+          return;
+        }
+      }
+
+      findPanePrimaryTarget(pane)?.focus({ preventScroll: true });
+    });
+  };
+
+  workspace.addEventListener('focusout', onFocusOut);
+  return () => {
+    pendingCancel?.();
+    workspace.removeEventListener('focusout', onFocusOut);
+  };
+}
+
+/**
+ * React 19 ref cleanup: removing an `<img>` leaves its network request running,
+ * while React may also detach refs mid-commit without unmounting the node.
+ * Defer to a microtask and clear `src` only if the image stays disconnected.
+ */
+export function cancelDetachedImage(image: HTMLImageElement | null) {
+  if (!image) return undefined;
+  return () => {
+    if (image.complete) return;
+    queueMicrotask(() => {
+      if (!image.isConnected && !image.complete) image.removeAttribute('src');
+    });
+  };
+}
+
+/**
+ * React 19 ref cleanup: removing a `<video>` leaves its media download open.
+ * Defer to a microtask so same-commit ref reattachments are ignored, then clear
+ * `src` and call `load()` to abort the pending download.
+ */
+export function cancelDetachedVideo(video: HTMLVideoElement | null) {
+  if (!video) return undefined;
+  return () => {
+    queueMicrotask(() => {
+      if (video.isConnected) return;
+      video.removeAttribute('src');
+      video.load();
+    });
+  };
+}
+
+/**
+ * React 19 ref cleanup for an artifact preview container: aborts unfinished
+ * `<img>` and `<video>` downloads inside the container once unmounted.
+ */
+export function cancelDetachedPreviewMedia(container: HTMLElement | null) {
+  if (!container) return undefined;
+  return () => {
+    const images = Array.from(container.querySelectorAll('img')).filter(
+      (image) => !image.complete
+    );
+    const videos = Array.from(container.querySelectorAll('video'));
+    if (images.length === 0 && videos.length === 0) return;
+    queueMicrotask(() => {
+      for (const image of images) {
+        if (!image.isConnected && !image.complete) image.removeAttribute('src');
+      }
+      for (const video of videos) {
+        if (!video.isConnected) {
+          video.removeAttribute('src');
+          video.load();
+        }
+      }
+    });
+  };
+}
+
 // The design inspector styles one frame around the artifact content.
 const FRAME_ID = 'artifact-frame';
 
@@ -1083,6 +1333,13 @@ export function AgentArtifactWorkspace({
     current.controller.abort();
     turnRef.current = null;
   };
+
+  React.useEffect(() => {
+    const workspace = workspaceRef.current;
+
+    if (!workspace) return undefined;
+    return installWorkspacePaneFocusRecovery(workspace);
+  }, []);
 
   React.useEffect(
     () => () => {
@@ -2879,7 +3136,11 @@ export function AgentArtifactWorkspace({
                     data-slot="agent-artifact-extra-pane"
                   >
                     {header}
-                    <div className="flex min-h-0 flex-1 flex-col">
+                    <div
+                      key={activeExtraTab.id}
+                      ref={cancelDetachedPreviewMedia}
+                      className="flex min-h-0 flex-1 flex-col"
+                    >
                       {activeExtraTab.render({
                         appendPrompt,
                         headerTarget: extraHeaderTarget,
@@ -2930,14 +3191,21 @@ export function AgentArtifactWorkspace({
                         </EditorContainer>
                       </>
                     ) : (
-                      <TurnDiff
-                        after={docs[active.id] ?? active.document}
-                        before={baselines[active.id] ?? active.document}
-                        designClassName={getArtifactDesignClasses(designRecord)}
-                        initialScrollTop={diffInitialScrollTop}
-                        onBackToEdit={() => changePaneMode('edit')}
-                        plugins={diffPlugins}
-                      />
+                      <div
+                        ref={cancelDetachedPreviewMedia}
+                        className="flex min-h-0 flex-1 flex-col"
+                      >
+                        <TurnDiff
+                          after={docs[active.id] ?? active.document}
+                          before={baselines[active.id] ?? active.document}
+                          designClassName={getArtifactDesignClasses(
+                            designRecord
+                          )}
+                          initialScrollTop={diffInitialScrollTop}
+                          onBackToEdit={() => changePaneMode('edit')}
+                          plugins={diffPlugins}
+                        />
+                      </div>
                     )}
                   </section>
                 ) : null}
@@ -3392,6 +3660,7 @@ function VersionPreviewPane({
 
   return (
     <div
+      ref={cancelDetachedPreviewMedia}
       className="flex min-h-0 flex-1 flex-col"
       data-slot="artifact-version-preview"
       data-state={compare ? 'compare' : 'preview'}
@@ -3443,7 +3712,10 @@ function VersionPreviewPane({
         </div>
       </div>
       {compare ? (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div
+          ref={cancelDetachedPreviewMedia}
+          className="flex min-h-0 flex-1 flex-col"
+        >
           {designDiffs.length > 0 ? (
             <div className="flex shrink-0 flex-wrap gap-1.5 border-b px-3 py-1.5">
               {designDiffs.map((diff) => (
@@ -3489,7 +3761,10 @@ function VersionPreviewPane({
           />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <div
+          ref={cancelDetachedPreviewMedia}
+          className="min-h-0 flex-1 overflow-y-auto p-3"
+        >
           <AgentArtifactWorkspaceStatic
             artifact={{
               ...artifact,
