@@ -304,12 +304,9 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == main ]]; then
             options+=(--prod --skip-domain)
           fi
-          file_count="$(find .vercel/output \( -type f -o -type l \) | wc -l | tr -d ' ')"
-          echo "Prebuilt output files: $file_count"
-          if (( file_count > 14000 )); then
-            options+=(--archive=tgz)
-          fi
-          url="$(vercel deploy --prebuilt "${options[@]}" --meta plateCommitRef="$GITHUB_REF_NAME" --meta githubCommitSha="$TARGET_SHA")"
+          # Prebuilt deploys upload .vercel/output plus every .vc-config.json
+          # filePathMap target, exceeding Vercel's 15,000-file direct upload cap.
+          url="$(vercel deploy --prebuilt --archive=tgz "${options[@]}" --meta plateCommitRef="$GITHUB_REF_NAME" --meta githubCommitSha="$TARGET_SHA")"
           DEPLOYMENT_URL="$url" node --input-type=module -e '
             const value = process.env.DEPLOYMENT_URL;
             const url = new URL(value);
