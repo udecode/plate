@@ -340,9 +340,10 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|operator-reload> [--id <id>] [--from <inst> --to <inst>] [--hours <n>] [--force]`;
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|operator-reload|dispatch-hygiene> [--id <id>] [--from <inst> --to <inst>] [--hours <n>] [--force]`;
 const WAKE_KINDS = new Set([
   'claude-quota-failover',
+  'dispatch-hygiene',
   'operator-reload',
   'quota-failover',
   'resume-failed',
@@ -351,6 +352,8 @@ const WAKE_KINDS = new Set([
 export const RESUME_FAILED_COOLDOWN_MS = 30 * 60_000;
 export const MAX_RESUME_FAILED_PER_24H = 12;
 export const QUOTA_FAILOVER_COOLDOWN_MS = 5 * 60_000;
+export const DISPATCH_HYGIENE_COOLDOWN_MS = 2 * 60_000;
+export const DISPATCH_HYGIENE_REPEAT_ID_MS = 15 * 60_000;
 const WAKE_WINDOW_MS = 24 * 3_600_000;
 
 export const shouldEmitWakeEvent = (events, candidate, now = Date.now()) => {
@@ -363,6 +366,31 @@ export const shouldEmitWakeEvent = (events, candidate, now = Date.now()) => {
     return Number.isFinite(atMs) && atMs >= cutoff;
   };
   const recent = events.filter(inWindow);
+  if (kind === 'dispatch-hygiene') {
+    if (id) {
+      const lastSameId = recent.findLast((event) => event.id === id);
+      if (lastSameId) {
+        const lastSameIdAt = Date.parse(lastSameId.at ?? '');
+        if (
+          !Number.isFinite(lastSameIdAt) ||
+          now - lastSameIdAt < DISPATCH_HYGIENE_REPEAT_ID_MS
+        ) {
+          return { emit: false, reason: 'duplicate-id' };
+        }
+      }
+    }
+    const last = recent.at(-1);
+    if (last) {
+      const lastAt = Date.parse(last.at ?? '');
+      if (
+        Number.isFinite(lastAt) &&
+        now - lastAt < DISPATCH_HYGIENE_COOLDOWN_MS
+      ) {
+        return { emit: false, reason: 'cooldown' };
+      }
+    }
+    return { emit: true, reason: null };
+  }
   if (id && recent.some((event) => event.id === id)) {
     return { emit: false, reason: 'duplicate-id' };
   }
@@ -403,6 +431,31 @@ export const shouldEmitWakeEvent = (events, candidate, now = Date.now()) => {
     }
   }
   return { emit: true, reason: null };
+};
+
+export const emitWakeEvent = (
+  gitCommonDir,
+  payload,
+  { force = false, now = Date.now() } = {}
+) => {
+  const { home } = localCiFiles(gitCommonDir);
+  return withDirLock(join(home, 'events.lock'), () => {
+    if (!force) {
+      const decision = shouldEmitWakeEvent(
+        readLocalCiEvents(gitCommonDir),
+        payload,
+        now
+      );
+      if (!decision.emit) {
+        return { emitted: false, reason: decision.reason };
+      }
+    }
+    appendLocalCiEvent(gitCommonDir, {
+      at: new Date(now).toISOString(),
+      ...payload,
+    });
+    return { emitted: true, reason: null };
+  });
 };
 
 export const wakeCommand = (gitCommonDir, args, { now = Date.now() } = {}) => {
@@ -470,26 +523,13 @@ export const wakeCommand = (gitCommonDir, args, { now = Date.now() } = {}) => {
     kind,
     wake: true,
   };
-  const { home } = localCiFiles(gitCommonDir);
-  return withDirLock(join(home, 'events.lock'), () => {
-    if (!force) {
-      const decision = shouldEmitWakeEvent(
-        readLocalCiEvents(gitCommonDir),
-        payload,
-        now
-      );
-      if (!decision.emit) {
-        console.info(
-          `[local-ci] wake ${kind}${id ? ` ${id}` : ''} suppressed (${decision.reason})`
-        );
-        return 0;
-      }
-    }
-    appendLocalCiEvent(gitCommonDir, {
-      at: new Date(now).toISOString(),
-      ...payload,
-    });
-    console.info(`[local-ci] wake ${kind}${id ? ` ${id}` : ''}`);
+  const result = emitWakeEvent(gitCommonDir, payload, { force, now });
+  if (!result.emitted) {
+    console.info(
+      `[local-ci] wake ${kind}${id ? ` ${id}` : ''} suppressed (${result.reason})`
+    );
     return 0;
-  });
+  }
+  console.info(`[local-ci] wake ${kind}${id ? ` ${id}` : ''}`);
+  return 0;
 };

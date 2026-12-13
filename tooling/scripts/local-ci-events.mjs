@@ -33,6 +33,9 @@ export {
   startsBrokenStreak,
 } from './local-ci-rules.mjs';
 export {
+  DISPATCH_HYGIENE_COOLDOWN_MS,
+  DISPATCH_HYGIENE_REPEAT_ID_MS,
+  emitWakeEvent,
   evaluateSettleCheck,
   MAX_RESUME_FAILED_PER_24H,
   QUOTA_FAILOVER_COOLDOWN_MS,
