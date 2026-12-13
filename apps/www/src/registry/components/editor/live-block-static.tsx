@@ -133,9 +133,9 @@ const JUSTIFY_CLASSES: Readonly<Record<string, string>> = {
 
 const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
   1: 'grid-cols-1',
-  2: 'grid-cols-1 @[420px]:grid-cols-2',
-  3: 'grid-cols-1 @[480px]:grid-cols-3',
-  4: 'grid-cols-1 @[420px]:grid-cols-2 @[640px]:grid-cols-4',
+  2: 'grid-cols-1 @[420px]/live-block:grid-cols-2',
+  3: 'grid-cols-1 @[480px]/live-block:grid-cols-3',
+  4: 'grid-cols-1 @[420px]/live-block:grid-cols-2 @[640px]/live-block:grid-cols-4',
 };
 
 const asText = (value: unknown, fallback = ''): string =>
@@ -198,7 +198,9 @@ const renderStaticNode = (
           data-state={active ? 'active' : 'idle'}
         >
           {typeof props.title === 'string' && props.title ? (
-            <div className="mb-1 text-sm font-semibold">{props.title}</div>
+            <div className="mb-1 text-sm font-medium text-foreground">
+              {props.title}
+            </div>
           ) : null}
           {typeof props.description === 'string' && props.description ? (
             <div className="mb-2 text-xs text-muted-foreground">
@@ -786,7 +788,7 @@ export function LiveBlockStatic(
   return (
     <EditorElement {...props} className="my-3">
       <div
-        className="@container rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
+        className="@container/live-block rounded-xl border border-border bg-card p-4 text-card-foreground shadow-xs"
         data-live-block-mode={stateMode}
         data-slot="live-block-static"
       >

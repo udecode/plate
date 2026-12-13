@@ -157,9 +157,9 @@ const JUSTIFY_CLASSES: Readonly<Record<string, string>> = {
 
 const GRID_COL_CLASSES: Readonly<Record<number, string>> = {
   1: 'grid-cols-1',
-  2: 'grid-cols-1 @[420px]:grid-cols-2',
-  3: 'grid-cols-1 @[480px]:grid-cols-3',
-  4: 'grid-cols-1 @[420px]:grid-cols-2 @[640px]:grid-cols-4',
+  2: 'grid-cols-1 @[420px]/live-block:grid-cols-2',
+  3: 'grid-cols-1 @[480px]/live-block:grid-cols-3',
+  4: 'grid-cols-1 @[420px]/live-block:grid-cols-2 @[640px]/live-block:grid-cols-4',
 };
 
 const STATUS_PILL_CLASSES: Readonly<Record<string, string>> = {
@@ -1232,10 +1232,10 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             <PlusIcon className="size-3" />
           ) : isSelectTier ? (
             <>
-              <span className="max-sm:group-data-[compact-cards=true]/tier-grid:hidden">
+              <span className="@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:hidden">
                 {props.label}
               </span>
-              <span className="hidden max-sm:group-data-[compact-cards=true]/tier-grid:inline">
+              <span className="hidden @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:inline">
                 Select
               </span>
             </>
@@ -1245,33 +1245,46 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         </Button>
       );
     },
-    Card: ({ children, props }) => (
-      <Card
-        className={cn(
-          'flex h-full flex-col gap-2 py-3.5 shadow-xs transition-colors',
-          'max-sm:group-data-[compact-cards=true]/tier-grid:h-auto max-sm:group-data-[compact-cards=true]/tier-grid:flex-row max-sm:group-data-[compact-cards=true]/tier-grid:items-center max-sm:group-data-[compact-cards=true]/tier-grid:justify-between max-sm:group-data-[compact-cards=true]/tier-grid:gap-2 max-sm:group-data-[compact-cards=true]/tier-grid:px-3 max-sm:group-data-[compact-cards=true]/tier-grid:py-2.5',
-          props.active && 'border-primary ring-1 ring-primary/30',
-          props.highlighted && !props.active && 'border-foreground/30'
-        )}
-        data-state={props.active ? 'active' : 'idle'}
-      >
-        {props.title || props.description ? (
-          <CardHeader className="gap-0.5 px-3.5 max-sm:group-data-[compact-cards=true]/tier-grid:min-w-0 max-sm:group-data-[compact-cards=true]/tier-grid:flex-1 max-sm:group-data-[compact-cards=true]/tier-grid:p-0">
-            {props.title ? (
-              <CardTitle className="text-sm">{props.title}</CardTitle>
-            ) : null}
-            {props.description ? (
-              <CardDescription className="text-xs max-sm:group-data-[compact-cards=true]/tier-grid:truncate sm:group-data-[compact-cards=true]/tier-grid:min-h-[2lh]">
-                {props.description}
-              </CardDescription>
-            ) : null}
-          </CardHeader>
-        ) : null}
-        <CardContent className="flex flex-1 flex-col gap-2 px-3.5 max-sm:group-data-[compact-cards=true]/tier-grid:flex-none max-sm:group-data-[compact-cards=true]/tier-grid:flex-row max-sm:group-data-[compact-cards=true]/tier-grid:items-center max-sm:group-data-[compact-cards=true]/tier-grid:gap-2.5 max-sm:group-data-[compact-cards=true]/tier-grid:p-0 [&>button:last-child]:mt-auto [&>button:last-child]:w-full max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:mt-0 max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:w-auto max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:min-w-[84px] max-sm:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:px-3 max-sm:group-data-[compact-cards=true]/tier-grid:[&>p[data-bullet=true]]:hidden">
-          {children}
-        </CardContent>
-      </Card>
-    ),
+    Card: ({ children, props }) => {
+      const hasHeader = Boolean(props.title || props.description);
+
+      return (
+        <Card
+          className={cn(
+            'flex h-full flex-col gap-2 py-3.5 shadow-xs transition-colors',
+            hasHeader &&
+              '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:h-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:justify-between @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:py-2.5 @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:row-span-2 @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:grid-rows-subgrid @[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-y-2',
+            props.active && 'border-primary ring-1 ring-primary/30',
+            props.highlighted && !props.active && 'border-foreground/30'
+          )}
+          data-state={props.active ? 'active' : 'idle'}
+        >
+          {hasHeader ? (
+            <CardHeader className="gap-0.5 px-3.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:min-w-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-1 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0">
+              {props.title ? (
+                <CardTitle className="text-sm font-medium text-foreground">
+                  {props.title}
+                </CardTitle>
+              ) : null}
+              {props.description ? (
+                <CardDescription className="text-xs @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:truncate">
+                  {props.description}
+                </CardDescription>
+              ) : null}
+            </CardHeader>
+          ) : null}
+          <CardContent
+            className={cn(
+              'flex flex-1 flex-col gap-2 px-3.5 [&>button:last-child]:mt-auto [&>button:last-child]:w-full',
+              hasHeader &&
+                '@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-none @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-row @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-center @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:gap-2.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:p-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:mt-0 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:w-auto @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:min-w-[84px] @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>button:last-child]:px-3 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:[&>p[data-bullet=true]]:hidden'
+            )}
+          >
+            {children}
+          </CardContent>
+        </Card>
+      );
+    },
     CardContent: ({ children }) => (
       <div className="flex flex-col gap-2">{children}</div>
     ),
@@ -1396,12 +1409,12 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         {props.label ? (
           <span className="text-xs text-muted-foreground">{props.label}</span>
         ) : null}
-        <div className="flex flex-wrap items-baseline gap-x-1.5 max-sm:group-data-[compact-cards=true]/tier-grid:flex-col max-sm:group-data-[compact-cards=true]/tier-grid:items-end max-sm:group-data-[compact-cards=true]/tier-grid:leading-tight">
-          <span className="text-xl font-semibold tracking-tight tabular-nums max-sm:group-data-[compact-cards=true]/tier-grid:text-base">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-col @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-end @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:leading-tight">
+          <span className="text-xl font-semibold tracking-tight tabular-nums @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-base">
             {props.value}
           </span>
           {props.caption ? (
-            <span className="text-xs text-muted-foreground max-sm:group-data-[compact-cards=true]/tier-grid:text-[10px]">
+            <span className="text-xs text-muted-foreground @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-[10px]">
               {props.caption}
             </span>
           ) : null}
@@ -1727,7 +1740,7 @@ export function LiveBlockElement(
       <div
         aria-disabled={pending || undefined}
         className={cn(
-          'group/live-block @container rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
+          'group/live-block @container/live-block rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
           pending && 'pointer-events-none opacity-80'
         )}
         contentEditable={false}

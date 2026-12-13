@@ -1035,7 +1035,7 @@ export const sanitizeLiveBlockSpec = (
 
   if (!walk(root, 0)) return null;
 
-  return {
+  return normalizeLegacyPricingSpec({
     elements: sanitizedElements,
     root,
     state,
@@ -1045,6 +1045,201 @@ export const sanitizeLiveBlockSpec = (
     ...(typeof raw.title === 'string'
       ? { title: raw.title.slice(0, 120) }
       : {}),
+  });
+};
+
+const PRICING_CANONICAL_ROOT_ORDER = [
+  'controls-row',
+  'total-metric',
+  'separator',
+  'tiers-grid',
+] as const;
+
+const extractSetStateAction = (
+  el: UIElement
+): Readonly<{ statePath: string; value: string }> | null => {
+  const press = isPlainRecord(el.on) ? el.on.press : undefined;
+  const binding = Array.isArray(press)
+    ? press.length === 1
+      ? press[0]
+      : undefined
+    : press;
+
+  if (!isPlainRecord(binding) || binding.action !== 'setState') return null;
+  if (!isPlainRecord(binding.params)) return null;
+  const { statePath, value } = binding.params;
+  if (
+    typeof statePath !== 'string' ||
+    typeof value !== 'string' ||
+    value.length === 0
+  ) {
+    return null;
+  }
+  return { statePath, value };
+};
+
+/**
+ * Upgrade legacy persisted `Pricing calculator` specs in place during hydration
+ * and sanitization so older documents render the canonical segmented `Tabs`,
+ * top summary `Metric`, and `CardTitle`-above-`CardDescription` tier cards.
+ */
+export const normalizeLegacyPricingSpec = (
+  spec: LiveBlockSpec
+): LiveBlockSpec => {
+  const rootEl = spec.elements[spec.root];
+  if (!rootEl) return spec;
+
+  const elements: Record<string, UIElement> = { ...spec.elements };
+  let changed = false;
+  const removedButtonKeys = new Set<string>();
+
+  // 1. Convert legacy billing button stacks (`billing-monthly` + `billing-annual`)
+  // into a unified segmented `Tabs` control bound to `/billing`.
+  for (const [key, el] of Object.entries(spec.elements)) {
+    if (el.type !== 'Stack' || !el.children || el.children.length < 2) continue;
+    const options: Array<{ label: string; value: string }> = [];
+    let sharedStatePath: string | null = null;
+    let allBillingButtons = true;
+
+    for (const childKey of el.children) {
+      const child = spec.elements[childKey];
+      if (!child || child.type !== 'Button') {
+        allBillingButtons = false;
+        break;
+      }
+      const label = child.props?.label;
+      const action = extractSetStateAction(child);
+      if (
+        typeof label !== 'string' ||
+        label.trim().length === 0 ||
+        !action ||
+        action.statePath !== '/billing'
+      ) {
+        allBillingButtons = false;
+        break;
+      }
+      if (sharedStatePath === null) {
+        sharedStatePath = action.statePath;
+      } else if (sharedStatePath !== action.statePath) {
+        allBillingButtons = false;
+        break;
+      }
+      options.push({ label, value: action.value });
+    }
+
+    if (!allBillingButtons || !sharedStatePath || options.length < 2) continue;
+
+    elements[key] = {
+      children: [],
+      props: {
+        options,
+        value: { $bindState: sharedStatePath },
+      },
+      type: 'Tabs',
+    };
+    changed = true;
+    for (const childKey of el.children) {
+      removedButtonKeys.add(childKey);
+    }
+  }
+
+  // 2. Move `total-metric` above `tiers-grid` on legacy pricing root stacks.
+  if (rootEl.type === 'Stack' && Array.isArray(rootEl.children)) {
+    const { children } = rootEl;
+    const hasCanonicalKeys = PRICING_CANONICAL_ROOT_ORDER.every((k) =>
+      children.includes(k)
+    );
+    const tiersIdx = children.indexOf('tiers-grid');
+    const totalIdx = children.indexOf('total-metric');
+
+    if (hasCanonicalKeys && tiersIdx !== -1 && totalIdx > tiersIdx) {
+      const canonicalSet = new Set<string>(PRICING_CANONICAL_ROOT_ORDER);
+      const extras = children.filter((childKey) => !canonicalSet.has(childKey));
+      elements[spec.root] = {
+        ...rootEl,
+        children: [...PRICING_CANONICAL_ROOT_ORDER, ...extras],
+      };
+      changed = true;
+    }
+  }
+
+  // 3. Promote tier names stored on `Metric.props.label` up to `Card.props.title`
+  // inside pricing tier grids so tier cards always show `CardTitle` above `CardDescription`.
+  const isPricingSpec =
+    Boolean(spec.elements['tiers-grid']) ||
+    (isPlainRecord(spec.state) &&
+      typeof spec.state.billing === 'string' &&
+      typeof spec.state.selectedTier === 'string');
+
+  if (isPricingSpec) {
+    for (const [gridKey, gridEl] of Object.entries(elements)) {
+      if (gridEl.type !== 'Grid' || !gridEl.children?.length) continue;
+      if (
+        gridKey !== 'tiers-grid' &&
+        !gridEl.children.every((k) => elements[k]?.type === 'Card')
+      ) {
+        continue;
+      }
+
+      for (const cardKey of gridEl.children) {
+        const card = elements[cardKey];
+        if (!card || card.type !== 'Card') continue;
+        const rawTitle = card.props?.title;
+        if (typeof rawTitle === 'string' && rawTitle.trim().length > 0) {
+          continue;
+        }
+
+        const firstChildKey = card.children?.[0];
+        if (!firstChildKey) continue;
+        const firstChild = elements[firstChildKey];
+        if (!firstChild || firstChild.type !== 'Metric') continue;
+
+        const metricLabel = firstChild.props?.label;
+        if (
+          typeof metricLabel !== 'string' ||
+          metricLabel.trim().length === 0
+        ) {
+          continue;
+        }
+
+        const { label: _promotedLabel, ...restMetricProps } =
+          firstChild.props ?? {};
+
+        elements[cardKey] = {
+          ...card,
+          props: {
+            ...card.props,
+            title: metricLabel.trim(),
+          },
+        };
+        elements[firstChildKey] = {
+          ...firstChild,
+          props: restMetricProps,
+        };
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return spec;
+
+  if (removedButtonKeys.size > 0) {
+    const referenced = new Set<string>([spec.root]);
+    for (const el of Object.values(elements)) {
+      for (const childKey of el.children ?? []) {
+        referenced.add(childKey);
+      }
+    }
+    for (const orphanKey of removedButtonKeys) {
+      if (!referenced.has(orphanKey)) {
+        delete elements[orphanKey];
+      }
+    }
+  }
+
+  return {
+    ...spec,
+    elements,
   };
 };
 
