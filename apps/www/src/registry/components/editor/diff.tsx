@@ -117,6 +117,45 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-dashed',
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-authored-kind~=unwrap]]:outline-editor-delete/70',
   '[&_[data-editor-node=element][data-editor-void=true][data-editor-authored-kind]]:outline-offset-2',
+  // Void blocks keep a semantic left bar, subtle fill, and summary pill even
+  // under the active-hunk ring; LiveBlockElement renders its own card chrome.
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true][data-editor-authored-kind~=format]]:outline-amber-500/60',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:border-l-editor-insert',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=insert]]:bg-editor-insert/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=delete]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=delete]]:border-l-editor-delete',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=delete]]:bg-editor-delete/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=format]]:border-l-[3px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=format]]:border-l-amber-500',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-editor-authored-kind~=format]]:bg-amber-500/10',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:mb-1.5',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:inline-flex',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:max-w-full',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:items-center',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:rounded-full',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:border',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:px-2',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:py-0.5',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:text-[11px]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:leading-4',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:font-medium',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:content-[attr(data-diff-change-badge)]',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=insert]]:before:border-emerald-600/35',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=insert]]:before:bg-emerald-50/90',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=insert]]:before:text-emerald-900',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=insert]]:before:bg-emerald-950/70',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=insert]]:before:text-emerald-200',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=delete]]:before:border-rose-600/35',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=delete]]:before:bg-rose-50/90',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=delete]]:before:text-rose-900',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=delete]]:before:bg-rose-950/70',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=delete]]:before:text-rose-200',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:border-amber-600/35',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:bg-amber-50/90',
+  '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-900',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:bg-amber-950/70',
+  'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-200',
   urlChangeClassName,
 ].join(' ');
 
@@ -149,11 +188,44 @@ const splitDiffClassName = [
   '[&_[data-diff-side=after][data-diff-block-kind=insert]:not([data-editor-void=true])]:bg-editor-insert/10',
 ].join(' ');
 
+const splitDiffVoidClassName = [
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:border-l-[3px]',
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:border-l-editor-delete',
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:bg-editor-delete/10',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:border-l-[3px]',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:border-l-editor-insert',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:bg-editor-insert/10',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:mb-1.5',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:inline-flex',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:max-w-full',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:items-center',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:rounded-full',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:border',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:px-2',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:py-0.5',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:text-[11px]',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:leading-4',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:font-medium',
+  '[&_[data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))[data-diff-change-badge]]:before:content-[attr(data-diff-change-badge)]',
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:border-rose-600/35',
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:bg-rose-50/90',
+  '[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-rose-900',
+  'dark:[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:bg-rose-950/70',
+  'dark:[&_[data-diff-side=before][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-rose-200',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:border-emerald-600/35',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:bg-emerald-50/90',
+  '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-emerald-900',
+  'dark:[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:bg-emerald-950/70',
+  'dark:[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-emerald-200',
+].join(' ');
+
 const activeHunkClassName = [
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-2',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-primary',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true]):not([data-editor-void=true])]:ring-inset',
   '[&_[data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:box-decoration-clone',
+  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-2',
+  '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:ring-offset-background',
   '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:outline-transparent',
 ].join(' ');
 
@@ -1359,11 +1431,372 @@ const splitPaintOf = (
   return paint;
 };
 
-// One instance per preview editor, told its comparison once it exists. The
-// accepted preview is the original document and the proposed preview the
-// modified one; the unified view is neither, so it stays unpainted.
+const IGNORED_BLOCK_DIFF_KEYS = new Set([
+  'authored',
+  'children',
+  'id',
+  'stateVersion',
+  'type',
+]);
+
+const DIFF_KEY_LABELS: Readonly<Record<string, string>> = {
+  selectedTier: 'tier',
+  stateMode: 'mode',
+  texExpression: 'formula',
+};
+
+const DIFF_ENUM_LABELS: Readonly<Record<string, string>> = {
+  active: 'Active',
+  all: 'All',
+  annual: 'Annual',
+  blocked: 'Blocked',
+  document: 'Collaborative',
+  done: 'Done',
+  enterprise: 'Enterprise',
+  in_progress: 'In progress',
+  local: 'Personal',
+  monthly: 'Monthly',
+  pro: 'Pro',
+  starter: 'Starter',
+  todo: 'To do',
+  yearly: 'Yearly',
+};
+
+const SPEC_DISPLAY_PROP_KEYS = [
+  'title',
+  'subtitle',
+  'label',
+  'content',
+  'value',
+  'caption',
+  'description',
+] as const;
+
+const isPlainRecord = (
+  value: unknown
+): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const truncateSummaryToken = (value: string, maxLength = 24) => {
+  const normalized = value.replaceAll(/\s+/gu, ' ').trim();
+
+  return normalized.length > maxLength
+    ? `${normalized.slice(0, maxLength - 1).trimEnd()}…`
+    : normalized;
+};
+
+const humanizeDiffKey = (key: string) =>
+  DIFF_KEY_LABELS[key] ??
+  key
+    .replace(/^\//u, '')
+    .replaceAll('_', ' ')
+    .replaceAll(/([a-z])([A-Z])/gu, '$1 $2')
+    .toLowerCase();
+
+const formatDiffScalar = (value: unknown, key?: string): string | null => {
+  if (value === undefined || value === null) return 'unset';
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    if (key === 'stateMode' && value in DIFF_ENUM_LABELS) {
+      return DIFF_ENUM_LABELS[value];
+    }
+    const lower = value.toLowerCase();
+    if (value === lower && lower in DIFF_ENUM_LABELS) {
+      return DIFF_ENUM_LABELS[lower];
+    }
+
+    return truncateSummaryToken(value) || 'empty';
+  }
+
+  return null;
+};
+
+const collectStateDiffEntries = (
+  beforeState: Readonly<Record<string, unknown>>,
+  afterState: Readonly<Record<string, unknown>>,
+  prefix: string,
+  depth: number,
+  out: string[]
+) => {
+  if (depth > 3) return;
+
+  for (const key of diffPropertyRecord(beforeState, afterState)) {
+    const beforeVal = beforeState[key];
+    const afterVal = afterState[key];
+    const label = prefix
+      ? `${prefix}.${humanizeDiffKey(key)}`
+      : humanizeDiffKey(key);
+    const beforeScalar = formatDiffScalar(beforeVal, key);
+    const afterScalar = formatDiffScalar(afterVal, key);
+
+    if (beforeScalar !== null && afterScalar !== null) {
+      out.push(`${label}: ${beforeScalar} → ${afterScalar}`);
+      continue;
+    }
+
+    if (isPlainRecord(beforeVal) && isPlainRecord(afterVal)) {
+      collectStateDiffEntries(beforeVal, afterVal, label, depth + 1, out);
+      continue;
+    }
+
+    if (Array.isArray(beforeVal) && Array.isArray(afterVal)) {
+      const beforeItems = beforeVal.filter(isPlainRecord);
+      const afterItems = afterVal.filter(isPlainRecord);
+      if (
+        beforeItems.length === beforeVal.length &&
+        afterItems.length === afterVal.length &&
+        beforeItems.length > 0 &&
+        afterItems.length > 0
+      ) {
+        const beforeById = new Map(
+          beforeItems.flatMap((item, index) => [
+            [typeof item.id === 'string' ? item.id : String(index), item],
+          ])
+        );
+        const itemChanges: string[] = [];
+
+        afterItems.forEach((afterItem, index) => {
+          const id =
+            typeof afterItem.id === 'string' ? afterItem.id : String(index);
+          const beforeItem = beforeById.get(id);
+          if (!beforeItem) return;
+
+          const itemName =
+            typeof afterItem.title === 'string'
+              ? truncateSummaryToken(afterItem.title, 18)
+              : typeof afterItem.label === 'string'
+                ? truncateSummaryToken(afterItem.label, 18)
+                : typeof afterItem.name === 'string'
+                  ? truncateSummaryToken(afterItem.name, 18)
+                  : label;
+
+          for (const field of diffPropertyRecord(beforeItem, afterItem)) {
+            const b = formatDiffScalar(beforeItem[field], field);
+            const a = formatDiffScalar(afterItem[field], field);
+            if (b !== null && a !== null) {
+              itemChanges.push(`${itemName}: ${b} → ${a}`);
+            }
+          }
+        });
+
+        if (itemChanges.length > 0 && itemChanges.length <= 2) {
+          out.push(...itemChanges);
+        } else if (itemChanges.length > 2) {
+          out.push(`${label}: ${itemChanges.length} updated`);
+        } else if (beforeVal.length !== afterVal.length) {
+          out.push(`${label}: ${beforeVal.length} → ${afterVal.length}`);
+        } else {
+          out.push(`${label} updated`);
+        }
+      } else if (beforeVal.length !== afterVal.length) {
+        out.push(`${label}: ${beforeVal.length} → ${afterVal.length}`);
+      } else {
+        out.push(`${label} updated`);
+      }
+      continue;
+    }
+
+    out.push(`${label} updated`);
+  }
+};
+
+const summarizeSpecDiff = (
+  beforeSpec: Readonly<Record<string, unknown>>,
+  afterSpec: Readonly<Record<string, unknown>>,
+  hasTopLevelTitleDiff: boolean,
+  out: string[]
+) => {
+  if (
+    !hasTopLevelTitleDiff &&
+    canonicalJson(beforeSpec.title) !== canonicalJson(afterSpec.title)
+  ) {
+    const b = formatDiffScalar(beforeSpec.title);
+    const a = formatDiffScalar(afterSpec.title);
+    if (b !== null && a !== null) out.push(`title: ${b} → ${a}`);
+  }
+  if (
+    canonicalJson(beforeSpec.subtitle) !== canonicalJson(afterSpec.subtitle)
+  ) {
+    const b = formatDiffScalar(beforeSpec.subtitle);
+    const a = formatDiffScalar(afterSpec.subtitle);
+    if (b !== null && a !== null) out.push(`subtitle: ${b} → ${a}`);
+  }
+
+  const beforeState = isPlainRecord(beforeSpec.state) ? beforeSpec.state : {};
+  const afterState = isPlainRecord(afterSpec.state) ? afterSpec.state : {};
+  if (canonicalJson(beforeState) !== canonicalJson(afterState)) {
+    collectStateDiffEntries(beforeState, afterState, '', 0, out);
+  }
+
+  const beforeElements = isPlainRecord(beforeSpec.elements)
+    ? beforeSpec.elements
+    : {};
+  const afterElements = isPlainRecord(afterSpec.elements)
+    ? afterSpec.elements
+    : {};
+  if (canonicalJson(beforeElements) !== canonicalJson(afterElements)) {
+    const beforeKeys = new Set(Object.keys(beforeElements));
+    const afterKeys = new Set(Object.keys(afterElements));
+    let added = 0;
+    let removed = 0;
+    let updated = 0;
+    const propDeltas: string[] = [];
+
+    for (const key of afterKeys) {
+      if (!beforeKeys.has(key)) {
+        added += 1;
+      } else if (
+        canonicalJson(beforeElements[key]) !== canonicalJson(afterElements[key])
+      ) {
+        updated += 1;
+        const bEl = isPlainRecord(beforeElements[key])
+          ? beforeElements[key]
+          : null;
+        const aEl = isPlainRecord(afterElements[key])
+          ? afterElements[key]
+          : null;
+        const bProps = isPlainRecord(bEl?.props) ? bEl.props : null;
+        const aProps = isPlainRecord(aEl?.props) ? aEl.props : null;
+        if (bProps && aProps) {
+          for (const propKey of SPEC_DISPLAY_PROP_KEYS) {
+            if (
+              canonicalJson(bProps[propKey]) !== canonicalJson(aProps[propKey])
+            ) {
+              const b = formatDiffScalar(bProps[propKey]);
+              const a = formatDiffScalar(aProps[propKey]);
+              if (b !== null && a !== null) {
+                propDeltas.push(`${propKey}: ${b} → ${a}`);
+              }
+            }
+          }
+        }
+      }
+    }
+    for (const key of beforeKeys) {
+      if (!afterKeys.has(key)) removed += 1;
+    }
+
+    if (out.length === 0) {
+      if (
+        added === 0 &&
+        removed === 0 &&
+        propDeltas.length > 0 &&
+        propDeltas.length <= 2
+      ) {
+        out.push(...propDeltas);
+      } else if (added > 0 && removed === 0 && updated === 0) {
+        out.push(`+${added} ${added === 1 ? 'component' : 'components'}`);
+      } else if (removed > 0 && added === 0 && updated === 0) {
+        out.push(`-${removed} ${removed === 1 ? 'component' : 'components'}`);
+      } else if (added === 0 && removed === 0 && updated > 0 && updated <= 4) {
+        out.push(
+          updated === 1
+            ? '1 component updated'
+            : `${updated} components updated`
+        );
+      } else {
+        out.push('layout updated');
+      }
+    }
+  } else if (
+    out.length === 0 &&
+    canonicalJson(beforeSpec.root) !== canonicalJson(afterSpec.root)
+  ) {
+    out.push('layout updated');
+  }
+};
+
+export const summarizeBlockPropertyDiff = (
+  beforeRecord: Readonly<Record<string, unknown>>,
+  afterRecord: Readonly<Record<string, unknown>>
+): string | null => {
+  const changedKeys = diffPropertyRecord(beforeRecord, afterRecord).filter(
+    (key) => !IGNORED_BLOCK_DIFF_KEYS.has(key)
+  );
+  const entries: string[] = [];
+  const hasTopLevelTitleDiff = changedKeys.includes('title');
+
+  for (const key of changedKeys) {
+    const beforeVal = beforeRecord[key];
+    const afterVal = afterRecord[key];
+
+    if (
+      key === 'spec' &&
+      (isPlainRecord(beforeVal) || isPlainRecord(afterVal))
+    ) {
+      summarizeSpecDiff(
+        isPlainRecord(beforeVal) ? beforeVal : {},
+        isPlainRecord(afterVal) ? afterVal : {},
+        hasTopLevelTitleDiff,
+        entries
+      );
+      continue;
+    }
+
+    const beforeScalar = formatDiffScalar(beforeVal, key);
+    const afterScalar = formatDiffScalar(afterVal, key);
+
+    if (beforeScalar !== null && afterScalar !== null) {
+      entries.push(`${humanizeDiffKey(key)}: ${beforeScalar} → ${afterScalar}`);
+    } else {
+      entries.push(`${humanizeDiffKey(key)} updated`);
+    }
+  }
+
+  if (
+    entries.length === 0 &&
+    canonicalJson(beforeRecord.stateVersion) !==
+      canonicalJson(afterRecord.stateVersion)
+  ) {
+    const b = formatDiffScalar(beforeRecord.stateVersion);
+    const a = formatDiffScalar(afterRecord.stateVersion);
+    if (b !== null && a !== null) entries.push(`version: ${b} → ${a}`);
+  }
+
+  if (entries.length === 0) return null;
+
+  const visible = entries.slice(0, 2).join(' · ');
+
+  return entries.length > 2
+    ? `${visible} (+${entries.length - 2} more)`
+    : visible;
+};
+
+type DiffChangeKind = 'delete' | 'edit' | 'insert';
+
+const formatChangeBadge = (
+  kind: DiffChangeKind,
+  summary: string | null
+): string => {
+  if (kind === 'insert') return 'Added';
+  if (kind === 'delete') return 'Removed';
+
+  return summary ? `Edited · ${summary}` : 'Edited';
+};
+
+const summarizeEffect = (effect: ComparisonEffect): string | null => {
+  if (effect.kind === 'property') {
+    return summarizeBlockPropertyDiff(
+      effect.beforeProperties[0] ?? {},
+      effect.afterProperties[0] ?? {}
+    );
+  }
+  if (effect.kind === 'node-type') {
+    return `${effect.beforeType ?? 'block'} → ${effect.afterType ?? 'block'}`;
+  }
+
+  return null;
+};
+
+// One instance per preview editor, told its comparison once it exists.
+// Paints Split panes from `comparison` and attaches semantic void/block change
+// kind and concise property summaries in both Unified and Split views.
 const createSplitDiffHighlight = () => {
   let comparison: Comparison | null = null;
+  let effectSummaries = new Map<string, string>();
+  let nodeSummaries = new Map<string, string>();
 
   const paintOf = (
     preview: 'accepted' | 'proposed' | undefined,
@@ -1401,27 +1834,141 @@ const createSplitDiffHighlight = () => {
         nodeProps: {
           transformProps: ({ editor, element, path, props }) => {
             const authored = editor.plugin(AuthoredPlugin);
-            const painted =
-              element && authored.installed
-                ? paintOf(authored.read.view().preview, editor.read.children())
-                : null;
-            const block = painted?.paint.blocks.get(path?.join(',') ?? '');
+            if (!element || !authored.installed) return props;
 
-            return block && painted
-              ? {
-                  ...props,
-                  'data-diff-block-kind': block.kind,
-                  'data-diff-effect-id': block.effectId,
-                  'data-diff-hunk-id': block.hunkId,
-                  'data-diff-side': painted.pane,
+            const baseDiffProps = {
+              ...props,
+              'data-diff-view': 'true',
+            };
+            const { preview } = authored.read.view();
+            const painted = paintOf(preview, editor.read.children());
+
+            if (painted) {
+              const block = painted.paint.blocks.get(path?.join(',') ?? '');
+              if (!block) return baseDiffProps;
+
+              const changeKind: DiffChangeKind =
+                block.kind === 'insert'
+                  ? 'insert'
+                  : block.kind === 'delete'
+                    ? 'delete'
+                    : 'edit';
+              const summary =
+                changeKind === 'edit'
+                  ? (effectSummaries.get(block.effectId) ?? null)
+                  : null;
+
+              return {
+                ...baseDiffProps,
+                'data-diff-block-kind': block.kind,
+                'data-diff-change-badge': formatChangeBadge(
+                  changeKind,
+                  summary
+                ),
+                'data-diff-change-kind': changeKind,
+                ...(summary ? { 'data-diff-change-summary': summary } : {}),
+                'data-diff-effect-id': block.effectId,
+                'data-diff-hunk-id': block.hunkId,
+                'data-diff-side': painted.pane,
+              };
+            }
+
+            if (preview !== undefined) return baseDiffProps;
+
+            const review = authored.read.reviewOf(element);
+            if (review.marks.length === 0) return baseDiffProps;
+
+            const changeKind: DiffChangeKind = review.marks.some(
+              (mark) => mark.kind === 'insert'
+            )
+              ? 'insert'
+              : review.marks.some((mark) => mark.kind === 'delete')
+                ? 'delete'
+                : 'edit';
+            let summary: string | null = null;
+
+            if (changeKind === 'edit') {
+              const keys = new Set<string>(Object.keys(review.accepted));
+              for (const mark of review.marks) {
+                if (
+                  mark.kind === 'format' &&
+                  'key' in mark &&
+                  typeof mark.key === 'string'
+                ) {
+                  keys.add(mark.key);
                 }
-              : props;
+              }
+
+              if (keys.size > 0) {
+                const beforeRecord: Record<string, unknown> = {};
+                const afterRecord: Record<string, unknown> = {};
+                const elementRecord = element as Record<string, unknown>;
+
+                for (const key of keys) {
+                  beforeRecord[key] = review.accepted[key];
+                  afterRecord[key] = elementRecord[key];
+                }
+                summary = summarizeBlockPropertyDiff(beforeRecord, afterRecord);
+              }
+
+              if (!summary && typeof element.id === 'string') {
+                summary = nodeSummaries.get(element.id) ?? null;
+              }
+            }
+
+            return {
+              ...baseDiffProps,
+              'data-diff-change-badge': formatChangeBadge(changeKind, summary),
+              'data-diff-change-kind': changeKind,
+              ...(summary ? { 'data-diff-change-summary': summary } : {}),
+            };
           },
         },
       },
     }),
     setComparison: (next: Comparison) => {
       comparison = next;
+      effectSummaries = new Map();
+      nodeSummaries = new Map();
+
+      const afterTopLevel = splitPaintOf(
+        next.after.document.children,
+        next,
+        'after'
+      ).topLevel;
+      const beforeTopLevel = splitPaintOf(
+        next.before.document.children,
+        next,
+        'before'
+      ).topLevel;
+
+      for (const change of next.changes) {
+        for (const effect of change.effects) {
+          const summary = summarizeEffect(effect);
+          if (!summary) continue;
+
+          effectSummaries.set(effect.id, summary);
+
+          for (const [pane, topLevel] of [
+            ['after', afterTopLevel],
+            ['before', beforeTopLevel],
+          ] as const) {
+            const spans = effect[pane];
+            for (const block of topLevel) {
+              if (!block.id || nodeSummaries.has(block.id)) continue;
+              const [from, to] = block.span;
+              if (
+                spans.some(
+                  (span) =>
+                    span.root === null && span.from < to && from < span.to
+                )
+              ) {
+                nodeSummaries.set(block.id, summary);
+              }
+            }
+          }
+        }
+      }
     },
   };
 };
@@ -2484,7 +3031,8 @@ function SplitDiffView({
       className={cn(
         'grid grid-cols-2 items-stretch gap-3',
         activeHunkClassName,
-        foldClassName
+        foldClassName,
+        splitDiffVoidClassName
       )}
       data-slot="document-diff-split"
       data-split-diff={comparison.id}

@@ -1618,6 +1618,35 @@ export function createLiveBlockJsonlStream(
 const pillClass =
   'inline-flex h-6 items-center gap-1 rounded-full border bg-muted/60 px-2 text-[11px] font-medium text-muted-foreground';
 
+const LIVE_BLOCK_DIFF_TONES = {
+  delete: {
+    badge:
+      'border-rose-600/35 bg-rose-50/95 text-rose-900 dark:border-rose-500/35 dark:bg-rose-950/75 dark:text-rose-200',
+    bar: 'bg-editor-delete',
+    card: 'border-editor-delete/45 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_4%,var(--card))]',
+    dot: 'bg-editor-delete',
+    header:
+      'border-editor-delete/25 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_8%,transparent)]',
+  },
+  edit: {
+    badge:
+      'border-amber-600/35 bg-amber-50/95 text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/75 dark:text-amber-200',
+    bar: 'bg-amber-500',
+    card: 'border-amber-500/45 bg-amber-500/[0.04]',
+    dot: 'bg-amber-500',
+    header: 'border-amber-500/25 bg-amber-500/[0.08]',
+  },
+  insert: {
+    badge:
+      'border-emerald-600/35 bg-emerald-50/95 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/75 dark:text-emerald-200',
+    bar: 'bg-editor-insert',
+    card: 'border-editor-insert/45 bg-[color-mix(in_oklab,var(--editor-insert)_4%,var(--card))]',
+    dot: 'bg-editor-insert',
+    header:
+      'border-editor-insert/25 bg-[color-mix(in_oklab,var(--editor-insert)_8%,transparent)]',
+  },
+} as const;
+
 /** Interactive `liveBlock` element rendered from its sanitized spec. */
 export function LiveBlockElement(
   props: EditorElementProps<typeof BaseLiveBlockPlugin>
@@ -1741,6 +1770,48 @@ export function LiveBlockElement(
     [editor, mode, store]
   );
   const title = spec?.title || element.title || 'Live block';
+  const attrs = props.attributes as Record<string, unknown>;
+  const rawDiffKind = attrs['data-diff-change-kind'];
+  const diffChangeKind =
+    rawDiffKind === 'insert' ||
+    rawDiffKind === 'delete' ||
+    rawDiffKind === 'edit'
+      ? rawDiffKind
+      : null;
+  const rawDiffSummary = attrs['data-diff-change-summary'];
+  const diffChangeSummary =
+    typeof rawDiffSummary === 'string' && rawDiffSummary.length > 0
+      ? rawDiffSummary
+      : null;
+  const rawDiffSide = attrs['data-diff-side'];
+  const diffSide =
+    rawDiffSide === 'before' || rawDiffSide === 'after' ? rawDiffSide : null;
+  const inDiffView =
+    attrs['data-diff-view'] === 'true' || diffChangeKind !== null;
+  const diffTone = diffChangeKind
+    ? LIVE_BLOCK_DIFF_TONES[
+        diffChangeKind === 'insert'
+          ? 'insert'
+          : diffChangeKind === 'delete'
+            ? 'delete'
+            : diffSide === 'before'
+              ? 'delete'
+              : diffSide === 'after'
+                ? 'insert'
+                : 'edit'
+      ]
+    : null;
+  const headerMetaTextClass = diffTone
+    ? 'text-foreground/80'
+    : 'text-muted-foreground';
+  const diffLabel =
+    diffChangeKind === 'insert'
+      ? 'Added'
+      : diffChangeKind === 'delete'
+        ? 'Removed'
+        : diffChangeKind === 'edit'
+          ? 'Edited'
+          : null;
 
   return (
     <EditorElement
@@ -1750,16 +1821,35 @@ export function LiveBlockElement(
       <div
         aria-disabled={pending || undefined}
         className={cn(
-          'group/live-block @container/live-block rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
-          pending && 'pointer-events-none opacity-80'
+          'group/live-block @container/live-block relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs transition-shadow group-data-[editor-selection-mode~=node]/selected:ring-2 group-data-[editor-selection-mode~=node]/selected:ring-ring/40',
+          diffTone?.card,
+          diffChangeKind === 'delete' && 'opacity-85',
+          pending && 'pointer-events-none',
+          pending && !diffChangeKind && 'opacity-80'
         )}
         contentEditable={false}
+        data-diff-change-kind={diffChangeKind ?? undefined}
         data-live-block-id={blockId || undefined}
         data-live-block-mode={stateMode}
         data-slot="live-block"
         data-state={pending ? 'pending' : mode}
       >
-        <div className="flex flex-col gap-0.5 border-b px-3 py-2.5 sm:px-4">
+        {diffTone ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute inset-y-0 left-0 w-[3px]',
+              diffTone.bar
+            )}
+            data-slot="live-block-diff-bar"
+          />
+        ) : null}
+        <div
+          className={cn(
+            'flex flex-col gap-0.5 border-b px-3 py-2.5 sm:px-4',
+            diffTone?.header
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 truncate text-sm font-semibold">
               {title}
@@ -1778,7 +1868,7 @@ export function LiveBlockElement(
                   Reset scenario
                 </Button>
               ) : null}
-              {pending ? (
+              {pending && !diffChangeKind ? (
                 <span className={pillClass}>Pending suggestion</span>
               ) : locked ? (
                 <span className={pillClass}>
@@ -1827,20 +1917,23 @@ export function LiveBlockElement(
               ) : (
                 <span
                   aria-label={
-                    readOnly && mode === 'local'
+                    !inDiffView && readOnly && mode === 'local'
                       ? 'What-if'
                       : stateMode === 'document'
                         ? 'Collaborative'
                         : 'Personal'
                   }
-                  className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
+                  className={cn(
+                    'inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11px]',
+                    headerMetaTextClass
+                  )}
                   title={
-                    readOnly && mode === 'local'
+                    !inDiffView && readOnly && mode === 'local'
                       ? 'What-if mode: changes stay local and leave the document unchanged.'
                       : undefined
                   }
                 >
-                  {readOnly && mode === 'local' ? (
+                  {!inDiffView && readOnly && mode === 'local' ? (
                     <>
                       <UserIcon className="size-3" />
                       <span>What-if</span>
@@ -1868,7 +1961,7 @@ export function LiveBlockElement(
                 <PopoverTrigger asChild>
                   <Button
                     aria-label="How this block stays safe"
-                    className="size-6 rounded-full text-muted-foreground"
+                    className={cn('size-6 rounded-full', headerMetaTextClass)}
                     size="icon-xs"
                     type="button"
                     variant="ghost"
@@ -1919,8 +2012,37 @@ export function LiveBlockElement(
             </div>
           </div>
           {spec?.subtitle ? (
-            <div className="text-xs text-pretty text-muted-foreground">
+            <div className={cn('text-xs text-pretty', headerMetaTextClass)}>
               {spec.subtitle}
+            </div>
+          ) : null}
+          {diffTone && diffLabel ? (
+            <div
+              className="mt-1 flex flex-wrap items-center gap-1.5"
+              data-slot="live-block-diff-status"
+            >
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] leading-4 font-medium',
+                  diffTone.badge
+                )}
+                data-slot="live-block-diff-badge"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn('size-1.5 shrink-0 rounded-full', diffTone.dot)}
+                />
+                {diffLabel}
+              </span>
+              {diffChangeSummary ? (
+                <span
+                  className="inline-flex max-w-full items-center rounded-md border border-border/75 bg-background/85 px-1.5 py-0.5 text-[11px] leading-4 font-medium break-words text-foreground"
+                  data-slot="live-block-diff-summary"
+                  title={diffChangeSummary}
+                >
+                  {diffChangeSummary}
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>
