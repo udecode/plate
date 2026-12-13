@@ -189,6 +189,7 @@ export const steps = [
         'apps/www/src/registry/components/editor/tabbable.tsx',
         'apps/www/src/registry/components/editor/upload.tsx',
         'apps/www/src/registry/examples/tabbable-demo.tsx',
+        'apps/www/src/registry/examples/upload-demo.tsx',
         'apps/www/src/registry/examples/version-history-demo.tsx',
         'apps/www/tests/browser/regressions/ui-action-focus-continuity.spec.ts',
         'apps/www/tests/browser/tabbable.spec.ts',
