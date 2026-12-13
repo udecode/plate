@@ -189,7 +189,7 @@ export const failuresOf = (output, root, step) => {
       /^(\S+-baseline(?:\.private)?\.json) (lists \d+ findings the tree no longer holds.*)$/u.exec(
         line
       );
-    if (staleBaseline) {
+    if (staleBaseline && !staleBaseline[2].includes('(pure shrinkage;')) {
       add(
         resolve(staleBaseline[1], packageName) ?? staleBaseline[1],
         staleBaseline[2]
