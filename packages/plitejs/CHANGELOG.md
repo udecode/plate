@@ -1,5 +1,16 @@
 # plite
 
+## 54.0.0-beta.61
+
+### Patch Changes
+
+- [`eacb837`](https://github.com/udecode/plate/commit/eacb83722d24274af8aa57d6116b3a89dabe8204) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix `History.isHistory` and cross-root history step retargeting for `GridCellSelection`, `MultiRangeSelection`, and `RecordSelection`.
+  - Preserve named roots and strip illegal expanded insertion marks when resolving initial or replaced snapshot selections.
+  - Scope explicit `state.selection.grid(selection)` reads to the current root instead of the active selection root.
+  - Prevent `unhangRange`, collapsed `positions`, and character fast paths from landing inside opaque unknown elements while preserving `read.text.string` visibility.
+  - Keep blurred DOM-frozen writable editables from writing DOM selections while preserving read-only surface writes.
+
 ## 54.0.0-beta.60
 
 ### Patch Changes
