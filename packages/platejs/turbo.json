@@ -2253,7 +2253,8 @@
     "source-hash:partition:workspace-react": {
       "cache": true,
       "dependsOn": [
-        "plitejs#source-hash:partition:workspace",
+        "source-hash:partition:react-core",
+        "source-hash:partition:workspace",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -5478,7 +5479,6 @@
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
         "source-hash:partition:template",
-        "source-hash:partition:workspace",
         "source-hash:partition:workspace-blobs",
         "source-hash:partition:workspace-query",
         "source-hash:partition:workspace-react",
@@ -6654,7 +6654,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:root",
-        "source-hash:partition:workspace",
         "source-hash:partition:workspace-query",
         "source-hash:partition:workspace-react",
         "source-hash:partition:workspace-server",

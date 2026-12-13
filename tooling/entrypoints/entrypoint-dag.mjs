@@ -687,9 +687,14 @@ export const entrypointDags = {
         directory('workspace/synced-block', [], [], { edgeSafe: true })
       ),
       'workspace/react': client(
-        directory('workspace/react', [], ['plitejs/workspace/react'], {
-          peerDependencies: ['react'],
-        })
+        directory(
+          'workspace/react',
+          ['core', 'react-core', 'workspace'],
+          ['plitejs/workspace/react'],
+          {
+            peerDependencies: ['react'],
+          }
+        )
       ),
       ...rootFeatureEntrypoints,
       ...publicFeatureEntrypoints,

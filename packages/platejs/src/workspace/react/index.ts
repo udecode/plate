@@ -1,4 +1,17 @@
 export {
+  useDocumentTitleBurst,
+  useHydrateRemoteCommentThreads,
+  useWorkspaceLocalSave,
+  type UseWorkspaceLocalSaveOptions,
+  useWorkspaceSyncSession,
+  type UseWorkspaceSyncSessionOptions,
+  WorkspaceAuthoredAccessBridge,
+  WorkspaceHistoryBridge,
+  WorkspaceReadOnlyRoot,
+  WorkspaceRoomEventsBridge,
+  type WorkspaceSyncSessionState,
+} from './document-session';
+export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,
