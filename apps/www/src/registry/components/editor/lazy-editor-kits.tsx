@@ -360,10 +360,13 @@ export function createLazyStandardKits<
     const activated = useContext(DiscussionActiveContext);
 
     return (
-      <div className="flex w-full justify-between">
+      <div
+        className="flex w-full flex-col sm:flex-row sm:justify-between"
+        data-slot="discussion-block"
+      >
         <div className="w-full min-w-0">{children}</div>
         <div
-          className="shrink-0 select-none md:relative md:start-0 md:size-0"
+          className="flex shrink-0 justify-start select-none empty:hidden sm:relative sm:start-0 sm:block sm:size-0"
           contentEditable={false}
         >
           {activated && <DiscussionBlockTriggerSlot editor={editor} />}

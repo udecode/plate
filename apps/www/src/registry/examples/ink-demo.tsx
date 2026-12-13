@@ -249,7 +249,7 @@ function InkDemoEditor({
             }
           >
             <EditorFrame
-              className="min-h-0 min-w-0 flex-1 max-[539px]:[&_[data-discussion-block-trigger]]:ms-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:gap-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:px-0.5! min-[540px]:[&_[data-discussion-block-trigger]]:translate-x-4 [&_div:has(>[data-discussion-block-trigger])]:relative [&_div:has(>[data-discussion-block-trigger])]:size-0"
+              className="min-h-0 min-w-0 flex-1 max-[539px]:[&_[data-discussion-block-trigger]]:ms-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:gap-0.5 max-[539px]:[&_[data-discussion-block-trigger]]:px-0.5! min-[540px]:[&_[data-discussion-block-trigger]]:translate-x-4 [&_[data-slot=discussion-block]]:flex-row [&_div:has(>[data-discussion-block-trigger])]:relative [&_div:has(>[data-discussion-block-trigger])]:size-0"
               ref={frameRef}
             >
               <EditorContainer className="bg-background">

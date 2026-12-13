@@ -217,7 +217,7 @@ function DiscussionBlockTriggerButton({
       aria-label={`${isActive ? 'Close' : 'Open'} ${
         totalCount
       } discussion ${itemLabel} for this block`}
-      className="ms-1 mt-0.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5! py-0 text-xs font-medium text-muted-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground"
+      className="extend-touch-target mt-0.5 inline-flex h-6 items-center gap-1 rounded-md bg-muted/60 px-2! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:bg-transparent sm:px-1.5! sm:text-muted-foreground/75"
       contentEditable={false}
       data-active={isActive}
       data-discussion-block-trigger
@@ -284,10 +284,13 @@ function DiscussionBlockContent({
   const store = useDiscussionStore();
 
   return (
-    <div className="flex w-full justify-between">
+    <div
+      className="flex w-full flex-col sm:flex-row sm:justify-between"
+      data-slot="discussion-block"
+    >
       <div className="w-full min-w-0">{children}</div>
       <div
-        className="shrink-0 select-none md:relative md:start-0 md:size-0"
+        className="flex shrink-0 justify-start select-none empty:hidden sm:relative sm:start-0 sm:block sm:size-0"
         contentEditable={false}
       >
         <DiscussionBlockTriggerButton
