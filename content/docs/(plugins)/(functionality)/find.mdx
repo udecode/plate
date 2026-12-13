@@ -153,11 +153,17 @@ From a menu, command bar, or sibling header outside `<Editor>`, call `openFind(e
 import { closeFind, openFind } from '@/components/editor/find';
 
 openFind(editor);
-openFind(editor, { query: 'draft', replace: true });
+openFind(editor, {
+  focus: false,
+  preserveCase: true,
+  query: 'draft',
+  replace: true,
+  replacement: 'final',
+});
 closeFind(editor);
 ```
 
-`openFind` returns `false` when `FindKit` is not installed or no presentation is mounted. When `query` is omitted, it seeds from the active selection; an explicit `query` (including `''`) overrides selection seeding. In read-only or authored preview views, `replace: true` opens Find without arming Replace. `closeFind` cancels a pending open request or closes an open bar (selecting the active match when writable and refocusing its root view) and returns `false` when no bar is open or pending.
+`openFind` returns `false` when `FindKit` is not installed or no presentation is mounted. When `query` is omitted, it seeds from the active selection; an explicit `query` (including `''`) overrides selection seeding. Optional `replacement` and `preserveCase` seed the Replace row, and `focus: false` opens the bar without moving keyboard focus or scrolling. In read-only or authored preview views, `replace: true` opens Find without arming Replace. `closeFind` cancels a pending open request or closes an open bar (selecting the active match when writable and refocusing its root view) and returns `false` when no bar is open or pending.
 
 For an opening control inside an Editable's `beforeEditable` or `afterEditable` slot, call `useFind()`:
 

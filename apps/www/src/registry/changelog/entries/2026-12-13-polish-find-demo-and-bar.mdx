@@ -1,0 +1,15 @@
+---
+id: 2026-12-13-polish-find-demo-and-bar
+date: 2026-12-13
+status: draft
+kind: fix
+summary: 'Seed Find demo on mount, add FindOpenOptions replace/focus fields, and align FindBar grid rows'
+change: { 'type': 'source', 'date': '2026-12-13', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-13-find-seed-demo-mount-findopenoptions-8c0f36df","kind":"fix","migrationNotes":[]} -->
+
+- **`find`**: Add optional `focus`, `preserveCase`, and `replacement` fields to `FindOpenOptions`, and align `FindBar` Find and Replace inputs on a shared subgrid with uniform `h-8` control heights and zero toggle reflow across desktop and mobile.
+- **`find-demo`**: Seed the Find and Replace bar (`draft` to `final` with Preserve Case) on mount without stealing focus, add a release-brief title with top clearance below the floating bar, fill the preview height cleanly, and place the split-view toggle in a bordered footer with `View 1` and `View 2` captions.

@@ -49,8 +49,18 @@ import {
 } from '@/registry/components/editor/tooltip';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
 
-/** What `openFind` puts in the bar: a query to search and whether to show Replace. */
-export type FindOpenOptions = { query?: string; replace?: boolean };
+/**
+ * What `openFind` puts in the bar: a query to search, whether to show Replace,
+ * a replacement and Preserve Case. `focus: false` opens without moving focus
+ * or scrolling, such as a bar shown on mount.
+ */
+export type FindOpenOptions = {
+  focus?: boolean;
+  preserveCase?: boolean;
+  query?: string;
+  replace?: boolean;
+  replacement?: string;
+};
 
 const FindContext = React.createContext<{
   close: () => void;
@@ -205,7 +215,7 @@ const isViewNonWritable = (view: Editor): boolean => {
 
 type FindBarState = {
   draft: { query: string } | null;
-  focus: { field: 'find' | 'replace' };
+  focus: { field: 'find' | 'replace' } | null;
   replace: boolean;
 };
 
@@ -707,7 +717,13 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
   const openFromOrigin = React.useCallback(
     (
       origin: { element: Element; view: Editor } | null,
-      { query, replace = false }: FindOpenOptions
+      {
+        focus = true,
+        preserveCase,
+        query,
+        replace = false,
+        replacement,
+      }: FindOpenOptions
     ) => {
       originRef.current = origin;
       touchPresentation(editor);
@@ -716,6 +732,8 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       if (!wasOpenHere) {
         bar.viewStore.set({ open: id });
       }
+      if (preserveCase !== undefined) bar.viewStore.set({ preserveCase });
+      if (replacement !== undefined) bar.viewStore.set({ replacement });
       const findQuery = editor.plugin(BaseFindPlugin).store.get('query');
       const allowReplace =
         replace && !isViewNonWritable(origin?.view ?? editor);
@@ -728,9 +746,9 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
 
         return {
           draft,
-          focus: {
-            field: allowReplace && inputQuery !== '' ? 'replace' : 'find',
-          },
+          focus: focus
+            ? { field: allowReplace && inputQuery !== '' ? 'replace' : 'find' }
+            : null,
           replace: allowReplace || (activeCurrent?.replace ?? false),
         };
       });
@@ -746,6 +764,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
       const view = origin?.view ?? editor;
 
       openFromOrigin(origin, {
+        ...options,
         query: options?.query ?? getSelectedText(view),
         replace: Boolean(options?.replace) && !isViewNonWritable(view),
       });
@@ -1248,6 +1267,8 @@ function FindBar({
   };
 
   React.useEffect(() => {
+    if (!focus) return;
+
     const input =
       focus.field === 'replace' && replaceInputRef.current
         ? replaceInputRef.current
@@ -1381,7 +1402,10 @@ function FindBar({
         aria-busy={inputQuery !== query}
         aria-label="Find in document"
         className={cn(
-          'pointer-events-auto ms-auto me-2 flex w-[min(30rem,calc(100%-1rem))] flex-col gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg',
+          'pointer-events-auto ms-auto me-2 grid w-[min(30rem,calc(100%-1rem))] items-center gap-1 rounded-lg border bg-popover p-1.5 text-popover-foreground shadow-lg',
+          readOnly
+            ? 'grid-cols-[minmax(0,1fr)_auto]'
+            : 'grid-cols-[auto_minmax(0,1fr)_minmax(9.5rem,auto)] sm:grid-cols-[auto_minmax(0,1fr)_minmax(11.5rem,auto)]',
           !isPortaled && 'mt-2 sm:mt-0'
         )}
         data-slot="find-bar"
@@ -1428,7 +1452,7 @@ function FindBar({
       >
         <TooltipProvider>
           <div
-            className="flex flex-wrap items-center gap-1 sm:flex-nowrap"
+            className="col-span-full grid grid-cols-subgrid items-center"
             data-slot="find-bar-row"
           >
             {!readOnly && (
@@ -1437,7 +1461,7 @@ function FindBar({
                   <Button
                     aria-expanded={showReplace}
                     aria-label="Toggle replace"
-                    className="extend-touch-target text-muted-foreground"
+                    className="extend-touch-target h-8 w-7 shrink-0 text-muted-foreground sm:w-8 pointer-coarse:h-9"
                     onClick={() =>
                       setState(
                         (current) =>
@@ -1464,15 +1488,15 @@ function FindBar({
                 <TooltipContent>Toggle replace</TooltipContent>
               </Tooltip>
             )}
-            <InputGroup className="min-w-44 flex-1 sm:min-w-0 pointer-coarse:h-9">
-              <InputGroupAddon className="py-0">
+            <InputGroup className="h-8 min-w-0 pointer-coarse:h-9">
+              <InputGroupAddon className="py-0 pl-2 sm:pl-3">
                 <Search aria-hidden data-icon="inline-start" />
               </InputGroupAddon>
               <InputGroupInput
                 ref={findInputRef}
                 aria-invalid={Boolean(error)}
                 aria-label="Find text"
-                className="h-6 py-0 pointer-coarse:h-8 pointer-coarse:text-base [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+                className="h-6 min-w-0 px-1 py-0 sm:px-2 pointer-coarse:h-8 pointer-coarse:text-base [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
                 onChange={(event) => {
                   const { value } = event.target;
 
@@ -1494,7 +1518,10 @@ function FindBar({
                 type="search"
                 value={inputQuery}
               />
-              <InputGroupAddon align="inline-end" className="gap-0.5 py-0">
+              <InputGroupAddon
+                align="inline-end"
+                className="gap-0 py-0 pr-1.5 sm:gap-0.5 sm:pr-3"
+              >
                 {OPTION_TOGGLES.map(({ glyph, key, label }) => (
                   <Tooltip key={key}>
                     <TooltipTrigger asChild>
@@ -1521,10 +1548,10 @@ function FindBar({
                 ))}
               </InputGroupAddon>
             </InputGroup>
-            <div className="ms-auto flex shrink-0 items-center gap-1 sm:ms-0">
+            <div className="flex shrink-0 items-center justify-end gap-0.5 sm:gap-1">
               <span
                 aria-live="polite"
-                className="min-w-14 shrink-0 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums data-[error=true]:max-w-28 data-[error=true]:truncate data-[error=true]:text-destructive"
+                className="min-w-10 shrink-0 text-center text-xs whitespace-nowrap text-muted-foreground tabular-nums data-[error=true]:max-w-20 data-[error=true]:truncate data-[error=true]:text-destructive sm:min-w-14 sm:data-[error=true]:max-w-28"
                 data-error={Boolean(error)}
                 data-slot="find-count"
               >
@@ -1534,7 +1561,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Previous match"
-                    className="extend-touch-target"
+                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
                     disabled={!canNavigate}
                     onClick={() => move(-1)}
                     onMouseDown={(event) => event.preventDefault()}
@@ -1550,7 +1577,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Next match"
-                    className="extend-touch-target"
+                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
                     disabled={!canNavigate}
                     onClick={() => move(1)}
                     onMouseDown={(event) => event.preventDefault()}
@@ -1566,7 +1593,7 @@ function FindBar({
                 <TooltipTrigger asChild>
                   <Button
                     aria-label="Close find"
-                    className="extend-touch-target"
+                    className="extend-touch-target h-8 w-7 sm:w-8 pointer-coarse:h-9"
                     onClick={close}
                     onMouseDown={(event) => event.preventDefault()}
                     size="icon-sm"
@@ -1581,10 +1608,10 @@ function FindBar({
           </div>
           {showReplace && (
             <div
-              className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:ps-9"
+              className="col-span-full grid grid-cols-subgrid items-center"
               data-slot="find-replace-row"
             >
-              <InputGroup className="min-w-0 flex-1 pointer-coarse:h-9">
+              <InputGroup className="col-start-2 h-8 min-w-0 pointer-coarse:h-9">
                 <InputGroupInput
                   ref={replaceInputRef}
                   aria-label="Replace text"
@@ -1650,32 +1677,34 @@ function FindBar({
                   </Tooltip>
                 </InputGroupAddon>
               </InputGroup>
-              <Button
-                className="extend-touch-target"
-                disabled={!canReplace}
-                onClick={replaceCurrent}
-                onMouseDown={(event) => event.preventDefault()}
-                size="sm"
-                variant="outline"
-              >
-                Replace
-              </Button>
-              <Button
-                className="extend-touch-target"
-                disabled={!canReplace}
-                onClick={replaceAll}
-                onMouseDown={(event) => event.preventDefault()}
-                size="sm"
-                variant="outline"
-              >
-                Replace all
-              </Button>
+              <div className="flex shrink-0 items-center justify-end gap-1">
+                <Button
+                  className="extend-touch-target h-8 shrink-0 px-2 text-xs sm:px-3 sm:text-sm pointer-coarse:h-9"
+                  disabled={!canReplace}
+                  onClick={replaceCurrent}
+                  onMouseDown={(event) => event.preventDefault()}
+                  size="sm"
+                  variant="outline"
+                >
+                  Replace
+                </Button>
+                <Button
+                  className="extend-touch-target h-8 shrink-0 px-2 text-xs sm:px-3 sm:text-sm pointer-coarse:h-9"
+                  disabled={!canReplace}
+                  onClick={replaceAll}
+                  onMouseDown={(event) => event.preventDefault()}
+                  size="sm"
+                  variant="outline"
+                >
+                  Replace all
+                </Button>
+              </div>
             </div>
           )}
           {showReplace && status && (
             <p
               aria-live="polite"
-              className="truncate px-1 text-xs text-muted-foreground sm:ps-9"
+              className="col-span-2 col-start-2 truncate px-1 text-xs text-muted-foreground"
               data-slot="find-status"
             >
               {status}

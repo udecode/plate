@@ -7,6 +7,7 @@ jsx;
 
 export const findValue: Value = (
   <fragment>
+    <hheading level={1}>Ledger v2.2 Release Brief</hheading>
     <hp>
       This Ledger release brief covers what ships in v2.2, what slips to v2.3,
       and who signs off before Friday. Status: DRAFT. Owner: Priya Nair.
@@ -23,7 +24,7 @@ export const findValue: Value = (
     </hp>
     <hheading level={2}>Open questions</hheading>
     <hp>
-      The Draft Proposal for comment threads is still open. Marco wants threads
+      The draft proposal for comment threads is still open. Marco wants threads
       in v2.2; support asks for a quieter inbox first. We decide on Thursday.
     </hp>
     <hp>
