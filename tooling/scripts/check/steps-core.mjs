@@ -203,7 +203,7 @@ export const steps = [
       run: 'pnpm --filter www test:www-browser:chromium tests/browser/regressions/mobile-viewport-overflow-invariants.spec.ts',
       fix: 'Fix horizontal overflow or control clipping at 390px/411px and rerun pnpm check www-mobile-browser',
       invariant:
-        'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation/{next,react}, /docs/markdown, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',
+        'Guarded mobile surfaces (/docs/ink, /blocks/ink-demo, /docs/examples/html-export, /docs/installation, /docs/markdown, /docs/pagination, /blocks/pagination-demo) keep zero horizontal page overflow, unclipped controls, readable previews, and >= 24px export margins at 390px/411px.',
       files: [
         'apps/www/src/components/code-block-command.tsx',
         'apps/www/src/components/demo-hosts/pagination-host.tsx',
