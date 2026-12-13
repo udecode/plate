@@ -80,6 +80,7 @@
     "check:external-text-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/external-text-invariants.ts",
     "check:foreign-surface-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/foreign-surface-invariants.ts",
     "check:runtime-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/runtime-invariants.ts",
+    "check:compiler-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/compiler-invariants.ts",
     "check:model-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/model-invariants.ts",
     "check:transactions-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/transactions-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",

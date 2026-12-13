@@ -9,6 +9,8 @@ export const steps = [
     fix: 'Fix packages/plitejs/src/core/{sync-wire-schema,editor-schema,preserve-remote-guard,content-completion,representation}.ts or packages/plitejs/src/sync/; debug with pnpm check:sync-wire-compat-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/sync-wire-compat-invariants.ts',
+      'packages/plitejs/src/core/schema-compiler/',
+      'packages/plitejs/src/core/schema-contribution-registry.ts',
       'packages/plitejs/src/core/sync-wire-schema.ts',
       'packages/plitejs/src/core/preserve-remote-guard.ts',
       'packages/plitejs/src/core/editor-schema.ts',

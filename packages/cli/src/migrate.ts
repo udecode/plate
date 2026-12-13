@@ -3,10 +3,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type {
-  EditorSchemaContract,
-  EditorSchemaContractDiff,
-} from 'platejs/compiler';
+import type { EditorSchemaContractDiff } from 'platejs/compiler';
 
 import { replaceArtifacts } from './artifacts/journal';
 import { compileEditor } from './generate';
@@ -43,7 +40,6 @@ const loadPlateCompiler = async (
   );
 };
 
-const FINGERPRINT_PREFIX_PATTERN = /^.*:/;
 const MIGRATION_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
 export type CreateMigrationOptions = Readonly<{
@@ -123,18 +119,14 @@ const schemaTypesSnapshot = (source: string) => {
   return `/* Generated schema type snapshot. Do not edit. */\nimport type { ${imports} } from 'platejs';\n\n${body}\n`;
 };
 
-const migrationDirectoryName = (schema: EditorSchemaContract, name: string) => {
+const migrationDirectoryName = (version: number, name: string) => {
   if (!MIGRATION_NAME_PATTERN.test(name)) {
     throw new Error(
       'Plate migration names must be lowercase kebab-case identifiers.'
     );
   }
-  const version =
-    schema.identity.kind === 'named'
-      ? `v${schema.identity.version}`
-      : schema.fingerprint.replace(FINGERPRINT_PREFIX_PATTERN, '').slice(0, 12);
 
-  return `${version}-${name}`;
+  return `v${version}-${name}`;
 };
 
 export const createEditorMigration = async (
@@ -173,26 +165,26 @@ export const createEditorMigration = async (
       'Plate cannot scaffold a migration without schema changes.'
     );
   }
-  if (diff.requiresMigration) {
-    const from = previous.identity;
-    const to = compiled.schema.identity;
+  const from = previous.identity;
+  const to = compiled.schema.identity;
 
-    if (
-      from.kind !== 'named' ||
-      to.kind !== 'named' ||
-      from.id !== to.id ||
-      to.version <= from.version
-    ) {
-      throw new Error(
-        'Migration-required schema changes need the same named schema id and a higher version.'
-      );
-    }
+  if (
+    from.kind !== 'named' ||
+    to.kind !== 'named' ||
+    from.id !== to.id ||
+    to.version !== from.version + 1
+  ) {
+    throw new Error(
+      diff.requiresMigration
+        ? 'Migration-required schema changes need the same named schema id and the next consecutive version (from.version + 1).'
+        : 'Plate migrations require the same named schema id and the next consecutive version (from.version + 1); same-version compatible changes do not need a migration.'
+    );
   }
 
   const directory = join(
     dirname(compiled.entryPath),
     'migrations',
-    migrationDirectoryName(compiled.schema, name)
+    migrationDirectoryName(to.version, name)
   );
   const fromTypesPath = join(directory, 'from.ts');
   const toTypesPath = join(directory, 'to.ts');
@@ -200,13 +192,7 @@ export const createEditorMigration = async (
   const paths = [fromTypesPath, toTypesPath, migrationPath];
   const fromTypes = schemaTypesSnapshot(previousTypesSource);
   const toTypes = schemaTypesSnapshot(compiled.typesSource);
-  const fromVersion =
-    previous.identity.kind === 'named' ? previous.identity.version : 'number';
-  const toVersion =
-    compiled.schema.identity.kind === 'named'
-      ? compiled.schema.identity.version
-      : 'number';
-  const migration = `import type { DocumentMigration } from 'platejs/migrations';\n\nimport type { Document as FromDocument } from './from';\nimport type { Document as ToDocument } from './to';\n\n/** Add this target-version step to the application document migration chain. */\nexport const migrate: DocumentMigration<\n  FromDocument,\n  ToDocument,\n  ${fromVersion},\n  ${toVersion}\n> = ({ document, legacy }) => {\n  // Return { document }, plus legacy (remaining top-level fields) and mapRanges when comments must follow changed text.\n  void document;\n  void legacy;\n  throw new Error('Implement schema migration: ${name}');\n};\n`;
+  const migration = `import type { DocumentMigration } from 'platejs/migrations';\n\nimport type { Document as FromDocument } from './from';\nimport type { Document as ToDocument } from './to';\n\n/** Add this target-version step to the application document migration chain. */\nexport const migrate: DocumentMigration<\n  FromDocument,\n  ToDocument,\n  ${from.version},\n  ${to.version}\n> = ({ document, legacy }) => {\n  // Return { document }, plus legacy (remaining top-level fields) and mapRanges when comments must follow changed text.\n  void document;\n  void legacy;\n  throw new Error('Implement schema migration: ${name}');\n};\n`;
 
   replaceArtifacts(
     [

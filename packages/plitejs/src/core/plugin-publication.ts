@@ -164,6 +164,7 @@ import {
   createEditorSchemaContract,
   type CompiledEditorSchema,
   type EditorSchemaContract,
+  revalidateCustomSchemaValues,
   type SchemaSides,
 } from './schema-compiler';
 import { registerSchemaContribution } from './schema-contribution-registry';
@@ -963,6 +964,9 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
   let declarativeSchemaChanged: boolean;
 
   if (matchedBlueprint) {
+    revalidateCustomSchemaValues(
+      matchedBlueprint.mergedBase.schemaContributions.compiled.customValueChecks
+    );
     const mint =
       previousCurrentRegistry.schemaContributions.compiled?.elementIdMint ??
       createElementIdMint();

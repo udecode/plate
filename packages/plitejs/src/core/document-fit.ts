@@ -40,7 +40,6 @@ import { mintFreshReservedElementId } from './reserved-element-id';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaContentProgram,
-  hasCustomRuntimeValidators,
   isWildcardSchemaRootName,
   resolveCompiledSchemaRoot,
 } from './schema-compiler';
@@ -211,27 +210,9 @@ export type DocumentFitterDelegate<V extends Value = Value> = Pick<
   | 'fitDocumentWithSelection'
 >;
 
-const SCHEMA_HAS_CUSTOM_VALIDATOR = new WeakMap<
-  CompiledEditorSchema,
-  boolean
->();
-
 export const schemaHasCustomValidator = (
   schema: CompiledEditorSchema | null
-): boolean => {
-  if (!schema) return false;
-  const cached = SCHEMA_HAS_CUSTOM_VALIDATOR.get(schema);
-
-  if (cached !== undefined) return cached;
-  const hasCustom = hasCustomRuntimeValidators(
-    schema.properties.byId,
-    schema.recordSets
-  );
-
-  SCHEMA_HAS_CUSTOM_VALIDATOR.set(schema, hasCustom);
-
-  return hasCustom;
-};
+): boolean => Boolean(schema?.hasCustomValidators);
 
 const compileDocumentFitter = <V extends Value>(
   dependencies: DocumentFitterDependencies<V>

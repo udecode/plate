@@ -25,7 +25,7 @@ type ArtifactLockOwner = Readonly<{
   version: 1;
 }>;
 
-export const ARTIFACT_PROCESS_TOKEN = randomUUID();
+const ARTIFACT_PROCESS_TOKEN = randomUUID();
 
 const LOCK_RETRY_ATTEMPTS = 20;
 const LOCK_SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
@@ -42,7 +42,7 @@ export const writeDurableFile = (path: string, content: string) => {
   }
 };
 
-export const artifactLockPath = (artifactPath: string) =>
+const artifactLockPath = (artifactPath: string) =>
   join(
     artifactStateRoot(artifactPath),
     'locks',

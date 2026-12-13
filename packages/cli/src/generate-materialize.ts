@@ -22,7 +22,7 @@ export type MaterializationRequest = Readonly<{
   schemaExportName?: string;
 }>;
 
-export type MaterializationGroup = Readonly<{
+type MaterializationGroup = Readonly<{
   aliasName: string;
   properties: ReadonlyArray<
     Readonly<{

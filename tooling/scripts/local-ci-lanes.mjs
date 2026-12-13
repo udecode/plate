@@ -139,6 +139,7 @@ const PACKAGES_STEPS = new Set([
   'markdown-bridge-invariants',
   'mathml-tex-symbols',
   'mesh-sync-invariants',
+  'compiler-invariants',
   'model-invariants',
   'multi-tab-sync-invariants',
   'multibuffer-invariants',

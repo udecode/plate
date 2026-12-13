@@ -139,11 +139,11 @@ const editor = createEditor({
 });
 ```
 
-`root.min` is required and must be a positive integer. Root descriptors must
-match the installed plugin family: use Plate descriptors with
-`createEditor` and Base descriptors with a headless Base plugin tuple.
-For `schema.content.elements([...])`, the first descriptor constructs the
-default root child.
+`root` must guarantee at least one child through a positive integer `min` or a
+non-empty `prefix`. Root descriptors must match the installed plugin family:
+use Plate descriptors with `createEditor` and Base descriptors with a headless
+Base plugin tuple. For `schema.content.elements([...])`, the first descriptor
+constructs the default root child.
 
 A custom root changes the compiled fingerprint. For a named persisted schema,
 increment `version` and add the document migration before loading documents
@@ -494,8 +494,9 @@ when any document needs migration. `--stdin` writes the migrated envelope to
 standard output and never mutates storage. Envelope selections are mapped and
 preserved through the same document and preparation pipeline.
 
-Raw documents need `--from <version>` or `--from current`. With `--from`, the
-command reads every input as a raw document, so run persisted envelopes without it.
+Raw documents need `--from <version>` or `--from current`. Persisted envelopes
+are always migrated from their verified embedded schema identity, and `--from`
+applies only to raw document inputs in mixed batches.
 
 ### Compile schema artifacts
 

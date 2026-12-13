@@ -27,10 +27,19 @@ import {
   isCompleteSchemaDeclaration,
 } from './validation';
 
+const DECLARATION_MAP_PARENT_KEYS = new Set([
+  'elements',
+  'fields',
+  'mixins',
+  'properties',
+  'roots',
+]);
+
 const canonicalDeclaration = (
   value: unknown,
   key: string | null = null,
-  ancestors = new Set<object>()
+  ancestors = new Set<object>(),
+  inValueData = false
 ): unknown => {
   if (
     value === null ||
@@ -48,16 +57,17 @@ const canonicalDeclaration = (
   try {
     if (Array.isArray(value)) {
       const items = value.map((item) =>
-        canonicalDeclaration(item, null, ancestors)
+        canonicalDeclaration(item, null, ancestors, inValueData)
       );
 
       if (
-        key === 'extends' ||
-        key === 'groups' ||
-        key === 'properties' ||
-        key === 'rules' ||
-        key === 'targets' ||
-        key === 'types'
+        !inValueData &&
+        (key === 'extends' ||
+          key === 'groups' ||
+          key === 'properties' ||
+          key === 'rules' ||
+          key === 'targets' ||
+          key === 'types')
       ) {
         return items.sort((left, right) =>
           JSON.stringify(left).localeCompare(JSON.stringify(right))
@@ -69,10 +79,23 @@ const canonicalDeclaration = (
 
     const record = value as Readonly<Record<PropertyKey, unknown>>;
     const isRuntimeValidation = (property: PropertyKey) =>
+      !inValueData &&
       property === 'validate' &&
       key !== 'references' &&
       typeof Object.getOwnPropertyDescriptor(record, property)?.value ===
         'function';
+    const isChildValueData = (property: string) =>
+      inValueData ||
+      (property === 'default' &&
+        (key === null || !DECLARATION_MAP_PARENT_KEYS.has(key)) &&
+        (typeof record.kind === 'string' ||
+          Object.hasOwn(record, 'allowed'))) ||
+      (property === 'properties' &&
+        (key === null || key === 'default' || key === 'element') &&
+        (typeof record.type === 'string' ||
+          typeof record.element === 'string' ||
+          (typeof record.element === 'object' && record.element !== null)) &&
+        !Array.isArray(record.properties));
     const result = Object.fromEntries(
       Object.keys(record)
         .filter((property) => !isRuntimeValidation(property))
@@ -83,7 +106,12 @@ const canonicalDeclaration = (
           return [
             property,
             descriptor && Object.hasOwn(descriptor, 'value')
-              ? canonicalDeclaration(descriptor.value, property, ancestors)
+              ? canonicalDeclaration(
+                  descriptor.value,
+                  property,
+                  ancestors,
+                  isChildValueData(property)
+                )
               : '[accessor]',
           ];
         })
@@ -104,7 +132,7 @@ const canonicalDeclaration = (
           kind: typeof property === 'symbol' ? 'symbol' : 'non-enumerable',
           value:
             descriptor && Object.hasOwn(descriptor, 'value')
-              ? canonicalDeclaration(descriptor.value, null, ancestors)
+              ? canonicalDeclaration(descriptor.value, null, ancestors, true)
               : '[accessor]',
         };
       })
@@ -120,8 +148,15 @@ const canonicalDeclaration = (
     if (overriddenId !== undefined) {
       result['\u0000overriddenPropertyId'] = overriddenId;
     }
+    if (!inValueData && isExplicitEditorSchemaDefinition(record)) {
+      result['\u0000explicitSchema'] = true;
+    }
 
-    if (result.kind === 'set' && Array.isArray(result.default)) {
+    if (
+      !inValueData &&
+      result.kind === 'set' &&
+      Array.isArray(result.default)
+    ) {
       result.default = [
         ...new Map(
           result.default.map((item) => [JSON.stringify(item), item] as const)

@@ -19,15 +19,12 @@ import {
   resolvePropertyType,
 } from './properties';
 
-export { propertyName, toPascalCase } from '../shared/type-format';
 export {
   type ContractProperty,
   type ContractPropertyDescriptor,
   type MaterializedProperties,
   needsJsonMaterialization,
-  propertyTypeFromContract,
 } from './properties';
-export { evaluateTargetTruth } from './target-truth';
 
 export const SCHEMA_TYPES_START_MARKER = '// plate-schema-types:start';
 export const SCHEMA_TYPES_END_MARKER = '// plate-schema-types:end';
@@ -400,6 +397,7 @@ export const renderGeneratedTypes = (
     bindingByType,
     'EditorText'
   );
+  const namedRootTypes: string[] = [];
   const namedRootDeclarations = schema.roots
     .filter(
       (root): root is typeof root & Readonly<{ name: string }> =>
@@ -411,12 +409,34 @@ export const renderGeneratedTypes = (
         `${toPascalCase(root.name)}RootValue`
       );
 
+      namedRootTypes.push(rootTypeName);
+
       return `export type ${rootTypeName} = ${childrenType(
         root.content,
         bindingByType,
         'EditorText'
       )};`;
     });
+  const contentRootTypes: string[] = [];
+
+  for (const element of schema.elements.byType) {
+    for (const [, contentRoot] of element.contentRoots) {
+      const rendered = childrenType(
+        contentRoot.content,
+        bindingByType,
+        'EditorText'
+      );
+
+      if (rendered !== rootType && !contentRootTypes.includes(rendered)) {
+        contentRootTypes.push(rendered);
+      }
+    }
+  }
+  const extraRootVariants = [...namedRootTypes, ...contentRootTypes];
+  const documentType =
+    extraRootVariants.length > 0
+      ? `export type Document = EditorDocumentValue<Value, Readonly<Record<string, ${['Value', ...extraRootVariants].join(' | ')}>>>;`
+      : 'export type Document = EditorDocumentValue<Value>;';
   const elementUnion =
     bindings.map(({ typeName }) => typeName).join(' | ') || 'Element';
   const textSection = [
@@ -429,7 +449,7 @@ export const renderGeneratedTypes = (
     [
       `export type EditorElement = ${elementUnion};`,
       `export type Value = ${rootType};`,
-      'export type Document = EditorDocumentValue<Value>;',
+      documentType,
       ...namedRootDeclarations,
     ].join('\n'),
   ]

@@ -1692,7 +1692,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
     return schema
       ? {
-          owner: schema.validationMeta ?? schema.identityMeta,
+          owner: schema.hasCustomValidators ? schema : schema.identityMeta,
           revision: schema.revision,
         }
       : { owner: getRegistry(), revision: getRegistry().schemaRevision };

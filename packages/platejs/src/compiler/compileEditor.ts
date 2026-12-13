@@ -1,4 +1,4 @@
-import type { BasePluginInput } from '../lib/editor/Editor';
+import type { RuntimePluginReference } from '../facade';
 import type { EditorApplicationSchema } from '../lib/editor/editorApplicationSchema';
 import {
   compilePlateEditor,
@@ -14,7 +14,7 @@ export type { EditorCompilation } from '../lib/editor/withPlite';
  */
 export const compileEditor = (
   options: Readonly<{
-    plugins: readonly BasePluginInput[];
+    plugins: readonly RuntimePluginReference[];
     schema?: EditorApplicationSchema;
   }>
 ): EditorCompilation => compilePlateEditor(options);

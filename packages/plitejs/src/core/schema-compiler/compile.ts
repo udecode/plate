@@ -12,7 +12,10 @@ import { retypeDropOf } from './derived-queries';
 import { readSchemaIdentity } from './fingerprint';
 import { prepareEditorSchemaRecords } from './overrides';
 import { compilePropertyLookup } from './properties';
-import { hasCustomRuntimeValidators } from './runtime-bindings';
+import {
+  collectCustomValueChecks,
+  hasCustomRuntimeValidators,
+} from './runtime-bindings';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaRoot,
@@ -49,7 +52,9 @@ const compileEditorSchemaInternal = (
     conflictsByPropertyId,
     membersByExclusiveGroup,
     mutableProperties,
+    prefixSlotSpecs,
     propertyIdsByElement,
+    propertySourcePaths,
     textIdsByParent,
   } = propertyStage;
 
@@ -95,6 +100,7 @@ const compileEditorSchemaInternal = (
   });
   const frozenGroups = freezeSetMap(mutableGroups);
   const frozenRoots = freezeMap(roots);
+  const frozenPropertySourcePaths = freezeMap(propertySourcePaths);
   const elements = Object.freeze({
     allowedChildren: freezeMap(allowedChildren),
     allowedParents: freezeSetMap(allowedParents),
@@ -102,6 +108,8 @@ const compileEditorSchemaInternal = (
     contentPrograms: freezeMap(frozenPrograms),
     defaultPlans: freezeMap(defaultPlans),
     groups: frozenGroups,
+    prefixSlotSpecs,
+    propertySourcePaths: frozenPropertySourcePaths,
     textGroups: freezeSet(textGroups),
   });
   const identityMeta = isDerivedSchemaDefinition(definition)
@@ -134,19 +142,34 @@ const compileEditorSchemaInternal = (
   const mint = elementIdMint ?? createElementIdMint();
   const reservedElementId = createReservedElementIdProperty(mint);
 
+  const frozenById = freezeMap(byId);
+  const hasCustomValidators = hasCustomRuntimeValidators(
+    frozenById,
+    compiledRecordSets
+  );
+  const customValueChecks = hasCustomValidators
+    ? collectCustomValueChecks(
+        frozenById,
+        compiledRecordSets,
+        prefixSlotSpecs,
+        frozenPropertySourcePaths
+      )
+    : Object.freeze([]);
   const compiled: CompiledEditorSchema = Object.freeze({
     closedLocalWrites,
+    customValueChecks,
     diagnostics: Object.freeze([]),
     elementIdMint: mint,
     elements,
     getIdentity: () => readSchemaIdentity(compiled),
+    hasCustomValidators,
     identityMeta,
     primaryRoot: Object.freeze({
       content: getDefined(frozenPrograms.get('root')),
       name: null,
     }),
     properties: Object.freeze({
-      byId: freezeMap(byId),
+      byId: frozenById,
       conflictsByPropertyId: freezeSetMap(conflictsByPropertyId),
       elementAllowedByType: freezeSetMap(propertyIdsByElement),
       lifecycle: freezeMap(lifecycle),
@@ -160,9 +183,6 @@ const compileEditorSchemaInternal = (
     revision,
     roots: frozenRoots,
     unknown: unknownPolicy,
-    validationMeta: hasCustomRuntimeValidators(byId, compiledRecordSets)
-      ? Object.freeze({})
-      : identityMeta,
     vocabulary,
   });
 

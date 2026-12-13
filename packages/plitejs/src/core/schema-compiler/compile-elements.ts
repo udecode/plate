@@ -10,6 +10,7 @@ import type {
 import { getDefined } from '../../internal/get-defined';
 import { isDocumentRootKey } from '../change/document-change';
 import { isExplicitEditorSchemaDefinition } from '../schema-definition';
+import { compileSchemaRecordSets } from './compile-records';
 import {
   canonicalMinimumReach,
   compileContent,
@@ -19,7 +20,6 @@ import {
   resolveMembership,
   ruleAllowsUnknownBlocks,
 } from './content';
-import { compileSchemaRecordSets } from './runtime-bindings';
 import { cloneElementTarget, targetCombinationIsSatisfiable } from './targets';
 import {
   assertName,

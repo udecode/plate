@@ -248,6 +248,26 @@ export const steps = [
     ),
   },
   {
+    name: 'compiler-invariants',
+    cores: 1,
+    land: true,
+    invariant:
+      'Cold-vs-warm schema compilation, blueprint/rebind custom-validator parity, JSON default array ordering, EXPLICIT_EDITOR_SCHEMAS closedLocalWrites cache keys, closure-free structural stripping, VALIDATED_BY_SCHEMA isolation, contract canonical key order, and schema delta completeness hold.',
+    fix: "Fix packages/plitejs/src/core/schema-compiler/ or schema-contribution-registry/plugin-publication; debug with pnpm check:compiler-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/compiler-invariants.ts',
+      'packages/plitejs/src/core/schema-compiler/',
+      'packages/plitejs/src/core/schema-contribution-registry.ts',
+      'packages/plitejs/src/core/schema-definition.ts',
+      'packages/plitejs/src/core/plugin-publication.ts',
+      'packages/plitejs/src/core/document-fit.ts',
+      'packages/plitejs/src/core/editor-schema.ts',
+      'packages/plitejs/src/compiler/',
+      'packages/platejs/src/compiler/',
+      'packages/cli/src/'
+    ),
+  },
+  {
     name: 'model-invariants',
     cores: 1,
     invariant:
@@ -255,6 +275,8 @@ export const steps = [
     fix: "Fix packages/plitejs model/clone/selection modules; debug with pnpm check:model-invariants --case='<id>'",
     affected: runsScript(
       'packages/plitejs/scripts/model-invariants.ts',
+      'packages/plitejs/src/core/schema-compiler/',
+      'packages/plitejs/src/core/schema-contribution-registry.ts',
       'packages/plitejs/src/core/clone.ts',
       'packages/plitejs/src/core/change/json.ts',
       'packages/plitejs/src/core/value-codec.ts',

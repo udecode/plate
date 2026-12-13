@@ -45,8 +45,8 @@ export {
   unwrittenAs,
 } from './properties';
 export {
-  hasCustomRuntimeValidators,
   rebindCompiledEditorSchemaRuntimeValidations,
+  revalidateCustomSchemaValues,
   stripCompiledEditorSchemaRuntimeValidations,
 } from './runtime-bindings';
 export {

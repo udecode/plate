@@ -539,6 +539,7 @@ const isContractDescriptor = (
     seen.has(value) ||
     !hasOnlyKeys(value, DESCRIPTOR_KEYS) ||
     !isPropertyValueKind(value.kind) ||
+    value.kind === 'counter' ||
     typeof value.omitDefault !== 'boolean' ||
     typeof value.required !== 'boolean'
   ) {

@@ -2048,6 +2048,10 @@ const withPlateEditorTargetCompilation = <T>(
   run: (context: PlateEditorTargetCompilationContext) => T
 ): T => {
   const editor = createPliteEditor() as unknown as Editor;
+
+  setEditorPluginInputValidator(editor, assertNoPlatePluginInput);
+  defineEditorUser(editor, resolveEditorUserId(undefined));
+  setEditorDefaultAuthor(editor, peekEditorAuthor);
   const pluginInputs = partitionPluginInputs(options.plugins ?? []);
   let prepared: ReturnType<typeof prepareInitialPlatePlugins> | undefined;
 
@@ -2071,57 +2075,67 @@ const withPlateEditorTargetCompilation = <T>(
         current.warmBlueprint,
         current.cacheContext
       );
-      return withCompiledPlateModelCandidate(editor, configuration.model, () =>
-        withCompiledEditorSchemaCapabilityEntries(
-          editor,
-          configuration.entries,
-          (capability) => {
-            const publication = getPlateModelPublication(
-              editor,
-              capability.schema
-            );
+      return withCompiledPlateModelCandidate(
+        editor,
+        configuration.model,
+        () => {
+          const restoreModelAccessors = installPlateModelAccessors(editor);
 
-            if (!publication) {
-              throw new Error(
-                'Editor compilation requires a validated Plate model.'
-              );
-            }
-            const artifact: EditorCompilation = Object.freeze({
-              bindings: Object.freeze(
-                publication.model.bindings.map((binding) =>
-                  Object.freeze({
-                    ...(binding.propertyKey
-                      ? { key: binding.propertyKey }
-                      : {}),
-                    name: binding.name,
-                    ...(binding.elementType
-                      ? { type: binding.elementType }
-                      : {}),
-                  })
-                )
-              ),
-              schema: capability.contract,
-            });
-
-            return withPlateModelPublicationSchema(
+          try {
+            return withCompiledEditorSchemaCapabilityEntries(
               editor,
-              capability.schema,
-              () =>
-                run(
-                  Object.freeze({
-                    artifact,
-                    ...(capability.authored
-                      ? { authored: capability.authored }
-                      : {}),
-                    editor,
-                    fields: capability.fields,
-                    modelBindings: publication.model.bindings,
-                    schema: capability.schema,
-                  })
-                )
+              configuration.entries,
+              (capability) => {
+                const publication = getPlateModelPublication(
+                  editor,
+                  capability.schema
+                );
+
+                if (!publication) {
+                  throw new Error(
+                    'Editor compilation requires a validated Plate model.'
+                  );
+                }
+                const artifact: EditorCompilation = Object.freeze({
+                  bindings: Object.freeze(
+                    publication.model.bindings.map((binding) =>
+                      Object.freeze({
+                        ...(binding.propertyKey
+                          ? { key: binding.propertyKey }
+                          : {}),
+                        name: binding.name,
+                        ...(binding.elementType
+                          ? { type: binding.elementType }
+                          : {}),
+                      })
+                    )
+                  ),
+                  schema: capability.contract,
+                });
+
+                return withPlateModelPublicationSchema(
+                  editor,
+                  capability.schema,
+                  () =>
+                    run(
+                      Object.freeze({
+                        artifact,
+                        ...(capability.authored
+                          ? { authored: capability.authored }
+                          : {}),
+                        editor,
+                        fields: capability.fields,
+                        modelBindings: publication.model.bindings,
+                        schema: capability.schema,
+                      })
+                    )
+                );
+              }
             );
+          } finally {
+            restoreModelAccessors();
           }
-        )
+        }
       );
     });
   } finally {

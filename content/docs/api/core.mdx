@@ -89,12 +89,14 @@ For more details on editor configuration, refer to the [Editor Configuration](/d
 
 Defines application-owned schema policy. Its optional fields are:
 
-- `root`: primary-root `SchemaContent` with an explicit positive integer
-  `min`. Descriptor sources must match the installed plugin family. The first
-  source in `schema.content.elements` is the default.
+- `root`: primary-root `SchemaContent` with a positive integer `min` or a
+  non-empty `prefix`. Descriptor sources must match the installed plugin family.
+  The first source in `schema.content.elements` is the default.
 - `overrides`: final application overrides for installed element schemas and
   existing property targets.
 - `properties`: application-owned schema properties.
+- `unknown`: unknown-content admission policy (`'preserve'` or `'reject'`).
+  Defaults to `'preserve'` for named schemas and `'reject'` for derived schemas.
 - `id` and `version`: a paired persisted lineage. Supply both or neither.
 
 Omitting `root` preserves Plate's standard minimum-one paragraph grammar. Root

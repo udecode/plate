@@ -45,7 +45,7 @@ const diff = diffEditorSchemaContracts(previousContract, nextContract);
 | --- | --- | --- |
 | `readEditorSchemaContract` | function | Validate and freeze a serialized `EditorSchemaContract`, returning `undefined` on invalid input. |
 | `diffEditorSchemaContracts` | function | Compare two schema contracts and return a structured `EditorSchemaContractDiff`. |
-| `EditorSchemaContract` | type | Serialized compiled schema contract shape (`elements`, `roots`, `contentRoots`, `fingerprint`). |
+| `EditorSchemaContract` | type | Serialized compiled schema contract shape (`elements`, `primaryRoot`, `roots`, `properties`, `identity`, `fingerprint`, `formatVersion`, `storageRevision`, `unknown`). |
 | `EditorSchemaContractDiff` | type | Result returned by `diffEditorSchemaContracts`. |
 | `EditorSchemaContractChange` | type | Single contract change record inside a diff. |
 | `EditorSchemaContractChangeKind` | type | Union of change classifications emitted in a contract diff. |

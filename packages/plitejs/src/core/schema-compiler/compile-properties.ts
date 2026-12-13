@@ -24,6 +24,7 @@ import {
   targetCombinationIsSatisfiable,
 } from './targets';
 import {
+  type CompiledPrefixSlotSpec,
   type CompiledPropertyReferences,
   type CompiledSchemaElement,
   type CompiledSchemaProperty,
@@ -48,7 +49,9 @@ export type CompiledPropertiesStage = Readonly<{
   conflictsByPropertyId: Map<string, Set<string>>;
   membersByExclusiveGroup: Map<string, Set<string>>;
   mutableProperties: readonly MutableProperty[];
+  prefixSlotSpecs: readonly CompiledPrefixSlotSpec[];
   propertyIdsByElement: Map<string, Set<string>>;
+  propertySourcePaths: Map<string, string>;
   textIdsByParent: Map<string, Set<string>>;
 }>;
 
@@ -447,9 +450,12 @@ export const compileSchemaPropertiesAndElements = (
     }
   }
 
+  const propertySourcePaths = new Map<string, string>();
   const compiledProperties = mutableProperties
     .map((property) => {
       const id = property.semanticId ?? getCompiledSchemaPropertyId(property);
+
+      propertySourcePaths.set(id, property.source.path);
 
       return Object.freeze({
         descriptor: property.descriptor,
@@ -573,6 +579,8 @@ export const compileSchemaPropertiesAndElements = (
       `${path}.properties.${key}`
     );
 
+  const prefixSlotSpecs: CompiledPrefixSlotSpec[] = [];
+
   for (const program of mutablePrograms.values()) {
     const plan =
       program.declaredDefaultPlan ??
@@ -642,6 +650,16 @@ export const compileSchemaPropertiesAndElements = (
             source.path
           );
         }
+        prefixSlotSpecs.push(
+          Object.freeze({
+            key,
+            path: source.path,
+            pluginName: program.source.pluginName,
+            propertyId: candidate.id,
+            slotPath: path,
+            value,
+          })
+        );
       }
 
       for (const id of allowedIds) {
@@ -963,7 +981,9 @@ export const compileSchemaPropertiesAndElements = (
     conflictsByPropertyId,
     membersByExclusiveGroup,
     mutableProperties,
+    prefixSlotSpecs: Object.freeze(prefixSlotSpecs),
     propertyIdsByElement,
+    propertySourcePaths,
     textIdsByParent,
   };
 };

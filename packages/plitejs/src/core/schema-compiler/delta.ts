@@ -645,6 +645,7 @@ const canonicalCompiledProperty = (property: CompiledSchemaProperty | null) =>
   property
     ? {
         descriptor: canonicalDescriptor(property.descriptor),
+        exclusiveGroupIds: sortedStrings(property.exclusiveGroupIds),
         key: property.key,
         lifecycle: property.lifecycle,
         merge: property.merge,
@@ -721,7 +722,9 @@ export const createCompiledEditorSchemaDelta = (
     ...(previous?.roots.keys() ?? []),
     ...(next?.roots.keys() ?? []),
   ]);
-  const unknownPolicyChanged = previous?.unknown !== next?.unknown;
+  const unknownPolicyChanged =
+    previous?.unknown !== next?.unknown ||
+    previous?.closedLocalWrites !== next?.closedLocalWrites;
   const changedPropertyIds = unknownPolicyChanged
     ? propertyIds
     : changedKeys(

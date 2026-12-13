@@ -215,6 +215,7 @@ export type CompiledSchemaRecordSet = Readonly<{
   mutable: boolean;
   namedBy?: SchemaRecordSet['namedBy'];
   orderField?: string;
+  owner?: string;
   ownerField?: string;
   scope: SchemaRecordScope;
   scopeTags?: readonly string[];
@@ -297,9 +298,35 @@ type CompiledSchemaVocabulary = Readonly<{
   rootNames: readonly string[];
 }>;
 
+export type CompiledPrefixSlotSpec = Readonly<{
+  key: string;
+  path: string;
+  pluginName: string;
+  propertyId: string;
+  slotPath: string;
+  value: EditorJsonValue;
+}>;
+
+export type CompiledCustomValueCheck =
+  | Readonly<{
+      descriptor: PropertyValueDescriptor;
+      kind: 'property-default' | 'record-default';
+      source: Source<unknown>;
+    }>
+  | Readonly<{
+      descriptor: PropertyValueDescriptor;
+      key: string;
+      kind: 'prefix';
+      path: string;
+      pluginName: string;
+      slotPath: string;
+      value: EditorJsonValue;
+    }>;
+
 export type CompiledEditorSchema = Readonly<{
   /** True only for an explicit complete `defineEditorSchema(..., { unknown: 'preserve' })`. */
   closedLocalWrites: boolean;
+  customValueChecks: readonly CompiledCustomValueCheck[];
   diagnostics: readonly EditorSchemaDiagnostic[];
   elementIdMint: ElementIdMint;
   elements: Readonly<{
@@ -309,9 +336,12 @@ export type CompiledEditorSchema = Readonly<{
     contentPrograms: ReadonlyMap<string, CompiledSchemaContentProgram>;
     defaultPlans: ReadonlyMap<string, CompiledSchemaConstructionPlan>;
     groups: ReadonlyMap<string, ReadonlySet<string>>;
+    prefixSlotSpecs: readonly CompiledPrefixSlotSpec[];
+    propertySourcePaths: ReadonlyMap<string, string>;
     textGroups: ReadonlySet<string>;
   }>;
   getIdentity: () => EditorSchemaIdentity;
+  hasCustomValidators: boolean;
   identityMeta: Readonly<
     { kind: 'derived' } | { id: string; kind: 'named'; version: number }
   >;
@@ -335,7 +365,6 @@ export type CompiledEditorSchema = Readonly<{
   revision: number;
   roots: ReadonlyMap<string, CompiledSchemaRoot>;
   unknown: EditorSchemaUnknownPolicy;
-  validationMeta?: object;
   vocabulary: CompiledSchemaVocabulary;
 }>;
 
@@ -375,7 +404,12 @@ export type StructuralCompiledSchemaProperty = Readonly<{
 /** Structural cache payload with no live validator or record-set closure. */
 export type StructuralCompiledEditorSchema = Omit<
   CompiledEditorSchema,
-  'elementIdMint' | 'properties' | 'recordSets' | 'reservedElementId'
+  | 'customValueChecks'
+  | 'elementIdMint'
+  | 'hasCustomValidators'
+  | 'properties'
+  | 'recordSets'
+  | 'reservedElementId'
 > &
   Readonly<{
     properties: Omit<CompiledEditorSchema['properties'], 'byId'> &

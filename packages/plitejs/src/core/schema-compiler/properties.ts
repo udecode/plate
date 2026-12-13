@@ -248,6 +248,7 @@ export const clonePropertyDescriptor = (
     defaultValue = canonicalizePropertyValue(
       Object.freeze({
         ...descriptor,
+        ...(descriptor.validate ? { validate: descriptor.validate } : {}),
         ...(item ? { item } : {}),
         ...(values ? { values } : {}),
       }),
