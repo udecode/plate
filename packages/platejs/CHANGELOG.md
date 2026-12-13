@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.64
+
+### Patch Changes
+
+- [`7acc05a`](https://github.com/udecode/plate/commit/7acc05a1ecf4acba9b5a15f1fe8dc27ef68a8eaa) by [@zbeyens](https://github.com/zbeyens) – Add shared `DocShareClient` transport helpers (`fetchDocShareBundle`, `consumeShareTokenFromHash`, `getOrCreateShareRedemptionId`, `redeemShareToken`, `createDefaultDocSharePolicy`, `createDocShareDialogHandlers`) to `platejs/doc-share` and `buildQrSvgPath` to `platejs/e2ee-vault`
+
 ## 54.0.0-beta.63
 
 ### Patch Changes
