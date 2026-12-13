@@ -8,11 +8,13 @@ import type {
   EditorSchemaContractDiff,
 } from 'platejs/compiler';
 
-import { compileEditor, replaceArtifacts } from './generate';
+import { replaceArtifacts } from './artifacts/journal';
+import { compileEditor } from './generate';
 import {
   SCHEMA_TYPES_END_MARKER,
   SCHEMA_TYPES_START_MARKER,
 } from './render-types';
+import { EDITOR_JSON_VALUE_REF_PATTERN } from './shared/type-format';
 
 type PlateCompilerModule = Pick<
   typeof import('platejs/compiler'),
@@ -41,7 +43,6 @@ const loadPlateCompiler = async (
   );
 };
 
-const EDITOR_JSON_VALUE_REF_PATTERN = /\bEditorJsonValue\b/;
 const FINGERPRINT_PREFIX_PATTERN = /^.*:/;
 const MIGRATION_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 

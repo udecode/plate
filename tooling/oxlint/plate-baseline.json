@@ -462,7 +462,6 @@
     ]
   },
   "plate/no-one-off-editor-type": {
-    "packages/cli/src/generate.ts": ["type CompiledEditor = Readonly<{"],
     "packages/platejs/src/lib/plugin/PluginDefinition.ts": [
       "export type StructuralRuleEditor = Omit<RuntimeEditor, 'plugin'> & {"
     ],
@@ -484,9 +483,6 @@
   },
   "plate/no-only-or-unconditional-skip": {},
   "plate/no-parameters-typeof": {
-    "packages/cli/src/generate.ts": [
-      "...args: Parameters<typeof replaceArtifactsWithResult>"
-    ],
     "packages/platejs/src/ai/lib/editorAgentPresence.internal.ts": [
       "type JsonValueSnapshot = Parameters<typeof readDocumentRootChildren>[0];"
     ],

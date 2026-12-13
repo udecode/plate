@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 
 const stateRoots = new Map<string, string>();
 
-const fingerprint = (value: string) =>
+export const fingerprint = (value: string) =>
   createHash('sha256').update(value).digest('hex').slice(0, 32);
 
 const existingAncestor = (path: string) => {

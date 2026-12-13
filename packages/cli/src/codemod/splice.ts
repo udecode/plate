@@ -90,3 +90,29 @@ export const buildTodoCommentEdit = (
     start: insertOffset,
   };
 };
+
+export const mergeTodoEdits = (
+  edits: readonly CodemodEdit[],
+  todoEdits: readonly CodemodEdit[]
+): CodemodEdit[] => {
+  if (todoEdits.length === 0) return [...edits];
+
+  const mergedByOffset = new Map<number, string>();
+  for (const edit of todoEdits) {
+    const existing = mergedByOffset.get(edit.start);
+    mergedByOffset.set(
+      edit.start,
+      existing ? `${existing}${edit.replacement}` : edit.replacement
+    );
+  }
+
+  const combined = [...edits];
+  for (const [offset, replacement] of mergedByOffset) {
+    const overlaps = combined.some((e) => offset > e.start && offset < e.end);
+    if (!overlaps) {
+      combined.push({ end: offset, replacement, start: offset });
+    }
+  }
+
+  return combined;
+};

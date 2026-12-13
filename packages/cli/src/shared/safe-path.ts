@@ -12,7 +12,16 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
-export function sha256Hex(content: Buffer | string): string {
+export function isEnoentError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: string }).code === 'ENOENT'
+  );
+}
+
+export function sha256Hex(content: Uint8Array | string): string {
   return createHash('sha256').update(content).digest('hex');
 }
 
@@ -92,12 +101,7 @@ async function canonicalizeRoot(rootDir: string): Promise<string> {
       const real = await fs.realpath(cursor);
       return path.join(real, ...missing.reverse());
     } catch (error) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'ENOENT'
-      ) {
+      if (isEnoentError(error)) {
         const parent = path.dirname(cursor);
         if (parent === cursor) {
           return absRoot;
@@ -133,15 +137,14 @@ export async function assertContainedRoot(
   }
 
   const posixRel = rel.split(path.sep).join('/');
-  return assertNoSymlinkChain(canonicalCwd, posixRel);
+  return assertNoSymlinkChainUnderCanonicalRoot(canonicalCwd, posixRel);
 }
 
-export async function assertNoSymlinkChain(
-  rootDir: string,
+export async function assertNoSymlinkChainUnderCanonicalRoot(
+  canonicalRoot: string,
   relPath: string
 ): Promise<string> {
   const safeRel = assertSafeRelativePath(relPath);
-  const canonicalRoot = await canonicalizeRoot(rootDir);
   const segments = safeRel.split('/');
   let current = canonicalRoot;
 
@@ -157,12 +160,7 @@ export async function assertNoSymlinkChain(
         throw new Error(`Refusing symlink inside target tree: ${current}`);
       }
     } catch (error) {
-      if (
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        (error as { code?: string }).code === 'ENOENT'
-      ) {
+      if (isEnoentError(error)) {
         // Remaining segments do not exist yet; keep checking containment only.
         continue;
       }
@@ -171,6 +169,14 @@ export async function assertNoSymlinkChain(
   }
 
   return current;
+}
+
+export async function assertNoSymlinkChain(
+  rootDir: string,
+  relPath: string
+): Promise<string> {
+  const canonicalRoot = await canonicalizeRoot(rootDir);
+  return assertNoSymlinkChainUnderCanonicalRoot(canonicalRoot, relPath);
 }
 
 export async function writeFileAtomic(

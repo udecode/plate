@@ -3,10 +3,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-import { build, externalizeBuiltPlatePackages } from './esbuild';
-import { replaceArtifacts } from './generate';
+import { replaceArtifacts } from './artifacts/journal';
+import {
+  build,
+  emptyStylesPlugin,
+  externalizeBuiltPlatePackages,
+} from './esbuild';
 
-const CSS_FILE_PATTERN = /\.css$/;
 const ANY_FILE_PATTERN = /.*/;
 const MIGRATION_ENTRY_PATTERN = /^plate-migration:entry$/;
 const JS_IDENTIFIER_PATTERN =
@@ -135,19 +138,7 @@ const migrateDocuments = async (
           },
         },
         externalizeBuiltPlatePackages(),
-        {
-          name: 'plate-empty-styles',
-          setup(context) {
-            context.onResolve({ filter: CSS_FILE_PATTERN }, ({ path }) => ({
-              namespace: 'plate-empty-style',
-              path,
-            }));
-            context.onLoad(
-              { filter: ANY_FILE_PATTERN, namespace: 'plate-empty-style' },
-              () => ({ contents: '', loader: 'js' })
-            );
-          },
-        },
+        emptyStylesPlugin(),
       ],
       stdin: {
         contents: `import { readFileSync, writeFileSync } from 'node:fs';

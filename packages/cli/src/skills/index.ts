@@ -10,6 +10,7 @@ import {
   assertNoPathCollisions,
   assertNoSymlinkChain,
   assertSafeRelativePath,
+  isEnoentError,
   sha256Hex,
   writeFileAtomic,
 } from '../shared/safe-path';
@@ -94,12 +95,7 @@ async function readLockfile(lockPath: string): Promise<SkillsLockV1> {
     const raw = await fs.readFile(lockPath, 'utf-8');
     return SkillsLockV1Schema.parse(JSON.parse(raw));
   } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: string }).code === 'ENOENT'
-    ) {
+    if (isEnoentError(error)) {
       return { skills: {}, version: 1 };
     }
     throw new Error(
@@ -178,12 +174,7 @@ async function inspectSkillDirectory(
   try {
     stats = await fs.lstat(targetSkillDir);
   } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      (error as { code?: string }).code === 'ENOENT'
-    ) {
+    if (isEnoentError(error)) {
       return { exists: false, matches: false };
     }
     throw error;
@@ -238,14 +229,7 @@ async function swapSkillDirectoryAtomically(
       await fs.rename(targetDir, backupDir);
       movedTargetToBackup = true;
     } catch (error) {
-      if (
-        !(
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          (error as { code?: string }).code === 'ENOENT'
-        )
-      ) {
+      if (!isEnoentError(error)) {
         throw error;
       }
     }

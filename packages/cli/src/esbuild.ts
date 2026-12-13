@@ -57,6 +57,22 @@ const isBuiltEsmFile = (filePath: string): boolean => {
   return isEsmDirectory(dirname(filePath));
 };
 
+const EMPTY_STYLES_PATTERN = /\.(?:css|less|s[ac]ss)$/;
+
+export const emptyStylesPlugin = (): Plugin => ({
+  name: 'plate-empty-styles',
+  setup(context) {
+    context.onResolve({ filter: EMPTY_STYLES_PATTERN }, (args) => ({
+      namespace: 'plate-empty-style',
+      path: args.path,
+    }));
+    context.onLoad({ filter: /.*/, namespace: 'plate-empty-style' }, () => ({
+      contents: 'export default {};',
+      loader: 'js',
+    }));
+  },
+});
+
 /**
  * Externalize prebuilt `platejs`/`plitejs` ESM entrypoints to `file://` URLs so
  * disposable CLI runners load installed package dist directly instead of
