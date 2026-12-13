@@ -717,12 +717,12 @@ const sha256Hex = async (text: string) => {
 };
 
 const SEGMENT =
-  'inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs @[520px]:px-2';
+  'extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[520px]:w-auto @[520px]:px-2 md:@[520px]:px-2';
 
 const SEGMENT_GROUP =
   'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';
 
-const HEADER_BUTTON = 'h-7.5 gap-1.5 px-2 text-xs';
+const HEADER_BUTTON = 'extend-touch-target h-9 gap-1.5 px-2 text-xs md:h-7.5';
 
 const MENU_ITEM =
   'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
@@ -2397,7 +2397,7 @@ export function AgentArtifactWorkspace({
           const versionPicker =
             isDocPane && activeCheckpoints.length > 0 ? (
               <ArtifactVersionPicker
-                className="px-1.5 @[520px]:px-2"
+                className="extend-touch-target h-9 gap-0.5 px-1 md:h-7 md:gap-1 md:px-1.5 @[520px]:px-2"
                 compareActive={activePreview?.compare ?? false}
                 liveId={liveCheckpoint?.id}
                 onCompare={activePreview ? toggleCompare : undefined}
@@ -2420,7 +2420,7 @@ export function AgentArtifactWorkspace({
                         ? `More, ${openComments.length} open review comments`
                         : 'More'
                     }
-                    className="extend-touch-target relative size-7 @[520px]:size-7.5"
+                    className="extend-touch-target relative size-9 md:size-7 md:@[520px]:size-7.5"
                     data-slot="artifact-more-trigger"
                     size="icon-sm"
                     title="More"
@@ -2430,7 +2430,7 @@ export function AgentArtifactWorkspace({
                     <MoreHorizontalIcon className="size-4" />
                     {showReviewComments ? (
                       <span
-                        className="absolute end-1 top-1 size-1.5 rounded-full bg-amber-500 ring-2 ring-background"
+                        className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-amber-500 ring-2 ring-background md:end-1 md:top-1"
                         data-slot="artifact-more-badge"
                       >
                         <span className="sr-only">{openComments.length}</span>
@@ -2596,10 +2596,10 @@ export function AgentArtifactWorkspace({
           );
           const header = (
             <div
-              className="flex h-11 shrink-0 items-center gap-1 border-b px-1.5 @[520px]:gap-2 @[520px]:px-3"
+              className="flex h-13 shrink-0 items-center gap-0.5 border-b px-1 md:h-11 md:gap-1 md:px-1.5 @[520px]:gap-2 @[520px]:px-3"
               data-slot="artifact-header"
             >
-              <div className="flex min-w-[140px] flex-1 items-center gap-1 @[520px]:gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-0.5 md:min-w-[140px] md:gap-1 @[520px]:gap-1.5">
                 {switcher}
                 {versionPicker}
                 {isDocPane && artifactStatus ? (
@@ -2608,7 +2608,7 @@ export function AgentArtifactWorkspace({
                   </div>
                 ) : null}
               </div>
-              <div className="ms-auto flex shrink-0 items-center gap-1">
+              <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
                 {layout === 'inline' ? (
                   <Button
                     className={HEADER_BUTTON}
@@ -2646,7 +2646,7 @@ export function AgentArtifactWorkspace({
                         title="Edit"
                         type="button"
                       >
-                        <PencilIcon className="size-3.5" />
+                        <PencilIcon className="size-4 md:size-3.5" />
                         <span className="hidden @[520px]:inline">Edit</span>
                       </button>
                       <button
@@ -2658,7 +2658,7 @@ export function AgentArtifactWorkspace({
                         title="Diff"
                         type="button"
                       >
-                        <GitBranchIcon className="size-3.5" />
+                        <GitBranchIcon className="size-4 md:size-3.5" />
                         <span className="hidden @[520px]:inline">Diff</span>
                       </button>
                     </div>
@@ -2667,7 +2667,7 @@ export function AgentArtifactWorkspace({
                         <Button
                           aria-label="Design"
                           aria-pressed={designOpen}
-                          className="extend-touch-target size-7 gap-1.5 px-0 text-xs @[700px]:h-7.5 @[700px]:w-auto @[700px]:px-2"
+                          className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7.5 md:@[700px]:w-auto md:@[700px]:px-2"
                           data-slot="artifact-design-toggle"
                           data-state={designOpen ? 'on' : 'off'}
                           size="sm"
@@ -2675,7 +2675,7 @@ export function AgentArtifactWorkspace({
                           type="button"
                           variant="ghost"
                         >
-                          <PaletteIcon className="size-3.5" />
+                          <PaletteIcon className="size-4 md:size-3.5" />
                           <span className="hidden @[700px]:inline">Design</span>
                         </Button>
                       </PopoverTrigger>
@@ -2706,14 +2706,14 @@ export function AgentArtifactWorkspace({
                     <PopoverTrigger asChild>
                       <Button
                         aria-label="Share"
-                        className="extend-touch-target size-7 gap-1.5 px-0 text-xs @[600px]:h-7.5 @[600px]:w-auto @[600px]:px-2"
+                        className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[600px]:h-9 @[600px]:w-auto @[600px]:px-2 md:@[600px]:h-7.5 md:@[600px]:w-auto md:@[600px]:px-2"
                         data-slot="artifact-share-trigger"
                         size="sm"
                         title="Share"
                         type="button"
                         variant="ghost"
                       >
-                        <Share2Icon className="size-3.5" />
+                        <Share2Icon className="size-4 md:size-3.5" />
                         <span className="hidden @[600px]:inline">Share</span>
                       </Button>
                     </PopoverTrigger>
@@ -3458,14 +3458,14 @@ function ArtifactSwitcher({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Switch artifact: ${activeTitle}`}
-          className="h-7.5 max-w-[260px] min-w-[min(140px,100%)] shrink justify-start gap-1.5 px-1.5 text-xs font-medium @[520px]:px-2"
+          className="extend-touch-target h-9 max-w-[260px] min-w-0 shrink justify-start gap-1 ps-1 pe-0.5 text-xs font-medium md:h-7.5 md:min-w-[min(140px,100%)] md:gap-1.5 md:px-1.5 @[520px]:px-2"
           data-slot="artifact-switcher"
           size="sm"
           title={activeTitle}
           type="button"
           variant="ghost"
         >
-          <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+          <span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground md:size-4 [&_svg]:size-3.5">
             {activeTab
               ? activeTab.icon
               : activeArtifact
