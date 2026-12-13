@@ -22,6 +22,7 @@ import {
   softKeyboardUp,
   TOUCH_SWIPE_SLOP_PX,
   useToolbarScrollDismiss,
+  watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import {
   VISUAL_VIEWPORT_PADDING_PX,
@@ -1123,6 +1124,16 @@ export function FloatingPopoverContent({
     placedTokenRef.current = expectedAnchorToken;
     onPlacedRef.current?.();
   }, [expectedAnchorToken, isPositioned, measuredToken, open]);
+
+  const anchorDoc =
+    resolveAnchorElement(anchor, null)?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+
+  React.useEffect(() => {
+    if (pinned || !anchorDoc) return undefined;
+
+    return watchViewport(anchorDoc);
+  }, [anchorDoc, pinned]);
 
   React.useEffect(() => {
     if (pinned || !open || !anchor || anchorHidden) return undefined;

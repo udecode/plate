@@ -218,11 +218,13 @@ export function FixedToolbar({
     };
 
     const observed = new Set<Element>();
-    const resizeObserver = new ResizeObserver(measure);
+    const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
+    const MutationObserverCtor = view?.MutationObserver ?? MutationObserver;
+    const resizeObserver = new ResizeObserverCtor(measure);
 
     resizeObserver.observe(toolbar);
     syncObserved(toolbar, resizeObserver, observed);
-    const mutationObserver = new MutationObserver(() => {
+    const mutationObserver = new MutationObserverCtor(() => {
       syncObserved(toolbar, resizeObserver, observed);
       measure();
     });

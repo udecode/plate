@@ -2,7 +2,6 @@
 
 import { cn } from 'cn';
 import { getEditorRuntimeOwner } from 'platejs';
-import { BaseDndPlugin } from 'platejs/dnd';
 import {
   type Editor,
   EditorProvider,
@@ -12,7 +11,6 @@ import {
   useIsomorphicLayoutEffect,
   useOptionalEditor,
 } from 'platejs/react';
-import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -1306,21 +1304,4 @@ export function useToolbarKeyboardShortcut(
       entry[kind].delete(element);
     };
   }, [editor, element, kind]);
-}
-
-export function hasTableCellSelection(editor: Editor): boolean {
-  const dnd = editor.plugin(BaseDndPlugin);
-
-  if (dnd.installed) return dnd.read.hasTableCellSelection();
-
-  const table = editor.plugin(BaseTablePlugin);
-  const cells = table.installed ? (table.read.selection()?.cells ?? []) : [];
-
-  if (cells.length < 2) return false;
-
-  const cellKeys = new Set(cells.map(([cell]) => editor.key(cell)));
-
-  return editor.read.selection
-    .nodes()
-    .every(([node]) => cellKeys.has(editor.key(node)));
 }

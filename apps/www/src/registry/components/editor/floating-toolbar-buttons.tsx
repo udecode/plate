@@ -78,7 +78,6 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import { hasTableCellSelection } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
 import { AIToolbarButton } from './ai-toolbar-button';
@@ -92,7 +91,11 @@ import { createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
 import { useEditorActionGuard } from './editor';
 import { InlineEquationToolbarButton } from './equation-toolbar-button';
-import { FloatingToolbar, useIsKeyboardToolbar } from './floating-toolbar';
+import {
+  FloatingToolbar,
+  hasTableCellSelection,
+  useIsKeyboardToolbar,
+} from './floating-toolbar';
 import { TextColorToolbarButton } from './font-color-toolbar-button';
 import { RedoToolbarButton, UndoToolbarButton } from './history-toolbar-button';
 import {

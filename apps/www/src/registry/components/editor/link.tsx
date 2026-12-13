@@ -154,7 +154,13 @@ const jumpToInternalAnchor = (editor: Editor, href: string): boolean => {
     };
 
     if (key && editor.api.dom.reveal(key)) {
-      requestAnimationFrame(scrollAndFlash);
+      const view = editor.api.dom.resolveWindow();
+
+      if (view?.requestAnimationFrame) {
+        view.requestAnimationFrame(scrollAndFlash);
+      } else {
+        scrollAndFlash();
+      }
     } else {
       scrollAndFlash();
     }
@@ -309,7 +315,11 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
             jumpToInternalAnchor(props.editor, attributes.href);
             return;
           }
-          window.open(attributes.href, '_blank', 'noopener,noreferrer');
+          (props.editor.api.dom.resolveWindow() ?? window).open(
+            attributes.href,
+            '_blank',
+            'noopener,noreferrer'
+          );
         },
         onMouseOver: (event: React.MouseEvent<HTMLAnchorElement>) => {
           event.stopPropagation();

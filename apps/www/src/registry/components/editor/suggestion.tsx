@@ -3,7 +3,6 @@
 import {
   autoUpdate,
   flip,
-  FloatingPortal,
   offset,
   shift,
   useFloating,
@@ -26,9 +25,11 @@ import {
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
+import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 import {
   areRelatedSuggestionsOwnedByEditor,
   decideSuggestionGroup,
@@ -336,103 +337,106 @@ function SuggestionHoverPill({
     focusReviewComposer(target.span.ownerDocument, group.id);
   };
 
-  return (
-    <FloatingPortal root={target.span.ownerDocument.body}>
-      <div
-        ref={setFloating}
-        aria-label="Suggestion quick actions"
-        className="z-50 flex items-center gap-0.5 rounded-md border border-border/80 bg-popover/95 p-0.5 text-popover-foreground shadow-md backdrop-blur-xs print:hidden"
-        data-slot="suggestion-hover-pill"
-        data-state="open"
-        data-suggestion-hover-group={group.id}
-        onPointerEnter={onPointerEnter}
-        onPointerLeave={onPointerLeave}
-        onPointerMove={onPointerMove}
-        role="toolbar"
-        style={{
-          ...floatingStyles,
-          visibility: isPositioned ? undefined : 'hidden',
-        }}
-      >
-        {relatedIds.length > 0 ? (
-          <>
-            <span
-              className="px-1.5 text-xs whitespace-nowrap text-muted-foreground"
-              role="alert"
-            >
-              Affects {relatedIds.length} related
-            </span>
-            <Button
-              className="h-6 px-2 text-xs"
-              data-ink-passthrough=""
-              disabled={!canAccept}
-              onClick={() => decide('accept', relatedIds)}
-              onMouseDown={(event) => event.preventDefault()}
-              size="xs"
-              variant="ghost"
-            >
-              Accept related
-            </Button>
-            <Button
-              className="h-6 px-2 text-xs"
-              data-ink-passthrough=""
-              disabled={!canRejectRelated}
-              onClick={() => decide('reject', relatedIds)}
-              onMouseDown={(event) => event.preventDefault()}
-              size="xs"
-              variant="ghost"
-            >
-              Reject related
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button
-              aria-label="Accept suggestion"
-              className="size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
-              data-ink-passthrough=""
-              disabled={!canAccept}
-              onClick={() => decide('accept')}
-              onMouseDown={(event) => event.preventDefault()}
-              size="icon-xs"
-              title="Accept suggestion"
-              variant="ghost"
-            >
-              <CheckIcon className="size-3.5" />
-            </Button>
-            <Button
-              aria-label="Reject suggestion"
-              className="size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              data-ink-passthrough=""
-              disabled={!canReject}
-              onClick={() => decide('reject')}
-              onMouseDown={(event) => event.preventDefault()}
-              size="icon-xs"
-              title="Reject suggestion"
-              variant="ghost"
-            >
-              <XIcon className="size-3.5" />
-            </Button>
-            {commentsInstalled && (
-              <>
-                <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border" />
-                <Button
-                  aria-label="Comment on suggestion"
-                  className="size-6 p-1 text-muted-foreground hover:text-foreground"
-                  data-ink-passthrough=""
-                  onClick={comment}
-                  size="icon-xs"
-                  title="Comment on suggestion"
-                  variant="ghost"
-                >
-                  <MessageSquareTextIcon className="size-3.5" />
-                </Button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </FloatingPortal>
+  const portalRoot = resolveOverlayPortalContainer(target.span);
+
+  if (!portalRoot) return null;
+
+  return createPortal(
+    <div
+      ref={setFloating}
+      aria-label="Suggestion quick actions"
+      className="z-50 flex items-center gap-0.5 rounded-md border border-border/80 bg-popover/95 p-0.5 text-popover-foreground shadow-md backdrop-blur-xs print:hidden"
+      data-slot="suggestion-hover-pill"
+      data-state="open"
+      data-suggestion-hover-group={group.id}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onPointerMove={onPointerMove}
+      role="toolbar"
+      style={{
+        ...floatingStyles,
+        visibility: isPositioned ? undefined : 'hidden',
+      }}
+    >
+      {relatedIds.length > 0 ? (
+        <>
+          <span
+            className="px-1.5 text-xs whitespace-nowrap text-muted-foreground"
+            role="alert"
+          >
+            Affects {relatedIds.length} related
+          </span>
+          <Button
+            className="h-6 px-2 text-xs"
+            data-ink-passthrough=""
+            disabled={!canAccept}
+            onClick={() => decide('accept', relatedIds)}
+            onMouseDown={(event) => event.preventDefault()}
+            size="xs"
+            variant="ghost"
+          >
+            Accept related
+          </Button>
+          <Button
+            className="h-6 px-2 text-xs"
+            data-ink-passthrough=""
+            disabled={!canRejectRelated}
+            onClick={() => decide('reject', relatedIds)}
+            onMouseDown={(event) => event.preventDefault()}
+            size="xs"
+            variant="ghost"
+          >
+            Reject related
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            aria-label="Accept suggestion"
+            className="size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
+            data-ink-passthrough=""
+            disabled={!canAccept}
+            onClick={() => decide('accept')}
+            onMouseDown={(event) => event.preventDefault()}
+            size="icon-xs"
+            title="Accept suggestion"
+            variant="ghost"
+          >
+            <CheckIcon className="size-3.5" />
+          </Button>
+          <Button
+            aria-label="Reject suggestion"
+            className="size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            data-ink-passthrough=""
+            disabled={!canReject}
+            onClick={() => decide('reject')}
+            onMouseDown={(event) => event.preventDefault()}
+            size="icon-xs"
+            title="Reject suggestion"
+            variant="ghost"
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+          {commentsInstalled && (
+            <>
+              <span aria-hidden className="mx-0.5 h-3.5 w-px bg-border" />
+              <Button
+                aria-label="Comment on suggestion"
+                className="size-6 p-1 text-muted-foreground hover:text-foreground"
+                data-ink-passthrough=""
+                onClick={comment}
+                size="icon-xs"
+                title="Comment on suggestion"
+                variant="ghost"
+              >
+                <MessageSquareTextIcon className="size-3.5" />
+              </Button>
+            </>
+          )}
+        </>
+      )}
+    </div>,
+    portalRoot
   );
 }
 

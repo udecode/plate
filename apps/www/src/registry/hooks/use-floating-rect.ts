@@ -1,11 +1,13 @@
 'use client';
 
 import {
+  type FlipOptions,
   type Middleware,
   type UseFloatingOptions,
   type UseFloatingReturn,
   type VirtualElement,
   detectOverflow,
+  flip,
   getOverflowAncestors,
   shift,
   size,
@@ -112,7 +114,24 @@ const HIDDEN_RECT = Object.freeze({
   y: -9999,
 });
 
-export function findEditorCanvas(anchor: Element | null): HTMLElement | null {
+const canvasTokens = new WeakMap<Element, number>();
+let nextCanvasToken = 1;
+
+function getCanvasToken(canvas: Element | null): number | null {
+  if (!canvas) return null;
+
+  let token = canvasTokens.get(canvas);
+
+  if (token === undefined) {
+    token = nextCanvasToken;
+    nextCanvasToken += 1;
+    canvasTokens.set(canvas, token);
+  }
+
+  return token;
+}
+
+function findEditorCanvas(anchor: Element | null): HTMLElement | null {
   if (!anchor) return null;
 
   const view = anchor.ownerDocument?.defaultView;
@@ -141,7 +160,7 @@ export function findEditorCanvas(anchor: Element | null): HTMLElement | null {
 
 // Body-portaled overlays need the editor container's visible bounds below any
 // fixed toolbar so they stay off sidebars, drawers, and top toolbar controls.
-export function readCanvasBoundary(canvas: HTMLElement) {
+function readCanvasBoundary(canvas: HTMLElement) {
   const view = canvas.ownerDocument.defaultView;
 
   if (!view) return undefined;
@@ -249,10 +268,37 @@ export function useFloatingRect(
     const list = (middleware ?? []).filter(Boolean) as Middleware[];
     const beforeHide: Middleware[] = [];
     const trailingHide: Middleware[] = [];
+    const canvasToken = getCanvasToken(canvasEl);
 
     for (const item of list) {
       if (item.name === 'hide') {
         trailingHide.push(item);
+      } else if (boundary === 'canvas' && item.name === 'flip') {
+        const rawOption = Array.isArray(item.options)
+          ? item.options[0]
+          : item.options;
+        const rawDeps =
+          Array.isArray(item.options) && Array.isArray(item.options[1])
+            ? item.options[1]
+            : undefined;
+
+        beforeHide.push(
+          flip(
+            (state) => {
+              const resolved = (
+                typeof rawOption === 'function' ? rawOption(state) : rawOption
+              ) as FlipOptions | undefined;
+
+              return {
+                ...resolved,
+                boundary:
+                  resolved?.boundary ??
+                  (canvasEl ? readCanvasBoundary(canvasEl) : undefined),
+              };
+            },
+            rawDeps ? [canvasToken, ...rawDeps] : [canvasToken, rawOption]
+          )
+        );
       } else {
         beforeHide.push(item);
       }
@@ -262,11 +308,14 @@ export function useFloatingRect(
 
     if (boundary === 'canvas') {
       extras.push(
-        shift(() => ({
-          boundary: canvasEl ? readCanvasBoundary(canvasEl) : undefined,
-          crossAxis: shiftCrossAxis,
-          padding: 8,
-        }))
+        shift(
+          () => ({
+            boundary: canvasEl ? readCanvasBoundary(canvasEl) : undefined,
+            crossAxis: shiftCrossAxis,
+            padding: 8,
+          }),
+          [canvasToken, shiftCrossAxis]
+        )
       );
     }
 

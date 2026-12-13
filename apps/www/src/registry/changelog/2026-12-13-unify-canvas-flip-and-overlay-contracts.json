@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-unify-canvas-flip-and-overlay-contracts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-unify-canvas-flip-and-overlay-contracts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Unify canvas-bounded flip in useFloatingRect, decouple toolbar-overlay from DnD/Table plugins, and close overlay portal and cross-realm leaks",
+  "targets": [
+    {
+      "name": "use-floating-rect",
+      "files": ["apps/www/src/registry/hooks/use-floating-rect.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-hooks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar-overlay",
+      "files": ["apps/www/src/registry/components/editor/toolbar-overlay.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "fixed-toolbar",
+      "files": ["apps/www/src/registry/components/editor/fixed-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-popover",
+      "files": ["apps/www/src/registry/components/editor/floating-popover.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion",
+      "files": ["apps/www/src/registry/components/editor/suggestion.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-use-floating-rect-unify-canvas-bounded-flip-c0a929ee",
+      "kind": "fix",
+      "summary": "Bind `flip()` middleware to the editor canvas boundary below `FixedToolbar` inside `useFloatingRect` when `boundary: 'canvas'` is set, and resolve owner-window `requestAnimationFrame` and `open` in `link`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["use-floating-rect", "floating-toolbar", "link"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-unify-canvas-flip-and-overlay-contracts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-13-unify-canvas-flip-and-overlay-contracts-2",
+      "kind": "behavior",
+      "summary": "Move `hasTableCellSelection` into `floating-toolbar` so `toolbar-overlay` drops its `platejs/dnd` and `platejs/table` imports.",
+      "details": [],
+      "migrationNotes": [
+        "Move `hasTableCellSelection` into `floating-toolbar` so `toolbar-overlay` drops its `platejs/dnd` and `platejs/table` imports."
+      ],
+      "targets": ["toolbar-overlay", "floating-toolbar-buttons"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-unify-canvas-flip-and-overlay-contracts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-13-unify-canvas-flip-and-overlay-contracts-3",
+      "kind": "fix",
+      "summary": "Resolve owner-window `ResizeObserver`/`MutationObserver` in `FixedToolbar`, watch `visualViewport` in `FloatingPopoverContent`, and portal `SuggestionHoverPill` via `resolveOverlayPortalContainer`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["fixed-toolbar", "floating-popover", "suggestion"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-unify-canvas-flip-and-overlay-contracts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

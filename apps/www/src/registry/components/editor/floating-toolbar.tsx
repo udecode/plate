@@ -1,7 +1,9 @@
 'use client';
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
+import { BaseDndPlugin } from 'platejs/dnd';
 import {
+  type Editor,
   type RangeGeometry,
   useComposedRef,
   useEditableRef,
@@ -12,23 +14,44 @@ import {
   useIsomorphicLayoutEffect,
   useSelectionGeometry,
 } from 'platejs/react';
+import { BaseTablePlugin } from 'platejs/table';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
-  hasTableCellSelection,
   resolveOverlayPortalContainer,
   useCoarsePointer,
   useFloatingToolbarYielded,
   useFocusWithin,
   useToolbarKeyboardShortcut,
 } from '@/registry/components/editor/toolbar-overlay';
-import {
-  findEditorCanvas,
-  readCanvasBoundary,
-  useFloatingRect,
-} from '@/registry/hooks/use-floating-rect';
+import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
+
+export function hasTableCellSelection(editor: Editor): boolean {
+  const dnd = editor.plugin(BaseDndPlugin);
+
+  if (dnd.installed) return dnd.read.hasTableCellSelection();
+
+  const table = editor.plugin(BaseTablePlugin);
+  const cells = table.installed ? (table.read.selection()?.cells ?? []) : [];
+
+  if (cells.length < 2) return false;
+
+  const cellKeys = new Set(cells.map(([cell]) => editor.key(cell)));
+
+  return editor.read.selection
+    .nodes()
+    .every(([node]) => cellKeys.has(editor.key(node)));
+}
+
+const FLOATING_TOOLBAR_MIDDLEWARE = [
+  offset(8),
+  flip({
+    fallbackPlacements: ['bottom'],
+    padding: 8,
+  }),
+];
 
 const KeyboardToolbarContext = React.createContext(false);
 
@@ -677,26 +700,11 @@ function PositionedFloatingToolbar({
 
   const activeGeometry =
     expandedGeometry ?? (holdPosition ? heldGeometry : null);
-  const middleware = React.useMemo(
-    () => [
-      offset(8),
-      flip(() => {
-        const canvas = findEditorCanvas(editableElement);
-
-        return {
-          boundary: canvas ? readCanvasBoundary(canvas) : undefined,
-          fallbackPlacements: ['bottom'],
-          padding: 8,
-        };
-      }),
-    ],
-    [editableElement]
-  );
   const floating = useFloatingRect(activeGeometry, {
     anchor: editableElement,
     boundary: 'canvas',
     hideWhenClipped: !holdPosition,
-    middleware,
+    middleware: FLOATING_TOOLBAR_MIDDLEWARE,
     onOpenChange,
     open: true,
     placement: 'top',

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import ts from '@typescript/typescript6';
+import { twMerge } from 'tailwind-merge';
 
 export type UiOverlayViolation = {
   file: string;
@@ -94,6 +95,102 @@ const FLOATING_RECT_HOOK_FILES = new Set([
   'private-apps/paper/src/registry/hooks/use-floating-rect.ts',
   'private-apps/space/src/registry/hooks/use-floating-rect.ts',
 ]);
+
+const TOOLBAR_OVERLAY_FILES = new Set([
+  'apps/www/src/registry/components/editor/toolbar-overlay.tsx',
+  'private-apps/agent/src/registry/components/editor/toolbar-overlay.tsx',
+  'private-apps/paper/src/registry/components/editor/toolbar-overlay.tsx',
+  'private-apps/space/src/registry/components/editor/toolbar-overlay.tsx',
+]);
+
+const FIXED_TOOLBAR_FILES = new Set([
+  'apps/www/src/registry/components/editor/fixed-toolbar.tsx',
+  'private-apps/agent/src/registry/components/editor/fixed-toolbar.tsx',
+  'private-apps/paper/src/registry/components/editor/fixed-toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/fixed-toolbar.tsx',
+]);
+
+const FLOATING_POPOVER_FILES = new Set([
+  'apps/www/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/agent/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/paper/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/space/src/registry/components/editor/floating-popover.tsx',
+]);
+
+const SUGGESTION_HOVER_PILL_FILES = new Set([
+  'apps/www/src/registry/components/editor/suggestion.tsx',
+  'private-apps/agent/src/registry/components/editor/suggestion.tsx',
+  'private-apps/paper/src/registry/components/editor/suggestion.tsx',
+  'private-apps/space/src/registry/components/editor/suggestion.tsx',
+]);
+
+const CORE_UI_MIRROR_MODULES: ReadonlyArray<{
+  canonical: string;
+  template: string;
+}> = [
+  {
+    canonical: 'components/editor/editor.tsx',
+    template: 'components/editor/editor.tsx',
+  },
+  {
+    canonical: 'components/editor/floating-popover.tsx',
+    template: 'components/editor/floating-popover.tsx',
+  },
+  {
+    canonical: 'components/editor/floating-toolbar.tsx',
+    template: 'components/editor/floating-toolbar.tsx',
+  },
+  {
+    canonical: 'components/editor/floating-toolbar-buttons.tsx',
+    template: 'components/editor/floating-toolbar-buttons.tsx',
+  },
+  {
+    canonical: 'components/editor/inline-combobox.tsx',
+    template: 'components/editor/inline-combobox.tsx',
+  },
+  {
+    canonical: 'components/editor/link.tsx',
+    template: 'components/editor/link.tsx',
+  },
+  {
+    canonical: 'components/editor/menu-close-focus.tsx',
+    template: 'components/editor/menu-close-focus.tsx',
+  },
+  {
+    canonical: 'components/editor/suggestion.tsx',
+    template: 'components/editor/suggestion.tsx',
+  },
+  {
+    canonical: 'components/editor/toolbar-overlay.tsx',
+    template: 'components/editor/toolbar-overlay.tsx',
+  },
+  {
+    canonical: 'hooks/use-floating-rect.ts',
+    template: 'hooks/use-floating-rect.ts',
+  },
+  {
+    canonical: 'bases/ui-sdk/context-menu.tsx',
+    template: 'components/editor/context-menu.tsx',
+  },
+  {
+    canonical: 'bases/ui-sdk/dropdown-menu.tsx',
+    template: 'components/editor/dropdown-menu.tsx',
+  },
+  {
+    canonical: 'bases/ui-sdk/toolbar.tsx',
+    template: 'components/editor/toolbar.tsx',
+  },
+  {
+    canonical: 'bases/ui-sdk/tooltip.tsx',
+    template: 'components/editor/tooltip.tsx',
+  },
+];
+
+const CORE_UI_TEMPLATE_ROOTS = [
+  'private-apps/agent/src/registry',
+  'private-apps/paper/src/registry',
+  'private-apps/space/apps/web/src/registry',
+] as const;
 
 const HTML_EXPORT_CALLER_FILES = new Set([
   'apps/www/src/registry/blocks/html-export/page.tsx',
@@ -278,6 +375,42 @@ const UNBANGED_ANIMATE_NONE_RE =
 const EXPORT_PADDING_CALC_RE = /calc\(\s*50%\s*-\s*350px\s*\)/u;
 const TW_ANIMATE_IMPORT_RE = /@import\s+['"]tw-animate-css['"]\s*;/u;
 const ANIMATE_OUT_DECL_RE = /--animate-out\s*:\s*([^;]+);/gu;
+const GENERIC_EDITOR_QUICK_TRIGGER_RE =
+  /\b(?:watchSuggestionThreads|areRelatedSuggestionsOwnedByEditor|classifySuggestionRefusal|decideSuggestionBatch|decideSuggestionGroup|firstSuggestionGroupRange|formatSuggestionOutcomeMessage|FixedToolbar|useOwnerBodyContainer|useFloatingRect|readCanvasBoundary|findEditorCanvas)\b|\bdata-(?:closed|\[state=closed\]):hidden\b|\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])/u;
+
+function isExplicitlyTargetedFile(normalized: string): boolean {
+  return (
+    isRegistryBaseAdapter(normalized) ||
+    FLOATING_TOOLBAR_YIELD_FILES.has(normalized) ||
+    UI_SDK_MENU_PORTAL_FILES.has(normalized) ||
+    UI_SDK_TOOLTIP_PORTAL_FILES.has(normalized) ||
+    DROPDOWN_DISABLED_CLOSE_FILES.has(normalized) ||
+    MENU_CLOSE_FOCUS_FILES.has(normalized) ||
+    RADIX_CLOSE_FOCUS_FILES.has(normalized) ||
+    RADIX_MENUBAR_FILES.has(normalized) ||
+    UNIFIED_PORTAL_OVERLAY_FILES.has(normalized) ||
+    FLOATING_RECT_HOOK_FILES.has(normalized) ||
+    TOOLBAR_OVERLAY_FILES.has(normalized) ||
+    FIXED_TOOLBAR_FILES.has(normalized) ||
+    FLOATING_POPOVER_FILES.has(normalized) ||
+    SUGGESTION_HOVER_PILL_FILES.has(normalized) ||
+    HTML_EXPORT_CALLER_FILES.has(normalized) ||
+    DISCUSSION_FILES.has(normalized) ||
+    DISCUSSION_SHARED_FILES.has(normalized) ||
+    COMMENT_DRAFT_FILES.has(normalized) ||
+    COMMENT_COMPOSER_FILES.has(normalized) ||
+    ZERO_PLATEJS_COMMENT_FILES.has(normalized) ||
+    FLOATING_DISCUSSION_FILES.has(normalized) ||
+    DISCUSSION_PANEL_FILES.has(normalized) ||
+    TOOLBAR_ADAPTER_FILES.has(normalized) ||
+    TOOLTIP_NO_EXIT_FADE_FILES.has(normalized) ||
+    TOOLTIP_POINTER_EVENTS_NONE_FILES.has(normalized) ||
+    HEADING_MENU_FILES.has(normalized) ||
+    SUGGESTION_REVIEW_BAR_FILES.has(normalized) ||
+    SUGGESTION_DECISION_CALLER_FILES.has(normalized) ||
+    FIXED_TOOLBAR_BLOCK_FILES.has(normalized)
+  );
+}
 
 function lineOf(sourceFile: ts.SourceFile, node: ts.Node): number {
   return (
@@ -367,11 +500,18 @@ export function checkUiOverlaySource(
     return violations;
   }
 
+  if (
+    !isExplicitlyTargetedFile(normalized) &&
+    !GENERIC_EDITOR_QUICK_TRIGGER_RE.test(sourceText)
+  ) {
+    return [];
+  }
+
   const sourceFile = ts.createSourceFile(
     normalized,
     sourceText,
     ts.ScriptTarget.Latest,
-    true,
+    false,
     ts.ScriptKind.TSX
   );
   const violations: UiOverlayViolation[] = [];
@@ -381,6 +521,9 @@ export function checkUiOverlaySource(
   let usesPortal = false;
   let callsUseFloatingToolbarYielded = false;
   let callsResolveOverlayPortalContainer = false;
+  let callsWatchViewport = false;
+  let refsSoftKeyboardUp = false;
+  let wrapsCanvasFlipDynamically = false;
   let callsUseMenuTriggerDisabled = false;
   let callsHandleRadixMenuCloseAutoFocus = false;
   let resolvesDialogPortalInTooltip = false;
@@ -397,6 +540,75 @@ export function checkUiOverlaySource(
   let reviewBarAcceptAllTextCount = 0;
 
   const visit = (node: ts.Node) => {
+    if (
+      TOOLBAR_OVERLAY_FILES.has(normalized) &&
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const spec = node.moduleSpecifier.text;
+
+      if (
+        spec.startsWith('platejs/') &&
+        spec !== 'platejs/react' &&
+        spec !== 'platejs/dom'
+      ) {
+        violations.push({
+          file: normalized,
+          fix: `Do not import feature plugin subpath '${spec}' inside toolbar-overlay.tsx; keep feature-specific selection helpers in their owning component so toolbar-overlay stays feature-agnostic.`,
+          invariant: 'toolbar-overlay-no-feature-plugins',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
+      isRegistryEditorComponent(normalized) &&
+      ts.isImportDeclaration(node) &&
+      ts.isStringLiteral(node.moduleSpecifier) &&
+      (node.moduleSpecifier.text.endsWith('/use-floating-rect') ||
+        node.moduleSpecifier.text === './use-floating-rect') &&
+      node.importClause?.namedBindings &&
+      ts.isNamedImports(node.importClause.namedBindings)
+    ) {
+      for (const spec of node.importClause.namedBindings.elements) {
+        const importedName = spec.propertyName?.text ?? spec.name.text;
+        if (
+          importedName === 'readCanvasBoundary' ||
+          importedName === 'findEditorCanvas'
+        ) {
+          violations.push({
+            file: normalized,
+            fix: `Remove '${importedName}' from ${path.basename(normalized)}; pass boundary: 'canvas' to useFloatingRect and let use-floating-rect.ts bind both flip() and shift() to readCanvasBoundary centrally.`,
+            invariant: 'canvas-overlay-bounded-flip',
+            line: lineOf(sourceFile, spec),
+          });
+        }
+      }
+    }
+
+    if (
+      FIXED_TOOLBAR_FILES.has(normalized) &&
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      (node.expression.text === 'ResizeObserver' ||
+        node.expression.text === 'MutationObserver')
+    ) {
+      violations.push({
+        file: normalized,
+        fix: `Resolve ${node.expression.text} from getOwnerWindow(toolbar) (view?.${node.expression.text} ?? ${node.expression.text}) instead of constructing host-realm new ${node.expression.text} directly.`,
+        invariant: 'fixed-toolbar-owner-window-observers',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
+      FLOATING_POPOVER_FILES.has(normalized) &&
+      ts.isIdentifier(node) &&
+      node.text === 'softKeyboardUp'
+    ) {
+      refsSoftKeyboardUp = true;
+    }
+
     if (
       TOOLBAR_ADAPTER_FILES.has(normalized) &&
       ts.isImportDeclaration(node) &&
@@ -842,6 +1054,46 @@ export function checkUiOverlaySource(
       }
 
       if (
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'watchViewport'
+      ) {
+        callsWatchViewport = true;
+      }
+
+      if (
+        FLOATING_RECT_HOOK_FILES.has(normalized) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'flip'
+      ) {
+        const firstArg = node.arguments[0];
+        if (
+          firstArg &&
+          (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg)) &&
+          firstArg.getText(sourceFile).includes('readCanvasBoundary')
+        ) {
+          wrapsCanvasFlipDynamically = true;
+        } else if (
+          firstArg &&
+          ts.isObjectLiteralExpression(firstArg) &&
+          firstArg.properties.some(
+            (prop) =>
+              ts.isPropertyAssignment(prop) &&
+              getPropertyName(prop.name) === 'boundary' &&
+              prop.initializer
+                .getText(sourceFile)
+                .includes('readCanvasBoundary')
+          )
+        ) {
+          violations.push({
+            file: normalized,
+            fix: 'Pass a dynamic deriver function flip((state) => ({ ...resolved, boundary: readCanvasBoundary(...) })) so sidebar toggles and FixedToolbar height changes recompute flip bounds.',
+            invariant: 'canvas-overlay-bounded-flip',
+            line: lineOf(sourceFile, node),
+          });
+        }
+      }
+
+      if (
         FLOATING_RECT_HOOK_FILES.has(normalized) &&
         ts.isIdentifier(node.expression) &&
         node.expression.text === 'shift' &&
@@ -925,6 +1177,24 @@ export function checkUiOverlaySource(
     ) {
       if (node.tagName.text === 'FloatingPortal') {
         usesPortal = true;
+
+        if (SUGGESTION_HOVER_PILL_FILES.has(normalized)) {
+          const rootAttr = node.attributes.properties.find(
+            (attr) =>
+              ts.isJsxAttribute(attr) &&
+              ts.isIdentifier(attr.name) &&
+              attr.name.text === 'root'
+          );
+
+          if (rootAttr?.getText(sourceFile).includes('.body')) {
+            violations.push({
+              file: normalized,
+              fix: 'Portal SuggestionHoverPill via resolveOverlayPortalContainer(target.span) instead of a body-only FloatingPortal root.',
+              invariant: 'suggestion-hover-pill-portal-container',
+              line: lineOf(sourceFile, rootAttr),
+            });
+          }
+        }
       }
 
       if (
@@ -1032,6 +1302,40 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: 'Resolve overlay portal targets via resolveOverlayPortalContainer from toolbar-overlay.tsx so overlays render inside open <dialog> modals and ShadowRoot hosts.',
       invariant: 'unified-overlay-portal-container',
+      line: 1,
+    });
+  }
+
+  if (
+    SUGGESTION_HOVER_PILL_FILES.has(normalized) &&
+    !callsResolveOverlayPortalContainer
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Portal SuggestionHoverPill via resolveOverlayPortalContainer(target.span) instead of target.span.ownerDocument.body so it stays interactive inside modal <dialog> and ShadowRoot hosts.',
+      invariant: 'suggestion-hover-pill-portal-container',
+      line: 1,
+    });
+  }
+
+  if (FLOATING_RECT_HOOK_FILES.has(normalized) && !wrapsCanvasFlipDynamically) {
+    violations.push({
+      file: normalized,
+      fix: "Bind caller flip middleware dynamically to readCanvasBoundary inside useFloatingRect when boundary === 'canvas' so FloatingToolbar, LinkFloatingToolbar, and future range overlays all flip clear of FixedToolbar automatically.",
+      invariant: 'canvas-overlay-bounded-flip',
+      line: 1,
+    });
+  }
+
+  if (
+    FLOATING_POPOVER_FILES.has(normalized) &&
+    refsSoftKeyboardUp &&
+    !callsWatchViewport
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Subscribe via watchViewport(doc) inside FloatingPopoverContent so softKeyboardUp(doc) tracks visualViewport height even when FloatingPopover mounts outside ToolbarOverlayProvider.',
+      invariant: 'floating-popover-watches-viewport',
       line: 1,
     });
   }
@@ -1244,9 +1548,18 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
 }
 
+const CN_POPOVER_CONTENT_NOVA =
+  'bg-popover text-popover-foreground data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 ring-foreground/10 flex flex-col gap-2.5 rounded-lg p-2.5 text-sm shadow-md ring-1 duration-100';
+
 function sortTailwindTokens(raw: string): string {
-  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  const expanded = /\bcn-popover-content\b/.test(raw)
+    ? twMerge(
+        raw.replaceAll(/\bcn-popover-content\b/g, CN_POPOVER_CONTENT_NOVA)
+      )
+    : raw;
+  const tokens = expanded.trim().split(/\s+/).filter(Boolean);
   if (tokens.length <= 1) return tokens[0] ?? '';
+
   return tokens.toSorted((a, b) => a.localeCompare(b)).join(' ');
 }
 
@@ -1297,12 +1610,13 @@ function findRenderSelfClosing(
 }
 
 /**
- * Normalizes a comment/discussion module across the 4 mechanical `sync:plate`
- * transforms so parity checks stay green after sync while catching any real
- * semantic drift:
- * 1. `@/registry/ui/` -> `@/components/ui/`
+ * Normalizes a mirrored registry module across the mechanical `sync:plate`
+ * transforms so template parity checks stay green after sync while catching
+ * any real semantic or style-token drift:
+ * 1. `@/registry/bases/ui-sdk/ui/` and `@/registry/ui/` -> `@/components/ui/`
  * 2. Sorted leading import declarations and named specifiers
- * 3. Sorted Tailwind class tokens inside JSX `className` attributes
+ * 3. `cn-popover-content` nova expansion via `twMerge` and sorted Tailwind
+ *    class tokens inside JSX `className` attributes and `cva(...)` definitions
  * 4. Base UI `render={<Child ... />}` <-> Radix `asChild` trigger wrapping
  */
 export function normalizeCommentDiscussionParitySource(
@@ -1332,7 +1646,38 @@ export function normalizeCommentDiscussionParitySource(
       ) {
         return factory.createStringLiteral(sortTailwindTokens(node.text), true);
       }
-      return ts.visitEachChild(node, normalizeClassNameStrings, context);
+      if (ts.isConditionalExpression(node)) {
+        return factory.updateConditionalExpression(
+          node,
+          node.condition,
+          node.questionToken,
+          normalizeClassNameStrings(node.whenTrue) as ts.Expression,
+          node.colonToken,
+          normalizeClassNameStrings(node.whenFalse) as ts.Expression
+        );
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      ) {
+        return factory.updateBinaryExpression(
+          node,
+          node.left,
+          node.operatorToken,
+          normalizeClassNameStrings(node.right) as ts.Expression
+        );
+      }
+      if (
+        ts.isCallExpression(node) ||
+        ts.isArrayLiteralExpression(node) ||
+        ts.isObjectLiteralExpression(node) ||
+        ts.isPropertyAssignment(node) ||
+        ts.isParenthesizedExpression(node) ||
+        ts.isJsxExpression(node)
+      ) {
+        return ts.visitEachChild(node, normalizeClassNameStrings, context);
+      }
+      return node;
     };
 
     const normalizeJsxAttributes = (
@@ -1359,13 +1704,46 @@ export function normalizeCommentDiscussionParitySource(
 
     const visit = <T extends ts.Node>(node: T): T => {
       if (
+        ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === 'cva'
+      ) {
+        return factory.updateCallExpression(
+          node,
+          node.expression,
+          node.typeArguments,
+          node.arguments.map(
+            (arg) => normalizeClassNameStrings(arg) as ts.Expression
+          )
+        ) as unknown as T;
+      }
+
+      if (
+        ts.isExportDeclaration(node) &&
+        node.moduleSpecifier &&
+        ts.isStringLiteral(node.moduleSpecifier)
+      ) {
+        const specText = node.moduleSpecifier.text
+          .replace(/^@\/registry\/bases\/ui-sdk\/ui\//, '@/components/ui/')
+          .replace(/^@\/registry\/ui\//, '@/components/ui/');
+
+        return factory.updateExportDeclaration(
+          node,
+          node.modifiers,
+          node.isTypeOnly,
+          node.exportClause,
+          factory.createStringLiteral(specText, true),
+          node.attributes
+        ) as unknown as T;
+      }
+
+      if (
         ts.isImportDeclaration(node) &&
         ts.isStringLiteral(node.moduleSpecifier)
       ) {
-        const specText = node.moduleSpecifier.text.replace(
-          /^@\/registry\/ui\//,
-          '@/components/ui/'
-        );
+        const specText = node.moduleSpecifier.text
+          .replace(/^@\/registry\/bases\/ui-sdk\/ui\//, '@/components/ui/')
+          .replace(/^@\/registry\/ui\//, '@/components/ui/');
         const nextSpec = factory.createStringLiteral(specText, true);
 
         let nextClause = node.importClause;
@@ -1604,7 +1982,18 @@ export function checkUiOverlayInvariants(
     violations.push(...checkUiOverlaySource(rel, sourceText));
   }
 
-  const canonicalNormalized = new Map<string, string>();
+  const normalizedByRaw = new Map<string, string>();
+  const getNormalizedParity = (rel: string, raw: string): string => {
+    const key = `${rel.endsWith('.tsx') ? 'tsx' : 'ts'}\0${raw}`;
+    let cached = normalizedByRaw.get(key);
+    if (cached === undefined) {
+      cached = normalizeCommentDiscussionParitySource(rel, raw);
+      normalizedByRaw.set(key, cached);
+    }
+    return cached;
+  };
+
+  const canonicalRaw = new Map<string, string>();
   for (const moduleName of COMMENT_DISCUSSION_MIRROR_MODULES) {
     const canonicalRel = `${COMMENT_DISCUSSION_CANONICAL_ROOT}/${moduleName}`;
     const canonicalAbs = path.join(rootDir, canonicalRel);
@@ -1617,13 +2006,7 @@ export function checkUiOverlayInvariants(
       });
       continue;
     }
-    canonicalNormalized.set(
-      moduleName,
-      normalizeCommentDiscussionParitySource(
-        canonicalRel,
-        fs.readFileSync(canonicalAbs, 'utf-8')
-      )
-    );
+    canonicalRaw.set(moduleName, fs.readFileSync(canonicalAbs, 'utf-8'));
   }
 
   for (const templateRoot of COMMENT_DISCUSSION_TEMPLATE_ROOTS) {
@@ -1642,17 +2025,61 @@ export function checkUiOverlayInvariants(
         continue;
       }
 
-      const expected = canonicalNormalized.get(moduleName);
-      if (expected === undefined) continue;
-      const actual = normalizeCommentDiscussionParitySource(
-        mirrorRel,
-        fs.readFileSync(mirrorAbs, 'utf-8')
+      const rawCanonical = canonicalRaw.get(moduleName);
+      if (rawCanonical === undefined) continue;
+      const rawMirror = fs.readFileSync(mirrorAbs, 'utf-8');
+      if (rawMirror === rawCanonical) continue;
+
+      const expected = getNormalizedParity(
+        `${COMMENT_DISCUSSION_CANONICAL_ROOT}/${moduleName}`,
+        rawCanonical
       );
+      const actual = getNormalizedParity(mirrorRel, rawMirror);
       if (actual !== expected) {
         violations.push({
           file: mirrorRel,
           fix: `Sync ${mirrorRel} with ${COMMENT_DISCUSSION_CANONICAL_ROOT}/${moduleName} (semantic drift detected beyond mechanical sync:plate transforms).`,
           invariant: 'comment-discussion-template-parity',
+          line: 1,
+        });
+      }
+    }
+  }
+
+  const coreUiCanonicalRaw = new Map<string, string>();
+  for (const mod of CORE_UI_MIRROR_MODULES) {
+    const canonicalRel = `apps/www/src/registry/${mod.canonical}`;
+    const canonicalAbs = path.join(rootDir, canonicalRel);
+    if (!fs.existsSync(canonicalAbs)) continue;
+    coreUiCanonicalRaw.set(
+      mod.template,
+      fs.readFileSync(canonicalAbs, 'utf-8')
+    );
+  }
+
+  for (const templateRoot of CORE_UI_TEMPLATE_ROOTS) {
+    if (!fs.existsSync(path.join(rootDir, templateRoot))) continue;
+
+    for (const mod of CORE_UI_MIRROR_MODULES) {
+      const mirrorRel = `${templateRoot}/${mod.template}`;
+      const mirrorAbs = path.join(rootDir, mirrorRel);
+      if (!fs.existsSync(mirrorAbs)) continue;
+
+      const rawCanonical = coreUiCanonicalRaw.get(mod.template);
+      if (rawCanonical === undefined) continue;
+      const rawMirror = fs.readFileSync(mirrorAbs, 'utf-8');
+      if (rawMirror === rawCanonical) continue;
+
+      const expected = getNormalizedParity(
+        `apps/www/src/registry/${mod.canonical}`,
+        rawCanonical
+      );
+      const actual = getNormalizedParity(mirrorRel, rawMirror);
+      if (actual !== expected) {
+        violations.push({
+          file: mirrorRel,
+          fix: `Sync ${mirrorRel} with apps/www/src/registry/${mod.canonical} (semantic drift detected beyond mechanical sync:plate transforms).`,
+          invariant: 'core-ui-template-parity',
           line: 1,
         });
       }

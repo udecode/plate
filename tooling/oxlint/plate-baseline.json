@@ -639,9 +639,6 @@
       "? new ResizeObserver(syncHeight)",
       "resizeObserver = new ResizeObserver(sync);"
     ],
-    "apps/www/src/registry/components/editor/fixed-toolbar.tsx": [
-      "const resizeObserver = new ResizeObserver(measure);"
-    ],
     "apps/www/src/registry/components/editor/floating-discussion.tsx": [
       "const observer = new ResizeObserver(layout);",
       "const observer = new ResizeObserver(schedule);"
