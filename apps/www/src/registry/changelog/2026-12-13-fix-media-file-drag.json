@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-fix-media-file-drag",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-fix-media-file-drag.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Start block drag when dragging file blocks",
+  "targets": [
+    {
+      "name": "media-file",
+      "files": ["apps/www/src/registry/components/editor/media-file.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-media-file-start-block-drag-when-ff2f0833",
+      "kind": "fix",
+      "summary": "Start a Plate block drag with dragging opacity when dragging directly on a file block instead of a browser link drag.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["media-file"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-fix-media-file-drag",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

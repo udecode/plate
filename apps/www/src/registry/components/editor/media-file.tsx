@@ -46,8 +46,9 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
           <div contentEditable={false}>
             <a
               aria-label={props.element.name || 'Download file'}
-              className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm transition-colors hover:bg-muted/70 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2"
+              className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-3 text-sm transition-colors hover:bg-muted/70 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-2 in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-ring in-data-[editor-focused=true]:group-data-[editor-selection-mode~=object]/selected:ring-offset-2 [[data-editor-dragging]_&]:opacity-50"
               download={props.element.name}
+              draggable
               href={props.element.url}
               rel="noopener noreferrer"
               target="_blank"
@@ -60,6 +61,16 @@ export function FileElement(props: EditorElementProps<typeof FilePlugin>) {
                     mode: 'object',
                   });
                   editor.api.dom.focus();
+                }
+              }}
+              onDragStart={(event) => {
+                if (
+                  !editor.api.dom.drag.start(event.nativeEvent, {
+                    node: props.element,
+                  })
+                ) {
+                  // native-override: Cancel browser link drag when Plate declines dragging this file node.
+                  event.preventDefault();
                 }
               }}
             >
