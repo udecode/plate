@@ -458,6 +458,7 @@ export const entrypointDags = {
         directory('template', ['edge-csv'], ['plitejs/template'])
       ),
       history: headless(directory('history', [], ['plitejs/history'])),
+      'history/lazy': headless(directory('history/lazy', ['history'], [])),
       calc: headless(
         directory('calc', [], ['plitejs/calc'], { edgeSafe: true })
       ),
@@ -763,6 +764,7 @@ export const entrypointDags = {
         'ai/blocks',
         'ai/canvas',
         'ai/demo',
+        'history/lazy',
         'ai/memory',
         'ai/policy',
         'ai/prompt',

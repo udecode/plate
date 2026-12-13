@@ -83,6 +83,7 @@ export const plateAdditionalEntries = [
   'src/format-blocks/index.ts',
   'src/guardrails/index.ts',
   'src/history/index.ts',
+  'src/history/lazy/index.ts',
   'src/html/index.ts',
   'src/html/parse5/index.ts',
   'src/html/server/index.ts',
@@ -218,6 +219,10 @@ export default createPlatePackageConfig({
         'react-dom',
         'zod',
       ],
+    },
+    {
+      entry: 'dist/history/lazy/index.js',
+      forbiddenPackages: ['lodash', 'plitejs', 'react', 'react-dom', 'zod'],
     },
     {
       entry: 'dist/ai/index.js',

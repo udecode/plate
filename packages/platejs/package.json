@@ -364,6 +364,11 @@
       "import": "./dist/history/index.js",
       "default": "./dist/history/index.js"
     },
+    "./history/lazy": {
+      "types": "./dist/history/lazy/index.d.ts",
+      "import": "./dist/history/lazy/index.js",
+      "default": "./dist/history/lazy/index.js"
+    },
     "./html": {
       "types": "./dist/html/index.d.ts",
       "import": "./dist/html/index.js",

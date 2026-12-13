@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Add transport-agnostic document save-queue (`createWorkspaceSaveQueue`, `retryWorkspaceSaveUntilDecided`), lazy/eager workspace history coordinator (`createWorkspaceHistoryCoordinator`, `createWorkspaceCrossPageRevealHandler`), and version-history snapshot/diff/restore controller primitives (`groupWorkspaceVersionEntries`, `computeWorkspaceHeaderDiff`, `resolveWorkspaceVersionSelection`, `createWorkspaceVersionRestoreHistoryAction`, `useWorkspaceVersionSelection`, `useWorkspaceVersionController`, `useWorkspaceSettledRefresh`) to `platejs/workspace` and `platejs/workspace/react`
+Add transport-agnostic document save-queue (`createWorkspaceSaveQueue`, `retryWorkspaceSaveUntilDecided`), zero-runtime-dependency lazy history coordinator (`platejs/history/lazy`), and neutral version-history grouping, selection, and restore-replay primitives (`groupWorkspaceVersionEntries`, `resolveWorkspaceVersionSelection`, `createWorkspaceVersionRestoreHistoryAction`) to `platejs/workspace`

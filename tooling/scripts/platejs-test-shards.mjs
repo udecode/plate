@@ -90,6 +90,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'ai-automations',
       'ai-blocks',
       'ai-demo',
+      'history-lazy',
       'ai-canvas',
       'ai-memory',
       'ai-policy',

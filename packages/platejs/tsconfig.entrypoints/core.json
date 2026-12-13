@@ -59,6 +59,7 @@
     "../src/smart-chip/**/*",
     "../src/template/**/*",
     "../src/history/**/*",
+    "../src/history/lazy/**/*",
     "../src/calc/**/*",
     "../src/context/**/*",
     "../src/diagnostics/**/*",

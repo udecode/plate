@@ -1,157 +1,46 @@
-import type { Editor, HistoryReplayOptions, RootKey } from '../core';
-
-/** Outcome returned by a coordinated external undo or redo callback. */
-export type WorkspaceHistoryActionResult =
-  | 'applied'
-  | 'blocked'
-  | 'skipped'
-  | boolean
-  | void;
-
-/** External undoable action interleaved with attached editors on one timeline. */
-export type WorkspaceHistoryAction = Readonly<{
-  id?: string;
-  label?: string;
-  mergeKey?: string;
-  mergeWindowMs?: number;
-  redo: () =>
-    | WorkspaceHistoryActionResult
-    | Promise<WorkspaceHistoryActionResult>;
-  scopeKey?: string;
-  undo: () =>
-    | WorkspaceHistoryActionResult
-    | Promise<WorkspaceHistoryActionResult>;
-}>;
-
-/** Read-only summary of one entry on a history coordinator stack. */
-export type WorkspaceHistoryEntry = Readonly<{
-  id: string;
-  key?: string;
-  kind: 'action' | 'editor';
-  label?: string;
-  timestamp: number;
-}>;
-
-/** Notification emitted after a coordinated undo or redo step settles. */
-export type WorkspaceHistoryStepEvent = Readonly<{
-  direction: 'redo' | 'undo';
-  entry: WorkspaceHistoryEntry;
-  status: 'applied' | 'blocked' | 'failed' | 'revealed' | 'skipped';
-}>;
-
-/** Context passed to `ensureMounted` before replaying a retained editor or hidden root. */
-export type WorkspaceHistoryEnsureMountedInfo = Readonly<{
-  direction: 'redo' | 'undo';
-  entry: WorkspaceHistoryEntry;
-  root?: RootKey;
-}>;
-
-/** Outcome returned by `ensureMounted` or a registered reveal handler. */
-export type WorkspaceHistoryEnsureMountedResult = boolean | 'revealed';
-
-/** Options for attaching an editor to a history coordinator. */
-export type WorkspaceHistoryAttachOptions = Readonly<{
-  label?: string;
-  preserve?: boolean;
-}>;
-
-/** Options for replaying one coordinated undo or redo step. */
-export type WorkspaceHistoryReplayOptions = HistoryReplayOptions &
-  Readonly<{ editorId?: string }>;
-
-/** Configuration options accepted by `createHistoryCoordinator` from `platejs/history`. */
-export type WorkspaceHistoryBaseCoordinatorOptions = Readonly<{
-  ensureMounted?: (
-    key: string,
-    info: WorkspaceHistoryEnsureMountedInfo
-  ) =>
-    | WorkspaceHistoryEnsureMountedResult
-    | Promise<WorkspaceHistoryEnsureMountedResult>;
-  id?: string;
-  maxDepth?: number;
-  maxRetainedBytes?: number;
-  maxRetainedEditors?: number;
-  onStep?: (event: WorkspaceHistoryStepEvent) => void;
-}>;
-
-/** Settled result returned by coordinated undo/redo operations. */
-export type WorkspaceHistoryResult = Readonly<{
-  entry?: WorkspaceHistoryEntry;
-  status:
-    | 'applied'
-    | 'blocked'
-    | 'busy'
-    | 'empty'
-    | 'failed'
-    | 'revealed'
-    | 'skipped';
-}>;
-
-/** Structural interface matching `HistoryCoordinator` from `platejs/history`. */
-export interface WorkspaceHistoryCoordinator {
-  readonly attach: (
-    key: string,
-    editor: Editor,
-    options?: WorkspaceHistoryAttachOptions
-  ) => () => void;
-  readonly canRedo: (options?: WorkspaceHistoryReplayOptions) => boolean;
-  readonly canUndo: (options?: WorkspaceHistoryReplayOptions) => boolean;
-  readonly clear: (key?: string) => void;
-  readonly destroy: () => void;
-  readonly entries: (
-    branch?: 'redo' | 'undo'
-  ) => readonly WorkspaceHistoryEntry[];
-  readonly getActiveKey: () => string | null;
-  readonly getRetainedKeys: () => readonly string[];
-  readonly id?: string;
-  readonly matchesEditorId: (editorId: string) => boolean;
-  readonly record: (action: WorkspaceHistoryAction) => string;
-  readonly redo: (
-    options?: WorkspaceHistoryReplayOptions
-  ) => Promise<WorkspaceHistoryResult>;
-  readonly remove: (id: string) => boolean;
-  readonly setActive: (key: string | null) => void;
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly undo: (
-    options?: WorkspaceHistoryReplayOptions
-  ) => Promise<WorkspaceHistoryResult>;
-  readonly undoAction: (id: string) => Promise<WorkspaceHistoryResult>;
-}
+import type {
+  HistoryCoordinator,
+  HistoryCoordinatorAction,
+  HistoryCoordinatorAttachOptions,
+  HistoryCoordinatorEnsureMountedInfo,
+  HistoryCoordinatorEnsureMountedResult,
+  HistoryCoordinatorEntry,
+  HistoryCoordinatorOptions,
+  HistoryCoordinatorReplayOptions,
+  HistoryCoordinatorResult,
+} from '..';
 
 /** Minimal history-coordinator read surface needed to await editor attachment. */
-export type WorkspaceHistoryAttachmentTarget = Pick<
-  WorkspaceHistoryCoordinator,
+export type HistoryAttachmentTarget = Pick<
+  HistoryCoordinator,
   'getActiveKey' | 'getRetainedKeys' | 'matchesEditorId' | 'subscribe'
 >;
 
 /** Callback invoked when cross-page undo/redo needs a document mounted or revealed. */
-export type WorkspaceHistoryRevealHandler = (
+export type HistoryRevealHandler = (
   key: string,
-  info: WorkspaceHistoryEnsureMountedInfo
+  info: HistoryCoordinatorEnsureMountedInfo
 ) =>
-  | WorkspaceHistoryEnsureMountedResult
-  | Promise<WorkspaceHistoryEnsureMountedResult>;
+  | HistoryCoordinatorEnsureMountedResult
+  | Promise<HistoryCoordinatorEnsureMountedResult>;
 
-/** Workspace history action accepting an explicit nullable `scopeKey`. */
-export type ScopedWorkspaceHistoryAction = Omit<
-  WorkspaceHistoryAction,
-  'scopeKey'
-> &
+/** History coordinator action accepting an explicit nullable `scopeKey`. */
+export type ScopedHistoryAction = Omit<HistoryCoordinatorAction, 'scopeKey'> &
   Readonly<{
     scopeKey: string | null;
   }>;
 
 /** Factory signature matching `createHistoryCoordinator` from `platejs/history`. */
-export type WorkspaceHistoryCoordinatorFactory = (
-  options: WorkspaceHistoryBaseCoordinatorOptions
-) => WorkspaceHistoryCoordinator;
+export type HistoryCoordinatorFactory = (
+  options: HistoryCoordinatorOptions
+) => HistoryCoordinator;
 
 /**
  * Waits until a retained document key attaches to the history coordinator,
  * resolving `false` if evicted, aborted, or timed out.
  */
 export const waitForHistoryCoordinatorAttachment = (
-  coordinator: WorkspaceHistoryAttachmentTarget,
+  coordinator: HistoryAttachmentTarget,
   key: string,
   options?: Readonly<{ signal?: AbortSignal; timeoutMs?: number }>
 ): Promise<boolean> => {
@@ -201,7 +90,7 @@ export const waitForHistoryCoordinatorAttachment = (
  * document is already open, waits for deferred editor attachment; otherwise
  * navigates to it and settles as `'revealed'`.
  */
-export const createWorkspaceCrossPageRevealHandler =
+export const createCrossPageRevealHandler =
   ({
     coordinator,
     currentDocumentId,
@@ -209,12 +98,12 @@ export const createWorkspaceCrossPageRevealHandler =
     signal,
     timeoutMs,
   }: Readonly<{
-    coordinator: WorkspaceHistoryAttachmentTarget;
+    coordinator: HistoryAttachmentTarget;
     currentDocumentId: string | undefined;
     navigateToDocument: (documentId: string) => void;
     signal?: AbortSignal;
     timeoutMs?: number;
-  }>): WorkspaceHistoryRevealHandler =>
+  }>): HistoryRevealHandler =>
   (key) => {
     if (currentDocumentId === key) {
       return waitForHistoryCoordinatorAttachment(coordinator, key, {
@@ -228,79 +117,78 @@ export const createWorkspaceCrossPageRevealHandler =
     return 'revealed';
   };
 
-/** Options configuring `createWorkspaceHistoryCoordinator`. */
-export type WorkspaceHistoryCoordinatorOptions = Readonly<{
-  /** Optional eager coordinator factory; hydrates immediately when provided. */
-  createCoordinator?: WorkspaceHistoryCoordinatorFactory;
+/** Options configuring `createLazyHistoryCoordinator`. */
+export type LazyHistoryCoordinatorOptions = Readonly<{
+  /** Optional eager factory; hydrates immediately when provided. */
+  createCoordinator?: HistoryCoordinatorFactory;
   /** Optional custom `ensureMounted` router receiving the active reveal handler. */
   ensureMounted?: (
     key: string,
-    info: WorkspaceHistoryEnsureMountedInfo,
-    registeredHandler: WorkspaceHistoryRevealHandler | null
+    info: HistoryCoordinatorEnsureMountedInfo,
+    registeredHandler: HistoryRevealHandler | null
   ) =>
-    | WorkspaceHistoryEnsureMountedResult
-    | Promise<WorkspaceHistoryEnsureMountedResult>;
+    | HistoryCoordinatorEnsureMountedResult
+    | Promise<HistoryCoordinatorEnsureMountedResult>;
   id: string;
-  /** Lazy factory loader used when hydrating on demand (keeps `platejs/history` out of eager app-shell bundles). */
-  loadCreateCoordinator?: () => Promise<WorkspaceHistoryCoordinatorFactory>;
+  /** Lazy factory loader used on demand so `platejs/history` stays out of eager bundles. */
+  loadCreateCoordinator?: () => Promise<HistoryCoordinatorFactory>;
   maxDepth?: number;
+  maxRetainedBytes?: number;
   maxRetainedEditors?: number;
   /** Invoked when a labeled `'action'` entry applies during undo/redo. */
   onActionStep?: (
     event: Readonly<{
       direction: 'redo' | 'undo';
-      entry: WorkspaceHistoryEntry;
+      entry: HistoryCoordinatorEntry;
       label: string;
     }>
   ) => void;
-  onStep?: (event: WorkspaceHistoryStepEvent) => void;
+  onStep?: HistoryCoordinatorOptions['onStep'];
   pendingIdPrefix?: string;
   unhydratedAttachErrorMessage?: string;
 }>;
 
-/** Controller returned by `createWorkspaceHistoryCoordinator`. */
-export type WorkspaceHistoryCoordinatorController = Readonly<{
-  coordinator: WorkspaceHistoryCoordinator;
-  hydrate: (
-    createCoordinator: WorkspaceHistoryCoordinatorFactory
-  ) => WorkspaceHistoryCoordinator;
-  load: () => Promise<WorkspaceHistoryCoordinator>;
-  recordAction: (action: ScopedWorkspaceHistoryAction) => string;
-  registerRevealHandler: (handler: WorkspaceHistoryRevealHandler) => () => void;
+/** Controller returned by `createLazyHistoryCoordinator`. */
+export type LazyHistoryCoordinatorController = Readonly<{
+  coordinator: HistoryCoordinator;
+  hydrate: (createCoordinator: HistoryCoordinatorFactory) => HistoryCoordinator;
+  load: () => Promise<HistoryCoordinator>;
+  recordAction: (action: ScopedHistoryAction) => string;
+  registerRevealHandler: (handler: HistoryRevealHandler) => () => void;
   syncUser: (userId: string | null | undefined) => void;
 }>;
 
 type PendingRecordOp = {
-  action: WorkspaceHistoryAction;
+  action: HistoryCoordinatorAction;
   pendingId: string;
   timestamp: number;
 };
 
-const hasReplayFilter = (options?: WorkspaceHistoryReplayOptions) =>
+const hasReplayFilter = (options?: HistoryCoordinatorReplayOptions) =>
   Boolean(options?.authors || options?.origins || options?.ignoredOrigins);
 
 /**
- * Creates a workspace-level `HistoryCoordinator` wrapper supporting lazy or
- * eager hydration, pre-load action queuing, generation-safe teardown, user
- * change clearing, and cross-page reveal registration without eagerly importing
- * `platejs/history`.
+ * Creates a zero-runtime-dependency lazy `HistoryCoordinator` proxy supporting
+ * synchronous hydration, on-demand loading, pre-load action queuing, user
+ * switch clearing, and cross-page reveal registration.
  */
-export const createWorkspaceHistoryCoordinator = ({
+export const createLazyHistoryCoordinator = ({
   createCoordinator: eagerCreateCoordinator,
   ensureMounted,
   id,
   loadCreateCoordinator,
   maxDepth = 100,
+  maxRetainedBytes,
   maxRetainedEditors = 24,
   onActionStep,
   onStep,
   pendingIdPrefix = `pending-${id}-history`,
   unhydratedAttachErrorMessage,
-}: WorkspaceHistoryCoordinatorOptions): WorkspaceHistoryCoordinatorController => {
-  let realCoordinator: WorkspaceHistoryCoordinator | null = null;
-  let coordinatorPromise: Promise<WorkspaceHistoryCoordinator> | null = null;
+}: LazyHistoryCoordinatorOptions): LazyHistoryCoordinatorController => {
+  let realCoordinator: HistoryCoordinator | null = null;
+  let coordinatorPromise: Promise<HistoryCoordinator> | null = null;
   let unsubscribeReal: (() => void) | null = null;
-  let revealHandler: WorkspaceHistoryRevealHandler | null = null;
+  let revealHandler: HistoryRevealHandler | null = null;
   let boundUserId: string | null | undefined;
   let generation = 0;
   let pendingActiveKey: string | null | undefined;
@@ -311,43 +199,39 @@ export const createWorkspaceHistoryCoordinator = ({
   const subscribers = new Set<() => void>();
 
   const notifySubscribers = () => {
-    for (const listener of subscribers) {
-      listener();
-    }
+    for (const listener of subscribers) listener();
   };
 
-  const buildCoordinatorOptions =
-    (): WorkspaceHistoryBaseCoordinatorOptions => ({
-      ensureMounted: (key, info) =>
-        ensureMounted
-          ? ensureMounted(key, info, revealHandler)
-          : (revealHandler?.(key, info) ?? false),
-      id,
-      maxDepth,
-      maxRetainedEditors,
-      onStep: (event) => {
-        onStep?.(event);
-        if (
-          onActionStep &&
-          event.status === 'applied' &&
-          event.entry.kind === 'action' &&
-          event.entry.label
-        ) {
-          onActionStep({
-            direction: event.direction,
-            entry: event.entry,
-            label: event.entry.label,
-          });
-        }
-      },
-    });
+  const buildOptions = (): HistoryCoordinatorOptions => ({
+    ensureMounted: (key, info) =>
+      ensureMounted
+        ? ensureMounted(key, info, revealHandler)
+        : (revealHandler?.(key, info) ?? false),
+    id,
+    maxDepth,
+    ...(maxRetainedBytes !== undefined ? { maxRetainedBytes } : {}),
+    maxRetainedEditors,
+    onStep: (event) => {
+      onStep?.(event);
+      if (
+        onActionStep &&
+        event.status === 'applied' &&
+        event.entry.kind === 'action' &&
+        event.entry.label
+      ) {
+        onActionStep({
+          direction: event.direction,
+          entry: event.entry,
+          label: event.entry.label,
+        });
+      }
+    },
+  });
 
-  const hydrate = (
-    factory: WorkspaceHistoryCoordinatorFactory
-  ): WorkspaceHistoryCoordinator => {
+  const hydrate = (factory: HistoryCoordinatorFactory): HistoryCoordinator => {
     if (realCoordinator) return realCoordinator;
 
-    const instance = factory(buildCoordinatorOptions());
+    const instance = factory(buildOptions());
 
     for (const item of pendingRecords.splice(0)) {
       const realId = instance.record(item.action);
@@ -367,15 +251,14 @@ export const createWorkspaceHistoryCoordinator = ({
     return instance;
   };
 
-  const load = (): Promise<WorkspaceHistoryCoordinator> => {
+  const load = (): Promise<HistoryCoordinator> => {
     if (realCoordinator) return Promise.resolve(realCoordinator);
     if (coordinatorPromise) return coordinatorPromise;
-
     if (!loadCreateCoordinator) {
       return Promise.reject(
         new Error(
           unhydratedAttachErrorMessage ??
-            `Workspace history coordinator "${id}" has no loadCreateCoordinator configured.`
+            `History coordinator "${id}" has no loadCreateCoordinator configured.`
         )
       );
     }
@@ -384,7 +267,7 @@ export const createWorkspaceHistoryCoordinator = ({
     const pending = loadCreateCoordinator().then(
       (factory) => {
         if (loadGen !== generation) {
-          const discarded = factory(buildCoordinatorOptions());
+          const discarded = factory(buildOptions());
           discarded.destroy();
           return discarded;
         }
@@ -392,9 +275,7 @@ export const createWorkspaceHistoryCoordinator = ({
         return hydrate(factory);
       },
       (error: unknown) => {
-        if (coordinatorPromise === pending) {
-          coordinatorPromise = null;
-        }
+        if (coordinatorPromise === pending) coordinatorPromise = null;
         throw error;
       }
     );
@@ -404,24 +285,24 @@ export const createWorkspaceHistoryCoordinator = ({
     return pending;
   };
 
-  const coordinator: WorkspaceHistoryCoordinator = {
+  const coordinator: HistoryCoordinator = {
     attach: (
       key: string,
-      editor: Editor,
-      options?: WorkspaceHistoryAttachOptions
+      editor: Parameters<HistoryCoordinator['attach']>[1],
+      options?: HistoryCoordinatorAttachOptions
     ) => {
       if (!realCoordinator) {
         throw new Error(
           unhydratedAttachErrorMessage ??
-            `Workspace history coordinator "${id}" must be hydrated before calling attach().`
+            `History coordinator "${id}" must be hydrated before calling attach().`
         );
       }
 
       return realCoordinator.attach(key, editor, options);
     },
-    canRedo: (options?: WorkspaceHistoryReplayOptions) =>
+    canRedo: (options?: HistoryCoordinatorReplayOptions) =>
       realCoordinator ? realCoordinator.canRedo(options) : false,
-    canUndo: (options?: WorkspaceHistoryReplayOptions) => {
+    canUndo: (options?: HistoryCoordinatorReplayOptions) => {
       if (realCoordinator) return realCoordinator.canUndo(options);
       if (options?.editorId !== undefined || hasReplayFilter(options)) {
         return false;
@@ -431,19 +312,23 @@ export const createWorkspaceHistoryCoordinator = ({
     },
     clear: (key?: string) => {
       if (realCoordinator) {
+        if (key === undefined) pendingIdToRealId.clear();
         realCoordinator.clear(key);
         return;
       }
       if (key !== undefined) {
         const before = pendingRecords.length;
         for (let i = pendingRecords.length - 1; i >= 0; i -= 1) {
-          if (pendingRecords[i]?.action.scopeKey === key) {
+          const item = pendingRecords[i];
+          if (item?.action.scopeKey === key) {
             pendingRecords.splice(i, 1);
+            pendingIdToRealId.delete(item.pendingId);
           }
         }
         if (pendingRecords.length !== before) notifySubscribers();
         return;
       }
+      pendingIdToRealId.clear();
       if (pendingRecords.length === 0) return;
       pendingRecords.length = 0;
       notifySubscribers();
@@ -454,14 +339,17 @@ export const createWorkspaceHistoryCoordinator = ({
       pendingIdToRealId.clear();
       pendingActiveKey = undefined;
       pendingSeq = 0;
+      revealHandler = null;
+      boundUserId = undefined;
       unsubscribeReal?.();
       unsubscribeReal = null;
       realCoordinator?.destroy();
       realCoordinator = null;
       coordinatorPromise = null;
       notifySubscribers();
+      subscribers.clear();
     },
-    entries: (branch?: 'redo' | 'undo'): readonly WorkspaceHistoryEntry[] => {
+    entries: (branch?: 'redo' | 'undo'): readonly HistoryCoordinatorEntry[] => {
       if (realCoordinator) return realCoordinator.entries(branch);
       if (branch === 'redo') return [];
 
@@ -486,10 +374,8 @@ export const createWorkspaceHistoryCoordinator = ({
       realCoordinator
         ? realCoordinator.matchesEditorId(editorId)
         : editorId === id,
-    record: (action: WorkspaceHistoryAction): string => {
-      if (realCoordinator) {
-        return realCoordinator.record(action);
-      }
+    record: (action: HistoryCoordinatorAction): string => {
+      if (realCoordinator) return realCoordinator.record(action);
 
       pendingSeq += 1;
       const pendingId = action.id ?? `${pendingIdPrefix}-${pendingSeq}`;
@@ -499,18 +385,16 @@ export const createWorkspaceHistoryCoordinator = ({
         timestamp: Date.now(),
       });
       notifySubscribers();
-      if (loadCreateCoordinator) {
-        void load().catch(() => {});
-      }
+      if (loadCreateCoordinator) void load().catch(() => {});
 
       return pendingId;
     },
     redo: async (
-      options?: WorkspaceHistoryReplayOptions
-    ): Promise<WorkspaceHistoryResult> => {
-      const instance = await load();
+      options?: HistoryCoordinatorReplayOptions
+    ): Promise<HistoryCoordinatorResult> => {
+      if (!realCoordinator) return { status: 'empty' };
 
-      return instance.redo(options);
+      return realCoordinator.redo(options);
     },
     remove: (entryId: string): boolean => {
       if (realCoordinator) {
@@ -547,13 +431,25 @@ export const createWorkspaceHistoryCoordinator = ({
       };
     },
     undo: async (
-      options?: WorkspaceHistoryReplayOptions
-    ): Promise<WorkspaceHistoryResult> => {
+      options?: HistoryCoordinatorReplayOptions
+    ): Promise<HistoryCoordinatorResult> => {
+      if (!realCoordinator && pendingRecords.length === 0) {
+        return { status: 'empty' };
+      }
+      if (!realCoordinator && !loadCreateCoordinator) {
+        return { status: 'blocked' };
+      }
       const instance = await load();
 
       return instance.undo(options);
     },
-    undoAction: async (entryId: string): Promise<WorkspaceHistoryResult> => {
+    undoAction: async (entryId: string): Promise<HistoryCoordinatorResult> => {
+      if (!realCoordinator && pendingRecords.length === 0) {
+        return { status: 'empty' };
+      }
+      if (!realCoordinator && !loadCreateCoordinator) {
+        return { status: 'blocked' };
+      }
       const instance = await load();
       const resolvedId = pendingIdToRealId.get(entryId) ?? entryId;
 
@@ -580,9 +476,7 @@ export const createWorkspaceHistoryCoordinator = ({
       revealHandler = handler;
 
       return () => {
-        if (revealHandler === handler) {
-          revealHandler = null;
-        }
+        if (revealHandler === handler) revealHandler = null;
       };
     },
     syncUser: (userId) => {

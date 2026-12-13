@@ -1,3 +1,5 @@
+import { createLocalWriteQueue } from './local-store';
+
 /** Result returned by a revision-checked workspace document save transport. */
 export type WorkspaceSaveOutcome =
   | Readonly<{
@@ -25,6 +27,8 @@ export type WorkspaceSaveRetryOptions = Readonly<{
 const DEFAULT_NON_RETRYABLE_NAMES = ['AbortError', 'SerovalParserError'];
 const DEFAULT_BASE_DELAY_MS = 1000;
 const DEFAULT_MAX_DELAY_MS = 30_000;
+const MAX_BACKOFF_EXPONENT = 30;
+const MAX_SELF_CONFLICT_RETRIES = 3;
 
 const defaultGetStatus = (error: unknown): number | undefined => {
   if (typeof error !== 'object' || error === null || !('status' in error)) {
@@ -46,12 +50,14 @@ export const isWorkspaceSaveAbortError = (error: unknown): boolean =>
 /**
  * Classifies whether a document save failure should be retried with backoff.
  * Retries transient network errors (no HTTP status), `401`, `429`, and `5xx`,
- * while excluding abort and serialization errors.
+ * while excluding abort (`Error` or `DOMException`) and serialization errors.
  */
 export const isRetryableWorkspaceSaveError = (
   error: unknown,
   options?: Pick<WorkspaceSaveRetryOptions, 'getStatus' | 'nonRetryableNames'>
 ): boolean => {
+  if (isWorkspaceSaveAbortError(error)) return false;
+
   const names = options?.nonRetryableNames ?? DEFAULT_NON_RETRYABLE_NAMES;
 
   if (
@@ -140,7 +146,7 @@ export const retryWorkspaceSaveUntilDecided = async <T>(
         signal?.aborted ||
         !isRetryableWorkspaceSaveError(error, { getStatus, nonRetryableNames })
       ) {
-        clearStatuses();
+        if (!signal?.aborted) clearStatuses();
         throw error;
       }
 
@@ -165,14 +171,15 @@ export const retryWorkspaceSaveUntilDecided = async <T>(
         onOffline?.(false);
       }
 
-      const delayMs = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+      const delayMs =
+        baseDelayMs === 0
+          ? 0
+          : Math.min(
+              maxDelayMs,
+              baseDelayMs * 2 ** Math.min(attempt, MAX_BACKOFF_EXPONENT)
+            );
 
-      try {
-        await wait(delayMs, signal);
-      } catch (waitError) {
-        clearStatuses();
-        throw waitError;
-      }
+      await wait(delayMs, signal);
     }
   }
 };
@@ -238,9 +245,9 @@ export type WorkspaceSaveQueue = Readonly<{
 }>;
 
 /**
- * Creates a serialized, coalescing document save queue that tracks optimistic
- * revisions, recovers from self-conflicts via `sentIds`, supports snapshot
- * freezing, abortable teardown, and manual retry wakeup on reconnect.
+ * Creates a serialized, coalescing document save queue backed by
+ * `createLocalWriteQueue` with optimistic revision tracking, bounded
+ * self-conflict recovery, wakeable backoff, and safe abortable teardown.
  */
 export const createWorkspaceSaveQueue = <
   TSnapshot,
@@ -263,8 +270,8 @@ export const createWorkspaceSaveQueue = <
   const abortController = new AbortController();
   const listeners = new Set<() => void>();
   const sentIds = new Set<string>();
+  const writeQueue = createLocalWriteQueue();
 
-  let chain: Promise<unknown> = Promise.resolve();
   let conflicted = false;
   let destroyed = false;
   let frozen: TSnapshot | null = null;
@@ -275,16 +282,22 @@ export const createWorkspaceSaveQueue = <
   let wakeWaiter: (() => void) | null = null;
 
   const notify = () => {
+    if (destroyed) return;
     for (const listener of listeners) listener();
   };
 
   const capture = () => frozen ?? readSnapshot();
 
   const setOffline = (next: boolean) => {
-    if (offline === next) return;
+    if (destroyed || offline === next) return;
     offline = next;
     notify();
     onOffline?.(next);
+  };
+
+  const setSignedOut = (next: boolean) => {
+    if (destroyed) return;
+    onSignedOut(next);
   };
 
   const markConflict = () => {
@@ -292,13 +305,6 @@ export const createWorkspaceSaveQueue = <
     conflicted = true;
     notify();
     onConflict();
-  };
-
-  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
-    const run = chain.then(task);
-    chain = run.catch(() => {});
-
-    return run;
   };
 
   const waitRetry = (ms: number, signal?: AbortSignal): Promise<void> =>
@@ -331,7 +337,7 @@ export const createWorkspaceSaveQueue = <
       signal?.addEventListener('abort', onAbort, { once: true });
     });
 
-  const sendSave = async (): Promise<void> => {
+  const sendSave = async (selfConflictDepth = 0): Promise<void> => {
     if (conflicted || destroyed) return;
 
     const requestId = createRequestId();
@@ -352,7 +358,7 @@ export const createWorkspaceSaveQueue = <
         maxDelayMs,
         nonRetryableNames,
         onOffline: setOffline,
-        onSignedOut,
+        onSignedOut: setSignedOut,
         signal: abortController.signal,
         wait: waitRetry,
       }
@@ -363,6 +369,7 @@ export const createWorkspaceSaveQueue = <
     if (result.status === 'saved') {
       const { revision: savedRevision } = result;
       revision = savedRevision;
+      sentIds.clear();
       onSaved(
         currentSnapshot,
         result as Extract<TOutcome, { status: 'saved' }>
@@ -370,11 +377,16 @@ export const createWorkspaceSaveQueue = <
       return;
     }
 
-    if (result.lastWriteId && sentIds.has(result.lastWriteId)) {
+    if (
+      result.lastWriteId &&
+      sentIds.has(result.lastWriteId) &&
+      result.revision > revision &&
+      selfConflictDepth < MAX_SELF_CONFLICT_RETRIES
+    ) {
       const { revision: serverRevision } = result;
       revision = serverRevision;
 
-      return sendSave();
+      return sendSave(selfConflictDepth + 1);
     }
 
     markConflict();
@@ -386,21 +398,24 @@ export const createWorkspaceSaveQueue = <
       destroyed = true;
       abortController.abort();
       wakeWaiter = null;
+      frozen = null;
+      sentIds.clear();
       listeners.clear();
     },
     freezeSnapshot: () => {
+      if (destroyed) return;
       frozen = capture();
     },
-    hasUnsavedWork: () => pendingSaves > 0 || conflicted,
+    hasUnsavedWork: () => !destroyed && (pendingSaves > 0 || conflicted),
     isConflicted: () => conflicted,
-    isOffline: () => offline,
-    isSaving: () => !conflicted && pendingSaves > 0,
+    isOffline: () => !destroyed && offline,
+    isSaving: () => !destroyed && !conflicted && pendingSaves > 0,
     save: () => {
       if (conflicted || destroyed || saveQueued) return;
       saveQueued = true;
       pendingSaves += 1;
       notify();
-      void enqueue(async () => {
+      void writeQueue.enqueue(async () => {
         saveQueued = false;
         if (destroyed) {
           pendingSaves = Math.max(0, pendingSaves - 1);
@@ -414,12 +429,13 @@ export const createWorkspaceSaveQueue = <
           }
         } finally {
           pendingSaves = Math.max(0, pendingSaves - 1);
-          if (!destroyed) notify();
+          notify();
         }
       });
     },
-    settled: () => enqueue(async () => {}),
+    settled: () => writeQueue.enqueue(async () => {}),
     subscribe: (listener) => {
+      if (destroyed) return () => {};
       listeners.add(listener);
 
       return () => {
@@ -430,7 +446,7 @@ export const createWorkspaceSaveQueue = <
       frozen = null;
     },
     wakeRetry: () => {
-      wakeWaiter?.();
+      if (!destroyed) wakeWaiter?.();
     },
   };
 };
