@@ -119,9 +119,9 @@ const SECTIONS = [
               Pro ($1,490/yr, annual-only, no monthly plan, excl. VAT):
             </strong>{' '}
             1 Organization access to flagship full-stack templates (Plate Space
-            for web, desktop, and mobile, Paper, and Plate Agent), copy-owned{' '}
-            <code>@plate-pro/*</code> modules, and Pro deployment and upgrade
-            coding-agent skills.
+            web app with desktop and mobile preview companions, Paper, and Plate
+            Agent), copy-owned <code>@plate-pro/*</code> modules, and Pro
+            deployment and upgrade coding-agent skills.
           </li>
           <li>
             <strong>

@@ -27,7 +27,7 @@ export {
   type ProSliceOutcome,
 };
 
-export type DeliverableAvailability = 'available';
+export type DeliverableAvailability = 'available' | 'early-preview';
 
 export type TierCheckoutMode = 'contact' | 'free' | 'stripe-handoff';
 
@@ -45,6 +45,7 @@ export type PricingTier = {
   cardDescription: string;
   cardHighlights: readonly string[];
   cardHighlightsIntro: string;
+  cardPreviewHighlight?: string;
   checkoutMode: TierCheckoutMode;
   ctaHref: string;
   ctaLabel: string;
@@ -83,6 +84,49 @@ export type PricingFaqItem = {
   question: string;
 };
 
+export const PLATE_V54_BETA_NOTICE: PricingLocalizedText = {
+  cn: 'Pro 与 Business 当前基于 platejs@54 beta 构建。在 54.0.0 GA 发布前可能存在小幅破坏性变更，可通过 plate-upgrade 技能跟进升级。',
+  en: 'Pro and Business currently build on platejs@54 beta. Minor breaking changes are possible until 54.0.0 GA; keep customized apps current with the plate-upgrade skill.',
+};
+
+export const SPACE_NATIVE_PREVIEW_SCOPE = {
+  buyerOwned: {
+    cn: [
+      'Bundle ID 与应用标识符配置',
+      'Apple、Google 与 Windows 代码签名及公证',
+      'EAS projectId 配置与 App Store / Google Play 提审',
+      'electron-updater 发布源与更新托管',
+    ],
+    en: [
+      'Bundle IDs and app identifiers',
+      'Apple, Google, and Windows code signing and notarization',
+      'EAS projectId configuration and App Store / Google Play submission',
+      'electron-updater release feed hosting',
+    ],
+  },
+  includedToday: {
+    cn: [
+      '移动端（apps/mobile，Expo SDK 58）：离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器，以及原生格式工具栏（粗体、斜体、下划线、代码、H1/H2、无序列表、待办列表、引用、链接、撤销/重做、触感反馈）。',
+      '桌面端（apps/desktop，Electron 45.7）：封装已部署 Space 网页端的轻量壳应用，提供原生菜单、@electron/fuses 安全加固配置与 space:// 深度链接。',
+    ],
+    en: [
+      'Mobile (apps/mobile, Expo SDK 58): offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, and native formatting toolbar (bold, italic, underline, code, H1/H2, bulleted list, to-do list, quote, link, undo/redo, haptics).',
+      'Desktop (apps/desktop, Electron 45.7): thin wrapper around your deployed Space web app with native menus, @electron/fuses, and space:// deep links.',
+    ],
+  },
+  inProgress: {
+    cn: [
+      '移动端 + 区块插入面板、嵌套子页面树、移动端 Ask AI、移动端评论与修订建议审阅',
+      'iPad 分屏视图与键盘光标偏移细节打磨',
+      '桌面端多窗口支持与自定义 macOS 标题栏',
+    ],
+    en: [
+      'Mobile + block-insert sheet, nested subpage tree, mobile Ask AI, and mobile Comments/Suggestions review',
+      'iPad split-view and keyboard caret inset polish',
+      'Multi-window desktop support and custom macOS titlebar',
+    ],
+  },
+} as const;
 export const PLATE_API_URL = 'https://api.platejs.org';
 export const PLATE_SITE_URL = 'https://beta.platejs.org';
 export const PLATE_SALES_EMAIL = 'zbeyens@udecode.dev';
@@ -163,16 +207,16 @@ export const PRICING_TIERS: readonly PricingTier[] = [
   {
     annualPriceUsd: 1490,
     badge: 'Popular',
-    cardDescription: `Three app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
+    cardDescription: `Three web app templates, ${PRO_SLICE_COUNT} source packs, and deploy skills.`,
     cardHighlights: [
-      'Space · web, desktop & mobile',
-      'Paper & Plate Agent for web',
+      'Space, Paper & Agent (web)',
       `${PRO_SLICE_COUNT} @plate-pro/* domain packs`,
-      'Offline sync for Expo apps',
       `${PRO_SKILL_COUNT} deploy & upgrade skills`,
       'Playwright UI & IME suites',
+      'Offline sync for Expo apps',
     ],
     cardHighlightsIntro: 'Everything in Free, plus:',
+    cardPreviewHighlight: 'Desktop & mobile',
     checkoutMode: PRICING_CHECKOUT_FLAGS.proStripeHandoff
       ? 'stripe-handoff'
       : 'contact',
@@ -183,7 +227,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Clone Plate Space for web (TanStack Start), desktop (Electron 45 for macOS, Windows, and Linux), and mobile (Expo SDK 58 for iOS and Android) in one monorepo. Paper and Plate Agent each ship as a standalone web template.',
+          'Clone three web app templates: Plate Space (TanStack Start on Cloudflare Workers, D1, and Durable Object sync), Paper, and Plate Agent',
       },
       {
         availability: 'available',
@@ -197,7 +241,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Self-host deploy and upgrade skills (18 pack-aligned Cloudflare scripts, Expo EAS, Vercel, and 3-way plate sync)',
+          'Self-host deploy and upgrade skills (18 pack-aligned Cloudflare scripts, Vercel, plate-deploy-expo for wiring @plate-pro/mobile-sync into your own Expo app with buyer-owned EAS credentials and signing, and 3-way plate sync)',
       },
       {
         availability: 'available',
@@ -205,12 +249,17 @@ export const PRICING_TIERS: readonly PricingTier[] = [
           '16 runnable Playwright cross-browser UI & IME proof suites (17 shipped files including guide)',
       },
       {
+        availability: 'early-preview',
+        label:
+          'Plate Space desktop (apps/desktop, Electron 45.7) and mobile (apps/mobile, Expo SDK 58) companions inside the Space monorepo (included in Pro; see scope breakdown below)',
+      },
+      {
         availability: 'available',
         label:
           '1 org (unlimited devs & own apps, no OEM redistribution) with perpetual fallback on installed code',
       },
     ],
-    description: `Plate Space for web, desktop, and mobile, two standalone web templates, ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
+    description: `Three web app templates (Plate Space, Paper, and Plate Agent), ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills, plus Space desktop and mobile companions in early preview.`,
     id: 'pro',
     name: 'Pro',
     priceLabel: '$1,490/yr',
@@ -664,7 +713,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'I already bought a Plate Plus lifetime license. What changes for me?',
   },
   {
-    answer: `Pro includes the Plate Space web, desktop, and mobile apps in one monorepo, plus Paper and Plate Agent as separate web templates. You also get ${PRO_SLICE_COUNT} @plate-pro/* modules and ${PRO_SKILL_COUNT} deploy and upgrade skills. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} @plate-business/* modules and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
+    answer: `Pro ships three web app templates (Plate Space, Paper, and Plate Agent), ${PRO_SLICE_COUNT} @plate-pro/* modules, and ${PRO_SKILL_COUNT} deploy and upgrade skills today. The Space monorepo also includes desktop (Electron 45.7) and mobile (Expo SDK 58) companions in Early preview, with buyer-owned signing, EAS credentials, and release feeds. For an existing Expo app, use the standalone @plate-pro/mobile-sync SDK. Business adds ${BUSINESS_MODULE_COUNT} @plate-business/* modules and plate verify CI with ${BUSINESS_CANARY_COUNT} security checks. Pro and Business currently build on platejs@54 beta (minor breaking changes are possible until 54.0.0 GA, upgraded via plate-upgrade). We notify you at least 30 days before renewal prices or terms change. You can cancel without penalty before renewal.`,
     question: 'What ships today, and how do pricing or catalog updates work?',
   },
 ];
@@ -675,6 +724,7 @@ export const ENTERPRISE_AGENT_INTAKE_PROMPT = `Read ${PLATE_SITE_URL}/pricing.md
 
 const AVAILABILITY_LABELS: Record<DeliverableAvailability, string> = {
   available: 'Available now',
+  'early-preview': 'Early preview',
 };
 
 function formatAvailabilityTag(availability: DeliverableAvailability): string {
@@ -690,6 +740,8 @@ export function renderPricingMarkdown(): string {
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
     '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with perpetual fallback on installed code upon ordinary cancel, and async Enterprise/OEM procurement with no sales calls.',
+    '',
+    `> **v54 beta notice:** ${PLATE_V54_BETA_NOTICE.en}`,
     '',
     '## Plans at a glance',
     '',
@@ -746,6 +798,19 @@ export function renderPricingMarkdown(): string {
     }
     if (tier.id === 'pro') {
       lines.push(
+        '  - Plate Space desktop & mobile (`Early preview`) scope:',
+        '    - **Included today:**',
+        ...SPACE_NATIVE_PREVIEW_SCOPE.includedToday.en.map(
+          (detail) => `      - ${detail}`
+        ),
+        '    - **In progress (not yet native):**',
+        ...SPACE_NATIVE_PREVIEW_SCOPE.inProgress.en.map(
+          (detail) => `      - ${detail}`
+        ),
+        '    - **Buyer-owned:**',
+        ...SPACE_NATIVE_PREVIEW_SCOPE.buyerOwned.en.map(
+          (detail) => `      - ${detail}`
+        ),
         `  - ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules by buyer outcome:`
       );
       for (const group of PRO_SLICE_OUTCOME_GROUPS) {
@@ -763,7 +828,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast. Verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated AI-generated upgrade churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
+    `- **Pick Pro ($1,490/yr annual, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast. Verified Plate Space, Paper, and Plate Agent web templates (plus Space desktop and mobile companions in Early preview), ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, Cloudflare Workers/DO and Vercel deploy skills, \`plate-deploy-expo\` (for wiring \`@plate-pro/mobile-sync\` into your own Expo app with buyer-owned EAS credentials and signing), Playwright IME/browser suites, and continuous upgrade skills beat repeated AI-generated upgrade churn across releases. Currently built on \`platejs@54\` beta (minor breaking changes possible until 54.0.0 GA, upgraded via \`plate-upgrade\`). Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
     `- **Pick Business ($4,990/yr annual, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Do not hand-roll these three trust boundaries from scratch:`,
     ''
   );

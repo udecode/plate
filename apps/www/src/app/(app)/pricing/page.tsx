@@ -8,7 +8,7 @@ import { PricingPageClient } from './pricing-page';
 
 const title = 'Pricing';
 const description =
-  'Compare MIT Plate, Pro ($1,490/yr) with Plate Space for web, desktop, and mobile, Business ($4,990/yr) with self-hosted security and plate verify CI, and Enterprise OEM.';
+  'Compare MIT Plate, Pro ($1,490/yr) with three web app templates (Space, Paper, Agent), 20 source packs, and deploy skills (plus Space desktop and mobile in early preview), Business ($4,990/yr), and Enterprise OEM.';
 
 const pricingJsonLd = {
   '@context': 'https://schema.org',

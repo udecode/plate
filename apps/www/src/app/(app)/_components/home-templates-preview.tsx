@@ -45,6 +45,7 @@ const COPY = {
       subtitle:
         '基于 Next.js 16 和 AI SDK 的 Web 工作区。与智能体对话，直接编辑它生成的内容。',
     },
+    earlyPreview: '早期预览',
     inspectPhone: '查看 iPhone',
     paper: {
       actions: [
@@ -69,25 +70,29 @@ const COPY = {
         {
           detail:
             'TanStack Start 运行在 Cloudflare Workers 上，使用 D1 存储，借助 Durable Objects 实时同步。',
+          earlyPreview: false,
           icon: GlobeIcon,
           name: '网页端',
         },
         {
           detail:
-            '基于 Electron 45，支持 macOS、Windows 和 Linux，提供原生菜单和经过安全加固的二进制文件。',
+            '基于 Electron 45.7 的轻量桌面包装器，封装已部署的 Space 网页端，支持原生菜单、@electron/fuses 与 space:// 深度链接。',
+          earlyPreview: true,
           icon: MonitorIcon,
           name: '桌面端',
         },
         {
           detail:
-            '基于 Expo SDK 58，支持 iOS 和 Android，内置原生标签导航、SQLite 和 Plate WebView 编辑器。',
+            '基于 Expo SDK 58 的 iOS 与 Android 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步与离线 Plate WebView 编辑器。',
+          earlyPreview: true,
           icon: SmartphoneIcon,
           name: '移动端',
         },
       ],
-      preview: '放大查看 Plate Space 的 iPhone 编辑器',
+      phoneTitle: 'Plate Space · iPhone（早期预览）',
+      preview: '放大查看 Plate Space 的 iPhone 早期预览编辑器',
       subtitle:
-        '在 AI 工作区中协作编辑嵌套页面、管理数据库。手机离线时也能编辑，联网后自动同步。',
+        '网页端 AI 协作工作区，支持嵌套页面、数据库与实时同步；仓库同时包含早期预览版桌面端与移动端伴随应用。',
     },
     tryLive: '在线体验',
     tryWeb: '体验网页版',
@@ -107,6 +112,7 @@ const COPY = {
       subtitle:
         'Chat with an agent and edit its work side by side in a web app built with Next.js 16 and AI SDK.',
     },
+    earlyPreview: 'Early preview',
     inspectPhone: 'Inspect',
     paper: {
       actions: [
@@ -131,25 +137,29 @@ const COPY = {
         {
           detail:
             'TanStack Start on Cloudflare Workers, with D1 storage and real-time sync via Durable Objects.',
+          earlyPreview: false,
           icon: GlobeIcon,
           name: 'Web',
         },
         {
           detail:
-            'Electron 45 with native menus and hardened binaries for macOS, Windows, and Linux.',
+            'Thin Electron 45.7 wrapper around your deployed Space web app, with native menus, @electron/fuses, and space:// deep links.',
+          earlyPreview: true,
           icon: MonitorIcon,
           name: 'Desktop',
         },
         {
           detail:
-            'Expo SDK 58 for iOS and Android, with native tabs, SQLite, and a bundled Plate WebView editor.',
+            'Expo SDK 58 companion for iOS and Android with offline SQLite, Better Auth, Face ID lock, Durable Object sync, and a bundled Plate WebView editor.',
+          earlyPreview: true,
           icon: SmartphoneIcon,
           name: 'Mobile',
         },
       ],
-      preview: 'Enlarge the Plate Space iPhone editor',
+      phoneTitle: 'Plate Space · iPhone (Early preview)',
+      preview: 'Enlarge the Plate Space iPhone early preview editor',
       subtitle:
-        'An AI workspace for nested pages and databases. Edit offline on your phone and sync when you reconnect.',
+        'A web AI workspace for nested pages, databases, and real-time sync, with desktop and mobile companions in early preview.',
     },
     tryLive: 'Try live',
     tryWeb: 'Try web app',
@@ -162,9 +172,13 @@ const ALL_TEMPLATES: readonly TemplateAppId[] = ['space', 'paper', 'agent'];
 type TemplateActions = ReadonlyArray<{ href: string; label: string }>;
 
 function PhonePreview({
+  badgeLabel,
+  dialogTitle,
   hintLabel,
   label,
 }: {
+  badgeLabel: string;
+  dialogTitle: string;
   hintLabel: string;
   label: string;
 }) {
@@ -178,6 +192,12 @@ function PhonePreview({
           title={label}
           type="button"
         >
+          <span
+            className="pointer-events-none absolute -top-3 right-1 z-10 inline-flex items-center rounded-full border border-border bg-background/95 px-2 py-0.5 text-xs leading-none font-medium whitespace-nowrap text-foreground shadow-xs"
+            data-slot="space-phone-early-preview-badge"
+          >
+            {badgeLabel}
+          </span>
           <span className="relative block overflow-hidden rounded-[18.2%/8.4%] bg-background">
             <TemplateScreenshot
               app="iphone"
@@ -204,7 +224,7 @@ function PhonePreview({
         className="max-h-[calc(100dvh-2rem)] w-[clamp(16rem,calc((100dvh-5rem)*402/874),402px)] gap-0 overflow-hidden rounded-2xl p-0 sm:max-w-none"
       >
         <DialogTitle className="flex h-12 shrink-0 items-center border-b px-4 text-sm">
-          Plate Space · iPhone
+          {dialogTitle}
         </DialogTitle>
         <div className="overflow-y-auto">
           <TemplateScreenshot app="iphone" sizes="402px" />
@@ -312,6 +332,8 @@ export function HomeTemplatesPreview({
                   </button>
                   {space && (
                     <PhonePreview
+                      badgeLabel={copy.earlyPreview}
+                      dialogTitle={copy.space.phoneTitle}
                       hintLabel={copy.inspectPhone}
                       label={copy.space.preview}
                     />
@@ -339,23 +361,30 @@ export function HomeTemplatesPreview({
 
               {app === 'space' ? (
                 <dl className="grid gap-4 px-5 pt-5 sm:px-6">
-                  {copy.space.platforms.map(({ detail, icon: Icon, name }) => (
-                    <div
-                      key={name}
-                      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm"
-                    >
-                      <dt className="col-span-2 grid grid-cols-subgrid items-center font-medium">
-                        <Icon
-                          aria-hidden
-                          className="size-4 text-muted-foreground"
-                        />
-                        {name}
-                      </dt>
-                      <dd className="col-start-2 text-pretty text-muted-foreground">
-                        {detail}
-                      </dd>
-                    </div>
-                  ))}
+                  {copy.space.platforms.map(
+                    ({ detail, earlyPreview, icon: Icon, name }) => (
+                      <div
+                        key={name}
+                        className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm"
+                      >
+                        <dt className="col-span-2 grid grid-cols-subgrid items-center font-medium">
+                          <Icon
+                            aria-hidden
+                            className="size-4 text-muted-foreground"
+                          />
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <span>{name}</span>
+                            {earlyPreview && (
+                              <LabelPill label={copy.earlyPreview} />
+                            )}
+                          </span>
+                        </dt>
+                        <dd className="col-start-2 text-pretty text-muted-foreground">
+                          {detail}
+                        </dd>
+                      </div>
+                    )
+                  )}
                 </dl>
               ) : (
                 <ul className="grid min-w-0 content-start gap-x-3 gap-y-2 px-5 pt-4 text-sm sm:grid-cols-2 sm:px-6 md:grid-cols-1 lg:grid-cols-2">

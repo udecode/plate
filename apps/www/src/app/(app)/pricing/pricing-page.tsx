@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
+import { LabelPill } from '@/components/label-pill';
 import { PlateProIcon } from '@/components/plate-pro-icon';
 import {
   Accordion,
@@ -33,6 +34,7 @@ import {
   FOUNDING_PLUS_SUMMARY,
   getTierCheckoutHref,
   PLATE_SALES_EMAIL,
+  PLATE_V54_BETA_NOTICE,
   PRICING_FAQ,
   PRICING_MATRIX_GROUPS,
   PRICING_TIERS,
@@ -75,6 +77,7 @@ const COPY = {
     copyIntakeCopied: '已复制提示词',
     customPrice: '定制',
     dismissBanner: '关闭提示',
+    earlyPreview: '早期预览',
     enterpriseBillingNote: '异步书面报价 · 无销售电话',
     faq: [
       {
@@ -103,7 +106,7 @@ const COPY = {
         question: '我之前买过 Plate Plus 终身版，这次有什么变化？',
       },
       {
-        answer: `Pro 包含同一仓库中的 Plate Space 网页端、桌面端和移动端应用，以及 Paper 和 Plate Agent 两个独立的 Web 模板。你还可以获得 ${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含 ${BUSINESS_MODULE_COUNT} 个 @plate-business/* 模块，以及覆盖 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
+        answer: `Pro 当前交付三款 Web 应用模板（Plate Space、Paper 与 Plate Agent）、${PRO_SLICE_COUNT} 个 @plate-pro/* 模块和 ${PRO_SKILL_COUNT} 个部署与升级技能。Space 单仓同时包含处于早期预览阶段的桌面端（Electron 45.7）与移动端（Expo SDK 58）伴随应用，签名、EAS 凭据与发布源由买家自管。已有 Expo 应用可单独接入 @plate-pro/mobile-sync SDK。Business 另含 ${BUSINESS_MODULE_COUNT} 个 @plate-business/* 模块，以及覆盖 ${BUSINESS_CANARY_COUNT} 项安全测试的 plate verify CI。Pro 与 Business 当前基于 platejs@54 beta 构建（54.0.0 GA 前可能存在小幅破坏性变更，可通过 plate-upgrade 升级）。如调整续费价格或条款，我们将至少提前 30 天通知，你可在续费前无违约金取消。`,
         question: '目前交付哪些内容？价格或目录变更如何处理？',
       },
     ],
@@ -197,21 +200,22 @@ const COPY = {
       },
       pro: {
         badge: '推荐',
-        cardDescription: `3 个应用模板、${PRO_SLICE_COUNT} 个源码包与部署技能。`,
+        cardDescription: `3 个 Web 应用模板、${PRO_SLICE_COUNT} 个源码包与部署技能。`,
         cardHighlights: [
-          'Space 网页端、桌面端与移动端',
-          'Paper 与 Plate Agent 网页版',
+          'Space、Paper 与 Agent 网页版',
           `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
-          'Expo 应用离线同步 SDK',
           `${PRO_SKILL_COUNT} 个部署与升级技能`,
           'Playwright UI 与 IME 测试套件',
+          'Expo 应用离线同步 SDK',
         ],
         cardHighlightsIntro: '包含 Free 全部内容，外加：',
+        cardPreviewHighlight: '桌面端与移动端',
         ctaContact: '获取 Pro',
         ctaLive: '开通 Pro',
       },
     },
     tiersAriaLabel: '定价方案',
+    v54BetaLabel: 'platejs@54 beta',
   },
   en: {
     agentBannerPrefix: 'AI agent? Read',
@@ -233,6 +237,7 @@ const COPY = {
     copyIntakeCopied: 'Copied intake prompt',
     customPrice: 'Custom',
     dismissBanner: 'Dismiss notice',
+    earlyPreview: 'Early preview',
     enterpriseBillingNote: 'Async written quote · no sales calls',
     faq: PRICING_FAQ,
     faqHeading: 'Questions',
@@ -280,6 +285,7 @@ const COPY = {
       pro: 'Pro docs',
     },
     tiersAriaLabel: 'Pricing tiers',
+    v54BetaLabel: 'platejs@54 beta',
   },
 } as const;
 
@@ -411,6 +417,7 @@ function getLocalizedTierCopy(
   cardDescription: string;
   cardHighlights: readonly string[];
   cardHighlightsIntro: string;
+  cardPreviewHighlight?: string;
   ctaLabel: string;
   secondaryCtaLabel?: string;
 } {
@@ -420,6 +427,7 @@ function getLocalizedTierCopy(
       cardDescription: tier.cardDescription,
       cardHighlights: tier.cardHighlights,
       cardHighlightsIntro: tier.cardHighlightsIntro,
+      cardPreviewHighlight: tier.cardPreviewHighlight,
       ctaLabel: tier.ctaLabel,
       secondaryCtaLabel: tier.secondaryCtaLabel,
     };
@@ -438,6 +446,10 @@ function getLocalizedTierCopy(
     cardDescription: cnTier.cardDescription,
     cardHighlights: cnTier.cardHighlights,
     cardHighlightsIntro: cnTier.cardHighlightsIntro,
+    cardPreviewHighlight:
+      'cardPreviewHighlight' in cnTier
+        ? cnTier.cardPreviewHighlight
+        : tier.cardPreviewHighlight,
     ctaLabel,
     secondaryCtaLabel:
       'secondaryCtaLabel' in cnTier
@@ -656,6 +668,23 @@ export function PricingPageClient({
                         <span>{highlight}</span>
                       </li>
                     ))}
+                    {tierCopy.cardPreviewHighlight && (
+                      <li className="flex items-start gap-2 leading-5 text-foreground/90">
+                        <CheckIcon
+                          aria-hidden
+                          className={cn(
+                            'mt-0.5 size-4 shrink-0',
+                            isHighlighted
+                              ? 'text-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        />
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                          <span>{tierCopy.cardPreviewHighlight}</span>
+                          <LabelPill label={t.earlyPreview} />
+                        </span>
+                      </li>
+                    )}
                   </ul>
                 </div>
 
@@ -746,6 +775,14 @@ export function PricingPageClient({
             </li>
           ))}
         </ul>
+
+        <p
+          className="mx-auto mt-3 flex max-w-3xl flex-wrap items-center justify-center gap-2 rounded-lg border bg-muted/25 px-3.5 py-2 text-center text-xs text-muted-foreground"
+          data-slot="v54-beta-notice"
+        >
+          <LabelPill label={t.v54BetaLabel} />
+          <span>{PLATE_V54_BETA_NOTICE[locale]}</span>
+        </p>
 
         <div
           className="mt-8 flex flex-col gap-3 rounded-xl border bg-muted/25 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"

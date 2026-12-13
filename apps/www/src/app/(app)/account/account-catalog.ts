@@ -326,7 +326,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/space.git',
     demoHref: 'https://space.platejs.org',
     description:
-      'One monorepo for TanStack Start on Cloudflare Workers, Electron 45 on macOS, Windows, and Linux, and Expo SDK 58 on iOS and Android. Desktop includes native menus, icons, and binaries hardened with @electron/fuses. Mobile includes native tabs, Better Auth (OAuth and email), SQLite, and an offline Plate WebView editor. D1 stores workspace data and Durable Objects sync edits.',
+      'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview desktop (Electron 45.7 thin wrapper with native menus, @electron/fuses, and space:// deep links) and mobile (Expo SDK 58 companion with offline SQLite, Better Auth, Face ID lock, Durable Object sync, and bundled offline Plate WebView editor) apps with buyer-owned signing, EAS, and updater feeds.',
     docsHref: '/docs/pro/templates',
     name: 'space',
     repoUrl: 'https://github.com/plate-plus/space',
@@ -893,7 +893,7 @@ export const PRO_SKILLS = [
   },
   {
     description:
-      'Wire the @plate-pro/mobile-sync headless offline sync SDK into an Expo + react-native-webview app, validate the native bridge, and build or submit with EAS.',
+      'Wire the @plate-pro/mobile-sync headless offline sync SDK into your own Expo + react-native-webview app, validate the native bridge, and configure builds with your own EAS credentials and signing.',
     name: 'plate-deploy-expo',
     tier: 'pro',
     title: 'Deploy Mobile Sync with Expo EAS',

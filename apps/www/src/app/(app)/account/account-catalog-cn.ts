@@ -13,7 +13,7 @@ export const PRO_TEMPLATE_DESC_CN: Readonly<
     '基于 Next.js 16 和 AI SDK v7 的独立 Web 应用，内含 PromptEditor、实时文档、白板、手写和表格产物，支持 Better Auth、D1 存储与 Durable Object 同步。',
   paper: '独立的 Web 文档审阅应用，支持分页、修订建议、页边评论和 DOCX 往返。',
   space:
-    '同一仓库包含运行在 Cloudflare Workers 上的 TanStack Start 网页端、Electron 45 桌面端（macOS、Windows、Linux）和 Expo SDK 58 移动端（iOS、Android）。桌面端提供原生菜单与图标，使用 @electron/fuses 加固二进制文件。移动端包含原生标签导航、Better Auth（OAuth 与邮箱登录）、SQLite 和离线 Plate WebView 编辑器。D1 存储工作区数据，Durable Objects 实时同步修改。',
+    '运行在 Cloudflare Workers 上的 TanStack Start 协作 Web 工作区（D1 存储、Durable Objects 实时同步）。仓库同时包含早期预览版桌面端（Electron 45.7 轻量包装器，支持原生菜单、@electron/fuses 与 space:// 深度链接）与移动端（Expo SDK 58 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步与离线 Plate WebView 编辑器），签名、EAS 与更新源由买家自管。',
 };
 
 export type ProSliceCopyCn = {
@@ -151,7 +151,7 @@ export const PRO_SKILL_DESC_CN: Readonly<Record<ProSkillName, string>> = {
   'plate-deploy-cloudflare':
     '提供 18 个与功能包一一对应的部署脚本，一键部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering 并运行在线冒烟验证。',
   'plate-deploy-expo':
-    '将 @plate-pro/mobile-sync 无头离线同步 SDK 接入你的 Expo + react-native-webview 应用，校验原生桥接并通过 EAS 构建提交。',
+    '将 @plate-pro/mobile-sync 无头离线同步 SDK 接入你的 Expo + react-native-webview 应用，校验原生桥接，并使用你自己的 EAS 凭据与签名配置构建流程。',
   'plate-deploy-vercel':
     '将 Next.js Plate 前端部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。',
   'plate-upgrade':

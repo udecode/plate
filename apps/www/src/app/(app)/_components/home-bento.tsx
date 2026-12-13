@@ -110,14 +110,14 @@ function TileHeader({
           className="flex shrink-0 items-center gap-[3px] text-foreground/65 max-xl:hidden"
           title={
             locale === 'cn'
-              ? '网页端、桌面端与移动端'
-              : 'Web, desktop, and mobile'
+              ? '网页端应用，附带桌面端与移动端早期预览'
+              : 'Web app, plus desktop and mobile early preview'
           }
         >
           <span className="sr-only">
             {locale === 'cn'
-              ? '网页端、桌面端与移动端'
-              : 'Web, desktop, and mobile'}
+              ? '网页端应用，附带桌面端与移动端早期预览'
+              : 'Web app, plus desktop and mobile early preview'}
           </span>
           <GlobeIcon aria-hidden className="size-2.5" />
           <MonitorIcon aria-hidden className="size-2.5" />

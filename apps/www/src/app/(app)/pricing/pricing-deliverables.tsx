@@ -40,6 +40,7 @@ import {
   PRICING_TIERS,
   PRO_SLICE_COUNT,
   PRO_SLICE_OUTCOMES,
+  SPACE_NATIVE_PREVIEW_SCOPE,
 } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -180,18 +181,27 @@ const COPY = {
     },
     pro: {
       blueprintsDescription:
-        '一个仓库即可克隆 Space 的三个应用。Paper 和 Plate Agent 分别提供独立的 Web 模板。',
+        'Space、Paper 与 Plate Agent 均提供独立 Web 应用模板；Space 单仓另含早期预览版 Electron 桌面端与 Expo 移动端伴随应用。',
       blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
+      earlyPreview: '早期预览',
       heading: 'Plate Pro 包含什么',
-      templateDocsAction: '模板文档',
+      nativeScope: {
+        buyerOwned: '由买家自管',
+        heading: 'Space 桌面端与移动端范围',
+        includedToday: '当前已包含',
+        inProgress: '开发中（尚未原生化）',
+        subtitle:
+          '随 Space 单仓包含在 Pro 中（apps/desktop 基于 Electron 45.7，apps/mobile 基于 Expo SDK 58）。',
+      },
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
       skillsTitle: '编程智能体技能',
       slicesDescription:
         '每个模块都包含可直接修改的 TypeScript 源码与私有 README。已有 Expo 应用可单独接入 `@plate-pro/mobile-sync` 无头 SDK，为 WebView 编辑器添加离线同步。',
       slicesTitle: '自有源码生产模块',
-      subtitle: `${PRO_TEMPLATES.length} 个应用模板、${PRO_SLICE_COUNT} 个源码模块和 ${PRO_SKILLS.length} 个编程智能体技能。`,
+      subtitle: `${PRO_TEMPLATES.length} 个 Web 应用模板、${PRO_SLICE_COUNT} 个源码模块和 ${PRO_SKILLS.length} 个编程智能体技能，另附早期预览版 Space 桌面端与移动端。`,
+      templateDocsAction: '模板文档',
     },
   },
   en: {
@@ -346,10 +356,19 @@ const COPY = {
     },
     pro: {
       blueprintsDescription:
-        'Clone all three Space apps in one monorepo. Paper and Plate Agent are standalone web templates.',
+        'Space, Paper, and Plate Agent ship as web app templates. The Space monorepo also includes Electron desktop and Expo mobile companions in early preview.',
       blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
+      earlyPreview: 'Early preview',
       heading: 'What ships with Plate Pro',
+      nativeScope: {
+        buyerOwned: 'Buyer-owned',
+        heading: 'Space desktop & mobile scope',
+        includedToday: 'Included today',
+        inProgress: 'In progress (not yet native)',
+        subtitle:
+          'Included in Pro inside the Space monorepo (apps/desktop on Electron 45.7 and apps/mobile on Expo SDK 58).',
+      },
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
       skillsLink: 'Set up in Pro Installation',
@@ -357,7 +376,7 @@ const COPY = {
       slicesDescription:
         'Each pack includes editable TypeScript source and a private README. Already have an Expo app? Add offline sync to your WebView editor with `@plate-pro/mobile-sync`, a standalone headless SDK.',
       slicesTitle: 'Production modules by outcome',
-      subtitle: `${PRO_TEMPLATES.length} app templates, ${PRO_SLICE_COUNT} source modules, and ${PRO_SKILLS.length} coding-agent skills.`,
+      subtitle: `${PRO_TEMPLATES.length} web app templates, ${PRO_SLICE_COUNT} source modules, and ${PRO_SKILLS.length} coding-agent skills, plus Space desktop and mobile in early preview.`,
       templateDocsAction: 'Docs',
     },
   },
@@ -671,6 +690,48 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
             locale={locale}
             templates={['space', 'paper', 'agent']}
           />
+        </div>
+
+        <div
+          className="mt-4 rounded-xl border bg-muted/30 p-5"
+          data-slot="space-native-preview-scope"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold tracking-tight text-foreground">
+              {t.nativeScope.heading}
+            </h4>
+            <LabelPill label={t.earlyPreview} />
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            {t.nativeScope.subtitle}
+          </p>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            {(
+              [
+                ['includedToday', t.nativeScope.includedToday],
+                ['inProgress', t.nativeScope.inProgress],
+                ['buyerOwned', t.nativeScope.buyerOwned],
+              ] as const
+            ).map(([key, columnTitle]) => (
+              <div
+                key={key}
+                className="rounded-lg border bg-card p-3.5 text-xs"
+              >
+                <p className="font-medium text-foreground">{columnTitle}</p>
+                <ul className="mt-2 space-y-1.5 leading-relaxed text-muted-foreground">
+                  {SPACE_NATIVE_PREVIEW_SCOPE[key][locale].map((item) => (
+                    <li key={item} className="flex items-start gap-1.5">
+                      <span
+                        aria-hidden
+                        className="mt-1.5 size-1 shrink-0 rounded-full bg-muted-foreground/60"
+                      />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
 
