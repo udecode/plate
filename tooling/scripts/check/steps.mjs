@@ -37,6 +37,7 @@ export const manualOnly = {
   'check:plite:dev': 'Plans Plite proof from changed paths, for local use.',
   'check:plite:packages':
     'Runs plite:typecheck, plite:test and check:plite:contracts, which other steps cover.',
+  lint: 'Manual fast untyped lint shortcut; pnpm check runs Oxfmt in lint and all untyped + type-aware Oxlint rules once in lint-type-aware.',
   'local-ci':
     'Runs Local CI on next after landing; its launchd job and the operator skill start it.',
   'deps:check': 'Lists available dependency updates; it gates nothing.',

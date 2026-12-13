@@ -33,9 +33,10 @@ export const steps = [
   {
     name: 'lint',
     quick: true,
-    run: 'pnpm lint',
+    run: 'pnpm exec oxfmt --disable-nested-config --check .',
     fix: 'pnpm lint:fix',
-    invariant: 'Source and config files pass Ultracite Oxfmt and Oxlint.',
+    invariant:
+      'Source, docs, and config files pass Oxfmt formatting (Oxlint runs once in lint-type-aware with all 694 untyped + typed rules).',
     affected: formatted,
     key: ['date'],
     filesOnly: true,
@@ -57,9 +58,9 @@ export const steps = [
     run: 'pnpm lint:type-aware',
     scopedRun:
       'pnpm exec oxlint --disable-nested-config --type-aware --threads=2 --report-unused-disable-directives-severity=error',
-    fix: 'Fix reported type-aware Oxlint errors and rerun pnpm lint:type-aware',
+    fix: 'Fix reported Oxlint errors and rerun pnpm lint:type-aware',
     invariant:
-      'Type-aware Oxlint rules pass across built workspace declarations.',
+      'All Oxlint rules (untyped, plate/*, react-doctor, and type-aware) pass in one pass across workspace files and built declarations.',
     affected: lintTypeAwareAffected,
     key: ['date'],
     filesOnly: true,

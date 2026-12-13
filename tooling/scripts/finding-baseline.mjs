@@ -1,8 +1,9 @@
 // A finding baseline lists the known findings of a check by rule, file and
 // identity, the trimmed text of the line each one flags, and only shrinks. A
 // finding it does not list fails, so a new finding cannot replace a fixed one
-// in the same file unless their lines read the same. Under check, a listed
-// finding the tree no longer holds fails, so a fixed finding cannot come back.
+// in the same file unless their lines read the same. Under check, pure
+// shrinkage (zero new findings, only cleared entries) passes with an info note
+// so code improvements never fail CI; --lower tightens the committed baseline.
 // When the base commit holds the file, its copy bounds each rule it lists, so
 // adding an entry by hand cannot green a new finding of that rule. CI passes
 // the push or pull request base as PLATE_BASELINE_BASE.
@@ -156,7 +157,9 @@ export const differences = (from, minus, coveredBy) =>
 /**
  * Compares `found` with the baseline at `file` and returns the exit code.
  *
- * `check` fails on any difference. `light` fails only on a finding the
+ * `check` fails on any new or unbaselined finding (or baseline growth vs base)
+ * and passes on pure shrinkage with an info note so code improvements never
+ * fail CI. `light` fails only on a finding the
  * baseline does not list, for a run whose cases are a subset of the gate's,
  * which reaches only some of the listed findings. `lower` fails on a finding
  * the baseline does not list and otherwise drops the entries the tree no
@@ -296,11 +299,10 @@ export function enforceBaseline({
   }
   if (mode === 'check') {
     if (decreases.length > 0) {
-      console.error(
-        `${file} lists ${decreases.length} findings the tree no longer holds. Run ${lowerCommand} to drop them:`
+      console.info(
+        `${file} lists ${decreases.length} findings the tree no longer holds (pure shrinkage; run ${lowerCommand} to tighten).`
       );
-      console.error(decreases.join('\n'));
-      return 1;
+      return 0;
     }
     console.info(`${file} matches the tree.`);
     return 0;

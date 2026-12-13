@@ -130,12 +130,6 @@ export const readLocalCiDeployState = (gitCommonDir) => {
     history: Array.isArray(dedicated.history) ? [...dedicated.history] : [],
     lastRunAt:
       typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
-    wwwCheckedTip:
-      typeof dedicated.wwwCheckedTip === 'string'
-        ? dedicated.wwwCheckedTip
-        : null,
-    wwwGreenTip:
-      typeof dedicated.wwwGreenTip === 'string' ? dedicated.wwwGreenTip : null,
   };
 };
 
@@ -164,12 +158,6 @@ export const recordDeployAttempt = (prevState, entry) => {
     deployedPublic,
     history,
     lastRunAt: entry.at,
-    wwwCheckedTip:
-      typeof prevState?.wwwCheckedTip === 'string'
-        ? prevState.wwwCheckedTip
-        : null,
-    wwwGreenTip:
-      typeof prevState?.wwwGreenTip === 'string' ? prevState.wwwGreenTip : null,
   };
 };
 
@@ -184,6 +172,11 @@ export const readLocalCiOpsState = (gitCommonDir) => {
       ...asPlainObject(legacy.templateSync),
       ...asPlainObject(dedicated.templateSync),
     },
+    triagePending: { ...asPlainObject(dedicated.triagePending) },
+    triageProviderRetryAt:
+      typeof dedicated.triageProviderRetryAt === 'string'
+        ? dedicated.triageProviderRetryAt
+        : null,
   };
 };
 

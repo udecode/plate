@@ -11,25 +11,6 @@ export const GREEN_LANE_REFS = {
   www: 'refs/pstack/local-ci-green-www',
 };
 
-export const WWW_FAST_DEPLOY_STEPS = [
-  'prod-guard',
-  'www',
-  'www-docs',
-  'www-registry-source',
-  'www-registry',
-  'www-editor-schema',
-];
-
-export const WWW_WATCH_PATHS = [
-  'apps/www',
-  'content',
-  'packages/platejs',
-  'packages/plitejs',
-  'packages/cli',
-  'skills/plate',
-  '.github/workflows/deploy.yml',
-];
-
 const SHARED_STEPS = new Set(['prod-guard', 'typecheck']);
 
 const NON_GATING_STEPS = new Set([
@@ -255,4 +236,37 @@ export const passingGreenLanes = ({
     }
   }
   return GREEN_LANES.filter((lane) => !blocked.has(lane));
+};
+
+export const computeVerifiedDeployTargets = ({
+  allOk = false,
+  failedSteps = [],
+  interruptedSteps = [],
+  passedSteps = [],
+  prev = {},
+  privateTip = null,
+  targets = [],
+  tip = null,
+  verifiedAt = null,
+} = {}) => {
+  const next = { ...(prev && typeof prev === 'object' ? prev : {}) };
+  if (!tip || !privateTip || targets.length === 0) return next;
+  const failed = new Set([...failedSteps, ...interruptedSteps]);
+  const passed = new Set(passedSteps);
+  const prodGuardOk = allOk
+    ? !failed.has('prod-guard')
+    : passed.has('prod-guard') && !failed.has('prod-guard');
+  if (!prodGuardOk) return next;
+  for (const target of targets) {
+    const stepOk = allOk
+      ? !failed.has(target.step)
+      : passed.has(target.step) && !failed.has(target.step);
+    if (!stepOk) continue;
+    next[target.name] = {
+      privateTip,
+      tip,
+      ...(verifiedAt ? { verifiedAt } : {}),
+    };
+  }
+  return next;
 };

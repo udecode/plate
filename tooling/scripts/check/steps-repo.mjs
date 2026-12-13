@@ -653,6 +653,12 @@ export const steps = [
       files.some(
         (file) =>
           /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
+          /^private-apps\/(?:agent|paper|space)\/tooling\/sync-manifest\.json$/u.test(
+            file
+          ) ||
+          /^private-apps\/(?:agent|paper|space)\/(?:apps\/web\/)?package\.json$/u.test(
+            file
+          ) ||
           /^private-apps\/(?:agent|paper|space)\/(?:apps\/web\/)?src\/.*\.(?:css|tsx?)$/u.test(
             file
           )

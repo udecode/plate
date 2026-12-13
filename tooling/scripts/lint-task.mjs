@@ -239,8 +239,38 @@ function partitionPaths(root, paths) {
   return { privateAppGroups, rootFiles, sharedPrivateFiles, slopTargets };
 }
 
+function ensurePrivateAppDeps(appRoot, appDir) {
+  const appOxfmt = join(appRoot, 'node_modules', '.bin', 'oxfmt');
+  if (existsSync(appOxfmt) || !existsSync(join(appRoot, 'bun.lock'))) {
+    return true;
+  }
+  console.info(
+    `[lint:task] ${appDir}/node_modules is missing; installing from bun.lock so oxfmt resolves Tailwind stylesheets identically to CI.`
+  );
+  const env = { ...process.env, CI: '1', LEFTHOOK: '0' };
+  const offline = spawnSync(
+    'bun',
+    ['install', '--frozen-lockfile', '--offline'],
+    { cwd: appRoot, encoding: 'utf-8', env }
+  );
+  if (offline.status === 0 && existsSync(appOxfmt)) return true;
+  const online = spawnSync('bun', ['install', '--frozen-lockfile'], {
+    cwd: appRoot,
+    encoding: 'utf-8',
+    env,
+  });
+  if (online.status === 0 && existsSync(appOxfmt)) return true;
+  console.error(
+    `[lint:task] bun install in ${appDir} failed:\n${online.stderr || online.stdout || offline.stderr || offline.stdout || ''}`
+  );
+  return false;
+}
+
 function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   const appRoot = join(root, appDir);
+  if (!ensurePrivateAppDeps(appRoot, appDir)) {
+    return { clean: false, linted: 0 };
+  }
   const appBin = join(appRoot, 'node_modules', '.bin');
   const binPath = existsSync(appBin)
     ? `${appBin}${delimiter}${rootBin}${delimiter}${process.env.PATH ?? ''}`

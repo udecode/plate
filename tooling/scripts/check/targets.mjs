@@ -201,12 +201,14 @@ const collapseTargetPaths = (targets) => {
 const PLITEJS_PUBLIC_SURFACE_RE =
   /^packages\/plitejs\/src\/(?:(?:.*\/)?index\.tsx?$|interfaces\/)/u;
 const MAX_LINT_TYPE_AWARE_IMPORTERS = 250;
+const LINTABLE_CODE_RE = /\.[cm]?[jt]sx?$/u;
 export const lintTypeAwareAffected = (files, retargeted = []) => {
   const relevant = files.filter(
     (file) =>
       !isOxlintIgnored(file) &&
-      (TYPED.test(file) || !existsSync(join(root, file))) &&
-      reachesProduct(file)
+      ((TYPED.test(file) && reachesProduct(file)) ||
+        LINTABLE_CODE_RE.test(file) ||
+        (!existsSync(join(root, file)) && reachesProduct(file)))
   );
   if (relevant.length === 0) return [];
   if (
@@ -219,6 +221,10 @@ export const lintTypeAwareAffected = (files, retargeted = []) => {
   }
   const targets = new Set();
   for (const file of relevant) {
+    if (!reachesProduct(file)) {
+      if (existsSync(join(root, file))) targets.add(file);
+      continue;
+    }
     if (file.startsWith('packages/plitejs/src/') && !TEST.test(file)) {
       if (
         !existsSync(join(root, file)) ||
