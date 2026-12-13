@@ -615,7 +615,7 @@ export const entrypointDags = {
       workspace: headless(
         directory(
           'workspace',
-          ['core', 'doc-share', 'edge-csv', 'reference'],
+          ['core', 'edge-csv', 'reference'],
           ['plitejs/workspace']
         )
       ),
@@ -697,7 +697,7 @@ export const entrypointDags = {
       'workspace/react': client(
         directory(
           'workspace/react',
-          ['core', 'doc-share', 'react-core', 'workspace'],
+          ['core', 'react-core', 'workspace'],
           ['plitejs/workspace/react'],
           {
             peerDependencies: ['react'],

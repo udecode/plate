@@ -39,9 +39,11 @@ export {
 } from './e2ee-vault-02';
 
 export {
+  buildQrSvgPath,
   encodeQrMatrix,
   QrCapacityError,
   type QrMatrix,
+  type QrSvgPath,
   renderQrSvg,
 } from './e2ee-vault-03';
 

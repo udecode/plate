@@ -1,20 +1,8 @@
 export {
-  useWorkspaceDocumentShare,
-  type UseWorkspaceDocumentShareOptions,
-  useWorkspaceShareTokenRedemption,
-  type UseWorkspaceShareTokenRedemptionOptions,
-  type WorkspaceDocumentShareController,
-} from './document-share';
-export {
   useWorkspaceExport,
   type UseWorkspaceExportOptions,
   type UseWorkspaceExportState,
 } from './document-export';
-export {
-  useWorkspaceCommandSearch,
-  type UseWorkspaceCommandSearchOptions,
-  type WorkspaceCommandSearchController,
-} from './search-controller';
 export {
   useDocumentTitleBurst,
   useWorkspaceLocalSave,

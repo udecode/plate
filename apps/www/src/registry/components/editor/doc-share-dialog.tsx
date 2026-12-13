@@ -182,6 +182,7 @@ export function DocumentShareDialog({
   actor,
   children,
   docTitle,
+  hideMembers = false,
   links,
   loadingMembers = false,
   members,
@@ -202,6 +203,8 @@ export function DocumentShareDialog({
   /** Optional trigger element. */
   children?: React.ReactElement;
   docTitle: string;
+  /** Hides the People with access / Invite section when the parent popover already manages collaborators. */
+  hideMembers?: boolean;
   links: readonly DocShareLinkRecord[];
   loadingMembers?: boolean;
   members: readonly DocMemberRecord[];
@@ -248,17 +251,31 @@ export function DocumentShareDialog({
         data-slot="document-share-dialog"
       >
         <DialogHeader>
-          <DialogTitle>Share “{docTitle}”</DialogTitle>
+          <DialogTitle>
+            {hideMembers ? 'Guest links & settings' : `Share “${docTitle}”`}
+          </DialogTitle>
           <DialogDescription>
-            {describeShareAccess(actor.role)}
+            {hideMembers
+              ? `Manage guest link policy and create temporary links for “${docTitle}”.`
+              : describeShareAccess(actor.role)}
           </DialogDescription>
         </DialogHeader>
-        <ShareMembersSection
+        {!hideMembers && (
+          <ShareMembersSection
+            actor={actor}
+            loadingMembers={loadingMembers}
+            members={members}
+            onMembersChange={onMembersChange}
+            onMutateMember={onMutateMember}
+            policy={policy}
+          />
+        )}
+        <SharePolicySection
           actor={actor}
-          loadingMembers={loadingMembers}
-          members={members}
-          onMembersChange={onMembersChange}
-          onMutateMember={onMutateMember}
+          bordered={!hideMembers}
+          nowMs={nowMs}
+          onPolicyChange={onPolicyChange}
+          onUpdatePolicy={onUpdatePolicy}
           policy={policy}
         />
         {/* Unmounts on close, which drops any one-time link from memory. */}
@@ -271,13 +288,6 @@ export function DocumentShareDialog({
           onRevokeLink={onRevokeLink}
           policy={policy}
           shareUrl={shareUrl}
-        />
-        <SharePolicySection
-          actor={actor}
-          nowMs={nowMs}
-          onPolicyChange={onPolicyChange}
-          onUpdatePolicy={onUpdatePolicy}
-          policy={policy}
         />
       </DialogContent>
     </Dialog>
@@ -618,7 +628,9 @@ function ShareLinksSection({
   const [role, setRole] = React.useState<DocShareGrantRole>('viewer');
   const [ttlMs, setTtlMs] = React.useState<number>(TTL_PRESETS[2].ms);
   const [maxUses, setMaxUses] = React.useState('');
-  const [blockExport, setBlockExport] = React.useState(true);
+  const [blockExport, setBlockExport] = React.useState(
+    () => policy.lockDisableExport || policy.disableExportForViewerCommenter
+  );
   const [pending, setPending] = React.useState(false);
   const [failure, setFailure] = React.useState<string | null>(null);
   const [reveal, setReveal] = React.useState<{
@@ -761,7 +773,10 @@ function ShareLinksSection({
   };
 
   return (
-    <section className="flex flex-col gap-3" data-slot="document-share-links">
+    <section
+      className="flex flex-col gap-3 border-t pt-4"
+      data-slot="document-share-links"
+    >
       <SectionTitle>Guest links</SectionTitle>
       {!policy.allowGuestLinks ? (
         <p className="text-xs text-muted-foreground">
@@ -823,9 +838,11 @@ function ShareLinksSection({
           </div>
           <Label className="justify-between text-sm font-normal">
             <span>
-              Disable download, copy, and print
+              Disable download, copy, and print for this link
               {exportLocked && (
-                <span className="ml-1 text-muted-foreground">(required)</span>
+                <span className="ml-1 text-muted-foreground">
+                  (enforced by page setting)
+                </span>
               )}
             </span>
             <Switch
@@ -930,12 +947,14 @@ function ShareLinksSection({
 
 function SharePolicySection({
   actor,
+  bordered = true,
   nowMs,
   onPolicyChange,
   onUpdatePolicy,
   policy,
 }: {
   actor: DocShareActor;
+  bordered?: boolean;
   nowMs: number;
   onPolicyChange?: (policy: DocSharePolicy) => void;
   onUpdatePolicy?: (input: {
@@ -999,7 +1018,7 @@ function SharePolicySection({
 
   return (
     <section
-      className="flex flex-col gap-2 border-t pt-4"
+      className={cn('flex flex-col gap-2', bordered && 'border-t pt-4')}
       data-slot="document-share-policy"
     >
       <SectionTitle>Settings</SectionTitle>

@@ -448,6 +448,31 @@ export function encodeQrMatrix(
   return { ecLevel, modules: bestGrid, size, version };
 }
 
+/** Compact SVG `<path>` string and quiet-zone-padded square viewBox size returned by `buildQrSvgPath`. */
+export interface QrSvgPath {
+  readonly path: string;
+  readonly viewBoxSize: number;
+}
+
+/** Converts a `QrMatrix` into a single SVG `<path>` string and quiet-zone-padded `viewBoxSize`. */
+export function buildQrSvgPath(matrix: QrMatrix, quietZone = 4): QrSvgPath {
+  if (!Number.isInteger(quietZone) || quietZone < 0 || quietZone > 16) {
+    throw new Error('QR SVG margin must be an integer between 0 and 16');
+  }
+  const parts: string[] = [];
+  for (let r = 0; r < matrix.size; r++) {
+    for (let c = 0; c < matrix.size; c++) {
+      if (matrix.modules[r][c]) {
+        parts.push(`M${c + quietZone},${r + quietZone}h1v1h-1z`);
+      }
+    }
+  }
+  return {
+    path: parts.join(''),
+    viewBoxSize: matrix.size + quietZone * 2,
+  };
+}
+
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{5})?$/;
 
 /** Renders UTF-8 text as a self-contained crisp-edged SVG QR code with strict color validation. */
@@ -475,14 +500,6 @@ export function renderQrSvg(
     throw new Error('QR SVG size must be an integer between 32 and 2048');
   }
   const matrix = encodeQrMatrix(text, options?.ecLevel ?? 'M');
-  const viewSize = matrix.size + margin * 2;
-  const parts: string[] = [];
-  for (let r = 0; r < matrix.size; r++) {
-    for (let c = 0; c < matrix.size; c++) {
-      if (matrix.modules[r][c]) {
-        parts.push(`M${c + margin},${r + margin}h1v1h-1z`);
-      }
-    }
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewSize} ${viewSize}" width="${sizePx}" height="${sizePx}" role="img" aria-label="QR code" shape-rendering="crispEdges"><rect width="${viewSize}" height="${viewSize}" fill="${bg}"/><path d="${parts.join('')}" fill="${fg}"/></svg>`;
+  const { path, viewBoxSize } = buildQrSvgPath(matrix, margin);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${viewBoxSize} ${viewBoxSize}" width="${sizePx}" height="${sizePx}" role="img" aria-label="QR code" shape-rendering="crispEdges"><rect width="${viewBoxSize}" height="${viewBoxSize}" fill="${bg}"/><path d="${path}" fill="${fg}"/></svg>`;
 }

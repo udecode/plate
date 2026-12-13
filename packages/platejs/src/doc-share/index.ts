@@ -81,7 +81,20 @@ export {
   summarizeDocComparison,
 } from './doc-share-03';
 export {
+  consumeShareTokenFromHash,
+  createDefaultDocSharePolicy,
   createDocShareClient,
+  createDocShareDialogHandlers,
+  type CreateDocShareDialogHandlersOptions,
+  type DefaultDocSharePolicyInput,
+  type DocShareBundle,
   type DocShareClient,
   type DocShareClientOptions,
+  type DocShareDialogHandlers,
+  type DocShareHashWindowLike,
+  type DocShareMutationKind,
+  type DocShareStorageWindowLike,
+  fetchDocShareBundle,
+  getOrCreateShareRedemptionId,
+  redeemShareToken,
 } from './doc-share-04';

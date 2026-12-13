@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Add transport-agnostic document share/publish/guest-link controllers (`deriveWorkspaceShareState`, `createWorkspaceDocShareDialogHandlers`, `fetchWorkspaceDocShareBundle`, `consumeWorkspaceShareTokenFromHash`, `useWorkspaceDocumentShare`, `useWorkspaceShareTokenRedemption`), zero-dependency ISO/IEC 18004 QR SVG encoding (`encodeWorkspaceQrMatrix`, `buildWorkspaceQrSvgPath`, `encodeWorkspaceQrSvgPath`), and workspace command/search filter and preview controllers (`resolveWorkspaceCommandSearchState`, `filterWorkspaceCommandActions`, `useWorkspaceCommandSearch`) to `platejs/workspace` and `platejs/workspace/react`
+Add shared `DocShareClient` transport helpers (`fetchDocShareBundle`, `consumeShareTokenFromHash`, `getOrCreateShareRedemptionId`, `redeemShareToken`, `createDefaultDocSharePolicy`, `createDocShareDialogHandlers`) to `platejs/doc-share` and `buildQrSvgPath` to `platejs/e2ee-vault`
