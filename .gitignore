@@ -178,12 +178,28 @@ packages/platejs/docs/
 /private-apps/*/apps/web/src/server/plate-security/vertical-security/
 
 # Materialized on demand in monorepo worktrees from api/pro/registry/doc-share;
-# standalone buyer mirrors (plate-plus/{space,paper}) commit a flat copy via publish-templates.mjs.
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/lib/doc-share/doc-share-access-routes.ts
+/private-apps/*/src/lib/doc-share/doc-share-content-routes.ts
+/private-apps/*/src/lib/doc-share/doc-share-d1-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-memory-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-room-token.ts
+/private-apps/*/src/lib/doc-share/doc-share-store-types.ts
 /private-apps/*/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-worker-types.ts
 /private-apps/*/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/src/lib/doc-share/worker-http.ts
 /private-apps/*/src/lib/doc-share/README.md
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-access-routes.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-content-routes.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-d1-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-memory-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-room-token.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-store-types.ts
 /private-apps/*/apps/web/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/apps/web/src/lib/doc-share/doc-share-worker-types.ts
 /private-apps/*/apps/web/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/apps/web/src/lib/doc-share/worker-http.ts
 /private-apps/*/apps/web/src/lib/doc-share/README.md
 /private-apps/*/packages/client-runtime/src/mobile-sync/
 
