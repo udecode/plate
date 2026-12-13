@@ -618,6 +618,12 @@ const findSectionTitle = (editor: Editor, sectionId: string) => {
   return heading ? NodeApi.string(heading).trim() : null;
 };
 
+// Initial AI blocks hold a schema-required empty placeholder paragraph; when
+// the first refresh replaces it as a tracked proposal, collapse that empty
+// deleted placeholder so it does not leave a blank line above the new body.
+const COLLAPSE_EMPTY_DELETED_PLACEHOLDER =
+  '[&>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:m-0 [&>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:h-0 [&>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:overflow-hidden [&>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:p-0 [&>[data-editor-node=element][data-editor-authored-kind~=delete]:first-child]:after:content-none';
+
 type AiBlockPromptConfig = {
   contextScope: AiBlockContextScope;
   contextTargetId: string | undefined;
@@ -685,6 +691,25 @@ export function AiBlockElement(
   const viewIntent =
     authoredView && 'intent' in authoredView ? authoredView.intent : null;
   const showingChanges = !authoredView || !('preview' in authoredView);
+  const collapseEmptyDeletedPlaceholder = useEditorSelector((current) => {
+    if (pendingAt === null || !showingChanges) return false;
+
+    const first = findAiBlock(current, blockId)?.[0].children[0];
+
+    if (
+      !ElementApi.isElementType(first, PLUGINS.paragraph) ||
+      NodeApi.string(first).trim() !== ''
+    ) {
+      return false;
+    }
+
+    const authored = current.plugin(AuthoredPlugin);
+
+    return (
+      authored.installed &&
+      authored.read.reviewOf(first).marks.some((mark) => mark.kind === 'delete')
+    );
+  });
   const [lastRefresh, setLastRefresh] = React.useState<{
     changeId: string;
     refreshedAt: number;
@@ -1087,7 +1112,13 @@ export function AiBlockElement(
       </div>
       <div
         className={cn(
-          hideEmptyBody ? 'h-0 overflow-hidden' : 'px-3 py-2',
+          hideEmptyBody
+            ? 'h-0 overflow-hidden'
+            : [
+                'px-3 py-2',
+                collapseEmptyDeletedPlaceholder &&
+                  COLLAPSE_EMPTY_DELETED_PLACEHOLDER,
+              ],
           busy && 'pointer-events-none opacity-40'
         )}
         data-slot="ai-block-body"

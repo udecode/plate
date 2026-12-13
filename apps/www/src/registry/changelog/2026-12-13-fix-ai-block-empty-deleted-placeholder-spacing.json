@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-fix-ai-block-empty-deleted-placeholder-spacing",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-fix-ai-block-empty-deleted-placeholder-spacing.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Collapse empty deleted placeholder paragraph spacing in AI blocks",
+  "targets": [
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-ai-block-collapse-empty-deleted-placeholder-22fbe1ae",
+      "kind": "fix",
+      "summary": "Collapse empty deleted placeholder paragraph spacing in AI blocks",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ai-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-fix-ai-block-empty-deleted-placeholder-spacing",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
