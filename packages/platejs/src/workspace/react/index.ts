@@ -13,6 +13,18 @@ export {
   type WorkspaceSyncSessionState,
 } from './document-session';
 export {
+  useWorkspaceSettledRefresh,
+  type UseWorkspaceSettledRefreshOptions,
+  useWorkspaceVersionController,
+  type UseWorkspaceVersionControllerOptions,
+  useWorkspaceVersionSelection,
+  type UseWorkspaceVersionSelectionOptions,
+  type WorkspaceVersionBookmarkDialogProps,
+  type WorkspaceVersionBookmarkUpdateInput,
+  type WorkspaceVersionControllerState,
+  type WorkspaceVersionSelectionState,
+} from './version-history';
+export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,

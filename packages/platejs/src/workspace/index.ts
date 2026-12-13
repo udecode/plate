@@ -448,6 +448,28 @@ export {
   type WorkspaceSyncStatusLike,
 } from './document-session';
 export {
+  createWorkspaceCrossPageRevealHandler,
+  createWorkspaceHistoryCoordinator,
+  type ScopedWorkspaceHistoryAction,
+  waitForHistoryCoordinatorAttachment,
+  type WorkspaceHistoryAction,
+  type WorkspaceHistoryActionResult,
+  type WorkspaceHistoryAttachmentTarget,
+  type WorkspaceHistoryAttachOptions,
+  type WorkspaceHistoryBaseCoordinatorOptions,
+  type WorkspaceHistoryCoordinator,
+  type WorkspaceHistoryCoordinatorController,
+  type WorkspaceHistoryCoordinatorFactory,
+  type WorkspaceHistoryCoordinatorOptions,
+  type WorkspaceHistoryEnsureMountedInfo,
+  type WorkspaceHistoryEnsureMountedResult,
+  type WorkspaceHistoryEntry,
+  type WorkspaceHistoryReplayOptions,
+  type WorkspaceHistoryResult,
+  type WorkspaceHistoryRevealHandler,
+  type WorkspaceHistoryStepEvent,
+} from './history-coordinator';
+export {
   isSafeImportLinkUrl,
   isSafeImportMediaUrl,
   type SafeImportLinkUrlOptions,
@@ -469,6 +491,16 @@ export {
   type LocalWriteQueueOptions,
 } from './local-store';
 export {
+  createWorkspaceSaveQueue,
+  isRetryableWorkspaceSaveError,
+  isWorkspaceSaveAbortError,
+  retryWorkspaceSaveUntilDecided,
+  type WorkspaceSaveOutcome,
+  type WorkspaceSaveQueue,
+  type WorkspaceSaveQueueOptions,
+  type WorkspaceSaveRetryOptions,
+} from './save-queue';
+export {
   createWorkspaceSessionModeController,
   isWorkspaceEmbed,
   type WorkspaceSessionMode,
@@ -483,3 +515,25 @@ export {
   type MergeRecordMap3WayOptions,
   type MergeRecordMapConflictContext,
 } from './state-merge';
+export {
+  canDeleteWorkspaceVersionEntry,
+  computeWorkspaceHeaderDiff,
+  createWorkspaceVersionRestoreHistoryAction,
+  formatWorkspaceVersionTimestamp,
+  type GroupableWorkspaceVersionEntry,
+  groupWorkspaceVersionEntries,
+  normalizeWorkspaceDocumentHeader,
+  resolveWorkspaceVersionCompareTargets,
+  resolveWorkspaceVersionSelection,
+  type WorkspaceDocumentHeader,
+  type WorkspaceDocumentHeaderInput,
+  type WorkspaceHeaderDiff,
+  type WorkspaceVersionBookmarkTarget,
+  type WorkspaceVersionCompareTargets,
+  type WorkspaceVersionGroup,
+  type WorkspaceVersionGroupMode,
+  type WorkspaceVersionRestoreHistoryActionOptions,
+  type WorkspaceVersionRestoreResult,
+  type WorkspaceVersionSelection,
+  type WorkspaceVersionViewMode,
+} from './version-history';
