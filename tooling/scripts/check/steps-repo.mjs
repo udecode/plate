@@ -768,12 +768,14 @@ export const steps = [
       'packages/platejs/dist',
       'private-apps/space/dist',
       'private-apps/space/apps/web/dist',
+      'private-apps/paper/dist',
+      'private-apps/agent/.next',
     ],
     private: true,
-    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run build && cd ../.. && node tooling/scripts/measure-consumer-bundles.mjs --check"',
-    fix: 'Trim consumer bundle or Space document route preload growth, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
+    run: 'sh -c "(cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run build) && (cd private-apps/paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun run build) && (cd private-apps/agent && node tooling/sync-plate.mjs --local --no-build --packages-only && bun run build) && node tooling/scripts/measure-consumer-bundles.mjs --check"',
+    fix: 'Trim consumer bundle or Space/Paper/Agent initial route preload growth, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
     invariant:
-      'Minimal plitejs/platejs consumer bundles and Space document route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
+      'Minimal plitejs/platejs consumer bundles and Space/Paper/Agent initial route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -786,12 +788,16 @@ export const steps = [
           file === 'packages/platejs/tsdown.config.mts' ||
           file === 'tooling/config/tsdown.config.ts' ||
           file === 'tooling/config/direct-package.config.mts' ||
-          templateSharedPathsFor('space').some((prefix) =>
-            file.startsWith(prefix)
+          ['space', 'paper', 'agent'].some((appName) =>
+            templateSharedPathsFor(appName).some((prefix) =>
+              file.startsWith(prefix)
+            )
           ) ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/') ||
-            file.startsWith('private-apps/space/')) &&
+            file.startsWith('private-apps/space/') ||
+            file.startsWith('private-apps/paper/') ||
+            file.startsWith('private-apps/agent/')) &&
             !TEST.test(file))
       ),
     key: [],

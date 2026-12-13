@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic consumer gzip & Space document preload budget measurement + shrink-only gate.
+// Deterministic consumer gzip & Space/Paper/Agent initial route preload budget measurement + shrink-only gate.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -15,6 +15,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
 import { templateWebAbs, templateWebRel } from './template-layout.mjs';
@@ -22,6 +23,7 @@ import { templateWebAbs, templateWebRel } from './template-layout.mjs';
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const METRICS_REL_PATH = 'tooling/scripts/ceo/consumer-bundle-metrics.json';
 const DOC_ROUTE_IDS = ['__root__', '/_main', '/_main/$documentId'];
+const AGENT_ROUTE_KEY = '/page';
 const TEST_FILE_RE = /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u;
 const SOURCE_FILE_RE = /\.[cm]?[jt]sx?$/u;
 
@@ -197,32 +199,67 @@ export function detectStaleDist(
   );
 
   if (!packagesOnly) {
-    const spaceDistRel = templateWebRel(resolvedRoot, 'space', 'dist');
-    const serverAssets = templateWebAbs(
-      resolvedRoot,
-      'space',
-      'dist',
-      'server',
-      'assets'
-    );
-    if (existsSync(serverAssets)) {
-      const manifestFile = readdirSync(serverAssets).find(
-        (name) =>
-          name.startsWith('_tanstack-start-manifest_') && name.endsWith('.js')
+    const packageDists = [
+      path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
+      path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
+      path.join(resolvedRoot, 'packages/platejs/dist/react/index.js'),
+    ];
+
+    for (const appName of ['space', 'paper']) {
+      const appDistRel = templateWebRel(resolvedRoot, appName, 'dist');
+      const serverAssets = templateWebAbs(
+        resolvedRoot,
+        appName,
+        'dist',
+        'server',
+        'assets'
       );
-      if (manifestFile) {
-        checkArtifact(
-          spaceDistRel,
-          [path.join(serverAssets, manifestFile)],
-          [templateWebAbs(resolvedRoot, 'space', 'src')],
-          [
-            templateWebAbs(resolvedRoot, 'space', 'package.json'),
-            path.join(resolvedRoot, 'packages/plitejs/dist/index.js'),
-            path.join(resolvedRoot, 'packages/plitejs/dist/react/index.js'),
-            path.join(resolvedRoot, 'packages/platejs/dist/react/index.js'),
-          ]
+      if (existsSync(serverAssets)) {
+        const manifestFile = readdirSync(serverAssets).find(
+          (name) =>
+            name.startsWith('_tanstack-start-manifest_') && name.endsWith('.js')
         );
+        if (manifestFile) {
+          checkArtifact(
+            appDistRel,
+            [path.join(serverAssets, manifestFile)],
+            [templateWebAbs(resolvedRoot, appName, 'src')],
+            [
+              templateWebAbs(resolvedRoot, appName, 'package.json'),
+              templateWebAbs(resolvedRoot, appName, 'vite.config.ts'),
+              ...packageDists,
+            ]
+          );
+        }
       }
+    }
+
+    const agentNextRel = templateWebRel(resolvedRoot, 'agent', '.next');
+    const agentManifest = templateWebAbs(
+      resolvedRoot,
+      'agent',
+      '.next',
+      'server',
+      'app',
+      'page_client-reference-manifest.js'
+    );
+    const agentBuildManifest = templateWebAbs(
+      resolvedRoot,
+      'agent',
+      '.next',
+      'build-manifest.json'
+    );
+    if (existsSync(agentManifest) && existsSync(agentBuildManifest)) {
+      checkArtifact(
+        agentNextRel,
+        [agentManifest, agentBuildManifest],
+        [templateWebAbs(resolvedRoot, 'agent', 'src')],
+        [
+          templateWebAbs(resolvedRoot, 'agent', 'package.json'),
+          templateWebAbs(resolvedRoot, 'agent', 'next.config.ts'),
+          ...packageDists,
+        ]
+      );
     }
   }
 
@@ -369,15 +406,15 @@ export function findClientChunkCycles(
 }
 
 /**
- * Parse Space's built TanStack Start manifest for the interactive document
- * route chain (`__root__` + `/_main` + `/_main/$documentId`).
+ * Parse a TanStack Start app's built manifest (Space or Paper) for the
+ * interactive document route chain (`__root__` + `/_main` + `/_main/$documentId`).
  */
-export async function parseSpaceDocumentPreloads(
-  spaceDir,
+export async function parseTanstackDocumentPreloads(
+  appDir,
   { routeIds = DOC_ROUTE_IDS } = {}
 ) {
-  const serverAssets = path.join(spaceDir, 'dist/server/assets');
-  const clientDir = path.join(spaceDir, 'dist/client');
+  const serverAssets = path.join(appDir, 'dist/server/assets');
+  const clientDir = path.join(appDir, 'dist/client');
 
   if (!existsSync(serverAssets) || !existsSync(clientDir)) {
     return null;
@@ -474,6 +511,118 @@ export async function parseSpaceDocumentPreloads(
   return {
     fingerprint: sha256Short(assetHashes.join('\n')),
     manifestFile,
+    missingAssets: [],
+    preloadCount: chunks.length,
+    preloadGzipKb: round1(totalGzipBytes / 1024),
+    preloadRawKb: round1(totalRawBytes / 1024),
+    topChunks: chunks.slice(0, 20),
+  };
+}
+
+export const parseSpaceDocumentPreloads = parseTanstackDocumentPreloads;
+
+/**
+ * Parse a built Next.js App Router app (Agent) for the initial JS chunks
+ * delivered on its main workspace route (`rootMainFiles` + route `entryJSFiles`).
+ */
+export function parseNextRouteInitialJs(
+  appDir,
+  { routeKey = AGENT_ROUTE_KEY } = {}
+) {
+  const nextDir = path.join(appDir, '.next');
+  const buildManifestPath = path.join(nextDir, 'build-manifest.json');
+  const manifestRel = `${routeKey.replace(/^\//u, '')}_client-reference-manifest.js`;
+  const clientManifestPath = path.join(nextDir, 'server', 'app', manifestRel);
+
+  if (!existsSync(buildManifestPath) || !existsSync(clientManifestPath)) {
+    return null;
+  }
+
+  const buildManifest = JSON.parse(readFileSync(buildManifestPath, 'utf-8'));
+  const clientManifestSource = readFileSync(clientManifestPath, 'utf-8');
+  const sandbox = {};
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(clientManifestSource, sandbox, { timeout: 500 });
+  const routeManifest = sandbox.__RSC_MANIFEST?.[routeKey];
+
+  if (
+    !routeManifest ||
+    !routeManifest.entryJSFiles ||
+    typeof routeManifest.entryJSFiles !== 'object'
+  ) {
+    return {
+      fingerprint: null,
+      manifestFile: manifestRel,
+      missingAssets: [],
+      missingRoutes: [routeKey],
+      preloadCount: null,
+      preloadGzipKb: null,
+      preloadRawKb: null,
+      topChunks: [],
+    };
+  }
+
+  const assetSet = new Set();
+  for (const file of buildManifest.rootMainFiles ?? []) {
+    if (typeof file === 'string' && file.endsWith('.js')) {
+      assetSet.add(file);
+    }
+  }
+  for (const files of Object.values(routeManifest.entryJSFiles)) {
+    if (!Array.isArray(files)) continue;
+    for (const file of files) {
+      if (typeof file === 'string' && file.endsWith('.js')) {
+        assetSet.add(file);
+      }
+    }
+  }
+
+  if (assetSet.size === 0) return null;
+
+  const chunks = [];
+  const missingAssets = [];
+  const assetHashes = [];
+  let totalRawBytes = 0;
+  let totalGzipBytes = 0;
+
+  for (const assetRel of [...assetSet].sort((a, b) => a.localeCompare(b))) {
+    const full = path.join(nextDir, assetRel.replace(/^\//u, ''));
+    if (!existsSync(full)) {
+      missingAssets.push(assetRel);
+      continue;
+    }
+    const buf = readFileSync(full);
+    const gzipBytes = gzipSync(buf, { level: 9 }).length;
+    totalRawBytes += buf.length;
+    totalGzipBytes += gzipBytes;
+    assetHashes.push(`${assetRel}:${sha256Short(buf)}`);
+    chunks.push({
+      asset: assetRel,
+      gzipKb: round1(gzipBytes / 1024),
+      rawKb: round1(buf.length / 1024),
+    });
+  }
+
+  if (missingAssets.length > 0) {
+    missingAssets.sort((a, b) => a.localeCompare(b));
+    return {
+      fingerprint: null,
+      manifestFile: manifestRel,
+      missingAssets,
+      preloadCount: null,
+      preloadGzipKb: null,
+      preloadRawKb: null,
+      topChunks: [],
+    };
+  }
+
+  if (chunks.length === 0) return null;
+
+  chunks.sort((a, b) => b.gzipKb - a.gzipKb || a.asset.localeCompare(b.asset));
+
+  return {
+    fingerprint: sha256Short(assetHashes.join('\n')),
+    manifestFile: manifestRel,
     missingAssets: [],
     preloadCount: chunks.length,
     preloadGzipKb: round1(totalGzipBytes / 1024),
@@ -658,7 +807,19 @@ export async function collectConsumerBundleMetrics(
 
   const spaceDoc = packagesOnly
     ? null
-    : await parseSpaceDocumentPreloads(templateWebAbs(resolvedRoot, 'space'));
+    : await parseTanstackDocumentPreloads(
+        templateWebAbs(resolvedRoot, 'space')
+      );
+
+  const paperDoc = packagesOnly
+    ? null
+    : await parseTanstackDocumentPreloads(
+        templateWebAbs(resolvedRoot, 'paper')
+      );
+
+  const agentWorkspace = packagesOnly
+    ? null
+    : parseNextRouteInitialJs(templateWebAbs(resolvedRoot, 'agent'));
 
   const vendorChunkCycles = packagesOnly
     ? []
@@ -687,7 +848,9 @@ export async function collectConsumerBundleMetrics(
   const measuredAt = new Date().toISOString();
   const distFingerprint = sha256Short(
     JSON.stringify({
+      agentWorkspace: agentWorkspace?.fingerprint ?? null,
       mode,
+      paperDoc: paperDoc?.fingerprint ?? null,
       plateReact: plateReact?.sha256 ?? null,
       pliteCore: pliteCore?.sha256 ?? null,
       pliteReact: pliteReact?.sha256 ?? null,
@@ -698,17 +861,21 @@ export async function collectConsumerBundleMetrics(
   return {
     commit: headCommit,
     details: {
+      agentWorkspace,
       forbiddenImports,
       mode,
+      paperDoc,
       plateReact,
       plateStatic,
       pliteCore,
       pliteOutlineFold,
       pliteReact,
       provenance: {
+        agentWorkspaceFingerprint: agentWorkspace?.fingerprint ?? null,
         distFingerprint,
         headCommit,
         mode,
+        paperDocFingerprint: paperDoc?.fingerprint ?? null,
         plateReactSha256: plateReact?.sha256 ?? null,
         pliteCoreSha256: pliteCore?.sha256 ?? null,
         pliteReactSha256: pliteReact?.sha256 ?? null,
@@ -721,9 +888,13 @@ export async function collectConsumerBundleMetrics(
     distFingerprint,
     measuredAt,
     metrics: {
+      agentWorkspacePreloadCount: agentWorkspace?.preloadCount ?? null,
+      agentWorkspacePreloadGzipKb: agentWorkspace?.preloadGzipKb ?? null,
       commit: headCommit,
       distFingerprint,
       measuredAt,
+      paperDocPreloadCount: paperDoc?.preloadCount ?? null,
+      paperDocPreloadGzipKb: paperDoc?.preloadGzipKb ?? null,
       plateReactGzipKb: plateReact?.gzipKb ?? null,
       plateStaticGzipKb: plateStatic?.gzipKb ?? null,
       pliteCoreGzipKb: pliteCore?.gzipKb ?? null,
@@ -740,7 +911,17 @@ const PACKAGE_KB_BUDGET_KEYS = [
   'pliteReactGzipKb',
   'plateReactGzipKb',
 ];
-const KB_BUDGET_KEYS = [...PACKAGE_KB_BUDGET_KEYS, 'spaceDocPreloadGzipKb'];
+const APP_KB_BUDGET_KEYS = [
+  'spaceDocPreloadGzipKb',
+  'paperDocPreloadGzipKb',
+  'agentWorkspacePreloadGzipKb',
+];
+const APP_COUNT_BUDGET_KEYS = [
+  'spaceDocPreloadCount',
+  'paperDocPreloadCount',
+  'agentWorkspacePreloadCount',
+];
+const KB_BUDGET_KEYS = [...PACKAGE_KB_BUDGET_KEYS, ...APP_KB_BUDGET_KEYS];
 
 const DEFAULT_TOLERANCE_KB = 10;
 const DEFAULT_SPACE_TOLERANCE_KB = 25;
@@ -783,8 +964,9 @@ export function evaluateShrinkOnlyBudget(
       missing.push({ baseline: base, key });
       continue;
     }
-    const tol =
-      key === 'spaceDocPreloadGzipKb' ? spaceToleranceKb : toleranceKb;
+    const tol = APP_KB_BUDGET_KEYS.includes(key)
+      ? spaceToleranceKb
+      : toleranceKb;
     const delta = round1(cur - base);
     if (cur > base + tol) {
       regressions.push({ baseline: base, current: cur, delta, key });
@@ -794,30 +976,36 @@ export function evaluateShrinkOnlyBudget(
   }
 
   if (packagesOnly) {
-    skipped.push('spaceDocPreloadGzipKb', 'spaceDocPreloadCount');
+    for (const key of [...APP_KB_BUDGET_KEYS, ...APP_COUNT_BUDGET_KEYS]) {
+      if (typeof baseline?.[key] === 'number') {
+        skipped.push(key);
+      }
+    }
   } else {
-    const curCount = current?.spaceDocPreloadCount;
-    const baseCount = baseline?.spaceDocPreloadCount;
-    if (typeof baseCount !== 'number') {
-      skipped.push('spaceDocPreloadCount');
-    } else if (typeof curCount !== 'number') {
-      missing.push({ baseline: baseCount, key: 'spaceDocPreloadCount' });
-    } else {
-      const delta = curCount - baseCount;
-      if (curCount > baseCount + toleranceCount) {
-        regressions.push({
-          baseline: baseCount,
-          current: curCount,
-          delta,
-          key: 'spaceDocPreloadCount',
-        });
-      } else if (curCount < baseCount - toleranceCount) {
-        improvements.push({
-          baseline: baseCount,
-          current: curCount,
-          delta,
-          key: 'spaceDocPreloadCount',
-        });
+    for (const key of APP_COUNT_BUDGET_KEYS) {
+      const curCount = current?.[key];
+      const baseCount = baseline?.[key];
+      if (typeof baseCount !== 'number') {
+        skipped.push(key);
+      } else if (typeof curCount !== 'number') {
+        missing.push({ baseline: baseCount, key });
+      } else {
+        const delta = curCount - baseCount;
+        if (curCount > baseCount + toleranceCount) {
+          regressions.push({
+            baseline: baseCount,
+            current: curCount,
+            delta,
+            key,
+          });
+        } else if (curCount < baseCount - toleranceCount) {
+          improvements.push({
+            baseline: baseCount,
+            current: curCount,
+            delta,
+            key,
+          });
+        }
       }
     }
   }
@@ -882,7 +1070,7 @@ async function main() {
   if (shouldWrite) {
     if (result.details.staleArtifacts.length > 0) {
       console.error(
-        `Refusing --write: stale dist detected (rebuild packages/plitejs, packages/platejs, and private-apps/space first):`
+        `Refusing --write: stale dist detected (rebuild packages/plitejs, packages/platejs, and private-apps/{space,paper,agent} first):`
       );
       for (const item of result.details.staleArtifacts) {
         console.error(
@@ -904,9 +1092,25 @@ async function main() {
       ? JSON.parse(readFileSync(metricsPath, 'utf-8'))
       : {};
     const merged = {
+      agentWorkspacePreloadCount:
+        result.metrics.agentWorkspacePreloadCount ??
+        existing.agentWorkspacePreloadCount ??
+        null,
+      agentWorkspacePreloadGzipKb:
+        result.metrics.agentWorkspacePreloadGzipKb ??
+        existing.agentWorkspacePreloadGzipKb ??
+        null,
       commit: result.metrics.commit,
       distFingerprint: result.metrics.distFingerprint,
       measuredAt: result.metrics.measuredAt,
+      paperDocPreloadCount:
+        result.metrics.paperDocPreloadCount ??
+        existing.paperDocPreloadCount ??
+        null,
+      paperDocPreloadGzipKb:
+        result.metrics.paperDocPreloadGzipKb ??
+        existing.paperDocPreloadGzipKb ??
+        null,
       plateReactGzipKb:
         result.metrics.plateReactGzipKb ?? existing.plateReactGzipKb ?? null,
       plateStaticGzipKb:
@@ -956,7 +1160,7 @@ async function main() {
   } else {
     const m = result.metrics;
     console.log(
-      `Consumer bundle & Space document preload metrics (${result.details.mode}, fingerprint ${m.distFingerprint}):`
+      `Consumer bundle & app route preload metrics (${result.details.mode}, fingerprint ${m.distFingerprint}):`
     );
     console.log(`  plitejs core gzip:        ${m.pliteCoreGzipKb ?? 'n/a'} KB`);
     console.log(
@@ -974,6 +1178,12 @@ async function main() {
     if (!packagesOnly) {
       console.log(
         `  Space doc preloads gzip:  ${m.spaceDocPreloadGzipKb ?? 'n/a'} KB (${m.spaceDocPreloadCount ?? 'n/a'} chunks)`
+      );
+      console.log(
+        `  Paper doc preloads gzip:  ${m.paperDocPreloadGzipKb ?? 'n/a'} KB (${m.paperDocPreloadCount ?? 'n/a'} chunks)`
+      );
+      console.log(
+        `  Agent main route gzip:    ${m.agentWorkspacePreloadGzipKb ?? 'n/a'} KB (${m.agentWorkspacePreloadCount ?? 'n/a'} chunks)`
       );
     }
     if (shouldWrite) {
@@ -1006,14 +1216,20 @@ async function main() {
         }
         for (const item of budget.missing ?? []) {
           console.error(
-            `  MISSING ${item.key}: baseline ${item.baseline} (build packages/plitejs, packages/platejs, and private-apps/space first)`
+            `  MISSING ${item.key}: baseline ${item.baseline} (build packages/plitejs, packages/platejs, and private-apps/{space,paper,agent} first)`
           );
         }
-        const missingAssets = result.details.spaceDoc?.missingAssets ?? [];
-        if (missingAssets.length > 0) {
-          console.error(
-            `  INCOMPLETE SPACE BUILD: manifest references ${missingAssets.length} missing client asset(s): ${missingAssets.slice(0, 5).join(', ')}`
-          );
+        for (const { details, label } of [
+          { details: result.details.spaceDoc, label: 'SPACE' },
+          { details: result.details.paperDoc, label: 'PAPER' },
+          { details: result.details.agentWorkspace, label: 'AGENT' },
+        ]) {
+          const missingAssets = details?.missingAssets ?? [];
+          if (missingAssets.length > 0) {
+            console.error(
+              `  INCOMPLETE ${label} BUILD: manifest references ${missingAssets.length} missing client asset(s): ${missingAssets.slice(0, 5).join(', ')}`
+            );
+          }
         }
       }
     }
