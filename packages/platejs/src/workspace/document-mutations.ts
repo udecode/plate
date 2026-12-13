@@ -179,6 +179,186 @@ export const moveDocumentInLists = <T extends { id: string }>(
   return { moved, nextFrom, nextTo, previousIndex };
 };
 
+/** Computes minimal `before` and `after` field patches for undo/redo history recording. */
+export const diffDocumentFields = <
+  TFields extends Record<string, unknown>,
+  TKey extends keyof TFields,
+>(
+  keys: readonly TKey[],
+  readPrevious: (key: TKey) => TFields[TKey] | undefined,
+  patch: Partial<Pick<TFields, TKey>>
+): Readonly<{
+  after: Partial<Pick<TFields, TKey>>;
+  before: Partial<Pick<TFields, TKey>>;
+  hasChanges: boolean;
+}> => {
+  const before: Partial<Pick<TFields, TKey>> = {};
+  const after: Partial<Pick<TFields, TKey>> = {};
+  let hasChanges = false;
+
+  for (const key of keys) {
+    const nextVal = patch[key];
+    if (nextVal === undefined) continue;
+
+    const prevVal = readPrevious(key);
+    if (prevVal !== undefined && !Object.is(prevVal, nextVal)) {
+      before[key] = prevVal;
+      after[key] = nextVal;
+      hasChanges = true;
+    }
+  }
+
+  return { after, before, hasChanges };
+};
+
+/** Server or local move response supplying canonical pre-move position for undo and invalidation. */
+export type WorkspaceDocumentMoveResult = Readonly<{
+  previousIndex?: number;
+  previousParentId?: string | null;
+}>;
+
+/** Options configuring `executeWorkspaceDocumentMove`. */
+export type ExecuteWorkspaceDocumentMoveOptions<TItem extends { id: string }> =
+  Readonly<{
+    applyLists: (
+      update: Readonly<{
+        nextFrom: Array<NoInfer<TItem>> | undefined;
+        nextTo: Array<NoInfer<TItem>> | undefined;
+      }>
+    ) => void;
+    cancelLists?: () => Promise<void> | void;
+    enqueue: <T>(id: string, task: () => Promise<T>) => Promise<T>;
+    fromParentId?: string | null;
+    id: string;
+    index?: number;
+    invalidateParents: (parentIds: ReadonlyArray<string | null>) => void;
+    moveLabel?: string;
+    moveTransport: (
+      input: Readonly<{
+        id: string;
+        index?: number;
+        parentDocumentId: string | null;
+      }>
+    ) => Promise<WorkspaceDocumentMoveResult | null | undefined>;
+    onError?: (error: unknown) => void;
+    readLists: () => Readonly<{
+      fromList: readonly TItem[] | undefined;
+      rollback: () => void;
+      toList: readonly TItem[] | undefined;
+    }>;
+    recordHistory: (action: WorkspaceDocumentHistoryAction) => void;
+    runReplay: (
+      options: Readonly<{
+        onError: () => void;
+        run: () => Promise<void>;
+      }>
+    ) => Promise<DocumentReplayResult>;
+    toParentId?: string | null;
+  }>;
+
+/**
+ * Executes an optimistic document move across or within parent lists, serializing
+ * transport and undo/redo replays on `enqueue`, rolling back cached lists on failure,
+ * and invalidating server-resolved parent lists.
+ */
+export const executeWorkspaceDocumentMove = async <
+  TItem extends { id: string },
+>({
+  applyLists,
+  cancelLists,
+  enqueue,
+  fromParentId,
+  id,
+  index,
+  invalidateParents,
+  moveLabel,
+  moveTransport,
+  onError,
+  readLists,
+  recordHistory,
+  runReplay,
+  toParentId,
+}: ExecuteWorkspaceDocumentMoveOptions<TItem>): Promise<boolean> => {
+  const fromParent = fromParentId ?? null;
+  const toParent = toParentId ?? null;
+  const sameParent = fromParent === toParent;
+
+  await cancelLists?.();
+
+  const { fromList, rollback, toList } = readLists();
+  const { nextFrom, nextTo, previousIndex } = moveDocumentInLists(
+    fromList,
+    toList,
+    { id, index, sameParent }
+  );
+
+  applyLists({
+    nextFrom: sameParent ? undefined : nextFrom,
+    nextTo,
+  });
+
+  let resolvedPrevParent = fromParent;
+
+  try {
+    const movedResult = await enqueue(id, () =>
+      moveTransport({
+        id,
+        index,
+        parentDocumentId: toParent,
+      })
+    );
+
+    const prevParent =
+      movedResult?.previousParentId !== undefined
+        ? movedResult.previousParentId
+        : fromParent;
+    resolvedPrevParent = prevParent;
+    const restoredIndex =
+      movedResult?.previousIndex !== undefined
+        ? movedResult.previousIndex
+        : previousIndex >= 0
+          ? previousIndex
+          : undefined;
+
+    const replayParents =
+      prevParent === toParent ? [prevParent] : [prevParent, toParent];
+
+    const replayMove = (
+      targetParent: string | null,
+      targetIndex?: number
+    ): Promise<DocumentReplayResult> =>
+      runReplay({
+        onError: () => invalidateParents(replayParents),
+        run: async () => {
+          await enqueue(id, () =>
+            moveTransport({
+              id,
+              index: targetIndex,
+              parentDocumentId: targetParent,
+            })
+          );
+          invalidateParents(replayParents);
+        },
+      });
+
+    recordHistory({
+      ...(moveLabel ? { label: moveLabel } : {}),
+      redo: () => replayMove(toParent, index),
+      scopeKey: id,
+      undo: () => replayMove(prevParent, restoredIndex),
+    });
+
+    return true;
+  } catch (error) {
+    rollback();
+    onError?.(error);
+
+    return false;
+  } finally {
+    invalidateParents([...new Set([fromParent, toParent, resolvedPrevParent])]);
+  }
+};
+
 /** Shared active-flush slot coordinating title bursts across multiple input mounts. */
 export type ActiveTitleFlushSlot = {
   current: { documentId: string; flush: () => void } | null;

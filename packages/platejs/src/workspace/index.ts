@@ -413,15 +413,19 @@ export {
   type CachedDocumentQueryEntry,
   classifyDocumentReplayError,
   createDocumentTitleBurstController,
+  diffDocumentFields,
   type DocumentReplayErrorKind,
   type DocumentReplayResult,
   type DocumentTitleBurstController,
   type DocumentTitleBurstOptions,
+  executeWorkspaceDocumentMove,
+  type ExecuteWorkspaceDocumentMoveOptions,
   findCachedDocumentSummary,
   moveDocumentInLists,
   runDocumentReplay,
   type RunDocumentReplayOptions,
   type WorkspaceDocumentHistoryAction,
+  type WorkspaceDocumentMoveResult,
 } from './document-mutations';
 export {
   createLocalDocumentSaver,
@@ -464,6 +468,14 @@ export {
   type LocalWriteQueue,
   type LocalWriteQueueOptions,
 } from './local-store';
+export {
+  createWorkspaceSessionModeController,
+  isWorkspaceEmbed,
+  type WorkspaceSessionMode,
+  type WorkspaceSessionModeController,
+  type WorkspaceSessionModeControllerOptions,
+  type WorkspaceSessionQueryClientLike,
+} from './session-mode';
 export {
   mergeIdentifiedList3Way,
   type MergeIdentifiedList3WayOptions,
