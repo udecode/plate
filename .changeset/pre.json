@@ -1030,6 +1030,7 @@
     "workspace-persisted-document-cohorts-plate",
     "workspace-persisted-document-cohorts-plite",
     "workspace-save-queue-history-version-controllers",
+    "workspace-share-qr-search-controllers",
     "workspace-transclusion-identity-plate",
     "workspace-transclusion-identity-plite",
     "workspace-transclusion-plate",
