@@ -1,10 +1,14 @@
 'use client';
 
-import type { Value } from 'platejs';
+import type { ListLevels, Value } from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
-import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import {
+  Editor,
+  EditorContainer,
+  EditorFrame,
+} from '@/registry/components/editor/editor';
 import {
   IndentToolbarButton,
   OutdentToolbarButton,
@@ -18,97 +22,127 @@ import {
 import { Toolbar, ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
 
+const outlineLevels: ListLevels = {
+  '1': { style: 'decimal' },
+  '2': { label: '%1.%2.', style: 'decimal' },
+  '3': { label: '%1.%2.%3.', style: 'decimal' },
+};
+
+const diamondLevels: ListLevels = {
+  '1': { label: '❖', style: 'disc' },
+  '2': { label: '➢', style: 'circle' },
+  '3': { style: 'square' },
+};
+
+const rollbackLevels: ListLevels = {
+  '1': { label: '%1)', style: 'decimal' },
+  '2': { label: '%2)', style: 'lower-alpha' },
+  '3': { label: '%3)', style: 'lower-roman' },
+};
+
+const task = (text: string, checked: boolean) => ({
+  checked,
+  children: [{ text }],
+  indent: 1,
+  listId: 'go-no-go',
+  listType: 'task',
+  type: 'paragraph',
+});
+
+const step = (text: string, indent: number) => ({
+  children: [{ text }],
+  indent,
+  listId: 'rollout',
+  listLevels: outlineLevels,
+  listType: 'numbered',
+  type: 'paragraph',
+});
+
+const comms = (text: string, indent: number) => ({
+  children: [{ text }],
+  indent,
+  listId: 'comms',
+  listLevels: diamondLevels,
+  listType: 'bulleted',
+  type: 'paragraph',
+});
+
+const rollback = (text: string) => ({
+  children: [{ text }],
+  indent: 1,
+  listId: 'rollback',
+  listLevels: rollbackLevels,
+  listType: 'numbered',
+  type: 'paragraph',
+});
+
+const heading = (text: string) => ({
+  children: [{ text }],
+  level: 3,
+  type: 'heading',
+});
+
 const initialValue: Value = [
   {
+    children: [{ text: 'Atlas 3.2 release runbook' }],
+    level: 1,
     type: 'heading',
-    level: 2,
-    children: [{ text: 'Lists' }],
   },
   {
-    type: 'paragraph',
     children: [
       {
-        text: 'Try Tab and Shift+Tab on nested items, toggle tasks with Mod+Enter, or restart numbering from the numbered menu.',
+        text: 'Release window opens Thursday at 14:00 UTC. Priya captains the rollout; Marco owns rollback until GA plus 48 hours.',
       },
     ],
-  },
-  {
     type: 'paragraph',
-    checked: true,
-    indent: 1,
-    listId: 'tasks',
-    listType: 'task',
-    children: [{ text: 'Unify indent and list family moves' }],
   },
+  heading('Go / no-go'),
+  task('Cut release/3.2 and freeze main', true),
+  task('Staging soak: 24 hours, zero P1 alerts', true),
+  task('Support signs off on the migration FAQ', false),
+  task('Schedule the status page notice', false),
+  heading('Rollout'),
+  step('Canary to 5% of workspaces', 1),
+  step('Enable sync v2 for internal orgs first', 2),
+  step('Hold 30 minutes while p95 save latency stays under 180 ms', 3),
   {
+    children: [
+      {
+        text: 'If error-budget burn passes 2%, stop here and page on-call before widening.',
+      },
+    ],
     type: 'paragraph',
-    checked: false,
-    indent: 1,
-    listId: 'tasks',
-    listType: 'task',
-    children: [{ text: 'Press Enter at the end of a checked task' }],
   },
-  {
-    type: 'paragraph',
-    indent: 1,
-    listId: 'bullets',
-    listType: 'bulleted',
-    children: [{ text: 'Bulleted item' }],
-  },
-  {
-    type: 'paragraph',
-    indent: 2,
-    listId: 'bullets',
-    listStyle: 'circle',
-    listType: 'bulleted',
-    children: [{ text: 'Nested circle bullet' }],
-  },
-  {
-    type: 'paragraph',
-    indent: 1,
-    listId: 'steps',
-    listStyle: 'upper-roman',
-    listType: 'numbered',
-    children: [{ text: 'First Roman step' }],
-  },
-  {
-    type: 'paragraph',
-    indent: 2,
-    listId: 'steps',
-    listType: 'numbered',
-    children: [{ text: 'Nested step one' }],
-  },
-  {
-    type: 'paragraph',
-    indent: 2,
-    listId: 'steps',
-    listType: 'numbered',
-    children: [{ text: 'Nested step two' }],
-  },
-  {
-    type: 'paragraph',
-    children: [{ text: 'A plain note between steps does not end the list.' }],
-  },
-  {
-    type: 'paragraph',
-    indent: 1,
-    listId: 'steps',
-    listStyle: 'upper-roman',
-    listType: 'numbered',
-    children: [{ text: 'Second Roman step continues past the note' }],
-  },
+  step('Widen to 50%, then general availability at 17:00', 1),
+  heading('Launch comms'),
+  comms('Changelog post goes live with the GA flip', 1),
+  comms('Embed the 40-second sync walkthrough', 2),
+  comms('Email Pro workspaces once GA holds for an hour', 1),
+  heading('Rollback'),
+  rollback('Turn off sync v2 in the flag console'),
+  rollback('Drain the sync v2 worker queue'),
+  rollback('Post the incident note in #release'),
 ];
+
+const rollbackStart = initialValue.findIndex(
+  (node) => node.listId === 'rollback'
+);
 
 export default function ListFocusedDemo() {
   const editor = useCreateEditor({
     plugins: [...BasicBlocksKit, ...ListKit],
+    initialSelection: {
+      anchor: { offset: 0, path: [rollbackStart, 0] },
+      focus: { offset: 0, path: [rollbackStart, 0] },
+      kind: 'text',
+    },
     initialValue,
   });
 
   return (
     <EditorRoot editor={editor}>
-      <EditorContainer className="h-[440px]">
-        <Toolbar className="gap-1 border-b px-3 py-1">
+      <EditorFrame className="h-full min-h-0 bg-background">
+        <Toolbar className="shrink-0 flex-nowrap gap-0 border-b bg-background px-4 py-1.5 sm:gap-1 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))]">
           <ToolbarGroup>
             <TurnIntoToolbarButton />
           </ToolbarGroup>
@@ -122,12 +156,14 @@ export default function ListFocusedDemo() {
             <IndentToolbarButton />
           </ToolbarGroup>
         </Toolbar>
-        <Editor
-          aria-label="List document"
-          className="h-auto min-h-[320px] px-8 py-4"
-          variant="demo"
-        />
-      </EditorContainer>
+        <EditorContainer>
+          <Editor
+            aria-label="List document"
+            className="pt-2 pb-16 sm:pt-3 [&_h1]:mt-3 sm:[&_h1]:mt-6"
+            variant="demo"
+          />
+        </EditorContainer>
+      </EditorFrame>
     </EditorRoot>
   );
 }

@@ -13,6 +13,19 @@ import * as React from 'react';
 
 type ListWrapper = RenderStaticNodeWrapper<typeof BaseListPlugin>;
 
+const getMarkerOverflowPx = (
+  label: string | undefined,
+  indent: unknown
+): number => {
+  if (!label) return 0;
+
+  const depth = typeof indent === 'number' && indent > 0 ? indent : 1;
+
+  return label.length <= depth * 3
+    ? 0
+    : Math.ceil((label.length - depth * 3) * 8);
+};
+
 // Toggles, images, and uploads draw no wrapped children, so their bullets keep
 // the marker on the block itself.
 export const drawsBulletOnRoot = (editor: Editor, element: Element) =>
@@ -69,6 +82,9 @@ function List(
       : (listMarkerStyle ??
         listStyle ??
         (isNumbered ? 'decimal' : isBullet ? 'disc' : 'none'));
+  const markerOverflowPx = isNumbered
+    ? getMarkerOverflowPx(listMarkerLabel, props.element.indent)
+    : 0;
 
   return (
     <InnerList
@@ -80,7 +96,12 @@ function List(
           : undefined
       }
       data-list-marker={listMarkerLabel}
-      style={{ listStyleType: markerStyle }}
+      style={{
+        listStyleType: markerStyle,
+        ...(markerOverflowPx > 0 && {
+          paddingInlineStart: `${markerOverflowPx}px`,
+        }),
+      }}
       start={isNumbered ? listStart : undefined}
     >
       <li
@@ -132,7 +153,7 @@ function TodoMarkerStatic(
         aria-checked={checked}
         aria-label={checked ? 'Completed task' : 'Incomplete task'}
         className={cn(
-          'cn-checkbox peer relative pointer-events-none shrink-0',
+          'cn-checkbox peer relative pointer-events-none shrink-0 border-muted-foreground data-checked:border-primary',
           props.className
         )}
         data-checked={checked || undefined}

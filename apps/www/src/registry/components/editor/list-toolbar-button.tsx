@@ -340,6 +340,64 @@ const readActiveNumberedAffixes = (editor: Editor) => {
 
 const sanitizeAffix = (value: string) => value.replaceAll(/%(?=[1-9]\d*)/g, '');
 
+function BulletPresetGlyph({ marker }: { marker: string }) {
+  switch (marker) {
+    case '•': {
+      return <span aria-hidden className="size-1.5 rounded-full bg-current" />;
+    }
+    case '◦': {
+      return (
+        <svg aria-hidden className="size-2" viewBox="0 0 8 8">
+          <circle
+            cx="4"
+            cy="4"
+            fill="none"
+            r="2.6"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+        </svg>
+      );
+    }
+    case '▪': {
+      return <span aria-hidden className="size-1.5 rounded-[1px] bg-current" />;
+    }
+    case '–': {
+      return (
+        <span aria-hidden className="h-[1.5px] w-2 rounded-full bg-current" />
+      );
+    }
+    case '▸': {
+      return (
+        <svg aria-hidden className="size-2 fill-current" viewBox="0 0 8 8">
+          <path d="M1.5 1L7 4L1.5 7Z" />
+        </svg>
+      );
+    }
+    case '❖': {
+      return (
+        <svg aria-hidden className="size-2.5 fill-current" viewBox="0 0 10 10">
+          <path d="M5 0.5L7 2.5L5 4.5L3 2.5ZM5 5.5L7 7.5L5 9.5L3 7.5ZM0.5 5L2.5 3L4.5 5L2.5 7ZM5.5 5L7.5 3L9.5 5L7.5 7Z" />
+        </svg>
+      );
+    }
+    case '➢': {
+      return (
+        <svg aria-hidden className="size-2 fill-current" viewBox="0 0 10 10">
+          <path d="M1 1.5L9 5L1 8.5L3 5Z" />
+        </svg>
+      );
+    }
+    default: {
+      return (
+        <span aria-hidden className="text-[10px] leading-none">
+          {marker}
+        </span>
+      );
+    }
+  }
+}
+
 function ListPresetGrid({
   activePresetId,
   disabled,
@@ -368,7 +426,7 @@ function ListPresetGrid({
               aria-label={preset.label}
               aria-pressed={active}
               className={cn(
-                'flex flex-col gap-1 rounded-md border px-1.5 py-1.5 text-left text-[10px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                'flex flex-col gap-1.5 rounded-md border px-1.5 py-1.5 text-left text-[11px] leading-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
                 active
                   ? 'border-foreground/30 bg-accent text-accent-foreground ring-1 ring-ring/25'
                   : 'border-border/70 bg-background text-foreground hover:bg-accent/60'
@@ -383,14 +441,20 @@ function ListPresetGrid({
                 <span
                   key={PREVIEW_TIERS[rowIndex]}
                   className={cn(
-                    'flex items-center gap-1',
+                    'flex items-center gap-1.5',
                     rowIndex === 1 && 'ps-1.5',
                     rowIndex === 2 && 'ps-3'
                   )}
                 >
-                  <span className="shrink-0 font-mono tabular-nums">
-                    {marker}
-                  </span>
+                  {preset.type === 'bulleted' ? (
+                    <span className="flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+                      <BulletPresetGlyph marker={marker} />
+                    </span>
+                  ) : (
+                    <span className="shrink-0 font-sans font-medium tabular-nums">
+                      {marker}
+                    </span>
+                  )}
                   <span className="h-1 flex-1 rounded-full bg-current/25" />
                 </span>
               ))}
@@ -434,10 +498,9 @@ export function BulletedListToolbarButton() {
   if (!installed) return null;
 
   return (
-    <ToolbarSplitButton pressed={open}>
+    <ToolbarSplitButton className="mx-px" pressed={open || pressed}>
       <ToolbarSplitButtonPrimary
         aria-label="Bulleted list"
-        className="data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
         disabled={readOnly}
         onClick={() => {
           if (editor.read.view.isReadOnly()) return;
@@ -592,10 +655,9 @@ export function NumberedListToolbarButton() {
     (prefix !== initialAffixes.prefix || suffix !== initialAffixes.suffix);
 
   return (
-    <ToolbarSplitButton pressed={open}>
+    <ToolbarSplitButton className="mx-px" pressed={open || pressed}>
       <ToolbarSplitButtonPrimary
         aria-label="Numbered list"
-        className="data-[state=on]:bg-accent data-[state=on]:text-accent-foreground"
         disabled={readOnly}
         onClick={() => {
           if (editor.read.view.isReadOnly()) return;
@@ -636,7 +698,7 @@ export function NumberedListToolbarButton() {
         </DropdownMenuTrigger>
 
         <DropdownMenuContent
-          className="w-72"
+          className="w-76"
           onFinalFocus={(event) => {
             event.preventDefault();
             editor.api.dom.focus();

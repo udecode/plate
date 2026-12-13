@@ -7,6 +7,19 @@ import React from 'react';
 
 type ListWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
 
+const getMarkerOverflowPx = (
+  label: string | undefined,
+  indent: unknown
+): number => {
+  if (!label) return 0;
+
+  const depth = typeof indent === 'number' && indent > 0 ? indent : 1;
+
+  return label.length <= depth * 3
+    ? 0
+    : Math.ceil((label.length - depth * 3) * 8);
+};
+
 export const BlockList = Object.assign(
   (props: ListWrapperProps) => {
     const { listStyle, listType } = props.element;
@@ -26,6 +39,10 @@ export const BlockList = Object.assign(
         listStart === undefined
           ? 'none'
           : (marker?.cssStyle ?? listStyle ?? 'decimal');
+      const markerOverflowPx = getMarkerOverflowPx(
+        marker?.label,
+        innerProps.element.indent
+      );
 
       return (
         <ol
@@ -37,7 +54,12 @@ export const BlockList = Object.assign(
               : undefined
           }
           data-list-marker={marker?.label}
-          style={{ listStyleType: markerStyle }}
+          style={{
+            listStyleType: markerStyle,
+            ...(markerOverflowPx > 0 && {
+              paddingInlineStart: `${markerOverflowPx}px`,
+            }),
+          }}
           start={listStart}
         >
           <li>{innerProps.children}</li>
@@ -65,6 +87,10 @@ export const BlockList = Object.assign(
         listStart === undefined
           ? 'none'
           : (marker?.cssStyle ?? listStyle ?? 'decimal');
+      const markerOverflowPx = getMarkerOverflowPx(
+        marker?.label,
+        element.indent
+      );
 
       return [
         {
@@ -77,7 +103,12 @@ export const BlockList = Object.assign(
             start: listStart,
           },
           className: 'relative m-0 p-0',
-          style: { listStyleType: markerStyle },
+          style: {
+            listStyleType: markerStyle,
+            ...(markerOverflowPx > 0 && {
+              paddingInlineStart: `${markerOverflowPx}px`,
+            }),
+          },
           tag: 'ol',
         },
         { tag: 'li' },
@@ -127,7 +158,7 @@ function TodoMarker(props: ListWrapperProps) {
         data-checked={checked || undefined}
         data-slot="checkbox"
         data-state={checked ? 'checked' : 'unchecked'}
-        className="cn-checkbox peer relative shrink-0 outline-none in-[[data-editor=true][contenteditable=false]]:pointer-events-none"
+        className="cn-checkbox peer relative shrink-0 border-muted-foreground outline-none hover:border-foreground in-[[data-editor=true][contenteditable=false]]:pointer-events-none data-checked:border-primary"
         onClick={() => {
           if (props.editor.read.view.isReadOnly()) return;
 

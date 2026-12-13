@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-polish-list-demo-and-controls",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-polish-list-demo-and-controls.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish list demo, checkbox contrast, bullet presets, and split buttons",
+  "targets": [
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list-static",
+      "files": [
+        "apps/www/src/registry/components/editor/block-list-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/list-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "list-focused-demo",
+      "files": ["apps/www/src/registry/examples/list-focused-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-block-list-polish-demo-checkbox-contrast-efac9f6c",
+      "kind": "fix",
+      "summary": "Raise unchecked task checkbox contrast, guard wide numbered marker gutter overflow, render geometric bullet preset thumbnails with legible proportional numbering labels, unify active/open list split-button pills with inter-button spacing, and replace the list demo with a launch runbook showcasing compound outlines, custom bullets, and live numbering controls.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "block-list",
+        "block-list-static",
+        "list-toolbar-button",
+        "list-focused-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-polish-list-demo-and-controls",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
