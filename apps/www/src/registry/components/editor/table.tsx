@@ -1251,7 +1251,8 @@ export function TableElement(
             }}
             className={cn(
               'me-0 table h-px w-full table-fixed border-collapse',
-              props.tableMinWidth !== undefined && 'min-w-(--table-min-width)'
+              props.tableMinWidth !== undefined &&
+                'min-w-[max(100%,var(--table-min-width))]'
             )}
             data-editor-repeat-header-rows={
               pinnedHeaderCount > 0 ? String(pinnedHeaderCount) : undefined

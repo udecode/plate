@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-13-ledger-card-symmetric-gutter",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-13-ledger-card-symmetric-gutter.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-13",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Add symmetric right gutter, bottom frame padding, and closing borders to LedgerTableKit cards",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-13-records-symmetric-right-gutter-bottom-588d2554",
+      "kind": "fix",
+      "summary": "Add symmetric right gutter, bottom frame padding, and closing borders to LedgerTableKit cards",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records", "table"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-13",
+          "entry": "2026-12-13-ledger-card-symmetric-gutter",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
