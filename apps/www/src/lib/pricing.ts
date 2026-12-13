@@ -309,7 +309,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Revision-pinned approval gates, append-only audit logs & Compliance PDF worker',
+          'Revision-pinned approval gates, append-only audit logs with signed evidence export, SIEM sinks, IP/CIDR allowlists & Compliance PDF worker',
       },
       {
         availability: 'available',

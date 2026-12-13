@@ -332,7 +332,7 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
       category: 'demos',
       description:
         'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
-      docHref: '/docs/timeline',
+      docHref: '/docs/ink#timeline-and-anchor-geometry',
       previewHeight: 'compact',
       slug: 'timeline-demo',
       tier: 'Demo',

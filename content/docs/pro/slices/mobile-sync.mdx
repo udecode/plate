@@ -5,7 +5,7 @@ description: Embed Plate offline sync inside your own Expo and react-native-webv
 
 <ProSliceInfo name="mobile-sync" />
 
-`@plate-pro/mobile-sync` is a **standalone headless TypeScript SDK** for wiring Plate offline sync into your own existing Expo app. Bring your own Expo Router screens, navigation chrome, and styling on top of MIT `@plate/mobile-webview-bridge` (see [Mobile WebView](/docs/mobile)), or start from the complete Expo iOS and Android app inside [Plate Space](/docs/pro/templates#plate-space).
+`@plate-pro/mobile-sync` is a **standalone headless TypeScript SDK** for wiring Plate offline sync into your own existing Expo app. Bring your own Expo Router screens, navigation chrome, and styling on top of MIT `@plate/mobile-webview-bridge` (see [Mobile WebView](/docs/mobile)), or start from the Early preview Expo iOS and Android companion inside [Plate Space](/docs/pro/templates#plate-space).
 
 ## What it includes
 
@@ -21,7 +21,7 @@ npx shadcn@latest add @plate-pro/mobile-sync
 npx @platejs/cli@beta sync @plate-pro/mobile-sync
 ```
 
-Sync the `plate-deploy-expo` Pro skill to wire the SDK into your Expo project, validate the bridge, and run EAS builds:
+Sync the `plate-deploy-expo` Pro skill to wire the SDK into your Expo project, validate the bridge, and configure builds with your own EAS credentials and signing:
 
 ```bash
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo

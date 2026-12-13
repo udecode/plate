@@ -225,12 +225,11 @@ const COPY = {
         },
         'security-kernel': {
           description:
-            'Core `createPlateSecurity(policy, ...extensions)` kernel (~0.8 MB source, zero third-party sync deps) for wire and scoped-lens redaction, raster redaction, doc-share, comments, approvals, workspace-query, and standalone export-clean. Space and Paper vendor Core alone.',
+            'Core `createPlateSecurity(policy, ...extensions)` kernel (~0.9 MB source, zero third-party sync deps) for redaction, doc-share, approvals, audit evidence export, SIEM sinks, IP/CIDR allowlists, and `export-clean`. Space and Paper vendor Core alone.',
           title: 'Security Kernel (Core)',
         },
         'security-proof': {
-          description:
-            'The automated 63-canary breach suite covering all 4 composable security packs and Compliance PDF, plus the PlateSecurityProfile verifier for CI.',
+          description: `The automated ${BUSINESS_CANARY_COUNT}-canary breach suite covering all 4 composable security packs and Compliance PDF, plus the PlateSecurityProfile verifier for CI.`,
           title: 'Security Proof Pack',
         },
         'vertical-security': {
