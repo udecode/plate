@@ -13,10 +13,10 @@ import {
 } from '../document-export';
 
 /** Options configuring headless `useWorkspaceExport`. */
-export type UseWorkspaceExportOptions<
-  TPageFormat extends string = WorkspaceExportPageFormat,
-  TSnapshot = unknown,
-> = Omit<WorkspaceExportOptions, 'exportPdf' | 'format' | 'includeMedia'> &
+export type UseWorkspaceExportOptions<TSnapshot = unknown> = Omit<
+  WorkspaceExportOptions,
+  'exportPdf' | 'format' | 'includeMedia'
+> &
   Readonly<{
     /** Optional guard executed before exporting; return `false` to abort (for example when opening a sign-in modal). */
     beforeExport?: (format: WorkspaceExportFormat) => boolean;
@@ -34,7 +34,7 @@ export type UseWorkspaceExportOptions<
     /** Custom PDF exporter receiving active `includeMedia`, `pageFormat`, and normalized `scale` (`0.1..2.0`). */
     exportPdf?: (input: {
       includeMedia: boolean;
-      pageFormat: TPageFormat;
+      pageFormat: WorkspaceExportPageFormat;
       scale: number;
     }) => ReturnType<NonNullable<WorkspaceExportOptions['exportPdf']>>;
     /** Initial selected export format (default `'markdown'`). */
@@ -42,7 +42,7 @@ export type UseWorkspaceExportOptions<
     /** Initial include-media toggle (default `true`). */
     initialIncludeMedia?: boolean;
     /** Initial selected PDF page format (default `'a4'`). */
-    initialPageFormat?: TPageFormat;
+    initialPageFormat?: WorkspaceExportPageFormat;
     /** Initial PDF scale percentage string (default `'100'`). */
     initialScale?: string;
     /** Callback invoked when export fails (skipped after unmount). */
@@ -59,20 +59,18 @@ export type UseWorkspaceExportOptions<
   }>;
 
 /** Headless state and execution actions returned by `useWorkspaceExport`. */
-export type UseWorkspaceExportState<
-  TPageFormat extends string = WorkspaceExportPageFormat,
-> = Readonly<{
+export type UseWorkspaceExportState = Readonly<{
   canExport: boolean;
   exportDocument: () => Promise<WorkspaceExportResult | null>;
   format: WorkspaceExportFormat;
   includeMedia: boolean;
   isExporting: boolean;
   isScaleValid: boolean;
-  pageFormat: TPageFormat;
+  pageFormat: WorkspaceExportPageFormat;
   scale: string;
   setFormat: (format: WorkspaceExportFormat) => void;
   setIncludeMedia: (includeMedia: boolean) => void;
-  setPageFormat: (pageFormat: TPageFormat) => void;
+  setPageFormat: (pageFormat: WorkspaceExportPageFormat) => void;
   setScale: (scale: string) => void;
 }>;
 
@@ -80,18 +78,15 @@ export type UseWorkspaceExportState<
  * Headless React state and concurrency-safe execution hook for workspace document export.
  * Enforces synchronous single-flight re-entrancy locking and skips post-unmount downloads/callbacks.
  */
-export const useWorkspaceExport = <
-  TPageFormat extends string = WorkspaceExportPageFormat,
-  TSnapshot = unknown,
->(
+export const useWorkspaceExport = <TSnapshot = unknown>(
   editor: Editor,
-  options: UseWorkspaceExportOptions<TPageFormat, TSnapshot>
-): UseWorkspaceExportState<TPageFormat> => {
+  options: UseWorkspaceExportOptions<TSnapshot>
+): UseWorkspaceExportState => {
   const [format, setFormat] = useState<WorkspaceExportFormat>(
     options.initialFormat ?? 'markdown'
   );
-  const [pageFormat, setPageFormat] = useState<TPageFormat>(
-    options.initialPageFormat ?? ('a4' as TPageFormat)
+  const [pageFormat, setPageFormat] = useState<WorkspaceExportPageFormat>(
+    options.initialPageFormat ?? 'a4'
   );
   const [scale, setScale] = useState(options.initialScale ?? '100');
   const [includeMedia, setIncludeMedia] = useState(
