@@ -30,6 +30,8 @@ import {
   isTextBearingElement,
 } from '../src/core/change/v4/apply';
 import { extractV4Between } from '../src/core/change/v4/extract';
+import { gridSchemaSpecOf } from '../src/core/change/v4/grid';
+import { remapV4StepsIds } from '../src/core/change/v4/ids';
 import {
   invertV4Steps,
   invertV4StepsIfSparse,
@@ -4588,6 +4590,540 @@ const checkRelapseInvariants = () => {
       assert.equal(bare.ok, false);
       if (!bare.ok) assert.equal(bare.reason, 'target-deleted');
     }
+
+    // Relapse Guard 37: `{ id, index }` targeting a text-bearing container (or
+    // unwrap_inline target/parent) must escalate across all contending ops
+    // instead of mixing child-index and text-stream coordinates.
+    {
+      const mixedBase: JsonEditorValue = {
+        children: [
+          {
+            children: [
+              { text: 'a' },
+              { children: [{ text: '' }], id: 'm1', type: 'mention' },
+              { children: [{ text: 'el' }], id: 'link_u', type: 'link' },
+              { text: 'b' },
+            ],
+            id: 'p1',
+            type: 'paragraph',
+          },
+          p('p2', 'world'),
+          { children: [{ text: '' }], id: 'chip_m', type: 'mention' },
+          { children: [{ text: '' }], id: 'chip_m2', type: 'mention' },
+        ],
+      };
+      const indexIns: readonly V4Step[] = [
+        {
+          node: { children: [{ text: '' }], id: 'chip_b', type: 'mention' },
+          op: 'insert_node',
+          to: { id: 'p1', index: 1 },
+        },
+      ];
+      const indexInsP2: readonly V4Step[] = [
+        {
+          node: { children: [{ text: '' }], id: 'chip_c', type: 'mention' },
+          op: 'insert_node',
+          to: { id: 'p2', index: 1 },
+        },
+      ];
+      const indexInsLink: readonly V4Step[] = [
+        {
+          node: { children: [{ text: '' }], id: 'chip_l', type: 'mention' },
+          op: 'insert_node',
+          to: { id: 'link_u', index: 0 },
+        },
+      ];
+      const indexMove: readonly V4Step[] = [
+        { id: 'chip_m', op: 'move_node', to: { id: 'p1', index: 1 } },
+      ];
+      const indexMove2: readonly V4Step[] = [
+        { id: 'chip_m2', op: 'move_node', to: { id: 'p1', index: 1 } },
+      ];
+      const indexMoveP2: readonly V4Step[] = [
+        { id: 'chip_m', op: 'move_node', to: { id: 'p2', index: 1 } },
+      ];
+      const indexMoveLink: readonly V4Step[] = [
+        { id: 'chip_m', op: 'move_node', to: { id: 'link_u', index: 0 } },
+      ];
+      const offsetIns: readonly V4Step[] = [
+        {
+          node: { children: [{ text: '' }], id: 'chip_a', type: 'mention' },
+          op: 'insert_node',
+          to: { id: 'p1', offset: 2 },
+        },
+      ];
+      const markedText: readonly V4Step[] = [
+        {
+          marks: { bold: true },
+          offset: 1,
+          op: 'insert_text',
+          target: 'p1',
+          text: 'X',
+        },
+      ];
+      const formatText: readonly V4Step[] = [
+        {
+          length: 1,
+          offset: 0,
+          op: 'format_text',
+          set: { bold: true },
+          target: 'p1',
+        },
+      ];
+      const wrapInline: readonly V4Step[] = [
+        {
+          length: 1,
+          node: { children: [], id: 'link_1', type: 'link' },
+          offset: 0,
+          op: 'wrap_inline',
+          target: 'p1',
+        },
+      ];
+      const unwrapInline: readonly V4Step[] = [
+        { id: 'link_u', op: 'unwrap_inline', parent: 'p1' },
+      ];
+      const splitNode: readonly V4Step[] = [
+        { at: 1, id: 'p1', newId: 'p1_split', op: 'split_node' },
+      ];
+      const joinNodes: readonly V4Step[] = [
+        { op: 'join_nodes', source: 'p2', target: 'p1' },
+      ];
+      const removeInline: readonly V4Step[] = [{ id: 'm1', op: 'remove_node' }];
+
+      const indexMoveUnrelated: readonly V4Step[] = [
+        { id: 'chip_m2', op: 'move_node', to: { index: 0, root: 'main' } },
+      ];
+      const splitInlineChild: readonly V4Step[] = [
+        { at: 1, id: 'link_u', newId: 'link_u_s', op: 'split_node' },
+      ];
+      const mixedCases: ReadonlyArray<
+        readonly [string, readonly V4Step[], readonly V4Step[], string]
+      > = [
+        ['offsetIns vs indexIns', offsetIns, indexIns, 'move-conflict'],
+        ['markedText vs indexIns', markedText, indexIns, 'move-conflict'],
+        ['formatText vs indexIns', formatText, indexIns, 'move-conflict'],
+        [
+          'wrapInline vs indexIns',
+          wrapInline,
+          indexIns,
+          'inline-wrap-crossing',
+        ],
+        [
+          'unwrapInline vs indexIns(parent)',
+          unwrapInline,
+          indexIns,
+          'inline-wrap-crossing',
+        ],
+        [
+          'unwrapInline vs indexIns(id)',
+          unwrapInline,
+          indexInsLink,
+          'inline-wrap-crossing',
+        ],
+        ['splitNode vs indexIns', splitNode, indexIns, 'move-conflict'],
+        [
+          'splitInlineChild vs indexIns',
+          splitInlineChild,
+          indexIns,
+          'move-conflict',
+        ],
+        ['joinNodes vs indexIns(target)', joinNodes, indexIns, 'move-conflict'],
+        [
+          'joinNodes vs indexIns(source)',
+          joinNodes,
+          indexInsP2,
+          'move-conflict',
+        ],
+        ['removeInline vs indexIns', removeInline, indexIns, 'move-conflict'],
+        ['markedText vs indexMove', markedText, indexMove, 'move-conflict'],
+        ['formatText vs indexMove', formatText, indexMove, 'move-conflict'],
+        [
+          'wrapInline vs indexMove',
+          wrapInline,
+          indexMove,
+          'inline-wrap-crossing',
+        ],
+        [
+          'unwrapInline vs indexMove(parent)',
+          unwrapInline,
+          indexMove,
+          'inline-wrap-crossing',
+        ],
+        [
+          'unwrapInline vs indexMove(id)',
+          unwrapInline,
+          indexMoveLink,
+          'inline-wrap-crossing',
+        ],
+        [
+          'joinNodes vs indexMove(target)',
+          joinNodes,
+          indexMove,
+          'move-conflict',
+        ],
+        [
+          'joinNodes vs indexMove(source)',
+          joinNodes,
+          indexMoveP2,
+          'move-conflict',
+        ],
+        ['removeInline vs indexMove', removeInline, indexMove, 'move-conflict'],
+        ['indexMove vs indexMove', indexMove, indexMove2, 'move-conflict'],
+        [
+          'indexMove vs unrelatedMove',
+          indexMoveP2,
+          indexMoveUnrelated,
+          'move-conflict',
+        ],
+      ];
+
+      for (const [label, left, right, expectedReason] of mixedCases) {
+        for (const [aS, bS] of [
+          [left, right],
+          [right, left],
+        ] as const) {
+          const res = rebaseV4Changes(mixedBase, aS, bS);
+
+          assert.equal(res.ok, false, `expected ${label} to escalate`);
+          if (!res.ok) assert.equal(res.reason, expectedReason, label);
+        }
+      }
+
+      // Symmetric non-text-bearing container cases: `{ id, offset }`, text ops,
+      // and `wrap_inline` on a block container (`bq1`) must escalate against
+      // child-index ops (`remove_node`, `insert_node`, `move_node`, `split_node`,
+      // `join_nodes`) instead of diverging or throwing RangeError.
+      const nonTextBase: JsonEditorValue = {
+        children: [
+          {
+            children: [p('c1', 'one'), p('c2', 'two')],
+            id: 'bq1',
+            type: 'blockquote',
+          },
+          {
+            children: [p('c3', 'three')],
+            id: 'bq2',
+            type: 'blockquote',
+          },
+          p('extra', 'x'),
+        ],
+      };
+      const bqRemC1: readonly V4Step[] = [{ id: 'c1', op: 'remove_node' }];
+      const bqInsIdx: readonly V4Step[] = [
+        {
+          node: p('nb_idx', 'i'),
+          op: 'insert_node',
+          to: { id: 'bq1', index: 1 },
+        },
+      ];
+      const bqMoveOut: readonly V4Step[] = [
+        { id: 'c1', op: 'move_node', to: { index: 2, root: 'main' } },
+      ];
+      const bqSplit: readonly V4Step[] = [
+        { at: 1, id: 'bq1', newId: 'bq1_s', op: 'split_node' },
+      ];
+      const bqJoin: readonly V4Step[] = [
+        { op: 'join_nodes', source: 'bq2', target: 'bq1' },
+      ];
+      const bqInsOff: readonly V4Step[] = [
+        {
+          node: p('nb_off', 'o'),
+          op: 'insert_node',
+          to: { id: 'bq1', offset: 2 },
+        },
+      ];
+      const bqMoveOff: readonly V4Step[] = [
+        { id: 'extra', op: 'move_node', to: { id: 'bq1', offset: 2 } },
+      ];
+      const bqDelTxt: readonly V4Step[] = [
+        { length: 1, offset: 0, op: 'delete_text', target: 'bq1' },
+      ];
+      const bqInsTxt: readonly V4Step[] = [
+        { offset: 1, op: 'insert_text', target: 'bq1', text: 'Z' },
+      ];
+      const bqFmtTxt: readonly V4Step[] = [
+        {
+          length: 1,
+          offset: 0,
+          op: 'format_text',
+          set: { bold: true },
+          target: 'bq1',
+        },
+      ];
+      const bqWrap: readonly V4Step[] = [
+        {
+          length: 1,
+          node: { children: [], id: 'bq_link', type: 'link' },
+          offset: 0,
+          op: 'wrap_inline',
+          target: 'bq1',
+        },
+      ];
+      const bqUnwrapC1: readonly V4Step[] = [
+        { id: 'c1', op: 'unwrap_inline', parent: 'bq1' },
+      ];
+      const bqUnwrapC3: readonly V4Step[] = [
+        { id: 'c3', op: 'unwrap_inline', parent: 'bq2' },
+      ];
+      const bqSplitChild: readonly V4Step[] = [
+        { at: 1, id: 'c1', newId: 'c1_s', op: 'split_node' },
+      ];
+      const bqJoinChildren: readonly V4Step[] = [
+        { op: 'join_nodes', source: 'c2', target: 'c1' },
+      ];
+      const nonTextCases: ReadonlyArray<
+        readonly [string, readonly V4Step[], readonly V4Step[], string]
+      > = [
+        ['bqInsOff vs bqRemC1', bqInsOff, bqRemC1, 'move-conflict'],
+        ['bqMoveOff vs bqRemC1', bqMoveOff, bqRemC1, 'move-conflict'],
+        ['bqDelTxt vs bqRemC1', bqDelTxt, bqRemC1, 'move-conflict'],
+        ['bqInsTxt vs bqInsIdx', bqInsTxt, bqInsIdx, 'move-conflict'],
+        ['bqInsTxt vs bqMoveOut', bqInsTxt, bqMoveOut, 'move-conflict'],
+        ['bqFmtTxt vs bqSplit', bqFmtTxt, bqSplit, 'move-conflict'],
+        ['bqInsTxt vs bqJoin', bqInsTxt, bqJoin, 'move-conflict'],
+        ['bqWrap vs bqInsIdx', bqWrap, bqInsIdx, 'inline-wrap-crossing'],
+        ['bqWrap vs bqRemC1', bqWrap, bqRemC1, 'inline-wrap-crossing'],
+        ['bqUnwrapC1 vs bqJoin', bqUnwrapC1, bqJoin, 'inline-wrap-crossing'],
+        ['bqUnwrapC3 vs bqJoin', bqUnwrapC3, bqJoin, 'inline-wrap-crossing'],
+        ['bqInsOff vs bqSplitChild', bqInsOff, bqSplitChild, 'move-conflict'],
+        [
+          'bqInsOff vs bqJoinChildren',
+          bqInsOff,
+          bqJoinChildren,
+          'move-conflict',
+        ],
+      ];
+
+      for (const [label, left, right, expectedReason] of nonTextCases) {
+        for (const [aS, bS] of [
+          [left, right],
+          [right, left],
+        ] as const) {
+          const res = rebaseV4Changes(nonTextBase, aS, bS);
+
+          assert.equal(res.ok, false, `expected ${label} to escalate`);
+          if (!res.ok) assert.equal(res.reason, expectedReason, label);
+        }
+      }
+    }
+
+    // Relapse Guard 38: invertV4Steps and invertV4StepsIfSparse must reject
+    // id-less insert_node, wrap_inline, and split_node on both bare values and
+    // live editor values (with ValueIdLookup).
+    {
+      const idlessBase: JsonEditorValue = {
+        children: [p('p1', 'hello')],
+      };
+      const liveEd = createEditor({
+        initialValue: [
+          { children: [{ text: 'hello' }], id: 'p1', type: 'paragraph' },
+        ],
+        plugins: [OracleEditorSchema],
+      });
+      const liveBase = liveEd.read.value();
+      const badSteps: ReadonlyArray<readonly V4Step[]> = [
+        [
+          {
+            node: { children: [{ text: 'x' }], type: 'paragraph' },
+            op: 'insert_node',
+            to: { index: 1, root: 'main' },
+          },
+        ],
+        [
+          {
+            length: 2,
+            node: { children: [], type: 'link' },
+            offset: 1,
+            op: 'wrap_inline',
+            target: 'p1',
+          },
+        ],
+        [{ at: 2, id: 'p1', newId: '', op: 'split_node' }],
+      ];
+
+      for (const steps of badSteps) {
+        assert.throws(() => invertV4Steps(idlessBase, steps));
+        assert.throws(() => invertV4Steps(liveBase, steps));
+        assert.equal(invertV4StepsIfSparse(liveBase, steps), null);
+      }
+      liveEd.destroy();
+    }
+
+    // Relapse Guard 39: remapV4StepsIds remaps both id and parent on
+    // unwrap_inline, and gridSchemaSpecOf caches by CompiledEditorSchema.
+    {
+      const remapped = remapV4StepsIds(
+        [{ id: 'repair.inline', op: 'unwrap_inline', parent: 'repair.parent' }],
+        new Map([
+          ['repair.inline', 'el.1'],
+          ['repair.parent', 'el.2'],
+        ])
+      );
+
+      assert.deepEqual(remapped, [
+        { id: 'el.1', op: 'unwrap_inline', parent: 'el.2' },
+      ]);
+
+      const gridSchema = defineEditorSchema('oracle-grid-cache', {
+        elements: {
+          cell: {
+            content: schema.content.types(['p'], {
+              default: { type: 'p' },
+              min: 1,
+            }),
+            structure: { kind: 'grid', role: 'cell' },
+          },
+          grid: {
+            content: schema.content.type('row', { min: 1 }),
+            structure: { kind: 'grid', role: 'grid' },
+          },
+          p: schema.element.textBlock(),
+          row: {
+            content: schema.content.type('cell', { min: 1 }),
+            structure: { kind: 'grid', role: 'row' },
+          },
+        },
+        root: schema.content.types(['grid', 'p'], { default: { type: 'p' } }),
+      });
+      const gridEditor = createEditor({
+        initialValue: [{ children: [{ text: '' }], id: 'p1', type: 'p' }],
+        plugins: [gridSchema],
+      });
+      const compiledGrid = getCompiledEditorSchema(gridEditor);
+      const spec1 = gridSchemaSpecOf(compiledGrid);
+      const spec2 = gridSchemaSpecOf(compiledGrid);
+
+      assert.ok(spec1 !== null);
+      assert.equal(spec1, spec2);
+      gridEditor.destroy();
+    }
+
+    // Relapse Guard 40: Colliding-ID history retry preserves
+    // effectiveRebaseOpts (historyUnwrapNeighbors) instead of reverting to raw
+    // rebaseOpts.
+    {
+      const unwrapBase: JsonEditorValue = {
+        children: [
+          {
+            children: [p('c1', 'alpha'), p('c2', 'beta')],
+            id: 'wrap1',
+            type: 'blockquote',
+          },
+        ],
+      };
+      const insertInsideWrapA: readonly V4Step[] = [
+        {
+          node: p('dup.1', 'fromA'),
+          op: 'insert_node',
+          to: { id: 'wrap1', index: 1 },
+        },
+      ];
+      const unwrapAndDupB: readonly V4Step[] = [
+        { id: 'c1', op: 'move_node', to: { index: 0, root: 'main' } },
+        { id: 'c2', op: 'move_node', to: { index: 1, root: 'main' } },
+        { id: 'wrap1', op: 'remove_node' },
+        {
+          node: p('dup.1', 'fromB'),
+          op: 'insert_node',
+          to: { index: 2, root: 'main' },
+        },
+      ];
+      const res = rebaseV4Changes(
+        unwrapBase,
+        insertInsideWrapA,
+        unwrapAndDupB,
+        {
+          policy: 'history',
+        }
+      );
+
+      assert.equal(
+        res.ok,
+        true,
+        `expected colliding-ID history retry to preserve historyUnwrapNeighbors and converge`
+      );
+      if (res.ok) {
+        assert.ok(res.idRemapA && res.idRemapB);
+        const viaA = applyV4Steps(
+          applyV4Steps(unwrapBase, insertInsideWrapA),
+          res.bPrime
+        );
+        const viaB = applyV4Steps(
+          applyV4Steps(unwrapBase, unwrapAndDupB),
+          res.aPrime
+        );
+        const textsA = (viaA.children as JsonElementNode[]).map(
+          (node) => (node.children[0] as { text?: string })?.text
+        );
+        const textsB = (viaB.children as JsonElementNode[]).map(
+          (node) => (node.children[0] as { text?: string })?.text
+        );
+
+        assert.deepEqual(textsA, textsB);
+        assert.deepEqual(
+          textsA,
+          ['alpha', 'fromA', 'beta', 'fromB'],
+          `expected fromA to land between c1 and c2 via historyUnwrapNeighbors, got ${JSON.stringify(textsA)}`
+        );
+      }
+    }
+
+    // Relapse Guard 41: Pure text rebase under a non-null gridSpec must stay
+    // on the O(1) doc-free fast path (v4RebaseIndexedNodes === 0) even on a
+    // large snapshot without ValueIdLookup.
+    {
+      const gridSchema = defineEditorSchema('oracle-grid-o1', {
+        elements: {
+          cell: {
+            content: schema.content.types(['p'], {
+              default: { type: 'p' },
+              min: 1,
+            }),
+            structure: { kind: 'grid', role: 'cell' },
+          },
+          grid: {
+            content: schema.content.type('row', { min: 1 }),
+            structure: { kind: 'grid', role: 'grid' },
+          },
+          p: schema.element.textBlock(),
+          row: {
+            content: schema.content.type('cell', { min: 1 }),
+            structure: { kind: 'grid', role: 'row' },
+          },
+        },
+        root: schema.content.types(['grid', 'p'], { default: { type: 'p' } }),
+      });
+      const gridEditor = createEditor({
+        initialValue: [{ children: [{ text: '' }], id: 'p1', type: 'p' }],
+        plugins: [gridSchema],
+      });
+      const gridSpec = gridSchemaSpecOf(getCompiledEditorSchema(gridEditor));
+      const wideBase: JsonEditorValue = {
+        children: Array.from({ length: 200 }, (_, i) =>
+          p(`w_${i}`, `row ${i}`)
+        ),
+      };
+      const textA: readonly V4Step[] = [
+        { offset: 0, op: 'insert_text', target: 'w_0', text: 'A' },
+      ];
+      const textB: readonly V4Step[] = [
+        { offset: 5, op: 'insert_text', target: 'w_0', text: 'B' },
+      ];
+
+      resetCoreWork();
+      const gridTextRes = rebaseV4Changes(wideBase, textA, textB, {
+        computeAfter: false,
+        gridSpec,
+      });
+
+      assert.equal(gridTextRes.ok, true);
+      assert.equal(
+        readCoreWork().v4RebaseIndexedNodes,
+        0,
+        'pure text rebase with gridSpec must keep v4RebaseIndexedNodes === 0'
+      );
+      gridEditor.destroy();
+    }
   }
 };
 
@@ -5219,5 +5755,5 @@ const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=36 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=41 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | flagFuzz=${flagFuzz.checked} (${flagFuzz.converged} converged, ${flagFuzz.escalated} escalated) | draftParity=${draftParity.checked} (${draftParity.opsApplied} ops) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

@@ -328,18 +328,6 @@ export const classifyRootChange = (
 ): DocumentChangeRootClassification =>
   classifyRootChangeWithRuntimeCandidates(change, before, after).classification;
 
-/**
- * Classify one root without publishing classification metadata.
- *
- * @internal
- */
-export const classifyDocumentChangeRoot = (
-  change: RootChange,
-  before: DocumentIndex,
-  after: DocumentIndex
-): DocumentChangeRootClassification =>
-  classifyRootChange(change, before, after);
-
 const getTopLevelRangeForSpan = (
   document: DocumentIndex,
   from: number,

@@ -14,6 +14,10 @@ import {
 import { cloneJson } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
 import { extractV4Between } from '../../core/change/v4/extract';
+import {
+  type GridSchemaSpec,
+  gridSchemaSpecOf,
+} from '../../core/change/v4/grid';
 import { rebaseV4Changes } from '../../core/change/v4/rebase';
 import type { V4Step } from '../../core/change/v4/types';
 import {
@@ -155,7 +159,8 @@ const computeRebasedDocChange = (
   targetChange: DocumentChange,
   currentDoc: EditorDocumentValue,
   isSetValued: DocumentSetPropertyResolver,
-  mode: HistoryMissingParentPolicy
+  mode: HistoryMissingParentPolicy,
+  gridSpec?: GridSchemaSpec | null
 ):
   | Readonly<{ change: DocumentChange; ok: true }>
   | Readonly<{
@@ -208,6 +213,7 @@ const computeRebasedDocChange = (
   const rebased = rebaseV4Changes(fromDoc, concurrentSteps, targetSteps, {
     computeAfter: false,
     deduplicateEqualRestores: true,
+    gridSpec,
     insertTieBreak: 'a',
     isSetValued,
   });
@@ -261,6 +267,7 @@ const computeRebasedDocChange = (
       {
         computeAfter: false,
         deduplicateEqualRestores: true,
+        gridSpec,
         insertTieBreak: 'a',
         isSetValued,
       }
@@ -279,6 +286,7 @@ const computeRebasedDocChange = (
           {
             computeAfter: false,
             deduplicateEqualRestores: true,
+            gridSpec,
             insertTieBreak: 'a',
             isSetValued,
           }
@@ -674,6 +682,7 @@ export const executeUndoEntries = async <
           getEditorRuntimeOwner(stagedEditor)
         );
         const isSetValued = schemaSetValuedResolver(compiled);
+        const gridSpec = gridSchemaSpecOf(compiled);
         const fromDoc = direction === 'undo' ? mod.afterDoc : mod.beforeDoc;
         const toDoc = direction === 'undo' ? mod.beforeDoc : mod.afterDoc;
         const targetChange = direction === 'undo' ? mod.inverse : mod.change;
@@ -683,7 +692,8 @@ export const executeUndoEntries = async <
           targetChange,
           currentDoc,
           isSetValued,
-          mode
+          mode,
+          gridSpec
         );
 
         if (!rebased.ok) {

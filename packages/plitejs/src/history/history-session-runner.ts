@@ -638,7 +638,7 @@ export const runSessionHistoryReplay = ({
           currentDoc,
           schema.isSetValued,
           'block',
-          forwardSteps
+          { extraForwardChanges: forwardSteps, gridSpec: schema.gridSpec }
         ),
         nonSessionEffects(claimedEntry.batch.effects),
         interveningChanges
@@ -699,7 +699,8 @@ export const runSessionHistoryReplay = ({
           targetIndex,
           currentDoc,
           schema.isSetValued,
-          'block'
+          'block',
+          { gridSpec: schema.gridSpec }
         ),
         nonSessionEffects(live.batch.effects),
         followingChanges

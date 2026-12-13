@@ -164,6 +164,8 @@ const materializeEntry = (
     let setRevivedAfterDrop = false;
     let hasSurvivingOrSetActivity = false;
 
+    let hasRealSurvivingSet = false;
+
     if (hasSetSurface) {
       if (hasSurvivingSetReset && cell.setResetStamp) {
         maxSetActivityStamp = maxRecordStamp(
@@ -233,7 +235,7 @@ const materializeEntry = (
         }
       }
 
-      const hasRealSurvivingSet =
+      hasRealSurvivingSet =
         scalarIsLiveArray ||
         hasSurvivingSetReset ||
         hasSurvivingSetTouch ||
@@ -281,12 +283,6 @@ const materializeEntry = (
         }
       }
     }
-
-    const hasRealSurvivingSet =
-      scalarIsLiveArray ||
-      hasSurvivingSetReset ||
-      hasSurvivingSetTouch ||
-      hasSurvivingOrSetActivity;
 
     // Counter cell (pure increments or scalar base + later increments).
     // Counter increments never resurrect a dropped record on their own (drop wins

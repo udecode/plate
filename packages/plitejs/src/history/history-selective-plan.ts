@@ -15,8 +15,10 @@ import {
   getV4Steps,
 } from '../core/change/document-change';
 import { extractV4Between } from '../core/change/v4/extract';
+import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getViewLensSession } from '../core/lens-host';
+import { getCompiledEditorSchema } from '../core/plugin-registry';
 import {
   type EditorHistoryHeadRoots,
   getEditorDocumentValue,
@@ -132,6 +134,7 @@ export const resolveSelectiveEntryChange = ({
     };
   }
 
+  const gridSpec = gridSchemaSpecOf(getCompiledEditorSchema(owner));
   const rebased =
     preservedRefusal &&
     stillMissing.length === 0 &&
@@ -144,16 +147,14 @@ export const resolveSelectiveEntryChange = ({
           isSetValued,
           mode
         )
-      : rebaseSelectiveEntryToHead(
-          entries,
-          index,
-          simDoc,
-          isSetValued,
-          mode,
-          extraForward,
+      : rebaseSelectiveEntryToHead(entries, index, simDoc, isSetValued, mode, {
           effectiveForwards,
-          Boolean(preservedRefusal && stillMissing.length > 0)
-        );
+          extraForwardChanges: extraForward,
+          gridSpec,
+          hasPreservedRefusal: Boolean(
+            preservedRefusal && stillMissing.length > 0
+          ),
+        });
 
   const mergedMissing =
     stillMissing.length > 0
@@ -281,7 +282,8 @@ export const simulateSelectiveRevert = ({
             nextSimDoc,
             isSetValued,
             keptHistoryChange(editor, entry.batch.change),
-            getInternalDocumentChangeRecords(stepChange)
+            getInternalDocumentChangeRecords(stepChange),
+            gridSchemaSpecOf(getCompiledEditorSchema(owner))
           );
 
         if (!diamondCancelled) {

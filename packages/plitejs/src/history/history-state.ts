@@ -452,11 +452,15 @@ const yieldTo = <V extends Value>(
   change: DocumentChange,
   edit: DocumentChange,
   base: EditorDocumentValue<V>,
-  isSetValued?: DocumentSetPropertyResolver
+  schema?: Pick<
+    ReturnType<typeof historyReplaySchemaOf>,
+    'gridSpec' | 'isSetValued'
+  >
 ): DocumentChange => {
   const res = rebaseDocumentChange(change, edit, base, {
     bindAfter: true,
-    isSetValued,
+    gridSpec: schema?.gridSpec,
+    isSetValued: schema?.isSetValued,
     keepRecordWrites: true,
   });
 
@@ -563,12 +567,7 @@ const mapHead = <V extends Value>(
     const unsettle =
       parts?.unsettle ??
       (previousUnsettle &&
-        yieldTo(
-          previousUnsettle,
-          mapping.change,
-          batchBase,
-          replaySchema.isSetValued
-        ));
+        yieldTo(previousUnsettle, mapping.change, batchBase, replaySchema));
     const nextUnsettle = parts
       ? parts.unsettle
       : unsettle && !unsettle.empty

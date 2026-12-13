@@ -117,7 +117,7 @@ import {
   type DraftStepSource,
 } from './change/builder';
 import {
-  classifyDocumentChangeRoot,
+  classifyRootChange,
   classifyRootChangeWithRuntimeCandidates,
   type DocumentChangeRootClassification,
   getDocumentChangeAfterPaths,
@@ -166,6 +166,7 @@ import {
   type OpenToken,
   PROPERTY_SECTION_LENGTH,
 } from './change/tokens';
+import { type GridSchemaSpec, gridSchemaSpecOf } from './change/v4/grid';
 import {
   assertRecordMetaSet,
   omitUndeclaredRecordSets,
@@ -4607,7 +4608,7 @@ const createTransactionChanged = ({
 }>): EditorTransactionChanged => {
   const classifications = new Map<
     string,
-    ReturnType<typeof classifyDocumentChangeRoot>
+    ReturnType<typeof classifyRootChange>
   >();
   const changedPaths = new Map<string, readonly Path[]>();
   const removedNodes = new Map<string, readonly EditorTransactionRemoved[]>();
@@ -4647,7 +4648,7 @@ const createTransactionChanged = ({
 
     if (!rootChange) return null;
 
-    const classification = classifyDocumentChangeRoot(
+    const classification = classifyRootChange(
       rootChange,
       getIndex('before', root),
       getIndex('after', root)
@@ -5199,7 +5200,8 @@ const advanceSettlementSplit = (
   snapshot: TransactionSnapshot,
   step: DocumentChangeStep,
   settles: ApplyDocumentChangeOptions['settles'],
-  isSetValued?: DocumentSetPropertyResolver
+  isSetValued?: DocumentSetPropertyResolver,
+  gridSpec?: GridSchemaSpec | null
 ): SettlementSplit | undefined => {
   const split = snapshot.settlementSplit;
 
@@ -5232,6 +5234,7 @@ const advanceSettlementSplit = (
     // re-inserted struck leaf never takes over a leaf the update inserted.
     const rebased = rebaseDocumentChange(carried.takeBack, edit, before, {
       bindAfter: true,
+      gridSpec,
       isSetValued,
       keepEqualEdits: true,
       keepRecordWrites: true,
@@ -5474,7 +5477,8 @@ export const applyTransactionSpecDocumentChangeStep = (
     snapshot,
     step,
     options.settles,
-    (node, key, context) => schema.isSetValuedProperty(node, key, context)
+    (node, key, context) => schema.isSetValuedProperty(node, key, context),
+    gridSchemaSpecOf(getCompiledEditorSchema(editor))
   );
 
   const before = step.before as EditorDocumentValue;

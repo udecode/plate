@@ -2602,6 +2602,17 @@ export const invertDocumentChangeWithMint = (
         )
       : undefined;
 
+    const makeSnapshotInverse = (): V4Source => ({
+      after: snapBefore,
+      before: snapAfter,
+      ...(matchesBefore && v4.inverted ? {} : { inverted: true }),
+      ...(v4.isSetValued ? { isSetValued: v4.isSetValued } : {}),
+      ...(invRegSteps && invRegSteps.length > 0
+        ? { registerSteps: invRegSteps }
+        : {}),
+      kind: 'snapshot',
+    });
+
     if (mintWriteId && hasV4RecordSteps(change)) {
       const forwardSteps = matchesBefore
         ? getV4Steps(change)
@@ -2620,29 +2631,13 @@ export const invertDocumentChangeWithMint = (
             false
           );
         } catch {
-          invertedV4 = {
-            after: snapBefore,
-            before: snapAfter,
-            ...(matchesBefore && v4.inverted ? {} : { inverted: true }),
-            ...(v4.isSetValued ? { isSetValued: v4.isSetValued } : {}),
-            ...(invRegSteps && invRegSteps.length > 0
-              ? { registerSteps: invRegSteps }
-              : {}),
-            kind: 'snapshot',
-          };
+          invertedV4 = makeSnapshotInverse();
         }
+      } else {
+        invertedV4 = makeSnapshotInverse();
       }
     } else {
-      invertedV4 = {
-        after: snapBefore,
-        before: snapAfter,
-        ...(matchesBefore && v4.inverted ? {} : { inverted: true }),
-        ...(v4.isSetValued ? { isSetValued: v4.isSetValued } : {}),
-        ...(invRegSteps && invRegSteps.length > 0
-          ? { registerSteps: invRegSteps }
-          : {}),
-        kind: 'snapshot',
-      };
+      invertedV4 = makeSnapshotInverse();
     }
   } else if (
     v4.kind === 'none' &&
