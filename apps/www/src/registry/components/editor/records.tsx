@@ -1351,8 +1351,8 @@ function LedgerViewsPanel({
       <div
         aria-label="Ledger views"
         className={cn(
-          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-          view === 'table' ? 'pt-2 pb-0' : 'border-b border-border py-2'
+          'flex flex-nowrap items-center justify-between gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          view === 'table' ? 'pt-3 pb-0' : 'border-b border-border py-2.5'
         )}
         role="group"
       >
@@ -1631,7 +1631,7 @@ export function LedgerTableElement(
                   <td
                     key={summary.col}
                     className={cn(
-                      'overflow-hidden border-y border-e border-border bg-muted/40 px-2 py-2 align-middle first:border-s sm:px-2.5',
+                      'overflow-hidden border-e border-b border-border bg-muted/40 px-2 py-2 align-middle first:border-s sm:px-2.5',
                       isNumericSummary &&
                         'min-w-22 text-right whitespace-nowrap'
                     )}
