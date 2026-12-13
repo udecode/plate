@@ -548,10 +548,15 @@ const toBullets = (markdown: string) =>
 
 /** Returns the most informative sentences of `text` in their original order. */
 export function summarizeDemoText(text: string, maxSentences = 3): string[] {
-  const sentences = text
+  const candidates = text
     .split('\n')
+    .filter((line) => !/^\s*#{1,6}\s/.test(line))
     .flatMap((line) => splitSentences(extractDemoPlainText(line)))
     .filter((sentence) => sentence.split(/\s+/).length >= 4);
+  const bodySentences = candidates.filter(
+    (sentence) => /[.!?]$/.test(sentence) || sentence.split(/\s+/).length >= 6
+  );
+  const sentences = bodySentences.length > 0 ? bodySentences : candidates;
   const keywords = new Set(
     extractKeywords(text, 8).map((word) => word.toLowerCase())
   );

@@ -130,17 +130,11 @@ export const planDemoWorkspaceEdits = (
 
     if (!anchor) return { edits: [] };
 
-    const all = blocks
-      .map((block) => extractDemoPlainText(block.markdown))
-      .join('\n');
-    const [k1 = 'this plan', k2 = 'the timeline'] = extractKeywords(all, 2).map(
-      (word) => word.toLowerCase()
-    );
     const markdown = /mitigat|risk/i.test(query)
-      ? `Mitigation: give ${k1} a named owner this week and review ${k2} daily until launch.`
+      ? 'Mitigation: assign a named owner this week and review open risks daily until launch.'
       : /next steps/i.test(query)
-        ? `Next steps: confirm an owner for ${k1}, agree on a date for ${k2}, and share a short update by Friday.`
-        : `Building on this page: the next move for ${k1} is to agree on ${k2}, then share a short written update with everyone involved.`;
+        ? 'Next steps: confirm an owner, agree on a target date, and share a short update by Friday.'
+        : 'Next steps: align on the owner and target date, then share a short written update with everyone involved.';
 
     return {
       edits: [
