@@ -308,3 +308,116 @@ export function renderToolbarButtonsCatalogMarkdownFromItems(
     ...rows,
   ].join('\n');
 }
+
+const DOCS_SUBPATH_OVERRIDES: Record<string, string[]> = {
+  'agent-automations': ['platejs/ai/automations'],
+  'agent-memory': ['platejs/ai/memory'],
+  'api/core/plate-components': ['platejs/react'],
+  'api/core/plate-store': ['platejs/react'],
+  'api/dom': ['platejs/dom'],
+  'api/react-hooks': ['platejs/react'],
+  'authored-changes': ['platejs/authored', 'platejs/authored/react'],
+  'basic-blocks': ['platejs/react'],
+  'basic-marks': ['platejs/react'],
+  'block-placeholder': ['platejs/react'],
+  'code-block': ['platejs/react', 'platejs/code-block/codemirror'],
+  comment: ['platejs/comments', 'platejs/comments/react'],
+  'deep-research': ['platejs/ai/research'],
+  discussion: ['platejs/comments', 'platejs/comments/react'],
+  docx: ['platejs/docx/import', 'platejs/docx/export'],
+  equation: ['platejs/math', 'platejs/math/react'],
+  font: ['platejs/react'],
+  indent: ['platejs/react'],
+  'line-height': ['platejs/react'],
+  link: ['platejs/react'],
+  list: ['platejs/react'],
+  'live-block': ['platejs/ai/blocks'],
+  'local-sync': ['platejs/sync/local'],
+  'paragraph-borders': ['platejs/react'],
+  'slash-command': ['platejs/combobox/react'],
+  suggestion: ['platejs/authored', 'platejs/authored/react'],
+  'text-align': ['platejs/react'],
+};
+
+const DOCS_REGISTRY_OVERRIDES: Record<string, string> = {
+  equation: 'math',
+  'slash-command': 'slash',
+  'text-align': 'align',
+};
+
+const SKIP_DIRECT_REGISTRY_SLUGS = new Set(['editor']);
+
+export function summarizeDescription(
+  description: string | undefined,
+  maxLength = 120
+): string {
+  if (!description) return '';
+
+  const collapsed = description.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+
+  const sentenceMatch = /^(.+?[.!?])(?:\s|$)/.exec(collapsed);
+  const firstSentence = sentenceMatch?.[1] ?? collapsed;
+
+  if (firstSentence.length <= maxLength) return firstSentence;
+
+  return `${firstSentence.slice(0, maxLength - 3).trimEnd()}...`;
+}
+
+export function formatDocsIndexAnnotation(
+  slug: string,
+  {
+    entrypoints,
+    packageName = 'platejs',
+    registryNames,
+  }: {
+    entrypoints: ReadonlySet<string>;
+    packageName?: string;
+    registryNames?: ReadonlySet<string>;
+  }
+): string {
+  const cleanSlug = slug.replace(/^\/+|\/+$/g, '');
+  if (!cleanSlug) return '';
+
+  const parts: string[] = [];
+
+  if (packageName === 'platejs') {
+    const candidates = DOCS_SUBPATH_OVERRIDES[cleanSlug] ?? [
+      `platejs/${cleanSlug}`,
+      `platejs/${cleanSlug}/react`,
+    ];
+    const matched = candidates.filter((entry) => entrypoints.has(entry));
+
+    if (matched.length > 0) {
+      parts.push(
+        `Import from ${matched.map((entry) => `\`${entry}\``).join(' / ')}.`
+      );
+    }
+
+    if (registryNames) {
+      let uiName: string | undefined;
+
+      if (cleanSlug.startsWith('components/')) {
+        const comp = cleanSlug.slice('components/'.length);
+        if (registryNames.has(comp)) uiName = comp;
+      } else if (!SKIP_DIRECT_REGISTRY_SLUGS.has(cleanSlug)) {
+        const override = DOCS_REGISTRY_OVERRIDES[cleanSlug];
+        if (override && registryNames.has(override)) {
+          uiName = override;
+        } else if (registryNames.has(`${cleanSlug}-kit`)) {
+          uiName = `${cleanSlug}-kit`;
+        } else if (registryNames.has(cleanSlug)) {
+          uiName = cleanSlug;
+        }
+      }
+
+      if (uiName) {
+        parts.push(`Install UI: \`npx shadcn@latest add @plate/${uiName}\`.`);
+      }
+    }
+  } else if (entrypoints.has(`${packageName}/${cleanSlug}`)) {
+    parts.push(`Import from \`${packageName}/${cleanSlug}\`.`);
+  }
+
+  return parts.join(' ');
+}

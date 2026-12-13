@@ -554,3 +554,9 @@ Generic component for rendering text.
 ## Controller (`EditorController` and `EditorProvider`)
 
 Wrap shared toolbars, panels, and multiple `<EditorRoot>` instances in `EditorController` (`platejs/react`) so `useEditor()` and `useOptionalEditor()` follow the last focused or pressed view (falling back to the first mounted `primary` view; set `primary={false}` on secondary roots). Use `EditorProvider` (`editor: Editor | null`) to bind a popover or portal to a captured editor target without creating an editable view. See [Editor Context](/docs/api/core/plate-store) for store subscriptions.
+
+## Exports
+
+<ApiReference entrypoint="platejs" symbols={['createEditor', 'createBranch', 'definePlugin', 'defineCommand', 'defineEffect', 'defineStateField', 'definePluginPoint', 'definePluginCompartment', 'defineEditorSchema', 'defineIndex', 'defineLens', 'defineTrigger', 'defineUpdateAnnotation', 'commitOrigin', 'isEditor', 'isEditorBranch']} />
+
+<ApiReference entrypoint="platejs/react" symbols={['EditorController', 'EditorProvider', 'useCreateEditor']} />

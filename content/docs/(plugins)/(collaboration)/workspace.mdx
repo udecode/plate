@@ -797,30 +797,35 @@ Key federated mount contracts:
 
 ## API Reference
 
-### Entrypoints
+### Core and React exports
 
-| Entrypoint | Exports |
+<ApiReference entrypoint="platejs/workspace" runtimeOnly />
+
+<ApiReference entrypoint="platejs/workspace/react" runtimeOnly />
+
+<ApiReference entrypoint="platejs/workspace/local" runtimeOnly />
+
+### Additional workspace subpaths
+
+| Subpath | Role |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `DEFAULT_CLOUD_SAFE_POLICY`, `WorkspaceError` |
-| `platejs/workspace/local` | `openWorkspace`, `attachWorkspaceCoordinator`, `coordinatedWorkspaceTransport` |
-| `platejs/workspace/history` | `createWorkspaceBranch`, `createWorkspaceUndoManager`, `createWorkspaceCheckpoints`, `createDocumentCheckpoints` |
-| `platejs/workspace/multibuffer` | `createMultiBuffer`, `WORKSPACE_MULTIBUFFER_ORIGIN` |
-| `platejs/workspace/skeleton` | `openDocumentSkeleton`, `extractDocumentSkeleton` |
-| `platejs/workspace/fs` | `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `rebindDocumentIds`, `mintRandomElementId` |
-| `platejs/workspace/transclusion` | `createWorkspaceTransclusion`, `attachTransclusionPortal`, `detachTransclusionPortal`, `flattenTransclusions`, `isTransclusionEditorMutable`, `validateTransclusionGraph` |
-| `platejs/workspace/search` | `searchWorkspace`, `replaceInWorkspace`, `createSkeletonSearchCursor`, `createWorkspaceSearchMultiBuffer`, `SearchRevisionMismatchError` |
-| `platejs/workspace/context` | `packWorkspaceContext`, `rankWorkspaceGraph`, `applyWorkspacePatch` |
-| `platejs/workspace/diagnostics` | `connectWorkspaceDiagnostics`, `applyWorkspaceDiagnosticActions`, `locateMultiBufferDiagnostic`, `createMultiBufferDiagnosticDecorationSource` |
-| `platejs/workspace/blobs` | `createBlobStore`, `createBlobUploadHandler`, `createBlobUrlCache`, `fileSystemBlobStorageAdapter`, `createMemoryBlobRemote`, `scanDocumentBlobRefs`, `collectWorkspaceBlobGarbage`, `syncWorkspaceBlobs`, `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, `parseBlobHash`, `sniffSafeBlobMimeType`, `deriveBlobSlotId`, `createSha256Hasher`, `BLOB_INLINE_THRESHOLD_BYTES`, `DEFAULT_BLOB_CHUNK_BYTES`, `MIN_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_INDEX`, `BlobStoreError` |
-| `platejs/workspace/branch-inbox` | `buildBranchFolderTree`, `evaluateBranchWriteSet`, `applyFileDisposition`, `decideAllBranchFiles`, `reconcileBranchFilePins`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`, `countDocumentTextReplacements`, `planWorkspaceRefactor` |
-| `platejs/workspace/document-tabs` | `extractDocumentTabs`, `projectTabDocument`, `planSplitDocumentIntoTabs`, `canReparentTab`, `resolveTabAncestry`, `collectTabSubtreeIds`, `isDocumentTabRoot`, `toDocumentTabRootKey`, `parseDocumentTabIdFromRoot`, `formatTabUrl`, `parseTabIdFromUrl`, `rewriteCrossTabLinksInNodes`, `buildTabBundlePath`, `buildZipArchive` |
-| `platejs/workspace/gitsync` | `parseGitSourceDocument`, `patchGitSourceDocument`, `parseFrontmatterFields`, `patchFrontmatterRaw`, `computeUnifiedDiff`, `detectGitSyncConflicts`, `extractMarkdownLinksAndHeadings`, `extractMarkdownSections`, `validateRepoLinks`, `extractRfcChecklists`, `computeRfcReadiness`, `patchChecklistItem`, `inspectFrontmatterVisibility`, `detectSourceRedactionViolations`, `scanGitContentSecrets`, `sha256HexSync` |
-| `platejs/workspace/migrator` | `migrateWorkspace`, `migrateNormalizedWorkspace`, `detectMigrationSource`, `readMigrationArchiveSafe`, `exportMigratedVaultZip`, `buildDeterministicZipArchive`, `parseStrictFrontmatterLocal`, `emitStrictFrontmatter`, `classifyFrontmatterCloudSafeStrict`, `applyCloudSafeFrontmatterTag`, `scanMigrationDlpMatches`, `redactDlpText`, `classifyUrlSafety`, `parseCsvTable`, `sanitizeCsvExportCell`, `WorkspaceMigrationError` |
-| `platejs/workspace/query` | `createWorkspaceQueryStore`, `compileFts5Query`, `compileShapeFilterToSql`, `compileRecordFilterToSql`, `evaluateRecordFilter`, `extractDocumentBodyText`, `WorkspaceQueryError` |
-| `platejs/workspace/react` | `WorkspaceProvider`, `useWorkspace`, `useDocHandle`, `useWorkspaceGraph`, `useWorkspaceIndex`, `useWorkspaceShape` |
-| `platejs/workspace/server` | `createWorkspaceSyncServer`, `loopbackWorkspaceTransport`, `loopbackWorkspaceMuxDial`, `multiplexWorkspaceSocket`, `memoryWorkspaceStorage` |
-| `platejs/workspace/supertags` | `resolveSupertagRegistry`, `resolveEffectiveDocSchema`, `expandSupertagDescendants`, `extractSupertagDocumentState`, `extractInlinePropertiesFromNodes`, `evaluateDocumentAgainstSchemas`, `parseSupertagBaseYaml`, `compileSupertagBaseToShapeFilter`, `deriveSupertagGeneratedColumns`, `evaluateSupertagBaseView`, `planSupertagCellPatch`, `evaluateInlineFormula`, `evaluateWorkspaceButtonDisabled`, `planWorkspaceButtonExecution`, `redactSupertagDocumentForViewer`, `redactEditorDocumentForViewer` |
-| `platejs/workspace/synced-block` | `extractSyncedBlockIds`, `extractSyncedEdges`, `extractSyncedSubgraph`, `validateSyncedGraph`, `toSyncedRootKey`, `parseSyncedRootKey`, `buildComponentStateRoot`, `extractComponentStateFromRoot`, `inspectComponentStateNodes`, `createVotingTableData`, `applyVoteMutation`, `summarizeVotingTable`, `createStatusTrackerData`, `applyStatusTrackerMutation`, `summarizeStatusTracker`, `findWorkspaceUnlinkedMentions`, `rankUnlinkedMentionCandidates`, `parseSyncedDocUrl` |
+| `platejs/workspace/blobs` | Content-addressed blob store, upload handlers, garbage collection, and blob URI codecs. |
+| `platejs/workspace/branch-inbox` | Multi-document branch review folder trees, write-set policy evaluation, and comment triage. |
+| `platejs/workspace/context` | Workspace graph ranking, context packing, and batch patches. |
+| `platejs/workspace/diagnostics` | Workspace and MultiBuffer diagnostic aggregation and decorations. |
+| `platejs/workspace/document-tabs` | Nested document tabs, subtree projection, cross-tab link rewrites, and bundle export. |
+| `platejs/workspace/fs` | Markdown vault filesystem bridge, folder authority lock, and CloudSafe receipts. |
+| `platejs/workspace/gitsync` | Diff-minimal `.md`/`.mdx` Git sync, RFC checklists, and secret scanning. |
+| `platejs/workspace/history` | Workspace branches, cross-doc undo manager, and checkpoints. |
+| `platejs/workspace/migrator` | Notion, Obsidian, Logseq, Evernote, Confluence, and DOCX vault migration. |
+| `platejs/workspace/multibuffer` | Multi-document live excerpt buffers (`createMultiBuffer`). |
+| `platejs/workspace/query` | Local SQLite FTS5, shape filter, and record query store. |
+| `platejs/workspace/search` | Workspace search, skeleton cursors, and atomic multi-doc replace. |
+| `platejs/workspace/server` | Workspace sync server, multiplexed sockets, and loopback transports. |
+| `platejs/workspace/skeleton` | Lightweight document skeleton extraction without opening full editors. |
+| `platejs/workspace/supertags` | Supertag schemas, YAML Base views, formulas, and viewer redaction. |
+| `platejs/workspace/synced-block` | Two-way synced blocks, Loop components, voting/status state, and unlinked mentions. |
+| `platejs/workspace/transclusion` | Live and flattened cross-document transclusion portals with cycle checks. |
 
 ### `defineWorkspaceIndex` forms
 

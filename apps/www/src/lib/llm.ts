@@ -20,11 +20,16 @@ import {
 } from './docs-nav-metadata';
 import { getDocsSidebar, resolveDocsDescription } from './docs-page-tree';
 import {
+  getApiReferenceEntrypoints,
   renderApiReferenceMarkdown,
   renderComponentPropsMarkdown,
   renderSpecListMarkdown,
 } from './docs-reference';
-import { renderToolbarButtonsCatalogMarkdownFromItems } from './docs-reference-markdown';
+import {
+  formatDocsIndexAnnotation,
+  renderToolbarButtonsCatalogMarkdownFromItems,
+  summarizeDescription,
+} from './docs-reference-markdown';
 import { hasComponentDocsPage } from './docs-routes';
 import { isMainDocsHref } from './docs-sidebar';
 import { PLATE_DEFAULT_REGISTRY_STYLE } from './plate-registry-styles';
@@ -494,18 +499,33 @@ export async function getSectionBundleMarkdown({
   return [...headerLines, chunks.join('\n\n---\n\n')].join('\n');
 }
 
-const DOCS_LINK_REGEX = /(\[[^\]]+\]\((\/docs(?:\/[^)#\s]*)?)\))/g;
+const DOCS_LINK_LINE_REGEX =
+  /^(\s*-\s+\[[^\]]+\]\((\/docs(?:\/[^)#\s]*)?)\))(.*)$/gm;
 const TRAILING_SLASHES_REGEX = /\/+$/;
 
-function appendMarkdownHints(indexBlock: string) {
+function enrichIndexBlock(indexBlock: string, locale: 'cn' | 'en' = 'en') {
+  const entrypoints = getApiReferenceEntrypoints();
+
   return indexBlock.replace(
-    DOCS_LINK_REGEX,
-    (full, _link: string, rawPath: string) => {
+    DOCS_LINK_LINE_REGEX,
+    (full, linkPart: string, rawPath: string, trailing: string) => {
       const normalized = rawPath.replace(TRAILING_SLASHES_REGEX, '');
 
       if (!normalized || normalized.endsWith('.md')) return full;
 
-      return `${full} ([.md](${normalized}.md))`;
+      const slug =
+        normalized === '/docs' ? '' : normalized.replace(/^\/docs\//, '');
+      const existingDesc = trailing.replace(/^\s*:\s*/, '').trim();
+      const desc = summarizeDescription(
+        existingDesc || resolveDocsDescription(normalized, locale)
+      );
+      const annotation = formatDocsIndexAnnotation(slug, {
+        entrypoints,
+        registryNames: PUBLISHED_REGISTRY_NAMES,
+      });
+      const detail = [desc, annotation].filter(Boolean).join(' ');
+
+      return `${linkPart} ([.md](${normalized}.md))${detail ? `: ${detail}` : ''}`;
     }
   );
 }
@@ -521,6 +541,7 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
   llmSource: LoaderOutput<C>,
   lang = 'en'
 ) {
+  const locale = lang === 'cn' ? 'cn' : 'en';
   const formatter = llms(llmSource);
   const pageTree = llmSource.getPageTree(lang);
   const title = typeof pageTree.name === 'string' ? pageTree.name : 'Docs';
@@ -529,7 +550,7 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '',
     '> Package: `platejs` | Copied UI: `npx shadcn@latest add @plate/<name>` | Skill: `npx skills add udecode/plate --skill plate` | Local docs: `node_modules/platejs/dist/docs/llms.txt`',
     '',
-    'Full page Markdown is available at each `.md` URL or with `Accept: text/markdown`.',
+    'Read this index once, then open only the `.md` pages your task needs (append `.md` to any `/docs/<path>` URL or send `Accept: text/markdown`).',
     '',
     '## Core Loop',
     '',
@@ -546,6 +567,12 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '}',
     '```',
     '',
+    '## Conventions',
+    '',
+    '- **Single package:** Import core APIs from `platejs`, React runtime from `platejs/react`, static SSR from `platejs/static`, and feature subpaths from `platejs/<feature>` (or `platejs/<feature>/react`).',
+    '- **Copied UI:** Install editor UI and kits with `npx shadcn@latest add @plate/<name>` so markup, icons, and Tailwind styles live in your app.',
+    '- **Version-locked local docs:** Inside an app with `platejs` installed, read `node_modules/platejs/dist/docs/llms.txt` and `node_modules/platejs/dist/skills/plate/SKILL.md`.',
+    '',
     '## Section Bundles',
     '',
     '- [Agents bundle](/llms-agents.txt): Agent setup, skills, and MCP server in one file',
@@ -561,11 +588,16 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     lines.push(`> ${pageTree.description.trim()}`, '');
   }
 
+  const listedUiNames = new Set<string>();
   for (const child of stripNestedRootNodes(pageTree.children)) {
-    lines.push(appendMarkdownHints(formatter.indexNode(child, lang)));
+    const block = enrichIndexBlock(formatter.indexNode(child, lang), locale);
+    for (const match of block.matchAll(/@plate\/([a-z0-9-]+)/g)) {
+      listedUiNames.add(match[1]);
+    }
+    lines.push(block);
   }
 
-  const proRoot = getDocsSidebar(lang === 'cn' ? 'cn' : 'en').nested.find(
+  const proRoot = getDocsSidebar(locale).nested.find(
     (root) => root.href === '/docs/pro'
   );
 
@@ -585,7 +617,8 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
           (lang === 'cn' ? item.titleCn : undefined) ||
           item.title ||
           normalized;
-        const description = item.description ? `: ${item.description}` : '';
+        const summary = summarizeDescription(item.description);
+        const description = summary ? `: ${summary}` : '';
 
         sectionItems.push(
           `  - [${label}](${normalized}) ([.md](${normalized}.md))${description}`
@@ -606,15 +639,29 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     }
   }
 
-  const componentLines = [...COMPONENT_DOCS_BY_NAME.values()]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map(
+  const extraComponentLines = [...COMPONENT_DOCS_BY_NAME.values()]
+    .filter(
       (item) =>
-        `- [${item.title || item.name}](/docs/components/${item.name}) ([.md](/docs/components/${item.name}.md)): \`npx shadcn@latest add @plate/${item.name}\`${item.description ? ` - ${item.description}` : ''}`
-    );
+        !listedUiNames.has(item.name) &&
+        !item.name.endsWith('-toolbar-button') &&
+        !item.name.endsWith('-static')
+    )
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((item) => {
+      const summary = summarizeDescription(item.description, 80);
 
-  if (componentLines.length > 0) {
-    lines.push('', '## Copied UI Components', '', ...componentLines);
+      return `- [\`${item.name}\`](/docs/components/${item.name}.md)${summary ? `: ${summary}` : ''}`;
+    });
+
+  if (extraComponentLines.length > 0) {
+    lines.push(
+      '',
+      '## Copied UI Components',
+      '',
+      `Install any item below (or any UI Primitive above) with \`npx shadcn@latest add @plate/<name>\` (for example \`npx shadcn@latest add @plate/editor\`). Full registry index: ${PLATE_REGISTRY_URL}/registry.json. Toolbar buttons: [Toolbar Buttons](/docs/components/toolbar-buttons.md). Zero-JS server renderers use \`@plate/<name>-static\`.`,
+      '',
+      ...extraComponentLines
+    );
   }
 
   return lines.join('\n');

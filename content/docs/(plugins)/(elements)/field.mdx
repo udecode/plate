@@ -665,28 +665,15 @@ Plain text, through `serializePlainText` from `platejs`, writes the same text as
 
 ## API Reference
 
-| API | Package | Use |
-|-----|---------|-----|
-| `BaseFieldPlugin` | `platejs/field` | Headless inline void field plugin. |
-| `FieldPlugin` | `platejs/field/react` | React field plugin. |
-| `tx.plugin(BaseFieldPlugin).insert(settings, options?)` | `BaseFieldPlugin` update | Inserts a field and returns its `fieldId`. |
-| `tx.plugin(BaseFieldPlugin).update(fieldId, patch)` | `BaseFieldPlugin` update | Changes a field's settings or value, and writes a value to every field of its role and name. |
-| `editor.plugin(BaseFieldPlugin).read.field(fieldId)` | `BaseFieldPlugin` read | The field that holds an id, with its problems and whether it applies, or `null`. |
-| `editor.plugin(BaseFieldPlugin).read.fields()` | `BaseFieldPlugin` read | Every field in reading order, with its problems and whether it applies. |
-| `editor.plugin(BaseFieldPlugin).read.conditionTargets(fieldId)` | `BaseFieldPlugin` read | Fields that a condition test on `fieldId` may target without closing a loop, plus targets the condition already names, in document order. |
-| `editor.plugin(BaseFieldPlugin).read.submission(role)` | `BaseFieldPlugin` read | The values of one role's fields, keyed by `fieldId`, to pass to `applyFieldValues`. |
-| `fillRole` | `BaseFieldPlugin` state | The role this editor fills as, or `null` while authoring. Set it through `initialState` or `editor.plugin(FieldPlugin).store.set`. |
-| `useFieldRead(fieldId)` | `platejs/field/react` | Reads one field, its problems, whether it applies, and its live editor access state (`locked`, `waitsForReview`), rendering again only when any of them changes. |
-| `applyFieldValues(template, submissions, options?)` | `platejs/field` | Checks each role's answers against the template, and returns the filled document with `pending` or the refusals. |
-| `fieldSubmission(template, role, values, options?)` | `platejs/field` | Builds one role's submission, keyed by `fieldId`, from a record keyed by field name. |
-| `startFieldValues(template, submissions, start, options?)` | `platejs/field` | Checks the submissions, and returns the document a role starts filling from with `pending`, or the refusals. |
-| `readFields(document, options?)` | `platejs/field` | Reads every well-formed field from a saved template or document without creating an editor, each as a `FieldRead`. |
-| `readFieldAnswers(document, options?)` | `platejs/field` | Reads a saved document's answers by role and name, each as a `FieldAnswer`. |
-| `fitsField(field, value)` | `platejs/field` | Whether a value fits a field's kind, options and `max`. |
-| `fillsField(field, value)` | `platejs/field` | Whether a value is a filled answer for a field. |
-| `FIELD_TESTS` | `platejs/field` | The tests a condition may use on each kind. |
-| `FieldAccess` | `platejs/field/react` | Live editor access state (`locked`, `waitsForReview`) returned alongside `FieldRead` by `useFieldRead`. |
-| `FieldElement`, `FieldSettings`, `FieldPatch`, `FieldRead`, `FieldCondition`, `FieldConditionTest`, `FieldProblem`, `FieldKind`, `FieldTest`, `FieldValue`, `FieldOption`, `FieldSubmission`, `FieldRefusal`, `FieldApplyResult`, `FieldAnswer` | `platejs/field` | Field types. |
+<ApiReference entrypoint="platejs/field" runtimeOnly />
+
+<ApiReference entrypoint="platejs/field/react" runtimeOnly />
+
+### Plugin methods and state
+
+- **Update:** `tx.plugin(BaseFieldPlugin).insert(settings, options?)` inserts a field and returns its `fieldId`; `tx.plugin(BaseFieldPlugin).update(fieldId, patch)` updates settings or syncs a value across matching role and name fields.
+- **Read:** `editor.plugin(BaseFieldPlugin).read` exposes `field(fieldId)`, `fields()`, `conditionTargets(fieldId)`, and `submission(role)`.
+- **State:** `fillRole` (`string | null`, default `null` while authoring) configures the active filling role via `initialState` or `editor.plugin(FieldPlugin).store.set`.
 
 ## Pro and Business
 

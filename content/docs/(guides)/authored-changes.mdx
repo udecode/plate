@@ -436,55 +436,24 @@ See [Sync](/docs/sync) for setup.
 
 ## API Reference
 
-### `AuthoredPlugin`
+### Headless exports (`platejs/authored`)
 
-Import `AuthoredPlugin` from `platejs/authored` for headless editors, or `AuthoredReactPlugin` from `platejs/authored/react` for mounted React views. `AuthoredPlugin` records each change as the author of the view that writes it, else as the Plate editor's `userId`, or as the local user, `'local'`, when the editor has none. It takes no options. `AIPlugin` and `createEditorAgent` use `AuthoredPlugin` when installed to land suggestions through a `propose-only` view, and `AuthoredReactPlugin` adds React pointer interaction and view state on top of it.
+<ApiReference entrypoint="platejs/authored" runtimeOnly />
 
-### Transaction, reads, and updates
+### React exports (`platejs/authored/react`)
 
-After `const authored = editor.plugin(AuthoredPlugin)`, use these methods:
+<ApiReference entrypoint="platejs/authored/react" runtimeOnly />
 
-| Surface                                    | Purpose                                                                                |
-| ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `tx.authored.propose(options?)`            | Record the transaction's writes as a proposal; `{ changeId?, data? }` names or extends a change and attaches JSON metadata. |
-| `authored.read.view()`                     | Read this view's `{ intent }` or `{ preview }`.                                        |
-| `authored.read.change(id)`                 | Read one pending change, or `null`.                                                    |
-| `authored.read.details(id)`                | Read one change with its semantic parts, or `null`.                                    |
-| `authored.read.changes(query?)`            | Read a page of pending changes in document order.                                      |
-| `authored.read.groups(query?)`             | Read summaries of pending cards in document order, optionally filtered by `{ at?, authorId? }`. |
-| `authored.read.groupOf(changeId)`          | Read the card that holds a change, or `null`.                                          |
-| `authored.read.groupMembers(groupId)`      | Read a card's current member IDs and active incarnations without building review parts, or `null`. |
-| `authored.read.groupDetails(changeId, options?)` | Read a card's changes and parts as a review card shows them, or `null`.          |
-| `authored.read.outcome(id, incarnation?)`  | Read whether a change (or specific incarnation) is pending, accepted, rejected or `'contested'`, or `null` when it left with no verdict. |
-| `authored.read.gridLocked(node)`           | Read whether a table waits as a suggested deletion or holds a pending row, column, or format suggestion. |
-| `authored.read.reviewOf(node)`             | Read a stored node's pending marks and the accepted values of the properties they format. |
-| `authored.update.decide(decision)`         | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`; pass `cascade: true` on `at`, `changes`, or `groups` to include required same-author dependencies atomically. |
-| `authored.update.withdraw(changes)`        | Remove the writing view's author's own pending changes and record no decision.         |
-| `authored.api.proposeComparison(input)`    | Publish a validated comparison or selected groups as one proposal (`granularity: 'document'`) or one per changed top-level block (`granularity: 'block'`); accepts optional `data`. |
-| `authored.api.setView(view)`               | Change the policy on this exact view.                                                  |
-| `authored.api.subscribeChanges(listener)`  | Receive one shared delta for each commit that changes the review.                      |
-| `authored.api.subscribeRefusals(listener)` | Receive each proposal write or view switch the editor refused.                         |
+### Plugin methods (`editor.plugin(AuthoredPlugin)`)
 
-`subscribeChanges` passes `{ blocks, changed, groups, removed }`: the top-level blocks of the view whose cards or changes may read differently, the changes that began or whose revision changed, the cards whose summary changed, began, or ended, and the changes no longer pending. `blocks` names each block a change reached or left and each block holding a change whose card ID changed; under a preview, they are the blocks it shows. A change to a card's summary alone names no block, so a block's copy of a card's `changeCount` or `revision` can trail until it reads again. It is a low-level integration hook; React review UI uses `useAuthoredGroups(query?)` and `useActiveAuthored()` from `platejs/authored/react` instead.
+| Surface | Methods |
+| --- | --- |
+| Transaction | `tx.authored.propose({ changeId?, data? })` records writes as a proposal. |
+| Reads | `read.view()`, `read.change(id)`, `read.details(id)`, `read.changes(query?)`, `read.groups(query?)`, `read.groupOf(changeId)`, `read.groupMembers(groupId)`, `read.groupDetails(changeId, options?)`, `read.outcome(id, incarnation?)`, `read.gridLocked(node)`, `read.reviewOf(node)` |
+| Updates | `update.decide(decision)` (supports `cascade: true` on `at`, `changes`, or `groups`), `update.withdraw(changes)` |
+| API and subscriptions | `api.proposeComparison(input)`, `api.setView(view)`, `api.subscribeChanges(listener)`, `api.subscribeRefusals(listener)` |
 
-### Types and format helper
-
-`platejs/authored` exports `AuthoredPlugin`, `isAuthoredRefusal`,
-`suggestionColorOf`, `AUTHORED_COLOR_COUNT`, `AuthoredPlaceError`, the change,
-card, query, page, delta, decision, result, comparison-import result, and
-outcome types, and `projectAuthoredDocument`.
-
-`projectAuthoredDocument(document, { projection })` returns
-`{ ok, document, diagnostics, pending }` for an `accepted` or `proposed`
-projection. It is a pure document operation: it does not construct, activate, or
-subscribe an editor runtime. Pass `editor` as well to complete the result with
-that editor's schema, so a container a decision empties gets its default
-content. With `editor`, a document with pending changes returns an
-`AuthoredProjectionRefusal` instead under a schema whose generated properties a
-`propose` view refuses, with the code `authored-generated-values`. It also
-returns one, with the code `authored-uncovered`, when the projection builds an
-element that needs a generated value and the document stores no spare block for
-it, such as a document another tool wrote.
+React review UI uses `useAuthoredGroups(query?)` and `useActiveAuthored()` from `platejs/authored/react`. For pure server or export projections without constructing an editor, call `projectAuthoredDocument(document, { projection })` (optionally passing `editor` to apply schema defaults; returns `AuthoredProjectionRefusal` with `'authored-generated-values'` or `'authored-uncovered'` when a schema requires generated values).
 
 ## Pro and Business
 

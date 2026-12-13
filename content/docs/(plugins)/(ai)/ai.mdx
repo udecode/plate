@@ -887,91 +887,31 @@ Key runtime contracts:
 
 ## API Reference
 
-### `AIPlugin`
+### Headless exports (`platejs/ai`)
 
-React plugin from `platejs/ai/react` holding inline AI menu visibility and active streaming draft state.
+<ApiReference entrypoint="platejs/ai" runtimeOnly />
 
-**Options**
+### React exports (`platejs/ai/react`)
 
-| Name | Type | Description |
-| --- | --- | --- |
-| `anchorKey` | `NodeKey \| null` | Block node key anchoring the menu and detached preview. |
-| `authorId` | `string` | Default author ID passed to `start()` when omitted. Defaults to `'ai'`. |
-| `changeId` | `string \| null` | Pending authored change ID when `mode` is `'suggestion'`. |
-| `draftNodes` | `Value` | Current parsed preview nodes for detached drafts. |
-| `error` | `string \| null` | Latest error or refusal message shown in the menu. |
-| `mode` | `AIDraftMode \| null` | Active session mode: `'detached'`, `'suggestion'`, or `null`. |
-| `open` | `boolean` | Whether the inline AI menu is open. Defaults to `false`. |
-| `status` | `AIPluginStatus` | Lifecycle status: `'idle'`, `'streaming'`, or `'reviewing'`. |
+<ApiReference entrypoint="platejs/ai/react" runtimeOnly />
+
+### `AIPlugin` store and methods
+
+`AIPlugin` (`platejs/ai/react`) stores `anchorKey`, `authorId` (default `'ai'`), `changeId`, `draftNodes`, `error`, `mode` (`'detached' | 'suggestion' | null`), `open` (default `false`), and `status` (`'idle' | 'streaming' | 'reviewing'`).
 
 Access commands through `const ai = editor.plugin(AIPlugin)`:
 
 | Method | Purpose |
 | --- | --- |
-| `ai.api.show()` | Open the menu on a writable view and capture `anchorKey`. Returns `boolean`. |
-| `ai.api.hide()` | Close the menu, discard any unaccepted draft or suggestion, and reset store state. |
-| `ai.api.start(options)` | Start a fresh draft session on the invoking root and set `status: 'streaming'` synchronously. |
-| `ai.api.push(delta)` / `ai.api.set(markdown)` | Append a Markdown delta or replace accumulated Markdown in the active session. |
-| `ai.api.pushTableCell(record)` | Apply one framed `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
-| `ai.api.finish()` / `ai.api.stop()` | Finalize or halt the stream and transition to `'reviewing'` when output remains. |
-| `ai.api.apply(options?)` | Commit a detached draft (`mode` set to `'insert-below'` or `'replace'`) and close on `'applied'`. |
-| `ai.api.accept()` / `ai.api.reject()` | Accept or reject the active pending suggestion and close on `'applied'`. |
-| `ai.api.discard()` | Drop the active draft or suggestion while keeping the menu open. |
-| `ai.api.setError(message)` | Store or clear an error message and release `'streaming'` status if active. |
-| `ai.api.findCommentRange(match)` | Locate a `{ content, blockRef? }` quote range inside the session's captured selection. |
-| `ai.api.reset()` | Dispose the session, discard unaccepted output, and reset all store fields. |
-
-### `useEditorAgent`
-
-React hook from `platejs/ai/react` that memoizes a `createEditorAgent` instance bound to the active editor and disposes it on unmount.
-
-**Parameters**
-
-| Name | Type | Description |
-| --- | --- | --- |
-| `options` | `EditorAgentOptions` | Agent `access` (`'suggest'` or `'edit'`), identity `authorId`, visibility `filter`, authorization `allow`, `allowRemoteMediaUrl`, `comments`, `debug`, `editorId`, `idempotencyStore`, `ink`, `onTrace`, and `prefix`. |
-
-### `useWebMCP`
-
-React hook from `platejs/ai/react` that registers an `EditorAgent` with one or more WebMCP contexts while mounted and `enabled !== false`.
-
-**Parameters**
-
-| Name | Type | Description |
-| --- | --- | --- |
-| `agent` | `EditorAgent \| null \| undefined` | Agent returned by `useEditorAgent` or `createEditorAgent`. |
-| `options` | `UseWebMCPOptions` | Required `allow` callback plus optional `enabled`, `exposedTo`, `modelContext`, and `onError`. |
-
-### `getEditorTools`, `createEditorAgent`, `createSyncServerAgent`, and `registerEditorTools`
-
-Headless exports from `platejs/ai`:
-
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` builds the JSON Schema tool list (`access` defaults to `'suggest'`, `prefix` defaults to `'editor'`, and `comments` and `ink` default to `false`).
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` executes those tools serially against `editor` with required `authorId` and `lens` (optional when `editor` is already a lens-confined `EditorView`), optional `budget?: MutationBudget`, and optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
-- `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` executes those tools against an authoritative sync server room (`server.run`) under a fixed `{ access, actor: authorId, decide: false }` grant (`access` defaults to `'suggest'`; `comments` is always `false`) with optional `onTrace?: (event: EditorAgentTraceEvent) => void`.
-- `AIVisibilityLens` accepts `'allow-all'` or an `EditorLens` created with `defineLens` or `composeLenses` (supporting per-stage `prepare`, `roots.allow`, `blocks.where`, recursive `elements.where`, and `text.mask`).
-- `EditorAgentTraceEvent` is the structured lifecycle trace payload (`'running' | 'done' | 'denied' | 'error'`) emitted by `onTrace`.
-- `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` registers the agent on `document.modelContext`, `navigator.modelContext`, or explicit `modelContext` targets (no-op on SSR) and returns an idempotent teardown function.
-
-### Locked context helpers
-
-Headless exports from `platejs/ai` for client-side selection serialization around locked blocks:
-
-- `LOCKED_BLOCK_PLACEHOLDER_TAG`: Constant `'Locked'` used in `<Locked ref="lN" />` placeholders.
-- `hasEditableAISelection(editor, refs?)`: Returns `true` when at least one visible, writable block or table cell is selected.
-- `serializeAIEditContext(editor, { lens, lockedBlocks? })`: Returns `{ lockedContext, markdown, refs }` for multi-block edits.
-- `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers? })`: Serializes the visible selection without mutating the editor.
-
-### Workspace context and patch protocol
-
-Headless exports from `platejs/ai` for transport-agnostic context serialization, record hydration, and block-addressed edit patches:
-
-- `serializeAIWorkspaceContext(editor, options: SerializeAIWorkspaceContextOptions): AIWorkspaceContext` serializes lens-confined blocks (`lens`, optional `blockIds`, `blocks`, `cursor`, `includeSelection`, `limit`, `maxChars`, `offset`, `outline`, `recordProviders`) into `{ blocks, more, nextCursor, recordRefs, revision, selection, truncated }`.
-- `resolveAIContextRecords(refs, providers, options?: ResolveAIContextRecordsOptions): Promise<readonly AIContextRecord[]>` deduplicates `AIContextRecordRef` entries, matches each `provider.kind`, enforces `maxRecords` (default `50`), and honors `signal?: AbortSignal`.
-- `getAIEditPatchSchema(options?: { blocks? }): Readonly<Record<string, unknown>>` returns the JSON Schema (`{ patches, reason? }`, `minItems: 1`, `maxItems: 50`, `additionalProperties: false`) aligned with `editor_edit`.
-- `parseAIEditPatches(input, blocks?): ParseAIEditPatchesResult` parses untrusted model output into frozen `AIEditPatch[]` (`replace`, `insert_before`, `insert_after`, `delete`, text diff, or registered custom `block` adapter payloads) with zero external schema dependencies.
-- `applyAIEditPatches(editor, patches, options: ApplyAIEditPatchesOptions): EditorWriteReceipt` validates and commits a patch batch atomically (`authorId` and `lens` required unless `editor` is already lens-confined; `access` and `delivery` default to `'suggest'`).
-- `commitAIEditBranch(target, branch, options: CommitAIEditBranchOptions): EditorWriteReceipt` verifies `expectedRevisions` and lock policy against `target`, merges a staged `EditorBranch` via `branch.merge({ proposal })`, and builds a landed `EditorWriteReceipt` with target block revisions and `changeId`.
+| `ai.api.show()` / `ai.api.hide()` | Open the menu (capturing `anchorKey`) or close it and discard unaccepted drafts. |
+| `ai.api.start(options)` | Start a draft session on the invoking root with `status: 'streaming'`. |
+| `ai.api.push(delta)` / `ai.api.set(markdown)` | Append a Markdown delta or replace accumulated Markdown. |
+| `ai.api.pushTableCell(record)` | Apply one `{ ref, markdown }` replacement against the session `tableCells` allowlist. |
+| `ai.api.finish()` / `ai.api.stop()` | Finalize or halt streaming and enter `'reviewing'` when output remains. |
+| `ai.api.apply(options?)` | Commit a detached draft (`'insert-below'` or `'replace'`) and close on `'applied'`. |
+| `ai.api.accept()` / `ai.api.reject()` / `ai.api.discard()` | Accept, reject, or discard the active draft or suggestion. |
+| `ai.api.setError(message)` / `ai.api.reset()` | Store or clear an error, or dispose the session and reset all store fields. |
+| `ai.api.findCommentRange(match)` | Locate a `{ content, blockRef? }` quote range inside the captured selection. |
 
 ## Customization
 

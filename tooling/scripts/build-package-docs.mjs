@@ -17,10 +17,12 @@ import { listDocPages, readRegistryItems } from './docs-sources.mjs';
 const { replaceComponentTags, replaceMdxPrimitives, replaceReferenceTags } =
   await import('../../apps/www/src/lib/docs-markdown.ts');
 const {
+  formatDocsIndexAnnotation,
   renderApiReferenceMarkdownFromSymbols,
   renderComponentPropsMarkdownFromExports,
   renderSpecListMarkdownFromDomain,
   renderToolbarButtonsCatalogMarkdownFromItems,
+  summarizeDescription,
 } = await import('../../apps/www/src/lib/docs-reference-markdown.ts');
 const { getAppPreviewMetadata } =
   await import('../../apps/www/src/previews/manifest.ts');
@@ -59,32 +61,121 @@ export function listPlateSkillFiles(root = ROOT) {
 export const docsIndexHeading = ({ name, version }) =>
   `# ${name === 'plitejs' ? 'Plite' : 'Plate'} docs for ${name}@${version}`;
 
-export function renderDocsIndex(packageJson, pages) {
+const PLATE_CORE_LOOP = `## Core Loop
+
+\`\`\`tsx
+import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
+import { BasicBlocksKit } from '@/components/editor/basic-blocks';
+
+export function MyEditor() {
+  const editor = useCreateEditor({
+    initialValue: [{ children: [{ text: 'Hello Plate.' }], type: 'paragraph' }],
+    plugins: [...BasicBlocksKit],
+  });
+  return <EditorRoot editor={editor}><EditorContent /></EditorRoot>;
+}
+\`\`\`
+
+## Conventions
+
+- Import core APIs from \`platejs\`, React runtime from \`platejs/react\`, static SSR from \`platejs/static\`, and feature subpaths from \`platejs/<feature>\` (or \`platejs/<feature>/react\`).
+- Install copied Plate UI components with \`npx shadcn@latest add @plate/<name>\` so markup, icons, and styles live in your app.
+- Read \`../skills/plate/SKILL.md\` for task-focused setup, UI sync, and testing playbooks.`;
+
+const PLITE_CORE_LOOP = `## Core Loop
+
+\`\`\`ts
+import { createEditor } from 'plitejs';
+
+const editor = createEditor({
+  initialValue: [{ type: 'paragraph', children: [{ text: 'Hello Plite.' }] }],
+});
+editor.tf.insertText(' World');
+\`\`\``;
+
+const PLATE_SECTION_ORDER = [
+  'Guides & Core',
+  'Plugins',
+  'UI Primitives',
+  'API Reference',
+];
+
+const PLITE_SECTION_ORDER = ['Guides & Concepts', 'API Reference'];
+
+function classifyPackedSection(file, isPlite) {
+  if (isPlite) {
+    return file.includes('/api/') || file.endsWith('/api.mdx')
+      ? 'API Reference'
+      : 'Guides & Concepts';
+  }
+  if (file.includes('/api/')) return 'API Reference';
+  if (file.includes('/components/')) return 'UI Primitives';
+  if (file.includes('/(plugins)/')) return 'Plugins';
+  return 'Guides & Core';
+}
+
+export function renderDocsIndex(packageJson, pages, { registryNames } = {}) {
   const isPlite = packageJson.name === 'plitejs';
   const baseRoute = isPlite ? '/docs/plite' : '/docs';
-  const exportKeys = new Set(Object.keys(packageJson.exports ?? {}));
-  const footer = isPlite
-    ? ''
-    : '\n\nCopied Plate UI components come from the shadcn registry (`npx shadcn@latest add @plate/<name>`) and are not listed as separate pages here.';
+  const entrypoints = new Set(
+    Object.keys(packageJson.exports ?? {})
+      .filter(
+        (key) => key !== '.' && key !== './package.json' && key !== './internal'
+      )
+      .map((key) => `${packageJson.name}/${key.slice(2)}`)
+  );
+  const intro = `${docsIndexHeading(packageJson)}
 
-  const formatSubpathHint = (out) => {
-    if (isPlite || !out.endsWith('.md') || out.includes('/')) return '';
-    const slug = out.slice(0, -3);
-    if (!exportKeys.has(`./${slug}`)) return '';
-    return ` (\`${packageJson.name}/${slug}\`)`;
+These pages match the installed \`${packageJson.name}\` version. A \`${baseRoute}/<path>\` link in a page is the file \`<path>.md\` in this folder when the list below names it, and \`${baseRoute}\` is \`index.md\`. Read only the pages your task needs before you write editor code.`;
+
+  if (pages.length === 0) {
+    return `${intro}\n`;
+  }
+
+  const formatPageLine = ({ description, out, title }) => {
+    const slug = out === 'index.md' ? '' : out.replace(/\.md$/, '');
+    const summary = summarizeDescription(description);
+    const annotation = formatDocsIndexAnnotation(slug, {
+      entrypoints,
+      packageName: packageJson.name,
+      registryNames,
+    });
+    const detail = [summary, annotation].filter(Boolean).join(' ');
+
+    return `- [${title}](${out})${detail ? `: ${detail}` : ''}`;
   };
 
-  return `${docsIndexHeading(packageJson)}
+  const hasSections = pages.some((page) => Boolean(page.section));
+  let body;
 
-These pages match the installed \`${packageJson.name}\` version. A \`${baseRoute}/<path>\` link in a page is the file \`<path>.md\` in this folder when the list below names it, and \`${baseRoute}\` is \`index.md\`. Read the pages your task needs before you write editor code.
+  if (hasSections) {
+    const order = isPlite ? PLITE_SECTION_ORDER : PLATE_SECTION_ORDER;
+    const grouped = new Map();
 
-${pages
-  .map(
-    ({ description, out, title }) =>
-      `- [${title}](${out})${formatSubpathHint(out)}${description ? `: ${description}` : ''}`
-  )
-  .join('\n')}${footer}
-`;
+    for (const page of pages) {
+      const key = page.section ?? order[0];
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(page);
+    }
+
+    const sectionKeys = [
+      ...order.filter((key) => grouped.has(key)),
+      ...[...grouped.keys()].filter((key) => !order.includes(key)),
+    ];
+
+    body = sectionKeys
+      .map(
+        (section) =>
+          `## ${section}\n\n${grouped.get(section).map(formatPageLine).join('\n')}`
+      )
+      .join('\n\n');
+  } else {
+    body = pages.map(formatPageLine).join('\n');
+  }
+
+  const coreBlock = isPlite ? PLITE_CORE_LOOP : PLATE_CORE_LOOP;
+
+  return `${intro}\n\n${coreBlock}\n\n${body}\n`;
 }
 
 const DOCS_SOURCE = 'content/docs';
@@ -332,10 +423,12 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
 
     return registryContext;
   };
+  const isPlite = targetName === 'plitejs';
   const pages = listDocPages(root)
     .filter(({ file }) => target.includeFile(file, root))
     .map(({ file, route }) => ({
       out: routeToOutputPath(route, target.baseRoute),
+      section: classifyPackedSection(file, isPlite),
       ...toMarkdown(getRegistryContext, file, root),
     }))
     .sort((a, b) => (a.out < b.out ? -1 : 1));
@@ -347,9 +440,17 @@ export function writePackageDocs(targetName = 'platejs', { root = ROOT } = {}) {
     writeFileSync(path.join(outDir, out), markdown);
   }
 
+  const registryNames = isPlite
+    ? undefined
+    : new Set(
+        getRegistryContext()
+          .registryItems.filter((item) => item.meta?.registry !== false)
+          .map((item) => item.name)
+      );
+
   writeFileSync(
     path.join(outDir, 'llms.txt'),
-    renderDocsIndex(packageJson, pages)
+    renderDocsIndex(packageJson, pages, { registryNames })
   );
 
   if (target.bundledSkill) {

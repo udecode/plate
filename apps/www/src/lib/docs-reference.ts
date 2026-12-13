@@ -32,6 +32,13 @@ const specManifest = specEvidenceData as SpecEvidenceManifest;
 const ALL_API_SYMBOLS = Object.values(
   apiReferenceData.packages.platejs.symbols
 );
+const ALL_API_ENTRYPOINTS = new Set(
+  ALL_API_SYMBOLS.map((symbol) => symbol.entrypoint)
+);
+
+export function getApiReferenceEntrypoints(): ReadonlySet<string> {
+  return ALL_API_ENTRYPOINTS;
+}
 
 export function queryApiReferenceSymbols(
   query: ApiReferenceQuery

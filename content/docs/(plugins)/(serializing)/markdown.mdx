@@ -974,74 +974,16 @@ validation before decoding.
 
 ## API Reference
 
-| API | Result |
-| --- | --- |
-| `parseMarkdown(source, options)` | Complete `EditorDocumentValue`. |
-| `parseMarkdownWithSpans(source, options)` | Complete `EditorDocumentValue` plus UTF-16 `blockSpans`, `frontmatterSpan`, and `rawLineEnding`. |
-| `serializeMarkdown(document, options)` | Markdown string in `data`. |
-| `serializeMarkdownPreservingSpans(input)` | Span-preserving Markdown `text`, updated `blockSpans`, `preservedSpanCount`, `rewrittenSpanCount`, and `fellBackToFresh`. |
-| `encodeMdast(document, options)` | Standard `mdast` `Root` (`MdRoot`) in `ast` without remark peers. |
-| `decodeMdast(ast, options)` | Complete `EditorDocumentValue` from a validated `MdRoot` without remark peers. |
-| `createMarkdownBridgeCodec(options)` | Frozen `WorkspaceDocumentCodec` for [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge). |
-| `editor.api.markdown.parse(source, options?)` | Complete document using the installed target. |
-| `editor.api.markdown.parseSlice(source, options?)` | Closed, rootless block `ContentSlice`. |
-| `editor.api.markdown.parseInline(source, options?)` | Closed, rootless inline `ContentSlice`. |
-| `editor.api.markdown.parsePlaceholders(source, options)` | Ordered `segments` of decoded nodes and immutable placeholder refs for a self-closing block `tag`. |
-| `editor.api.markdown.stream(options?)` | Stateful `MarkdownStream` (`append`, `set`, `finish`, `reset`) for incremental previews and strict final slices. |
-| `editor.api.markdown.serialize(options?)` | Current or supplied document using the installed target. |
-| `editor.api.markdown.encodeMdast(options?)` | Standard `mdast` `Root` (`MdRoot`) from the current or supplied document. |
-| `editor.api.markdown.decodeMdast(ast, options?)` | Complete document using the installed target from a validated `MdRoot`. |
-
-Import `MarkdownPlugin`, the standalone functions, and their result, diagnostic,
-and option types from `platejs/markdown`.
-
-| Parse option | Use |
-| --- | --- |
-| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
-| `lossPolicy` | `'reject'` (default) or `'allow'`. |
-
-| Placeholder parse option (`MarkdownPlaceholderParseOptions`) | Use |
-| --- | --- |
-| `tag` | Self-closing block tag name whose `ref` attribute decodes into an immutable placeholder ref. |
-| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
-| `lossPolicy` | `'reject'` (default) or `'allow'`. |
-
-| Stream option | Use |
-| --- | --- |
-| `incompleteLinks` | `'placeholder'` (default) previews unfinished links with a safe placeholder destination; `'text'` previews them as plain text. |
-| `limits` | Override `maxBytes`, `maxNodes`, or `maxDepth` (positive safe integers; invalid values throw `TypeError`). |
-| `lossPolicy` | Policy used by `finish()`: `'reject'` (default) or `'allow'`. Previews always allow incomplete syntax. |
-| `mode` | `'blocks'` (default) or `'inline'`. |
-
-| Serialize option | Use |
-| --- | --- |
-| `document` | Editor method only: the document to serialize, typed as the editor's value. Defaults to the current value. |
-| `lossPolicy` | `'reject'` (default) or `'allow'`. |
-| `plainMarks` | Mark keys written as plain text without Markdown formatting. Defaults to `MarkdownPlugin`'s `plainMarks`. |
-| `preserveEmptyParagraphs` | Keep empty paragraphs. Defaults to `true`. |
-| `projection` | `'accepted'` or `'proposed'`. Required when the document has pending suggestions. |
-| `remarkStringifyOptions` | Options passed to `remark-stringify`. |
-| `spread` | Write loose lists. Defaults to `false`. |
-
-| AST encode option | Use |
-| --- | --- |
-| `document` | Editor method only: the document to encode, typed as the editor's value. Defaults to the current value. |
-| `lossPolicy` | `'reject'` (default) or `'allow'`. |
-| `projection` | `'accepted'` or `'proposed'`. Required when the document has pending suggestions. |
-
-| AST decode option | Use |
-| --- | --- |
-| `limits` | Override `maxCharacters`, `maxNodes`, or `maxDepth` (positive safe integers, with `maxDepth <= 512`; invalid values throw `TypeError`). |
-| `lossPolicy` | `'reject'` (default) or `'allow'`. |
-
-Standalone functions also require `plugins` and accept `schema`. Installed
-editor methods omit both because the plugin captures them from the editor.
-`MarkdownPlugin` state holds `remarkPlugins`, `remarkStringifyOptions`, and
-`plainMarks`.
-
-## Exports
-
 <ApiReference entrypoint="platejs/markdown" runtimeOnly />
+
+### Editor methods and shared options
+
+When `MarkdownPlugin` is installed, `editor.api.markdown` exposes `parse`, `parseSlice`, `parseInline`, `parsePlaceholders`, `stream`, `serialize`, `encodeMdast`, and `decodeMdast` using the editor's installed `plugins` and `schema`. Standalone functions require `plugins` and accept optional `schema`.
+
+- **Parse / AST decode:** `limits` (`maxBytes` / `maxCharacters`, `maxNodes`, `maxDepth`) and `lossPolicy` (`'reject'` default or `'allow'`). `parsePlaceholders` also takes `tag`.
+- **Stream:** `mode` (`'blocks'` default or `'inline'`), `incompleteLinks` (`'placeholder'` default or `'text'`), `limits`, and `lossPolicy` on `finish()`.
+- **Serialize / AST encode:** `document` (editor method only), `lossPolicy`, `projection` (`'accepted'` or `'proposed'`, required when pending suggestions exist), `plainMarks`, `preserveEmptyParagraphs` (default `true`), `remarkStringifyOptions`, and `spread` (default `false`).
+- **Plugin state:** `MarkdownPlugin` stores `remarkPlugins`, `remarkStringifyOptions`, and `plainMarks`. For vault round-trips, use `createMarkdownBridgeCodec(options)` with [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge).
 
 ## Git/MDX Sync Workbench
 

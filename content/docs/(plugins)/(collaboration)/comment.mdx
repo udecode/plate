@@ -512,165 +512,33 @@ Review every report row, then save `migrated.output` together with the non-null 
 
 ## API Reference
 
-### Plugins
+### Headless exports (`platejs/comments`)
 
-- `BaseCommentsPlugin`, `CommentStorageMode` (`'crdt' | 'external'`, default `'external'` via `initialState.storage`), `encodeCommentAnchor`, and `fitCommentBody` from `platejs/comments` own headless data, optional CRDT record storage, quote-verified anchors, comment-body schema fitting, versioned remote reconciliation, and unified range and change attachment resolution.
-- `CommentsPlugin`, `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, `useOpenCommentThreadIds`, and `useCommentThreadIndex` from `platejs/comments/react` add React view interactions, subscription hooks for active/pending/open threads, and an area-scoped thread index (`blockThreads`, `groupThreads`, and `threadBlocks`).
+<ApiReference entrypoint="platejs/comments" runtimeOnly />
 
-### Data and anchors
+### React exports (`platejs/comments/react`)
 
-| Method | Purpose |
+<ApiReference entrypoint="platejs/comments/react" runtimeOnly />
+
+### Plugin API (`editor.plugin(CommentsPlugin).api`)
+
+| Group | Methods |
 | --- | --- |
-| `api.getThreads()` | Read immutable semantic thread records |
-| `api.getThread(id)` | Read one stable record, or `undefined` |
-| `api.anchors()` | Read `CommentAnchors` to save with this document revision; throws once the editor is destroyed |
-| `encodeCommentAnchor(editor, range)` | Stateless helper from `platejs/comments` that encodes a live view range into a durable `CommentAnchor`, or `null` when destroyed, cross-root, invalid, or empty |
-| `fitCommentBody(body, { to, from? })` | Stateless helper from `platejs/comments` that adapts any `Value` to a target comment editor schema `to`, preserving valid marks and blocks while projecting foreign void elements through `from`'s plain-text formats when provided |
-| `api.applyRemote(update)` | Apply incremental versioned remote `{ upserts, deletes }` with `mutationId` echo reconciliation |
-| `api.getSnapshot()` | Read stable thread IDs, visible IDs, pending input, and `issues` |
-| `api.discardOrphan(id)` | Remove a saved anchor (live or unresolved) with no loaded thread; return `'discarded'` or `'not-orphan'` |
-| `api.attachment(id)` | Read `CommentAttachment` (`{ range, elementId, quote }` for attached ranges, or resolved `{ status, activeChangeId, groupId, ranges, locations }` for change targets) in the calling view, or `null` when the thread is absent |
-| `api.idsAt(location)` | Read unresolved IDs overlapping a location in the calling view, in record order. A location without a root is in the view's root |
-| `api.activeIds()` | Read active unresolved thread IDs owned by the calling view's presentation |
-| `api.setActive(ids)` | Select an ordered group for the calling view's presentation; use `[]` to clear it |
-| `api.subscribeActive(listener)` | Observe active thread ID changes for the calling view's presentation |
-| `api.subscribeSnapshot(listener)` | Observe any change to `getSnapshot()` (threads, visibility, pending input, or `issues`) |
-| `api.subscribeAttachments(listener)` | Observe range attachment mapping and projection changes in the calling view (change targets observe authored review changes) |
-| `api.subscribeAnchors(listener)` | Observe a thread gaining, losing, or replacing its saved anchor |
+| Reads | `getThreads()`, `getThread(id)`, `getSnapshot()`, `anchors()`, `attachment(id)`, `idsAt(location)`, `activeIds()`, `pendingRange()` |
+| Presentation and sync | `setActive(ids)`, `applyRemote(update)`, `discardOrphan(id)` |
+| Pending composer | `begin(range?)`, `cancel()`, `create(body, options?)` |
+| Durable actions | `createThread(input)`, `reply(id, body, options?)`, `edit(id, messageId, body, options?)`, `removeMessage(id, messageId, options?)`, `removeThread(id, options?)`, `setData(id, data, options?)`, `resolve(id, options?)`, `reopen(id, options?)` |
+| Subscriptions | `subscribeThread(id, fn)`, `subscribeThreads(fn)`, `subscribeAttachments(fn)`, `subscribeSnapshot(fn)`, `subscribeActive(fn)`, `subscribeAnchors(fn)` |
 
-### Comment actions
+- `create` and `createThread` resolve to `Promise<CommentMutationResult<string>>`; all other durable actions resolve to `Promise<CommentMutationResult<undefined>>`. Check `result.status === 'applied'` before clearing composer input (`'aborted'`, `'invalid'` with `reason`, `'rejected'`, and `'stale'` keep input intact).
+- Pass ranges from the calling view to `begin` and `createThread`, and read `pendingRange()`, `attachment(id)`, and `subscribeAttachments(fn)` through the exact view consuming them.
+- `subscribeThread` and `subscribeThreads` observe semantic thread changes only; `subscribeAttachments` observes placement mapping; `subscribeAnchors` fires before `mutate` on create and when saved anchors or orphan issues change.
 
-| Method | Purpose |
-| --- | --- |
-| `api.begin(range?)` | Capture input in the calling view (including read-only and preview views); a caret expands to its text block |
-| `api.pendingRange()` | Read the pending input's mapped range in the calling view |
-| `api.cancel()` | Close the pending composer and release its range. A `create` already sent from it still finishes |
-| `api.create(body, options?)` | Publish the pending thread (`operation: 'createThread'`), atomically retiring `pending` and activating the new thread in the calling view presentation; await `CommentMutationResult<string>` |
-| `api.createThread(input)` | Publish a range, element, or authored-change thread; await `CommentMutationResult<string>` |
-| `api.reply(id, body, options?)` | Append a message to an unresolved thread; `{ data, signal }` sets app data and cancellation |
-| `api.edit(id, messageId, body, options?)` | Edit a message under adapter authorization |
-| `api.removeMessage(id, messageId, options?)` | Remove a message; remove its thread when no messages remain |
-| `api.removeThread(id, options?)` | Delete a thread under adapter authorization |
-| `api.setData(id, data, options?)` | Replace a thread's app data, or a message's with `{ messageId }`; `null` removes it |
-| `api.resolve(id, options?)` | Record canonical resolution actor and time; pass `{ history: 'skip' }` to omit session undo |
-| `api.reopen(id, options?)` | Clear resolution metadata; pass `{ history: 'skip' }` to omit session undo |
+### Copied UI and floating margin column
 
-`createThread` accepts `CreateCommentThreadInput`:
-
-```ts showLineNumbers
-import type { NamedRootKey, Range, Value } from "platejs";
-import type {
-  CommentChangeMember,
-  CommentData,
-} from "platejs/comments";
-
-export type CreateCommentThreadInput = Readonly<{
-  body: Value;
-  data?: CommentData;
-  excerpt?: string;
-  history?: 'record' | 'skip';
-  id?: string;
-  signal?: AbortSignal;
-  target:
-    | Readonly<{ range: Range; type: 'range' }>
-    | Readonly<{
-        id: string;
-        occurrence?: number;
-        projection?: 'accepted' | 'proposed' | 'stored';
-        quote?: string;
-        root?: NamedRootKey;
-        type: 'element';
-      }>
-    | Readonly<{
-        id: string;
-        incarnation?: string;
-        members?: readonly CommentChangeMember[];
-        type: 'change';
-      }>;
-}>;
-```
-
-`CommentData` is a JSON object of `CommentDataValue` values: strings, finite numbers, booleans, `null`, arrays and nested objects. Creation requires a current user and a nonempty body. Range creation requires a noncollapsed range within one root; preview views lift valid spans back to stored coordinates and fail closed on built-only filler spans. Element targets locate a block by `id` (optionally narrowed by `quote`, `occurrence`, `projection`, and `root`) and create a `{ type: 'range' }` thread on it. Comments supplies actors and timestamps, or accepts canonical values from the adapter.
-
-Pass ranges from the calling view to `begin` and `createThread`. A range without a root is in that view's root, and the page's view also takes a range that names a note's root. Read `pendingRange()` and `attachment(id)` through the view that will consume them rather than reusing coordinates from another projection.
-
-`create` and `createThread` return `Promise<CommentMutationResult<string>>`. All other durable methods return `Promise<CommentMutationResult<undefined>>`. `begin` and `cancel` stay local.
-
-```ts
-export type CommentInvalidReason =
-  | 'ambiguous-quote'
-  | 'anchor-unavailable'
-  | 'document-view'
-  | 'duplicate-id'
-  | 'element-not-found'
-  | 'empty-body'
-  | 'empty-range'
-  | 'invalid-data'
-  | 'invalid-id'
-  | 'invalid-occurrence'
-  | 'invalid-projection'
-  | 'invalid-range'
-  | 'invalid-target'
-  | 'message-not-found'
-  | 'no-pending-comment'
-  | 'not-resolved'
-  | 'occurrence-out-of-range'
-  | 'quote-not-found'
-  | 'root-not-found'
-  | 'thread-not-found'
-  | 'thread-resolved'
-  | 'wrong-root';
-
-export type CommentMutationResult<T = undefined> =
-  | Readonly<{ status: 'applied'; value: T }>
-  | Readonly<{ status: 'aborted' }>
-  | Readonly<{ reason: CommentInvalidReason; status: 'invalid' }>
-  | Readonly<{ code?: string; status: 'rejected' }>
-  | Readonly<{ status: 'stale' }>;
-```
-
-When `status` is `'invalid'`, `reason` identifies which validation check failed (for example `'element-not-found'`, `'quote-not-found'`, `'ambiguous-quote'`, `'thread-resolved'`, or `'empty-body'`). Calls against a destroyed editor return `{ status: 'stale' }`.
-
-Await the result before clearing input or updating selection. `create` activates the committed thread in the calling view presentation atomically when it retires the pending composer:
-
-```ts
-const result = await comments.create(body);
-
-if (result.status === "applied") {
-  clearDraft();
-}
-```
-
-Handle `aborted`, `invalid`, `rejected`, `stale`, and thrown errors without discarding input.
-
-### Subscriptions
-
-`subscribeThread(id, listener)` observes one shared semantic record. `subscribeThreads(listener)` reports `{ ids }` for semantic record changes only. Document edits that map attachments and view projection changes do not rewrite threads or wake semantic subscribers.
-
-Use `subscribeAttachments(listener)` through the exact view's API for its placement changes. Decorations read and observe that same view. Switching another view's projection does not switch this subscription's view. Unsubscribing releases the view observation without releasing shared conversation targets.
-
-`subscribeSnapshot(listener)` observes any change to `getSnapshot()`, including thread IDs, visible IDs, pending input, and `issues`. `subscribeActive(listener)` observes changes to the calling view presentation's `activeIds()`. `subscribeAnchors` calls its listener when a thread ID enters or leaves `anchors()`, when an ID's saved anchor is replaced by another, and when the orphans in `issues` change. A create wakes it when submitted, before `mutate` settles; a rejection, a removal, `discardOrphan`, and `applyRemote` wake it too. Document mapping never wakes it. Each method returns an unsubscribe function.
-
-A listener runs after its action's outcome is decided, except a `subscribeAnchors` listener that a create wakes, which runs before `mutate`. The action then checks again: when that listener destroyed the editor or retired the thread, `mutate` is never called and the action answers `stale`, and `request.anchor` is serialized after the listener so an edit it made updates the anchor with the words. Any listener may throw or call any action. A synchronous throw goes to the editor's `lifecycleErrorSink`, later listeners still run, and the action still answers what landed. A notification means "read again", because a nested action can already have moved past it, so read `getThread`, `getSnapshot`, and `attachment` for current state. An attachment or decoration listener that a Comments action wakes runs once every view has refreshed, so each view gives it the same locations. A listener added during a notification first runs on the next one, and a listener removed during it is skipped.
-
-### Copied UI
-
-`CommentKit` from the copied `comment` item configures highlight styling. Import `useActiveCommentIds`, `usePendingComment`, `useCommentThread`, and `useOpenCommentThreadIds` from `platejs/comments/react` to read presentation-scoped active threads, pending input, individual threads, and open thread IDs. `DiscussionKit` adds block triggers and the popover thread view. `UserDirectoryProvider`, `useUser`, and `useUserDirectory` from the copied `user-directory` item supply `UserProfile` records above `EditorRoot`. Use the exported `CommentThreadCard` and `CommentComposer` to build a custom thread layout; `CommentThreadCard` persists per-message emoji reactions under `message.data.reactions` through `api.setData`.
-
-For a right-margin column of comment and suggestion cards that stacks without overlap and falls back to the discussion popover on narrow screens, install the MIT `floating-discussion` item:
-
-```bash
-npx shadcn@latest add @plate/floating-discussion
-```
-
-Swap `FloatingDiscussionKit` in place of `DiscussionKit` (or wire `FloatingDiscussionSlots` into `CommentsPlugin.configure({ slots })`). It exports `FloatingDiscussionKit`, `FloatingDiscussionSlots`, `useRegisterCommentsPanel`, and `announceCommentThreadAction` from `@/components/editor/floating-discussion`, plus pure layout and measurement helpers (`computeFloatingDiscussionPositions`, `resolveFloatingDiscussionColumn`, `resolveFloatingDiscussionZoom`, `buildFloatingDiscussionHoverRule`, and `readFloatingDiscussionItems`) from `@/components/editor/floating-discussion-layout`. When the margin column fits (in both pageless and `data-editor-paged` layouts), it hides per-block trigger buttons and links hover highlights back to anchored text and suggestion spans. When an application comments panel calls `useRegisterCommentsPanel({ composer: true })` under `EditorRoot`, `FloatingDiscussion` yields its right-margin column and pending popovers strictly for that editor's runtime owner without affecting other editors on the page. `usePendingComment()` returns `{ excerpt, id }`, exposing the pending composer's thread ID directly for keying and draft persistence.
-
-When building custom range-pinned comment overlays or inline markers, use `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, and `useLineBoxAnchorsFrame` from `platejs/react` (plus `readContainerFrame`) for batched single-frame geometry across scroll and zoom, and `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` from `platejs` for W3C `TextQuoteSelector` fuzzy relocation.
-
-### `CommentComposer`
-
-`onSubmit(body)` returns `Promise<CommentMutationResult<string | undefined>>`. Return the awaited durable action's result; the composer clears input only for `status: 'applied'`. It preserves rich input while saving and blocks duplicate submissions. Failed actions retain the draft and display a retry message.
-
+- `CommentKit` (`@plate/comment`) configures highlight styling; `DiscussionKit` (`@plate/discussion`) adds block triggers and popover threads; `UserDirectoryProvider` (`@plate/user-directory`) supplies `UserProfile` records above `EditorRoot`.
+- Install `npx shadcn@latest add @plate/floating-discussion` to swap `FloatingDiscussionKit` in place of `DiscussionKit` for a non-overlapping right-margin comment and suggestion column that falls back to the popover on narrow viewports.
+- Custom overlays can combine `useRangeAnchorGeometry` / `useLineBoxAnchors` (`platejs/react`) with `captureTextQuoteAnchor` / `relocateTextQuoteAnchor` (`platejs`).
 
 ## Components
 
