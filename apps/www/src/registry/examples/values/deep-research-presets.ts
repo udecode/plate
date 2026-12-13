@@ -60,7 +60,7 @@ export function createDemoDeepResearchFixtures() {
       sourceKind: 'web',
       strippedHiddenBlocks: 1,
       taint: 'untrusted-web',
-      title: 'RFC 9110: HTTP Semantics & Redirect Boundaries',
+      title: 'RFC 9110: HTTP Semantics',
     },
   ];
   const steps: readonly ResearchStepRecord[] = [
@@ -85,10 +85,11 @@ export function createDemoDeepResearchFixtures() {
       effort: 'standard',
       persistent: false,
       planId: 'plan_demo_01',
-      prompt: 'Compare research egress firewalls and citation requirements.',
+      prompt:
+        'Summarize HTTP redirect and authorization header requirements in RFC 9110.',
       sourcesScope: 'both',
       steps: [],
-      title: 'Research Egress & Grounding Brief',
+      title: 'HTTP Redirect & Authorization Brief',
     }),
     report: {
       claims: [
@@ -112,9 +113,9 @@ export function createDemoDeepResearchFixtures() {
         },
       ],
       runId: 'dr_demo_run_01',
-      sections: [{ claimIds: ['claim-egress'], heading: 'Egress Findings' }],
-      summary: 'Verified brief synthesizing web standards.',
-      title: 'Deep Research Brief: Egress & Citation Grounding',
+      sections: [{ claimIds: ['claim-egress'], heading: 'Redirect Findings' }],
+      summary: 'Verified brief grounded in RFC 9110.',
+      title: 'Deep Research Brief: RFC 9110 Redirect Semantics',
     },
     sources,
     steps,
