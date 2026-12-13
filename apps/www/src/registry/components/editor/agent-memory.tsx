@@ -222,7 +222,7 @@ export function ProjectWorkspaceShell({
             <SheetTrigger asChild>
               <Button
                 aria-label="Open projects"
-                className="md:hidden"
+                className="extend-touch-target md:hidden"
                 size="icon-sm"
                 variant="ghost"
               >
@@ -261,7 +261,7 @@ export function ProjectWorkspaceShell({
             aria-label="Incognito"
             aria-pressed={incognito}
             className={cn(
-              'shrink-0',
+              'extend-touch-target shrink-0 gap-1.5 px-2 sm:px-2.5',
               incognito &&
                 'bg-foreground text-background hover:bg-foreground/90'
             )}
@@ -1824,7 +1824,7 @@ export function MemoryPanelSheet({
               ? `Memory, ${pendingCount} awaiting review`
               : 'Memory'
           }
-          className="extend-touch-target shrink-0 px-2 sm:px-2.5"
+          className="extend-touch-target shrink-0 gap-1.5 px-2 sm:px-2.5"
           data-slot="memory-panel-trigger"
           data-testid="agent-memory-trigger"
           size="sm"
