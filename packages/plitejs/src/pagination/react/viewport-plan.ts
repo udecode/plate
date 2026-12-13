@@ -30,6 +30,55 @@ import {
   writePagedScrollOffset,
 } from './scroll';
 
+/** Un-thresholded O(log N) binary search for pages intersecting `[startY, endY]` plus overscan. */
+export const findPageRangeInBounds = (
+  pages: readonly PageLayoutPage[],
+  startY: number,
+  endY: number,
+  overscan = PAGE_OVERLAY_OVERSCAN
+): Readonly<{ endIndex: number; startIndex: number }> => {
+  const count = pages.length;
+
+  if (count === 0) return { endIndex: -1, startIndex: 0 };
+
+  const clampedStart = Math.max(0, startY);
+  const clampedEnd = Math.max(clampedStart, endY);
+
+  let lo = 0;
+  let hi = count - 1;
+
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const page = pages[mid];
+
+    if (page && page.top + page.height < clampedStart) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  const firstVisible = lo;
+
+  lo = firstVisible;
+  hi = count - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    const page = pages[mid];
+
+    if (page && page.top <= clampedEnd) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+
+  return {
+    endIndex: Math.min(count - 1, lo + overscan),
+    startIndex: Math.max(0, firstVisible - overscan),
+  };
+};
+
 export const findVisiblePageRange = (
   pages: readonly PageLayoutPage[],
   scrollTop: number,
@@ -46,39 +95,7 @@ export const findVisiblePageRange = (
   const startY = Math.max(0, scrollTop);
   const endY = startY + Math.max(1, viewportHeight);
 
-  let lo = 0;
-  let hi = count - 1;
-
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    const page = pages[mid];
-
-    if (page && page.top + page.height < startY) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-
-  const firstVisible = lo;
-
-  lo = firstVisible;
-  hi = count - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >>> 1;
-    const page = pages[mid];
-
-    if (page && page.top <= endY) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-
-  return {
-    endIndex: Math.min(count - 1, lo + overscan),
-    startIndex: Math.max(0, firstVisible - overscan),
-  };
+  return findPageRangeInBounds(pages, startY, endY, overscan);
 };
 
 const collectDomSpacers = (editable: HTMLElement): HTMLElement[] => {

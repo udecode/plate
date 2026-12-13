@@ -13,7 +13,6 @@ import type {
   PagelessWidthPreset,
   WatermarkLayout,
 } from 'platejs/page-chrome';
-import type { PageSettings } from 'platejs/pagination';
 import { PaginationPlugin } from 'platejs/pagination/react';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
@@ -171,22 +170,6 @@ const MARGIN_FIELDS = [
   ['Left', 'left'],
   ['Right', 'right'],
 ] as const;
-
-export const normalizePageMargins = (
-  margins: PageSettings['margins'] | undefined
-): PageSetupMargins => {
-  if (margins === undefined) return DEFAULT_PAGE_MARGINS;
-  if (typeof margins === 'number') {
-    return { bottom: margins, left: margins, right: margins, top: margins };
-  }
-
-  return {
-    bottom: margins.bottom,
-    left: margins.left,
-    right: margins.right,
-    top: margins.top,
-  };
-};
 
 const pxToInchInput = (px: number) =>
   String(Number((px / PX_PER_INCH).toFixed(2)));

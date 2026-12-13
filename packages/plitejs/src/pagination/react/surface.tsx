@@ -642,9 +642,13 @@ export function PaginationSurface({
   const pageCount = snapshot?.pageCount ?? 1;
   const pages = useMemo(() => snapshot?.pages ?? [], [snapshot?.pages]);
   const totalHeight = totalPagesHeight(pages, metrics);
-  const surfaceWidth = pages.reduce(
-    (maxWidth, pageItem) => Math.max(maxWidth, pageItem.width),
-    metrics.pageWidth
+  const surfaceWidth = useMemo(
+    () =>
+      pages.reduce(
+        (maxWidth, pageItem) => Math.max(maxWidth, pageItem.width),
+        metrics.pageWidth
+      ),
+    [metrics.pageWidth, pages]
   );
   const effectivePageGap = snapshot?.pageGap ?? metrics.pageGap;
   const visiblePageRange = useMemo(

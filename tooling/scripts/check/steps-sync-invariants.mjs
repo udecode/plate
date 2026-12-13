@@ -334,6 +334,19 @@ export const steps = [
     ),
   },
   {
+    name: 'page-box-invariants',
+    cores: 2,
+    invariant:
+      'Host-keyed usePageBox shares 1 ResizeObserver, 1 MutationObserver, and 1 scroll listener per host across concurrent subscribers, resolves visible pages across 1,000 pages in O(log N) DOM reads with 0 scroll getComputedStyle calls, refreshes traps synchronously on resize, and keeps private Plite pagination DOM selectors out of platejs.',
+    fix: 'Fix packages/plitejs/src/pagination/react/page-box-store.ts or packages/platejs/src/pagination/react/PageOverlay.tsx; rerun pnpm check:page-box-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/page-box-invariants.ts',
+      'packages/plitejs/src/pagination/react/',
+      'packages/plitejs/src/pagination/metrics.internal.ts',
+      'packages/platejs/src/pagination/react/PageOverlay.tsx'
+    ),
+  },
+  {
     name: 'heightmap-pagination-invariants',
     cores: 2,
     invariant:

@@ -30,9 +30,21 @@ const getRootSelection = (editable: HTMLElement): Selection | null => {
   return editable.ownerDocument.getSelection();
 };
 
+export type ActiveBlockAnchorHint = Readonly<{
+  blockElements?: readonly HTMLElement[];
+  endIndex?: number;
+  startIndex?: number;
+}>;
+
+const isAnchorableBlockElement = (el: HTMLElement): boolean =>
+  !el.hasAttribute('data-editor-root-chrome-ignore') &&
+  el.getAttribute('data-editor-page-placed-insertion') !== 'true' &&
+  !el.hasAttribute('data-editor-viewport-spacer');
+
 export const readActiveBlockAnchor = (
   editable: HTMLElement,
-  scroller: HTMLElement | null
+  scroller: HTMLElement | null,
+  hint?: ActiveBlockAnchorHint
 ): ScrollAnchor | null => {
   const win = editable.ownerDocument.defaultView;
   const scrollerRect = scroller?.getBoundingClientRect() ?? null;
@@ -77,8 +89,40 @@ export const readActiveBlockAnchor = (
     }
   }
 
+  // Prefer O(log N)-bounded candidate elements when the height map supplies a visible range.
+  const hintedElements = hint?.blockElements;
+
+  if (
+    hintedElements &&
+    hintedElements.length > 0 &&
+    hint.startIndex !== undefined &&
+    hint.endIndex !== undefined
+  ) {
+    const start = Math.max(0, hint.startIndex);
+    const end = Math.min(hintedElements.length - 1, hint.endIndex);
+
+    for (let i = start; i <= end; i += 1) {
+      const child = hintedElements[i];
+
+      if (!child || !child.isConnected || !isAnchorableBlockElement(child)) {
+        continue;
+      }
+      if (child.getClientRects().length === 0) continue;
+
+      const rect = child.getBoundingClientRect();
+
+      if (rect.bottom > scrollerTop) {
+        return { el: child, viewportOffset: rect.top - scrollerTop };
+      }
+    }
+  }
+
   for (const child of editable.children) {
-    if (!(child instanceof HTMLElement)) continue;
+    if (!(child instanceof HTMLElement) || !isAnchorableBlockElement(child)) {
+      continue;
+    }
+    if (child.getClientRects().length === 0) continue;
+
     const rect = child.getBoundingClientRect();
 
     if (rect.bottom > scrollerTop) {

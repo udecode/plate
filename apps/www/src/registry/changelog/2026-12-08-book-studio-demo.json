@@ -19,7 +19,11 @@
   "targets": [
     {
       "name": "book-studio",
-      "files": ["apps/www/src/registry/components/editor/book-studio.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/book-studio-mirror.tsx",
+        "apps/www/src/registry/components/editor/book-studio-model.ts",
+        "apps/www/src/registry/components/editor/book-studio.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
     },

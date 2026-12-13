@@ -178,6 +178,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/outline/index.ts',
   'packages/platejs/src/pagination/index.ts',
   'packages/platejs/src/pagination/react/index.ts',
+  'packages/platejs/src/pagination/react/PageOverlay.tsx',
   'packages/platejs/src/pagination/react/PaginationPlugin.tsx',
   'packages/platejs/src/react/internal/plite-components.ts',
   'packages/platejs/src/react/internal/plite-types.ts',

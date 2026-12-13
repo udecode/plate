@@ -75,22 +75,25 @@ export const settingsHasMultiColumn = (
   return false;
 };
 
+const clampNonNegativeMargin = (value: number): number =>
+  Number.isFinite(value) && value >= 0 ? value : 0;
+
 /** Normalize uniform or per-side `PageMargins` into clamped non-negative top, right, bottom, and left pixel insets. */
 export const normalizePageMargins = (
   margins: PageMargins
 ): NormalizedPageMargins =>
   typeof margins === 'number'
     ? {
-        bottom: margins,
-        left: margins,
-        right: margins,
-        top: margins,
+        bottom: clampNonNegativeMargin(margins),
+        left: clampNonNegativeMargin(margins),
+        right: clampNonNegativeMargin(margins),
+        top: clampNonNegativeMargin(margins),
       }
     : {
-        bottom: margins.bottom,
-        left: margins.left,
-        right: margins.right,
-        top: margins.top,
+        bottom: clampNonNegativeMargin(margins.bottom),
+        left: clampNonNegativeMargin(margins.left),
+        right: clampNonNegativeMargin(margins.right),
+        top: clampNonNegativeMargin(margins.top),
       };
 
 const applyChromeMarginInsets = (

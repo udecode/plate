@@ -672,9 +672,6 @@
     "apps/www/src/registry/components/editor/toc.tsx": [
       "const observer = new ResizeObserver(measure);"
     ],
-    "packages/platejs/src/pagination/react/PageOverlay.tsx": [
-      "resizeObserver = new ResizeObserver(sync);"
-    ],
     "packages/platejs/src/pagination/react/PaginationPlugin.tsx": [
       "const observer = new ResizeObserver(update);",
       "const observer = new ResizeObserver(update);"
@@ -813,9 +810,6 @@
     "apps/www/src/registry/components/editor/slash.tsx": [
       "setHint(null);",
       "setRefused("
-    ],
-    "packages/platejs/src/pagination/react/PageOverlay.tsx": [
-      "setMeasurement((current) =>"
     ],
     "packages/platejs/src/react/components/NodeSelection.tsx": [
       "setTargetRevision((revision) => revision + 1);"

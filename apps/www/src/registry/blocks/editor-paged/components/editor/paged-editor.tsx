@@ -19,7 +19,11 @@ import {
   TrailingBlockPlugin,
 } from 'platejs';
 import type { PagePreset } from 'platejs/pagination';
-import { PaginationPlugin, usePageLayout } from 'platejs/pagination/react';
+import {
+  normalizePageMargins,
+  PaginationPlugin,
+  usePageLayout,
+} from 'platejs/pagination/react';
 import {
   BoldPlugin,
   definePlugin,
@@ -106,7 +110,6 @@ import {
 import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
 import { PageRuler } from '@/registry/components/editor/page-ruler';
 import {
-  normalizePageMargins,
   type PageSetupApplyPayload,
   PageSetupDialog,
 } from '@/registry/components/editor/page-setup-dialog';

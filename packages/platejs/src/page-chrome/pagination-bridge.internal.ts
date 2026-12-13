@@ -9,6 +9,7 @@ export {
   type PageSettings,
   type PageStoryRoots,
   type ResolvedPageNumberDisplay,
+  normalizePageMargins,
   normalizePageNumbering,
   projectPageSections,
   resolveBlockSectionIndex,

@@ -81,6 +81,7 @@ export const PLATE_FACADE_DIFFS = {
     dropped: ['PaginationSurface'],
     rebound: [
       'useLayoutIntrospector',
+      'usePageBox',
       'usePageLayout',
       'usePageOfBlock',
       'useRunningMarker',

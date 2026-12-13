@@ -20,9 +20,6 @@
     "apps/www/src/registry/components/editor/board.tsx": [
       "`Copied the board as ${format === 'png' ? 'a PNG' : 'an SVG'}.`"
     ],
-    "apps/www/src/registry/components/editor/book-studio.tsx": [
-      "[side === 'left' ? 'right' : 'left']: '100%',"
-    ],
     "apps/www/src/registry/components/editor/code-block-container.tsx": [
       "typeof value === 'function' ? value() : value"
     ],

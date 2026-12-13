@@ -34,12 +34,13 @@ import {
 } from './page-chrome-01';
 import {
   DEFAULT_PAGE_SETTINGS,
+  normalizePageMargins,
   type PageMargins,
   type PageSectionSettings,
   type PageSettings,
   type PageStoryRoots,
   projectPageSections,
-  resolveBlockSectionIndex as resolvePliteBlockSectionIndex,
+  resolveBlockSectionIndex,
   tryDecodePageSectionSettings,
   tryDecodePageSettings,
 } from './pagination-bridge.internal';
@@ -200,14 +201,6 @@ export function collectPageChromePrintStoryRootKeys(
   }
 
   return [...keys].sort();
-}
-
-/** Maps a top-level block index to the zero-based pagination section index containing it. */
-export function resolveBlockSectionIndex(
-  blockIndex: number,
-  sections: readonly PageChromeSectionSettings[]
-): number {
-  return resolvePliteBlockSectionIndex(sections, blockIndex);
 }
 
 /** Resolves the active header and footer story root names for a specific page index and section. */
@@ -383,7 +376,7 @@ export function indexPageChromeDocument(
       const secIdx =
         topBlockIndex >= 0
           ? sectionIndex
-          : resolveBlockSectionIndex(i, effectiveSections);
+          : resolveBlockSectionIndex(effectiveSections, i);
 
       if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
         const captionKind: InlineCaptionKind = isInlineCaptionKind(
@@ -608,7 +601,7 @@ export function computeStructuralLineNumberSeal(
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
     if (!node || node.type === PAGE_CHROME_SECTION_BREAK_TYPE) continue;
-    const secIdx = resolveBlockSectionIndex(i, effectiveSections);
+    const secIdx = resolveBlockSectionIndex(effectiveSections, i);
     const secCfg = sectionConfigs[secIdx] ?? baseCfg;
 
     if (secIdx !== lastSection) {
@@ -660,16 +653,24 @@ export function computeStructuralLineNumberSeal(
 export const normalizeCssMargins = (
   margins: PageMargins | undefined
 ): Readonly<{ bottom: number; left: number; right: number; top: number }> => {
-  if (typeof margins === 'number' && Number.isFinite(margins) && margins >= 0) {
-    return { bottom: margins, left: margins, right: margins, top: margins };
+  if (margins === undefined) {
+    return { bottom: 72, left: 72, right: 72, top: 72 };
+  }
+  if (typeof margins === 'number') {
+    if (!Number.isFinite(margins) || margins < 0) {
+      return { bottom: 72, left: 72, right: 72, top: 72 };
+    }
+
+    return normalizePageMargins(margins);
   }
   if (isRecord(margins)) {
-    return {
+    return normalizePageMargins({
       bottom: clampFinite(margins.bottom, 0, 400, 72),
       left: clampFinite(margins.left, 0, 400, 72),
       right: clampFinite(margins.right, 0, 400, 72),
       top: clampFinite(margins.top, 0, 400, 72),
-    };
+    });
   }
+
   return { bottom: 72, left: 72, right: 72, top: 72 };
 };

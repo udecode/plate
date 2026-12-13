@@ -37,13 +37,13 @@ import {
   formatCrossRefLabel,
   indexPageChromeDocument,
   normalizeCssMargins,
-  resolveBlockSectionIndex,
   resolveEffectivePageSections,
   resolvePageHeaderFooterRoots,
   splitTableHeaderRows,
 } from './page-chrome-02';
 import {
   DEFAULT_PAGE_SETTINGS,
+  resolveBlockSectionIndex,
   resolvePageMetrics,
   resolveSectionPageMetrics,
 } from './pagination-bridge.internal';
@@ -298,7 +298,7 @@ export function compilePageChromePrintHtml(
       ) {
         continue;
       }
-      if (resolveBlockSectionIndex(i, sections) !== s) continue;
+      if (resolveBlockSectionIndex(sections, i) !== s) continue;
 
       const flow = normalizePageFlowProps(node);
       const flowClasses: string[] = [];
@@ -655,7 +655,7 @@ export function compilePageChromeToTypst(
       ) {
         continue;
       }
-      if (resolveBlockSectionIndex(i, sections) !== s) continue;
+      if (resolveBlockSectionIndex(sections, i) !== s) continue;
 
       const flow = normalizePageFlowProps(node);
       if (flow.pageBreakBefore) chunks.push('#pagebreak()');

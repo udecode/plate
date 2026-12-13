@@ -18,7 +18,6 @@ import {
 import { createLayoutPassRunner, type LayoutPassRefs } from './layout-pass';
 import {
   clearEditablePaginationAttrs,
-  collectDirectBlocks,
   extractDirtyTopLevelIndices,
   resolveZoom,
   subscribeFontLoads,
@@ -42,7 +41,7 @@ import {
   type VirtualGridHostState,
 } from './table-breaks';
 import { createTableHeaderMirrorManager } from './table-headers';
-import { findVisiblePageRange } from './viewport-plan';
+import { findPageRangeInBounds } from './viewport-plan';
 
 export type PaginationControllerArgs = Readonly<{
   editable: HTMLElement;
@@ -265,27 +264,32 @@ export const attachPaginationController = (
         })
       : null;
 
-  const syncObservedBlockChildren = (
-    blockElements: readonly HTMLElement[],
+  let cachedBlockElements: readonly HTMLElement[] = [];
+  let cachedAlwaysObservedMedia = new Set<HTMLElement>();
+  let cachedElementIndices: number[] = [];
+  let lastObservedWindowKey = '';
+
+  const computeObservedWindow = (
+    blockCount: number,
     state: PageSliceState | null
-  ) => {
-    if (!childResizeObserver) return;
-    const nextObserved = new Set<HTMLElement>();
+  ): Readonly<{
+    activeMultiColPages: ReadonlySet<number> | null;
+    key: string;
+    windowEnd: number;
+    windowStart: number;
+  }> => {
     const map = refs.heightMapRef.current;
-    let windowStart = 0;
-    let windowEnd = blockElements.length - 1;
-    let activeMultiColPages: ReadonlySet<number> | null = null;
 
     if (
       state?.hasMultiColumn &&
       state.pages.length > 0 &&
-      blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
+      blockCount > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
     ) {
       const win = scrollWindowRef.current;
-      const pageRange = findVisiblePageRange(
+      const pageRange = findPageRangeInBounds(
         state.pages,
         win.scrollTop,
-        win.viewportHeight,
+        win.scrollTop + Math.max(1, win.viewportHeight),
         2
       );
       const set = new Set<number>();
@@ -293,11 +297,16 @@ export const attachPaginationController = (
       for (let p = pageRange.startIndex; p <= pageRange.endIndex; p += 1) {
         set.add(p);
       }
-      activeMultiColPages = set;
-    } else if (
-      map &&
-      blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
-    ) {
+
+      return {
+        activeMultiColPages: set,
+        key: `mc:${pageRange.startIndex}:${pageRange.endIndex}`,
+        windowEnd: blockCount - 1,
+        windowStart: 0,
+      };
+    }
+
+    if (map && blockCount > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2) {
       const win = scrollWindowRef.current;
       const range = map.visibleRange(
         win.scrollTop,
@@ -306,30 +315,85 @@ export const attachPaginationController = (
         'paged'
       );
 
-      windowStart = range.startIndex;
-      windowEnd = range.endIndex;
+      return {
+        activeMultiColPages: null,
+        key: `r:${range.startIndex}:${range.endIndex}`,
+        windowEnd: range.endIndex,
+        windowStart: range.startIndex,
+      };
     }
 
-    for (let i = 0; i < blockElements.length; i += 1) {
-      const el = blockElements[i];
-      const key = el.getAttribute('data-editor-node-key');
-      const modelIndex =
-        (key ? refs.indexByKeyRef.current.get(key) : undefined) ?? i;
-      const inViewportWindow = activeMultiColPages
-        ? activeMultiColPages.has(state?.blockPages[modelIndex] ?? 0)
-        : modelIndex >= windowStart && modelIndex <= windowEnd;
+    return {
+      activeMultiColPages: null,
+      key: `all:${blockCount}`,
+      windowEnd: blockCount - 1,
+      windowStart: 0,
+    };
+  };
 
-      if (
-        inViewportWindow ||
-        state === null ||
-        blockElements.length <= OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2 ||
-        el.querySelector('img, iframe, video, details, table')
-      ) {
+  const applyObservedBlockWindow = (
+    blockElements: readonly HTMLElement[],
+    elementIndices: readonly number[],
+    alwaysObservedMedia: ReadonlySet<HTMLElement>,
+    state: PageSliceState | null,
+    forceFull: boolean
+  ) => {
+    if (!childResizeObserver) return;
+
+    const { activeMultiColPages, key, windowEnd, windowStart } =
+      computeObservedWindow(blockElements.length, state);
+
+    if (!forceFull && key === lastObservedWindowKey) {
+      return;
+    }
+
+    lastObservedWindowKey = key;
+
+    const nextObserved = new Set<HTMLElement>(alwaysObservedMedia);
+
+    if (
+      state === null ||
+      blockElements.length <= OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2
+    ) {
+      for (const el of blockElements) {
         nextObserved.add(el);
-        if (!observedBlockEls.has(el)) {
-          childResizeObserver.observe(el);
-          observedBlockEls.add(el);
+      }
+    } else if (activeMultiColPages) {
+      for (let i = 0; i < blockElements.length; i += 1) {
+        const modelIndex = elementIndices[i] ?? i;
+
+        if (activeMultiColPages.has(state.blockPages[modelIndex] ?? 0)) {
+          nextObserved.add(blockElements[i]);
         }
+      }
+    } else {
+      const start = Math.max(0, windowStart);
+      const end = Math.min(blockElements.length - 1, windowEnd);
+
+      for (let i = start; i <= end; i += 1) {
+        const modelIndex = elementIndices[i] ?? i;
+
+        if (modelIndex >= windowStart && modelIndex <= windowEnd) {
+          nextObserved.add(blockElements[i]);
+        }
+      }
+
+      // Virtualized mode mounts a subset of indices; include any mounted element inside [windowStart..windowEnd].
+      if (blockElements.length < state.blockPages.length) {
+        for (let i = 0; i < blockElements.length; i += 1) {
+          const modelIndex = elementIndices[i] ?? i;
+
+          if (modelIndex >= windowStart && modelIndex <= windowEnd) {
+            nextObserved.add(blockElements[i]);
+          }
+        }
+      }
+    }
+
+    for (const el of nextObserved) {
+      if (!observedBlockEls.has(el)) {
+        childResizeObserver.observe(el);
+        observedBlockEls.add(el);
       }
     }
     for (const existing of Array.from(observedBlockEls)) {
@@ -338,6 +402,32 @@ export const attachPaginationController = (
         observedBlockEls.delete(existing);
       }
     }
+  };
+
+  const syncObservedBlockChildren = (
+    blockElements: readonly HTMLElement[],
+    state: PageSliceState | null
+  ) => {
+    cachedBlockElements = blockElements;
+    const indices = new Array<number>(blockElements.length);
+    const media = new Set<HTMLElement>();
+
+    for (let i = 0; i < blockElements.length; i += 1) {
+      const el = blockElements[i];
+      const key = el.getAttribute('data-editor-node-key');
+
+      indices[i] = (key ? refs.indexByKeyRef.current.get(key) : undefined) ?? i;
+      if (
+        blockElements.length > OBSERVED_VIEWPORT_BLOCK_OVERSCAN * 2 &&
+        el.querySelector('img, iframe, video, details, table')
+      ) {
+        media.add(el);
+      }
+    }
+
+    cachedElementIndices = indices;
+    cachedAlwaysObservedMedia = media;
+    applyObservedBlockWindow(blockElements, indices, media, state, true);
   };
 
   runner = createLayoutPassRunner({
@@ -376,10 +466,14 @@ export const attachPaginationController = (
     const next = readPaginationScrollMetrics(editable, scroller);
 
     commitScrollWindow(next);
-    if (refs.sliceStateRef.current) {
-      const { elements: currentEls } = collectDirectBlocks(editable);
-
-      syncObservedBlockChildren(currentEls, refs.sliceStateRef.current);
+    if (refs.sliceStateRef.current && cachedBlockElements.length > 0) {
+      applyObservedBlockWindow(
+        cachedBlockElements,
+        cachedElementIndices,
+        cachedAlwaysObservedMedia,
+        refs.sliceStateRef.current,
+        false
+      );
     }
   };
 
@@ -389,7 +483,40 @@ export const attachPaginationController = (
 
   const captureResizeAnchor = () => {
     lastResizeWidth ??= resizeTarget.clientWidth;
-    resizeAnchor = readActiveBlockAnchor(editable, scroller);
+
+    const map = refs.heightMapRef.current;
+    const state = refs.sliceStateRef.current;
+    let hint:
+      | Readonly<{
+          blockElements: readonly HTMLElement[];
+          endIndex: number;
+          startIndex: number;
+        }>
+      | undefined;
+
+    if (
+      map &&
+      state &&
+      !state.hasMultiColumn &&
+      cachedBlockElements.length === state.blockPages.length &&
+      cachedBlockElements.length > 0
+    ) {
+      const scrollWin = scrollWindowRef.current;
+      const range = map.visibleRange(
+        scrollWin.scrollTop,
+        scrollWin.scrollTop + Math.max(1, scrollWin.viewportHeight),
+        2,
+        'paged'
+      );
+
+      hint = {
+        blockElements: cachedBlockElements,
+        endIndex: range.endIndex,
+        startIndex: range.startIndex,
+      };
+    }
+
+    resizeAnchor = readActiveBlockAnchor(editable, scroller, hint);
   };
 
   const onSelectionChange = () => {
@@ -411,13 +538,16 @@ export const attachPaginationController = (
       Math.abs(rawScrollOffset - refs.lastProgrammaticScrollRef.current) <= 1.5;
 
     refs.lastProgrammaticScrollRef.current = null;
-    if (!isProgrammaticEcho) {
-      runner.cancelPendingScrollTo();
-      captureResizeAnchor();
-    } else if (refs.pendingScrollTargetRef.current !== null) {
+    if (isProgrammaticEcho && refs.pendingScrollTargetRef.current !== null) {
       return;
     }
+    if (!isProgrammaticEcho) {
+      runner.cancelPendingScrollTo();
+    }
     updateScrollWindow();
+    if (!isProgrammaticEcho) {
+      captureResizeAnchor();
+    }
   };
 
   const resizeObserver =

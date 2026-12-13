@@ -748,6 +748,14 @@ export const editorComponents: Registry['items'] = [
       'Live editable 700-page flippable book studio over one Plate PaginationPlugin document: verso/recto spread with 3D corner-drag page turns, physical page-stack scrubber across 61 chapters, full-book search, inline tracked-diff rewrites with live cross-book reflow, and continuous scroll toggle.',
     files: [
       {
+        path: 'components/editor/book-studio-model.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/book-studio-mirror.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/book-studio.tsx',
         type: 'registry:component',
       },

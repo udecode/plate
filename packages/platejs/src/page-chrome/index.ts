@@ -71,7 +71,6 @@ export {
   projectPageSettingsFromSectionBreaks,
   readDocumentPageSettings,
   resolveAllEffectiveChromeSlots,
-  resolveBlockSectionIndex,
   resolveEffectivePageSections,
   resolveEffectivePageSectionsFromBreaks,
   resolvePageHeaderFooterRoots,

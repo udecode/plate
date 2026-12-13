@@ -21,10 +21,17 @@ import {
 } from '../src/registry/components/editor/book-studio';
 
 const light = process.argv.includes('--light');
-const BOOK_STUDIO_PATH = resolve(
-  import.meta.dir,
-  '../src/registry/components/editor/book-studio.tsx'
-);
+const BOOK_STUDIO_PATHS = [
+  resolve(import.meta.dir, '../src/registry/components/editor/book-studio.tsx'),
+  resolve(
+    import.meta.dir,
+    '../src/registry/components/editor/book-studio-model.ts'
+  ),
+  resolve(
+    import.meta.dir,
+    '../src/registry/components/editor/book-studio-mirror.tsx'
+  ),
+] as const;
 
 type Violation = {
   caseId: string;
@@ -266,8 +273,10 @@ for (let b = 0; b < TOTAL_BLOCKS; b += light ? 29 : 5) {
   );
 }
 
-// 4. Structural single-authority guards on book-studio.tsx.
-const source = readFileSync(BOOK_STUDIO_PATH, 'utf-8');
+// 4. Structural single-authority guards across all book-studio modules.
+const source = BOOK_STUDIO_PATHS.map((filePath) =>
+  readFileSync(filePath, 'utf-8')
+).join('\n');
 
 check(
   'single-pagination-authority',
@@ -332,6 +341,15 @@ check(
     source.includes('data-slot="book-front-chrome"'),
   'livePageRef must sit between stable book-back-chrome and book-front-chrome containers so mounting/unmounting cover or page chrome never triggers sibling-selector style recalculation across all book blocks [plate-private#452].',
   'Wrap dynamic back chrome (PageStack, book-shadow) in data-slot="book-back-chrome" and dynamic front overlays (partner, RunningHead, edges, TurnLayer, CoverLayer) in data-slot="book-front-chrome".'
+);
+
+check(
+  'shared-title-page-actions',
+  'single-cta-component',
+  source.includes('function BookTitlePageActions(') &&
+    source.includes('<BookTitlePageActions'),
+  'Book Studio live title page and flip-proxy buttons must share BookTitlePageActions so styling/copy cannot drift.',
+  'Render both live and inert title-page CTA buttons through BookTitlePageActions.'
 );
 
 if (violations.length > 0) {

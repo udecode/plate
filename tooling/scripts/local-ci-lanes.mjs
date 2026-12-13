@@ -146,6 +146,7 @@ const PACKAGES_STEPS = new Set([
   'outbox-actor-leases-invariants',
   'outline-folding-hoisting-invariants',
   'package-tests',
+  'page-box-invariants',
   'paired-entrypoints',
   'persistence-invariants',
   'plite-app-typecheck',

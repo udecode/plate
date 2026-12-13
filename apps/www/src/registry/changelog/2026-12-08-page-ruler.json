@@ -19,7 +19,10 @@
   "targets": [
     {
       "name": "page-ruler",
-      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/page-ruler-math.ts",
+        "apps/www/src/registry/components/editor/page-ruler.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

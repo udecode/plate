@@ -322,6 +322,19 @@ measurement activates after hydration without swapping the editable DOM node.
   payloads including the committed `introspector`.
 - `usePageLayout(editableRef?)`: subscribes to the host's committed
   `PageLayoutSnapshot` (or `null` when disabled).
+- `usePageBox(options?)`: subscribes to the rendered viewport `PageBox`
+  (`pageRect`, `contentRect`, `visiblePageRect`, `visibleContentRect`,
+  `clipRect`, `margins`, `effectiveScale`, `scaleX`, `scaleY`, `trapped`,
+  `mode`, `pageIndex`) for the active, pinned, or most-visible page across
+  paged and pageless modes. Multiple subscribers on the same editable share one
+  host-keyed observer registration and O(log N) visible-page lookup.
+  (`PageBox`, `PageBoxMargins`, `UsePageBoxOptions`).
+- `PageOverlay`: zoom-invariant overlay slot anchored to `'visible-content'`
+  (default), `'visible-page'`, `'content'`, or `'page'`. Automatically portals
+  to `ShadowRoot` or `document.body` whenever an ancestor establishes a
+  `position: fixed` containing-block trap such as `transform: scale(...)`,
+  keeping overlay UI at unscaled 1:1 CSS pixels (`PageOverlayAnchor`,
+  `PageOverlayProps`).
 - `useLayoutIntrospector(editableRef?)`: subscribes to the host's committed
   `LayoutIntrospector` (`getPageOfBlock`, `getDisplayPageNumber`,
   `getRunningMarker`, `converged`, `iterations`).

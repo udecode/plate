@@ -548,6 +548,8 @@ export const steps = [
     affected: runsScript(
       'apps/www/scripts/book-studio-invariants.ts',
       'apps/www/src/registry/components/editor/book-studio.tsx',
+      'apps/www/src/registry/components/editor/book-studio-model.ts',
+      'apps/www/src/registry/components/editor/book-studio-mirror.tsx',
       'apps/www/src/registry/components/editor/book-studio.spec.ts',
       'apps/www/src/previews/book/book-demo.tsx',
       'packages/plitejs/src/pagination/introspector.internal.ts'
