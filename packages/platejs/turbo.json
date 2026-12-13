@@ -2165,6 +2165,7 @@
     "source-hash:partition:workspace": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:doc-share",
         "source-hash:partition:edge-csv",
         "source-hash:partition:reference",
         "source-hash:tsconfig"

@@ -27,6 +27,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./doc-share.json"
+    },
+    {
       "path": "./react-core.json"
     },
     {
