@@ -31,7 +31,16 @@ import {
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
-import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
+import {
+  resolveOverlayPortalContainer,
+  softKeyboardUp,
+  useYieldFloatingToolbar,
+  watchViewport,
+} from '@/registry/components/editor/toolbar-overlay';
+import {
+  VISUAL_VIEWPORT_PADDING_PX,
+  visualViewportClampMiddleware,
+} from '@/registry/hooks/use-floating-rect';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 import { type RankedOption, rankOptions } from './rank-options';
@@ -849,24 +858,36 @@ const InlineComboboxContent = ({
     if (!open) hasAnchorRectStore.set(false);
   });
 
+  useYieldFloatingToolbar(open, { mode: 'all' });
+
   // Register before `useFloating` so scroll/resize invalidate the cached rect
   // before Floating UI's `autoUpdate` calls `getBoundingClientRect`.
   useIsomorphicLayoutEffect(() => {
     if (!open) return undefined;
 
     const editable = editableRef.current;
-    const viewport = editable?.ownerDocument.defaultView?.visualViewport;
-
-    return subscribeEditableViewport(
+    const ownerDoc = editable?.ownerDocument;
+    const viewport = ownerDoc?.defaultView?.visualViewport;
+    const stopWatchViewport = ownerDoc ? watchViewport(ownerDoc) : undefined;
+    const stopSubscribe = subscribeEditableViewport(
       editable,
       (event) => {
         anchorCache.invalidate();
-        if (viewport && event.type === 'resize' && event.target === viewport) {
+        if (
+          viewport &&
+          event.target === viewport &&
+          (event.type === 'resize' || event.type === 'scroll')
+        ) {
           updateRef.current();
         }
       },
       true
     );
+
+    return () => {
+      stopSubscribe?.();
+      stopWatchViewport?.();
+    };
   }, [anchorCache, editableRef, open]);
 
   const measureAnchor = React.useCallback((): readonly DOMRectReadOnly[] => {
@@ -908,11 +929,27 @@ const InlineComboboxContent = ({
       offset(sideOffset),
       flip(),
       shift({ padding: 8 }),
+      visualViewportClampMiddleware({ padding: 8 }),
       size({
         apply({ availableHeight, elements }) {
+          const doc = elements.floating.ownerDocument;
+          const viewportHeight = doc.defaultView?.visualViewport?.height;
+          const visualMax = viewportHeight
+            ? Math.max(
+                120,
+                Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX)
+              )
+            : 0;
+          const resolvedHeight =
+            visualMax > 0 && softKeyboardUp(doc)
+              ? availableHeight > 0
+                ? Math.min(availableHeight, visualMax)
+                : visualMax
+              : availableHeight;
+
           elements.floating.style.setProperty(
             '--popover-available-height',
-            `${Math.max(0, availableHeight)}px`
+            `${Math.max(0, resolvedHeight)}px`
           );
         },
         padding: 8,

@@ -357,8 +357,10 @@ const getTurnIntoIcon = (value: LeafFormat | undefined, code: boolean) => {
  * trailing chevron, and opens the menu to the side without animation.
  */
 export function TurnIntoToolbarButton({
+  side,
   variant = 'default',
 }: {
+  side?: 'bottom' | 'left' | 'right' | 'top';
   variant?: 'card' | 'default';
 }) {
   const editor = useEditor();
@@ -579,10 +581,12 @@ export function TurnIntoToolbarButton({
       </DropdownMenuTrigger>
 
       <DropdownMenuContent
-        side={card ? 'right' : undefined}
+        side={card ? 'right' : side}
         sideOffset={card ? 10 : undefined}
         className={cn(
           card && 'animate-none! transition-none!',
+          side === 'top' &&
+            'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]',
           'ignore-click-outside/toolbar w-[204px] min-w-0 rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] [&_[role=menuitemcheckbox]]:py-1.5 [&_[role=menuitemradio]]:py-1.5 [&_svg:not([class*=size-])]:size-4'
         )}
         data-editor-keep-selection-visible=""

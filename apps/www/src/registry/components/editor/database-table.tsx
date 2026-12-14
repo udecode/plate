@@ -1384,8 +1384,7 @@ export function DatabaseTable({
         <div
           className={cn(
             'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
-            edit &&
-              '-ml-6 [--db-gutter:1.5rem] sm:-ml-15 sm:[--db-gutter:3.75rem]'
+            edit && '[--db-gutter:1.25rem] sm:-ml-15 sm:[--db-gutter:3.75rem]'
           )}
           data-database-table-scroll=""
           ref={attachScrollElement}

@@ -1,6 +1,7 @@
 'use client';
 
 import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
+import { cn } from 'cn';
 import { BaseDndPlugin } from 'platejs/dnd';
 import {
   type Editor,
@@ -21,10 +22,12 @@ import { createPortal } from 'react-dom';
 import { Toolbar } from '@/registry/components/editor/toolbar';
 import {
   resolveOverlayPortalContainer,
+  softKeyboardUp,
   useCoarsePointer,
   useFloatingToolbarYielded,
   useFocusWithin,
   useToolbarKeyboardShortcut,
+  watchViewport,
 } from '@/registry/components/editor/toolbar-overlay';
 import { useFloatingRect } from '@/registry/hooks/use-floating-rect';
 
@@ -118,15 +121,48 @@ function subscribeViewport(view: Window | null, onChange: () => void) {
   if (!view) return () => {};
 
   const viewport = view.visualViewport;
-  const resized = viewport ?? view;
 
-  resized.addEventListener('resize', onChange);
+  view.addEventListener('resize', onChange);
+  view.addEventListener('scroll', onChange, { passive: true });
+  viewport?.addEventListener('resize', onChange);
   viewport?.addEventListener('scroll', onChange);
 
   return () => {
-    resized.removeEventListener('resize', onChange);
+    view.removeEventListener('resize', onChange);
+    view.removeEventListener('scroll', onChange);
+    viewport?.removeEventListener('resize', onChange);
     viewport?.removeEventListener('scroll', onChange);
   };
+}
+
+function findVerticalScrollContainer(
+  el: HTMLElement | null
+): HTMLElement | null {
+  const view = el?.ownerDocument.defaultView;
+
+  if (!el || !view) return null;
+
+  let node = el.parentElement;
+
+  while (
+    node &&
+    node !== el.ownerDocument.documentElement &&
+    node !== el.ownerDocument.body
+  ) {
+    const { overflowY } = view.getComputedStyle(node);
+
+    if (
+      overflowY === 'auto' ||
+      overflowY === 'scroll' ||
+      overflowY === 'overlay'
+    ) {
+      return node;
+    }
+
+    node = node.parentElement;
+  }
+
+  return null;
 }
 
 function readViewportBottom(view: Window | null) {
@@ -212,29 +248,80 @@ function KeyboardToolbar({
     () => readViewportBottom(ownerView),
     () => 0
   );
+  const keyboardOpen = React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => subscribeViewport(ownerView, onChange),
+      [ownerView]
+    ),
+    () => softKeyboardUp(ownerDoc ?? undefined),
+    () => false
+  );
+
+  React.useEffect(() => {
+    if (!open || !ownerDoc) return undefined;
+
+    return watchViewport(ownerDoc);
+  }, [open, ownerDoc]);
 
   React.useEffect(() => {
     const bar = barRef.current;
 
     if (!open || !bar) return undefined;
 
-    const { style } = bar.ownerDocument.documentElement;
-    const ResizeObserverCtor =
-      bar.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver;
-    const previous = style.scrollPaddingBottom;
+    const doc = bar.ownerDocument;
+    const view = doc.defaultView;
+    const { style } = doc.documentElement;
+    const scrollContainer = findVerticalScrollContainer(
+      editableElement ?? editableRef.current
+    );
+    const ResizeObserverCtor = view?.ResizeObserver ?? ResizeObserver;
+    const previousRoot = style.scrollPaddingBottom;
+    const previousContainer = scrollContainer?.style.scrollPaddingBottom ?? '';
+    const previousMenuMax = style.getPropertyValue(
+      '--keyboard-toolbar-menu-max-height'
+    );
     const reserve = () => {
-      style.scrollPaddingBottom = `${bar.getBoundingClientRect().height}px`;
+      const barHeight = bar.getBoundingClientRect().height;
+      const heightPx = `${barHeight}px`;
+
+      style.scrollPaddingBottom = heightPx;
+      if (scrollContainer) {
+        scrollContainer.style.scrollPaddingBottom = heightPx;
+      }
+
+      const visibleHeight =
+        view?.visualViewport?.height ?? view?.innerHeight ?? 0;
+
+      if (visibleHeight > 0) {
+        style.setProperty(
+          '--keyboard-toolbar-menu-max-height',
+          `${Math.max(120, Math.floor(visibleHeight - barHeight - 72))}px`
+        );
+      }
     };
     const observer = new ResizeObserverCtor(reserve);
+    const unsubscribeViewport = subscribeViewport(view, reserve);
 
     reserve();
     observer.observe(bar);
 
     return () => {
       observer.disconnect();
-      style.scrollPaddingBottom = previous;
+      unsubscribeViewport();
+      style.scrollPaddingBottom = previousRoot;
+      if (scrollContainer) {
+        scrollContainer.style.scrollPaddingBottom = previousContainer;
+      }
+      if (previousMenuMax) {
+        style.setProperty(
+          '--keyboard-toolbar-menu-max-height',
+          previousMenuMax
+        );
+      } else {
+        style.removeProperty('--keyboard-toolbar-menu-max-height');
+      }
     };
-  }, [open]);
+  }, [editableElement, editableRef, open]);
 
   React.useEffect(() => {
     const bar = barRef.current;
@@ -363,7 +450,12 @@ function KeyboardToolbar({
         data-slot="keyboard-toolbar"
         onOverlayOpenChange={setOwnedOverlayOpen}
         style={{ top: viewportBottom }}
-        className="fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))] whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden"
+        className={cn(
+          'fixed inset-x-0 z-50 no-scrollbar -translate-y-full overflow-x-auto border-t bg-popover p-1 whitespace-nowrap [scrollbar-width:none] print:hidden [&::-webkit-scrollbar]:hidden',
+          keyboardOpen
+            ? 'pb-1'
+            : 'pb-[calc(0.25rem+env(safe-area-inset-bottom))]'
+        )}
       >
         {children}
       </Toolbar>

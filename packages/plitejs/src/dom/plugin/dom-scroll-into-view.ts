@@ -908,6 +908,19 @@ export const scrollRectIntoView = ({
     }
 
     if (normalized.behavior !== 'smooth') {
+      const canDocumentScrollY =
+        scrollingElement.scrollHeight > scrollingElement.clientHeight;
+
+      if (!canDocumentScrollY && outsideBox(cur, visible)) {
+        ({ cur } = scrollAncestors(
+          currentStart,
+          scrollingElement,
+          cur,
+          visible,
+          normalized
+        ));
+      }
+
       if (outsideBox(cur, visible, 1)) {
         cur = panVisualViewportNearest(
           win,

@@ -326,12 +326,17 @@ export function useFloatingRect(
           apply: ({ availableHeight, elements }) => {
             const doc = elements.floating.ownerDocument;
             const viewportHeight = doc.defaultView?.visualViewport?.height;
+            const visualMax = viewportHeight
+              ? Math.max(
+                  0,
+                  Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX * 2)
+                )
+              : 0;
             const resolvedHeight =
-              viewportHeight && softKeyboardUp(doc)
-                ? Math.max(
-                    availableHeight,
-                    Math.floor(viewportHeight - VISUAL_VIEWPORT_PADDING_PX * 2)
-                  )
+              visualMax > 0 && softKeyboardUp(doc)
+                ? availableHeight > 0
+                  ? Math.min(availableHeight, visualMax)
+                  : visualMax
                 : availableHeight;
 
             elements.floating.style.setProperty(

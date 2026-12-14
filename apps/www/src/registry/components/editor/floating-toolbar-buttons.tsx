@@ -761,15 +761,15 @@ function MobileKeyboardToolbarButtons() {
               <InlineMarkToolbarGroups />
 
               <ToolbarGroup>
-                <TurnIntoToolbarButton />
+                <TurnIntoToolbarButton side="top" />
               </ToolbarGroup>
 
-              <FloatingMoreToolbarButton />
+              <FloatingMoreToolbarButton side="top" />
             </>
           ) : (
             <>
               <ToolbarGroup>
-                <TurnIntoToolbarButton />
+                <TurnIntoToolbarButton side="top" />
               </ToolbarGroup>
 
               {aiInstalled && (
@@ -820,7 +820,7 @@ function MobileKeyboardToolbarButtons() {
 
               <CollaborationToolbarGroup />
 
-              <FloatingMoreToolbarButton />
+              <FloatingMoreToolbarButton side="top" />
             </>
           )}
         </div>
@@ -898,7 +898,11 @@ export function FloatingToolbarButtons() {
   );
 }
 
-function FloatingMoreToolbarButton() {
+function FloatingMoreToolbarButton({
+  side,
+}: {
+  side?: 'bottom' | 'left' | 'right' | 'top';
+} = {}) {
   const editor = useEditor();
   const guard = useEditorActionGuard();
   const syncApi = useSyncApi(editor);
@@ -1015,8 +1019,13 @@ function FloatingMoreToolbarButton() {
 
         <DropdownMenuContent
           align="end"
-          className={`${MENU_CONTENT} flex min-w-[200px] flex-col`}
+          className={`${MENU_CONTENT} flex min-w-[200px] flex-col ${
+            side === 'top'
+              ? 'max-h-[min(var(--available-height,320px),var(--keyboard-toolbar-menu-max-height,50dvh))]'
+              : ''
+          }`}
           data-editor-keep-selection-visible=""
+          side={side}
           sideOffset={6}
           onFinalFocus={(event) => {
             event.preventDefault();

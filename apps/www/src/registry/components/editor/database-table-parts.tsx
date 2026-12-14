@@ -72,8 +72,8 @@ import {
 import { ListValueCell, SelectCell } from './database-pickers';
 import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
 
-export const GUTTER_WIDTH = 'w-6 sm:w-15';
-export const TITLE_LEFT = 'left-6 sm:left-15';
+export const GUTTER_WIDTH = 'w-5 sm:w-15';
+export const TITLE_LEFT = 'left-5 sm:left-15';
 
 export const cellClassName =
   'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
@@ -847,7 +847,7 @@ export function TableRow({
             GUTTER_WIDTH
           )}
         >
-          <div className="flex items-center justify-end gap-0.5">
+          <div className="flex items-center justify-start gap-0.5 sm:justify-end">
             <button
               aria-label={`Insert row below ${row.title || 'Untitled'}`}
               className="invisible hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:visible group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:visible focus-visible:opacity-100 sm:inline-flex"

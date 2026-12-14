@@ -76,7 +76,11 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
+import {
+  softKeyboardUp,
+  useYieldFloatingToolbar,
+  watchViewport,
+} from '@/registry/components/editor/toolbar-overlay';
 import {
   type InlineAIAsk,
   type InlineAIChat,
@@ -508,6 +512,43 @@ export function AIMenuHost({ element }: Readonly<{ element: Element }>) {
   return <div ref={ref} contentEditable={false} data-editor-ai-menu-host="" />;
 }
 
+function findAiScrollContainer(el: HTMLElement | null): HTMLElement | null {
+  const view = el?.ownerDocument.defaultView;
+
+  if (!el || !view) return null;
+
+  let node = el.parentElement;
+
+  while (
+    node &&
+    node !== el.ownerDocument.documentElement &&
+    node !== el.ownerDocument.body
+  ) {
+    const { overflowY } = view.getComputedStyle(node);
+
+    if (
+      (overflowY === 'auto' ||
+        overflowY === 'scroll' ||
+        overflowY === 'overlay') &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
+    }
+
+    node = node.parentElement;
+  }
+
+  return null;
+}
+
+function readSoftKeyboardViewportHeight(doc: Document | null): number | null {
+  if (!doc || !softKeyboardUp(doc)) return null;
+
+  const height = doc.defaultView?.visualViewport?.height;
+
+  return typeof height === 'number' && height > 0 ? Math.floor(height) : null;
+}
+
 type AISubMenu = 'tone' | 'translate';
 
 export function AIMenu() {
@@ -644,7 +685,83 @@ export function AIMenu() {
     busy &&
     (ask !== null || (mode !== 'detached' && chat.intent !== 'comment')) &&
     (inlineOpen || floatingOpen);
+  const inlineCardRef = React.useRef<HTMLDivElement>(null);
   const askStatus = ask?.status ?? null;
+  const ownerDoc =
+    inlineHost?.ownerDocument ??
+    anchorElement?.ownerDocument ??
+    (typeof document === 'undefined' ? null : document);
+  const keyboardViewportHeight = React.useSyncExternalStore(
+    React.useCallback(
+      (onChange) => {
+        if (!storeOpen || !ownerDoc) return () => {};
+
+        const view = ownerDoc.defaultView;
+        const viewport = view?.visualViewport;
+        const stopWatch = watchViewport(ownerDoc);
+
+        viewport?.addEventListener('resize', onChange);
+        viewport?.addEventListener('scroll', onChange);
+        view?.addEventListener('resize', onChange);
+
+        return () => {
+          viewport?.removeEventListener('resize', onChange);
+          viewport?.removeEventListener('scroll', onChange);
+          view?.removeEventListener('resize', onChange);
+          stopWatch?.();
+        };
+      },
+      [ownerDoc, storeOpen]
+    ),
+    () => (storeOpen ? readSoftKeyboardViewportHeight(ownerDoc) : null),
+    () => null
+  );
+
+  React.useEffect(() => {
+    if (!inlineOpen || keyboardViewportHeight === null) return undefined;
+
+    const cardEl = inlineCardRef.current;
+
+    if (!cardEl) return undefined;
+
+    const reveal = () => {
+      const scroller = findAiScrollContainer(cardEl);
+
+      if (!scroller) return;
+
+      const scrollerRect = scroller.getBoundingClientRect();
+      const cardRect = cardEl.getBoundingClientRect();
+      const doc = cardEl.ownerDocument;
+      const vv = doc.defaultView?.visualViewport;
+      const visibleBottom = Math.min(
+        scrollerRect.bottom,
+        (vv
+          ? Math.min(
+              Math.max(0, vv.pageTop - (doc.defaultView?.scrollY ?? 0)),
+              Math.max(0, vv.offsetTop)
+            ) + vv.height
+          : scrollerRect.bottom) - 8
+      );
+      const visibleTop = Math.max(scrollerRect.top + 8, 0);
+
+      if (cardRect.bottom > visibleBottom) {
+        const maxShift = Math.max(0, cardRect.top - visibleTop);
+        const shift = Math.min(cardRect.bottom - visibleBottom, maxShift);
+
+        if (shift > 1) {
+          scroller.scrollTop += shift;
+        }
+      }
+    };
+
+    const frame = window.requestAnimationFrame(reveal);
+    const timer = window.setTimeout(reveal, 80);
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [askStatus, busy, inlineOpen, keyboardViewportHeight, subMenu]);
 
   useIsomorphicLayoutEffect(() => {
     if (!promptVisible) return;
@@ -831,6 +948,7 @@ export function AIMenu() {
         <AIAskAnswer
           key={ask.question}
           ask={ask}
+          keyboardViewportHeight={keyboardViewportHeight}
           onContinue={
             handoff
               ? () => {
@@ -989,7 +1107,19 @@ export function AIMenu() {
       )}
 
       {!busy && (
-        <CommandList className="max-h-[min(360px,50vh)]">
+        <CommandList
+          className="max-h-[min(360px,50vh,calc(var(--floating-popover-available-height,360px)-56px))]"
+          style={
+            keyboardViewportHeight === null
+              ? undefined
+              : {
+                  maxHeight: Math.max(
+                    112,
+                    Math.min(360, keyboardViewportHeight - 200)
+                  ),
+                }
+          }
+        >
           <AIMenuItems
             ask={ask}
             canHandoff={handoff !== null}
@@ -1018,6 +1148,7 @@ export function AIMenu() {
         data-editor-ai-menu=""
         data-editor-ai-surface=""
         data-editor-keep-selection-visible=""
+        ref={inlineCardRef}
       >
         {card}
       </div>,
@@ -1070,11 +1201,13 @@ export function AIMenu() {
  */
 function AIAskAnswer({
   ask,
+  keyboardViewportHeight,
   onContinue,
   onDismiss,
   onInsert,
 }: {
   ask: InlineAIAsk;
+  keyboardViewportHeight: number | null;
   onDismiss: () => void;
   onInsert: (suggest: boolean) => void;
   /** Continues the exchange in the host's workspace chat, when it has one. */
@@ -1146,8 +1279,18 @@ function AIAskAnswer({
       <div
         aria-busy={streaming}
         aria-live="polite"
-        className="max-h-[min(280px,40vh)] overflow-y-auto overscroll-contain px-3 py-2"
+        className="max-h-[min(280px,40vh,calc(var(--floating-popover-available-height,280px)-120px))] overflow-y-auto overscroll-contain px-3 py-2"
         data-slot="ai-ask-body"
+        style={
+          keyboardViewportHeight === null
+            ? undefined
+            : {
+                maxHeight: Math.max(
+                  120,
+                  Math.min(280, keyboardViewportHeight - 180)
+                ),
+              }
+        }
       >
         {fragment ? (
           <EditorStatic

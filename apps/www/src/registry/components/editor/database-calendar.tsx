@@ -27,6 +27,7 @@ import {
   dayKey,
   EmptyRows,
   type LayoutProps,
+  MOBILE_BLEED_CLASS,
   NO_MOTION,
   parseDayKey,
   resolveDateProperty,
@@ -429,131 +430,138 @@ export function DatabaseCalendar({
         <EmptyRows hasActiveQuery onClearQuery={onClearQuery} />
       )}
 
-      <div className="overflow-hidden rounded-lg border border-border">
-        <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-xs text-muted-foreground">
-          {WEEKDAYS.map((weekday) => (
-            <div className="px-1.5 py-1 text-center sm:text-left" key={weekday}>
-              {weekday}
-            </div>
-          ))}
-        </div>
-        <div className="grid grid-cols-7">
-          {days.map((date, index) => {
-            const key = dayKey(date);
-            const events = byDay.get(key) ?? [];
-            const editingIndex = editingId
-              ? events.findIndex((row) => row.id === editingId)
-              : -1;
-            const editingEvent =
-              editingIndex >= MAX_CHIPS ? events[editingIndex] : undefined;
-            const visibleEvents = editingEvent
-              ? [...events.slice(0, MAX_CHIPS - 1), editingEvent]
-              : events.slice(0, MAX_CHIPS);
-            const inMonth = date.getMonth() === month.getMonth();
-            const isToday = key === today;
-
-            return (
-              <div
-                aria-label={parseDayKey(key).toDateString()}
-                className={cn(
-                  'group/day relative flex min-h-16 min-w-0 flex-col gap-0.5 border-border p-0.5 sm:min-h-24 sm:p-1',
-                  index % 7 !== 6 && 'border-r',
-                  index < days.length - 7 && 'border-b',
-                  !inMonth && 'bg-muted/30'
-                )}
-                data-calendar-day={key}
-                key={key}
-                role="group"
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className={cn(
-                      'inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums sm:size-6 sm:text-xs',
-                      isToday
-                        ? 'bg-primary font-medium text-primary-foreground'
-                        : inMonth
-                          ? 'text-foreground'
-                          : 'text-muted-foreground/60'
-                    )}
-                  >
-                    {date.getDate()}
-                  </span>
-                  {canCreateOnDay && dateProperty && onAddRow && (
-                    <button
-                      aria-label={`New page on ${key}`}
-                      className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                      onClick={() =>
-                        onAddRow({ cells: { [dateProperty.id]: key } })
-                      }
-                      type="button"
-                    >
-                      <PlusIcon className="size-3.5" />
-                    </button>
-                  )}
+      <div className={cn('relative', MOBILE_BLEED_CLASS)}>
+        <div className="overflow-x-auto max-sm:pr-4">
+          <div className="min-w-[680px] overflow-hidden rounded-lg border border-border">
+            <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-xs text-muted-foreground">
+              {WEEKDAYS.map((weekday) => (
+                <div
+                  className="px-1.5 py-1 text-center sm:text-left"
+                  key={weekday}
+                >
+                  {weekday}
                 </div>
-                {visibleEvents.map((row) => (
-                  <EventChip
-                    accent={rowAccent(database.properties, row)}
-                    edit={edit}
-                    editing={editingId === row.id}
-                    key={row.id}
-                    onDone={() => setEditingId(null)}
-                    onOpen={() => openPage(row.id)}
-                    row={row}
-                    {...chipMenuProps(row)}
-                  />
-                ))}
-                {events.length > MAX_CHIPS && (
-                  <FloatingPopover
-                    isInside={(target) =>
-                      target.closest('[role="menu"]') !== null
-                    }
-                    onOpenChange={(open) => {
-                      if (open) {
-                        setOpenOverflowDay(key);
-                        return;
-                      }
-                      setRowMenu(null);
-                      setOpenOverflowDay((current) =>
-                        current === key ? null : current
-                      );
-                    }}
-                    open={openOverflowDay === key}
+              ))}
+            </div>
+            <div className="grid grid-cols-7">
+              {days.map((date, index) => {
+                const key = dayKey(date);
+                const events = byDay.get(key) ?? [];
+                const editingIndex = editingId
+                  ? events.findIndex((row) => row.id === editingId)
+                  : -1;
+                const editingEvent =
+                  editingIndex >= MAX_CHIPS ? events[editingIndex] : undefined;
+                const visibleEvents = editingEvent
+                  ? [...events.slice(0, MAX_CHIPS - 1), editingEvent]
+                  : events.slice(0, MAX_CHIPS);
+                const inMonth = date.getMonth() === month.getMonth();
+                const isToday = key === today;
+
+                return (
+                  <div
+                    aria-label={parseDayKey(key).toDateString()}
+                    className={cn(
+                      'group/day relative flex min-h-16 min-w-0 flex-col gap-0.5 border-border p-0.5 sm:min-h-24 sm:p-1',
+                      index % 7 !== 6 && 'border-r',
+                      index < days.length - 7 && 'border-b',
+                      !inMonth && 'bg-muted/30'
+                    )}
+                    data-calendar-day={key}
+                    key={key}
+                    role="group"
                   >
-                    <FloatingPopoverTrigger>
-                      <button
-                        className="rounded px-1 text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
-                        type="button"
+                    <div className="flex items-center justify-between">
+                      <span
+                        className={cn(
+                          'inline-flex size-5 items-center justify-center rounded-full text-xs tabular-nums sm:size-6 sm:text-xs',
+                          isToday
+                            ? 'bg-primary font-medium text-primary-foreground'
+                            : inMonth
+                              ? 'text-foreground'
+                              : 'text-muted-foreground/60'
+                        )}
                       >
-                        {`+${events.length - MAX_CHIPS} more`}
-                      </button>
-                    </FloatingPopoverTrigger>
-                    <FloatingPopoverContent
-                      align="start"
-                      className={cn('w-56 space-y-0.5 p-1.5', NO_MOTION)}
-                      data-slot="popover-content"
-                    >
-                      <p className="px-1 pb-1 text-xs text-muted-foreground tabular-nums">
-                        {parseDayKey(key).toDateString()}
-                      </p>
-                      {events.map((row) => (
-                        <EventChip
-                          accent={rowAccent(database.properties, row)}
-                          key={row.id}
-                          onOpen={() => {
-                            setOpenOverflowDay(null);
-                            openPage(row.id);
-                          }}
-                          row={row}
-                          {...chipMenuProps(row)}
-                        />
-                      ))}
-                    </FloatingPopoverContent>
-                  </FloatingPopover>
-                )}
-              </div>
-            );
-          })}
+                        {date.getDate()}
+                      </span>
+                      {canCreateOnDay && dateProperty && onAddRow && (
+                        <button
+                          aria-label={`New page on ${key}`}
+                          className="inline-flex size-5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/day:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                          onClick={() =>
+                            onAddRow({ cells: { [dateProperty.id]: key } })
+                          }
+                          type="button"
+                        >
+                          <PlusIcon className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    {visibleEvents.map((row) => (
+                      <EventChip
+                        accent={rowAccent(database.properties, row)}
+                        edit={edit}
+                        editing={editingId === row.id}
+                        key={row.id}
+                        onDone={() => setEditingId(null)}
+                        onOpen={() => openPage(row.id)}
+                        row={row}
+                        {...chipMenuProps(row)}
+                      />
+                    ))}
+                    {events.length > MAX_CHIPS && (
+                      <FloatingPopover
+                        isInside={(target) =>
+                          target.closest('[role="menu"]') !== null
+                        }
+                        onOpenChange={(open) => {
+                          if (open) {
+                            setOpenOverflowDay(key);
+                            return;
+                          }
+                          setRowMenu(null);
+                          setOpenOverflowDay((current) =>
+                            current === key ? null : current
+                          );
+                        }}
+                        open={openOverflowDay === key}
+                      >
+                        <FloatingPopoverTrigger>
+                          <button
+                            className="rounded px-1 text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+                            type="button"
+                          >
+                            {`+${events.length - MAX_CHIPS} more`}
+                          </button>
+                        </FloatingPopoverTrigger>
+                        <FloatingPopoverContent
+                          align="start"
+                          className={cn('w-56 space-y-0.5 p-1.5', NO_MOTION)}
+                          data-slot="popover-content"
+                        >
+                          <p className="px-1 pb-1 text-xs text-muted-foreground tabular-nums">
+                            {parseDayKey(key).toDateString()}
+                          </p>
+                          {events.map((row) => (
+                            <EventChip
+                              accent={rowAccent(database.properties, row)}
+                              key={row.id}
+                              onOpen={() => {
+                                setOpenOverflowDay(null);
+                                openPage(row.id);
+                              }}
+                              row={row}
+                              {...chipMenuProps(row)}
+                            />
+                          ))}
+                        </FloatingPopoverContent>
+                      </FloatingPopover>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
