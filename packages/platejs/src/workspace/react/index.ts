@@ -13,6 +13,19 @@ export {
   type WorkspaceSyncSessionState,
 } from './document-session';
 export {
+  useWorkspaceRemoteHydration,
+  WORKSPACE_LOADING_EDITOR_ID,
+  WorkspaceAuthoredAccessSync,
+  WorkspaceEditorShell,
+  type WorkspaceEditorShellHistoryOptions,
+  type WorkspaceEditorShellLocalSaveOptions,
+  type WorkspaceEditorShellProps,
+  type WorkspaceEditorShellRoomEventsOptions,
+  WorkspacePlaceholderPlate,
+  WorkspaceReadOnlyPlate,
+  WorkspaceRoomEventsBridge,
+} from './editor-bridge';
+export {
   useWorkspaceHoverPeek,
   type UseWorkspaceHoverPeekOptions,
   type UseWorkspaceHoverPeekResult,

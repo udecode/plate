@@ -521,7 +521,6 @@ const SLOT_TO_HOOK_BIT: Readonly<Record<EditorKernelSlotName, number>> = {
   v4: TX_HAS_V4,
 };
 
-/* @__NO_SIDE_EFFECTS__ */
 export const installKernelCapability = <K extends EditorKernelSlotName>(
   editor: object,
   slot: K,
