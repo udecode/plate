@@ -25,7 +25,14 @@ import {
 
 const SCROLL_SPEED = 4;
 const DEFAULT_DOWNLOAD_FILENAME = 'image';
-const ZOOM_LEVELS = [0, 0.5, 1, 1.5, 2];
+const MIN_SCALE = 0.5;
+const MAX_SCALE = 2;
+const PINCH_WHEEL_DELTA_LIMIT = 25;
+const PINCH_WHEEL_SENSITIVITY = 100;
+const ZOOM_LEVELS = [0.5, 1, 1.5, 2];
+
+const clampScale = (scale: number) =>
+  Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
 
 type PreviewItem = {
   key: NodeKey;
@@ -139,7 +146,16 @@ export const MediaPreviewPlugin = definePlugin('mediaPreview', {
     setEditingScale: (isEditingScale: boolean) => {
       viewStore.set({ isEditingScale });
     },
-    setScale: (scale: number) => {
+    setScale: (scaleOrUpdater: number | ((current: number) => number)) => {
+      const next =
+        typeof scaleOrUpdater === 'function'
+          ? scaleOrUpdater(viewStore.get('scale'))
+          : scaleOrUpdater;
+
+      if (!Number.isFinite(next)) return;
+
+      const scale = clampScale(next);
+
       viewStore.set(scale <= 1 ? { ...resetZoom, scale } : { scale });
     },
     setTranslate: (translate: { x: number; y: number }) => {
@@ -235,8 +251,8 @@ function MediaPreviewDialogContent() {
     prevDisabled,
     total,
   } = navState;
-  const zoomOutDisabled = scale <= 0.5;
-  const zoomInDisabled = scale >= 2;
+  const zoomOutDisabled = scale <= MIN_SCALE;
+  const zoomInDisabled = scale >= MAX_SCALE;
   const downloadDisabled = !currentPreview?.url;
 
   React.useEffect(() => {
@@ -244,7 +260,25 @@ function MediaPreviewDialogContent() {
 
     if (!win) return undefined;
 
+    let gestureScale = 1;
+
     const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey) {
+        event.preventDefault();
+
+        if (!Number.isFinite(event.deltaY)) return;
+
+        const clampedDeltaY = Math.max(
+          -PINCH_WHEEL_DELTA_LIMIT,
+          Math.min(PINCH_WHEEL_DELTA_LIMIT, event.deltaY)
+        );
+        const factor = Math.exp(-clampedDeltaY / PINCH_WHEEL_SENSITIVITY);
+
+        api.setScale((current) => current * factor);
+
+        return;
+      }
+
       const currentScale = viewStore.get('scale');
       const boundingClientRect = viewStore.get('boundingClientRect');
 
@@ -274,10 +308,52 @@ function MediaPreviewDialogContent() {
       api.setTranslate({ x: nextX, y: nextY });
     };
 
+    const onGesture = (event: Event) => {
+      event.preventDefault();
+
+      if (event.type === 'gestureend') {
+        gestureScale = 1;
+
+        return;
+      }
+
+      const nextScale = (event as Event & { scale?: number }).scale;
+
+      if (
+        typeof nextScale !== 'number' ||
+        !Number.isFinite(nextScale) ||
+        nextScale <= 0
+      ) {
+        return;
+      }
+
+      if (event.type === 'gesturechange') {
+        const ratio = nextScale / gestureScale;
+
+        api.setScale((current) => current * ratio);
+      }
+
+      gestureScale = nextScale;
+    };
+
+    // React wheel listeners are passive and React has no Safari gesture events,
+    // so native { passive: false } listeners prevent viewport pinch-zoom.
     win.document.addEventListener('wheel', onWheel, { passive: false });
+    win.document.addEventListener('gesturestart', onGesture, {
+      passive: false,
+    });
+    win.document.addEventListener('gesturechange', onGesture, {
+      passive: false,
+    });
+    win.document.addEventListener('gestureend', onGesture, {
+      passive: false,
+    });
 
     return () => {
       win.document.removeEventListener('wheel', onWheel);
+      win.document.removeEventListener('gesturestart', onGesture);
+      win.document.removeEventListener('gesturechange', onGesture);
+      win.document.removeEventListener('gestureend', onGesture);
     };
   }, [api, editor, viewStore]);
 
@@ -345,7 +421,7 @@ function MediaPreviewDialogContent() {
   // Portal to the body so no ancestor stacking context or overlay covers it.
   return createPortal(
     <div
-      className="fixed start-0 top-0 z-50 h-screen w-screen select-none print:hidden"
+      className="fixed start-0 top-0 z-50 h-dvh w-screen select-none print:hidden"
       onContextMenu={(e) => {
         e.stopPropagation();
       }}
@@ -357,13 +433,13 @@ function MediaPreviewDialogContent() {
         type="button"
       />
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-        <div className="relative flex max-h-screen w-full items-center justify-center">
+        <div className="relative flex max-h-dvh w-full items-center justify-center">
           <PreviewImage
             className={cn(
-              'mx-auto block max-h-[calc(100vh-10rem)] w-auto object-contain transition-transform'
+              'mx-auto block max-h-[calc(100dvh-10rem)] w-auto max-w-[calc(100vw-2rem)] object-contain transition-transform'
             )}
           />
-          <div className="pointer-events-auto fixed inset-x-0 bottom-6 z-40 mx-auto flex w-fit items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
+          <div className="pointer-events-auto fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-40 mx-auto flex w-fit items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
             <Button
               aria-label="Previous image"
               disabled={prevDisabled}
@@ -402,7 +478,7 @@ function MediaPreviewDialogContent() {
               <div className="flex items-center gap-1 px-1 text-sm">
                 <ScaleInput
                   key={scale}
-                  className="h-7 w-12 rounded-md border bg-transparent px-1.5 text-center tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-7 w-12 rounded-md border bg-transparent px-1.5 text-center text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
                   scale={scale}
                   onBlur={() => {
                     api.setEditingScale(false);
@@ -424,7 +500,7 @@ function MediaPreviewDialogContent() {
                 size="sm"
                 variant="ghost"
               >
-                {`${scale * 100}%`}
+                {`${Math.round(scale * 100)}%`}
               </Button>
             )}
             <Button
@@ -535,7 +611,7 @@ function ScaleInput({
   scale: number;
   onCommit: (scale: number) => void;
 }) {
-  const [value, setValue] = React.useState(`${scale * 100}`);
+  const [value, setValue] = React.useState(`${Math.round(scale * 100)}`);
 
   return (
     <input
@@ -556,7 +632,7 @@ function ScaleInput({
 
         if (!Number.isFinite(percentage)) return;
 
-        const nextScale = Math.min(200, Math.max(50, percentage)) / 100;
+        const nextScale = clampScale(percentage / 100);
 
         onCommit(Number(nextScale.toFixed(2)));
       }}
