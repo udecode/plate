@@ -99,7 +99,7 @@ const editorVariants = cva(
     'group/editor ignore-click-outside/toolbar',
     'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words',
     'rounded-md ring-offset-background caret-editor-primary selection:bg-editor-primary/25 focus-visible:outline-none',
-    'placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary',
+    'placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary **:data-nav-target:rounded-xs **:data-nav-target:bg-blue-500/10 **:data-nav-target:ring-4 **:data-nav-target:ring-blue-500/10 dark:**:data-nav-target:bg-blue-400/15 dark:**:data-nav-target:ring-blue-400/15',
     '[&_strong]:font-bold [print-color-adjust:exact]',
     '[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_22%,transparent)]'
   ),
@@ -122,10 +122,10 @@ const editorVariants = cva(
           'rounded-none border-none bg-transparent text-base md:text-sm'
         ),
         default:
-          'size-full px-4 pt-4 pb-72 text-base sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
-        demo: 'size-full px-4 pt-4 pb-72 text-base sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
+          'size-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
+        demo: 'size-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[max(clamp(24px,12.5%,64px),calc(50%-350px))] sm:pe-[max(clamp(52px,12.5%,64px),calc(50%-350px))] print:pb-0',
         fullWidth:
-          'size-full px-4 pt-4 pb-72 text-base sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] print:pb-0',
+          'size-full px-4 pt-4 pb-72 text-base max-sm:has-[[data-bookmark]]:ps-8 sm:ps-[clamp(24px,15%,96px)] sm:pe-[clamp(52px,15%,96px)] print:pb-0',
         none: '',
         select: 'px-3 py-2 text-base data-readonly:w-fit',
       },

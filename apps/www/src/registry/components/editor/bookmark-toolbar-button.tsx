@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  BookmarkIcon,
-  Check,
-  Copy,
-  CornerDownRightIcon,
-  HashIcon,
-  Trash2Icon,
-} from 'lucide-react';
+import { BookmarkIcon, Check, Copy, HashIcon, Trash2Icon } from 'lucide-react';
 import {
   isValidBookmarkSlug,
   NodeApi,
@@ -27,6 +20,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Separator } from '@/components/ui/separator';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -34,6 +28,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 import { observeResize } from '@/registry/lib/resize-observer';
 
 const stripLeadingHash = (value: string) => {
@@ -72,6 +67,7 @@ type BookmarkListItem = Readonly<{
 }>;
 
 type MeasuredBookmarkIndicator = Readonly<{
+  bottom: number;
   href: string;
   key: string;
   left: number;
@@ -105,6 +101,7 @@ const sameMeasuredIndicators = (
         item.slug === next[index]?.slug &&
         item.text === next[index]?.text &&
         Math.abs(item.top - (next[index]?.top ?? 0)) < 0.5 &&
+        Math.abs(item.bottom - (next[index]?.bottom ?? 0)) < 0.5 &&
         Math.abs(item.left - (next[index]?.left ?? 0)) < 0.5
     ));
 
@@ -227,11 +224,13 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
         const blockRect = domNode.getBoundingClientRect();
         const top = (blockRect.top - overlayRect.top) / scaleY;
+        const bottom = (blockRect.bottom - overlayRect.top) / scaleY;
         const blockLeft = (blockRect.left - overlayRect.left) / scaleX;
         const minLeft = (editableRect.left - overlayRect.left) / scaleX + 2;
         const left = Math.max(minLeft, blockLeft - 22);
 
         next.push({
+          bottom,
           href: item.href,
           key: item.key,
           left,
@@ -284,6 +283,8 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         (item) => item.slug.toLowerCase() === openSlug.toLowerCase()
       ) ?? null)
     : null;
+
+  useYieldFloatingToolbar(Boolean(activeItem));
 
   React.useEffect(() => {
     if (!activeItem) return undefined;
@@ -396,7 +397,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       {activeItem && (
         <div
           ref={popoverRef}
-          className="pointer-events-auto absolute z-50 flex flex-col gap-1 rounded-xl border border-border/80 bg-popover p-1.5 text-sm text-popover-foreground shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden"
+          className="pointer-events-auto absolute z-50 flex max-w-[calc(100vw-1.5rem)] flex-col gap-1 rounded-xl border border-border/80 bg-popover p-1 text-sm text-popover-foreground shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)] print:hidden"
           data-bookmark-popover={activeItem.slug}
           data-editor-keep-selection-visible=""
           data-slot="bookmark-popover"
@@ -404,17 +405,33 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           aria-label={`Bookmark #${activeItem.slug} actions`}
           style={{
             left: Math.max(0, activeItem.left),
-            top: activeItem.top + 26,
+            top: activeItem.bottom + 6,
           }}
         >
-          <div className="flex items-center gap-1">
-            <span className="flex items-center gap-1 px-1.5 font-mono text-xs font-medium text-foreground">
+          <div className="flex items-center gap-0.5">
+            <span className="flex min-w-0 items-center gap-1.5 px-2 text-sm">
               <BookmarkIcon className="size-3.5 shrink-0 fill-current text-blue-600 dark:text-blue-400" />
-              <span className="max-w-44 truncate">{activeItem.href}</span>
+              {activeItem.text ? (
+                <>
+                  <span className="max-w-44 truncate font-medium text-foreground">
+                    {activeItem.text}
+                  </span>
+                  <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                    {activeItem.href}
+                  </span>
+                </>
+              ) : (
+                <span className="shrink-0 font-mono text-xs font-medium text-foreground">
+                  {activeItem.href}
+                </span>
+              )}
             </span>
+            <Separator className="mx-0.5 h-4" orientation="vertical" />
             <Button
               aria-label="Copy link"
-              size="xs"
+              className="rounded-md text-muted-foreground hover:text-foreground"
+              size="icon-sm"
+              title={copiedSlug === activeItem.slug ? 'Copied' : 'Copy link'}
               type="button"
               variant="ghost"
               onClick={() => {
@@ -429,15 +446,13 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
               ) : (
                 <Copy className="size-3.5" />
               )}
-              <span>
-                {copiedSlug === activeItem.slug ? 'Copied' : 'Copy link'}
-              </span>
             </Button>
             {!readOnly && (
               <Button
                 aria-label="Remove bookmark"
-                className="text-muted-foreground hover:text-destructive"
-                size="xs"
+                className="rounded-md text-muted-foreground hover:text-destructive"
+                size="icon-sm"
+                title="Remove bookmark"
                 type="button"
                 variant="ghost"
                 onClick={() => {
@@ -448,7 +463,6 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
                 }}
               >
                 <Trash2Icon className="size-3.5" />
-                <span>Remove</span>
               </Button>
             )}
           </div>
@@ -501,6 +515,8 @@ function MountedBookmarkToolbarButton(
   const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useYieldFloatingToolbar(open);
+
   const snapshot = useEditorSelector(
     (current) => {
       const portal = current.plugin(BookmarkPlugin);
@@ -526,7 +542,14 @@ function MountedBookmarkToolbarButton(
       const suggestedSlug =
         currentEntry?.slug ??
         (firstBlock
-          ? (normalizeBookmarkSlug(NodeApi.string(firstBlock)) ?? '')
+          ? (normalizeBookmarkSlug(
+              NodeApi.string(firstBlock)
+                .trim()
+                .split(/\s+/u)
+                .slice(0, 4)
+                .join('_')
+                .toLowerCase()
+            ) ?? '')
           : '');
 
       return {
@@ -666,7 +689,7 @@ function MountedBookmarkToolbarButton(
 
       <DropdownMenuContent
         align="start"
-        className="w-80 p-3"
+        className="w-96 max-w-[calc(100vw-1.5rem)] p-3"
         onFinalFocus={(event) => {
           event.preventDefault();
           editor.api.dom.focus();
@@ -766,15 +789,15 @@ function MountedBookmarkToolbarButton(
         )}
 
         <div className="flex flex-col gap-1" data-slot="bookmark-list">
-          <div className="px-1 text-xs font-medium text-muted-foreground">
+          <div className="text-xs font-medium text-muted-foreground">
             Bookmarks ({snapshot.bookmarks.length})
           </div>
           {snapshot.bookmarks.length === 0 ? (
-            <p className="px-1 py-2 text-xs text-muted-foreground">
+            <p className="py-2 text-xs text-muted-foreground">
               No bookmarks in this document.
             </p>
           ) : (
-            <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+            <div className="-mx-1.5 flex max-h-56 flex-col gap-0.5 overflow-y-auto">
               {snapshot.bookmarks.map((item) => {
                 const isCurrent =
                   snapshot.currentSlug?.toLowerCase() ===
@@ -788,25 +811,27 @@ function MountedBookmarkToolbarButton(
                   >
                     <button
                       aria-label={`Jump to #${item.slug}`}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs focus-visible:outline-none"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm focus-visible:outline-none"
                       type="button"
                       onClick={() => {
                         handleJump(item.slug);
                       }}
                     >
-                      <CornerDownRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono font-medium text-foreground">
-                        {item.href}
+                      <BookmarkIcon className="size-3.5 shrink-0 fill-current text-blue-600 dark:text-blue-400" />
+                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                        {item.text || item.href}
                       </span>
                       {item.text && (
-                        <span className="truncate text-muted-foreground">
-                          {item.text}
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          {item.href}
                         </span>
                       )}
                     </button>
                     <Button
                       aria-label={`Copy link #${item.slug}`}
+                      className="text-muted-foreground hover:text-foreground"
                       size="icon-xs"
+                      title={copiedSlug === item.slug ? 'Copied' : 'Copy link'}
                       type="button"
                       variant="ghost"
                       onClick={() => {
@@ -824,6 +849,7 @@ function MountedBookmarkToolbarButton(
                         aria-label={`Remove bookmark #${item.slug}`}
                         className="text-muted-foreground hover:text-destructive"
                         size="icon-xs"
+                        title="Remove bookmark"
                         type="button"
                         variant="ghost"
                         onClick={() => {

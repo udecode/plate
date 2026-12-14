@@ -4,6 +4,7 @@ import { flip, offset, useDismiss, useInteractions } from '@floating-ui/react';
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import {
+  ArrowDown,
   BookmarkIcon,
   Check,
   Copy,
@@ -118,6 +119,14 @@ export function LinkElement(props: EditorElementProps<typeof LinkPlugin>) {
           }
 
           if (!(event.metaKey || event.ctrlKey)) {
+            const portal = props.editor.plugin(linkPlugin);
+
+            if (portal.installed && portal.store.get('ui').kind === 'closed') {
+              portal.store.set({
+                ui: { editorId: props.editor.id, kind: 'view' },
+              });
+            }
+
             return;
           }
 
@@ -783,6 +792,45 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   });
 
   const geometry = useSelectionGeometry({ editableRef });
+  const anchorLinkKey =
+    ui.kind === 'form'
+      ? ui.mode === 'edit'
+        ? ui.linkKey
+        : null
+      : selectedLinkKey;
+  const [linkBoundingRect, setLinkBoundingRect] =
+    React.useState<DOMRectReadOnly | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!geometry || anchorLinkKey === null) {
+      setLinkBoundingRect(null);
+      return;
+    }
+
+    const entry = editor.read.nodes.get(anchorLinkKey, { type: linkPlugin });
+    const domNode = entry ? editor.api.dom.resolveDOMNode(entry[0]) : null;
+    const ownerElement =
+      editableElement?.ownerDocument?.defaultView?.Element ?? Element;
+
+    if (!(domNode instanceof ownerElement)) {
+      setLinkBoundingRect(null);
+      return;
+    }
+
+    const firstRect = Array.from(domNode.getClientRects()).find(
+      (rect) => rect.width > 0 && rect.height > 0
+    );
+    const nextRect = firstRect ?? domNode.getBoundingClientRect();
+
+    setLinkBoundingRect(
+      nextRect.width === 0 && nextRect.height === 0 ? null : nextRect
+    );
+  }, [anchorLinkKey, editableElement, editor, geometry]);
+
+  const anchorGeometry =
+    geometry && linkBoundingRect
+      ? { ...geometry, boundingRect: linkBoundingRect }
+      : geometry;
   const ownUi = ui.kind !== 'closed' && ui.editorId === editor.id;
   const formOpen = ownUi && ui.kind === 'form';
   const open =
@@ -790,13 +838,28 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   useYieldFloatingToolbar(ownUi && !readOnly, {
     mode: formOpen ? 'all' : 'desktop',
   });
-  const floating = useFloatingRect(geometry, {
+  const floating = useFloatingRect(anchorGeometry, {
     anchor: editableElement,
     hideWhenClipped: !formOpen,
-    onOpenChange: (nextOpen, _event, reason) => {
+    onOpenChange: (nextOpen, event, reason) => {
       if (nextOpen) return;
 
       const current = store.get('ui');
+
+      if (reason === 'outside-press') {
+        const rawTarget = event?.composedPath?.()[0] ?? event?.target;
+        const ownerNode =
+          editableElement?.ownerDocument?.defaultView?.Node ?? Node;
+        const insideEditable =
+          !!editableElement &&
+          rawTarget instanceof ownerNode &&
+          editableElement.contains(rawTarget);
+
+        if (!insideEditable) {
+          api.hide();
+          return;
+        }
+      }
 
       if (current.kind === 'form' && current.mode === 'insert') {
         api.hide();
@@ -868,7 +931,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
       ref={floatingRef}
       className={cn(
         popoverVariants(),
-        formOpen && 'w-[min(330px,calc(100vw-1rem))] p-0'
+        formOpen && 'w-[min(360px,calc(100vw-1rem))] p-0'
       )}
       {...getFloatingProps({
         onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
@@ -904,6 +967,29 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
   );
 }
 
+function splitExternalLinkDisplay(
+  href: string,
+  fallback: string
+): { host: string; path: string | null } {
+  try {
+    const parsed = new URL(href);
+
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const host = parsed.hostname.replace(/^www\./iu, '');
+      const rawPath = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+
+      return {
+        host,
+        path: rawPath === '/' ? null : decodeLinkUrl(rawPath),
+      };
+    }
+  } catch {
+    // Relative or non-HTTP URLs render as a single label.
+  }
+
+  return { host: fallback, path: null };
+}
+
 function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   const editor = useEditor();
   const { api } = editor.plugin(linkPlugin);
@@ -913,6 +999,10 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
   const href = getLinkHref(url, { allowedSchemes });
   const shownUrl = decodeLinkUrl(url);
   const isAnchor = href !== undefined && isInternalAnchorHref(href);
+  const externalDisplay =
+    href !== undefined && !isAnchor
+      ? splitExternalLinkDisplay(href, shownUrl)
+      : null;
   const anchorInfo = useEditorSelector(
     (innerEditor) =>
       isAnchor && href ? resolveAnchorInfo(innerEditor, href, shownUrl) : null,
@@ -947,8 +1037,10 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
         <a
           className={cn(
             buttonVariants({ size: 'sm', variant: 'ghost' }),
-            'min-w-0 max-w-[240px] justify-start rounded-md font-normal text-muted-foreground hover:text-foreground'
+            'min-w-0 justify-start rounded-md font-normal text-muted-foreground hover:text-foreground',
+            isAnchor ? 'max-w-[300px] gap-1.5 hover:underline' : 'max-w-[240px]'
           )}
+          data-slot="link-preview-target"
           href={href}
           rel={isAnchor ? undefined : 'noopener noreferrer'}
           target={isAnchor ? undefined : '_blank'}
@@ -996,7 +1088,33 @@ function LinkActions({ editable, url }: { editable: boolean; url: string }) {
           <span className="sr-only">
             {isAnchor ? 'Jump to anchor: ' : 'Open link in a new tab: '}
           </span>
-          <span className="truncate">{anchorInfo?.label ?? shownUrl}</span>
+          {isAnchor ? (
+            <>
+              <span className="truncate font-medium text-foreground">
+                {anchorInfo?.label ?? shownUrl}
+              </span>
+              {anchorInfo?.slug && (
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  {anchorInfo.slug}
+                </span>
+              )}
+              <ArrowDown
+                aria-hidden="true"
+                className="size-3 shrink-0 text-muted-foreground"
+              />
+            </>
+          ) : (
+            <span className="flex min-w-0 items-baseline">
+              <span className="shrink-0 font-medium text-foreground">
+                {externalDisplay?.host ?? shownUrl}
+              </span>
+              {externalDisplay?.path && (
+                <span className="truncate text-muted-foreground">
+                  {externalDisplay.path}
+                </span>
+              )}
+            </span>
+          )}
         </a>
       )}
 
@@ -1256,104 +1374,7 @@ function LinkForm({ shown }: { shown: boolean }) {
           {ui.error}
         </p>
       )}
-      {hasAnySuggestions && (
-        <div
-          className="flex max-h-[220px] flex-col overflow-y-auto border-t px-1 py-1"
-          data-slot="link-suggestions"
-          id={listId}
-          role="listbox"
-          aria-label="Link targets"
-        >
-          {pageSuggestions.length > 0 && (
-            <div>
-              <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
-                {query ? 'Pages' : 'Recents'}
-              </div>
-              {pageSuggestions.map((suggestion, index) => (
-                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
-                <div
-                  key={suggestion.id}
-                  aria-selected={index === activeIndex}
-                  className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
-                  data-editor-keep-selection-visible=""
-                  id={`${listId}-${suggestion.id}`}
-                  role="option"
-                  tabIndex={-1}
-                  onClick={() => selectSuggestion(suggestion)}
-                  onMouseDown={preventFocusLoss}
-                  onMouseMove={() => setActiveOption({ index, query })}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
-                  >
-                    {suggestion.icon ?? <FileText className="size-4" />}
-                  </span>
-                  <span className="truncate">{suggestion.title}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {anchorSuggestions.length > 0 && (
-            <div data-slot="link-anchor-suggestions">
-              <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
-                Headings and bookmarks
-              </div>
-              {anchorSuggestions.map((suggestion, offsetIndex) => {
-                const index = pageSuggestions.length + offsetIndex;
-
-                return (
-                  // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
-                  <div
-                    key={suggestion.id}
-                    aria-selected={index === activeIndex}
-                    className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-accent aria-selected:bg-accent"
-                    data-anchor-kind={suggestion.kind}
-                    data-editor-keep-selection-visible=""
-                    id={`${listId}-${suggestion.id}`}
-                    role="option"
-                    tabIndex={-1}
-                    onClick={() =>
-                      selectSuggestion({
-                        isAnchor: true,
-                        pendingBookmark: suggestion.pendingBookmark,
-                        title: suggestion.title,
-                        url: suggestion.url,
-                      })
-                    }
-                    onMouseDown={preventFocusLoss}
-                    onMouseMove={() => setActiveOption({ index, query })}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"
-                    >
-                      {suggestion.kind === 'bookmark' ? (
-                        <BookmarkIcon className="size-3.5 fill-current text-blue-600 dark:text-blue-400" />
-                      ) : (
-                        <span className="font-mono text-[10px] font-semibold">
-                          {suggestion.badge}
-                        </span>
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">
-                      {suggestion.title}
-                    </span>
-                    {suggestion.subtitle &&
-                      suggestion.subtitle !== suggestion.title && (
-                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                          {suggestion.subtitle}
-                        </span>
-                      )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-      <Separator className="my-1" />
-      <div className="flex items-center">
+      <div className="flex items-center border-t">
         <div className="flex items-center ps-2 pe-1 text-muted-foreground">
           <Text className="size-4" />
         </div>
@@ -1366,29 +1387,139 @@ function LinkForm({ shown }: { shown: boolean }) {
           onKeyDown={onInputKeyDown}
         />
       </div>
+      {hasAnySuggestions && (
+        <div
+          className="flex max-h-[220px] flex-col overflow-y-auto border-t px-1 py-1"
+          data-slot="link-suggestions"
+          id={listId}
+          role="listbox"
+          aria-label="Link targets"
+        >
+          {pageSuggestions.length > 0 && (
+            <div>
+              <div className="px-1 pt-1 pb-1.5 text-xs font-medium text-muted-foreground select-none">
+                {query ? 'Pages' : 'Recents'}
+              </div>
+              {pageSuggestions.map((suggestion, index) => (
+                // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant.
+                <div
+                  key={suggestion.id}
+                  aria-selected={index === activeIndex}
+                  className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent aria-selected:bg-accent"
+                  data-editor-keep-selection-visible=""
+                  id={`${listId}-${suggestion.id}`}
+                  role="option"
+                  tabIndex={-1}
+                  onClick={() => selectSuggestion(suggestion)}
+                  onMouseDown={preventFocusLoss}
+                  onMouseMove={() => setActiveOption({ index, query })}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+                  >
+                    {suggestion.icon ?? <FileText className="size-4" />}
+                  </span>
+                  <span className="truncate">{suggestion.title}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {anchorSuggestions.length > 0 && (
+            <div data-slot="link-anchor-suggestions">
+              {anchorSuggestions.map((suggestion, offsetIndex) => {
+                const index = pageSuggestions.length + offsetIndex;
+                const prevKind = anchorSuggestions[offsetIndex - 1]?.kind;
+                const showGroupHeader = suggestion.kind !== prevKind;
+
+                return (
+                  <React.Fragment key={suggestion.id}>
+                    {showGroupHeader && (
+                      <div
+                        className={cn(
+                          'px-1 pb-1.5 text-xs font-medium text-muted-foreground select-none',
+                          offsetIndex === 0 ? 'pt-1' : 'pt-2'
+                        )}
+                      >
+                        {suggestion.kind === 'bookmark'
+                          ? 'Bookmarks'
+                          : 'Headings'}
+                      </div>
+                    )}
+                    {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Keyboard selection stays on the link input via aria-activedescendant. */}
+                    <div
+                      aria-selected={index === activeIndex}
+                      className="flex h-[30px] shrink-0 cursor-pointer items-center gap-2.5 rounded-md px-1 text-sm hover:bg-accent aria-selected:bg-accent"
+                      data-anchor-kind={suggestion.kind}
+                      data-editor-keep-selection-visible=""
+                      id={`${listId}-${suggestion.id}`}
+                      role="option"
+                      tabIndex={-1}
+                      onClick={() =>
+                        selectSuggestion({
+                          isAnchor: true,
+                          pendingBookmark: suggestion.pendingBookmark,
+                          title: suggestion.title,
+                          url: suggestion.url,
+                        })
+                      }
+                      onMouseDown={preventFocusLoss}
+                      onMouseMove={() => setActiveOption({ index, query })}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+                      >
+                        {suggestion.kind === 'bookmark' ? (
+                          <BookmarkIcon className="size-3.5 fill-current text-blue-600 dark:text-blue-400" />
+                        ) : (
+                          <span className="font-mono text-[10px] font-semibold">
+                            {suggestion.badge}
+                          </span>
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {suggestion.title}
+                      </span>
+                      {suggestion.subtitle &&
+                        suggestion.subtitle !== suggestion.title && (
+                          <span className="max-w-[44%] shrink truncate font-mono text-xs text-muted-foreground">
+                            {suggestion.subtitle}
+                          </span>
+                        )}
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-2 border-t px-2 py-1">
         <label
-          className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+          className="flex cursor-pointer items-center gap-2.5 text-xs text-muted-foreground"
           data-editor-keep-selection-visible=""
         >
-          <input
-            checked={ui.newTab}
-            className="size-3.5 accent-primary"
-            type="checkbox"
-            onChange={(event) => {
-              const current = store.get('ui');
+          <span className="flex size-4 shrink-0 items-center justify-center">
+            <input
+              checked={ui.newTab}
+              className="size-3.5 accent-primary"
+              type="checkbox"
+              onChange={(event) => {
+                const current = store.get('ui');
 
-              if (current.kind !== 'form') return;
+                if (current.kind !== 'form') return;
 
-              store.set({
-                ui: {
-                  ...current,
-                  newTab: event.target.checked,
-                  newTabDirty: true,
-                },
-              });
-            }}
-          />
+                store.set({
+                  ui: {
+                    ...current,
+                    newTab: event.target.checked,
+                    newTabDirty: true,
+                  },
+                });
+              }}
+            />
+          </span>
           Open in new tab
         </label>
         <Button

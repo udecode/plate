@@ -60,7 +60,7 @@ export const deriveUniqueBookmarkSlug = (
   const taken = new Set(
     Array.from(existingSlugs, (slug) => slug.toLowerCase())
   );
-  const base = normalizeBookmarkSlug(title) ?? 'heading';
+  const base = normalizeBookmarkSlug(title.toLowerCase()) ?? 'heading';
 
   if (!taken.has(base.toLowerCase())) return base;
 
@@ -97,6 +97,7 @@ export type DocumentAnchorSuggestion = Readonly<{
 export type ResolvedAnchorInfo = Readonly<{
   isBookmark: boolean;
   label: string;
+  slug?: string;
 }>;
 
 export const areDocumentAnchorsEqual = (
@@ -135,7 +136,8 @@ export const areAnchorInfosEqual = (
   (left !== null &&
     right !== null &&
     left.isBookmark === right.isBookmark &&
-    left.label === right.label);
+    left.label === right.label &&
+    left.slug === right.slug);
 
 const resolveActiveRoot = (editor: Editor, explicitRoot?: string) => {
   if (explicitRoot) return explicitRoot;
@@ -189,6 +191,7 @@ export const collectDocumentAnchors = (
 ): readonly DocumentAnchorSuggestion[] => {
   const out: DocumentAnchorSuggestion[] = [];
   const bookmarkedKeys = new Set<string>();
+  const seenBookmarkSlugs = new Set<string>();
   const activeRoot = resolveActiveRoot(editor, options?.root);
   const view = activeRoot
     ? createEditorView(editor, { root: activeRoot })
@@ -202,6 +205,7 @@ export const collectDocumentAnchors = (
       const nodeKey = view.key(entry.node);
 
       if (nodeKey) bookmarkedKeys.add(nodeKey);
+      seenBookmarkSlugs.add(entry.slug.toLowerCase());
 
       out.push({
         id: `bookmark:${entry.slug}`,
@@ -234,13 +238,16 @@ export const collectDocumentAnchors = (
             const level = headingPortal.read.level(child) ?? 1;
 
             if (isDurableAnchorId(child.id)) {
+              const headingHref = encodeHeadingAnchorHref(child.id);
+
               out.push({
                 badge: `H${level}`,
                 id: `heading:${child.id}`,
                 kind: 'heading',
                 ...(activeRoot ? { root: activeRoot } : {}),
+                subtitle: headingHref,
                 title,
-                url: encodeHeadingAnchorHref(child.id),
+                url: headingHref,
               });
             } else if (key && bookmarks.installed) {
               const firstText = activeRoot
@@ -257,6 +264,12 @@ export const collectDocumentAnchors = (
                 : path;
 
               if (targetAt && bookmarks.read.canSet({ at: targetAt })) {
+                const derivedSlug = deriveUniqueBookmarkSlug(
+                  title,
+                  seenBookmarkSlugs
+                );
+                seenBookmarkSlugs.add(derivedSlug.toLowerCase());
+
                 out.push({
                   badge: `H${level}`,
                   id: `heading-bookmark:${key}`,
@@ -267,6 +280,7 @@ export const collectDocumentAnchors = (
                     title,
                   },
                   ...(activeRoot ? { root: activeRoot } : {}),
+                  subtitle: `#${derivedSlug}`,
                   title,
                 });
               }
@@ -303,9 +317,12 @@ export const resolveAnchorInfo = (
     : undefined;
 
   if (bookmarkEntry) {
+    const title = bookmarkEntry.text.trim();
+
     return {
       isBookmark: true,
-      label: bookmarkEntry.href,
+      label: title || bookmarkEntry.href,
+      slug: title ? bookmarkEntry.href : undefined,
     };
   }
 

@@ -1487,14 +1487,8 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Hyperlinks with toolbar insertion, floating actions, and URL autolink.',
-      files: [
-        { path: 'examples/link-demo.tsx', type: 'registry:example' },
-        {
-          path: 'examples/values/link-value.tsx',
-          type: 'registry:example',
-        },
-      ],
+        'Hyperlinks, bookmark anchors, floating preview actions, and URL autolink.',
+      files: [{ path: 'examples/link-demo.tsx', type: 'registry:example' }],
       meta: {
         docs: [
           {

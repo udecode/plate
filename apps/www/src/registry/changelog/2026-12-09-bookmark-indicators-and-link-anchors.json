@@ -39,10 +39,7 @@
     },
     {
       "name": "link-demo",
-      "files": [
-        "apps/www/src/registry/examples/link-demo.tsx",
-        "apps/www/src/registry/examples/values/link-value.tsx"
-      ],
+      "files": ["apps/www/src/registry/examples/link-demo.tsx"],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

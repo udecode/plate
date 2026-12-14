@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-polish-link-and-bookmark-ui",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-polish-link-and-bookmark-ui.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish link preview, anchor picker, bookmark popovers, and jump highlights",
+  "targets": [
+    {
+      "name": "bookmark-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link",
+      "files": ["apps/www/src/registry/components/editor/link.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link-anchors",
+      "files": ["apps/www/src/registry/lib/link-anchors.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-lib.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "link-demo",
+      "files": ["apps/www/src/registry/examples/link-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-bookmark-toolbar-polish-link-preview-anchor-413f82ac",
+      "kind": "fix",
+      "summary": "Polish link preview, anchor picker, bookmark popovers, and jump highlights",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "bookmark-toolbar-button",
+        "editor",
+        "link",
+        "link-anchors",
+        "link-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-polish-link-and-bookmark-ui",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
