@@ -1,11 +1,8 @@
 'use client';
 
-import {
-  MessageSquareTextIcon,
-  MessagesSquareIcon,
-  PencilLineIcon,
-} from 'lucide-react';
+import { MessageSquareTextIcon, PencilLineIcon } from 'lucide-react';
 import type { NodeKey } from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useAuthoredGroups } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import {
@@ -178,6 +175,13 @@ function DiscussionBlockTriggerButton({
 }) {
   const editor = useEditor();
   const commentsPanel = useCommentsPanelState(editor);
+  const diffCommentsOnly = useEditorSelector(
+    (current) =>
+      !current.plugin(AuthoredReactPlugin).installed &&
+      current.plugin(AuthoredPlugin).installed &&
+      current.read.view.isReadOnly(),
+    { dependsOn: ['configuration', 'readOnly'] }
+  );
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeBlock(blockKey, listener),
     [blockKey, store]
@@ -201,24 +205,28 @@ function DiscussionBlockTriggerButton({
 
   if (totalCount === 0) return null;
 
-  const icon =
-    hasComments && cards > 0 ? (
-      <MessagesSquareIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 sm:size-3.5"
-      />
-    ) : cards > 0 ? (
-      <PencilLineIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 sm:size-3.5"
-      />
-    ) : (
-      <MessageSquareTextIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 sm:size-3.5"
-      />
-    );
+  const icon = hasComments ? (
+    <MessageSquareTextIcon
+      aria-hidden="true"
+      className="size-3 shrink-0 sm:size-3.5"
+    />
+  ) : (
+    <PencilLineIcon
+      aria-hidden="true"
+      className="size-3 shrink-0 sm:size-3.5"
+    />
+  );
   const itemLabel = totalCount === 1 ? 'item' : 'items';
+  const commentLabel = visibleComments === 1 ? 'comment' : 'comments';
+  const suggestionLabel = cards === 1 ? 'suggestion' : 'suggestions';
+  const title =
+    hasComments && cards > 0
+      ? `${visibleComments} ${commentLabel}, ${cards} ${suggestionLabel}`
+      : hasComments && diffCommentsOnly
+        ? `${visibleComments} ${commentLabel} (changes shown inline)`
+        : hasComments
+          ? `${visibleComments} ${commentLabel}`
+          : `${cards} ${suggestionLabel}`;
 
   return (
     <Button
@@ -238,6 +246,7 @@ function DiscussionBlockTriggerButton({
       }}
       onMouseDown={(event) => event.preventDefault()}
       ref={setTriggerRef}
+      title={title}
       type="button"
       variant="ghost"
     >

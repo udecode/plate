@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-discussion-badge-edit-diff-icon-tooltip",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-discussion-badge-edit-diff-icon-tooltip.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep block discussion badge icon consistent across Edit and Diff with explicit item tooltips",
+  "targets": [
+    {
+      "name": "discussion",
+      "files": [
+        "apps/www/src/registry/components/editor/discussion-panel-model.tsx",
+        "apps/www/src/registry/components/editor/discussion-popover.tsx",
+        "apps/www/src/registry/components/editor/discussion-shared.ts",
+        "apps/www/src/registry/components/editor/discussion-store.tsx",
+        "apps/www/src/registry/components/editor/discussion-suggestion-card.tsx",
+        "apps/www/src/registry/components/editor/discussion.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-discussion-keep-block-badge-icon-f75f5e52",
+      "kind": "fix",
+      "summary": "Keep block discussion badge icon consistent across Edit and Diff with explicit item tooltips",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["discussion"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-discussion-badge-edit-diff-icon-tooltip",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
