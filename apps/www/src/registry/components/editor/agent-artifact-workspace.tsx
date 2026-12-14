@@ -3616,7 +3616,11 @@ export function AgentArtifactWorkspace({
                     {isEmptyThread ? (
                       <AgentChatEmptyState
                         contextIcon={resolvedContextIcon}
-                        contextLabel={resolvedContext.label}
+                        contextLabel={
+                          resolvedPanelMode === 'fullscreen'
+                            ? resolvedContext.label
+                            : undefined
+                        }
                         disabled={streaming}
                         heading={formatEmptyThreadHeading({
                           active,
@@ -3624,9 +3628,6 @@ export function AgentArtifactWorkspace({
                           activeExtraTab,
                           agentName,
                         })}
-                        hideContextChipOnMobile={
-                          resolvedPanelMode === 'sidebar'
-                        }
                         hint={EMPTY_THREAD_HINT[tier]}
                         onSelectStarter={(prompt) => {
                           if (!streaming) {
@@ -3970,16 +3971,14 @@ function AgentChatEmptyState({
   contextLabel,
   disabled,
   heading,
-  hideContextChipOnMobile = false,
   hint,
   onSelectStarter,
   starterPrompts,
 }: {
   contextIcon: React.ReactNode;
-  contextLabel: string;
+  contextLabel?: string;
   disabled: boolean;
   heading: string;
-  hideContextChipOnMobile?: boolean;
   hint: string;
   onSelectStarter: (prompt: string) => void;
   starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
@@ -3992,10 +3991,7 @@ function AgentChatEmptyState({
       <PlateAiIcon blink className="size-7 text-foreground" />
       {contextLabel ? (
         <span
-          className={cn(
-            'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs',
-            hideContextChipOnMobile && 'hidden md:inline-flex'
-          )}
+          className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground"
           data-slot="agent-empty-context-chip"
           title={contextLabel}
         >
@@ -4015,7 +4011,7 @@ function AgentChatEmptyState({
       </div>
       {starterPrompts && starterPrompts.length > 0 ? (
         <div
-          className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
+          className="flex flex-wrap items-center justify-center gap-2 pt-1"
           data-slot="agent-starter-prompts"
         >
           {starterPrompts.map((item) => (
