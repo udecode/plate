@@ -90,6 +90,9 @@ const CHANNEL_ENDPOINT_URL_RE =
 const SKILLS_SITE_URL_RE =
   /\bnpx\s+skills\s+add\s+(https:\/\/(?:beta\.)?platejs\.org)\b/gu;
 
+const SHADCN_CREATE_BARE_PLATE_RE =
+  /\bnpx\s+shadcn(?:@latest)?\s+create\s+(@plate\/[a-z0-9-]+)\b/gu;
+
 const SITE_URL_CONST_RE =
   /\bPLATE_SITE_URL\s*=\s*['"](https:\/\/(?:beta\.)?platejs\.org)['"]/gu;
 
@@ -196,6 +199,14 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
         if (foundOrigin !== active.siteOrigin) {
           errors.push(
             `${rel}:${i + 1}: skills site URL uses "${foundOrigin}" while active release channel is "${active.channel}" (expected "${active.siteOrigin}").`
+          );
+        }
+      }
+
+      if (rel.startsWith('content/docs/') && !rel.endsWith('.cn.mdx')) {
+        for (const match of line.matchAll(SHADCN_CREATE_BARE_PLATE_RE)) {
+          errors.push(
+            `${rel}:${i + 1}: \`shadcn create ${match[1]}\` resolves to v53 on platejs.org while active release channel is "${active.channel}" (pass a "${active.siteOrigin}/r/..." item URL instead).`
           );
         }
       }

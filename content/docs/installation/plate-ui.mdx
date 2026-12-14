@@ -37,12 +37,9 @@ npx shadcn@latest add @plate/plate-ui
 
 The command also adds the [editor color](#editor-color) to your global stylesheet.
 
-### Basic usage 
+### Basic usage
 
-With Plate UI's core installed, proceed to the guide specific to your framework:
-
-*   **[Next.js Guide](./next)**: for server-side rendered applications (Next, Remix, etc.)
-*   **[React Guide](./react)**: for single-page applications (Vite, React Router, etc.)
+With Plate UI's core installed, follow [Installation](/docs/installation) to wire `useCreateEditor`, `<EditorRoot>`, and `<Editor>` in Next.js, Vite, TanStack Start, or React Router.
 
 </Steps>
 
@@ -179,12 +176,9 @@ export function MyEditor() {
 
 Explore the available [UI Components](/docs/plugins#ui-primitives) and [Plugin Components](/docs/plugin-components) to customize your editor nodes (like paragraphs, headings, etc.) and build a feature-rich editing experience.
 
-### Basic usage 
+### Basic usage
 
-With Plate UI's core installed, proceed to the guide specific to your framework:
-
-*   **[Next.js Guide](./next)**: for server-side rendered applications (Next, Remix, etc.)
-*   **[React Guide](./react)**: for single-page applications (Vite, React Router, etc.)
+With Plate UI's core installed, follow [Installation](/docs/installation) to wire `useCreateEditor`, `<EditorRoot>`, and `<Editor>` in Next.js, Vite, TanStack Start, or React Router.
 
 </Steps>
 
@@ -236,7 +230,7 @@ When installing Plate UI components, you'll encounter different types of compone
 
 ### Feature kits
 
-Feature kits are the easiest way to add complete functionality to your editor. They bundle all necessary plugin configurations, UI components (including node renderers and toolbar items), and their underlying npm dependencies for a specific feature.
+Feature kits bundle a plugin's React configuration, copied UI components (node renderers and toolbar items), input rules, shortcuts, and npm dependencies into one array you spread into `useCreateEditor({ plugins })`. Install any kit with `npx shadcn@latest add @plate/<name>` (for example `basic-blocks`, `basic-marks`, `table`, `code-block`, `list`, `media`, `ai`, `dnd`, or `editor-basic`) and edit the copied file under `components/editor/` directly. Static server companions (`*-static`, such as `basic-blocks-static`) wire base plugins without `platejs/react` imports.
 
 ```bash
 # Install the complete AI feature suite, including configuration and UI
@@ -323,10 +317,6 @@ shared gateway policy. Use `@plate/upload-browser` for browser-local demos,
 or install `@plate/files-api` directly when building a custom provider recipe.
 Persistent routes need storage credentials and an application access policy.
 See [Upload Files](/docs/upload) before accepting upload requests.
-
-### Feature kits
-
-Feature kits bundle a plugin's React configuration, copied UI components, input rules, and shortcuts into a single array you spread into `useCreateEditor({ plugins })`. Install any kit with `npx shadcn@latest add @plate/<name>` (for example `basic-blocks`, `basic-marks`, `table`, `code-block`, `list`, `media`, `ai`, or `editor-basic`) and edit the copied file under `components/editor/` directly. Static server companions (`*-static`, such as `basic-blocks-static`) wire base plugins without `platejs/react` imports.
 
 ### Documentation
 

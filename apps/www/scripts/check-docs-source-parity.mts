@@ -688,6 +688,7 @@ const CURLY_QUOTE_REGEX = /[“”‘’]/;
 const AI_SLOP_REGEX =
   /\b(seamless|seamlessly|leverage|leveraging|comprehensive|out-of-the-box|out of the box|delve|streamline|effortless|effortlessly|tailored|in order to)\b/i;
 const INTERNAL_DOCS_LINK_REGEX = /\]\((\/docs(?:\/[^)#\s]+)?)\)/g;
+const RELATIVE_DOCS_LINK_REGEX = /\]\((\.\.?\/[^)#\s]+)(?:#[^)]*)?\)/g;
 const API_REPEATED_TITLE_REGEX = /^Plate\s|API$/i;
 const ALLOWED_API_TITLES = new Set(['Editor API']);
 const META_LINK_ENTRY_REGEX = /^\[([^\]]+)\]\(([^)]+)\)$/;
@@ -895,6 +896,23 @@ async function checkPlateDocsHouseStyle(
         continue;
       }
       findings.push(`${rel}: broken internal docs link "${match[1]}"`);
+    }
+
+    for (const match of bodyNoFences.matchAll(RELATIVE_DOCS_LINK_REGEX)) {
+      const rawRelative = match[1];
+      const baseDir = rel.endsWith('/index.mdx')
+        ? route
+        : path.posix.dirname(route);
+      const target = normalizeDocsHref(
+        path.posix.resolve(baseDir, rawRelative.replace(/\.md$/, ''))
+      );
+      incomingLinks.add(target);
+      if (validRoutes.has(target)) {
+        continue;
+      }
+      findings.push(
+        `${rel}: broken relative docs link "${rawRelative}" (resolves to "${target}")`
+      );
     }
 
     for (const match of bodyNoFences.matchAll(

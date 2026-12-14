@@ -3,7 +3,7 @@ title: "EditorContent"
 description: "Render a complete editable surface and configure browser events, rendering, and overlays."
 ---
 
-`EditorContent` renders the editable document surface for the nearest `EditorRoot` provider; app code customizes what content looks like while the runtime owns browser selection, DOM repair, void shells, and editing events. Use [Editing Behavior](../../concepts/15-editing-behavior) for the event-to-commit pipeline and [Selection And DOM](../../concepts/16-selection-and-dom) for model selection, native selection, DOM coverage, and large-document selection proof.
+`EditorContent` renders the editable document surface for the nearest `EditorRoot` provider; app code customizes what content looks like while the runtime owns browser selection, DOM repair, void shells, and editing events. Use [Editing Behavior](/docs/editing-behavior) for the event-to-commit pipeline and [Selection And DOM](/docs/selection) for model selection, native selection, DOM coverage, and large-document selection proof.
 
 ## Minimal usage
 
@@ -292,7 +292,7 @@ const searchDecorations = {
 </EditorRoot>;
 ```
 
-Use [Decorations, annotations, and widgets](../../concepts/18-decorations-annotations-widgets)
+Use [Decorations, annotations, and widgets](/docs/decorations)
 for source refresh, durable range identity, and anchored UI.
 
 ## `placeholder` and `renderPlaceholder`
@@ -329,7 +329,7 @@ color, opacity, and text decoration.
 Use `onKeyDown` for UI hotkeys on one `EditorContent` instance. Handlers
 forward to nested writable content roots and run once on that content root's
 view before built-in history and selection shortcuts; read-only editables skip
-`onKeyDown`, as [Event Handling](./event-handling#editor-aware-handlers) says.
+`onKeyDown`.
 
 ```tsx
 <EditorContent
@@ -347,7 +347,7 @@ view before built-in history and selection shortcuts; read-only editables skip
 Use plugin `commands` for model behavior such as deleting, inserting text,
 and inserting breaks. Those handlers run for keyboard input, native input,
 programmatic commands, and tests.
-Use [Clipboard And Paste](../../concepts/17-clipboard-and-paste) for paste,
+Use [Clipboard And Paste](/docs/clipboard) for paste,
 copy, drop, and fragment import ownership.
 
 ```tsx
@@ -473,7 +473,7 @@ Product input rules belong in higher-level command layers or editor plugins. Kee
 assistive technology, printing, and DOM integrations access to every rendered
 block.
 
-For an explicitly bounded surface, pass [`virtualized`](./virtualized-rendering) on `EditorContent` (either `true` or an `EditorVirtualizationOptions` object such as `{ threshold: 500 }`). Threshold transitions retain the mounted editable host without remounting or dropping focus.
+For an explicitly bounded surface, pass [`virtualized`](/docs/virtualized-rendering) on `EditorContent` (either `true` or an `EditorVirtualizationOptions` object such as `{ threshold: 500 }`). Threshold transitions retain the mounted editable host without remounting or dropping focus.
 
 For paginated documents, wrap `<EditorContent />` in
 [`PaginationSurface`](../plite-pagination) so native browser layout and
@@ -544,7 +544,7 @@ Boundary content is model-present but DOM-incomplete while `mounted` is `false`.
 Plite maps selection, copy, paste, and DOM point import through the boundary
 registry instead of resolving missing descendants with raw DOM lookups.
 
-Use the dedicated [DOM Coverage Boundaries](./dom-coverage-boundaries) page
+Use the dedicated [DOM Coverage Boundaries](/docs/dom-coverage) page
 for `selectionPolicy`, `copyPolicy`, and `onMaterialize`.
 
 ## Multiple roots
@@ -571,7 +571,7 @@ const SyncedBlock = ({ attributes, element, slots }) => (
 );
 ```
 
-See [Roots](../../concepts/13-roots) for the value shape, `tx.roots`, root
+See [Roots](/docs/roots) for the value shape, `tx.roots`, root
 chrome, and content-root ownership.
 
 ## Styling

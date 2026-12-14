@@ -254,8 +254,8 @@ virtualized. They keep selection, copy, find, and Plite-to-DOM conversion tied
 to explicit policies instead of assuming every document node is mounted.
 
 React applications configure coverage through
-[`slots.contentBoundary`](./plite-react/dom-coverage-boundaries) or
-[`slots.externalText`](./plite-react/external-text). Each `EditorContent` owns its
+[`slots.contentBoundary`](/docs/dom-coverage) or
+[`slots.externalText`](/docs/external-text). Each `EditorContent` owns its
 coverage session and releases it on unmount.
 
 Read DOM coordinates through `editor.api.dom.resolveDOMPoint` and
@@ -272,6 +272,6 @@ workspace should use the root `plitejs/dom` export.
 
 - [React Editor](./plite-react/react-editor)
 - [EditorContent](./plite-react/editable)
-- [Clipboard And Paste](../concepts/17-clipboard-and-paste)
-- [DOM Coverage Boundaries](./plite-react/dom-coverage-boundaries)
-- [Event Handling](./plite-react/event-handling)
+- [Clipboard And Paste](/docs/clipboard)
+- [DOM Coverage Boundaries](/docs/dom-coverage)
+- [Event Handling](./plite-react/editable#event-props)
