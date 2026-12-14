@@ -424,6 +424,14 @@ Use `render.useViewElementAttributes` when a plugin needs reactive attributes on
 
 Keep `render.attributes` and `inject.nodeProps.transformProps` pure because those callbacks run per node. A text injection that paints only text holding its node key sets `inject.nodeProps.textScope: 'nodeKey'`, which runs only when a node key resolves and `node[nodeKey] != null` so typing in other text skips the injection and avoids a React render. Inline ranges use `decorate`; structural output uses components or slots. See the [Plate Plugin API](/docs/api/core/plate-plugin#properties-attrs-render).
 
+### Declarative DOM specs
+
+Passive elements, marks, and `slots.wrapNodeChildren` wrappers can declare pure DOM output so Plate's BlockFlow renderer updates native DOM without mounting a React Island per node while matching React fallback and `EditorStatic`.
+
+- Set `render.domSpec` on headless or tag-only plugins (`({ element }) => ({ tag, attrs?, className?, style?, wrappers? })` for elements; `({ leaf }) => ({ tags, attrs?, className?, style? })` for marks).
+- Attach `Component.domSpec` on a React node component or `wrapNodeChildren.domSpec` on a child wrapper when the component renders plain DOM for passive nodes and returns `null` when an interactive node needs React.
+- Return frozen singleton specs for static cases so Plate reuses the composed spec across renders. Keep `domSpec` pure with no hooks, event handlers, refs, or reserved `data-editor-*` attributes.
+
 ### HTML document preparation
 
 An HTML mapping may define `prepareDocument` when matching nodes requires one cleanup pass over the inert, operation-owned DOM. The callback receives the detached document and the same frozen mapping context as other HTML callbacks. It cannot inspect a browser `DataTransfer` or live editor. Its `report` takes a diagnostic and, optionally, the `element` the loss is about. While the document still holds that element, the diagnostic names its place in the document at the time of the report. An earlier mapping's `prepareDocument` (such as List's) can move nodes first, so that place can differ from the pasted HTML. Two elements reported with the same message produce two diagnostics. Report a loss before removing its element.

@@ -29,13 +29,18 @@ import {
   isDeeplyFrozenLeafSpec,
   isValidDOMLeafSpec,
   isValidNativeDOMTag,
+  sanitizeDOMLeafSpec,
 } from '../../internal/plugin/domSpec.internal';
+import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   finalizeNodeAttributes,
   isMarkActive,
   mergeNodeAttributes,
 } from '../../internal/plugin/mergeNodeAttributes.internal';
-import { pluginInjectNodeProps } from '../../internal/plugin/pluginInjectNodeProps';
+import {
+  pluginInjectNodeProps,
+  type TextInjectionMatcher,
+} from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { EditOnlyConfig } from '../../lib';
 import type { Editor } from '../editor/Editor';
@@ -79,15 +84,6 @@ type CompiledInjectElementEntry = Readonly<{
   nodeKey: string | undefined;
   plugin: AnyResolvedPlugin;
 }>;
-
-const isPluginEditOnly = (
-  editOnly: EditOnlyConfig | boolean | undefined,
-  feature: 'inject' | 'render' | 'slots'
-): boolean =>
-  editOnly === true ||
-  (typeof editOnly === 'object' &&
-    editOnly !== null &&
-    Boolean(editOnly[feature]));
 
 export type ElementSpecEntry =
   | Readonly<{
@@ -170,7 +166,7 @@ export const createPlateElementDomSpecResolver = ({
 
           return {
             alwaysRun,
-            isEditOnly: isPluginEditOnly(plugin.editOnly, 'inject'),
+            isEditOnly: isEditOnly(true, plugin, 'inject'),
             nodeKey,
             plugin,
           };
@@ -216,7 +212,7 @@ export const createPlateElementDomSpecResolver = ({
   const belowSlotResolvers: AnyWrapNodeChildrenDOMSpecResolver[] = [];
 
   for (const slot of belowSlotEntries) {
-    if (isPluginEditOnly(slot.plugin.editOnly, 'slots')) {
+    if (isEditOnly(true, slot.plugin, 'slots')) {
       hasUnsupportedBelowSlot = true;
       break;
     }
@@ -354,7 +350,7 @@ export const createPlateElementDomSpecResolver = ({
     const { plugin } = entry;
 
     if (
-      isPluginEditOnly(plugin.editOnly, 'render') ||
+      isEditOnly(true, plugin, 'render') ||
       plugin.rules.selection?.affinity === 'directional'
     ) {
       return null;
@@ -459,74 +455,6 @@ export type LeafSpecEntry = Readonly<{
   tag?: string;
 }>;
 
-export type LeafTextInjectionMatcher = Readonly<{
-  hasAll: boolean;
-  match: (marks: Readonly<Record<string, unknown>>) => boolean;
-}>;
-
-export const createLeafTextInjectionMatcher = (
-  editor: Editor
-): LeafTextInjectionMatcher => {
-  const runtime = getPlateRuntime(editor);
-  const reaches: string[] = [];
-
-  for (const name of runtime.pluginCache.inject.nodeProps.text) {
-    const plugin = getCompiledPlatePlugin(editor, name);
-    const injectNodeProps = plugin?.inject.nodeProps;
-
-    if (!plugin || !injectNodeProps) continue;
-
-    const nodeKey =
-      injectNodeProps.nodeKey ??
-      getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
-
-    if (
-      nodeKey === 'text' ||
-      (!nodeKey &&
-        (typeof injectNodeProps.query === 'function' ||
-          typeof injectNodeProps.transformNodeValue === 'function' ||
-          typeof injectNodeProps.transformProps === 'function'))
-    ) {
-      reaches.push('all');
-      continue;
-    }
-
-    if (
-      injectNodeProps.textScope !== 'nodeKey' &&
-      (typeof injectNodeProps.transformNodeValue === 'function' ||
-        typeof injectNodeProps.transformProps === 'function')
-    ) {
-      reaches.push('all');
-      continue;
-    }
-
-    if (nodeKey) {
-      reaches.push(nodeKey);
-    }
-  }
-
-  if (reaches.length === 0) {
-    return {
-      hasAll: false,
-      match: (): boolean => false,
-    };
-  }
-
-  const hasAll = reaches.includes('all');
-
-  return {
-    hasAll,
-    match: (marks: Readonly<Record<string, unknown>>): boolean =>
-      hasAll ||
-      reaches.some(
-        (reach) =>
-          Object.hasOwn(marks, reach) &&
-          marks[reach] !== undefined &&
-          marks[reach] !== null
-      ),
-  };
-};
-
 export const subscribeHardAffinityBoundaryChanges = (
   editor: Editor,
   hardAffinityLeafKeys: readonly string[],
@@ -615,33 +543,43 @@ const readActiveHardAffinityBoundaryText = (editor: Editor): Text | null => {
 
 const SINGLE_LEAF_FROZEN_CACHE = new WeakMap<
   DOMLeafSpec,
-  Map<string, DOMLeafSpec>
+  Map<string, DOMLeafSpec | null>
 >();
 
 const composeSingleFrozenLeafSpec = (
   rawSpec: DOMLeafSpec,
   pluginClass: string | undefined
-): DOMLeafSpec => {
+): DOMLeafSpec | null => {
   let byClass = SINGLE_LEAF_FROZEN_CACHE.get(rawSpec);
   const key = pluginClass ?? '';
   const cached = byClass?.get(key);
 
-  if (cached) return cached;
+  if (cached !== undefined) return cached;
+
+  const cleanSpec = sanitizeDOMLeafSpec(rawSpec);
+
+  if (!cleanSpec) {
+    byClass ??= new Map();
+    byClass.set(key, null);
+    SINGLE_LEAF_FROZEN_CACHE.set(rawSpec, byClass);
+
+    return null;
+  }
 
   const tags =
-    rawSpec.tags.length > 0
-      ? attachPluginClassToLeafTags(rawSpec.tags, pluginClass)
-      : rawSpec.tags;
+    cleanSpec.tags.length > 0
+      ? attachPluginClassToLeafTags(cleanSpec.tags, pluginClass)
+      : cleanSpec.tags;
   const className =
-    rawSpec.tags.length === 0 && pluginClass
-      ? rawSpec.className
-        ? `${pluginClass} ${rawSpec.className}`
+    cleanSpec.tags.length === 0 && pluginClass
+      ? cleanSpec.className
+        ? `${pluginClass} ${cleanSpec.className}`
         : pluginClass
-      : rawSpec.className;
+      : cleanSpec.className;
   const composed: DOMLeafSpec = Object.freeze({
-    attrs: rawSpec.attrs,
+    attrs: cleanSpec.attrs,
     className,
-    style: rawSpec.style,
+    style: cleanSpec.style,
     tags: Object.freeze(tags),
   });
 
@@ -663,7 +601,7 @@ export const createPlateLeafDomSpecResolver = ({
   leafAttributeKeys: readonly string[];
   leafEntries: readonly LeafSpecEntry[];
   modelEditor: Editor;
-  textInjectionMatcher: LeafTextInjectionMatcher;
+  textInjectionMatcher: TextInjectionMatcher;
 }>) => {
   const canAttempt = (): boolean =>
     !hasRenderLeafProp && !textInjectionMatcher.hasAll;
@@ -719,7 +657,7 @@ export const createPlateLeafDomSpecResolver = ({
     for (const entry of leafEntries) {
       if (!isMarkActive(marks, entry.key)) continue;
       if (
-        isPluginEditOnly(entry.editOnly, 'render') ||
+        isEditOnly(true, { editOnly: entry.editOnly }, 'render') ||
         entry.hasRenderAttributes ||
         (entry.selectionAffinity === 'hard' &&
           isActiveHardBoundary(entry.key, context?.text))
@@ -788,7 +726,7 @@ export const createPlateLeafDomSpecResolver = ({
 
       if (!isMarkActive(marks, entry.key)) continue;
       if (
-        isPluginEditOnly(entry.editOnly, 'render') ||
+        isEditOnly(true, { editOnly: entry.editOnly }, 'render') ||
         entry.hasRenderAttributes ||
         (entry.selectionAffinity === 'hard' &&
           isActiveHardBoundary(entry.key, context?.text))
@@ -817,7 +755,9 @@ export const createPlateLeafDomSpecResolver = ({
         };
       }
 
-      if (!isValidDOMLeafSpec(rawSpec)) return null;
+      const cleanSpec = sanitizeDOMLeafSpec(rawSpec);
+
+      if (!cleanSpec) return null;
 
       const pluginClass =
         entry === firstActiveEntry &&
@@ -826,28 +766,28 @@ export const createPlateLeafDomSpecResolver = ({
           ? undefined
           : entry.className || undefined;
 
-      if (rawSpec.tags.length > 0) {
-        tags.push(...attachPluginClassToLeafTags(rawSpec.tags, pluginClass));
+      if (cleanSpec.tags.length > 0) {
+        tags.push(...attachPluginClassToLeafTags(cleanSpec.tags, pluginClass));
       } else if (pluginClass) {
         outerClassName = outerClassName
           ? `${outerClassName} ${pluginClass}`
           : pluginClass;
       }
 
-      if (rawSpec.className) {
+      if (cleanSpec.className) {
         outerClassName = outerClassName
-          ? `${outerClassName} ${rawSpec.className}`
-          : rawSpec.className;
+          ? `${outerClassName} ${cleanSpec.className}`
+          : cleanSpec.className;
       }
-      if (rawSpec.style) {
+      if (cleanSpec.style) {
         outerStyle = outerStyle
-          ? { ...outerStyle, ...rawSpec.style }
-          : { ...rawSpec.style };
+          ? { ...outerStyle, ...cleanSpec.style }
+          : { ...cleanSpec.style };
       }
-      if (rawSpec.attrs) {
+      if (cleanSpec.attrs) {
         outerAttrs = outerAttrs
-          ? { ...outerAttrs, ...rawSpec.attrs }
-          : { ...rawSpec.attrs };
+          ? { ...outerAttrs, ...cleanSpec.attrs }
+          : { ...cleanSpec.attrs };
       }
     }
 

@@ -6,12 +6,16 @@ export const EMPTY_RENDERED_ATTRIBUTES: DecorationAttributes = Object.freeze(
   {}
 );
 
-const RESERVED_EDITOR_HOST_ATTRIBUTES = new Set([
+export const RESERVED_EDITOR_HOST_ATTRIBUTES: ReadonlySet<string> = new Set([
+  'data-editor-focused',
   'data-editor-inline',
+  'data-editor-leaf',
   'data-editor-node',
   'data-editor-node-key',
   'data-editor-path',
   'data-editor-root',
+  'data-editor-selected',
+  'data-editor-selection-mode',
   'data-editor-string',
   'data-editor-void',
   'data-editor-zero-width',

@@ -5,6 +5,7 @@ import type {
   DOMSpecAttributeValue,
   DOMWrapperSpec,
 } from '../../facade';
+import { RESERVED_EDITOR_HOST_ATTRIBUTES } from '../mergePlateRenderedAttributes';
 import { isHtmlVoidElementTag } from './defaultElementTag';
 import {
   finalizeNodeAttributes,
@@ -12,21 +13,32 @@ import {
 } from './mergeNodeAttributes.internal';
 
 const EVENT_PROP_PATTERN = /^on/i;
+const VALID_NATIVE_TAG_PATTERN = /^[a-z][a-z0-9-]*$/i;
+
+const UNSAFE_DOM_SPEC_TAGS = new Set([
+  'applet',
+  'base',
+  'embed',
+  'iframe',
+  'link',
+  'math',
+  'meta',
+  'noscript',
+  'object',
+  'script',
+  'style',
+  'svg',
+  'template',
+  'textarea',
+  'title',
+]);
 
 const RESERVED_DOM_SPEC_ATTRS = new Set([
+  ...RESERVED_EDITOR_HOST_ATTRIBUTES,
   'children',
   'class',
   'classname',
   'dangerouslysetinnerhtml',
-  'data-editor-focused',
-  'data-editor-inline',
-  'data-editor-leaf',
-  'data-editor-node',
-  'data-editor-node-key',
-  'data-editor-path',
-  'data-editor-selected',
-  'data-editor-selection-mode',
-  'data-editor-void',
   'key',
   'ref',
   'style',
@@ -164,10 +176,152 @@ export const getWrapNodeChildrenDomSpec = (
     : null;
 };
 
-export const isValidNativeDOMTag = (tag: unknown): tag is string =>
-  typeof tag === 'string' &&
-  tag.length > 0 &&
-  !isHtmlVoidElementTag(tag.toLowerCase() as keyof HTMLElementTagNameMap);
+export const isValidNativeDOMTag = (tag: unknown): tag is string => {
+  if (typeof tag !== 'string' || !VALID_NATIVE_TAG_PATTERN.test(tag)) {
+    return false;
+  }
+
+  const lower = tag.toLowerCase();
+
+  return (
+    !UNSAFE_DOM_SPEC_TAGS.has(lower) &&
+    !isHtmlVoidElementTag(lower as keyof HTMLElementTagNameMap)
+  );
+};
+
+const sanitizeDOMSpecAttrs = (
+  attrs: Readonly<Record<string, DOMSpecAttributeValue>> | undefined
+): Readonly<Record<string, DOMSpecAttributeValue>> | null | undefined => {
+  if (!attrs) return undefined;
+
+  let changed = false;
+  let result: Record<string, DOMSpecAttributeValue> | undefined;
+
+  for (const key of Object.keys(attrs)) {
+    const val = attrs[key];
+
+    if (val === undefined || val === null) {
+      changed = true;
+      continue;
+    }
+
+    const lowerKey = key.toLowerCase();
+
+    if (
+      lowerKey === 'ref' ||
+      lowerKey === 'dangerouslysetinnerhtml' ||
+      EVENT_PROP_PATTERN.test(key)
+    ) {
+      return null;
+    }
+
+    if (RESERVED_DOM_SPEC_ATTRS.has(lowerKey)) {
+      changed = true;
+      continue;
+    }
+
+    if (
+      typeof val !== 'string' &&
+      typeof val !== 'number' &&
+      typeof val !== 'boolean'
+    ) {
+      return null;
+    }
+
+    const attrName = REACT_PROP_TO_DOM_ATTR[key] ?? key;
+
+    if (attrName !== key) {
+      changed = true;
+    }
+
+    result ??= {};
+    result[attrName] = val;
+  }
+
+  if (!changed) return attrs;
+
+  return result;
+};
+
+const sanitizeDOMWrapperSpec = (
+  wrapper: DOMWrapperSpec
+): DOMWrapperSpec | null => {
+  if (!wrapper || !isValidNativeDOMTag(wrapper.tag)) return null;
+  if (!wrapper.attrs) return wrapper;
+
+  const cleanAttrs = sanitizeDOMSpecAttrs(wrapper.attrs);
+
+  if (cleanAttrs === null) return null;
+  if (cleanAttrs === wrapper.attrs) return wrapper;
+
+  return {
+    ...wrapper,
+    attrs: cleanAttrs,
+  };
+};
+
+const sanitizeDOMWrappers = (
+  wrappers: readonly DOMWrapperSpec[] | undefined
+): readonly DOMWrapperSpec[] | null | undefined => {
+  if (!wrappers || wrappers.length === 0) return wrappers;
+
+  let changed = false;
+  const sanitized: DOMWrapperSpec[] = [];
+
+  for (const wrapper of wrappers) {
+    const clean = sanitizeDOMWrapperSpec(wrapper);
+
+    if (!clean) return null;
+    if (clean !== wrapper) changed = true;
+    sanitized.push(clean);
+  }
+
+  return changed ? sanitized : wrappers;
+};
+
+export const sanitizeDOMLeafSpec = (
+  spec: DOMLeafSpec | null | undefined
+): DOMLeafSpec | null => {
+  if (!isValidDOMLeafSpec(spec)) return null;
+
+  const cleanAttrs = sanitizeDOMSpecAttrs(spec.attrs);
+
+  if (cleanAttrs === null) return null;
+
+  let tagsChanged = false;
+  const cleanTags: DOMLeafTagSpec[] = [];
+
+  for (const entry of spec.tags) {
+    if (typeof entry === 'string') {
+      cleanTags.push(entry);
+      continue;
+    }
+    if (!entry.attrs) {
+      cleanTags.push(entry);
+      continue;
+    }
+    const cleanEntryAttrs = sanitizeDOMSpecAttrs(entry.attrs);
+
+    if (cleanEntryAttrs === null) return null;
+    if (cleanEntryAttrs === entry.attrs) {
+      cleanTags.push(entry);
+    } else {
+      tagsChanged = true;
+      cleanTags.push({
+        ...entry,
+        attrs: cleanEntryAttrs,
+      });
+    }
+  }
+
+  if (cleanAttrs === spec.attrs && !tagsChanged) return spec;
+
+  return {
+    ...spec,
+    attrs: cleanAttrs,
+    tags: cleanTags,
+  };
+};
 
 export const isValidDOMElementSpec = (
   spec: DOMElementSpec | null | undefined
@@ -286,7 +440,10 @@ export const domSpecAttrsToReactProps = (
       RESERVED_DOM_SPEC_ATTRS.has(lowerKey) ||
       EVENT_PROP_PATTERN.test(key) ||
       val === undefined ||
-      val === null
+      val === null ||
+      (typeof val !== 'string' &&
+        typeof val !== 'number' &&
+        typeof val !== 'boolean')
     ) {
       continue;
     }
@@ -358,6 +515,18 @@ export const composeDOMElementSpec = ({
     !spec.style &&
     (!extraWrappers || extraWrappers.length === 0)
   ) {
+    const cleanWrappers = sanitizeDOMWrappers(spec.wrappers);
+
+    if (cleanWrappers === null) {
+      if (canCacheFrozen) {
+        byVariant ??= new Map();
+        byVariant.set(cacheKey, null);
+        COMPOSED_ELEMENT_SPEC_CACHE.set(spec, byVariant);
+      }
+
+      return null;
+    }
+
     const className =
       pluginClass && spec.className
         ? `${pluginClass} ${spec.className}`
@@ -367,7 +536,7 @@ export const composeDOMElementSpec = ({
       className,
       style: isInline ? undefined : BLOCK_RELATIVE_STYLE,
       tag: spec.tag,
-      wrappers: spec.wrappers,
+      wrappers: cleanWrappers,
     };
 
     if (canCacheFrozen) {
@@ -416,12 +585,23 @@ export const composeDOMElementSpec = ({
   }
 
   const baseWrappers = spec.wrappers;
-  const combinedWrappers =
+  const rawWrappers =
     extraWrappers && extraWrappers.length > 0
       ? baseWrappers && baseWrappers.length > 0
         ? [...baseWrappers, ...extraWrappers]
         : extraWrappers
       : baseWrappers;
+  const combinedWrappers = sanitizeDOMWrappers(rawWrappers);
+
+  if (combinedWrappers === null) {
+    if (canCacheFrozen) {
+      byVariant ??= new Map();
+      byVariant.set(cacheKey, null);
+      COMPOSED_ELEMENT_SPEC_CACHE.set(spec, byVariant);
+    }
+
+    return null;
+  }
 
   const result: DOMElementSpec = {
     attrs: plain.attrs,

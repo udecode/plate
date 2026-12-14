@@ -68,6 +68,11 @@ const getTextScopeKey = (
     ? nodeKey
     : undefined;
 
+export type TextInjectionMatcher = Readonly<{
+  hasAll: boolean;
+  match: (marks: Readonly<Record<string, unknown>>) => boolean;
+}>;
+
 const getTextInjectionReach = (
   editor: Editor,
   plugin: InjectPlugin
@@ -83,14 +88,18 @@ const getTextInjectionReach = (
     typeof injectNodeProps.transformNodeValue === 'function' ||
     typeof injectNodeProps.transformProps === 'function';
 
-  if (scopeKey && (hasQuery || hasTransform)) return { key: scopeKey };
-  if (hasTransform || nodeKey === 'text') return 'all';
-  if (hasQuery && nodeKey) return { key: nodeKey };
+  if (scopeKey) return { key: scopeKey };
+  if (nodeKey === 'text' || hasTransform || (hasQuery && !nodeKey)) {
+    return 'all';
+  }
+  if (nodeKey) return { key: nodeKey };
 
   return undefined;
 };
 
-export const createTextInjectionMatcher = (editor: Editor) => {
+export const createTextInjectionMatcher = (
+  editor: Editor
+): TextInjectionMatcher => {
   const reaches = getPlateRuntime(editor)
     .pluginCache.inject.nodeProps.text.map((name) =>
       getTextInjectionReach(
@@ -101,8 +110,26 @@ export const createTextInjectionMatcher = (editor: Editor) => {
     )
     .filter(isDefined);
 
-  return (marks: Readonly<Record<string, unknown>>) =>
-    reaches.some((reach) => reach === 'all' || isDefined(marks[reach.key]));
+  if (reaches.length === 0) {
+    return {
+      hasAll: false,
+      match: (): boolean => false,
+    };
+  }
+
+  const hasAll = reaches.includes('all');
+
+  return {
+    hasAll,
+    match: (marks: Readonly<Record<string, unknown>>): boolean =>
+      hasAll ||
+      reaches.some(
+        (reach) =>
+          reach !== 'all' &&
+          Object.hasOwn(marks, reach.key) &&
+          isDefined(marks[reach.key])
+      ),
+  };
 };
 
 type PlainInjectPluginContextEntry = Readonly<{

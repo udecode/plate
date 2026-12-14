@@ -332,6 +332,18 @@ only receive `editor`; use an exact typed plugin portal there.
   Adds trusted DOM attributes to the primary element, leaf, or text renderer in
   interactive and static rendering. A function value is a pure per-node render
   callback and cannot call React hooks.
+- `render.domSpec` (`((context) => DOMElementSpec | DOMLeafSpec | null) | null` *(optional)*):
+
+  Pure declarative DOM specification used by native BlockFlow, React fallback,
+  and `EditorStatic` when the plugin has no function `component`. Element specs
+  return `{ tag, attrs?, className?, style?, wrappers? }`; leaf specs return
+  `{ tags, attrs?, className?, style? }`. Return `null` to fall back to React
+  rendering, or set `render: { domSpec: null }` to clear an inherited spec.
+  Interactive React components and `slots.wrapNodeChildren` wrappers can also
+  attach a static `.domSpec` callback for passive BlockFlow rendering while
+  falling back to the React component when `domSpec` returns `null`.
+  Executable, foreign, and HTML void tags are rejected, event handlers and refs
+  in `attrs` are rejected, and reserved editor host attributes are stripped.
 - `render.readsDocument` (`boolean` *(optional)*):
 
   Whether rendering the plugin's element reads content after the element, such as
@@ -370,7 +382,10 @@ only receive `editor`; use an exact typed plugin portal there.
   Attributes may contain `className`, `placeholder`, `style`, and primitive
   `aria-*` or `data-*` values. Reserved editor host attributes (`data-editor-node`,
   `data-editor-node-key`, `data-editor-path`, `data-editor-void`,
-  `data-editor-inline`), refs, and event handlers are rejected. Plate merges
+  `data-editor-inline`, `data-editor-leaf`, `data-editor-root`,
+  `data-editor-string`, `data-editor-zero-width`, `data-editor-selected`,
+  `data-editor-focused`, `data-editor-selection-mode`), refs, and event handlers
+  are rejected. Plate merges
   sources in compiled plugin order, cleans them up with the mounted view, skips
   mounting the hook host when `editOnly.render` applies in a read-only view, and
   keeps publication and per-key subscriptions private. Use `decorate` for inline

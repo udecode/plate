@@ -5,7 +5,10 @@ import {
   getCompiledPlateModelBinding,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
-import { isValidDOMLeafSpec } from '../../internal/plugin/domSpec.internal';
+import {
+  isValidDOMLeafSpec,
+  sanitizeDOMLeafSpec,
+} from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
@@ -116,8 +119,12 @@ export const pluginRenderLeaf = (
 
       if (!Component && typeof plugin.render.domSpec === 'function') {
         const rawSpec = plugin.render.domSpec({ leaf }) as DOMLeafSpec | null;
+        const cleanSpec =
+          rawSpec && isValidDOMLeafSpec(rawSpec)
+            ? sanitizeDOMLeafSpec(rawSpec)
+            : null;
 
-        if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
+        if (cleanSpec) {
           const ctxProps = getRenderNodeProps({
             editor,
             plugin,
@@ -143,7 +150,7 @@ export const pluginRenderLeaf = (
               children
             ),
             omitLeafHostProps: options.omitLeafHostProps,
-            spec: rawSpec,
+            spec: cleanSpec,
           });
 
           if (showBoundarySpacers) {

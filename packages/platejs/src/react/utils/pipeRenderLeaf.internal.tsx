@@ -12,7 +12,11 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
-import { isValidDOMLeafSpec } from '../../internal/plugin/domSpec.internal';
+import {
+  isValidDOMLeafSpec,
+  sanitizeDOMLeafSpec,
+} from '../../internal/plugin/domSpec.internal';
+import { getPluginRenderAttributes } from '../../internal/plugin/getPluginRenderAttributes';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
@@ -22,7 +26,10 @@ import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNo
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { EditOnlyConfig } from '../../lib';
 import { withPluginContext } from '../../lib/plugin/createPluginContext.internal';
-import { getDOMLeafHostReactProps } from '../../static/utils/domSpecReact.internal';
+import {
+  getDOMLeafHostReactProps,
+  renderDOMLeafSpecTagsToReact,
+} from '../../static/utils/domSpecReact.internal';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
@@ -37,7 +44,6 @@ import {
 } from './hardAffinityBoundary.internal';
 import { type RenderLeaf, pluginRenderLeaf } from './pluginRenderLeaf.internal';
 import {
-  createLeafTextInjectionMatcher,
   createPlateLeafDomSpecResolver,
   type LeafSpecEntry,
 } from './resolveDomSpec.internal';
@@ -53,6 +59,7 @@ export const pipeRenderLeaf = (
     editOnly?: boolean | EditOnlyConfig;
     hasRenderAttributes: boolean;
     key: string;
+    plugin: AnyResolvedPlugin;
     renderDomSpec?: AnyResolvedPlugin['render']['domSpec'];
     requiresModelTextSync: boolean;
     renderLeaf: RenderLeaf;
@@ -74,7 +81,7 @@ export const pipeRenderLeaf = (
   const plateRuntime = getPlateRuntime(modelEditor);
   const hasInjectNodeProps =
     plateRuntime.pluginCache.inject.nodeProps.text.length > 0;
-  const isTextInjectionActive = createTextInjectionMatcher(modelEditor);
+  const textInjectionMatcher = createTextInjectionMatcher(modelEditor);
 
   const renderLeafPluginNames = new Set(
     plateRuntime.pluginCache.node.leafRenderers
@@ -126,6 +133,7 @@ export const pipeRenderLeaf = (
           editOnly: plugin.editOnly,
           hasRenderAttributes: Boolean(plugin.render.attributes),
           key: leafKey,
+          plugin: plugin as unknown as AnyResolvedPlugin,
           renderDomSpec: plugin.render.domSpec,
           requiresModelTextSync: Boolean(
             (component && typeof component !== 'string') ||
@@ -267,25 +275,87 @@ export const pipeRenderLeaf = (
       for (const entry of complexRenderLeafEntries) {
         if (!isMarkActive(leaf, entry.key)) continue;
 
-        if (
-          !entry.component &&
-          typeof entry.renderDomSpec === 'function' &&
-          !(
+        if (!entry.component && typeof entry.renderDomSpec === 'function') {
+          if (
             entry.editOnly &&
             isEditOnly(readOnly, { editOnly: entry.editOnly }, 'render')
-          )
-        ) {
+          ) {
+            continue;
+          }
+
           const rawSpec = entry.renderDomSpec({ leaf }) as DOMLeafSpec | null;
+          const cleanSpec =
+            rawSpec && isValidDOMLeafSpec(rawSpec)
+              ? sanitizeDOMLeafSpec(rawSpec)
+              : null;
 
-          if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
-            const leafHostProps = getDOMLeafHostReactProps(rawSpec);
+          if (cleanSpec) {
+            const leafHostProps = getDOMLeafHostReactProps(cleanSpec);
+            const outerHostProps =
+              cleanSpec.tags.length === 0 && entry.className
+                ? mergeNodeAttributes(
+                    { className: entry.className },
+                    leafHostProps
+                  )
+                : leafHostProps;
 
-            if (leafHostProps) {
+            if (outerHostProps) {
               attributes = mergeNodeAttributes(
                 attributes as unknown as Record<string, unknown>,
-                leafHostProps
+                outerHostProps
               ) as unknown as typeof attributes;
             }
+
+            const pluginRenderAttrs = entry.hasRenderAttributes
+              ? getPluginRenderAttributes({
+                  plugin: entry.plugin,
+                  props: withPluginContext(editor, entry.plugin, {
+                    ...props,
+                    attributes: {},
+                    children,
+                  }) as any,
+                }).attributes
+              : undefined;
+            const showBoundarySpacers =
+              entry.selectionAffinity === 'hard' &&
+              isActiveHardAffinityBoundary(editor, props.path);
+            const innerChildren = showBoundarySpacers ? (
+              <>
+                {children}
+                <span
+                  contentEditable={false}
+                  style={HARD_AFFINITY_SPACER_STYLE}
+                >
+                  {HARD_AFFINITY_SPACE}
+                </span>
+              </>
+            ) : (
+              children
+            );
+            const rendered = renderDOMLeafSpecTagsToReact({
+              attributes: pluginRenderAttrs,
+              children: innerChildren,
+              omitLeafHostProps: true,
+              pluginClass:
+                cleanSpec.tags.length > 0 ? entry.className : undefined,
+              spec: cleanSpec,
+            });
+
+            children = showBoundarySpacers ? (
+              <>
+                <span
+                  contentEditable={false}
+                  style={HARD_AFFINITY_SPACER_STYLE}
+                >
+                  {HARD_AFFINITY_SPACE}
+                </span>
+                {rendered}
+              </>
+            ) : (
+              rendered
+            );
+
+            continue;
           }
         }
 
@@ -348,7 +418,7 @@ export const pipeRenderLeaf = (
     typeof setDOMTextSyncRendererCapability
   >[1] = ({ marks }) =>
     !renderLeafProp &&
-    !isTextInjectionActive(marks) &&
+    !textInjectionMatcher.match(marks) &&
     !complexRenderLeafEntries.some(
       ({ key, requiresModelTextSync }) =>
         requiresModelTextSync && isMarkActive(marks, key)
@@ -375,7 +445,6 @@ export const pipeRenderLeaf = (
       tag: entry.tag,
     })),
   ];
-  const textInjectionMatcher = createLeafTextInjectionMatcher(modelEditor);
   const { canAttempt: canAttemptLeaf, resolveLeaf: resolveNativeLeaf } =
     createPlateLeafDomSpecResolver({
       hasRenderLeafProp: Boolean(renderLeafProp),

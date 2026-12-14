@@ -59,7 +59,7 @@ export const pipeRenderText = (
   const plateRuntime = getPlateRuntime(modelEditor);
   const hasInjectNodeProps =
     plateRuntime.pluginCache.inject.nodeProps.text.length > 0;
-  const isTextInjectionActive = createTextInjectionMatcher(modelEditor);
+  const textInjectionMatcher = createTextInjectionMatcher(modelEditor);
 
   plateRuntime.pluginCache.node.textRenderers.forEach((name) => {
     const plugin =
@@ -259,7 +259,7 @@ export const pipeRenderText = (
     typeof setDOMTextSyncRendererCapability
   >[1] = ({ marks }) =>
     !renderTextProp &&
-    !isTextInjectionActive(marks) &&
+    !textInjectionMatcher.match(marks) &&
     !renderTexts.some(
       ({ requiresModelTextSync, textKey }) =>
         requiresModelTextSync && isMarkActive(marks, textKey)

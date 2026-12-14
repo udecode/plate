@@ -7,12 +7,17 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
-import { isValidDOMLeafSpec } from '../internal/plugin/domSpec.internal';
+import {
+  isValidDOMLeafSpec,
+  sanitizeDOMLeafSpec,
+} from '../internal/plugin/domSpec.internal';
+import { getPluginRenderAttributes } from '../internal/plugin/getPluginRenderAttributes';
 import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
   mergeNodeAttributes,
 } from '../internal/plugin/mergeNodeAttributes.internal';
+import { getPluginNodeClass } from '../internal/plugin/pluginNodeClass.internal';
 import type {
   AnyBasePlugin,
   AnyBasePluginPortal,
@@ -85,15 +90,19 @@ const pluginRenderMarkStatic = (
         const rawSpec = staticDomSpec
           ? (staticDomSpec({ leaf: node }) as DOMLeafSpec | null)
           : null;
+        const cleanSpec =
+          rawSpec && isValidDOMLeafSpec(rawSpec)
+            ? sanitizeDOMLeafSpec(rawSpec)
+            : null;
 
-        if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
+        if (cleanSpec) {
           return renderDOMLeafSpecTagsToReact({
             attributes: ctxProps.attributes as
               | Record<string, unknown>
               | undefined,
             children,
             omitLeafHostProps,
-            spec: rawSpec,
+            spec: cleanSpec,
           });
         }
       }
@@ -128,9 +137,12 @@ const pipeRenderMarkStatic = (
   const Fallback = (placement === 'leaf'
     ? EditorLeaf
     : EditorText) as unknown as StaticMarkComponent;
-  const renderMarks: Array<(props: StaticMarkRenderProps) => React.ReactNode> =
-    [];
-  const domSpecLeafEntries: Array<{ key: string; plugin: AnyBasePlugin }> = [];
+  const renderMarkEntries: Array<{
+    key: string | undefined;
+    plugin: AnyBasePlugin;
+    pluginClass: string | undefined;
+    renderMark: (props: StaticMarkRenderProps) => React.ReactNode;
+  }> = [];
   const markAttributeEntries: Array<{ key: string; plugin: AnyBasePlugin }> =
     [];
 
@@ -140,14 +152,20 @@ const pipeRenderMarkStatic = (
       failInvariant('Expected value to be defined');
 
     if (plugin) {
-      const key = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
+      const key =
+        getCompiledPlateModelBinding(editor, plugin)?.propertyKey ?? undefined;
 
-      renderMarks.push(
-        pluginRenderMarkStatic(editor, plugin, placement, placement === 'leaf')
-      );
-      if (placement === 'leaf' && key) {
-        domSpecLeafEntries.push({ key, plugin });
-      }
+      renderMarkEntries.push({
+        key,
+        plugin,
+        pluginClass: getPluginNodeClass(plugin.name) || undefined,
+        renderMark: pluginRenderMarkStatic(
+          editor,
+          plugin,
+          placement,
+          placement === 'leaf'
+        ),
+      });
     }
   });
 
@@ -172,34 +190,70 @@ const pipeRenderMarkStatic = (
     let { children } = props;
     const node = props[placement] as Record<string, unknown>;
 
-    renderMarks.forEach((renderMark) => {
+    renderMarkEntries.forEach(({ key, plugin, pluginClass, renderMark }) => {
+      if (placement === 'leaf' && key) {
+        if (!isMarkActive(node, key) || isEditOnly(true, plugin, 'render')) {
+          return;
+        }
+        const component = getStaticMarkComponent(editor, plugin, 'leaf');
+
+        if (!component || typeof component === 'string') {
+          const staticDomSpec = getStaticDomSpec(editor, plugin);
+
+          if (staticDomSpec) {
+            const rawSpec = staticDomSpec({ leaf: node }) as DOMLeafSpec | null;
+            const cleanSpec =
+              rawSpec && isValidDOMLeafSpec(rawSpec)
+                ? sanitizeDOMLeafSpec(rawSpec)
+                : null;
+
+            if (cleanSpec) {
+              const leafHostProps = getDOMLeafHostReactProps(cleanSpec);
+              const outerHostProps =
+                cleanSpec.tags.length === 0 && pluginClass
+                  ? mergeNodeAttributes(
+                      { className: pluginClass },
+                      leafHostProps
+                    )
+                  : leafHostProps;
+
+              if (outerHostProps) {
+                attributes = mergeNodeAttributes(
+                  attributes as Record<string, unknown>,
+                  outerHostProps
+                );
+              }
+
+              const pluginRenderAttrs = plugin.render.attributes
+                ? getPluginRenderAttributes({
+                    plugin,
+                    props: withPluginContext(editor, plugin, {
+                      ...props,
+                      attributes: {},
+                      children,
+                    }) as any,
+                  }).attributes
+                : undefined;
+
+              children = renderDOMLeafSpecTagsToReact({
+                attributes: pluginRenderAttrs,
+                children,
+                omitLeafHostProps: true,
+                pluginClass:
+                  cleanSpec.tags.length > 0 ? pluginClass : undefined,
+                spec: cleanSpec,
+              });
+
+              return;
+            }
+          }
+        }
+      }
+
       const newChildren = renderMark({ ...props, children });
 
       if (newChildren !== undefined) {
         children = newChildren;
-      }
-    });
-
-    domSpecLeafEntries.forEach(({ key, plugin }) => {
-      if (!isMarkActive(node, key) || isEditOnly(true, plugin, 'render')) {
-        return;
-      }
-      const component = getStaticMarkComponent(editor, plugin, 'leaf');
-
-      if (component && typeof component !== 'string') return;
-      const staticDomSpec = getStaticDomSpec(editor, plugin);
-      const rawSpec = staticDomSpec
-        ? (staticDomSpec({ leaf: node }) as DOMLeafSpec | null)
-        : null;
-
-      if (!rawSpec || !isValidDOMLeafSpec(rawSpec)) return;
-      const leafHostProps = getDOMLeafHostReactProps(rawSpec);
-
-      if (leafHostProps) {
-        attributes = mergeNodeAttributes(
-          attributes as Record<string, unknown>,
-          leafHostProps
-        );
       }
     });
 
