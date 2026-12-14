@@ -139,6 +139,7 @@ import {
   stripDarkClass,
 } from '@/registry/components/editor/export-document-shell';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
 import {
   formatPromptTitle,
@@ -183,6 +184,8 @@ export type AgentWorkspaceExtraTab = Readonly<{
       moreMenuTarget?: HTMLElement | null;
     }>
   ) => React.ReactNode;
+  /** Optional starter prompts tailored to this tab when the chat thread is empty. */
+  starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
   title: string;
 }>;
 
@@ -372,6 +375,183 @@ const TIER_HINT: Readonly<Record<AgentPermissionTier, string>> = {
   'propose-only': 'Tracked diffs · review hunks',
   supervised: 'Tracked diffs · approve in chat',
 };
+
+const EMPTY_THREAD_HINT: Readonly<Record<AgentPermissionTier, string>> = {
+  auto: 'Edits apply directly and can be rewound anytime.',
+  'propose-only': 'Edits appear as tracked diffs for hunk-by-hunk review.',
+  supervised: 'Every edit is proposed for your review before applying.',
+};
+
+const MODALITY_STARTER_PROMPTS: Readonly<
+  Record<string, readonly AgentWorkspaceStarterPrompt[]>
+> = {
+  code: [
+    {
+      label: 'Review logic',
+      prompt: 'Review this code for edge cases, bugs, and clearer structure.',
+    },
+    {
+      label: 'Add edge tests',
+      prompt: 'Outline the key boundary cases and tests this code needs.',
+    },
+    {
+      label: 'Simplify code',
+      prompt: 'Simplify this implementation without changing its behavior.',
+    },
+  ],
+  design: [
+    {
+      label: 'Refine palette',
+      prompt:
+        'Tighten contrast and token harmony across light and dark surfaces.',
+    },
+    {
+      label: 'Adjust typography',
+      prompt:
+        'Improve heading hierarchy and body rhythm in these design tokens.',
+    },
+    {
+      label: 'Audit contrast',
+      prompt: 'Check color contrast and focus states across all surfaces.',
+    },
+  ],
+  'html/svg': [
+    {
+      label: 'Restyle preview',
+      prompt: 'Polish the layout, typography, and spacing of this preview.',
+    },
+    {
+      label: 'Add a metric',
+      prompt: 'Add another status bar or KPI row to this preview.',
+    },
+    {
+      label: 'Simplify markup',
+      prompt: 'Clean up the markup while keeping the exact visual design.',
+    },
+  ],
+  'mcp app': [
+    {
+      label: 'Explain pricing',
+      prompt: 'Walk through the calculation rules and assumptions in this app.',
+    },
+    {
+      label: 'Add a tier',
+      prompt: 'Add a custom enterprise tier with volume pricing controls.',
+    },
+    {
+      label: 'Check edge cases',
+      prompt:
+        'Test minimum values, toggles, and rounding edge cases in this app.',
+    },
+  ],
+  sheets: [
+    {
+      label: 'Check formulas',
+      prompt: 'Verify totals, margins, and formulas across all rows.',
+    },
+    {
+      label: 'Add scenario',
+      prompt: 'Add a conservative vs. upside comparison column to this sheet.',
+    },
+    {
+      label: 'Summarize sheet',
+      prompt: 'Highlight the top drivers and anomalies in this sheet.',
+    },
+  ],
+  slides: [
+    {
+      label: 'Tighten narrative',
+      prompt: 'Make each slide headline sharper with one clear takeaway.',
+    },
+    {
+      label: 'Add KPI slide',
+      prompt: 'Add a concise metrics and milestones slide to this deck.',
+    },
+    {
+      label: 'Speaker notes',
+      prompt: 'Draft short speaker notes for each slide in this deck.',
+    },
+  ],
+  whiteboard: [
+    {
+      label: 'Add flow nodes',
+      prompt: 'Add a step-by-step flow with labeled sticky clusters.',
+    },
+    {
+      label: 'Cluster notes',
+      prompt: 'Group related sticky notes into clear themes on this board.',
+    },
+    {
+      label: 'Summarize board',
+      prompt: 'Summarize the decisions and open questions on this whiteboard.',
+    },
+  ],
+};
+
+function resolveEmptyThreadStarterPrompts({
+  active,
+  activeContext,
+  activeExtraTab,
+  starterPrompts,
+}: {
+  active: AgentWorkspaceArtifact;
+  activeContext?: AgentWorkspaceActiveContext;
+  activeExtraTab: AgentWorkspaceExtraTab | null;
+  starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
+}): readonly AgentWorkspaceStarterPrompt[] | undefined {
+  if (activeContext?.kind === 'page') return starterPrompts;
+  if (activeExtraTab) {
+    if (activeExtraTab.starterPrompts) return activeExtraTab.starterPrompts;
+    const rawKind = (activeExtraTab.kindLabel ?? activeExtraTab.id)
+      .trim()
+      .toLowerCase();
+    if (rawKind === 'mcp-svg') return MODALITY_STARTER_PROMPTS['html/svg'];
+    if (rawKind === 'mcp-pricing') return MODALITY_STARTER_PROMPTS['mcp app'];
+    return MODALITY_STARTER_PROMPTS[rawKind] ?? starterPrompts;
+  }
+  if (active.kind === 'code') {
+    return MODALITY_STARTER_PROMPTS.code;
+  }
+  return starterPrompts;
+}
+
+function formatEmptyThreadHeading({
+  active,
+  activeContext,
+  activeExtraTab,
+  agentName,
+}: {
+  active: AgentWorkspaceArtifact;
+  activeContext?: AgentWorkspaceActiveContext;
+  activeExtraTab: AgentWorkspaceExtraTab | null;
+  agentName: string;
+}): string {
+  if (activeContext?.kind === 'page') {
+    return `Ask ${agentName} about ${activeContext.label}`;
+  }
+  if (activeExtraTab) {
+    const rawKind = (activeExtraTab.kindLabel ?? activeExtraTab.id)
+      .trim()
+      .toLowerCase();
+    if (rawKind === 'slides') return `Ask ${agentName} about these slides`;
+    if (rawKind === 'sheets') return `Ask ${agentName} about this sheet`;
+    if (rawKind === 'design') return `Ask ${agentName} about this design`;
+    if (rawKind === 'whiteboard') {
+      return `Ask ${agentName} about this whiteboard`;
+    }
+    if (rawKind === 'html/svg' || rawKind === 'mcp-svg') {
+      return `Ask ${agentName} about this preview`;
+    }
+    if (rawKind === 'mcp app' || rawKind === 'mcp-pricing') {
+      return `Ask ${agentName} about this app`;
+    }
+    if (rawKind) return `Ask ${agentName} about this ${rawKind}`;
+    return `Ask ${agentName} about this artifact`;
+  }
+  if (active.kind === 'code') return `Ask ${agentName} about this code`;
+  if (active.kind === 'plan') return `Ask ${agentName} about this plan`;
+  return `Ask ${agentName} about this doc`;
+}
 
 function renderTierIcon(tier: AgentPermissionTier, className: string) {
   if (tier === 'auto') return <ZapIcon className={className} />;
@@ -3354,6 +3534,27 @@ export function AgentArtifactWorkspace({
           const hasStageOverride = layout === 'split' && Boolean(stageOverride);
           const centered =
             layout === 'inline' || resolvedPanelMode === 'fullscreen';
+          const visibleMessages =
+            messages.length > 0 ? messages : initialMessages;
+          const isEmptyThread =
+            visibleMessages.length === 0 && !streaming && layout !== 'inline';
+          const resolvedContext: AgentWorkspaceActiveContext =
+            activeContext ?? {
+              kind: 'artifact',
+              label: activeExtraTab?.title ?? active.title,
+            };
+          const resolvedContextIcon =
+            resolvedContext.kind === 'page' ? (
+              <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            ) : !activeContext && activeExtraTab?.icon ? (
+              activeExtraTab.icon
+            ) : (
+              renderKindIcon(
+                active.kind,
+                'size-3.5 shrink-0 text-muted-foreground'
+              )
+            );
+          const agentName = users?.[agentId]?.name ?? 'Plate Agent';
           const stagePaneClass = cn(
             'flex min-w-0 flex-1 flex-col',
             resolvedPanelMode === 'floating'
@@ -3392,12 +3593,8 @@ export function AgentArtifactWorkspace({
                 >
                   {layout === 'split' ? (
                     <AgentChatHeader
-                      context={
-                        activeContext ?? {
-                          kind: 'artifact',
-                          label: activeExtraTab?.title ?? active.title,
-                        }
-                      }
+                      context={resolvedContext}
+                      icon={resolvedContextIcon}
                       mode={resolvedPanelMode}
                       onClose={onClosePanel}
                       onModeChange={changePanelMode}
@@ -3413,10 +3610,38 @@ export function AgentArtifactWorkspace({
                         ? 'max-h-72 md:max-h-none'
                         : undefined
                     }
+                    contentClassName={isEmptyThread ? 'mt-auto' : undefined}
                     streaming={streaming}
                   >
-                    {(messages.length > 0 ? messages : initialMessages).map(
-                      (message) => {
+                    {isEmptyThread ? (
+                      <AgentChatEmptyState
+                        contextIcon={resolvedContextIcon}
+                        contextLabel={resolvedContext.label}
+                        disabled={streaming}
+                        heading={formatEmptyThreadHeading({
+                          active,
+                          activeContext,
+                          activeExtraTab,
+                          agentName,
+                        })}
+                        hideContextChipOnMobile={
+                          resolvedPanelMode === 'sidebar'
+                        }
+                        hint={EMPTY_THREAD_HINT[tier]}
+                        onSelectStarter={(prompt) => {
+                          if (!streaming) {
+                            void submitTurn(editor, prompt);
+                          }
+                        }}
+                        starterPrompts={resolveEmptyThreadStarterPrompts({
+                          active,
+                          activeContext,
+                          activeExtraTab,
+                          starterPrompts,
+                        })}
+                      />
+                    ) : (
+                      visibleMessages.map((message) => {
                         const displayMessage =
                           message.role === 'agent'
                             ? {
@@ -3464,7 +3689,7 @@ export function AgentArtifactWorkspace({
                             titles={titles}
                           />
                         );
-                      }
+                      })
                     )}
                     {renderSlot(chatExtras, api)}
                     {layout === 'inline' ? (
@@ -3509,7 +3734,9 @@ export function AgentArtifactWorkspace({
                         {notice}
                       </p>
                     ) : null}
-                    {starterPrompts && starterPrompts.length > 0 ? (
+                    {!isEmptyThread &&
+                    starterPrompts &&
+                    starterPrompts.length > 0 ? (
                       <div
                         className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none]"
                         data-slot="agent-starter-prompts"
@@ -3738,8 +3965,82 @@ const CHAT_PANE_CLASS: Readonly<Record<AgentPanelMode, string>> = {
   sidebar: 'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0',
 };
 
+function AgentChatEmptyState({
+  contextIcon,
+  contextLabel,
+  disabled,
+  heading,
+  hideContextChipOnMobile = false,
+  hint,
+  onSelectStarter,
+  starterPrompts,
+}: {
+  contextIcon: React.ReactNode;
+  contextLabel: string;
+  disabled: boolean;
+  heading: string;
+  hideContextChipOnMobile?: boolean;
+  hint: string;
+  onSelectStarter: (prompt: string) => void;
+  starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
+}) {
+  return (
+    <div
+      className="mx-auto flex w-full max-w-sm flex-col items-center gap-3 px-2 py-6 text-center"
+      data-slot="agent-empty-thread"
+    >
+      <PlateAiIcon blink className="size-7 text-foreground" />
+      {contextLabel ? (
+        <span
+          className={cn(
+            'inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs',
+            hideContextChipOnMobile && 'hidden md:inline-flex'
+          )}
+          data-slot="agent-empty-context-chip"
+          title={contextLabel}
+        >
+          <span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+            {contextIcon}
+          </span>
+          <span className="truncate">{contextLabel}</span>
+        </span>
+      ) : null}
+      <div className="flex flex-col items-center gap-1">
+        <p className="text-sm font-medium tracking-tight text-balance text-foreground">
+          {heading}
+        </p>
+        <p className="max-w-xs text-xs leading-relaxed text-pretty text-muted-foreground">
+          {hint}
+        </p>
+      </div>
+      {starterPrompts && starterPrompts.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center justify-center gap-1.5 pt-1"
+          data-slot="agent-starter-prompts"
+        >
+          {starterPrompts.map((item) => (
+            <Button
+              key={item.label}
+              className="h-8 rounded-full bg-background px-3 text-xs shadow-2xs hover:bg-accent sm:h-7"
+              disabled={disabled}
+              onClick={() => onSelectStarter(item.prompt)}
+              size="sm"
+              title={item.prompt}
+              type="button"
+              variant="outline"
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AgentChatHeader({
   context,
+  icon,
   mode,
   onClose,
   onModeChange,
@@ -3747,6 +4048,7 @@ function AgentChatHeader({
   threadTitle,
 }: {
   context: AgentWorkspaceActiveContext;
+  icon?: React.ReactNode;
   mode: AgentPanelMode;
   onClose?: () => void;
   onModeChange: (mode: AgentPanelMode) => void;
@@ -3786,7 +4088,11 @@ function AgentChatHeader({
             data-slot="agent-context-chip"
             title={context.label}
           >
-            {context.kind === 'page' ? (
+            {icon ? (
+              <span className="grid size-3.5 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+                {icon}
+              </span>
+            ) : context.kind === 'page' ? (
               <LayoutGridIcon className="size-3.5 shrink-0 text-muted-foreground" />
             ) : (
               <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
