@@ -174,13 +174,25 @@ const MARGIN_FIELDS = [
 const pxToInchInput = (px: number) =>
   String(Number((px / PX_PER_INCH).toFixed(2)));
 
-const parseInchMargin = (raw: string): number | null => {
-  const value = Number.parseFloat(raw);
+const MARGIN_INPUT_RE = /^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/u;
+
+const parseInchMarginValue = (raw: string): number | null => {
+  const trimmed = raw.trim();
+  if (!MARGIN_INPUT_RE.test(trimmed)) {
+    return null;
+  }
+
+  const value = Number.parseFloat(trimmed.replace(',', '.'));
   if (!Number.isFinite(value) || value < 0 || value > MAX_MARGIN_INCHES) {
     return null;
   }
 
-  return Math.round(value * PX_PER_INCH);
+  return value;
+};
+
+const parseInchMargin = (raw: string): number | null => {
+  const value = parseInchMarginValue(raw);
+  return value === null ? null : Math.round(value * PX_PER_INCH);
 };
 
 const lineStepLabel = (step: number) =>
@@ -380,7 +392,7 @@ export function PageSetupDialogContent({
         <div className="grid gap-2 sm:grid-cols-[1fr_128px]">
           <Input
             aria-label="Watermark text"
-            className="text-base sm:text-sm"
+            className="text-base sm:text-sm pointer-coarse:text-base"
             disabled={disabled}
             maxLength={80}
             placeholder="CONFIDENTIAL"
@@ -528,7 +540,7 @@ export function PageSetupDialogContent({
                         key={option.value}
                         aria-pressed={active}
                         className={cn(
-                          'inline-flex h-[calc(100%-1px)] items-center justify-center rounded-md border border-transparent px-1.5 py-0.5 text-sm font-medium whitespace-nowrap outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+                          'inline-flex h-[calc(100%-1px)] items-center justify-center rounded-md border border-transparent px-1.5 py-0.5 text-sm font-medium whitespace-nowrap outline-none transition-[color,background-color,border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
                           active
                             ? 'bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30 dark:text-foreground'
                             : 'text-foreground/60 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
@@ -581,15 +593,24 @@ export function PageSetupDialogContent({
                     </Label>
                     <Input
                       aria-invalid={marginError ? true : undefined}
-                      className="h-8 text-base tabular-nums sm:text-sm"
+                      className="h-8 text-base tabular-nums sm:text-sm pointer-coarse:text-base"
                       disabled={disabled}
                       id={`page-setup-margin-${key}`}
                       inputMode="decimal"
-                      max={MAX_MARGIN_INCHES}
-                      min={0}
-                      step="0.1"
-                      type="number"
+                      lang="en-US"
+                      type="text"
                       value={form.margins[key]}
+                      onBlur={() => {
+                        const parsed = parseInchMarginValue(form.margins[key]);
+                        if (parsed === null) return;
+                        const normalized = String(Number(parsed.toFixed(2)));
+                        if (normalized !== form.margins[key]) {
+                          setForm((prev) => ({
+                            ...prev,
+                            margins: { ...prev.margins, [key]: normalized },
+                          }));
+                        }
+                      }}
                       onChange={(event) => {
                         const { value } = event.target;
                         setMarginError(null);

@@ -581,7 +581,7 @@ export function PageChromeStoryEditor({
       <EditorContent
         aria-label={label}
         autoFocus={!initialPoint}
-        className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-xs leading-5 text-muted-foreground ring-2 ring-primary/20 outline-none [&_p]:m-0"
+        className="rounded-sm border border-primary/50 bg-background px-2 py-0.5 text-base/6 text-muted-foreground ring-2 ring-primary/20 outline-none sm:text-xs/5 pointer-coarse:text-base/6 [&_p]:m-0"
         root={rootKey}
         onKeyDown={(event) => {
           if (event.key !== 'Escape') return false;
@@ -918,31 +918,30 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
           <Label className="text-xs font-medium">Position</Label>
           <div
             aria-label="Page number position"
-            className="grid w-full grid-cols-2 gap-1 rounded-md border bg-muted/40 p-0.5"
+            className="grid h-8 w-full grid-cols-2 items-center rounded-lg bg-muted p-[3px] text-muted-foreground"
             role="group"
           >
-            <Button
-              aria-pressed={position === 'header'}
-              className="h-7"
-              disabled={readOnly}
-              size="sm"
-              type="button"
-              variant={position === 'header' ? 'secondary' : 'ghost'}
-              onClick={() => setPosition('header')}
-            >
-              Header
-            </Button>
-            <Button
-              aria-pressed={position === 'footer'}
-              className="h-7"
-              disabled={readOnly}
-              size="sm"
-              type="button"
-              variant={position === 'footer' ? 'secondary' : 'ghost'}
-              onClick={() => setPosition('footer')}
-            >
-              Footer
-            </Button>
+            {(['header', 'footer'] as const).map((option) => {
+              const active = position === option;
+
+              return (
+                <button
+                  key={option}
+                  aria-pressed={active}
+                  className={cn(
+                    'inline-flex h-[calc(100%-1px)] items-center justify-center rounded-md border border-transparent px-1.5 py-0.5 text-sm font-medium whitespace-nowrap outline-none transition-[color,background-color,border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+                    active
+                      ? 'bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30 dark:text-foreground'
+                      : 'text-foreground/60 hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground'
+                  )}
+                  disabled={readOnly}
+                  type="button"
+                  onClick={() => setPosition(option)}
+                >
+                  {option === 'header' ? 'Header' : 'Footer'}
+                </button>
+              );
+            })}
           </div>
         </div>
         <Row label="Show on first page">
@@ -956,7 +955,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
         <Row label="Start at">
           <Input
             aria-label="Start at"
-            className="h-8 w-24 text-end text-xs tabular-nums"
+            className="h-8 w-24 text-end text-base tabular-nums sm:text-xs pointer-coarse:text-base"
             disabled={readOnly}
             inputMode="numeric"
             max={99_999}
@@ -1002,7 +1001,7 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       </div>
-      <DialogFooter className="gap-2 sm:justify-between">
+      <DialogFooter className="flex-row items-center justify-between gap-2">
         {hasExisting ? (
           <Button
             disabled={readOnly}
@@ -1452,7 +1451,7 @@ export function PageSetupPopover({ className }: { className?: string }) {
           <div className="flex gap-2">
             <Input
               aria-label="Watermark text"
-              className="h-8 text-xs"
+              className="h-8 text-base sm:text-xs pointer-coarse:text-base"
               maxLength={60}
               value={chrome.watermark.text}
               onChange={(e) =>

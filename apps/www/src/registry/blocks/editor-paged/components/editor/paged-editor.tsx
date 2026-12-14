@@ -104,7 +104,6 @@ import {
   PageChromeContent,
   PageChromeKit,
   PageChromeWorkspace,
-  PageNumbersDialog,
   usePageChrome,
 } from '@/registry/components/editor/page-chrome';
 import { refreshPageChrome } from '@/registry/components/editor/page-chrome-plugin';
@@ -892,7 +891,6 @@ function PagedEditorSurface({
         }}
         onOpenChange={setSetupOpen}
       />
-      <PageNumbersDialog />
     </>
   );
 }
