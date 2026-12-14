@@ -33,7 +33,7 @@ editor.update({ history: "skip" }).text.insert("draft");
 
 Control grouping per update with `editor.update({ history: "isolate" | "skip" | "merge" | "new-batch" }, fn)` or inside a transaction with `tx.history.isolate()`, `tx.history.skip()`, `tx.history.merge()`, and `tx.history.newBatch()`.
 
-Use [`useEditorHistory`](/docs/api/react-hooks) for toolbar undo and redo controls. Inspect immutable stacks with `editor.read.history()`, `hasUndo(filter?)`, `hasRedo(filter?)`, and `entries(branch?, filter?)`. To persist local document stacks across reloads, encode and restore version-8 envelopes with `History.toJSON(editor)`, `History.fromJSON(editor, json, { value: savedDoc })`, and `tx.history.restore(decoded)` from `platejs/history` (exact schema fingerprint required). See [Editor API](/docs/api/editor-api) and [Editor Transactions](/docs/api/editor-transforms) for core update and effect contracts.
+Use [`useEditorHistory`](/docs/api/react-hooks) for toolbar undo and redo controls. Inspect immutable stacks with `editor.read.history()`, `hasUndo(filter?)`, `hasRedo(filter?)`, and `entries(branch?, filter?)`. To persist local document stacks across reloads, encode and restore version-9 envelopes with `History.toJSON(editor)`, `History.fromJSON(editor, json, { value: savedDoc })`, and `tx.history.restore(decoded)` from `platejs/history` (exact schema fingerprint required). See [Editor API](/docs/api/editor-api) and [Editor Transactions](/docs/api/editor-transforms) for core update and effect contracts.
 
 ## Global shortcuts and foreign surfaces
 

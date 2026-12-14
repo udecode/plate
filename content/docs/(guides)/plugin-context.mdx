@@ -30,7 +30,7 @@ the headless `Editor` type from `platejs`.
 | `read` | State-bound reads owned by the current plugin. |
 | `update` | One-shot updates owned by the current plugin. |
 | `store` | Read, update, or subscribe to the current plugin's editor-local state. |
-| `viewStore` | Read, update, or subscribe to the current plugin's state in one view. Available in the `api` factory (`PluginApiContext`) and on the plugin portal. |
+| `viewStore` | Read, update, or subscribe to the current plugin's state in one view. Available in the `api` factory (`PluginApiContext` and `BasePluginApiContext`) and on the plugin portal. |
 | `viewStoreOf(state)`, `viewStoreOf(tx)` | Read or write the current plugin's state in the view a read state or transaction runs in. Available in capability factories (`read`, `update`, `on`, `decorate`) and `.extend` callbacks. |
 | `defineFormats(map)` | Bind self-owned HTML, Markdown, plain-text, and DOCX mappings to this plugin's inferred schema. |
 | `defineFormats(TargetPlugin, map)` | Bind a foreign mapping to an exact descriptor and inject its target. |

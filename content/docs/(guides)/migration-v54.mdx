@@ -70,9 +70,9 @@ npm install platejs@beta
 | `@platejs/find-replace` | `platejs/find` | Renamed to `BaseFindPlugin` |
 | `@platejs/footnote` / `/react` | `platejs/footnote` / `platejs/footnote/react` | `BaseFootnotePlugin`, `FootnotePlugin`, `FootnoteDefinitionPlugin` |
 | `@platejs/layout` / `/react` | `platejs/column` / `platejs/column/react` | Renamed to `BaseColumnGroupPlugin` / `ColumnGroupPlugin` and `ColumnItemPlugin` |
-| `@platejs/markdown` | `platejs/markdown` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown` |
+| `@platejs/markdown` | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown`, plus `useMarkdownSpanSession` |
 | `@platejs/math` / `/react` | `platejs/math` / `platejs/math/react` | `EquationPlugin`, `InlineEquationPlugin` |
-| `@platejs/media` / `/react` | `platejs/media` / `platejs/media/react` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `MediaPlugin` |
+| `@platejs/media` / `/react` | `platejs/media` / `platejs/media/react` | `ImagePlugin`, `VideoPlugin`, `AudioPlugin`, `FilePlugin`, `MediaEmbedPlugin`, `type MediaPlugin` |
 | `@platejs/mention` / `/react` | `platejs/mention` / `platejs/mention/react` | `BaseMentionPlugin`, `MentionPlugin` |
 | `@platejs/resizable` | `platejs/resizable/react` | Resizable helpers and copied `@plate/resize-handle` UI |
 | `@platejs/suggestion` / `/react` | `platejs/authored` / `platejs/authored/react` | Replaced by `AuthoredPlugin` and `AuthoredReactPlugin` |
@@ -141,12 +141,12 @@ Replace v53 editor creators, shell components, component attachment calls, and c
 
 Key contract differences to verify after the codemod runs:
 
-1. **Initial value:** Pass `initialValue` to `useCreateEditor` or `createEditor` (not `value`). For controlled state, see [Controlled Value](/docs/controlled).
+1. **Initial value and persistence:** Pass `initialValue` to `useCreateEditor` or `createEditor` (not `value`), and validate stored JSON envelopes with `isPersistedDocument(value)` from `platejs`. For controlled state, see [Controlled Value](/docs/controlled).
 2. **Component binding:** Attach custom React renderers with `Plugin.configure({ component })` instead of `.withComponent(...)`.
 3. **Custom plugins:** Replace `createPlatePlugin` and `createSlatePlugin` with `definePlugin('name', { ... })` from `platejs/react` (or `platejs` for server/headless code). Declare element and mark structure under `schema: { element: ... }` or `schema: { mark: ... }`. See [Plugin](/docs/plugin).
 4. **Observers:** Replace `<Plate onChange>` with `<EditorRoot onValueChange>` for document persistence, `onSelectionChange` for selection updates, or `onCommit` for transaction inspection.
 5. **Reads and writes:** Replace legacy editor transform chains with `editor.read.*` / `editor.read((state) => ...)` for reads and `editor.update.*` / `editor.update((tx) => ...)` / `editor.plugin(Plugin).update.*` for writes. See [Editor Methods](/docs/editor-methods).
-6. **Hooks:** `useEditor()` returns the stable editor instance (replacing `useEditorRef`). Replace `useEditorState` reads with `useEditorSelector((editor) => ...)` so components re-render only when their derived slice changes.
+6. **Hooks:** `useEditor()` returns the stable editor instance (replacing `useEditorRef`). Replace `useEditorState` reads with `useEditorSelector((editor) => ...)` so components re-render only when their derived slice changes. For incremental word, character, and block counts without walking the full document on every commit, use `useDocumentStats` from `platejs/react`.
 
 Minimal v54 React editor:
 
@@ -298,9 +298,9 @@ export function extractPlainText(document: EditorDocumentValue): string {
 
 | Format | v54 entrypoint | Primary exports |
 | --- | --- | --- |
-| Plain text | `platejs`, `platejs/react` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
-| Markdown | `platejs/markdown` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown` |
-| HTML (browser) | `platejs/html` | `HtmlPlugin`, `parseHtml`, `serializeHtml` |
+| Plain text | `platejs` | `serializePlainText(editor).data`, `serializePlainText(document, { plugins }).data` |
+| Markdown | `platejs/markdown`, `platejs/markdown/react` | `MarkdownPlugin`, `MarkdownSyncPlugin`, `parseMarkdown`, `serializeMarkdown`, `useMarkdownSpanSession` |
+| HTML (browser) | `platejs/html`, `platejs/html/parse5` | `HtmlPlugin`, `parseHtml`, `serializeHtml` (`platejs/html/parse5` uses `parse5` for strict diagnostics and UTF-16 source locations) |
 | HTML (Node.js / server) | `platejs/html/server` | `parseHtml`, `serializeHtml` (requires optional peer `linkedom` for parsing) |
 | Static React HTML | `platejs/static` | `EditorStatic`, `renderStaticHtml` |
 | DOCX paste / import / export | `platejs/docx/paste`, `platejs/docx/import`, `platejs/docx/export` | `WordPastePlugin`, `importDocx`, `exportDocx` |
@@ -327,7 +327,7 @@ Add `platejs-v54` in `package.json` alongside your existing v53 `@platejs/*` dep
 }
 ```
 
-Pin an exact beta version (such as `"npm:platejs@54.0.0-beta.19"`) if your lockfile policy avoids floating prerelease tags. Run your package manager install (`npm install`, `pnpm install`, or `bun install`).
+Pin an exact beta version (such as `"npm:platejs@54.0.0-beta.67"`) if your lockfile policy avoids floating prerelease tags. Run your package manager install (`npm install`, `pnpm install`, or `bun install`).
 
 ### Verify bundler and TypeScript resolution
 
@@ -348,7 +348,7 @@ npx @platejs/cli@beta codemod v53-to-v54 ./src/features/notes --no-package-json
 
 Once the final v53 editor moves off `@platejs/*`:
 
-1. Replace `"platejs-v54": "npm:platejs@beta"` with `"platejs": "^54.0.0-beta.19"` (or `platejs@beta`) and remove all remaining legacy `@platejs/*` packages (keeping `@platejs/cli` and `@platejs/test`).
+1. Replace `"platejs-v54": "npm:platejs@beta"` with `"platejs": "^54.0.0-beta.67"` (or `platejs@beta`) and remove all remaining legacy `@platejs/*` packages (keeping `@platejs/cli` and `@platejs/test`).
 2. Replace `platejs-v54` import specifiers with `platejs`.
 3. Run your typecheck, production build, and browser tests.
 

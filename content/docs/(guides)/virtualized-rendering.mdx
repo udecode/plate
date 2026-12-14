@@ -37,6 +37,8 @@ return (
 - `threshold` defaults to `0` (always virtualize when `virtualized` is enabled). When set above `0`, `EditorContent` renders the complete document below the threshold and activates viewport omission once the top-level block count reaches `threshold` (with hysteresis and IME composition hold so crossing the threshold never remounts the editor host or drops focus).
 - `estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite number.
 - `overscan` defaults to `2` and must be a nonnegative integer.
+- `heightHint` is an optional `(index, key) => number | undefined` oracle for unmeasured top-level block heights (for example, from a saved document skeleton).
+- `onViewportRangeChange` is an optional callback invoked whenever the visible `[startIndex..endIndex]` range changes.
 - Plate owns item keys, range extraction, measurement, spacer heights, and scroll targeting.
 
 ## Initial rendering
@@ -94,6 +96,8 @@ const grid = useGridWindow({
   ignored.
 - `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
   `beforeprint` and `matchMedia("print")`.
+
+For custom 1D sparse viewport surfaces outside `EditorContent`, `platejs/react/virtualized` also exports `createSparseHeightMapViewport` and `useSparseHeightMapViewport`.
 
 ## Accessibility and viewport-jump announcements
 

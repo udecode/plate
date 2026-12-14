@@ -18,7 +18,7 @@ docs:
   caption="Switch between Owner, Editor, Commenter, and Viewer personas, share expiring links, assign comment tasks, name version checkpoints, and compare against a baseline as tracked suggestions."
 />
 
-`<DocumentShareDialog>`, `<CommentTasksPanel>`, `<NamedVersionHistoryPanel>`, and `<TwoDocCompareDialog>` compose Plate's `AuthoredPlugin` (`proposeComparison`), `CommentsPlugin`, `platejs/diff` (`compare`), and `@/components/editor/diff` (`<DocumentDiff>`) around the edge-safe `platejs/doc-share` policy engine.
+`<DocumentShareDialog>`, `<DocumentExportButton>`, `<CommentTasksPanel>`, `<NamedVersionHistoryPanel>`, and `<TwoDocCompareDialog>` compose Plate's `AuthoredPlugin` (`proposeComparison`), `CommentsPlugin`, `platejs/diff` (`compare`), and `@/components/editor/diff` (`<DocumentDiff>`) around the edge-safe `platejs/doc-share` policy engine.
 
 The client components control local UI affordances (`readOnly` for Viewers, `editor.plugin(AuthoredPlugin).api.setView({ intent: 'propose' })` for Commenters, disabled export triggers). Client-side editor settings never constitute authorization; enforce real role, link-expiry, and export gates on your server.
 
@@ -154,8 +154,9 @@ export function ShareSummary(props: React.ComponentProps<typeof DocumentShareSum
 - **Single-reveal share links:** Raw guest link secrets appear once on creation inside `#token=<secret>` fragments (never `?token=` query parameters) and drop from component state when the dialog closes.
 - **Named version grouping:** `groupDocVersions` collapses consecutive unnamed edits within a 30-minute window (`DEFAULT_VERSION_CLUSTER_WINDOW_MS`) while keeping named checkpoints expanded. Restoring a version requires `editor` or `owner` role (`evaluateVersionRestore`).
 - **Two-Doc Compare:** `TwoDocCompareDialog` gates both source export eligibility (`source-export-disabled`) and target write access (`target-write-denied`), previews the diff with `<DocumentDiff>`, and inserts changes as tracked suggestions via `compare` and `proposeComparison`.
+- **Browser client helpers (`platejs/doc-share`):** `createDocShareClient` calls `/v1/doc-share/*` routes without importing server Worker code into browser bundles. Pair it with `createDocShareDialogHandlers`, `fetchDocShareBundle`, `createDefaultDocSharePolicy`, `consumeShareTokenFromHash` (reads `#token=...` and scrubs only `token` via `history.replaceState`), `getOrCreateShareRedemptionId`, and `redeemShareToken`.
 
 ## Pro and Business
 
-- **Plate Pro (`@plate-pro/doc-share`):** Self-hosted Cloudflare Workers + D1 persistence (`createD1DocShareStore`, `createDocShareWorker`) for collaborator membership, 256-bit CSPRNG expiring guest links with atomic redemption claims, Durable Object room tokens, comment tasks, named versions, and a generic client adapter. See [Document Share Pro Slice](/docs/pro/slices/doc-share).
+- **Plate Pro (`@plate-pro/doc-share`):** Self-hosted Cloudflare Workers + D1 persistence (`createD1DocShareStore`, `createDocShareWorker`) for collaborator membership, 256-bit CSPRNG expiring guest links with atomic redemption claims, Durable Object room tokens, comment tasks, and named versions, paired with `createDocShareClient` from `platejs/doc-share`. See [Document Share Pro Slice](/docs/pro/slices/doc-share).
 - **Plate Business (`@plate-business/security-kernel` + `plate verify --suite doc-share`):** Server-enforced Commenter suggest-only fencing against stale grants, active WebSocket peer eviction on link revocation, server export blocking across clean exports and Two-Doc Compare, zero-oracle history and compare ACLs, comment-task anti-forgery, and signed WORM receipts. See [Security Kernel](/docs/business/security-kernel), [Plate Verify CI](/docs/business/verify), and [Pricing](/pricing).
