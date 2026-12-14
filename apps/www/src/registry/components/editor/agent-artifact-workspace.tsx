@@ -2796,7 +2796,7 @@ export function AgentArtifactWorkspace({
               <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
                 {isDocPane && artifactStatus ? (
                   <div
-                    className="hidden shrink-0 @[520px]:flex"
+                    className="flex shrink-0 items-center"
                     data-slot="artifact-header-status"
                   >
                     {artifactStatus}

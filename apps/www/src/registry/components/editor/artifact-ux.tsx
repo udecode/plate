@@ -52,6 +52,14 @@ import {
 } from '@/components/ui/popover';
 import { observeResize } from '@/registry/lib/resize-observer';
 
+export {
+  ArtifactStatusDot,
+  ArtifactStatusPill,
+  type ArtifactStatusPillProps,
+  type ArtifactStatusTone,
+  getArtifactStatusPillClassName,
+} from './sync-status-indicator';
+
 /** Design records keyed by target id, as `artifactDesignState` holds them. */
 export type ArtifactDesignState = Readonly<
   Record<string, ArtifactDesignRecord>
@@ -803,12 +811,9 @@ export function ArtifactVersionPicker({
           type="button"
           variant="ghost"
         >
-          <span
-            className={cn(
-              'size-1.5 rounded-full',
-              previewing ? 'bg-amber-500' : 'bg-emerald-500'
-            )}
-          />
+          {previewing ? (
+            <span className="size-1.5 rounded-full bg-amber-500" />
+          ) : null}
           v{shown.version}
           {shown.bookmarked ? (
             <StarIcon className="size-3 fill-amber-400 text-amber-500" />

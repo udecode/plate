@@ -14,7 +14,6 @@ import {
   Scan,
   ShieldCheckIcon,
   SquareSplitHorizontal,
-  TriangleAlert,
   ZoomOutIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
@@ -54,6 +53,11 @@ import {
 } from '@/registry/components/editor/tooltip';
 
 import { ArtifactSandboxSource } from './artifact-sandbox-static';
+import {
+  ArtifactStatusDot,
+  type ArtifactStatusTone,
+  getArtifactStatusPillClassName,
+} from './artifact-ux';
 import { BasicNodesKit } from './basic-nodes';
 import { CodeBlockElement, CodeBlockKit } from './code-block';
 import type { CodeBlockElementProps } from './code-block-container';
@@ -809,6 +813,19 @@ export function ArtifactSandboxPane({
 
   const headerActions = (
     <>
+      {inlineSyncStatus ? (
+        <div className="flex shrink-0 items-center">{inlineSyncStatus}</div>
+      ) : null}
+      <SandboxStatusBadge
+        blockedCount={blockedCount}
+        connectSrc={connectSrc}
+        events={events}
+        pip={displayMode === 'pip'}
+        resourceUri={resourceUri}
+        status={sandboxStatus}
+        syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
+        onTogglePip={togglePip}
+      />
       <div
         aria-label="View"
         className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5"
@@ -899,19 +916,6 @@ export function ArtifactSandboxPane({
           <SquareSplitHorizontal />
         </Button>
       </div>
-      {inlineSyncStatus ? (
-        <div className="flex shrink-0 items-center">{inlineSyncStatus}</div>
-      ) : null}
-      <SandboxStatusBadge
-        blockedCount={blockedCount}
-        connectSrc={connectSrc}
-        events={events}
-        pip={displayMode === 'pip'}
-        resourceUri={resourceUri}
-        status={sandboxStatus}
-        syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
-        onTogglePip={togglePip}
-      />
       {moreMenuTarget === undefined ? (
         <Popover onOpenChange={setOverflowOpen} open={overflowOpen}>
           <PopoverTrigger asChild>
@@ -1181,6 +1185,11 @@ function SandboxStatusBadge({
     status?.badgeLabel ??
     (status?.verified ? 'Verified' : status ? 'Sandboxed' : 'CSP');
   const note = status?.note ?? 'CSP Shield';
+  const tone: ArtifactStatusTone = blocked
+    ? 'warning'
+    : status?.verified || badgeLabel === 'Live'
+      ? 'success'
+      : 'neutral';
   const cspSummary = blocked
     ? `Blocked egress (${blockedCount})`
     : `CSP · connect-src ${connectSrc}`;
@@ -1200,28 +1209,20 @@ function SandboxStatusBadge({
               <PopoverTrigger asChild>
                 <button
                   aria-label={`${blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
-                  className={cn(
-                    'extend-touch-target inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                    blocked
-                      ? 'border-amber-500/40 bg-amber-500/10 px-2 text-amber-800 dark:text-amber-200'
-                      : 'size-7 justify-center border-transparent bg-transparent px-0 text-foreground hover:bg-muted/70 @[540px]:w-auto @[540px]:border-border @[540px]:bg-muted/40 @[540px]:px-2.5'
-                  )}
+                  className={getArtifactStatusPillClassName({
+                    interactive: true,
+                    tone,
+                  })}
                   data-slot="csp-shield"
                   data-state={blocked ? 'blocked' : 'clear'}
                   type="button"
                 >
-                  {blocked ? (
-                    <TriangleAlert className="size-3.5 shrink-0" />
-                  ) : (
-                    renderStatusIcon(
-                      'size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400'
-                    )
-                  )}
-                  <span className="hidden @[540px]:inline">
+                  <ArtifactStatusDot tone={tone} />
+                  <span className="hidden md:inline">
                     {blocked ? 'Blocked' : badgeLabel}
                   </span>
                   {blocked ? (
-                    <span className="rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums">
+                    <span className="hidden rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums md:inline">
                       {blockedCount}
                     </span>
                   ) : null}

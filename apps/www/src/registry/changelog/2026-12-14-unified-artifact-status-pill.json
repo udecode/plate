@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-unified-artifact-status-pill",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-unified-artifact-status-pill.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Unify artifact status pill styling, pre-mode-toggle slot placement, and mobile indicators",
+  "targets": [
+    {
+      "name": "sync-status-indicator",
+      "files": [
+        "apps/www/src/registry/components/editor/sync-status-indicator.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-sandbox",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-sandbox-static.tsx",
+        "apps/www/src/registry/components/editor/artifact-sandbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-sync-status-indicator-unify-artifact-pill-styling-3a41c48d",
+      "kind": "fix",
+      "summary": "Unify artifact status pill styling, pre-mode-toggle slot placement, and mobile indicators",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "sync-status-indicator",
+        "artifact-ux",
+        "agent-artifact-workspace",
+        "artifact-sandbox"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-unified-artifact-status-pill",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
