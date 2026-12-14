@@ -4,9 +4,14 @@ import * as React from 'react';
 
 import {
   createEmoteParticles,
+  type CursorChatPresence,
   type EmoteParticle,
   stepEmoteParticles,
 } from './cursor-chat-engine';
+
+/** Optional outgoing presence echoed onto the sending peer's own pane in multi-pane demos. */
+export const CursorChatDemoOutboxContext =
+  React.createContext<CursorChatPresence | null>(null);
 
 export type BurstRequest = Readonly<{
   emoji: string;
@@ -17,7 +22,16 @@ export type BurstRequest = Readonly<{
 }>;
 
 const BUBBLE_MAX_WIDTH = 248;
-const BUBBLE_EDGE_PAD = 8;
+/** Gap kept between a bubble and its pane edge, matching the remote cursor label inset. */
+export const BUBBLE_EDGE_PAD = 4;
+
+/** Burst origin just past a bubble's trailing edge so particles fan into open canvas. */
+export const trailingEdgeOrigin = (
+  rect: Readonly<{ right: number; top: number }>
+): Readonly<{ originX: number; originY: number }> => ({
+  originX: rect.right + 4,
+  originY: rect.top + 4,
+});
 
 export const clampBubbleLeft = (
   x: number,
@@ -60,7 +74,7 @@ export function useEmoteBurstEngine() {
   const spawnBurst = React.useCallback((request: BurstRequest) => {
     const reduced = isReducedMotion();
     const spawned = createEmoteParticles({
-      count: reduced ? 4 : 16,
+      count: reduced ? 3 : 6,
       emoji: request.emoji,
       originX: request.originX,
       originY: request.originY,
@@ -111,12 +125,12 @@ export function EmoteParticleLayer({
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-50 overflow-hidden print:hidden"
+      className="pointer-events-none fixed inset-0 z-30 overflow-hidden print:hidden"
       data-slot="cursor-chat-particles"
     >
       {particles.map((particle) => (
         <span
-          className="fixed top-0 left-0 text-xl leading-none select-none"
+          className="fixed top-0 left-0 text-base leading-none select-none"
           data-slot="cursor-chat-particle"
           key={particle.id}
           style={{

@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
+import { CheckIcon } from 'lucide-react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor } from 'platejs/react';
 import {
@@ -15,7 +16,9 @@ import { useUser } from '@/registry/components/editor/user-directory';
 
 import {
   type BurstRequest,
+  CursorChatDemoOutboxContext,
   EmoteParticleLayer,
+  trailingEdgeOrigin,
   TypingDots,
   useEmoteBurstEngine,
 } from './cursor-chat-effects';
@@ -30,44 +33,94 @@ import {
   resolveEmoteParticles,
 } from './cursor-chat-engine';
 
+type BoardStatus = 'open' | 'ready';
+
 type BoardSticky = Readonly<{
-  accent: string;
   body: string;
   id: string;
+  // Percent offsets so the four cards spread over any board size; `lg:` covers the tall side-by-side panes.
+  position: string;
+  status: BoardStatus;
   title: string;
-  x: number;
-  y: number;
+  tone: string;
 }>;
 
 const BOARD_STICKIES: readonly BoardSticky[] = [
   {
-    accent:
-      'border-amber-300/80 bg-amber-50 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/50 dark:text-amber-100',
-    body: 'Press / to chat',
-    id: 'sticky-1',
-    title: 'Free Sync',
-    x: 16,
-    y: 16,
+    body: 'Canary 100% · 0 5xx · p99 18ms',
+    id: 'api-gateway',
+    position: 'top-[4%] left-[3%] lg:top-[5%] lg:left-[5%]',
+    status: 'ready',
+    title: 'API Gateway',
+    tone: 'border-emerald-300/80 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100',
   },
   {
-    accent:
-      'border-sky-300/80 bg-sky-50 text-sky-950 dark:border-sky-700/60 dark:bg-sky-950/50 dark:text-sky-100',
-    body: 'fire · ship · party',
-    id: 'sticky-2',
-    title: 'Emote Bursts',
-    x: 204,
-    y: 24,
+    body: 'Edge staged · 14 regions warm',
+    id: 'pricing-docs',
+    position: 'top-[4%] left-[51%] lg:top-[30%] lg:left-[49%]',
+    status: 'ready',
+    title: 'Pricing & Docs',
+    tone: 'border-sky-300/80 bg-sky-50 text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100',
   },
   {
-    accent:
-      'border-emerald-300/80 bg-emerald-50 text-emerald-950 dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-100',
-    body: 'Live v4 presence',
-    id: 'sticky-3',
-    title: 'Ship v2 Beta',
-    x: 84,
-    y: 118,
+    body: 'Rollback v2.3.9 · dry run green',
+    id: 'deploy-script',
+    position: 'top-[52%] left-[3%] lg:top-[48%] lg:left-[5%]',
+    status: 'ready',
+    title: 'Deploy Script',
+    tone: 'border-violet-300/80 bg-violet-50 text-violet-950 dark:border-violet-800 dark:bg-violet-950 dark:text-violet-100',
+  },
+  {
+    body: 'Waiting on design sign-off',
+    id: 'open-call',
+    position: 'top-[52%] left-[51%] lg:top-[65%] lg:left-[49%]',
+    status: 'open',
+    title: 'Hero Metrics',
+    tone: 'border-amber-300/80 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100',
+  },
+  {
+    body: 'All 14 edge regions green',
+    id: 'status-page',
+    position: 'hidden lg:block lg:top-[82%] lg:left-[5%]',
+    status: 'ready',
+    title: 'Status Page',
+    tone: 'border-teal-300/80 bg-teal-50 text-teal-950 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-100',
   },
 ];
+
+/** Starting pointer pinned to a sticky: `x`/`y` pick a point on its box (0-1), `dx`/`dy` shift it in px. */
+export type BoardStickyAnchor = Readonly<{
+  dx: number;
+  dy: number;
+  sticky: string;
+  x: number;
+  y: number;
+}>;
+
+const clampPointer = (x: number, y: number, width: number, height: number) => ({
+  x: Math.round(Math.max(12, Math.min(width - 24, x))),
+  y: Math.round(Math.max(12, Math.min(height - 24, y))),
+});
+
+const resolveStickyAnchor = (
+  container: HTMLElement | null,
+  anchor: BoardStickyAnchor | undefined
+) => {
+  if (!container || !anchor) return null;
+
+  const sticky = container.querySelector<HTMLElement>(
+    `[data-board-sticky="${anchor.sticky}"]`
+  );
+
+  if (!sticky) return null;
+
+  return clampPointer(
+    sticky.offsetLeft + sticky.offsetWidth * anchor.x + anchor.dx,
+    sticky.offsetTop + sticky.offsetHeight * anchor.y + anchor.dy,
+    container.clientWidth,
+    container.clientHeight
+  );
+};
 
 const BOARD_SURFACE = 'board';
 
@@ -87,6 +140,7 @@ function RemoteBoardCursorPeer({
   });
   const user = useUser(remotePointer?.actor);
   const chat = parseCursorChatMeta(remotePointer?.meta);
+  const pillRef = React.useRef<HTMLDivElement>(null);
   const lastBurstSeqRef = React.useRef(0);
   const seedRef = React.useRef(500);
 
@@ -100,20 +154,22 @@ function RemoteBoardCursorPeer({
     lastBurstSeqRef.current = chat.burstSeq;
     seedRef.current += 1;
 
+    const pillRect = pillRef.current?.getBoundingClientRect();
     const rect = containerRef.current?.getBoundingClientRect();
-    const originX =
-      rect && bx !== undefined ? rect.left + bx : rect ? rect.left + 140 : 200;
-    const originY =
-      rect && by !== undefined ? rect.top + by : rect ? rect.top + 90 : 180;
+    const origin = pillRect
+      ? trailingEdgeOrigin(pillRect)
+      : {
+          originX: rect ? rect.left + 140 : 200,
+          originY: rect ? rect.top + 90 : 180,
+        };
 
     onBurst({
       emoji: chat.burstEmoji,
-      originX,
-      originY,
+      ...origin,
       particles: resolveEmoteParticles(chat.burstEmoji),
       seed: seedRef.current + chat.burstSeq * 23,
     });
-  }, [bx, by, chat, containerRef, onBurst]);
+  }, [chat, containerRef, onBurst]);
 
   if (!remotePointer || bx === undefined || by === undefined) return null;
 
@@ -125,7 +181,7 @@ function RemoteBoardCursorPeer({
 
   return (
     <div
-      className="pointer-events-none absolute z-30 transition-[left,top] duration-75"
+      className="pointer-events-none absolute z-40 transition-[left,top] duration-75"
       data-remote-actor={remotePointer.actor}
       data-remote-peer={peer}
       data-slot="board-cursor-chat-remote"
@@ -145,8 +201,14 @@ function RemoteBoardCursorPeer({
         />
       </svg>
       <div
-        className="mt-0.5 ml-2.5 inline-flex max-w-52 items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium shadow-md ring-1 ring-black/10"
-        style={{ backgroundColor: color, color: labelColor }}
+        ref={pillRef}
+        className="mt-0.5 ml-2.5 inline-flex max-w-[min(18rem,calc(100cqw-1.5rem))] items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium whitespace-nowrap shadow-md ring-1 ring-black/10"
+        style={{
+          backgroundColor: color,
+          color: labelColor,
+          // Slide left by only the overflow past the board's right edge (`cqw` is the board width).
+          transform: `translateX(min(0px, calc(100cqw - ${bx + 14}px - 100%)))`,
+        }}
       >
         <span className="shrink-0 font-semibold opacity-85">{name}</span>
         {hasBubble &&
@@ -195,8 +257,11 @@ function RemoteBoardPeers({
  * keyword-triggered emoji bursts over Plate sync presence.
  */
 export function BoardCursorChatSurface({
+  anchor,
   initialPointer,
 }: {
+  /** Pins the starting pointer beside a sticky; `initialPointer` is the fallback. */
+  readonly anchor?: BoardStickyAnchor;
   readonly initialPointer: Readonly<{ x: number; y: number }>;
 }) {
   const editor = useEditor();
@@ -208,7 +273,10 @@ export function BoardCursorChatSurface({
 
   const containerRef = React.useRef<HTMLDivElement>(null);
   const boardBubbleRef = React.useRef<HTMLDivElement>(null);
+  const echoPillRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const demoOutbox = React.useContext(CursorChatDemoOutboxContext);
+  const lastEchoBurstSeqRef = React.useRef(0);
   const [pointer, setPointer] = React.useState(initialPointer);
   const [open, setOpen] = React.useState(false);
   const [phase, setPhase] = React.useState<CursorChatPhase>('typing');
@@ -273,9 +341,29 @@ export function BoardCursorChatSurface({
 
   const initialX = initialPointer.x;
   const initialY = initialPointer.y;
+  const anchorSticky = anchor?.sticky;
+  const anchorX = anchor?.x ?? 0;
+  const anchorY = anchor?.y ?? 0;
+  const anchorDx = anchor?.dx ?? 0;
+  const anchorDy = anchor?.dy ?? 0;
 
   React.useEffect(() => {
-    publishBoardPointer({ x: initialX, y: initialY });
+    const start = resolveStickyAnchor(
+      containerRef.current,
+      anchorSticky === undefined
+        ? undefined
+        : {
+            dx: anchorDx,
+            dy: anchorDy,
+            sticky: anchorSticky,
+            x: anchorX,
+            y: anchorY,
+          }
+    ) ?? { x: initialX, y: initialY };
+
+    pointerRef.current = start;
+    setPointer(start);
+    publishBoardPointer(start);
 
     return () => {
       if (dismissTimerRef.current !== null) {
@@ -290,21 +378,35 @@ export function BoardCursorChatSurface({
         }
       }
     };
-  }, [initialX, initialY, publishBoardPointer, syncApi]);
+  }, [
+    anchorDx,
+    anchorDy,
+    anchorSticky,
+    anchorX,
+    anchorY,
+    initialX,
+    initialY,
+    publishBoardPointer,
+    syncApi,
+  ]);
 
   const fireBurst = React.useCallback(
     (emoji: string, customParticles?: readonly string[]) => {
       burstSeqRef.current += 1;
       lastBurstEmojiRef.current = emoji;
 
+      const bubbleRect = boardBubbleRef.current?.getBoundingClientRect();
       const rect = containerRef.current?.getBoundingClientRect();
-      const originX = (rect?.left ?? 0) + pointerRef.current.x + 12;
-      const originY = (rect?.top ?? 0) + pointerRef.current.y;
+      const origin = bubbleRect
+        ? trailingEdgeOrigin(bubbleRect)
+        : {
+            originX: (rect?.left ?? 0) + pointerRef.current.x + 12,
+            originY: (rect?.top ?? 0) + pointerRef.current.y,
+          };
 
       spawnBurst({
         emoji,
-        originX,
-        originY,
+        ...origin,
         particles: customParticles ?? resolveEmoteParticles(emoji),
         seed: burstSeqRef.current * 43 + localActor.length,
       });
@@ -412,13 +514,43 @@ export function BoardCursorChatSurface({
     };
   }, []);
 
+  React.useEffect(() => {
+    if (!demoOutbox || !demoOutbox.burstEmoji || demoOutbox.burstSeq <= 0) {
+      return;
+    }
+    if (demoOutbox.burstSeq <= lastEchoBurstSeqRef.current) return;
+
+    lastEchoBurstSeqRef.current = demoOutbox.burstSeq;
+
+    const pillRect = echoPillRef.current?.getBoundingClientRect();
+    const rect = containerRef.current?.getBoundingClientRect();
+    const origin = pillRect
+      ? trailingEdgeOrigin(pillRect)
+      : {
+          originX: (rect?.left ?? 0) + pointerRef.current.x + 140,
+          originY: (rect?.top ?? 0) + pointerRef.current.y - 16,
+        };
+
+    spawnBurst({
+      emoji: demoOutbox.burstEmoji,
+      ...origin,
+      particles: resolveEmoteParticles(demoOutbox.burstEmoji),
+      seed: demoOutbox.burstSeq * 53 + localActor.length,
+    });
+  }, [demoOutbox, localActor.length, spawnBurst]);
+
   const preview = findPreviewEmote(text);
+  const echoPreview = demoOutbox ? findPreviewEmote(demoOutbox.text) : null;
+  const showDemoEcho =
+    !open &&
+    demoOutbox !== null &&
+    (demoOutbox.text.length > 0 || demoOutbox.phase === 'typing');
 
   return (
     <div
       ref={containerRef}
       aria-label={`${localName} shared sticky board`}
-      className="relative h-full min-h-56 w-full overflow-hidden rounded-lg border bg-[radial-gradient(circle,color-mix(in_oklab,var(--border)_65%,transparent)_1px,transparent_1px)] bg-[length:16px_16px]"
+      className="@container relative h-full min-h-0 w-full overflow-hidden rounded-lg border bg-[radial-gradient(circle,color-mix(in_oklab,var(--border)_65%,transparent)_1px,transparent_1px)] bg-[length:16px_16px]"
       data-slot="board-cursor-chat-surface"
       onPointerDown={(event) => {
         if (
@@ -429,14 +561,12 @@ export function BoardCursorChatSurface({
         }
         boardActiveRef.current = true;
         const rect = event.currentTarget.getBoundingClientRect();
-        const next = {
-          x: Math.round(
-            Math.max(12, Math.min(rect.width - 24, event.clientX - rect.left))
-          ),
-          y: Math.round(
-            Math.max(12, Math.min(rect.height - 24, event.clientY - rect.top))
-          ),
-        };
+        const next = clampPointer(
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+          rect.width,
+          rect.height
+        );
 
         pointerRef.current = next;
         setPointer(next);
@@ -450,14 +580,12 @@ export function BoardCursorChatSurface({
       }}
       onPointerMove={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        const next = {
-          x: Math.round(
-            Math.max(12, Math.min(rect.width - 24, event.clientX - rect.left))
-          ),
-          y: Math.round(
-            Math.max(12, Math.min(rect.height - 24, event.clientY - rect.top))
-          ),
-        };
+        const next = clampPointer(
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+          rect.width,
+          rect.height
+        );
 
         pointerRef.current = next;
         setPointer(next);
@@ -465,18 +593,34 @@ export function BoardCursorChatSurface({
       }}
     >
       {BOARD_STICKIES.map((sticky) => (
+        // Cards sit above the particle layer (z-30) so a burst passes behind their text, never over it.
         <div
           className={cn(
-            'pointer-events-none absolute w-44 rounded-lg border px-3 py-2 shadow-xs',
-            sticky.accent
+            'pointer-events-none absolute z-35 w-[46%] rounded-lg border px-2.5 py-1.5 shadow-xs lg:py-2',
+            sticky.position,
+            sticky.tone
           )}
+          data-board-status={sticky.status}
+          data-board-sticky={sticky.id}
           key={sticky.id}
-          style={{ left: sticky.x, top: sticky.y }}
         >
-          <p className="text-base leading-tight font-semibold">
-            {sticky.title}
-          </p>
-          <p className="mt-0.5 text-base leading-snug opacity-80">
+          <div className="flex items-start justify-between gap-1.5">
+            <p className="min-w-0 text-xs leading-4 font-semibold">
+              {sticky.title}
+            </p>
+            <span className="inline-flex h-4 shrink-0 items-center gap-1 rounded-full bg-current/10 px-1.5 text-[10px] font-medium">
+              {sticky.status === 'ready' ? (
+                <CheckIcon aria-hidden className="size-2.5" />
+              ) : (
+                <span
+                  aria-hidden
+                  className="size-1.5 rounded-full bg-current motion-safe:animate-pulse"
+                />
+              )}
+              {sticky.status === 'ready' ? 'Ready' : 'Open'}
+            </span>
+          </div>
+          <p className="mt-0.5 text-[11px] leading-4 opacity-80 sm:text-xs">
             {sticky.body}
           </p>
         </div>
@@ -484,6 +628,52 @@ export function BoardCursorChatSurface({
 
       {syncApi && (
         <RemoteBoardPeers containerRef={containerRef} onBurst={spawnBurst} />
+      )}
+
+      {showDemoEcho && demoOutbox && (
+        <div
+          className="pointer-events-none absolute z-40 transition-[left,top] duration-75"
+          data-local-actor={localActor}
+          data-slot="board-cursor-chat-local"
+          style={{ left: pointer.x, top: pointer.y }}
+        >
+          <svg
+            aria-hidden="true"
+            className="size-4 drop-shadow-xs"
+            fill={color}
+            viewBox="0 0 18 18"
+          >
+            <path
+              d="M2.5 2.2L15.2 7.4L9.7 9.8L7.3 15.3L2.5 2.2Z"
+              stroke="white"
+              strokeLinejoin="round"
+              strokeWidth="1.4"
+            />
+          </svg>
+          <div
+            ref={echoPillRef}
+            className="mt-0.5 ml-2.5 inline-flex max-w-[min(18rem,calc(100cqw-1.5rem))] items-center gap-1 rounded-2xl rounded-tl-xs px-2.5 py-1 text-xs font-medium whitespace-nowrap shadow-md ring-1 ring-black/10"
+            style={{
+              backgroundColor: color,
+              color: labelColor,
+              transform: `translateX(min(0px, calc(100cqw - ${pointer.x + 14}px - 100%)))`,
+            }}
+          >
+            <span className="shrink-0 font-semibold opacity-85">
+              {localName}
+            </span>
+            {demoOutbox.text.length > 0 ? (
+              <span className="truncate">{demoOutbox.text}</span>
+            ) : (
+              <TypingDots color={labelColor} />
+            )}
+            {echoPreview && (
+              <span aria-hidden className="shrink-0 text-sm leading-none">
+                {echoPreview.emoji}
+              </span>
+            )}
+          </div>
+        </div>
       )}
 
       {open && (
@@ -498,8 +688,8 @@ export function BoardCursorChatSurface({
           style={{
             backgroundColor: color,
             color: labelColor,
-            left: Math.min(pointer.x + 8, 180),
-            top: Math.min(pointer.y + 8, 128),
+            left: `min(${pointer.x + 8}px, calc(100% - 14.5rem))`,
+            top: `min(${pointer.y + 8}px, calc(100% - 3rem))`,
           }}
         >
           {phase === 'typing' ? (

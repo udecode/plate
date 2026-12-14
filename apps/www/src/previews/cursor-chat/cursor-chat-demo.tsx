@@ -1,6 +1,6 @@
 'use client';
 
-import { FileTextIcon, Grid2X2Icon } from 'lucide-react';
+import { FileTextIcon, Grid2X2Icon, MessageSquareTextIcon } from 'lucide-react';
 import { createEditor, EditorRoot } from 'platejs/react';
 import {
   createSyncServer,
@@ -13,7 +13,6 @@ import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   CollaborationPlugin,
   resolveRemoteCursorStyle,
@@ -21,8 +20,10 @@ import {
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
 import { BoardCursorChatSurface, CursorChatKit } from './cursor-chat';
+import { CursorChatDemoOutboxContext } from './cursor-chat-effects';
 import {
   CURSOR_CHAT_SENT_TTL_MS,
+  type CursorChatPresence,
   encodeCursorChatMeta,
 } from './cursor-chat-engine';
 
@@ -38,6 +39,12 @@ const DOC = [
   '- **Deploy Script:** rollback tag v2.3.9 pinned and the dry run is green.',
   '## Open Call',
   'Waiting on design sign-off for the hero metrics before we flip the announcement.',
+  '## Post-Launch Watch',
+  '- **Error budget:** page on any 5xx rate above 0.1% for the first 24 hours.',
+  '- **Latency:** alert if p99 climbs back over 25ms in any region.',
+  '## Rollback & Escalation',
+  '- **Primary on-call:** Lin in #launch-v24 with pager escalation at 5 minutes.',
+  '- **Fast rollback:** edge-ctl promote v2.3.9 drains v2.4 in under 30 seconds.',
 ];
 
 const INITIAL_VALUE = DOC.map((line, index) => {
@@ -59,32 +66,42 @@ const INITIAL_VALUE = DOC.map((line, index) => {
 const PLUGINS = [...BasicNodesKit, ...ListKit];
 const PEERS = [
   {
-    boardPointer: { x: 112, y: 74 },
+    // Above the Open Call card, which waits on Ada's sign-off.
+    boardAnchor: { dx: 8, dy: -44, sticky: 'open-call', x: 0, y: 0 },
+    boardPointer: { x: 180, y: 140 },
     caret: [7, 0, 35],
-    id: 'ada',
+    id: 'ada-design',
     name: 'Ada',
     role: 'Design',
   },
   {
-    boardPointer: { x: 248, y: 118 },
-    caret: [3, 1, 21],
+    // Open canvas under API Gateway so Lin's bubble and trailing burst clear every card.
+    boardAnchor: { dx: 0, dy: 28, sticky: 'api-gateway', x: 0.14, y: 1 },
+    boardPointer: { x: 56, y: 116 },
+    caret: [3, 1, 7],
     id: 'lin',
     name: 'Lin',
     role: 'Engineering',
   },
 ].map((peer) => ({ ...peer, ...resolveRemoteCursorStyle(peer.id) }));
 const USERS = Object.fromEntries(PEERS.map((peer) => [peer.id, peer]));
-const REACTIONS = [
-  { emoji: '🚀', text: 'p99 at 18ms, ready to ship!' },
-  { emoji: '🔥', text: 'hero metrics look fire!' },
-  { emoji: '🎉', text: 'lgtm, time to party!' },
-];
+// Each surface's trigger quotes the exact phrase Lin sends beside API Gateway.
+const LINES = {
+  board: { emoji: '🔥', label: 'looks fire!', text: 'gateway looks fire!' },
+  doc: {
+    emoji: '🚀',
+    label: 'ready to ship!',
+    text: 'p99 at 18ms, ready to ship!',
+  },
+} as const;
 const SURFACES = [
   { icon: <FileTextIcon className="size-3.5" />, id: 'doc', label: 'Doc' },
   { icon: <Grid2X2Icon className="size-3.5" />, id: 'board', label: 'Board' },
 ] as const;
 // Three typing frames, the sent bubble with its burst, then the clear.
-const FRAME_DELAYS = [0, 100, 200, 300, 300 + CURSOR_CHAT_SENT_TTL_MS];
+const LOCAL_DELAYS = [0, 80, 160, 220, 220 + CURSOR_CHAT_SENT_TTL_MS];
+// Remote sync trails slightly so viewers see the message propagate from Lin's pane to Ada's.
+const REMOTE_SYNC_LAG_MS = 120;
 
 const createPeerEditors = () => {
   const server = createSyncServer({
@@ -132,6 +149,9 @@ export default function CursorChatDemo(): React.ReactNode {
   const [editors, setEditors] =
     React.useState<ReturnType<typeof createPeerEditors>>();
   const [surface, setSurface] = React.useState<'board' | 'doc'>('doc');
+  const [demoOutbox, setDemoOutbox] = React.useState<CursorChatPresence | null>(
+    null
+  );
   const timersRef = React.useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const sentRef = React.useRef(0);
 
@@ -150,41 +170,61 @@ export default function CursorChatDemo(): React.ReactNode {
   React.useEffect(
     () => () => {
       for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
+      setDemoOutbox(null);
     },
     [surface]
   );
 
-  const shipIt = () => {
+  const switchSurface = (nextSurface: 'board' | 'doc') => {
+    if (nextSurface === surface) return;
+    for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
+    setDemoOutbox(null);
+    editors?.[1]?.api.sync.setPresenceMeta(null);
+    setSurface(nextSurface);
+  };
+
+  const line = LINES[surface];
+
+  const say = () => {
     const lin = editors?.[1];
     if (!lin) return;
     for (const timer of timersRef.current.splice(0)) clearTimeout(timer);
-    const { emoji, text } = REACTIONS[sentRef.current % REACTIONS.length];
+    const { emoji, text } = line;
     sentRef.current += 1;
-    for (const [step, delay] of FRAME_DELAYS.entries()) {
+    const seq = sentRef.current;
+    for (const [step, delay] of LOCAL_DELAYS.entries()) {
       const chat =
         step < 4 ? text.slice(0, (text.length * (step + 1)) / 4) : '';
-      const meta = encodeCursorChatMeta({
-        burstEmoji: step === 3 ? emoji : null,
-        burstSeq: sentRef.current,
-        phase: step < 3 ? 'typing' : 'sent',
-        text: chat,
-      });
-      const show = () => lin.api.sync.setPresenceMeta(chat ? meta : null);
-      timersRef.current.push(setTimeout(show, delay));
+      const presence: CursorChatPresence | null = chat
+        ? {
+            burstEmoji: step === 3 ? emoji : null,
+            burstSeq: seq,
+            phase: step < 3 ? 'typing' : 'sent',
+            text: chat,
+          }
+        : null;
+      const meta = presence ? encodeCursorChatMeta(presence) : null;
+      timersRef.current.push(
+        setTimeout(() => setDemoOutbox(presence), delay),
+        setTimeout(
+          () => lin.api.sync.setPresenceMeta(meta),
+          delay + REMOTE_SYNC_LAG_MS
+        )
+      );
     }
   };
 
   return (
     <UserDirectoryProvider initialUsers={USERS}>
       <div
-        className="mx-auto w-full max-w-5xl p-4"
+        className="mx-auto flex h-dvh w-full max-w-7xl flex-col p-2 sm:p-4"
         data-cursor-chat-surface={surface}
         data-slot="cursor-chat-demo"
       >
-        <div className="overflow-hidden rounded-xl border border-border bg-background">
-          <div className="flex h-11 items-center gap-2 border-b border-border px-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2.5 sm:h-12 sm:flex-row sm:items-center sm:gap-3 sm:py-0">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <div className="flex shrink-0 -space-x-1.5">
+              <div className="flex shrink-0 -space-x-0.5">
                 {PEERS.map(({ color, id, labelColor, name }) => (
                   <span
                     aria-hidden
@@ -196,40 +236,53 @@ export default function CursorChatDemo(): React.ReactNode {
                   </span>
                 ))}
               </div>
-              <span className="truncate text-sm font-medium">{TITLE}</span>
-              <span className="hidden shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full before:bg-emerald-500 sm:inline-flex">
+              <span className="min-w-0 truncate text-sm font-medium">
+                {TITLE}
+              </span>
+              <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground before:size-1.5 before:rounded-full before:bg-emerald-500 sm:ml-0">
                 {PEERS.length} live
               </span>
             </div>
-            <div
-              className="flex shrink-0 items-center rounded-lg bg-muted p-0.5"
-              data-slot="cursor-chat-mode-switch"
-              role="tablist"
-            >
-              {SURFACES.map(({ icon, id, label }) => (
-                <button
-                  aria-selected={surface === id}
-                  className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
-                  data-surface={id}
-                  key={id}
-                  onClick={() => setSurface(id)}
-                  role="tab"
-                  type="button"
-                >
-                  {icon}
-                  {label}
-                </button>
-              ))}
+            <div className="flex items-center gap-2">
+              <div
+                className="flex h-10 flex-1 items-center rounded-lg bg-muted p-0.5 sm:h-8 sm:flex-none"
+                data-slot="cursor-chat-mode-switch"
+                role="tablist"
+              >
+                {SURFACES.map(({ icon, id, label }) => (
+                  <button
+                    aria-selected={surface === id}
+                    className="inline-flex h-full flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium text-muted-foreground transition-[color,background-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-foreground active:scale-[0.97] aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs sm:flex-none sm:px-2.5"
+                    data-surface={id}
+                    key={id}
+                    onClick={() => switchSurface(id)}
+                    role="tab"
+                    type="button"
+                  >
+                    {icon}
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Button
+                className="h-10 shrink-0 sm:h-8 sm:w-44"
+                data-slot="cursor-chat-trigger"
+                onClick={say}
+                size="sm"
+              >
+                <MessageSquareTextIcon data-icon="inline-start" />
+                Say "{line.label}"
+              </Button>
             </div>
-            <Button data-slot="cursor-chat-trigger" onClick={shipIt} size="sm">
-              <PlateAiIcon data-icon="inline-start" />
-              Say "ship it!"
-            </Button>
           </div>
-          <div className="grid min-h-[456px] min-w-0 grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-2 divide-y divide-border lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0">
             {editors?.map((editor, index) => (
               <EditorRoot editor={editor} key={PEERS[index].id}>
-                <PeerPane peer={PEERS[index]} surface={surface} />
+                <CursorChatDemoOutboxContext
+                  value={index === 1 ? demoOutbox : null}
+                >
+                  <PeerPane peer={PEERS[index]} surface={surface} />
+                </CursorChatDemoOutboxContext>
               </EditorRoot>
             ))}
           </div>
@@ -242,7 +295,7 @@ export default function CursorChatDemo(): React.ReactNode {
 function PeerPane({ peer, surface }: { peer: Peer; surface: 'board' | 'doc' }) {
   return (
     <section
-      className="flex h-[492px] min-w-0 flex-col overflow-hidden lg:h-[456px]"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden"
       data-peer={peer.id}
       data-slot="cursor-chat-peer-pane"
     >
@@ -256,7 +309,7 @@ function PeerPane({ peer, surface }: { peer: Peer; surface: 'board' | 'doc' }) {
           <span className="font-medium">{peer.name}</span>
           <span className="text-xs text-muted-foreground">{peer.role}</span>
         </div>
-        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+        <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex">
           Press
           <kbd className="rounded border bg-background px-1.5 font-mono">/</kbd>
         </span>
@@ -265,13 +318,16 @@ function PeerPane({ peer, surface }: { peer: Peer; surface: 'board' | 'doc' }) {
         <EditorContainer>
           <Editor
             aria-label={`${peer.name} collaborative editor`}
-            className="size-full px-5 pt-4 pb-8 text-sm leading-relaxed sm:px-6 [&_h1]:mt-0 [&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-4 [&_h2]:mb-1 [&_h2]:text-sm [&_h2]:font-semibold [&_h2]:tracking-tight"
+            className="size-full px-4 py-2.5 text-[13px] leading-[1.38] sm:px-8 sm:pt-7 sm:pb-8 sm:text-[15px] sm:leading-7 [&_h1]:mt-0 [&_h1]:mb-1.5 [&_h1]:text-base [&_h1]:font-semibold [&_h1]:tracking-tight sm:[&_h1]:mb-3 sm:[&_h1]:text-2xl [&_h2]:mt-3.5 [&_h2]:mb-0.5 [&_h2]:text-xs [&_h2]:font-semibold [&_h2]:tracking-tight sm:[&_h2]:mt-5 sm:[&_h2]:mb-1.5 sm:[&_h2]:text-base [&_p]:py-0.5 sm:[&_p]:py-1"
             variant="none"
           />
         </EditorContainer>
       ) : (
         <div className="flex min-h-0 flex-1 p-3">
-          <BoardCursorChatSurface initialPointer={peer.boardPointer} />
+          <BoardCursorChatSurface
+            anchor={peer.boardAnchor}
+            initialPointer={peer.boardPointer}
+          />
         </div>
       )}
     </section>

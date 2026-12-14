@@ -398,11 +398,15 @@ const hashSeed = (seed: number): number => {
   return ((state ^ (state >>> 14)) >>> 0) / 4_294_967_296;
 };
 
+// Fountain aimed up-right (-45deg) with a gentle arc so emojis fan cleanly past the trailing edge.
+const FOUNTAIN_ANGLE = -Math.PI * 0.26;
+
 /**
- * Generates a deterministic fountain of emoji particles centered at `(x, y)`.
+ * Generates a deterministic fountain of emoji particles from `(x, y)`, fanned
+ * up-right with clean spacing so individual emojis stay legible.
  */
 export const createEmoteParticles = ({
-  count = 16,
+  count = 6,
   emoji,
   originX,
   originY,
@@ -428,14 +432,14 @@ export const createEmoteParticles = ({
     const r3 = hashSeed(seed * 97 + i * 13 + 3);
     const r4 = hashSeed(seed * 97 + i * 13 + 4);
 
-    // Fountain cone centered upward (-90 deg) with natural horizontal spread.
     const spread =
-      (i / Math.max(1, count - 1) - 0.5) * 1.35 + (r1 - 0.5) * 0.35;
-    const angle = -Math.PI / 2 + spread;
-    const speed = 155 + r2 * 185;
-    const lifetimeMs = 900 + Math.round(r3 * 420);
+      (i / Math.max(1, count - 1) - 0.5) * 0.95 + (r1 - 0.5) * 0.08;
+    const angle = FOUNTAIN_ANGLE + spread;
+    const speed = 82 + (i % 2) * 38 + r2 * 28;
+    const lifetimeMs = 600 + Math.round(r3 * 160);
+    const radial = 6 + (i % 2) * 10;
 
-    const baseScale = 0.78 + r2 * 0.44;
+    const baseScale = 0.78 + r2 * 0.22;
 
     items.push({
       ageMs: 0,
@@ -444,13 +448,13 @@ export const createEmoteParticles = ({
       id: `p-${seed}-${i}`,
       lifetimeMs,
       opacity: 1,
-      rotation: (r4 - 0.5) * 28,
-      rotationSpeed: (r1 - 0.5) * 220,
+      rotation: (r4 - 0.5) * 20,
+      rotationSpeed: (r1 - 0.5) * 140,
       scale: baseScale * 0.45,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 35,
-      x: originX + (r3 - 0.5) * 12,
-      y: originY + (r4 - 0.5) * 8,
+      vy: Math.sin(angle) * speed - 10,
+      x: originX + Math.cos(angle) * radial,
+      y: originY + Math.sin(angle) * radial,
     });
   }
 

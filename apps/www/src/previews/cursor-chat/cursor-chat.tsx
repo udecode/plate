@@ -21,9 +21,12 @@ import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cu
 import { useUser } from '@/registry/components/editor/user-directory';
 
 import {
+  BUBBLE_EDGE_PAD,
   type BurstRequest,
   clampBubbleLeft,
+  CursorChatDemoOutboxContext,
   EmoteParticleLayer,
+  trailingEdgeOrigin,
   TypingDots,
   useEmoteBurstEngine,
 } from './cursor-chat-effects';
@@ -69,6 +72,7 @@ function RemoteCursorChatPeer({
   });
   const user = useUser(cursor?.actor);
   const chat = parseCursorChatMeta(cursor?.meta);
+  const bubbleRef = React.useRef<HTMLDivElement>(null);
   const lastBurstSeqRef = React.useRef(0);
   const burstSeedRef = React.useRef(100);
 
@@ -82,49 +86,45 @@ function RemoteCursorChatPeer({
     lastBurstSeqRef.current = chat.burstSeq;
     burstSeedRef.current += 1;
 
+    const bubbleRect = bubbleRef.current?.getBoundingClientRect();
     const editableRect = editableRef.current?.getBoundingClientRect();
-    const originX = focusRect
-      ? focusRect.left + 8
-      : editableRect
-        ? editableRect.left + editableRect.width * 0.5
-        : 240;
-    const originY = focusRect
-      ? focusRect.top - 8
-      : editableRect
-        ? editableRect.top + 48
-        : 180;
+    const origin = bubbleRect
+      ? trailingEdgeOrigin(bubbleRect)
+      : {
+          originX: editableRect
+            ? editableRect.left + editableRect.width * 0.5
+            : 240,
+          originY: editableRect ? editableRect.top + 48 : 180,
+        };
 
     onBurst({
       emoji: chat.burstEmoji,
-      originX,
-      originY,
+      ...origin,
       particles: resolveEmoteParticles(chat.burstEmoji),
       seed: burstSeedRef.current + chat.burstSeq * 17,
     });
-  }, [chat, editableRef, focusRect, onBurst]);
+  }, [chat, editableRef, onBurst]);
 
   if (!cursor || !chat || !focusRect || !clipRect) return null;
   if (chat.text.length === 0 && chat.phase !== 'typing') return null;
 
   const { color, labelColor } = resolveRemoteCursorStyle(cursor.actor);
   const name = user?.name?.trim() || cursor.actor || peer;
-  const placeAbove = focusRect.top - clipRect.top >= 62;
-  const left = clampBubbleLeft(
-    focusRect.left,
-    clipRect.left,
-    clipRect.left + clipRect.width,
-    220
-  );
+  // The bubble replaces the overlay's name label, so it sits exactly where that label does.
+  const placeAbove = focusRect.top - clipRect.top >= 32;
+  const left = Math.max(focusRect.left, clipRect.left + BUBBLE_EDGE_PAD);
+  const room = clipRect.left + clipRect.width - BUBBLE_EDGE_PAD - left;
   const top = placeAbove
-    ? focusRect.top - 56
-    : focusRect.top + Math.max(focusRect.height, 18) + 26;
+    ? focusRect.top
+    : focusRect.top + Math.max(focusRect.height, 16);
   const preview = findPreviewEmote(chat.text);
 
   return (
     <div
+      ref={bubbleRef}
       className={cn(
-        'pointer-events-none fixed z-40 inline-flex max-w-60 items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium shadow-md ring-1 ring-black/10 transition-[left,top,opacity] duration-75',
-        placeAbove ? 'rounded-2xl rounded-bl-xs' : 'rounded-2xl rounded-tl-xs'
+        'pointer-events-none fixed top-0 left-0 z-40 inline-flex max-w-[min(18rem,calc(100vw-2rem))] items-center gap-1.5 rounded-2xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shadow-md ring-1 ring-black/10 motion-safe:transition-transform motion-safe:duration-[90ms] motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)]',
+        placeAbove ? 'rounded-bl-xs' : 'rounded-tl-xs'
       )}
       data-cursor-chat-phase={chat.phase}
       data-remote-actor={cursor.actor}
@@ -133,8 +133,8 @@ function RemoteCursorChatPeer({
       style={{
         backgroundColor: color,
         color: labelColor,
-        left,
-        top,
+        // Shift left only by the overflow past the pane edge, measured in the bubble's own width.
+        transform: `translate3d(${left}px, ${top}px, 0) translate(min(0px, calc(${room}px - 100%)), ${placeAbove ? '-100%' : '0px'})`,
       }}
     >
       <span className="shrink-0 font-semibold opacity-85">{name}</span>
@@ -239,6 +239,9 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
 
   const inputRef = React.useRef<HTMLInputElement>(null);
   const bubbleRef = React.useRef<HTMLDivElement>(null);
+  const echoBubbleRef = React.useRef<HTMLDivElement>(null);
+  const demoOutbox = React.useContext(CursorChatDemoOutboxContext);
+  const lastEchoBurstSeqRef = React.useRef(0);
   const burstSeqRef = React.useRef(0);
   const lastBurstEmojiRef = React.useRef<string | null>(null);
   const consumedKeysRef = React.useRef<Set<string>>(new Set());
@@ -305,14 +308,18 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
       burstSeqRef.current += 1;
       lastBurstEmojiRef.current = emoji;
 
+      const bubbleRect = bubbleRef.current?.getBoundingClientRect();
       const anchor = activeAnchor ?? readFallbackAnchor(editableRef.current);
-      const originX = anchor ? anchor.x + 18 : 260;
-      const originY = anchor ? anchor.y - 12 : 180;
+      const origin = bubbleRect
+        ? trailingEdgeOrigin(bubbleRect)
+        : {
+            originX: anchor ? anchor.x + 18 : 260,
+            originY: anchor ? anchor.y - 12 : 180,
+          };
 
       spawnBurst({
         emoji,
-        originX,
-        originY,
+        ...origin,
         particles: customParticles ?? resolveEmoteParticles(emoji),
         seed: burstSeqRef.current * 31 + localActor.length,
       });
@@ -505,7 +512,52 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
     [clearDismissTimer, publishPresence]
   );
 
+  React.useEffect(() => {
+    if (!demoOutbox || !demoOutbox.burstEmoji || demoOutbox.burstSeq <= 0) {
+      return;
+    }
+    if (demoOutbox.burstSeq <= lastEchoBurstSeqRef.current) return;
+
+    lastEchoBurstSeqRef.current = demoOutbox.burstSeq;
+
+    const bubbleRect = echoBubbleRef.current?.getBoundingClientRect();
+    const anchor = activeAnchor ?? readFallbackAnchor(editableRef.current);
+    const origin = bubbleRect
+      ? trailingEdgeOrigin(bubbleRect)
+      : {
+          originX: anchor ? anchor.x + 160 : 260,
+          originY: anchor ? anchor.y - 36 : 160,
+        };
+
+    spawnBurst({
+      emoji: demoOutbox.burstEmoji,
+      ...origin,
+      particles: resolveEmoteParticles(demoOutbox.burstEmoji),
+      seed: demoOutbox.burstSeq * 47 + localActor.length,
+    });
+  }, [activeAnchor, demoOutbox, editableRef, localActor.length, spawnBurst]);
+
   const preview = findPreviewEmote(text);
+  const echoPreview = demoOutbox ? findPreviewEmote(demoOutbox.text) : null;
+  const showDemoEcho =
+    !open &&
+    demoOutbox !== null &&
+    activeAnchor !== null &&
+    (demoOutbox.text.length > 0 || demoOutbox.phase === 'typing');
+  const echoPlaceAbove = activeAnchor
+    ? activeAnchor.y - activeAnchor.clipTop >= 32
+    : true;
+  const echoLeft = activeAnchor
+    ? Math.max(activeAnchor.x, activeAnchor.clipLeft + BUBBLE_EDGE_PAD)
+    : 24;
+  const echoRoom = activeAnchor
+    ? activeAnchor.clipRight - BUBBLE_EDGE_PAD - echoLeft
+    : 240;
+  const echoTop = activeAnchor
+    ? echoPlaceAbove
+      ? activeAnchor.y
+      : activeAnchor.y + Math.max(activeAnchor.height, 16)
+    : 24;
   const placeAbove = activeAnchor
     ? activeAnchor.y - activeAnchor.clipTop >= 64
     : true;
@@ -527,6 +579,50 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
     <>
       {syncApi && (
         <RemoteCursorChatPeers editableRef={editableRef} onBurst={spawnBurst} />
+      )}
+
+      {showDemoEcho && activeAnchor && demoOutbox && (
+        <>
+          <span
+            aria-hidden
+            className="pointer-events-none fixed top-0 left-0 z-35 w-0.5 rounded-full print:hidden"
+            data-slot="cursor-chat-local-caret"
+            style={{
+              backgroundColor: color,
+              height: Math.max(activeAnchor.height, 16),
+              transform: `translate3d(${activeAnchor.x}px, ${activeAnchor.y}px, 0)`,
+            }}
+          />
+          <div
+            ref={echoBubbleRef}
+            className={cn(
+              'pointer-events-none fixed top-0 left-0 z-40 inline-flex max-w-[min(18rem,calc(100vw-2rem))] items-center gap-1.5 rounded-2xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shadow-md ring-1 ring-black/10 motion-safe:transition-transform motion-safe:duration-[90ms] motion-safe:ease-[cubic-bezier(0.23,1,0.32,1)] print:hidden',
+              echoPlaceAbove ? 'rounded-bl-xs' : 'rounded-tl-xs'
+            )}
+            data-cursor-chat-phase={demoOutbox.phase}
+            data-local-actor={localActor}
+            data-slot="cursor-chat-local-bubble"
+            style={{
+              backgroundColor: color,
+              color: labelColor,
+              transform: `translate3d(${echoLeft}px, ${echoTop}px, 0) translate(min(0px, calc(${echoRoom}px - 100%)), ${echoPlaceAbove ? '-100%' : '0px'})`,
+            }}
+          >
+            <span className="shrink-0 font-semibold opacity-85">
+              {localName}
+            </span>
+            {demoOutbox.text.length > 0 ? (
+              <span className="truncate">{demoOutbox.text}</span>
+            ) : (
+              <TypingDots color={labelColor} />
+            )}
+            {echoPreview && (
+              <span aria-hidden className="shrink-0 text-sm leading-none">
+                {echoPreview.emoji}
+              </span>
+            )}
+          </div>
+        </>
       )}
 
       {open && activeAnchor && (
