@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.69
+
+### Patch Changes
+
+- [`d8bbe23`](https://github.com/udecode/plate/commit/d8bbe23ad3ad89ee84d85bbb58f5b08831f394fa) by [@zbeyens](https://github.com/zbeyens) – Ignore touch pointers in `NodeSelectionDrag` when starting on the editable root so single-finger touch scrolling on empty editor padding does not trigger marquee block selection.
+
 ## 54.0.0-beta.68
 
 ### Patch Changes
