@@ -4892,6 +4892,7 @@
         "source-hash:partition:ai-react",
         "source-hash:partition:lock-react",
         "source-hash:partition:standard-basic-nodes-react",
+        "source-hash:partition:table-react",
         "source-hash:test-harness"
       ],
       "inputs": [

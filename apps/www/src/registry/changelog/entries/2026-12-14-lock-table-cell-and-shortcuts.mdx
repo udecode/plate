@@ -1,0 +1,17 @@
+---
+id: 2026-12-14-lock-table-cell-and-shortcuts
+date: 2026-12-14
+status: draft
+kind: behavior
+summary: 'Add table-cell lock controls, declarative LockKit cues, and menu shortcut hints'
+change: { 'type': 'source', 'date': '2026-12-14', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-14-lock-table-cell-controls-declarative-57555dc0","kind":"behavior","migrationNotes":[]} -->
+
+- **`lock`**: Replace imperative document-wide `data-locked` DOM stamping and `MutationObserver` with declarative `inject.nodeProps`.
+- **`table`**: Add a **Lock cell** / **Unlock cell** (and multi-cell **Lock cells** / **Unlock cells**) button to `TableFloatingToolbarContent` when `BaseLockPlugin` is installed.
+- **`dnd`**, **`block-menu`**: Display `Mod+Shift+L` shortcut hints and `aria-keyshortcuts` on **Lock block** and **Unlock block** menu items.
+- **`lock-demo`**: Add **Lock cell** parity with the `Mod+Shift+L` keycap to the demo toolbar.

@@ -28,6 +28,8 @@ import {
   GripHorizontal,
   GripVertical,
   ItalicIcon,
+  LockIcon,
+  LockOpenIcon,
   MinusIcon,
   PaintBucketIcon,
   PinIcon,
@@ -43,6 +45,8 @@ import {
 } from 'lucide-react';
 import { ElementApi, type NodeKey } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { BaseLockPlugin } from 'platejs/lock';
+import { LockPlugin } from 'platejs/lock/react';
 import {
   BoldPlugin,
   type Editor,
@@ -109,6 +113,7 @@ import {
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
 import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
 
 import {
@@ -381,6 +386,167 @@ function TableMultiCellFormattingGroup() {
   );
 }
 
+function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
+  const editor = useEditor();
+  const lockPlugin = editor.plugin(LockPlugin);
+  const lockKeys = lockPlugin.installed
+    ? lockPlugin.shortcuts.toggle?.keys
+    : undefined;
+  const snapshot = useEditorSelector(
+    (current) => {
+      const lock = current.plugin(BaseLockPlugin);
+      const selection = current.plugin(TablePlugin).read.selection();
+
+      if (
+        !lock.installed ||
+        !selection ||
+        selection.tableKey !== tableNodeKey ||
+        selection.cells.length === 0
+      ) {
+        return null;
+      }
+
+      // Whole-table NodeSelection targets the table itself, not individual cells.
+      const selectedNodes = current.read.selection.nodes();
+
+      if (selectedNodes.some(([node]) => current.key(node) === tableNodeKey)) {
+        return null;
+      }
+
+      const eligibleKeys: NodeKey[] = [];
+      let inheritedCount = 0;
+
+      for (const [cell] of selection.cells) {
+        const key = current.key(cell);
+
+        if (!key) continue;
+
+        if (lock.read.isOwnLocked(key) || !lock.read.isLocked(key)) {
+          eligibleKeys.push(key);
+        } else {
+          inheritedCount += 1;
+        }
+      }
+
+      const authored = current.plugin(AuthoredPlugin);
+      const authoredView = authored.installed ? authored.read.view() : null;
+      const authoredIntent =
+        authoredView && 'intent' in authoredView ? authoredView.intent : null;
+
+      if (eligibleKeys.length === 0) {
+        return {
+          allOwnLocked: false,
+          authoredIntent,
+          eligibleKeys,
+          inherited: inheritedCount > 0,
+          readOnly: current.read.view.isReadOnly(),
+        };
+      }
+
+      const allOwnLocked = eligibleKeys.every((key) =>
+        lock.read.isOwnLocked(key)
+      );
+
+      return {
+        allOwnLocked,
+        authoredIntent,
+        eligibleKeys,
+        inherited: false,
+        readOnly: current.read.view.isReadOnly(),
+      };
+    },
+    {
+      dependsOn: [
+        'configuration',
+        'properties',
+        'structure',
+        'selection',
+        'replace',
+        'readOnly',
+        'authored',
+      ],
+      equalityFn: (left, right) =>
+        left === right ||
+        (left !== null &&
+          right !== null &&
+          left.allOwnLocked === right.allOwnLocked &&
+          left.authoredIntent === right.authoredIntent &&
+          left.inherited === right.inherited &&
+          left.readOnly === right.readOnly &&
+          left.eligibleKeys.length === right.eligibleKeys.length &&
+          left.eligibleKeys.every(
+            (key, index) => key === right.eligibleKeys[index]
+          )),
+    }
+  );
+
+  // Run dry-run admission only when the cell-lock snapshot changes, not on
+  // every keystroke inside the same cell.
+  const canToggle = React.useMemo(() => {
+    if (
+      !snapshot ||
+      snapshot.inherited ||
+      snapshot.readOnly ||
+      snapshot.eligibleKeys.length === 0
+    ) {
+      return false;
+    }
+
+    return editor.can((tx) => {
+      const lockTx = tx.plugin(BaseLockPlugin);
+
+      for (const key of snapshot.eligibleKeys) {
+        if (snapshot.allOwnLocked) lockTx.unlock({ at: key });
+        else lockTx.lock({ at: key });
+      }
+    });
+  }, [editor, snapshot]);
+
+  const disabled = !snapshot || snapshot.inherited || !canToggle;
+  const lockShortcut = useFormatShortcut()(disabled ? undefined : lockKeys);
+
+  if (!snapshot) return null;
+
+  const isMulti = snapshot.eligibleKeys.length > 1;
+  const baseLabel = snapshot.inherited
+    ? 'Locked by parent'
+    : snapshot.allOwnLocked
+      ? isMulti
+        ? 'Unlock cells'
+        : 'Unlock cell'
+      : isMulti
+        ? 'Lock cells'
+        : 'Lock cell';
+  const tooltip = lockShortcut
+    ? `${baseLabel} (${lockShortcut.label})`
+    : baseLabel;
+
+  return (
+    <ToolbarButton
+      aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
+      aria-label={baseLabel}
+      disabled={disabled}
+      pressed={snapshot.allOwnLocked}
+      tooltip={tooltip}
+      onClick={() => {
+        if (disabled || snapshot.eligibleKeys.length === 0) return;
+
+        editor.update((tx) => {
+          const lockTx = tx.plugin(BaseLockPlugin);
+
+          for (const key of snapshot.eligibleKeys) {
+            if (snapshot.allOwnLocked) lockTx.unlock({ at: key });
+            else lockTx.lock({ at: key });
+          }
+        });
+        editor.api.dom.focus();
+      }}
+    >
+      {snapshot.allOwnLocked ? <LockOpenIcon /> : <LockIcon />}
+    </ToolbarButton>
+  );
+}
+
 function TableFloatingToolbarContent({
   barRef,
   onOverlayOpenChange,
@@ -593,6 +759,9 @@ function TableFloatingToolbarContent({
           )}
 
         <ToolbarGroup>
+          {editor.plugin(BaseLockPlugin).installed && !toolbar.isDisabled && (
+            <TableCellLockButton tableNodeKey={tableNodeKey} />
+          )}
           <TableOptionsDropdownMenu
             copied={toolbar.copied}
             copy={toolbar.copy}

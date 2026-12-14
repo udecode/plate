@@ -32,6 +32,7 @@ import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { BaseLockPlugin } from 'platejs/lock';
+import { LockPlugin } from 'platejs/lock/react';
 import {
   definePlugin,
   FontBackgroundColorPlugin,
@@ -1122,6 +1123,16 @@ function BlockContextMenuItems() {
     selectionLock;
   // The hotkeys are DndPlugin's, so they show only where it binds them.
   const dndInstalled = editor.plugin(DndPlugin).installed;
+  const lockDisabled =
+    !hasSelection ||
+    !canToggle ||
+    (isSelectionAllLocked && !isSelectionOwnLocked);
+  const lockPlugin = editor.plugin(LockPlugin);
+  const lockShortcut = useFormatShortcut()(
+    !lockDisabled && lockPlugin.installed
+      ? lockPlugin.shortcuts.toggle?.keys
+      : undefined
+  );
 
   return (
     <BlockMenuSearch footer={<BlockMenuFooter />}>
@@ -1205,11 +1216,8 @@ function BlockContextMenuItems() {
         {lockInstalled && (
           <MenuMatch terms={['Lock block', 'Unlock block']}>
             <ContextMenuItem
-              disabled={
-                !hasSelection ||
-                !canToggle ||
-                (isSelectionAllLocked && !isSelectionOwnLocked)
-              }
+              aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
+              disabled={lockDisabled}
               onSelect={() => {
                 if (editor.read.view.isReadOnly()) return;
 
@@ -1227,6 +1235,11 @@ function BlockContextMenuItems() {
                 : isSelectionAllLocked
                   ? 'Locked by parent'
                   : 'Lock block'}
+              {lockShortcut && (
+                <ContextMenuShortcut aria-hidden="true">
+                  {lockShortcut.label}
+                </ContextMenuShortcut>
+              )}
             </ContextMenuItem>
           </MenuMatch>
         )}

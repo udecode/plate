@@ -36,6 +36,7 @@ import {
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
+import { LockPlugin } from 'platejs/lock/react';
 import {
   type Editor,
   type WrapRootProps,
@@ -1644,11 +1645,16 @@ function HandleActionsMenuContent({
       },
     })
   );
+  const lockPlugin = editor.plugin(LockPlugin);
+  const lockKeys = lockPlugin.installed
+    ? lockPlugin.shortcuts.toggle?.keys
+    : undefined;
   const lockAction: HandleAction[] = editor.plugin(BaseLockPlugin).installed
     ? [
         menu.lockState === 'own'
           ? {
               icon: <LockOpenIcon />,
+              keys: lockKeys,
               label: 'Unlock block',
               run: () => setLocked(false),
             }
@@ -1661,6 +1667,7 @@ function HandleActionsMenuContent({
               }
             : {
                 icon: <LockIcon />,
+                keys: lockKeys,
                 label: 'Lock block',
                 run: () => setLocked(true),
               },

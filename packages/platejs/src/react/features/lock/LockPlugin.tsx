@@ -17,11 +17,67 @@ import {
 
 const resolveShortcutTargetKeys = (editor: Editor): readonly NodeKey[] =>
   editor.read((state) => {
-    const selection = state.selection();
+    const selection = state.selection.value();
 
     if (!selection) return [];
 
     const keys = new Set<NodeKey>();
+    const promotedCellKeys = new Set<NodeKey>();
+    const innerLockedCellKeys = new Set<NodeKey>();
+    const addBlockEntry = (
+      blockNode: Element,
+      blockPath: readonly number[]
+    ) => {
+      const blockKey = state.key(blockNode);
+      const cellEntry =
+        blockNode.type === 'tableCell'
+          ? ([blockNode, blockPath] as const)
+          : state.nodes.above({
+              at: blockPath,
+              match: (node): node is Element =>
+                ElementApi.isElement(node) && node.type === 'tableCell',
+              mode: 'lowest',
+            });
+      const cellKey = cellEntry ? state.key(cellEntry[0]) : null;
+
+      if ((blockNode as { locked?: boolean }).locked === true) {
+        if (blockKey) keys.add(blockKey);
+        if (cellKey && cellKey !== blockKey) {
+          innerLockedCellKeys.add(cellKey);
+        }
+
+        return;
+      }
+
+      if (cellEntry) {
+        const lockingAncestor = state.nodes.above({
+          at: blockPath,
+          match: (node): node is Element =>
+            ElementApi.isElement(node) &&
+            (node as { locked?: boolean }).locked === true,
+          mode: 'lowest',
+        });
+
+        if (
+          lockingAncestor &&
+          lockingAncestor[1].length > cellEntry[1].length
+        ) {
+          if (blockKey) keys.add(blockKey);
+          if (cellKey) innerLockedCellKeys.add(cellKey);
+
+          return;
+        }
+
+        if (cellKey) {
+          keys.add(cellKey);
+          promotedCellKeys.add(cellKey);
+        }
+
+        return;
+      }
+
+      if (blockKey) keys.add(blockKey);
+    };
     const addBlock = (at: Location) => {
       const entry = state.nodes.above({
         at,
@@ -31,11 +87,31 @@ const resolveShortcutTargetKeys = (editor: Editor): readonly NodeKey[] =>
       });
 
       if (entry) {
-        const key = state.key(entry[0]);
-
-        if (key) keys.add(key);
+        addBlockEntry(entry[0], entry[1]);
       }
     };
+
+    if (SelectionApi.isGrid(selection)) {
+      const grid = state.selection.grid(selection);
+
+      if (!grid) return [];
+
+      for (const cellPath of grid.cellPaths) {
+        const entry = state.nodes.get(cellPath);
+
+        if (
+          entry &&
+          ElementApi.isElement(entry[0]) &&
+          state.schema.isBlock(entry[0])
+        ) {
+          const key = state.key(entry[0]);
+
+          if (key) keys.add(key);
+        }
+      }
+
+      return [...keys];
+    }
 
     const selectedNodes = state.selection.nodes();
 
@@ -55,13 +131,11 @@ const resolveShortcutTargetKeys = (editor: Editor): readonly NodeKey[] =>
 
     const addRangeBlocks = (range: Location) => {
       if (RangeApi.isRange(range) && RangeApi.isExpanded(range)) {
-        for (const [node] of state.nodes.blocks({
+        for (const [node, path] of state.nodes.blocks({
           at: range,
           mode: 'lowest',
         })) {
-          const key = state.key(node);
-
-          if (key) keys.add(key);
+          addBlockEntry(node, path);
         }
       } else {
         addBlock(range);
@@ -72,12 +146,16 @@ const resolveShortcutTargetKeys = (editor: Editor): readonly NodeKey[] =>
       for (const range of selection.ranges) {
         addRangeBlocks(range);
       }
-
-      return [...keys];
+    } else if (RangeApi.isRange(selection)) {
+      addRangeBlocks(selection);
     }
 
-    if (RangeApi.isRange(selection)) {
-      addRangeBlocks(selection);
+    // Never double-lock a cell on top of an already-locked descendant inside
+    // that cell during an expanded range selection.
+    for (const cellKey of innerLockedCellKeys) {
+      if (promotedCellKeys.has(cellKey)) {
+        keys.delete(cellKey);
+      }
     }
 
     return [...keys];

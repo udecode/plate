@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-lock-table-cell-and-shortcuts",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-lock-table-cell-and-shortcuts.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add table-cell lock controls, declarative LockKit cues, and menu shortcut hints",
+  "targets": [
+    {
+      "name": "lock",
+      "files": ["apps/www/src/registry/components/editor/lock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "dnd",
+      "files": ["apps/www/src/registry/components/editor/dnd.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lock-demo",
+      "files": [
+        "apps/www/src/registry/examples/lock-demo.tsx",
+        "apps/www/src/registry/examples/values/lock-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-lock-table-cell-controls-declarative-57555dc0",
+      "kind": "behavior",
+      "summary": "Replace imperative document-wide `data-locked` DOM stamping and `MutationObserver` with declarative `inject.nodeProps`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lock"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-lock-table-cell-and-shortcuts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-lock-table-cell-and-shortcuts-2",
+      "kind": "behavior",
+      "summary": "Add a Lock cell / Unlock cell (and multi-cell Lock cells / Unlock cells) button to `TableFloatingToolbarContent` when `BaseLockPlugin` is installed.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-lock-table-cell-and-shortcuts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-lock-table-cell-and-shortcuts-3",
+      "kind": "behavior",
+      "summary": "Display `Mod+Shift+L` shortcut hints and `aria-keyshortcuts` on Lock block and Unlock block menu items.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd", "block-menu"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-lock-table-cell-and-shortcuts",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-lock-table-cell-and-shortcuts-4",
+      "kind": "behavior",
+      "summary": "Add Lock cell parity with the `Mod+Shift+L` keycap to the demo toolbar.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lock-demo"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-lock-table-cell-and-shortcuts",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

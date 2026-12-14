@@ -1,9 +1,16 @@
 'use client';
 
 import { LockIcon, LockOpenIcon } from 'lucide-react';
-import { type Element, ElementApi, type NodeKey } from 'platejs';
+import {
+  type Element,
+  ElementApi,
+  type Location,
+  type NodeKey,
+  RangeApi,
+  SelectionApi,
+} from 'platejs';
 import { BaseLockPlugin } from 'platejs/lock';
-import { useIsLocked, useIsOwnLocked } from 'platejs/lock/react';
+import { LockPlugin } from 'platejs/lock/react';
 import {
   EditorRoot,
   useCreateEditor,
@@ -35,29 +42,194 @@ import { lockValue } from './values/lock-value';
 
 function LockToolbar() {
   const editor = useEditor();
-  const locked = useIsLocked();
-  const ownLocked = useIsOwnLocked();
-  const lockedCellKey = useEditorSelector(
-    (currentEditor): NodeKey | null => {
+  const lockPlugin = editor.plugin(LockPlugin);
+  const lockKeys = lockPlugin.installed
+    ? lockPlugin.shortcuts.toggle?.keys
+    : undefined;
+  const state = useEditorSelector(
+    (currentEditor) => {
       const lock = currentEditor.plugin(BaseLockPlugin);
 
-      if (!lock.installed) return null;
+      if (!lock.installed) {
+        return {
+          allCells: false,
+          allOwnLocked: false,
+          eligibleKeys: [] as NodeKey[],
+          inheritedLock: false,
+        };
+      }
 
-      return currentEditor.read((state) => {
-        const selection = state.selection();
+      const targetKeys = currentEditor.read((view) => {
+        const selection = view.selection.value();
 
-        if (!selection) return null;
+        if (!selection) return [] as NodeKey[];
 
-        const cellEntry = state.nodes.above({
-          at: selection,
-          match: (node): node is Element =>
-            ElementApi.isElement(node) &&
-            node.type === 'tableCell' &&
-            (node as { locked?: boolean }).locked === true,
+        const keys = new Set<NodeKey>();
+        const promotedCellKeys = new Set<NodeKey>();
+        const innerLockedCellKeys = new Set<NodeKey>();
+        const addBlockEntry = (
+          blockNode: Element,
+          blockPath: readonly number[]
+        ) => {
+          const blockKey = view.key(blockNode);
+          const cellEntry =
+            blockNode.type === 'tableCell'
+              ? ([blockNode, blockPath] as const)
+              : view.nodes.above({
+                  at: blockPath,
+                  match: (node): node is Element =>
+                    ElementApi.isElement(node) && node.type === 'tableCell',
+                  mode: 'lowest',
+                });
+          const cellKey = cellEntry ? view.key(cellEntry[0]) : null;
+
+          if ((blockNode as { locked?: boolean }).locked === true) {
+            if (blockKey) keys.add(blockKey);
+            if (cellKey && cellKey !== blockKey) {
+              innerLockedCellKeys.add(cellKey);
+            }
+
+            return;
+          }
+
+          if (cellEntry) {
+            const lockingAncestor = view.nodes.above({
+              at: blockPath,
+              match: (node): node is Element =>
+                ElementApi.isElement(node) &&
+                (node as { locked?: boolean }).locked === true,
+              mode: 'lowest',
+            });
+
+            if (
+              lockingAncestor &&
+              lockingAncestor[1].length > cellEntry[1].length
+            ) {
+              if (blockKey) keys.add(blockKey);
+              if (cellKey) innerLockedCellKeys.add(cellKey);
+
+              return;
+            }
+
+            if (cellKey) {
+              keys.add(cellKey);
+              promotedCellKeys.add(cellKey);
+            }
+
+            return;
+          }
+
+          if (blockKey) keys.add(blockKey);
+        };
+        const addBlock = (at: Location) => {
+          const entry = view.nodes.above({
+            at,
+            match: (node): node is Element =>
+              ElementApi.isElement(node) && view.schema.isBlock(node),
+            mode: 'lowest',
+          });
+
+          if (entry) addBlockEntry(entry[0], entry[1]);
+        };
+
+        if (SelectionApi.isGrid(selection)) {
+          const grid = view.selection.grid(selection);
+
+          if (!grid) return [] as NodeKey[];
+
+          for (const cellPath of grid.cellPaths) {
+            const entry = view.nodes.get(cellPath);
+
+            if (
+              entry &&
+              ElementApi.isElement(entry[0]) &&
+              view.schema.isBlock(entry[0])
+            ) {
+              const key = view.key(entry[0]);
+
+              if (key) keys.add(key);
+            }
+          }
+
+          return [...keys];
+        }
+
+        const selectedNodes = view.selection.nodes();
+
+        if (selectedNodes.length > 0) {
+          for (const [node, path] of selectedNodes) {
+            if (ElementApi.isElement(node) && view.schema.isBlock(node)) {
+              const key = view.key(node);
+
+              if (key) keys.add(key);
+            } else {
+              addBlock(path);
+            }
+          }
+
+          return [...keys];
+        }
+
+        const addRangeBlocks = (range: Location) => {
+          if (RangeApi.isRange(range) && RangeApi.isExpanded(range)) {
+            for (const [node, path] of view.nodes.blocks({
+              at: range,
+              mode: 'lowest',
+            })) {
+              addBlockEntry(node, path);
+            }
+          } else {
+            addBlock(range);
+          }
+        };
+
+        if (SelectionApi.isMultiRange(selection)) {
+          for (const range of selection.ranges) {
+            addRangeBlocks(range);
+          }
+        } else if (RangeApi.isRange(selection)) {
+          addRangeBlocks(selection);
+        }
+
+        for (const cellKey of innerLockedCellKeys) {
+          if (promotedCellKeys.has(cellKey)) keys.delete(cellKey);
+        }
+
+        return [...keys];
+      });
+
+      const eligibleKeys: NodeKey[] = [];
+      let inheritedCount = 0;
+
+      for (const key of targetKeys) {
+        if (lock.read.isOwnLocked(key) || !lock.read.isLocked(key)) {
+          eligibleKeys.push(key);
+        } else {
+          inheritedCount += 1;
+        }
+      }
+
+      const allOwnLocked =
+        eligibleKeys.length > 0 &&
+        eligibleKeys.every((key) => lock.read.isOwnLocked(key));
+      const allCells =
+        eligibleKeys.length > 0 &&
+        eligibleKeys.every((key) => {
+          const entry = currentEditor.read.nodes.get(key);
+
+          return (
+            entry !== undefined &&
+            ElementApi.isElement(entry[0]) &&
+            entry[0].type === 'tableCell'
+          );
         });
 
-        return cellEntry ? (state.key(cellEntry[0]) ?? null) : null;
-      });
+      return {
+        allCells,
+        allOwnLocked,
+        eligibleKeys,
+        inheritedLock: eligibleKeys.length === 0 && inheritedCount > 0,
+      };
     },
     {
       dependsOn: [
@@ -67,68 +239,60 @@ function LockToolbar() {
         'replace',
         'selection',
       ],
+      equalityFn: (left, right) =>
+        left.allCells === right.allCells &&
+        left.allOwnLocked === right.allOwnLocked &&
+        left.inheritedLock === right.inheritedLock &&
+        left.eligibleKeys.length === right.eligibleKeys.length &&
+        left.eligibleKeys.every(
+          (key, index) => key === right.eligibleKeys[index]
+        ),
     }
   );
-  const canUnlockCell = lockedCellKey !== null && !ownLocked;
-  const inheritedLock = locked && !ownLocked && !canUnlockCell;
-  const lockShortcut = useFormatShortcut()('mod+shift+l');
+  const { allCells, allOwnLocked, eligibleKeys, inheritedLock } = state;
+  const disabled = inheritedLock || eligibleKeys.length === 0;
+  const lockShortcut = useFormatShortcut()(disabled ? undefined : lockKeys);
+  const isMulti = eligibleKeys.length > 1;
+  const noun = allCells ? (isMulti ? 'cells' : 'cell') : 'block';
+  const baseLabel = inheritedLock
+    ? 'Locked by parent'
+    : allOwnLocked
+      ? `Unlock ${noun}`
+      : `Lock ${noun}`;
   const lockTooltip = inheritedLock
     ? 'Locked by parent block'
-    : canUnlockCell
-      ? 'Unlock selected cell'
-      : ownLocked
-        ? lockShortcut
-          ? `Unlock selected block (${lockShortcut.label})`
-          : 'Unlock selected block'
-        : lockShortcut
-          ? `Lock selected block (${lockShortcut.label})`
-          : 'Lock selected block';
+    : lockShortcut
+      ? `${baseLabel} (${lockShortcut.label})`
+      : baseLabel;
 
   return (
     <Toolbar className="justify-between gap-2 border-b px-2 py-1">
       <ToolbarButton
-        aria-keyshortcuts={
-          inheritedLock || canUnlockCell
-            ? undefined
-            : lockShortcut?.ariaKeyShortcuts
-        }
-        aria-label={
-          inheritedLock
-            ? 'Locked by parent'
-            : canUnlockCell
-              ? 'Unlock cell'
-              : ownLocked
-                ? 'Unlock block'
-                : 'Lock block'
-        }
-        disabled={inheritedLock}
-        pressed={ownLocked || canUnlockCell}
+        aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
+        aria-label={baseLabel}
+        disabled={disabled}
+        pressed={allOwnLocked}
         tooltip={lockTooltip}
         onClick={() => {
+          if (disabled) return;
+
           editor.update((tx) => {
-            if (canUnlockCell && lockedCellKey) {
-              tx.plugin(BaseLockPlugin).unlock({ at: lockedCellKey });
-            } else {
-              tx.plugin(BaseLockPlugin).toggle();
+            const lockTx = tx.plugin(BaseLockPlugin);
+
+            for (const key of eligibleKeys) {
+              if (allOwnLocked) lockTx.unlock({ at: key });
+              else lockTx.lock({ at: key });
             }
           });
         }}
       >
-        {canUnlockCell || ownLocked ? (
+        {allOwnLocked ? (
           <LockOpenIcon className="size-4 shrink-0" />
         ) : (
           <LockIcon className="size-4 shrink-0" />
         )}
-        <span>
-          {canUnlockCell
-            ? 'Unlock cell'
-            : ownLocked
-              ? 'Unlock block'
-              : inheritedLock
-                ? 'Locked by parent'
-                : 'Lock block'}
-        </span>
-        {!inheritedLock && !canUnlockCell && lockShortcut && (
+        <span>{baseLabel}</span>
+        {lockShortcut && (
           <kbd className="ms-1 hidden rounded border border-border/80 bg-muted/60 px-1 py-0.5 font-sans text-[10px] leading-none font-medium text-muted-foreground sm:inline-block">
             {lockShortcut.label}
           </kbd>

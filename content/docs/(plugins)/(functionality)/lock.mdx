@@ -31,7 +31,7 @@ description: Lock chosen blocks against edits, deletion, and drag while keeping 
 
 ### Installation
 
-`LockKit` installs `LockPlugin` with visual lock styling, refusal highlight pulses, and a throttled refusal toast (`createLockKit({ unlockAction: false })` hides the one-click **Unlock** button in server-governed editors). Pair it with `DndKit` and `BlockMenuKit` to get persistent lock handle indicators and **Lock block** / **Unlock block** menu controls.
+`LockKit` installs `LockPlugin` with declarative `data-locked="true"` styling, refusal highlight pulses, and a throttled refusal toast (`createLockKit({ unlockAction: false })` hides the one-click **Unlock** button in server-governed editors). Pair it with `DndKit`, `BlockMenuKit`, and `TableKit` to get persistent lock handle indicators, **Lock block** / **Unlock block** menu controls with `Mod+Shift+L` hints, and table-toolbar **Lock cell** / **Unlock cell** buttons.
 
 <ComponentSource name="lock" />
 
@@ -222,7 +222,7 @@ Headless plugin from `platejs/lock`. Declares the optional boolean `locked` prop
 
 ### `LockPlugin`
 
-React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client editors with a configurable `Mod+Shift+L` toggle shortcut (`shortcuts.toggle`). Pressing `Mod+Shift+L` inside an inherited-locked child refuses without double-locking the child.
+React plugin from `platejs/lock/react` wrapping `BaseLockPlugin` for client editors with a configurable `Mod+Shift+L` toggle shortcut (`shortcuts.toggle`). Pressing `Mod+Shift+L` inside an unlocked or own-locked table cell toggles the enclosing `tableCell` (or all selected cells in a multi-cell selection), while pressing it inside an inherited-locked child refuses without double-locking the child.
 
 ## API Reference
 

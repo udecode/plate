@@ -12,7 +12,7 @@ import {
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
 import { LockPlugin } from 'platejs/lock/react';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { useEditor } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -57,8 +57,6 @@ const LOCK_CONTENT_CLASS = [
   '[&_[data-lock-refused=true]]:duration-200',
 ].join(' ');
 
-const LOCK_SYNC_DEPENDENCIES = ['properties', 'structure', 'replace'] as const;
-
 export type LockKitOptions = Readonly<{
   /**
    * Show a one-click Unlock action button inside the lock refusal toast when
@@ -69,24 +67,6 @@ export type LockKitOptions = Readonly<{
    */
   unlockAction?: boolean;
 }>;
-
-const collectOwnLockedKeysInRoot = (
-  nodes: readonly unknown[],
-  keyOf: (node: Element) => NodeKey | null,
-  out: Set<NodeKey>
-): void => {
-  for (const node of nodes) {
-    if (!ElementApi.isElement(node)) continue;
-
-    if ((node as { locked?: boolean }).locked === true) {
-      const key = keyOf(node);
-
-      if (key) out.add(key);
-    }
-
-    collectOwnLockedKeysInRoot(node.children, keyOf, out);
-  }
-};
 
 const isInheritedSelectionRefusal = (
   editor: ReturnType<typeof useEditor>,
@@ -197,127 +177,6 @@ function LockRefusals({ unlockAction = true }: LockKitOptions) {
     typeof globalThis.setTimeout
   > | null>(null);
   const pulsedElementsRef = React.useRef<HTMLElement[]>([]);
-  const stampedElementsRef = React.useRef<Set<HTMLElement>>(new Set());
-
-  const ownLockedKeys = useEditorSelector(
-    editor,
-    (currentEditor) => {
-      const root = currentEditor.read.view.root();
-      const children = root
-        ? currentEditor.read.root(root)
-        : currentEditor.read.value().children;
-      const keys = new Set<NodeKey>();
-
-      collectOwnLockedKeysInRoot(
-        children,
-        (node) => currentEditor.key(node),
-        keys
-      );
-
-      return [...keys];
-    },
-    {
-      dependsOn: LOCK_SYNC_DEPENDENCIES,
-      equalityFn: (left, right) => {
-        if (left === right) return true;
-        if (left.length !== right.length) return false;
-
-        return left.every((key, index) => key === right[index]);
-      },
-    }
-  );
-
-  React.useLayoutEffect(() => {
-    const editable = editor.api.dom.editable();
-
-    if (!editable) {
-      for (const el of stampedElementsRef.current) {
-        el.removeAttribute('data-locked');
-      }
-      stampedElementsRef.current.clear();
-
-      return undefined;
-    }
-
-    const syncLockedAttributes = () => {
-      const lockedElements = new Set<HTMLElement>();
-
-      for (const key of ownLockedKeys) {
-        const entry = editor.read.nodes.get(key);
-
-        if (!entry || !ElementApi.isElement(entry[0])) continue;
-        if (entry[0].type === 'tableCell') continue;
-
-        const domNode = editor.api.dom.resolveDOMNode(entry[0]);
-
-        if (
-          domNode instanceof HTMLElement &&
-          editable.contains(domNode) &&
-          domNode.dataset.slot !== 'clause'
-        ) {
-          lockedElements.add(domNode);
-          if (domNode.getAttribute('data-locked') !== 'true') {
-            domNode.setAttribute('data-locked', 'true');
-          }
-        }
-      }
-
-      for (const el of stampedElementsRef.current) {
-        if (!lockedElements.has(el)) {
-          el.removeAttribute('data-locked');
-        }
-      }
-      stampedElementsRef.current = lockedElements;
-    };
-
-    syncLockedAttributes();
-
-    if (ownLockedKeys.length === 0 || typeof MutationObserver === 'undefined') {
-      return undefined;
-    }
-
-    let disposed = false;
-    let scheduled = false;
-    const observer = new MutationObserver((mutations) => {
-      let addedElement = false;
-
-      for (const mutation of mutations) {
-        for (const node of mutation.addedNodes) {
-          if (node.nodeType === 1) {
-            addedElement = true;
-            break;
-          }
-        }
-        if (addedElement) break;
-      }
-
-      if (!addedElement || scheduled) return;
-      scheduled = true;
-      queueMicrotask(() => {
-        scheduled = false;
-        if (!disposed) {
-          syncLockedAttributes();
-        }
-      });
-    });
-
-    observer.observe(editable, { childList: true, subtree: true });
-
-    return () => {
-      disposed = true;
-      observer.disconnect();
-    };
-  }, [editor, ownLockedKeys]);
-
-  React.useEffect(
-    () => () => {
-      for (const el of stampedElementsRef.current) {
-        el.removeAttribute('data-locked');
-      }
-      stampedElementsRef.current.clear();
-    },
-    []
-  );
 
   React.useEffect(() => {
     const lock = editor.plugin(BaseLockPlugin);
@@ -488,6 +347,19 @@ export const createLockKit = (options: LockKitOptions = {}) => {
 
   return [
     LockPlugin.configure({
+      inject: {
+        isBlock: true,
+        nodeProps: {
+          nodeKey: 'locked',
+          transformProps: ({ element, nodeValue }) =>
+            nodeValue === true &&
+            element &&
+            element.type !== 'tableCell' &&
+            element.type !== 'clause'
+              ? { 'data-locked': 'true' }
+              : {},
+        },
+      },
       render: {
         contentAttributes: {
           className: LOCK_CONTENT_CLASS,
