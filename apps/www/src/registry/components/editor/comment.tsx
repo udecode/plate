@@ -465,14 +465,14 @@ function CommentMessageRow({
       className={cn(index > 0 && 'mt-2.5')}
       data-comment-message={message.id}
     >
-      <div className="flex min-h-6 items-start gap-2">
+      <div className="flex min-h-6 items-start gap-1.5">
         <Avatar className="mt-0.5 size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback className="text-xs font-medium">
             {getUserInitials(user?.name)}
           </AvatarFallback>
         </Avatar>
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1 gap-y-0.5">
           <h4 className="max-w-full truncate text-sm leading-5 font-semibold">
             {user?.name ?? 'Unknown'}
           </h4>
@@ -513,7 +513,7 @@ function CommentMessageRow({
         </div>
 
         {!editing && (
-          <div className="editor-comment-actions ms-auto -me-1 flex shrink-0 items-center gap-0.5">
+          <div className="editor-comment-actions ms-auto -me-1.5 flex shrink-0 items-center">
             <DropdownMenu
               modal={false}
               open={reactionMenuOpen}

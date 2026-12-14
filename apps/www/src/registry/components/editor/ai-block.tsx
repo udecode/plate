@@ -1013,7 +1013,7 @@ export function AiBlockElement(
             >
               {isStale && (
                 <span
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/12 px-2 text-xs font-medium text-amber-800 dark:text-amber-300"
                   data-slot="ai-block-stale"
                   data-testid="ai-block-stale-badge"
                   role="status"
@@ -1025,7 +1025,7 @@ export function AiBlockElement(
               )}
               {effectiveReadOnly ? (
                 <span
-                  className="inline-flex h-10 min-h-10 max-w-full items-center rounded-md border border-border/80 bg-background px-3 text-xs text-muted-foreground sm:max-w-56 md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+                  className="inline-flex h-6 max-w-full items-center rounded-md border border-border/80 bg-background px-2 text-xs text-muted-foreground sm:max-w-56"
                   data-slot="ai-block-scope"
                 >
                   <span className="truncate">{scopeLabel}</span>
@@ -1033,7 +1033,7 @@ export function AiBlockElement(
               ) : (
                 <button
                   aria-label={`Scope: ${scopeLabel}`}
-                  className="extend-touch-target inline-flex h-10 min-h-10 max-w-full items-center rounded-md border border-border/80 bg-background px-3 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 sm:max-w-56 md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+                  className="extend-touch-target inline-flex h-6 max-w-full items-center rounded-md border border-border/80 bg-background px-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 max-md:after:-inset-y-2.5 sm:max-w-56 pointer-coarse:after:-inset-y-2.5"
                   data-slot="ai-block-scope"
                   disabled={busy}
                   title="Edit scope and prompt"
@@ -1045,10 +1045,10 @@ export function AiBlockElement(
                 </button>
               )}
               {effectiveReadOnly ? null : (
-                <div className="ms-auto flex shrink-0 items-center gap-1.5 md:gap-0.5 pointer-coarse:gap-1.5">
+                <div className="ms-auto flex shrink-0 items-center gap-1 md:gap-0.5 pointer-coarse:gap-1">
                   <Button
                     aria-label="Edit AI prompt"
-                    className="extend-touch-target size-10 min-h-10 min-w-10 rounded-md border border-border/80 bg-background text-muted-foreground md:size-7 md:min-h-0 md:min-w-0 md:border-transparent md:bg-transparent pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:border-border/80 pointer-coarse:bg-background"
+                    className="extend-touch-target size-7 rounded-md border border-border/80 bg-background text-muted-foreground md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background"
                     disabled={busy}
                     size="icon"
                     type="button"
@@ -1060,7 +1060,7 @@ export function AiBlockElement(
                   </Button>
                   {busy ? (
                     <Button
-                      className="extend-touch-target h-10 min-h-10 gap-1.5 rounded-md border border-border/80 bg-background px-3 text-xs md:h-7 md:min-h-0 md:border-transparent md:bg-transparent md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:border-border/80 pointer-coarse:bg-background pointer-coarse:px-3"
+                      className="extend-touch-target h-7 gap-1 rounded-md border border-border/80 bg-background px-2 text-xs md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background"
                       data-ai-block-action="stop"
                       size="sm"
                       type="button"
@@ -1074,7 +1074,7 @@ export function AiBlockElement(
                   ) : (
                     <Button
                       className={cn(
-                        'extend-touch-target h-10 min-h-10 gap-1.5 rounded-md border border-border/80 bg-background px-3 text-xs md:h-7 md:min-h-0 md:border-transparent md:bg-transparent md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:border-border/80 pointer-coarse:bg-background pointer-coarse:px-3',
+                        'extend-touch-target h-7 gap-1 rounded-md border border-border/80 bg-background px-2 text-xs md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background',
                         isStale &&
                           cloudSafe.allowed &&
                           'border-amber-500/30 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 md:border-transparent dark:text-amber-300 dark:hover:text-amber-200 pointer-coarse:border-amber-500/30'

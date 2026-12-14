@@ -73,7 +73,7 @@
     {
       "id": "2026-12-14-table-fade-comment-wrap-ai-scope-chip-2",
       "kind": "behavior",
-      "summary": "Wrap comment and suggestion header metadata on narrow cards so author names stay untruncated beside timestamps and `(edited)` labels.",
+      "summary": "Keep author names untruncated beside timestamps and `(edited)` labels on narrow cards by tightening header spacing and allowing metadata to wrap when needed.",
       "details": [],
       "migrationNotes": [],
       "targets": ["comment", "discussion"],
@@ -90,7 +90,7 @@
     {
       "id": "2026-12-14-table-fade-comment-wrap-ai-scope-chip-3",
       "kind": "behavior",
-      "summary": "Raise the scope chip to a `40px` touch target below `md` and on coarse pointers and open the prompt editor on click.",
+      "summary": "Match scope chip height to sibling status badges, extend touch hit areas to `>=40px` below `md` and on coarse pointers, and open the prompt editor on scope click.",
       "details": [],
       "migrationNotes": [],
       "targets": ["ai-block"],
