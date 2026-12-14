@@ -26,7 +26,7 @@ const hiddenPrePath = path.join(
 const changesetConfigPath = path.join(repoRoot, '.changeset/config.json');
 const PRERELEASE_RE = /-/u;
 
-export function readFixedPackages(root = repoRoot) {
+function readFixedPackages(root = repoRoot) {
   const configPath = path.join(root, '.changeset/config.json');
   const config = JSON.parse(readFileSync(configPath, 'utf-8'));
   const fixedGroups = Array.isArray(config.fixed) ? config.fixed : [];
@@ -43,7 +43,7 @@ export function readFixedPackages(root = repoRoot) {
   return [...new Set(packages)];
 }
 
-export function readPackageVersion(pkgName, root = repoRoot) {
+function readPackageVersion(pkgName, root = repoRoot) {
   const folder = pkgName.startsWith('@platejs/')
     ? pkgName.slice('@platejs/'.length)
     : pkgName;
@@ -84,7 +84,7 @@ export function resolveReleaseChannel({
   return 'latest';
 }
 
-export function getReleasePlan(channel) {
+function getReleasePlan(channel) {
   if (channel === 'beta') {
     return {
       build: ['pnpm', ['build']],

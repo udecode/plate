@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-export const NON_CODE_EXPORT = /\.(?:css|json)$/u;
+const NON_CODE_EXPORT = /\.(?:css|json)$/u;
 
 const readableConditions = (value) => {
   if (typeof value === 'string') return [['default', value]];

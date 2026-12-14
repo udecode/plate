@@ -13,15 +13,15 @@ import { fileURLToPath } from 'node:url';
 import { enforceBaseline, groupFindings } from './finding-baseline.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-export const KNIP_BASELINE_FILE = 'tooling/scripts/knip-baseline.json';
-export const KNIP_RULES = [
+const KNIP_BASELINE_FILE = 'tooling/scripts/knip-baseline.json';
+const KNIP_RULES = [
   'knip/unused-dep',
   'knip/unused-export',
   'knip/unused-file',
   'knip/unused-type',
 ];
 
-export function collectKnipFindings(root = REPO_ROOT) {
+function collectKnipFindings(root = REPO_ROOT) {
   const bin = path.join(root, 'node_modules/.bin/knip');
   if (!existsSync(bin)) {
     throw new Error(`knip binary not found at ${bin}; run pnpm install first.`);

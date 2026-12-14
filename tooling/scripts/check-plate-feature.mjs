@@ -31,7 +31,7 @@ const expectedHeaders = [
 const expectedPackageBoundaryHeaders = ['Contract', 'Decision', 'Evidence'];
 const scriptPath = fileURLToPath(import.meta.url);
 
-export const requiredPackageBoundaryContracts = [
+const requiredPackageBoundaryContracts = [
   'shared Plate host',
   'Plite ownership',
   'external dependency ownership',
@@ -39,7 +39,7 @@ export const requiredPackageBoundaryContracts = [
   'Oxlint coverage',
 ];
 
-export const requiredSurfaces = [
+const requiredSurfaces = [
   'API',
   'Package',
   'React adapter',

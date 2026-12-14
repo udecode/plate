@@ -141,7 +141,7 @@ async function main(args) {
   console.log(`Wrote raw release notes to ${rawFile}`);
 }
 
-export function parsePublishedPackages(publishedPackagesJson) {
+function parsePublishedPackages(publishedPackagesJson) {
   try {
     const publishedPackages = JSON.parse(publishedPackagesJson || '[]');
 
@@ -151,7 +151,7 @@ export function parsePublishedPackages(publishedPackagesJson) {
   }
 }
 
-export function getGlobalReleaseVersion(publishedPackages) {
+function getGlobalReleaseVersion(publishedPackages) {
   return publishedPackages
     .map((publishedPackage) => publishedPackage?.version)
     .filter((version) => typeof version === 'string')
@@ -159,7 +159,7 @@ export function getGlobalReleaseVersion(publishedPackages) {
     .sort(compareVersionsDesc)[0];
 }
 
-export async function getFullChangelog({
+async function getFullChangelog({
   globalReleaseTags,
   publishedPackages,
   releaseIndexFile = releaseIndexPath,
@@ -200,7 +200,7 @@ export async function getFullChangelog({
   };
 }
 
-export function getPackageChangelogUrls({
+function getPackageChangelogUrls({
   commitRef = 'main',
   publishedPackages,
   repoRootDirectory = repoRoot,
@@ -261,7 +261,7 @@ export async function getWorkspacePackages(roots = packageRoots) {
   return workspacePackages;
 }
 
-export async function generateRawReleaseNotes({
+async function generateRawReleaseNotes({
   fullChangelog,
   publishedPackages,
   workspacePackages,
@@ -314,7 +314,7 @@ export async function generateRawReleaseNotes({
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
-export function addPackageChangelogLinks(
+function addPackageChangelogLinks(
   content,
   {
     commitRef = 'main',
@@ -365,7 +365,7 @@ export function addPackageChangelogLinks(
   return output.endsWith('\n') ? output : `${output}\n`;
 }
 
-export function extractReleaseChanges(changelog, version) {
+function extractReleaseChanges(changelog, version) {
   const versionSection = extractVersionSection(changelog, version);
 
   if (!versionSection) return null;

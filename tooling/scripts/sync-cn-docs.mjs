@@ -73,7 +73,7 @@ function collectEnglishDocs(root, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   return results.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-export function readManifest(root, manifestPath = DEFAULT_MANIFEST_PATH) {
+function readManifest(root, manifestPath = DEFAULT_MANIFEST_PATH) {
   const full = path.join(root, manifestPath);
   if (!existsSync(full)) {
     return { entries: {}, model: null, version: 1 };

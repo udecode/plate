@@ -23,9 +23,9 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const STEP_LOG = 'plate-check-steps.jsonl';
-export const STEP_LOG_MAX_BYTES = 8 * 1024 * 1024;
-export const STEP_LOG_TARGET_BYTES = 4 * 1024 * 1024;
-export const STEP_LOG_TARGET_LINES = 20_000;
+const STEP_LOG_MAX_BYTES = 8 * 1024 * 1024;
+const STEP_LOG_TARGET_BYTES = 4 * 1024 * 1024;
+const STEP_LOG_TARGET_LINES = 20_000;
 export const INTERRUPTED = 'interrupted';
 const TRIM_LOCK_STALE_MS = 30_000;
 const CACHE = join('plate-check', 'v2');

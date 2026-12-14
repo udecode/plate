@@ -80,7 +80,7 @@ const unixText = (text) => (text ?? '').replace(/\r\n?/gu, '\n');
 export const markOf = (text) =>
   createHash('sha256').update(unixText(text).trim()).digest('hex').slice(0, 12);
 
-export const releaseLineFor = ({ repo, version }) =>
+const releaseLineFor = ({ repo, version }) =>
   `Fixed in [platejs@${version}](https://github.com/${repo}/releases/tag/v${version}).`;
 
 export function parseFixCommit(body) {

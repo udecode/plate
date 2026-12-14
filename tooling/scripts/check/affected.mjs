@@ -974,7 +974,7 @@ export const directPackageTestImporters = (files) => {
 const GIB = 1024 ** 3;
 const COMPACT_FAILURE_RE = /\bFAIL\b|\(fail\)|error TS\d+|Error:/u;
 
-export const getAvailableRamBytes = () => {
+const getAvailableRamBytes = () => {
   if (process.platform === 'linux') {
     try {
       const meminfo = readFileSync('/proc/meminfo', 'utf-8');

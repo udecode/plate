@@ -6,7 +6,7 @@ import path from 'node:path';
  * for Bun monorepo templates (e.g. Space) or `'.'` for flat web templates.
  * Auto-detects on disk so flat unit-test fixtures keep working unchanged.
  */
-export function templateWebSubdir(root, name) {
+function templateWebSubdir(root, name) {
   return existsSync(
     path.join(root, 'private-apps', name, 'apps', 'web', 'package.json')
   )
