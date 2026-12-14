@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.70
+
+### Patch Changes
+
+- [`1121ede`](https://github.com/udecode/plate/commit/1121ede59eeeb6d7074f86db66641ac44a2ddd61) by [@zbeyens](https://github.com/zbeyens) – Allow CSS custom properties in `DecorationAttributes.style` and strip outer decoration wrapper `style` attributes during DOM clipboard cleanup.
+
 ## 54.0.0-beta.69
 
 ### Patch Changes
