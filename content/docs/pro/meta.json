@@ -6,6 +6,7 @@
   "pages": [
     "---Overview---",
     "[Plate Pro](/docs/pro)",
+    "[Plate Business](/docs/business)",
     "[Templates](/docs/pro/templates)",
     "[Installation](/docs/pro/installation)",
     "[License](/docs/license)",
@@ -37,7 +38,6 @@
     "---Verification---",
     "[Playwright Suite](/docs/pro/slices/playwright-suite)",
     "---Plate Business---",
-    "[Plate Business](/docs/business)",
     "[Security Kernel](/docs/business/security-kernel)",
     "[Agent Security](/docs/business/agent-security)",
     "[Records Security](/docs/business/records-security)",

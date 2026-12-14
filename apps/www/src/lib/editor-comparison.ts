@@ -1,3 +1,5 @@
+import { getDocsTier } from './pricing.ts';
+
 export type EditorComparisonLocale = 'cn' | 'en';
 
 export type EditorComparisonTone = 'no' | 'paid' | 'partial' | 'yes';
@@ -21,6 +23,7 @@ export type EditorComparisonCell = {
   label: string;
   tone: EditorComparisonTone;
   note?: LocalizedText;
+  subline?: LocalizedText;
 };
 
 type EditorCells = readonly [
@@ -178,7 +181,6 @@ const CN_LABELS: Record<string, string> = {
   'MIT starter / Paid': 'MIT 模板 / 付费',
   'MPL-2.0 / Paid': 'MPL-2.0 / 付费',
   None: '无',
-  'Optional $1,490/yr': '可选 $1,490/年',
   Paid: '付费',
   'Paid add-on': '付费附加',
   'Paid kits': '付费套件',
@@ -201,7 +203,6 @@ const CN_LABELS: Record<string, string> = {
   'y-indexeddb': 'y-indexeddb',
   'Yjs / Cloud': 'Yjs / 云',
   'Yjs plugin': 'Yjs 插件',
-  'Zero PII': '零 PII',
 };
 
 export function localizeEditorComparisonLabel(
@@ -279,7 +280,10 @@ export const EDITOR_COMPARISON_GROUPS: readonly EditorComparisonGroup[] = [
         cell('paid', 'AGPL-3.0'),
       ]),
       row('hosting', { cn: '零托管与计量', en: 'Zero hosting / metering' }, [
-        cell('yes', 'Zero PII'),
+        cell('yes', 'Self-host', {
+          cn: '自托管，不按文档或席位计费。Plate 不接收用户个人数据。',
+          en: 'No document or seat metering. Plate receives no end-user personal data.',
+        }),
         cell('partial', 'Self-host / Cloud', {
           cn: '核心与 Hocuspocus 可自托管；Tiptap Cloud 按文档数与开发者席位计量',
           en: 'Core and Hocuspocus are self-hostable; Tiptap Cloud meters docs and dev seats',
@@ -651,11 +655,14 @@ export const EDITOR_PRICING_COLUMNS: ReadonlyArray<{
   id: 'hosting' | 'license' | 'metering' | 'paidEntry';
   label: LocalizedText;
 }> = [
+  { id: 'paidEntry', label: { cn: '起价', en: 'Entry price' } },
   { id: 'license', label: { cn: '开源协议', en: 'OSS license' } },
-  { id: 'paidEntry', label: { cn: '付费起价', en: 'Paid entry' } },
   { id: 'metering', label: { cn: '计量 / 席位', en: 'Metering / seats' } },
   { id: 'hosting', label: { cn: '托管', en: 'Hosting' } },
 ];
+
+const pro = getDocsTier('pro');
+const business = getDocsTier('business');
 
 export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
   {
@@ -666,10 +673,18 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
       cn: '1 个组织不限开发者与自有应用；不含 OEM/客户分发',
       en: '1 org, unlimited devs and own apps; no OEM/client redistribution',
     }),
-    paidEntry: cell('paid', 'Optional $1,490/yr', {
-      cn: 'MIT 编辑器核心免费；可选 Pro/Business 按年授权（无月付）：Pro $1,490/年（折合 $124/月），Business $4,990/年（折合 $416/月），已安装代码永久回退',
-      en: 'MIT editor core is free; optional annual Pro/Business license (no monthly plan): Pro $1,490/yr ($124/mo equiv), Business $4,990/yr ($416/mo equiv), perpetual fallback on installed code',
-    }),
+    paidEntry: {
+      label: '$0 MIT',
+      note: {
+        cn: `MIT 编辑器免费。可选 Pro ${pro.price} 和 Business ${business.price} 仅按年授权，取消后可继续使用已安装的代码。`,
+        en: `Optional annual licenses only. Pro ${pro.price}, Business ${business.price}. Keep installed code if you cancel.`,
+      },
+      subline: {
+        cn: `Pro 折合每月 $${pro.monthly} 起`,
+        en: `Pro from $${pro.monthly}/mo eq.`,
+      },
+      tone: 'yes',
+    },
   },
   {
     editor: 'tiptap',
@@ -858,6 +873,7 @@ function renderCellMarkdown(
 ) {
   const word = toneWord(value.tone, locale);
   const label = localizeEditorComparisonLabel(value.label, locale);
+  if (value.subline) return escapeCell(`${label} · ${value.subline[locale]}`);
 
   return escapeCell(label ? `${label} (${word})` : word);
 }

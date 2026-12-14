@@ -12,6 +12,7 @@ import {
   renderEditorPricingComparisonMarkdown,
   renderEditorWorkspaceComparisonMarkdown,
 } from './editor-comparison.ts';
+import { DOCS_TIER_SCOPE, DOCS_TIERS, getDocsTier } from './pricing.ts';
 import { getTemplateSpotlight, TEMPLATE_DEMOS } from './template-demos.ts';
 
 export type MarkdownChunk = {
@@ -74,6 +75,8 @@ const EDITOR_COMPARISON_TAG_REGEX =
   /<Editor(ComparisonMatrix|WorkspaceComparison|PricingComparison|MythsComparison)\b([^>]*?)\/>/g;
 const PRO_SLICE_INFO_TAG_REGEX = /<ProSliceInfo\b([^>]*?)\/>/g;
 const BUSINESS_MODULE_INFO_TAG_REGEX = /<BusinessModuleInfo\b([^>]*?)\/>/g;
+const TIER_CALLOUT_TAG_REGEX = /<TierCallout\b([^>]*?)\/>/g;
+const TIER_TABLE_TAG_REGEX = /<TierTable\s*\/>/g;
 const TEMPLATE_SPOTLIGHT_TAG_REGEX = /<TemplateSpotlight\b([^>]*?)\/>/g;
 const EDITOR_COMPARISON_RENDERERS = {
   ComparisonMatrix: renderEditorComparisonMatrixMarkdown,
@@ -445,6 +448,28 @@ export function replaceMdxPrimitives(
 
         return EDITOR_COMPARISON_RENDERERS[kind](locale);
       }
+    )
+    .replace(TIER_CALLOUT_TAG_REGEX, (_match, attributes: string) => {
+      const tier = readTagAttribute(attributes, 'tier');
+      if (tier !== 'business' && tier !== 'pro') {
+        throw new Error(`Invalid TierCallout tier: ${tier}`);
+      }
+      const { monthly, name, price } = getDocsTier(tier);
+      return [
+        `**${name}** ${price} (~$${monthly}/mo equiv., no monthly plan, excl. VAT)`,
+        DOCS_TIER_SCOPE,
+        '[View pricing](/pricing) · [Setup & install](/docs/pro/installation)',
+      ].join('\n\n');
+    })
+    .replace(TIER_TABLE_TAG_REGEX, () =>
+      [
+        '| Plan | Price | Included |',
+        '| --- | --- | --- |',
+        ...DOCS_TIERS.map(
+          ({ href, includes, name, price }) =>
+            `| [${name}](${href}) | ${price} | ${includes} |`
+        ),
+      ].join('\n')
     )
     .replace(PRO_SLICE_INFO_TAG_REGEX, (_match, attributes: string) =>
       renderProSliceInfoMarkdown(readTagAttribute(attributes, 'name'))

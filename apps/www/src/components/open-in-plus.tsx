@@ -2,17 +2,20 @@
 
 import { ArrowRightIcon } from 'lucide-react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 
 import { getLocalizedPath, useLocale } from '@/hooks/useLocale';
 import { cn } from '@/lib/utils';
 
 const i18n = {
   cn: {
+    account: '管理 API 密钥',
     explore: '探索 Plate Pro',
     pricing: '定价',
     productionReady: '生产就绪的 AI 模板、自托管部署技能与企业安全模块。',
   },
   en: {
+    account: 'Manage API keys',
     explore: 'Explore Plate Pro',
     pricing: 'Pricing',
     productionReady:
@@ -23,6 +26,10 @@ const i18n = {
 export function OpenInPlus({ className }: { className?: string }) {
   const locale = useLocale();
   const content = i18n[locale];
+  const pathname = usePathname() ?? '';
+  const commercial = /^\/(?:cn\/)?docs\/(?:pro|business)(?:\/|$)/.test(
+    pathname
+  );
 
   return (
     <div
@@ -31,13 +38,13 @@ export function OpenInPlus({ className }: { className?: string }) {
         className
       )}
     >
-      <p>{content.productionReady}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      {!commercial && <p className="mb-2">{content.productionReady}</p>}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
         <Link
           className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground"
-          href={getLocalizedPath(locale, '/docs/pro')}
+          href={getLocalizedPath(locale, commercial ? '/account' : '/docs/pro')}
         >
-          <span>{content.explore}</span>
+          <span>{commercial ? content.account : content.explore}</span>
           <ArrowRightIcon className="size-3.5 text-muted-foreground" />
         </Link>
         <span aria-hidden className="h-3 w-px bg-border" />

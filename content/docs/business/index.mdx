@@ -1,120 +1,61 @@
 ---
 title: Plate Business
-description: Enforce self-hosted server security boundaries, run 63 must-fail security canaries, and gate PRs with plate verify CI.
+description: Add 6 self-hosted security modules to Plate Pro and check your policies with 63 security canaries in CI.
 ---
 
-Plate Business includes everything in [Plate Pro](/docs/pro), plus 6 composable copy-owned TypeScript server security modules, 63 deterministic must-fail security canaries, and `plate verify` CI running inside your own infrastructure. Pricing is `$4,990/yr` annual (`$416/mo` equiv, excl. VAT, no monthly plan) for one legal entity with unlimited internal developers and own apps.
+<TierCallout tier="business" />
 
-- **Zero customer PII:** Plate never hosts production sync rooms, never inspects end-user documents, and never phones home at runtime.
-- **Composable packs:** Install only the Core `@plate-business/security-kernel` (`Space` and `Paper`), add `@plate-business/agent-security` (`Plate Agent`), or compose `@plate-business/records-security` and `@plate-business/vertical-security` as your workspace grows via `createPlateSecurity(policy, ...extensions)`.
-- **Copy-owned TypeScript:** Security modules install into `src/server/plate-security/` via `@platejs/cli sync` with Bearer auth and zero private `.npmrc` packages.
-- **Keep installed code on cancel:** Every security module copied into your codebase remains perpetually licensed if your subscription ends. See [License](/docs/license).
-- **Built on `platejs@54` beta:** Pro and Business currently build on `platejs@54` beta; minor breaking changes are possible until `54.0.0` GA, upgraded via `plate-upgrade`.
+Business includes [Plate Pro](/docs/pro). Plate Space and Paper use the core module. Plate Agent adds the agent extension. Your servers enforce access rules without sending customer documents or personal data to Plate.
 
 ## Install Business modules and skill
 
-Configure `@plate-business` in `components.json` per [Pro Installation](/docs/pro/installation), set `PLATE_API_KEY` in your environment, and sync either Core plus the extensions your app uses or all 6 modules into `src/server/plate-security/<module>/*`:
+| Module | What it does |
+| --- | --- |
+| [Security Kernel](/docs/business/security-kernel) | Enforce sharing permissions, redact content and record access in an audit log. |
+| [Agent Security](/docs/business/agent-security) | Limit what agents can read, change and send to tools. |
+| [Records Security](/docs/business/records-security) | Restrict access to rows, fields and linked records. |
+| [Vertical Security](/docs/business/vertical-security) | Apply workspace policies to publishing, imports and connected apps. |
+| [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions and metadata from PDF exports. |
+| [Security Proof](/docs/business/security-proof) | Check that your policy blocks unauthorized actions before you merge. |
+
+Start with Security Kernel (Core). Each extension and Compliance PDF requires Core. Security Proof requires all five other modules.
+
+[Set up your API key and registry](/docs/pro/installation), then sync the modules you need. This command installs all six in `src/server/plate-security/`.
 
 ```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/vertical-security @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync \
+  @plate-business/security-kernel \
+  @plate-business/agent-security \
+  @plate-business/records-security \
+  @plate-business/vertical-security \
+  @plate-business/compliance-pdf \
+  @plate-business/security-proof
 ```
 
-Then sync the `plate-security-hardening` coding-agent skill:
+Sync the `plate-security-hardening` skill for your coding agent.
 
 ```bash
-npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/business --token-env PLATE_API_KEY
+npx @platejs/cli@beta skills sync \
+  --token-env PLATE_API_KEY \
+  --registry https://api.platejs.org/skills/business
 ```
-
-| Module | Depends on | What it enforces | Docs |
-| --- | --- | --- | --- |
-| `@plate-business/security-kernel` | None (Core) | Composable `createPlateSecurity(policy, ...extensions)` kernel: `redaction`, `scoped-lens`, `raster-redaction`, `doc-share`, `comments`, `approvals`, `workspace-query`, `audit-evidence` (`queryAuditLog` and `exportAuditEvidence`), Core readiness (`assertSecurityProfileReady` and `describeSecurityProfile`), SIEM streaming (`siem`: JSONL, Datadog, Splunk HEC, OCSF), IPv4/IPv6 CIDR allowlists (`network`), separate `export-clean` entrypoint, plus shared `stores`, `ssrf`, `webhooks`, and `canonical`. Space and Paper vendor Core alone. | [Security Kernel](/docs/business/security-kernel) |
-| `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` extension covering `agent-starter`, `starter-topology`, `agent-workspace`, `agent-artifact-workspace`, `agent-composer`, `context-chips`, `agent-memory`, `agent-automations`, `deep-research`, `live-blocks`, and `mcp-apps`. Plate Agent vendors Core plus Agent. | [Agent Security](/docs/business/agent-security) |
-| `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` extension covering `records`, `relations`, `portals`, `row-automations`, `row-automation-store`, `tableio`, `enrichment`, and `workspace-schemas`. | [Records Security](/docs/business/records-security) |
-| `@plate-business/vertical-security` | `security-kernel` | `withVerticalSecurity(policy)` extension covering `governance`, `guardrails`, `docs-feed`, `print-chrome`, `deck`, `workspace-sync`, `workspace-blobs`, `playbooks`, `procedures`, `templates`, `markdown-vault`, `gitsync`, `e2ee-recovery`, `doc-audio`, `citations`, `emailpress`, `format-transfer`, `board-canvas`, `smart-chips`, `voice-compliance`, `workspace-migration`, `synced-components`, `sources`, `tabs`, `agent-access-grant`, `ai-blocks`, `ink-loop`, and vertical domain `stores`. | [Vertical Security](/docs/business/vertical-security) |
-| `@plate-business/compliance-pdf` | `security-kernel` | Zero-network `renderCompliancePdf` worker: irreversible AST and byte-level raster image-region redaction, EXIF/metadata stripping before HTML/Typst render, SSRF-hardened media inlining, JS-disabled offline Chromium/Playwright or Typst PDF/A-2b rendering, forensic watermarks, `/Info` and `/ID` metadata scrubbing, and signed SHA-256 attestations. | [Compliance PDF](/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | All 4 security packs + `compliance-pdf` | All 63 deterministic must-fail security canaries (`runPlateSecurityCanaries`) and `assertSecurityProfileReady` verifier wired into all 26 `plate verify` CI suites. | [Security Proof](/docs/business/security-proof) |
 
 ### Wire-redaction scope
 
-`SyncServerOptions.lens` enforces single-room wire-level partial-tree and sub-block text redaction for live `read`, `suggest`, and `edit` WebSocket peers with grant-transition token fencing, presence coordinate masking, and server write confinement. `SyncServerOptions.projectRead` covers read-only peers, `server.getDocument`, server-side `createSyncServerAgent`, and Compliance PDF/Markdown exports; `kernel.createSubRoomConfig(...)` remains available when counterparties require separate compartmentalized rooms.
+Use `SyncServerOptions.lens` to redact blocks or text for live readers, reviewers and editors. Use `SyncServerOptions.projectRead` for read-only peers, server reads, agents and exports. For separate counterparty rooms, see [Security Kernel](/docs/business/security-kernel).
 
 ## Four canary boundaries and `plate verify` CI
 
-`@plate-business/security-proof` ships 63 deterministic must-fail security canaries across four security categories, paired with PR-blocking `plate verify` CI. Every canary verifies both that your policy blocks the attack and that its negative control trips when the guard is removed.
+The 63 must-fail security canaries check that your policy blocks unauthorized actions. Each test must fail when its guard is missing.
 
-- **Data redaction & ACLs:** Wire-level block, heading section, document tab, comment, portal, Row Owner, and field redaction plus aggregate oracle suppression.
-- **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, design-token locks, zero-echo DLP, and non-escalation.
-- **Approvals & immutable audit:** Revision-pinned approvals, separation of duties, voting quorums, signed comparisons, ink review gates, permission-scoped Share/Remix forks, and append-only SHA-256 audit chains.
-- **Safe imports, webhooks & Compliance PDF:** Quarantined CSV/XLSX/Airtable imports, redacted Excel workbooks, SSRF-fenced webhooks, and zero-network PDF/A exports.
-- **PR-blocking verification (`plate verify`):** Deterministic CI suites with positive/negative controls, shrunk counterexamples, and SARIF output for GitHub Code Scanning.
+| Boundary | What the canaries check |
+| --- | --- |
+| Data access | Hidden blocks, comments, rows and fields stay private. |
+| AI and embedded apps | Agents and widgets stay within their permissions. |
+| Approvals and audit | Reviews apply to the right revision and audit records resist tampering. |
+| Imports and exports | Untrusted files stay isolated and exports omit redacted data. |
 
-### Complete 63-canary coverage table
-
-| # | Canary ID | Security boundary proved |
-| --- | --- | --- |
-| 1 | `wire-redaction` | Zero canary bytes in projected reads, `document.records`, cross-leaf PII, and server agents. |
-| 2 | `agent-confinement` | Agent `edit`/`decide` refusal, server lock refusal, record-set allowlist, and media URL refusal. |
-| 3 | `mutation-budgets` | Op, byte, delete-ratio, touched-block, room rate limits, and pre-clone frame limiter. |
-| 4 | `revision-pinned-approvals` | Non-decider approval refusal, single-byte drift rejection without nonce burn, and replay refusal. |
-| 5 | `immutable-audit-chain` | Atomic server commit sealing, compaction veto before append-only archival, crash reconciliation, and tamper detection. |
-| 6 | `compliance-pdf` | Zero canary bytes in decompressed `/FlateDecode` streams, SSRF blocking, 0 Chromium requests, metadata scrub, and attestation tamper detection. |
-| 7 | `multi-agent-room` | Read-only grant revocation, recursive agent trace PII/ID redaction, and separation-of-duties approval checks. |
-| 8 | `section-tab-redaction` | Live WebSocket, `getDocument`, post-commit heading-breakout wire redaction, agent nested-root isolation, and clean exports. |
-| 9 | `context-chips-command-bar` | Fail-closed denial, AST redaction before text extraction, traversal refusal, XML closing-tag escaping, and command tool allowlists. |
-| 10 | `press-redaction` | Zero-oracle redacted `/llms.txt` and `.md` feeds, Typst escaping, and CSS `@page` margin-box escaping. |
-| 11 | `procedure-enforcement` | Stop-Step refusal, revision-hash drift refusal, separation-of-duties sign-off, append-only audit chain, and Standard Webhooks SSRF/3xx refusal. |
-| 12 | `authorized-sources-backlinks` | Zero-oracle backlink redaction, opaque unavailable transclusion, cycle halt, and append-only citation drift receipts. |
-| 13 | `records-field-acl` | Row-before-column ACL redaction, zero-oracle filter/sort/group denial, formula taint defense, ledger baseline verification, and OWASP CSV neutralization. |
-| 14 | `deck-redaction` | Zero-oracle slide deck stripping speaker notes, draft and hidden slides, restricted sections, and off-frame board scratchpads. |
-| 15 | `signed-comparison-receipts` | Domain-separated signed comparison receipts rejecting stale docs, version drift, `.docx` tamper, cross-protocol replay, and self-approval. |
-| 16 | `guardrail-enforcement` | Live server write refusal (including Unicode confusable and cross-leaf evasion), comment guardrails, and pre-export zero-secret gating. |
-| 17 | `playbook-ethical-wall-and-clause-lock` | Matter isolation with zero existence oracle, clause-tag forging refusal, field-fill authority, and append-only deviation ledgers. |
-| 18 | `formal-approvals-governance` | CODEOWNERS quorum, TOCTOU drift refusal, approved-section lock enforcement, Verified TTL expiry, and 21 CFR Part 11 audit chains. |
-| 19 | `template-firewall-signing` | Boilerplate lock defense, zero-oracle clause pruning, isolated mail-merge, and signed sequential signing seals. |
-| 20 | `document-tabs-acl` | Multi-root document tab manifest cascade, tab link scrub, denied Tab 0 schema survival, sibling-tab write refusal, and zero-oracle tab feeds. |
-| 21 | `comment-governance` | Redacted-block and spanning-anchor quote filtering, internal ethical walls, actor spoofing refusal, and zero-PII append-only comment audits. |
-| 22 | `synced-component-acl-and-quorum` | Zero-oracle synced component projection, unauthorized shared-root write refusal, DAG cycle/depth guards, and signed vote receipts. |
-| 23 | `gitsync-premerge-security` | Pre-merge secret/DLP scanning with zero raw echo, visibility redaction, offline link/traversal blocking, protected-branch confinement, and signed pre-merge seals. |
-| 24 | `citation-corpus-grounding` | Corpus-grounding verification with append-only citation audit chains, fabricated-key refusal, ethical-wall isolation, and Typst directive checks. |
-| 25 | `smart-chips-oauth-isolation` | AES-256-GCM AAD tenant/viewer OAuth isolation, zero-oracle field redaction, CRDT smuggle refusal, and DNS-pinned SSRF/3xx blocking. |
-| 26 | `emailpress-paywall-and-broadcast-isolation` | RBAC and subscriber-tier paywall stripping, per-recipient HMAC RFC 8058 unsubscribe isolation, CRLF/SSRF refusal, and signed broadcast seals. |
-| 27 | `ink-loop-review-gate` | Revision-pinned handwriting execution gates with domain-separated signed receipts, separation-of-duties review, redaction isolation, and append-only audit chains. |
-| 28 | `relations-workbook-acl` | Two-world relational join/rollup non-interference, denied-column rollup refusal, server-side multi-sheet workbook verification, and domain-separated attestation receipts. |
-| 29 | `records-aggregate-oracle` | Contributor-level small-bucket suppression, dominance protection, complementary pivot suppression with margin withholding, and zero-oracle aggregate queries. |
-| 30 | `table-portals-row-owner-acl` | Two-world Row Owner wire non-interference, cell-condition transitions, transition-level approval separation of duties, hard schema lock, admin-only View As fencing, conditional intake anti-spoofing, and domain-separated mutation receipts. |
-| 31 | `row-automation-policy` | Separation-of-duties row-approval locks (blocking self/agent approval and Admin overrides), loop/hop caps, Update Request field firewall and projection redaction, SSRF-fenced signed webhooks, and signed append-only audit chain verification. |
-| 32 | `table-io-quarantine-and-redacted-xlsx` | Quarantined `.csv`/`.xlsx`/Airtable imports (ZIP-bomb, XXE, external-rel, zero-echo DLP block/redact, column/PK/replace/schema-evolution ACLs), two-world byte-identical redacted multi-sheet `.xlsx` exports with formula/DDE neutralization, and domain-separated import/export receipts. |
-| 33 | `board-overlay-isolation` | Per-viewer board agent overlay projection with zero hidden-frame existence oracles, actor-bound and XSS-safe overlay publication, and server write locks on restricted board frames, member moves, and bound arrows. |
-| 34 | `agent-composer-security` | Reserved skill denial on raw context expansion, server-side skill and command tool allowlist intersection, zero-echo full-egress DLP across slots, raw paste, and voice cleanup, and tamper-evident steer receipts. |
-| 35 | `agent-workspace-trust-kernel` | Fail-closed Managed Workspace Policy, agent-scoped server write caps, mandatory token replay checks, zero-oracle context Spotlighting, unconditional secret-taint egress denial, child-agent non-escalation, and hash-chained append-only workspace receipts. |
-| 36 | `agent-starter-trust-boundary` | Cross-tenant thread/artifact/sync isolation, server-derived questionnaire and WebMCP suggest-only enforcement, zero-echo prompt/attachment DLP across all channels, deploy topology allowlists, and tamper-evident handoff seals. |
-| 37 | `agent-artifact-workspace-security` | Server section locks (edit, reorder, heading split, nested roots, rewind), non-escalatable Managed Policy permission caps, two-world byte-identical zero-oracle share redaction, and domain-separated append-only checkpoint and rollback receipts. |
-| 38 | `mcp-apps-security` | Organization no-loosening CSP allowlists and blocklists, template pinning, opaque iframe sandbox enforcement, server-side app-visibility and cross-server tool-call firewalling, safe link opening, Spotlighting on widget context updates, and signed append-only RPC audit receipts. |
-| 39 | `live-blocks-security` | Fail-closed server catalog, post-resolution URL and formula admission across main and nested roots, propose-only agent confinement, two-world byte-identical live block and record-meta redaction, and domain-separated append-only action receipts. |
-| 40 | `artifact-ux-share-remix-security` | Closed-enum server design-token and target locks, propose-only direct-write smuggling defense, two-world byte-identical Share and Remix projection preserving only visible-block design tokens while stripping author comments and pins, and domain-separated append-only fork receipts. |
-| 41 | `raster-image-region-redaction` | Pure-TypeScript PNG pixel burning inside normalized bounding boxes, EXIF/tEXt/iTXt/zTXt/iCCP metadata chunk stripping, non-recoverability in decompressed PDF Image XObjects, fail-closed stripping of unburnable formats and invalid bounds, and clean export redaction. |
-| 42 | `smart-chips-writeback-acl-and-pinning` | Fail-closed `*.my.salesforce.com` My Domain hostname pinning, per-viewer `canWriteSmartChipAction` and `edit`-grant write-back ACLs, `If-Match` optimistic locking conflicts, idempotent replay without double mutation, and append-only-backed signed write-back audit receipts. |
-| 43 | `typst-pdf-real-compilation` | Deterministic SHA-256 Typst WASM font-asset preloading and missing-glyph fail-closed checks, real Typst PDF/A-2b compilation, byte-level decompressed text and `/Info`/XMP zero-leak inspection with preserved conformance tags, and signed attestation tamper rejection. |
-| 44 | `workspace-shape-and-e2ee-key-epoch` | Fail-closed multi-doc Workspace Shape ACL filtering with byte-identical denied-vs-absent summary and backlink stripping, atomic multi-doc agent branch write-set intersection, E2EE `KeyEpochRecord` chain/revocation/anti-rollback and stale-epoch refusal, zero-plaintext-at-rest envelope inspection, and signed append-only audit receipts. |
-| 45 | `markdown-vault-cloudsafe-and-authority-lock` | Fail-closed Markdown vault `CloudSafe` YAML/TOML frontmatter egress (`private: true`, `cloudSafe: false`, `ai: false`, and malformed/ambiguous frontmatter with zero existence oracle on private paths), `FolderAuthorityLock` lease-token fencing and foreign-sync double-coverage refusal, byte-identical denied-vs-absent `[[wikilink]]`/`![[embed]]` ACL redaction, and signed append-only audit receipts. |
-| 46 | `workspace-branch-inbox-and-refactor-locks` | Server-authoritative `CloudSafe`, whole-document lock, rooted locked-block (`children`, `childRoots`, and sibling order), and `maxRefactorReplacements` branch commit gates, fenced TTL refactor locks across both workspace-server and room admission hooks, two-world byte-identical cross-document comment projection, and signed append-only audit receipts. |
-| 47 | `workspace-query-fts-acl-and-cursor-isolation` | Fail-closed per-viewer and per-tenant FTS5/JSON1 query authorization and two-world byte-identical search hit projection (stripping denied snippets, BM25 IDF drift, and raw counts), signed tenant/grant/epoch-pinned keyset cursor verification with post-revocation stale-epoch cache refusal, zero-oracle aggregate `k`-anonymity/dominance/filter guards, and signed append-only audit receipts. |
-| 48 | `voice-compliance-consent-pii-and-zero-audio` | Fail-closed two-party and HIPAA recording consent gates (blocking unconsented capture and room admission), destination BAA verification, two-world byte-identical pre-egress PII and speaker-identity redaction, authoritative zero-audio TTL purge verification, and signed append-only provenance receipts. |
-| 49 | `workspace-schemas-lock-redaction-and-formula-sandbox` | Server-authoritative supertag schema admission locks across sync and workspace hooks (blocking locked-field edits and locked-tag removal), two-world byte-identical document/`.base`/FTS5 field redaction and `CloudSafe` exclusion, bounded `/=` formula sandboxing with non-interference, and signed append-only audit receipts for `/button` actions. |
-| 50 | `e2ee-recovery-escrow-revocation-and-opacity` | M-of-N distinct-key trustee escrow enforcement with separation-of-duties non-self-approval on release and device revocation, signed append-only audit receipts, and Ed25519-signed `.platevault.enc` archive zero-plaintext opacity and monotonic anti-rollback checks. |
-| 51 | `workspace-migration-quarantine-dlp-and-cloudsafe` | Fail-closed batch migration quarantine (ZIP bomb, path traversal, XML XXE, `.docx` remote template and VBA macro refusal), zero-echo DLP-to-`CloudSafe` auto-tagging verified against the strict frontmatter parser, derived-artifact privacy inheritance, SSRF-fenced remote media re-hosting, and signed append-only migration receipts with anti-replay. |
-| 52 | `workspace-ai-agent-access-grant-and-scheduled-non-escalation` | Share-modal per-page agent access conflict-safe settings updates and grantor ACL (`Who can grant agents access`), org non-loosening, anti-self-grant, live sync admission per-page grant checks, scheduled AI task creator/page/instruction-drift non-escalation, zero-oracle `@`/instructions/skills compilation, and signed append-only receipts. |
-| 53 | `enrichment-firewall-and-linked-view-redaction` | `EnrichmentFirewall` column-ACL and transitive derived-column prompt scoping, full-spec trusted prompt matching, pre-egress PII scrubbing and `CloudSafe` external LLM blocking, durable atomic spend and row caps, redact-first multi-source Linked View, Conditional color, Map, and Dashboard non-interference, and signed append-only enrichment receipts with anti-replay. |
-| 54 | `workspace-blobs-acl-quarantine-and-worm-gc` | Fail-closed tenant, workspace, and document ACL binding on `blob:<sha256>` reads, writes, and sync with two-world byte-identical `unavailable` responses blocking cross-tenant SHA-256 dedup existence oracles, upload quarantine (magic bytes, active SVG/HTML/script/PDF-JS refusal, chunk/manifest caps, zero-echo DLP), E2EE `kind: 'blob'` opacity verification, legal-hold/append-only/grace-floor/coverage-safe GC authorization, and signed append-only receipts. |
-| 55 | `ai-block-prompt-injection-and-cloudsafe-egress` | AI Block CloudSafe egress block, prompt-injection drift guard, audience exfiltration firewall, direct-write guard, and signed append-only receipts. |
-| 56 | `doc-share-commenter-fence-link-expiry-and-export-gate` | Stale-grant Commenter suggest-only server admission fencing, active guest session eviction and Viewer read invalidation on link revocation, server export blocking across clean exports and Two-Doc Compare, comment-task validation preserving sibling thread metadata, permission-scoped Named Version History and restore ACLs, and signed append-only receipts. |
-| 57 | `scoped-writer-lens-sync-redaction` | Single-room live `suggest` and `edit` wire-level `EditorLens` partial-tree and sub-block `text.mask` redaction, silent hidden commits, grant-transition token fencing, presence coordinate masking, server write confinement, and signed append-only receipts. |
-| 58 | `print-chrome-classification-watermark-and-line-seal` | Print Chrome server admission classification header and footer locks, first-page and odd-even root protection, locked legal line numbers, viewer-stamped watermarks, redacted caption and cross-reference consistency, and signed append-only receipts. |
-| 59 | `format-transfer-canary-bleed-and-org-block-lock` | Structure-only style transfer isolation, permission-scoped `CloudSafe` exemplar gating, raw and encoded exemplar canary-bleed diff blocking, org building-block and dropdown preset separation-of-duties locks, preset-bound chip admission integrity, job-bound suggest-only transfer fencing, and signed append-only receipts. |
-| 60 | `doc-audio-redaction-cache-cloudsafe-and-receipt` | Pre-TTS document redaction and tab-ACL projection forcing accepted-only speech, live re-projection on cached audio and VTT reads preventing post-revocation poisoning, pre-projection `CloudSafe` egress refusal, audio-button schema locking with zero-oracle scrubbing, and signed append-only receipts. |
-| 61 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | Taint-tracked anti-poisoning blocking untrusted tool/web/document memory writes without single-use human confirmation, strict Project and Tenant isolation with SyncServer admission fencing, project-less Incognito zero-persistence proofs, pre-write `CloudSafe`/PII scrubbing, and salted two-phase GDPR forget with signed append-only receipts. |
-| 62 | `agent-automations-firewall` | Mandatory server Always Ask pause with signed single-use human resume tokens, non-loosening org policy clamping, fire-time creator ACL and connector scope rechecks, skill instruction-drift locks, secret-in-arguments refusal, suggest-only server admission, and signed append-only audit logs. |
-| 63 | `deep-research-egress-firewall` | Domain allowlists and per-hop SSRF/DNS-rebinding blocking, secret-taint egress gating, prompt-injection spotlighting, snippet-verified citations, suggest-only server admission, and signed append-only audit logs. |
+[See all 63 canaries](/docs/business/security-proof#complete-63-canary-coverage-table) and the limits of each check.
 
 ## `plate verify` CI and GitHub Action
 
@@ -123,14 +64,6 @@ Run `plate verify` locally or inside any CI runner using your Business API key (
 ```bash
 PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox
 ```
-
-Supported suites and outputs:
-
-- `--suite`: Run default suites (`editor`, `sync-security`, `ai-sandbox`) or opt-in domain suites such as `doc-share`, `print-chrome`, `doc-audio`, `agent-memory`, `agent-automations`, and `deep-research` (see [Plate Verify CI](/docs/business/verify) for all 26 suites).
-- `--format`: `text`, `json`, or `sarif` (uploads directly to GitHub Code Scanning).
-- `--baseline <path>`, `--init-baseline`, `--update-baseline`: Pin known findings and block regressions on every PR.
-- `--seed <int>`, `--replay <file>`, `--emit-test <dir>`: Deterministically replay shrunk counterexamples and emit regression tests.
-- **Exit codes:** `0` pass, `1` security or baseline finding, `2` configuration, loader, license, or inconclusive positive-control error.
 
 ### GitHub Actions (`udecode/plate-verify-action@v1`)
 
@@ -164,10 +97,10 @@ jobs:
 
 ## B2B Trust & Procurement
 
-- **Zero customer PII leaves buyer infrastructure:** Plate provides self-hosted TypeScript modules and local CI execution. End-user documents, OAuth tokens, audit chains, and PDF exports never pass through Plate servers.
-- **Self-hosted architecture:** Deploy on Cloudflare Workers/DO/D1, Vercel with a sync sidecar, or private VPC/Postgres infrastructure with no outbound license telemetry at runtime.
-- **EU VAT and invoicing:** Commercial subscriptions are billed by **UDECODE SRL** (`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`, VAT `BE0775.660.203`). Stripe checkout supports company VAT IDs and EU reverse-charge invoicing. Annual invoices, POs, custom DPAs, and async Enterprise / OEM contracts (`Custom`, no sales calls) are available via `zbeyens@udecode.dev`.
-- **Founding Plus 20% loyalty discount:** Founding Plus lifetime buyers automatically receive a 20% discount when upgrading to Plate Business.
-- **Security tooling disclaimer:** `@plate-business/*` modules, Compliance PDF tooling, and `plate verify` CI are self-hosted engineering tools. They are not legal advice, a HIPAA BAA, or regulatory certification.
+- **Hosting.** Run on Cloudflare, Vercel with a sync server, or a private network with Postgres. Plate collects no runtime license telemetry.
+- **Billing.** UDECODE SRL, Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium. VAT BE0775.660.203. Stripe supports company VAT IDs and EU reverse-charge invoices.
+- **Procurement.** Email [zbeyens@udecode.dev](mailto:zbeyens@udecode.dev) for purchase orders, annual invoices, data processing agreements or custom Enterprise and OEM terms. We handle requests by email with no sales calls.
+- **Founding Plus.** Lifetime buyers get 20% off when upgrading to Business.
+- **Scope.** These tools provide engineering checks only. They do not provide legal advice, a HIPAA BAA or regulatory certification.
 
-Review [License](/docs/license), [Terms of Service](/terms), [Privacy Policy](/privacy), [Security](/security), and [Pricing](/pricing), or manage API keys and org seats at [/account](/account).
+Review the [License](/docs/license), [Terms of Service](/terms), [Privacy Policy](/privacy), [Security](/security) and [Pricing](/pricing), or [manage API keys and seats](/account).

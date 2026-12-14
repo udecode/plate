@@ -457,17 +457,25 @@ export function EditorPricingComparison({
                 >
                   {getEditorName(row.editor)}
                 </th>
-                {EDITOR_PRICING_COLUMNS.map((column) => (
-                  <td
-                    key={column.id}
-                    className={cn(
-                      'px-3 py-2.5',
-                      !last && 'border-b border-border/60'
-                    )}
-                  >
-                    <StatusPill locale={locale} value={row[column.id]} />
-                  </td>
-                ))}
+                {EDITOR_PRICING_COLUMNS.map(({ id }) => {
+                  const value = row[id];
+                  return (
+                    <td
+                      key={id}
+                      className={cn(
+                        'px-3 py-2.5',
+                        !last && 'border-b border-border/60'
+                      )}
+                    >
+                      <StatusPill locale={locale} value={value} />
+                      {value.subline && (
+                        <span className="mt-1 block text-xs whitespace-nowrap text-muted-foreground">
+                          {value.subline[locale]}
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             );
           })}

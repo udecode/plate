@@ -15,7 +15,7 @@ import {
   PRO_SLICE_COUNT,
   PRO_SLICES,
   type ProSliceOutcome,
-} from '@/app/(app)/account/account-catalog';
+} from '../app/(app)/account/account-catalog.ts';
 
 export {
   BUSINESS_CANARY_COUNT,
@@ -365,6 +365,41 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     priceLabel: 'Custom',
   },
 ];
+
+export function getDocsTier(id: 'business' | 'free' | 'pro') {
+  const tier = PRICING_TIERS.find((item) => item.id === id);
+  if (!tier || tier.annualPriceUsd === null) {
+    throw new Error(`Missing annual price for ${id}`);
+  }
+
+  return {
+    badge: tier.badge,
+    monthly: Math.round(tier.annualPriceUsd / 12),
+    name: id === 'free' ? 'Free (MIT)' : `Plate ${tier.name}`,
+    price: tier.priceLabel,
+  };
+}
+
+export const DOCS_TIERS = [
+  {
+    ...getDocsTier('free'),
+    href: '/docs/installation',
+    includes: 'Editor, plugins, UI kits, AI, collaboration and DOCX.',
+  },
+  {
+    ...getDocsTier('pro'),
+    href: '/docs/pro',
+    includes: `Plate Space, Paper, Plate Agent, ${PRO_SLICE_COUNT} modules and ${PRO_SKILL_COUNT} deploy and upgrade skills.`,
+  },
+  {
+    ...getDocsTier('business'),
+    href: '/docs/business',
+    includes: `Everything in Pro plus ${BUSINESS_MODULE_COUNT} self-hosted security modules and ${BUSINESS_CANARY_COUNT} security checks in CI.`,
+  },
+] as const;
+
+export const DOCS_TIER_SCOPE =
+  '1 org, unlimited internal developers and own apps · Keep installed code · platejs@54 beta';
 
 export const PRO_SLICE_GROUPS = (
   ['workspace', 'collaboration', 'governance', 'publishing'] as const

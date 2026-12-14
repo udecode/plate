@@ -50,6 +50,7 @@ import { ComponentExample } from './component-example';
 import { ComponentPreview } from './component-preview';
 import { ComponentSource } from './component-source';
 import { QuickstartPrompt } from './copy-prompt-dialog';
+import { TierCallout, TierTable } from './docs-tiers';
 import { FrameworkDocs } from './framework-docs';
 import { Link } from './link';
 import { PackageInfo } from './package-info';
@@ -161,6 +162,8 @@ export const mdxComponents = {
   td: Typography.TD,
   TemplateSpotlight,
   th: Typography.TH,
+  TierCallout,
+  TierTable,
   tr: Typography.TR,
   TypeTable,
   ul: Typography.UL,

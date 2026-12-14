@@ -13,6 +13,9 @@ import {
 import { CopyButton } from '@/components/copy-button';
 import { LabelPill } from '@/components/label-pill';
 import { getLocalizedPath, useLocale } from '@/hooks/useLocale';
+import { cn } from '@/lib/utils';
+
+import styles from './docs-tiers.module.css';
 
 const COPY = {
   cn: {
@@ -114,7 +117,10 @@ function CommercialInfoCard({
 
   return (
     <div
-      className="my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm"
+      className={cn(
+        'my-6 overflow-hidden rounded-xl border border-border/70 bg-card/50 text-sm',
+        packageName === '@plate-business/security-proof' && styles.securityProof
+      )}
       data-slot="commercial-doc-info"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/70 px-4 py-2.5">

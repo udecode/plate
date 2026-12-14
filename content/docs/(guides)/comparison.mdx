@@ -6,13 +6,9 @@ docs:
     title: Pricing
 ---
 
-Pick an editor by framework, document format, UI ownership, license, and hosting boundary. This guide compares Plate against eight npm and commercial rich-text editors, using package manifests, open-source licenses, and vendor pricing pages checked on December 6, 2026.
-
-For large-document mount and typing benchmarks, see [Performance](/docs/performance). For Plate's tiers and machine-readable pricing, see [Pricing](/pricing) or `/pricing.md`.
-
 ## Feature matrix
 
-Green means MIT or included, amber means partial or build it yourself, and rose means a paid add-on, metered plan, or copyleft license. Hover a dotted label for detail. Local-first storage, end-to-end encryption, and multi-document workspace subsystems sit in [Local-first and multi-document workspace](#local-first-and-multi-document-workspace) below.
+Filter by editor type, then hover dotted labels for details. See [workspace features](#local-first-and-multi-document-workspace) and [performance benchmarks](/docs/performance).
 
 <EditorComparisonMatrix />
 
@@ -71,7 +67,15 @@ For DOCX details, see [DOCX](/docs/docx) and [Pagination](/docs/pagination).
 
 ## Pro and Business
 
-Every Plate package, plugin, codec, sync server, local-first workspace module, and copied shadcn UI kit stays MIT. Plate v54 (`platejs@54`), Pro, and Business currently build on `platejs@54` beta (minor breaking changes are possible until `54.0.0` GA; keep customized apps current with `plate-upgrade`). Paid tiers use annual-only licensing (no monthly plan, excl. VAT), 1 org scope (unlimited developers and own apps; no OEM/client redistribution), and perpetual fallback on installed code upon ordinary cancel. Plate Pro (`$1,490/yr`, `$124/mo` equiv) adds 3 web app templates (`Plate Space`, `Paper`, and `Plate Agent`, plus Early preview Electron desktop and Expo mobile companions in the Space monorepo), 20 copy-owned `@plate-pro/*` modules, and 4 deploy and upgrade skills. Plate Business (`$4,990/yr`, `$416/mo` equiv) adds 6 self-hosted `@plate-business/*` modules (4 composable security packs, Compliance PDF, and Security Proof) and `plate verify` CI with 63 must-fail security canaries, with zero customer PII sent to Plate. Enterprise / OEM (`Custom`) covers multi-entity licensing, OEM redistribution, and custom compliance terms asynchronously by email with no sales calls. See [Pricing](/pricing).
+Start with the MIT editor in a shadcn project.
+
+```bash
+npx shadcn@latest add @plate/editor-basic
+```
+
+<TierTable />
+
+Pro and Business bill annually per organization, excluding VAT. You keep installed code if you cancel. [Compare plans](/pricing) for license terms and custom OEM pricing.
 
 ## Sources
 
