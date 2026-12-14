@@ -18,7 +18,7 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const EXAMPLES_DIR = 'apps/www/src/registry/examples';
 const PREVIEWS_DIR = 'apps/www/src/previews';
 const ACCOUNT_CATALOG_FILE =
-  'apps/www/src/app/(app)/account/account-catalog.ts';
+  'apps/www/src/app/(app)/account/account-catalog-pro.ts';
 export const BLOCKS_CATALOG_FILE =
   'apps/www/src/app/(app)/blocks/blocks-catalog.ts';
 const CONTENT_DOCS_DIR = 'content/docs';

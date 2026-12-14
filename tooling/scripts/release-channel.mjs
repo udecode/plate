@@ -70,6 +70,8 @@ export function resolveReleaseChannel(root = DEFAULT_ROOT) {
 const BUYER_SINGLE_FILES = [
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/app/(app)/account/account-catalog.ts',
+  'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+  'apps/www/src/app/(app)/account/account-catalog-business.ts',
 ];
 
 const BUYER_SCANNED_DIRS = [

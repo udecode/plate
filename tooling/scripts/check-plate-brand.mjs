@@ -96,6 +96,7 @@ const isPrelaunchGuardedSurface = (file) =>
     file === 'apps/www/src/app/cn/page.tsx' ||
     file === 'apps/www/src/lib/pricing.ts' ||
     file === 'apps/www/src/lib/editor-comparison.ts' ||
+    file === 'apps/www/src/lib/editor-comparison-data.ts' ||
     file === 'content/docs/(guides)/comparison.mdx' ||
     file === 'skills/plate/references/pricing.md' ||
     file.startsWith('apps/www/src/app/(app)/_components/') ||
@@ -123,6 +124,7 @@ const V2_ONLY_FILES = new Set([
   'apps/www/src/app/(app)/privacy/page.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
+  'apps/www/src/lib/editor-comparison-data.ts',
   'apps/www/src/lib/setup-prompts.ts',
   'content/docs/meta.json',
   'skills/plate/SKILL.md',
@@ -136,6 +138,7 @@ const SINGLE_FILES = [
   'apps/www/src/app/(app)/privacy/page.tsx',
   'apps/www/src/lib/docs-markdown.ts',
   'apps/www/src/lib/editor-comparison.ts',
+  'apps/www/src/lib/editor-comparison-data.ts',
   'apps/www/src/lib/pricing.ts',
   'apps/www/src/lib/setup-prompts.ts',
   'content/docs/meta.json',
