@@ -303,6 +303,10 @@ const isPlainSelectionTree = (
     if (!entries) return false;
 
     for (const [field, item] of entries) {
+      if (item === undefined) {
+        if (!allowUndefined) return false;
+        continue;
+      }
       if (
         !isPlainSelectionTree(item, seen, allowUndefined && field !== 'marks')
       ) {

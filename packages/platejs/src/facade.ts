@@ -263,7 +263,14 @@ export const readWeakMapAttachedRecords = (
   const proto = Object.getPrototypeOf(value);
 
   if (proto !== Object.prototype && proto !== null) return undefined;
-  if (Object.hasOwn(value, 'records')) return undefined;
+  const descriptor = Object.getOwnPropertyDescriptor(value, 'records');
+
+  if (
+    descriptor !== undefined &&
+    (descriptor.get !== undefined || descriptor.value !== undefined)
+  ) {
+    return undefined;
+  }
 
   const store = getValueRecords(value);
   const sets = Object.keys(store);
