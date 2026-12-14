@@ -356,6 +356,8 @@ export function DatabaseElement(
         onCopy={stopClipboard}
         onCut={stopClipboard}
         onKeyDown={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) return;
+
           event.stopPropagation();
 
           const mod = event.metaKey || event.ctrlKey;
@@ -365,8 +367,7 @@ export function DatabaseElement(
             isComposingKeyEvent(event) ||
             isTyping(event.target) ||
             (event.target instanceof Element &&
-              event.target.closest('[role="menu"]')) ||
-            !event.currentTarget.contains(event.target as Node)
+              event.target.closest('[role="menu"]'))
           ) {
             return;
           }

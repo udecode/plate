@@ -11,22 +11,14 @@ import type {
   OptionColor,
   ViewConfigPatch,
 } from 'platejs/database';
-import {
-  type MouseEvent as ReactMouseEvent,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type MouseEvent as ReactMouseEvent, useRef, useState } from 'react';
 
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import {
   FloatingPopover,
   FloatingPopoverAnchor,
+  FloatingPopoverContent,
+  FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
 
 import { OPTION_DOT_CLASSES } from './database-cell';
@@ -251,7 +243,6 @@ export function DatabaseCalendar({
   const [revealedEditId, setRevealedEditId] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const lastPointerTargetRef = useRef<Element | null>(null);
   const activeMenuRow = rowMenu
     ? (rows.find((row) => row.id === rowMenu.rowId) ?? null)
     : null;
@@ -259,24 +250,6 @@ export function DatabaseCalendar({
     edit && rowMenu && activeMenuRow
       ? { ...rowMenu, row: activeMenuRow }
       : null;
-
-  useEffect(() => {
-    if (openOverflowDay === null) return undefined;
-
-    const recordTarget = (event: PointerEvent) => {
-      lastPointerTargetRef.current =
-        event.target instanceof Element ? event.target : null;
-    };
-
-    document.addEventListener('pointerdown', recordTarget, { capture: true });
-
-    return () => {
-      document.removeEventListener('pointerdown', recordTarget, {
-        capture: true,
-      });
-      lastPointerTargetRef.current = null;
-    };
-  }, [openOverflowDay]);
 
   const duplicateRow = async (rowId: string) => {
     if (!edit) return;
@@ -531,42 +504,34 @@ export function DatabaseCalendar({
                   />
                 ))}
                 {events.length > MAX_CHIPS && (
-                  <Popover
+                  <FloatingPopover
+                    isInside={(target) =>
+                      target.closest('[role="menu"]') !== null
+                    }
                     onOpenChange={(open) => {
                       if (open) {
                         setOpenOverflowDay(key);
                         return;
                       }
-                      if (activeRowMenu) {
-                        const target = lastPointerTargetRef.current;
-                        const insideRowMenu = target
-                          ? target.closest(
-                              '[role="menu"], [data-chip-menu]'
-                            ) !== null
-                          : document.activeElement?.closest('[role="menu"]') !==
-                            null;
-
-                        if (insideRowMenu) return;
-                        setRowMenu(null);
-                      }
+                      setRowMenu(null);
                       setOpenOverflowDay((current) =>
                         current === key ? null : current
                       );
                     }}
                     open={openOverflowDay === key}
                   >
-                    <PopoverTrigger asChild>
+                    <FloatingPopoverTrigger>
                       <button
                         className="rounded px-1 text-left text-xs text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
                         type="button"
                       >
                         {`+${events.length - MAX_CHIPS} more`}
                       </button>
-                    </PopoverTrigger>
-                    <PopoverContent
+                    </FloatingPopoverTrigger>
+                    <FloatingPopoverContent
                       align="start"
                       className={cn('w-56 space-y-0.5 p-1.5', NO_MOTION)}
-                      onKeyDown={(event) => event.stopPropagation()}
+                      data-slot="popover-content"
                     >
                       <p className="px-1 pb-1 text-xs text-muted-foreground tabular-nums">
                         {parseDayKey(key).toDateString()}
@@ -583,8 +548,8 @@ export function DatabaseCalendar({
                           {...chipMenuProps(row)}
                         />
                       ))}
-                    </PopoverContent>
-                  </Popover>
+                    </FloatingPopoverContent>
+                  </FloatingPopover>
                 )}
               </div>
             );
@@ -655,7 +620,10 @@ export function DatabaseCalendar({
                   target.focus({ preventScroll: true });
                 }
               }}
-              openPage={openPage}
+              openPage={(pageId) => {
+                setOpenOverflowDay(null);
+                openPage(pageId);
+              }}
               row={activeRowMenu.row}
             />
           )}

@@ -158,6 +158,34 @@ function isNodeContained(
   return target instanceof NodeClass && container.contains(target);
 }
 
+const INTERACTIVE_CHILD_LAYER_SELECTOR =
+  '[role="menu"], [role="listbox"], [role="alertdialog"]';
+
+function hasOtherInteractiveOverlay(
+  doc: Document,
+  floatingEl: Element | null,
+  anchorEl: Element | null
+) {
+  const isAncestorOverlay = (overlay: Element) =>
+    !!anchorEl && isNodeContained(overlay, anchorEl);
+
+  return (
+    Array.from(doc.querySelectorAll(INTERACTIVE_CHILD_LAYER_SELECTOR)).some(
+      (layer) =>
+        layer !== floatingEl &&
+        !layer.hasAttribute('hidden') &&
+        !isAncestorOverlay(layer)
+    ) ||
+    Array.from(doc.querySelectorAll('[role="dialog"]')).some(
+      (dialog) =>
+        dialog !== floatingEl &&
+        !dialog.hasAttribute('hidden') &&
+        !isNodeContained(floatingEl, dialog) &&
+        !isAncestorOverlay(dialog)
+    )
+  );
+}
+
 function getTransformOrigin(placedSide: string, placedAlign: string) {
   const along =
     placedAlign === 'start' ? '0%' : placedAlign === 'end' ? '100%' : '50%';
@@ -533,9 +561,9 @@ export function FloatingPopover({
       // only when our React tree or another interactive overlay handled it.
       if (event.defaultPrevented) {
         const targetElement = resolveTargetElement(event.target);
-        const childLayerSelector =
-          '[role="menu"], [role="listbox"], [role="alertdialog"]';
-        const targetChildLayer = targetElement?.closest(childLayerSelector);
+        const targetChildLayer = targetElement?.closest(
+          INTERACTIVE_CHILD_LAYER_SELECTOR
+        );
         const targetDialog = targetElement?.closest('[role="dialog"]');
         const anchorElement = resolveAnchorElement(
           livePropsRef.current.anchor,
@@ -548,17 +576,11 @@ export function FloatingPopover({
           (!!targetDialog &&
             !isNodeContained(floatingRef.current, targetElement) &&
             !isAncestorOverlay(targetDialog));
-        const otherOverlayOpen =
-          Array.from(doc.querySelectorAll(childLayerSelector)).some(
-            (layer) =>
-              layer !== floatingRef.current && !isAncestorOverlay(layer)
-          ) ||
-          Array.from(doc.querySelectorAll('[role="dialog"]')).some(
-            (dialog) =>
-              dialog !== floatingRef.current &&
-              !isNodeContained(floatingRef.current, dialog) &&
-              !isAncestorOverlay(dialog)
-          );
+        const otherOverlayOpen = hasOtherInteractiveOverlay(
+          doc,
+          floatingRef.current,
+          anchorElement
+        );
 
         if (preventedInReactTree || inChildLayer || otherOverlayOpen) return;
       }
@@ -668,19 +690,36 @@ export function FloatingPopover({
         }
 
         // Handle Escape in React bubble phase (after child inputs, before
-        // document-level ancestor overlays such as @ui-sdk popovers).
+        // ancestor React stopPropagation boundaries or document-level overlays)
+        // when nested in an ancestor overlay or when the event originated inside
+        // this popover with no child interactive overlay open.
+        const anchorElement = resolveAnchorElement(
+          livePropsRef.current.anchor,
+          hostRef.current
+        );
+        const overlayLayer = getAnchorOverlayLayer(anchorElement);
+        const floatingEl = floatingRef.current;
+        const doc = floatingEl?.ownerDocument;
+        const canHandleInReactTree =
+          overlayLayer !== 'none' ||
+          (isNodeContained(floatingEl, event.target) &&
+            (!doc ||
+              !hasOtherInteractiveOverlay(doc, floatingEl, anchorElement)));
+
         if (
-          !event.defaultPrevented &&
+          canHandleInReactTree &&
+          (!event.defaultPrevented ||
+            escapePreventedBeforeReactTreeRef.current) &&
           !isComposingKeyEvent(event.nativeEvent) &&
-          !handledEscapeEvents.has(event.nativeEvent) &&
-          getAnchorOverlayLayer(
-            resolveAnchorElement(livePropsRef.current.anchor, hostRef.current)
-          ) !== 'none'
+          !handledEscapeEvents.has(event.nativeEvent)
         ) {
           escapeHandlerRef.current?.(event.nativeEvent);
 
           if (handledEscapeEvents.has(event.nativeEvent)) {
-            event.nativeEvent.stopPropagation();
+            if (overlayLayer !== 'none') {
+              event.nativeEvent.stopPropagation();
+            }
+            event.stopPropagation();
           }
         }
       },
