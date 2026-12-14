@@ -1,5 +1,6 @@
 import { closestShadowAware } from '../../../dom';
 import { getViewPresentation } from '../../../facade';
+import { useOptionalPlateTarget } from '../../internal/plate-context';
 import { useOptionalEditorContext } from '../../internal/plite-components';
 import {
   type GlobalHistoryShortcutRule,
@@ -7,7 +8,6 @@ import {
   type UseGlobalHistoryShortcutsOptions as UsePliteGlobalHistoryShortcutsOptions,
 } from '../../plite-react';
 import { hasOpenBlockingOverlay } from '../../utils/shortcuts';
-import { useOptionalEditor } from './useEditor';
 
 export type {
   GlobalHistoryShortcutContext,
@@ -18,11 +18,6 @@ export type {
 
 const isShadowRoot = (node: Node | null | undefined): node is ShadowRoot =>
   Boolean(node && node.nodeType === 11 && 'host' in node);
-
-const hasOverlayInShadowRoot = (
-  targetElement: Element | null,
-  root: Node | null | undefined
-): boolean => isShadowRoot(root) && hasOpenBlockingOverlay(targetElement, root);
 
 /**
  * Bind document- or ShadowRoot-level `Mod+Z` / `Mod+Shift+Z` (`Ctrl+Y`)
@@ -37,7 +32,8 @@ export function useGlobalHistoryShortcuts(
   const { allowInOverlay = false, blockWhen, ...rest } = options;
   const hasExplicitEditor = options.editor !== undefined;
   const hasExplicitTarget = options.target !== undefined;
-  const contextEditor = useOptionalEditor();
+  const skipContext = hasExplicitTarget || hasExplicitEditor;
+  const contextEditor = useOptionalPlateTarget(skipContext)?.editor ?? null;
   const around = useOptionalEditorContext();
   const followsRoot =
     contextEditor !== null &&
@@ -57,35 +53,23 @@ export function useGlobalHistoryShortcuts(
             return true;
           }
 
-          if (
-            hasOverlayInShadowRoot(
-              context.targetElement,
-              options.targetDocument
-            )
-          ) {
-            return true;
-          }
-
-          const targetRoot = context.targetElement?.getRootNode();
-
-          if (
-            targetRoot !== options.targetDocument &&
-            hasOverlayInShadowRoot(context.targetElement, targetRoot)
-          ) {
-            return true;
-          }
-
           const mountedRoot = (
             context.rootElement ?? overlayEditor?.api?.dom?.root?.()
           )?.getRootNode();
 
-          if (
-            mountedRoot !== options.targetDocument &&
-            mountedRoot !== targetRoot &&
-            hasOverlayInShadowRoot(context.targetElement, mountedRoot)
-          ) {
-            return true;
+          for (const root of new Set([
+            options.targetDocument,
+            context.targetElement?.getRootNode(),
+            mountedRoot,
+          ])) {
+            if (
+              isShadowRoot(root) &&
+              hasOpenBlockingOverlay(context.targetElement, root)
+            ) {
+              return true;
+            }
           }
+
           if (!blockWhen) return false;
           if (typeof blockWhen === 'function') return blockWhen(context);
 
@@ -99,10 +83,7 @@ export function useGlobalHistoryShortcuts(
     ...rest,
     allowInOverlay,
     blockWhen: resolvedBlockWhen,
-    ...(!hasExplicitTarget &&
-    !hasExplicitEditor &&
-    contextEditor &&
-    !followsRoot
+    ...(!skipContext && contextEditor && !followsRoot
       ? { editor: contextEditor }
       : {}),
   });

@@ -19,6 +19,7 @@ import type { NodeComponent } from '../../lib/plugin/PluginDefinition';
 import type { Editor } from '../editor/Editor';
 import { trackEditableFocus } from '../stores/plate-controller/document-focus.internal';
 import { useEditorContext, useOptionalEditorContext } from './plite-components';
+import { useIsomorphicLayoutEffect } from './react-helpers';
 
 export type PlateTarget = {
   editor: Editor;
@@ -170,8 +171,20 @@ export const outsideEveryProvider: PlateScope = {
 
 const targets = new WeakMap<object, PlateTarget>();
 const fallbackTargets = new WeakMap<object, PlateTarget>();
+const modelTargets = new WeakMap<object, Set<PlateTarget>>();
+
+const getLastModelTarget = (editor: Editor): PlateTarget | undefined => {
+  const set = modelTargets.get(editor);
+  if (!set || set.size === 0) return undefined;
+  let last: PlateTarget | undefined;
+  for (const item of set) last = item;
+  return last;
+};
+
 export const getPlateTarget = (editor: Editor) =>
-  targets.get(editor) ?? fallbackTargets.get(editor);
+  targets.get(editor) ??
+  fallbackTargets.get(editor) ??
+  getLastModelTarget(editor);
 
 const targetOf = (
   editor: Editor,
@@ -343,17 +356,22 @@ export const useScopeTarget = (scope: PlateScope) =>
     scope.getServerSnapshot
   );
 
-export const usePlateTarget = () => useScopeTarget(usePlateScope());
+export const useOptionalPlateTarget = (skip = false): PlateTarget | null => {
+  const scope = usePlateScope(skip);
+
+  return React.useSyncExternalStore(
+    skip ? subscribeNothing : scope.subscribe,
+    skip ? readNothing : scope.getSnapshot,
+    skip ? readNothing : scope.getServerSnapshot
+  );
+};
+
+export const usePlateTarget = () => useOptionalPlateTarget(false);
 
 export const useResolvedPlateEditor = (
   explicitEditor?: RuntimeAnyEditor
 ): RuntimeAnyEditor => {
-  const scope = usePlateScope(Boolean(explicitEditor));
-  const target = React.useSyncExternalStore(
-    explicitEditor ? subscribeNothing : scope.subscribe,
-    explicitEditor ? readNothing : scope.getSnapshot,
-    explicitEditor ? readNothing : scope.getServerSnapshot
-  );
+  const target = useOptionalPlateTarget(Boolean(explicitEditor));
   const editor = explicitEditor ?? target?.editor;
 
   if (!editor) {
@@ -386,7 +404,7 @@ export function PlateCaretScope({
   );
   const controller = React.use(PlateControllerContext);
 
-  React.useLayoutEffect(
+  useIsomorphicLayoutEffect(
     () => controller?.join(outside, primary),
     [controller, outside, primary]
   );
@@ -492,14 +510,25 @@ export function PlateMountedView({
 
   React.useInsertionEffect(() => {
     targets.set(editor, target);
+    let set = modelTargets.get(model.editor);
+    if (!set) {
+      set = new Set();
+      modelTargets.set(model.editor, set);
+    }
+    set.add(target);
     return () => {
       if (targets.get(editor) === target) {
         targets.delete(editor);
       }
+      const existing = modelTargets.get(model.editor);
+      if (existing) {
+        existing.delete(target);
+        if (existing.size === 0) modelTargets.delete(model.editor);
+      }
     };
-  }, [editor, target]);
+  }, [editor, model.editor, target]);
 
-  React.useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     let boundRoot: HTMLElement | null = null;
     let cleanup: (() => void) | undefined;
 

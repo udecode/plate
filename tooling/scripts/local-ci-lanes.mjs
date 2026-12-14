@@ -116,6 +116,7 @@ const PACKAGES_STEPS = new Set([
   'entrypoint-graph',
   'entrypoint-owners',
   'events-handlers-invariants',
+  'plate-react-stores-invariants',
   'external-text-invariants',
   'federated-mounts-invariants',
   'field-invariants',

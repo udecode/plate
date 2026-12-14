@@ -93,6 +93,7 @@ vitest.config.*
 /packages/platejs/scripts/persistence-invariants*
 /packages/platejs/scripts/ink-invariants*
 /packages/platejs/scripts/events-handlers-invariants*
+/packages/platejs/scripts/plate-react-stores-invariants*
 /packages/platejs/scripts/plugin-invariants*
 /packages/platejs/scripts/root-lock-invariants*
 /packages/platejs/scripts/styles-invariants*

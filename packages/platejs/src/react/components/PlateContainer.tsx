@@ -7,6 +7,7 @@ import {
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
+import { PLUGINS } from '../../utils/plate-keys';
 import {
   NO_PLATE_MODEL_REVISION,
   PlateModelContext,
@@ -127,6 +128,47 @@ const EditorContainerSlots = ({
   return rendered;
 };
 
+const attachTrailingBlockClick = (
+  node: HTMLDivElement,
+  editorRef: React.RefObject<PlateTarget['editor']>
+) => {
+  let pointerDown: { x: number; y: number } | null = null;
+  const onPointerDown = (event: PointerEvent) => {
+    pointerDown =
+      !event.defaultPrevented && event.button === 0 && event.target === node
+        ? { x: event.clientX, y: event.clientY }
+        : null;
+  };
+  const onClick = (event: MouseEvent) => {
+    const down = pointerDown;
+    pointerDown = null;
+
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.shiftKey ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.target !== node ||
+      isPointDrag(down, { x: event.clientX, y: event.clientY }) ||
+      isScrollbarClick(node, event.clientX, event.clientY)
+    ) {
+      return;
+    }
+
+    tryFocusOrAppendTrailingBlockBelow(editorRef.current, event.clientY);
+  };
+
+  node.addEventListener('pointerdown', onPointerDown);
+  node.addEventListener('click', onClick);
+
+  return () => {
+    node.removeEventListener('pointerdown', onPointerDown);
+    node.removeEventListener('click', onClick);
+  };
+};
+
 export const EditorContainer = ({
   children,
   ...props
@@ -154,10 +196,15 @@ export const EditorContainer = ({
   const scrollRefRef = React.useRef(scrollElementRef);
   const attachedScrollRef = React.useRef<typeof scrollElementRef | null>(null);
   const detachClickRef = React.useRef<(() => void) | null>(null);
+  const hasTrailingBlockPlugin = Boolean(
+    getCompiledPlatePlugin(editor, PLUGINS.trailingBlock)
+  );
+  const hasTrailingBlockRef = React.useRef(hasTrailingBlockPlugin);
 
   React.useInsertionEffect(() => {
     scrollRefRef.current = scrollElementRef;
-  }, [scrollElementRef]);
+    hasTrailingBlockRef.current = hasTrailingBlockPlugin;
+  }, [hasTrailingBlockPlugin, scrollElementRef]);
 
   const ref = React.useCallback(
     (node: HTMLDivElement | null) => {
@@ -167,43 +214,9 @@ export const EditorContainer = ({
       if (node) {
         attachedScrollRef.current = scrollRefRef.current;
         scrollRefRef.current(node);
-
-        let pointerDown: { x: number; y: number } | null = null;
-        const onPointerDown = (event: PointerEvent) => {
-          pointerDown =
-            !event.defaultPrevented &&
-            event.button === 0 &&
-            event.target === node
-              ? { x: event.clientX, y: event.clientY }
-              : null;
-        };
-        const onClick = (event: MouseEvent) => {
-          const down = pointerDown;
-          pointerDown = null;
-
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.shiftKey ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.target !== node ||
-            isPointDrag(down, { x: event.clientX, y: event.clientY }) ||
-            isScrollbarClick(node, event.clientX, event.clientY)
-          ) {
-            return;
-          }
-
-          tryFocusOrAppendTrailingBlockBelow(editorRef.current, event.clientY);
-        };
-
-        node.addEventListener('pointerdown', onPointerDown);
-        node.addEventListener('click', onClick);
-        detachClickRef.current = () => {
-          node.removeEventListener('pointerdown', onPointerDown);
-          node.removeEventListener('click', onClick);
-        };
+        if (hasTrailingBlockRef.current) {
+          detachClickRef.current = attachTrailingBlockClick(node, editorRef);
+        }
       } else {
         attachedScrollRef.current?.(null);
         attachedScrollRef.current = null;
@@ -214,11 +227,19 @@ export const EditorContainer = ({
 
   useIsomorphicLayoutEffect(() => {
     const node = containerRef.current;
-    if (!node || attachedScrollRef.current === scrollElementRef) return;
-    attachedScrollRef.current?.(null);
-    attachedScrollRef.current = scrollElementRef;
-    scrollElementRef(node);
-  }, [containerRef, scrollElementRef]);
+    if (!node) return;
+    if (attachedScrollRef.current !== scrollElementRef) {
+      attachedScrollRef.current?.(null);
+      attachedScrollRef.current = scrollElementRef;
+      scrollElementRef(node);
+    }
+    if (hasTrailingBlockPlugin && !detachClickRef.current) {
+      detachClickRef.current = attachTrailingBlockClick(node, editorRef);
+    } else if (!hasTrailingBlockPlugin && detachClickRef.current) {
+      detachClickRef.current();
+      detachClickRef.current = null;
+    }
+  }, [containerRef, hasTrailingBlockPlugin, scrollElementRef]);
 
   const mainContainer = (
     <div ref={ref} {...props}>

@@ -231,6 +231,27 @@ export const steps = [
     ),
   },
   {
+    name: 'plate-react-stores-invariants',
+    cores: 1,
+    invariant:
+      'Plate React providers preserve DOM editable identity across readOnly/pane changes, skip context updates for explicit-editor hooks, render cleanly on SSR without useLayoutEffect warnings, and isolate Shadow DOM / Radix shortcut overlays.',
+    fix: "Fix Plate React provider/controller/selector store owners under packages/platejs/src/react/; debug with pnpm check:plate-react-stores-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/platejs/scripts/plate-react-stores-invariants.tsx',
+      'packages/platejs/src/react/components/EditorContentView.internal.tsx',
+      'packages/platejs/src/react/components/EditorProvider.tsx',
+      'packages/platejs/src/react/components/Plate.tsx',
+      'packages/platejs/src/react/components/PlateContainer.tsx',
+      'packages/platejs/src/react/components/PlateContent.tsx',
+      'packages/platejs/src/react/components/PlateController.tsx',
+      'packages/platejs/src/react/components/PlateRoot.internal.tsx',
+      'packages/platejs/src/react/internal/plate-context.tsx',
+      'packages/platejs/src/react/stores/',
+      'packages/plitejs/scripts/check-harness',
+      'tooling/scripts/finding-baseline.mjs'
+    ),
+  },
+  {
     name: 'plugin-invariants',
     cores: 1,
     invariant:

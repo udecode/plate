@@ -38,24 +38,19 @@ export function PlateRoot({
   const { editor } = usePlateModel();
   const modelReadOnly = React.use(PlateReadOnlyContext);
   const rootView = useEditorContext();
-  const canReuseOuterRoot =
-    root === undefined &&
-    rootView.read.view.root() === undefined &&
-    (readOnly === undefined || readOnly === modelReadOnly) &&
-    getPlateEditorInstanceKey(rootView) === getPlateEditorInstanceKey(editor);
+  // Each EditorContent owns its own nested Plite EditorRoot surface view so
+  // multi-pane main roots, readOnly overrides, and Ink siblings stay isolated
+  // without render-time claiming or subtree remounts on readOnly toggles.
   const surfaceEditor = React.useMemo(
-    () =>
-      canReuseOuterRoot ? rootView : withMountedPresentation(editor, rootView),
-    [canReuseOuterRoot, editor, rootView]
+    () => withMountedPresentation(editor, rootView),
+    [editor, rootView]
   );
   const modelRevision = React.use(PlateModelRevisionContext);
   const decorations = React.useMemo(() => {
     void modelRevision;
 
-    return canReuseOuterRoot
-      ? undefined
-      : getPlateDecorationSources<React.ReactNode>(editor);
-  }, [canReuseOuterRoot, editor, modelRevision]);
+    return getPlateDecorationSources<React.ReactNode>(editor);
+  }, [editor, modelRevision]);
 
   let rootContent = children;
 
@@ -68,14 +63,6 @@ export function PlateRoot({
 
     rootContent = <WrapRoot editableRef={editableRef}>{rootContent}</WrapRoot>;
   });
-
-  if (canReuseOuterRoot) {
-    return (
-      <PlateMountedView editableRef={editableRef}>
-        {rootContent}
-      </PlateMountedView>
-    );
-  }
 
   return (
     <EditorRoot

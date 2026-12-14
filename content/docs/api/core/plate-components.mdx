@@ -410,7 +410,10 @@ Root provider for one editor instance.
 | `editor` | `Editor \| null` | Editor instance. When `null`, `EditorRoot` renders nothing. |
 | `children` | `React.ReactNode` | React children that can read the selected editor context. |
 | `authored` | `EditorViewOptions['authored']` *(optional)* | Sets this mounted authored view: an `edit` or `propose` intent, or an `accepted` or `proposed` preview, which throws on a plain edit, though some other writes still change the document, such as an update that makes a decision, undo and redo, and remote collaboration changes. Changing the view does not accept or reject pending changes. |
+| `lens` | `EditorLens` *(optional)* | Bidirectional writable lens projecting this mounted view. |
+| `nested` | `NestedEditorOptions` *(optional)* | Policy when this independent `EditorRoot` is mounted inside a parent `EditorContent`. |
 | `readOnly` | `boolean` *(optional)* | Read-only state provided to content views. Defaults to `editor.read.view.isReadOnly()`. |
+| `renderUnknownElement` | `RenderUnknownElementRenderer` *(optional)* | Custom renderer for opaque unknown elements preserved under preserve schema policies. |
 | `primary` | `boolean` *(optional)* | Registers the editor as a primary editor for `EditorController`. |
 | `onCommit` | `({ commit, editor, snapshot }) => void` *(optional)* | Observes every published editor commit for the lifetime of the `EditorRoot` provider. |
 | `onValueChange` | `({ commit, editor, snapshot, value: EditorDocumentValue }) => void` *(optional)* | Observes commits that change the serializable document. `value` contains primary `children`, named `roots`, and persisted `meta`. |
@@ -434,9 +437,13 @@ Editable surface for an `EditorRoot` editor.
 | `onPasteResult` | `(result: EditablePasteResult) => void` *(optional)* | Called once for each paste that the built-in formats handle: after the paste commits (`inserted: true`), or when no format can insert it (`inserted: false`). `diagnostics` lists `{ impact, message }` reports; `impact: 'lossy'` means pasted content was left out, including content that did not fit where it lands when a simpler format inserted instead. |
 | `onDropResult` | `(result: EditableDropResult) => void` *(optional)* | Called once for each settled drop on the editable surface: `{ kind: 'data', diagnostics, inserted }` for external drops handled by the built-in formats, or `{ kind: 'transfer', outcome }` for same-editor drag moves and copies. |
 | `onPointerSelectionEnd` | `(selection: Range, context: EditableHandlerContext) => void` *(optional)* | Called once per pointer selection (mouse, touch, or pen) made in the editor's own text, with the final range, after the browser and the editor finish writing it. It runs after the plugins' `on.pointerSelectionEnd` handlers. |
-| `scrollSelectionIntoView` | `(editor, domRange) => void` *(optional)* | Plate selection scrolling hook. |
-| `onDOMBeforeInput` | `(event: InputEvent) => void` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |
-| `onKeyDown` | `(event: React.KeyboardEvent) => void` *(optional)* | Keyboard handler passed through the plugin handler pipeline. |
+| `root` | `RootKey` *(optional)* | Named document root rendered by this editable surface. Omit for the primary root. |
+| `ref` | `React.Ref<HTMLDivElement>` *(optional)* | Ref attached to the editable DOM element. |
+| `renderUnknownElement` | `RenderUnknownElementRenderer` *(optional)* | Custom renderer for opaque unknown elements in this surface. |
+| `virtualized` | `EditorContentProps['virtualized']` *(optional)* | Virtualization configuration for long documents. |
+| `scrollSelectionIntoView` | `(editor: Editor, domRange: Range) => void` *(optional)* | Plate selection scrolling hook. |
+| `onDOMBeforeInput` | `(event: InputEvent, context: EditableDOMBeforeInputContext) => EditableHandlerResult` *(optional)* | DOM before-input handler passed through the plugin handler pipeline. |
+| `onKeyDown` | `(event: React.KeyboardEvent<HTMLDivElement>, context: EditableHandlerContext) => EditableHandlerResult` *(optional)* | Keyboard handler passed through the plugin handler pipeline. |
 | `disableDefaultStyles` | `boolean` *(optional)* | Disable default editable styles on `EditorContent`. |
 | `role` | `string` *(optional)* | ARIA role for the editable element. |
 | `style` | `React.CSSProperties` *(optional)* | Style object for the editable element. |

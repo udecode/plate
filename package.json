@@ -48,6 +48,7 @@
     "check:find-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/find-invariants.ts",
     "check:persistence-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/persistence-invariants.ts",
     "check:events-handlers-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/events-handlers-invariants.ts",
+    "check:plate-react-stores-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plate-react-stores-invariants.tsx",
     "check:plugin-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/plugin-invariants.ts",
     "check:root-lock-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/root-lock-invariants.ts",
     "check:styles-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/styles-invariants.ts",

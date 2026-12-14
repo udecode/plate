@@ -213,6 +213,8 @@ additional tags; the hook appends its selection-preservation tags.
 
 #### `usePluginStore(plugin, key | selector, ...args)`
 
+#### `usePluginStore(editor, plugin, key | selector, ...args)`
+
 Subscribe to one plugin state field, named selector, or derived selector
 callback on the active editor or an explicit editor passed as the first
 argument.
@@ -533,7 +535,10 @@ Use these inside rendered editor content or node-local UI.
 
 #### `useElement(): Element`
 
-Get the current element object inside an element renderer.
+#### `useElement<TPlugin>(plugin: TPlugin): ElementForDescriptor<TPlugin>`
+
+Get the current element object inside an element renderer. Pass a plugin
+descriptor to read that plugin's ancestor element with its schema type.
 
 #### `useElementSelected(options?: UseElementSelectedOptions): boolean`
 

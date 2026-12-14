@@ -24,6 +24,7 @@ import {
   PlatePickedContext,
   PlateScopeContext,
   underController,
+  useOptionalPlateTarget,
   usePickedRoot,
   usePlateScope,
   usePlateTarget,
@@ -295,8 +296,8 @@ const NOOP_SPECULATIVE_SUBSCRIBE = () => () => {};
 export function useSpeculativeLanes(
   editor?: EditorRuntimeCarrier
 ): readonly SpeculativeLaneSnapshot[] {
-  const contextEditor = useOptionalEditor();
-  const target = editor ?? contextEditor;
+  const contextTarget = useOptionalPlateTarget(Boolean(editor));
+  const target = editor ?? contextTarget?.editor ?? null;
 
   const subscribe = React.useCallback(
     (onStoreChange: () => void) =>
@@ -321,9 +322,9 @@ export function useSpeculativeLane(
   id: string,
   editor?: EditorRuntimeCarrier
 ): SpeculativeLaneSnapshot | null {
-  const lanes = useSpeculativeLanes(editor);
-  const contextEditor = useOptionalEditor();
-  const target = editor ?? contextEditor;
+  const contextTarget = useOptionalPlateTarget(Boolean(editor));
+  const target = editor ?? contextTarget?.editor ?? null;
+  const lanes = useSpeculativeLanes(target ?? undefined);
 
   return React.useMemo(() => {
     for (const lane of lanes) {
@@ -334,6 +335,28 @@ export function useSpeculativeLane(
   }, [id, lanes, target]);
 }
 
+const useResolvedAnchorGeometryOptions = (
+  options?: UseAnchorGeometryOptions
+): UseAnchorGeometryOptions => {
+  const plateTarget = useOptionalPlateTarget(Boolean(options?.editor));
+  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
+  const editableRef =
+    options?.editableRef ??
+    (options?.editor ? undefined : plateTarget?.editableRef);
+  const containerRef = options?.containerRef;
+  const epsilon = options?.epsilon;
+
+  return React.useMemo<UseAnchorGeometryOptions>(
+    () => ({
+      containerRef,
+      editableRef,
+      editor,
+      epsilon,
+    }),
+    [containerRef, editableRef, editor, epsilon]
+  );
+};
+
 /**
  * Subscribe a Plate React component to layout-stable and scale-normalized
  * bounding-box geometry for a node, path anchor, element, or named toolbar
@@ -343,24 +366,10 @@ export function useAnchorGeometry(
   target: NodeAnchorTarget | null,
   options?: UseAnchorGeometryOptions
 ): AnchorGeometry | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteAnchorGeometry(
+    target,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteAnchorGeometry(target, resolvedOptions);
 }
 
 /**
@@ -372,24 +381,11 @@ export function useAnchorGeometryFrame(
   onGeometry: (geometry: AnchorGeometry | null) => void,
   options?: UseAnchorGeometryOptions
 ): () => AnchorGeometry | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteAnchorGeometryFrame(
+    target,
+    onGeometry,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteAnchorGeometryFrame(target, onGeometry, resolvedOptions);
 }
 
 /**
@@ -400,9 +396,12 @@ export function useRegisterAnchor(
   id: string,
   editor?: EditorRuntimeCarrier
 ): (element: HTMLElement | null) => void {
-  const contextEditor = useOptionalEditor();
+  const contextTarget = useOptionalPlateTarget(Boolean(editor));
 
-  return usePliteRegisterAnchor(id, editor ?? contextEditor ?? undefined);
+  return usePliteRegisterAnchor(
+    id,
+    editor ?? contextTarget?.editor ?? undefined
+  );
 }
 
 /**
@@ -413,7 +412,7 @@ export function useRangeGeometry(
   source: RangeGeometrySource | null,
   options: UseRangeGeometryOptions
 ): RangeGeometry | null {
-  const plateTarget = usePlateTarget();
+  const plateTarget = useOptionalPlateTarget(options.editor !== undefined);
   const editor =
     options.editor === null
       ? null
@@ -434,24 +433,10 @@ export function useRangeAnchorGeometry(
   target: RangeAnchorTarget | null,
   options?: UseAnchorGeometryOptions
 ): RangeAnchorGeometry | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteRangeAnchorGeometry(
+    target,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteRangeAnchorGeometry(target, resolvedOptions);
 }
 
 /**
@@ -463,24 +448,11 @@ export function useRangeAnchorGeometryFrame(
   onGeometry: (geometry: RangeAnchorGeometry | null) => void,
   options?: UseAnchorGeometryOptions
 ): () => RangeAnchorGeometry | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteRangeAnchorGeometryFrame(
+    target,
+    onGeometry,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteRangeAnchorGeometryFrame(target, onGeometry, resolvedOptions);
 }
 
 /**
@@ -492,24 +464,10 @@ export function useLineBoxAnchors(
   target: LineBoxAnchorTarget | null,
   options?: UseAnchorGeometryOptions
 ): LineBoxAnchors | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteLineBoxAnchors(
+    target,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteLineBoxAnchors(target, resolvedOptions);
 }
 
 /**
@@ -521,22 +479,9 @@ export function useLineBoxAnchorsFrame(
   onLines: (snapshot: LineBoxAnchors | null) => void,
   options?: UseAnchorGeometryOptions
 ): () => LineBoxAnchors | null {
-  const plateTarget = usePlateTarget();
-  const editor = options?.editor ?? plateTarget?.editor ?? undefined;
-  const editableRef =
-    options?.editableRef ??
-    (options?.editor ? undefined : plateTarget?.editableRef);
-  const containerRef = options?.containerRef;
-  const epsilon = options?.epsilon;
-  const resolvedOptions = React.useMemo<UseAnchorGeometryOptions>(
-    () => ({
-      containerRef,
-      editableRef,
-      editor,
-      epsilon,
-    }),
-    [containerRef, editableRef, editor, epsilon]
+  return usePliteLineBoxAnchorsFrame(
+    target,
+    onLines,
+    useResolvedAnchorGeometryOptions(options)
   );
-
-  return usePliteLineBoxAnchorsFrame(target, onLines, resolvedOptions);
 }
