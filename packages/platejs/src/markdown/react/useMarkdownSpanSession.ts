@@ -3,10 +3,18 @@
 import React from 'react';
 
 import type { EditorApplicationSchema } from '../../core';
-import type { AnyEditor, RuntimePluginReference } from '../../facade';
+import type { AnyEditor, RuntimePluginReference, Value } from '../../facade';
 import { resolveEditorUserId } from '../../lib/editor/editorUser.internal';
-import { useCreateEditor, useIsomorphicLayoutEffect } from '../../react/core';
-import type { PlateReactEditorResult } from '../../react/editor/withPlate';
+import type {
+  GuaranteedPlugins,
+  PlatePluginsFromTuple,
+  RuntimePluginsFromTuple,
+} from '../../lib/editor/withPlite';
+import {
+  type Editor,
+  useCreateEditor,
+  useIsomorphicLayoutEffect,
+} from '../../react/core';
 import {
   createMarkdownSpanSession,
   MarkdownPlugin,
@@ -52,7 +60,12 @@ export type UseMarkdownSpanSessionResult<
     readonly RuntimePluginReference[],
 > = Readonly<{
   /** Plate editor initialized from and kept in sync with the Markdown span session. */
-  editor: PlateReactEditorResult<TPlugins, EditorApplicationSchema | undefined>;
+  editor: Editor<
+    Value,
+    RuntimePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+    PlatePluginsFromTuple<GuaranteedPlugins<TPlugins>>,
+    EditorApplicationSchema | undefined
+  >;
   /** Current Markdown source string (controlled `value` or internal uncontrolled state). */
   markdown: string;
   /** Update the Markdown source (for example from a Source `<textarea>`) and invoke `onChange`. */
