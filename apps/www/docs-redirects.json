@@ -105,6 +105,7 @@
   "/docs/examples/node-selection": "/docs/selection",
   "/docs/examples/non-printing": "/docs/non-printing",
   "/docs/examples/pagination": "/docs/pagination",
+  "/docs/examples/pins": "/docs/navigation-feedback",
   "/docs/examples/playbook": "/docs/lock",
   "/docs/examples/plugin-rules": "/docs/plugin-rules",
   "/docs/examples/preview-markdown": "/docs/decorations",
