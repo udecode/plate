@@ -188,8 +188,11 @@ export function buildInitialDesignDoc(): EditorDocumentValue {
   };
 }
 
-const DESIGN_PREVIEW_CACHE_PREFIX = 'artifact-design-preview:v1:';
+const DESIGN_PREVIEW_CACHE_PREFIX = 'artifact-design-preview:v2:';
+const DESIGN_PREVIEW_CACHE_INDEX_KEY = 'artifact-design-preview:v2:index';
+const LEGACY_DESIGN_PREVIEW_CACHE_PREFIX = 'artifact-design-preview:v1:';
 const MAX_DESIGN_PREVIEW_CACHE_ENTRIES = 20;
+const MAX_DESIGN_PREVIEW_CACHE_BYTES = 262_144;
 const designPreviewMemoryCache = new Map<string, EditorDocumentValue>();
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
@@ -229,6 +232,31 @@ const snapshotDesignPreview = (
   };
 };
 
+const applyInitialDesignTokens = (
+  doc: EditorDocumentValue,
+  initialTokens?: ArtifactDesignTokenValues
+): EditorDocumentValue => {
+  if (!initialTokens || readArtifactDesignRecord(doc, DESIGN_FRAME_ID)) {
+    return doc;
+  }
+  const validation = validateArtifactDesignRecord(
+    { ...initialTokens, targetId: DESIGN_FRAME_ID },
+    DESIGN_FRAME_ID
+  );
+  if (!validation.ok) return doc;
+  const existingState = readArtifactDesignState(doc);
+  return {
+    ...doc,
+    records: {
+      ...doc.records,
+      [ARTIFACT_DESIGN_RECORD_SET]: {
+        ...existingState,
+        [DESIGN_FRAME_ID]: validation.record,
+      },
+    },
+  };
+};
+
 const storePreviewInMemory = (key: string, doc: EditorDocumentValue) => {
   if (designPreviewMemoryCache.has(key)) {
     designPreviewMemoryCache.delete(key);
@@ -241,7 +269,66 @@ const storePreviewInMemory = (key: string, doc: EditorDocumentValue) => {
   designPreviewMemoryCache.set(key, doc);
 };
 
-const readCachedDesignPreview = (
+const parseStoredDesignPreview = (
+  raw: string | null
+): EditorDocumentValue | undefined => {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !Array.isArray(parsed.children)) return undefined;
+    const candidate: EditorDocumentValue = {
+      children: parsed.children as EditorDocumentValue['children'],
+      ...(isRecord(parsed.records)
+        ? { records: parsed.records as EditorDocumentValue['records'] }
+        : {}),
+    };
+    return snapshotDesignPreview(candidate) ?? undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const readPersistentPreviewIndex = (storage: Storage): string[] => {
+  try {
+    const raw = storage.getItem(DESIGN_PREVIEW_CACHE_INDEX_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((entry): entry is string => typeof entry === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const writePersistentPreview = (fullKey: string, serialized: string) => {
+  if (
+    typeof window === 'undefined' ||
+    serialized.length > MAX_DESIGN_PREVIEW_CACHE_BYTES
+  ) {
+    return;
+  }
+  try {
+    const storage = window.localStorage;
+    const nextIndex = readPersistentPreviewIndex(storage).filter(
+      (entry) => entry !== fullKey
+    );
+    nextIndex.push(fullKey);
+    while (nextIndex.length > MAX_DESIGN_PREVIEW_CACHE_ENTRIES) {
+      const evicted = nextIndex.shift();
+      if (evicted) {
+        storage.removeItem(`${DESIGN_PREVIEW_CACHE_PREFIX}${evicted}`);
+      }
+    }
+    storage.setItem(`${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`, serialized);
+    storage.setItem(DESIGN_PREVIEW_CACHE_INDEX_KEY, JSON.stringify(nextIndex));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+};
+
+/** Reads a previously synced design preview snapshot (including saved frame tokens). */
+export const readCachedDesignPreview = (
   cacheKey: string | undefined,
   schema?: EditorApplicationSchema
 ): EditorDocumentValue | undefined => {
@@ -253,28 +340,29 @@ const readCachedDesignPreview = (
   }
   if (typeof window === 'undefined') return undefined;
   try {
-    const raw = window.sessionStorage.getItem(
-      `${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`
+    const fromLocal = parseStoredDesignPreview(
+      window.localStorage.getItem(`${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`)
     );
-    if (!raw) return undefined;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || !Array.isArray(parsed.children)) return undefined;
-    const candidate: EditorDocumentValue = {
-      children: parsed.children as EditorDocumentValue['children'],
-      ...(isRecord(parsed.records)
-        ? { records: parsed.records as EditorDocumentValue['records'] }
-        : {}),
-    };
-    const sanitized = snapshotDesignPreview(candidate);
+    const sanitized =
+      fromLocal ??
+      parseStoredDesignPreview(
+        window.sessionStorage.getItem(
+          `${LEGACY_DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`
+        )
+      );
     if (!sanitized) return undefined;
     storePreviewInMemory(fullKey, sanitized);
+    if (!fromLocal) {
+      writePersistentPreview(fullKey, JSON.stringify(sanitized));
+    }
     return structuredClone(sanitized);
   } catch {
     return undefined;
   }
 };
 
-const writeCachedDesignPreview = (
+/** Persists a synced design preview snapshot (blocks and validated tokens) in a bounded LRU cache. */
+export const writeCachedDesignPreview = (
   cacheKey: string | undefined,
   schema: EditorApplicationSchema | undefined,
   value: EditorDocumentValue
@@ -285,15 +373,7 @@ const writeCachedDesignPreview = (
   const fullKey = resolvePreviewCacheKey(cacheKey, schema);
   const cloned = structuredClone(snapshot);
   storePreviewInMemory(fullKey, cloned);
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(
-      `${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`,
-      JSON.stringify(cloned)
-    );
-  } catch {
-    // Ignore storage quota or private-mode restrictions.
-  }
+  writePersistentPreview(fullKey, JSON.stringify(cloned));
 };
 
 function DesignPreviewSkeleton() {
@@ -506,6 +586,7 @@ export function ArtifactDesignWorkspace({
   className,
   headerTarget,
   initialDocument,
+  initialTokens,
   onDeletePreset,
   onReloadBlocks,
   onSaveBlockState,
@@ -524,6 +605,7 @@ export function ArtifactDesignWorkspace({
   className?: string;
   headerTarget?: HTMLElement | null;
   initialDocument?: EditorDocumentValue;
+  initialTokens?: ArtifactDesignTokenValues;
   onDeletePreset?: (presetId: string) => void;
   onReloadBlocks?: (editor: Editor) => Promise<void> | void;
   onSaveBlockState?: () => Promise<void> | void;
@@ -538,14 +620,14 @@ export function ArtifactDesignWorkspace({
   syncStatusSlot?: React.ReactNode;
   title?: string;
 }>) {
-  // Hydrate immediately from cached synced state or local seed so the preview
-  // band never renders an empty white void while a synced room connects.
-  const [initialValue] = React.useState<EditorDocumentValue>(
-    () =>
-      readCachedDesignPreview(cacheKey, schema) ??
-      initialDocument ??
-      buildInitialDesignDoc()
-  );
+  // Hydrate immediately from the persistent preview cache or token-seeded
+  // document so saved surface, accent, radius, padding, and heading tokens
+  // render on frame 0 before sync opens.
+  const [initialValue] = React.useState(() => {
+    const cached = readCachedDesignPreview(cacheKey, schema);
+    const base = cached ?? initialDocument ?? buildInitialDesignDoc();
+    return applyInitialDesignTokens(base, initialTokens);
+  });
   const editor = useCreateEditor({
     initialValue,
     plugins: [...ArtifactDesignKit, ...(plugins ?? [])],
@@ -697,6 +779,7 @@ export function ArtifactDesignWorkspace({
               className={cn(
                 'mx-auto w-full max-w-5xl transition-[background-color,border-color,box-shadow] duration-200',
                 getArtifactDesignClasses(designRecord),
+                'mx-auto my-0 sm:mx-auto sm:my-0',
                 Boolean(
                   designRecord &&
                   !designRecord.padding &&

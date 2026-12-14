@@ -96,6 +96,7 @@ import {
   useCreateEditor,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
 import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
@@ -291,6 +292,8 @@ export type AgentWorkspaceShareRenderContext = Readonly<{
  * `mutationId` is an idempotency key.
  */
 export type AgentWorkspacePersistence = Readonly<{
+  /** Optional tenant/workspace scope enabling instant snapshot-first reload hydration before room sync opens. */
+  cacheScope?: string;
   /** `false` skips every save and load, as in an incognito session. */
   enabled?: boolean;
   loadArtifact?: (artifactId: string) => Promise<AgentWorkspaceSaved | null>;
@@ -411,6 +414,122 @@ const isBlankWorkspaceDocument = (doc?: EditorDocumentValue): boolean => {
     first.children.length === 1 &&
     first.children[0]?.text === ''
   );
+};
+
+const WORKSPACE_SNAPSHOT_CACHE_PREFIX = 'artifact-workspace-snapshot:v1:';
+const WORKSPACE_SNAPSHOT_CACHE_INDEX_KEY =
+  'artifact-workspace-snapshot:v1:index';
+const MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES = 20;
+const MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES = 524_288;
+const workspaceSnapshotMemoryCache = new Map<string, EditorDocumentValue>();
+
+const resolveWorkspaceSnapshotKey = (
+  cacheScope: string,
+  artifactId: string,
+  schema?: EditorApplicationSchema
+) =>
+  `${schema?.id ?? 'default'}:${schema?.version ?? 0}:${cacheScope}:${artifactId}`;
+
+const cloneWorkspaceSnapshot = (
+  value: EditorDocumentValue
+): EditorDocumentValue | null => {
+  if (isBlankWorkspaceDocument(value)) return null;
+  return {
+    children: value.children,
+    ...(value.records && Object.keys(value.records).length > 0
+      ? { records: value.records }
+      : {}),
+    ...(value.roots && Object.keys(value.roots).length > 0
+      ? { roots: value.roots }
+      : {}),
+  };
+};
+
+const storeWorkspaceSnapshotInMemory = (
+  key: string,
+  doc: EditorDocumentValue
+) => {
+  if (workspaceSnapshotMemoryCache.has(key)) {
+    workspaceSnapshotMemoryCache.delete(key);
+  } else if (
+    workspaceSnapshotMemoryCache.size >= MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES
+  ) {
+    const oldest = workspaceSnapshotMemoryCache.keys().next().value;
+    if (oldest !== undefined) workspaceSnapshotMemoryCache.delete(oldest);
+  }
+  workspaceSnapshotMemoryCache.set(key, doc);
+};
+
+/** Reads a previously synced workspace artifact snapshot from the bounded local LRU cache. */
+export const readCachedWorkspaceArtifact = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  schema?: EditorApplicationSchema
+): EditorDocumentValue | undefined => {
+  if (!cacheScope) return undefined;
+  const fullKey = resolveWorkspaceSnapshotKey(cacheScope, artifactId, schema);
+  const memory = workspaceSnapshotMemoryCache.get(fullKey);
+  if (memory && !isBlankWorkspaceDocument(memory)) {
+    return structuredClone(memory);
+  }
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(
+      `${WORKSPACE_SNAPSHOT_CACHE_PREFIX}${fullKey}`
+    );
+    if (!raw) return undefined;
+    const parsed = parseCheckpointDocument(raw);
+    const snapshot = parsed ? cloneWorkspaceSnapshot(parsed) : null;
+    if (!snapshot) return undefined;
+    storeWorkspaceSnapshotInMemory(fullKey, snapshot);
+    return structuredClone(snapshot);
+  } catch {
+    return undefined;
+  }
+};
+
+/** Persists a synced workspace artifact snapshot (blocks, authored records, design tokens) in a bounded LRU cache. */
+export const writeCachedWorkspaceArtifact = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  schema: EditorApplicationSchema | undefined,
+  value: EditorDocumentValue
+) => {
+  if (!cacheScope) return;
+  const snapshot = cloneWorkspaceSnapshot(value);
+  if (!snapshot) return;
+  const fullKey = resolveWorkspaceSnapshotKey(cacheScope, artifactId, schema);
+  const cloned = structuredClone(snapshot);
+  storeWorkspaceSnapshotInMemory(fullKey, cloned);
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = JSON.stringify(cloned);
+    if (serialized.length > MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES) return;
+    const storage = window.localStorage;
+    const rawIndex = storage.getItem(WORKSPACE_SNAPSHOT_CACHE_INDEX_KEY);
+    const parsedIndex: unknown = rawIndex ? JSON.parse(rawIndex) : [];
+    const nextIndex = (
+      Array.isArray(parsedIndex)
+        ? parsedIndex.filter(
+            (entry): entry is string => typeof entry === 'string'
+          )
+        : []
+    ).filter((entry) => entry !== fullKey);
+    nextIndex.push(fullKey);
+    while (nextIndex.length > MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES) {
+      const evicted = nextIndex.shift();
+      if (evicted) {
+        storage.removeItem(`${WORKSPACE_SNAPSHOT_CACHE_PREFIX}${evicted}`);
+      }
+    }
+    storage.setItem(`${WORKSPACE_SNAPSHOT_CACHE_PREFIX}${fullKey}`, serialized);
+    storage.setItem(
+      WORKSPACE_SNAPSHOT_CACHE_INDEX_KEY,
+      JSON.stringify(nextIndex)
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
 };
 
 const renderSlot = (slot: AgentWorkspaceSlot, api: AgentWorkspaceApi) =>
@@ -983,6 +1102,8 @@ const isAsyncIterable = (
 ): value is AsyncIterable<ArtifactTurnChunk> => Symbol.asyncIterator in value;
 
 function ArtifactEditorHost({
+  cacheArtifactId,
+  cacheScope,
   children,
   initialValue,
   onValueChange,
@@ -993,6 +1114,8 @@ function ArtifactEditorHost({
   userId,
   wrapEditor,
 }: {
+  cacheArtifactId?: string;
+  cacheScope?: string;
   children: (editor: Editor) => React.ReactNode;
   initialValue: EditorDocumentValue;
   onValueChange: (value: EditorDocumentValue) => void;
@@ -1009,6 +1132,48 @@ function ArtifactEditorHost({
     ...(schema ? { schema } : {}),
     userId,
   });
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const isSyncConnected = !syncApi || syncStatus.connection === 'connected';
+  const pendingWriteRef = React.useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    value: EditorDocumentValue | null;
+  }>({ timer: null, value: null });
+
+  const flushPendingWrite = React.useCallback(() => {
+    const pending = pendingWriteRef.current;
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    if (pending.value && cacheScope && cacheArtifactId) {
+      const next = pending.value;
+      pending.value = null;
+      writeCachedWorkspaceArtifact(cacheScope, cacheArtifactId, schema, next);
+    }
+  }, [cacheArtifactId, cacheScope, schema]);
+
+  React.useEffect(() => {
+    if (!isSyncConnected || !cacheScope || !cacheArtifactId) return undefined;
+    writeCachedWorkspaceArtifact(
+      cacheScope,
+      cacheArtifactId,
+      schema,
+      editor.read.value()
+    );
+    window.addEventListener('pagehide', flushPendingWrite);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingWrite);
+      flushPendingWrite();
+    };
+  }, [
+    cacheArtifactId,
+    cacheScope,
+    editor,
+    flushPendingWrite,
+    isSyncConnected,
+    schema,
+  ]);
 
   useGlobalHistoryShortcuts({
     editor,
@@ -1021,7 +1186,15 @@ function ArtifactEditorHost({
   return (
     <EditorRoot
       editor={editor}
-      onValueChange={({ value }) => onValueChange(value)}
+      onValueChange={({ value }) => {
+        onValueChange(value);
+        if (isSyncConnected && cacheScope && cacheArtifactId) {
+          const pending = pendingWriteRef.current;
+          pending.value = value;
+          if (pending.timer) clearTimeout(pending.timer);
+          pending.timer = setTimeout(flushPendingWrite, 200);
+        }
+      }}
     >
       {wrapEditor ? wrapEditor(content) : content}
     </EditorRoot>
@@ -1187,9 +1360,19 @@ export function AgentArtifactWorkspace({
   const [docs, setDocs] = React.useState<
     Readonly<Record<string, EditorDocumentValue>>
   >(() =>
+    Object.fromEntries(
+      artifacts.map((item) => [
+        item.id,
+        readCachedWorkspaceArtifact(persist?.cacheScope, item.id, schema) ??
+          item.document,
+      ])
+    )
+  );
+  const [baselines, setBaselines] = React.useState<
+    Readonly<Record<string, EditorDocumentValue>>
+  >(() =>
     Object.fromEntries(artifacts.map((item) => [item.id, item.document]))
   );
-  const [baselines, setBaselines] = React.useState(docs);
   const [messages, setMessages] =
     React.useState<readonly AgentWorkspaceMessage[]>(initialMessages);
   const [composer, setComposer] = React.useState<AgentWorkspaceComposer>(
@@ -2313,6 +2496,8 @@ export function AgentArtifactWorkspace({
     <UserDirectoryProvider initialUsers={users}>
       <ArtifactEditorHost
         key={`${active.id}:${hydratedRevisions[active.id] ?? 0}`}
+        cacheArtifactId={active.id}
+        cacheScope={persist?.cacheScope}
         initialValue={docs[active.id] ?? active.document}
         onValueChange={(value) => {
           const prevDoc = docsRef.current[active.id];
