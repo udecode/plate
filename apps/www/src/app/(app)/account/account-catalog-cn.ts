@@ -1,9 +1,11 @@
-import type {
-  BusinessCanaryId,
-  BusinessModuleName,
-  ProSkillName,
-  ProSliceName,
-  ProTemplateItem,
+import {
+  BUSINESS_CANARY_COUNT,
+  type BusinessCanaryId,
+  type BusinessModuleName,
+  type BusinessSkillName,
+  type ProSkillName,
+  type ProSliceName,
+  type ProTemplateItem,
 } from './account-catalog';
 
 export const PRO_TEMPLATE_DESC_CN: Readonly<
@@ -13,7 +15,7 @@ export const PRO_TEMPLATE_DESC_CN: Readonly<
     '基于 Next.js 16 和 AI SDK v7 的独立 Web 应用，内含 PromptEditor、实时文档、白板、手写和表格产物，支持 Better Auth、D1 存储与 Durable Object 同步。',
   paper: '独立的 Web 文档审阅应用，支持分页、修订建议、页边评论和 DOCX 往返。',
   space:
-    '运行在 Cloudflare Workers 上的 TanStack Start 协作 Web 工作区（D1 存储、Durable Objects 实时同步）。仓库同时包含早期预览版桌面端（Electron 45.7 轻量包装器，支持原生菜单、@electron/fuses 与 space:// 深度链接）与移动端（Expo SDK 58 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步与离线 Plate WebView 编辑器），签名、EAS 与更新源由买家自管。',
+    '运行在 Cloudflare Workers 上的 TanStack Start 协作 Web 工作区（D1 存储、Durable Objects 实时同步）。仓库同时包含早期预览版桌面端（Electron 45.7 轻量包装器，支持原生菜单、多窗口、自定义 macOS 标题栏、@electron/fuses 与 space:// 深度链接）与移动端（Expo SDK 58 伴随应用，内置离线 SQLite、Better Auth、Face ID 锁定、Durable Object 同步、离线 Plate WebView 编辑器、区块插入面板、嵌套子页面树与 Ask AI），签名、EAS 与更新源由买家自管。',
 };
 
 export type ProSliceCopyCn = {
@@ -181,21 +183,29 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
   },
   'security-kernel': {
     description:
-      '核心可组合 createPlateSecurity(policy, ...extensions) 内核（约 0.8 MB 源码，同步 Worker 零第三方依赖），覆盖线上与作用域镜头脱敏、光栅图像脱敏、doc-share、评论、审批、工作区查询、独立 export-clean 入口及公共存储/SSRF/Webhook 辅助层。Space 与 Paper 仅需核心包。',
+      '核心可组合 createPlateSecurity(policy, ...extensions) 内核（约 0.9 MB 源码，同步 Worker 零第三方依赖），覆盖线上与作用域镜头脱敏、光栅图像脱敏、doc-share、评论、审批、工作区查询、审计证据导出、Core 配置就绪校验、SIEM 流式传输（JSONL、Datadog、Splunk HEC、OCSF）、IPv4/IPv6 CIDR 白名单、独立 export-clean 入口及公共存储/SSRF/Webhook 辅助层。Space 与 Paper 仅需核心包。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     title: '安全内核（核心）',
   },
   'security-proof': {
-    description:
-      '覆盖全部 4 个可组合安全包与合规 PDF 的自动化安全防泄漏测试套件，以及接入 26 个 plate verify CI 套件的 PlateSecurityProfile 校验器。',
+    description: `覆盖全部 4 个可组合安全包与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 26 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
     infra: '本地运行器或 GitHub Actions / CI',
-    title: '安全验证包',
+    title: `安全验证包（${BUSINESS_CANARY_COUNT} 项金丝雀）`,
   },
   'vertical-security': {
     description:
       '基于核心内核的可组合 withVerticalSecurity(policy) 扩展，覆盖治理、合规护栏、条款手册、流程、模板、工作区同步与文件、Markdown 知识库、GitSync、E2EE 恢复、docs-feed、print-chrome、幻灯片、文档音频、引文、EmailPress、风格迁移、白板、智能卡片、语音合规、工作区迁移、同步组件、来源、标签页、按页 AI 授权、AI 区块与 Ink-Loop。',
     infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
     title: '垂直场景安全包',
+  },
+};
+
+export const BUSINESS_SKILL_COPY_CN: Readonly<
+  Record<BusinessSkillName, { description: string; title: string }>
+> = {
+  'plate-security-hardening': {
+    description: `对照全部 ${BUSINESS_CANARY_COUNT} 项安全金丝雀，审计并加固自托管 Plate 同步服务器、智能体沙箱、ACL 边界与合规 PDF 导出。`,
+    title: 'Plate 安全加固技能',
   },
 };
 

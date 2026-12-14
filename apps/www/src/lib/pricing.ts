@@ -106,24 +106,19 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
   },
   includedToday: {
     cn: [
-      '移动端（apps/mobile，Expo SDK 58）：离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器，以及原生格式工具栏（粗体、斜体、下划线、代码、H1/H2、无序列表、待办列表、引用、链接、撤销/重做、触感反馈）。',
-      '桌面端（apps/desktop，Electron 45.7）：封装已部署 Space 网页端的轻量壳应用，提供原生菜单、@electron/fuses 安全加固配置与 space:// 深度链接。',
+      '移动端（apps/mobile，Expo SDK 58）：离线 SQLite 存储、Better Auth OAuth/邮箱登录、Face ID 锁定、实时 Durable Object 同步、内置离线 Plate WebView 编辑器、+ 区块插入面板、嵌套子页面树、移动端 Ask AI，以及原生格式工具栏（粗体、斜体、下划线、代码、H1/H2、无序列表、待办列表、引用、链接、撤销/重做、触感反馈）。',
+      '桌面端（apps/desktop，Electron 45.7）：封装已部署 Space 网页端的轻量壳应用，提供原生菜单、多窗口支持、自定义 macOS 标题栏、@electron/fuses 安全加固配置与 space:// 深度链接。',
     ],
     en: [
-      'Mobile (apps/mobile, Expo SDK 58): offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, and native formatting toolbar (bold, italic, underline, code, H1/H2, bulleted list, to-do list, quote, link, undo/redo, haptics).',
-      'Desktop (apps/desktop, Electron 45.7): thin wrapper around your deployed Space web app with native menus, @electron/fuses, and space:// deep links.',
+      'Mobile (apps/mobile, Expo SDK 58): offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, + block-insert sheet, nested subpage tree, mobile Ask AI, and native formatting toolbar (bold, italic, underline, code, H1/H2, bulleted list, to-do list, quote, link, undo/redo, haptics).',
+      'Desktop (apps/desktop, Electron 45.7): thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links.',
     ],
   },
   inProgress: {
-    cn: [
-      '移动端 + 区块插入面板、嵌套子页面树、移动端 Ask AI、移动端评论与修订建议审阅',
-      'iPad 分屏视图与键盘光标偏移细节打磨',
-      '桌面端多窗口支持与自定义 macOS 标题栏',
-    ],
+    cn: ['移动端评论与修订建议审阅', 'iPad 分屏视图与键盘光标偏移细节打磨'],
     en: [
-      'Mobile + block-insert sheet, nested subpage tree, mobile Ask AI, and mobile Comments/Suggestions review',
+      'Mobile Comments/Suggestions review',
       'iPad split-view and keyboard caret inset polish',
-      'Multi-window desktop support and custom macOS titlebar',
     ],
   },
 } as const;

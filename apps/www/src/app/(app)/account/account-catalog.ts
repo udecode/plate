@@ -326,7 +326,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/space.git',
     demoHref: 'https://space.platejs.org',
     description:
-      'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview desktop (Electron 45.7 thin wrapper with native menus, @electron/fuses, and space:// deep links) and mobile (Expo SDK 58 companion with offline SQLite, Better Auth, Face ID lock, Durable Object sync, and bundled offline Plate WebView editor) apps with buyer-owned signing, EAS, and updater feeds.',
+      'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview desktop (Electron 45.7 thin wrapper with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links) and mobile (Expo SDK 58 companion with offline SQLite, Better Auth, Face ID lock, Durable Object sync, bundled offline Plate WebView editor, block-insert sheet, nested subpage tree, and Ask AI) apps with buyer-owned signing, EAS, and updater feeds.',
     docsHref: '/docs/pro/templates',
     name: 'space',
     repoUrl: 'https://github.com/plate-plus/space',
@@ -1138,14 +1138,16 @@ export type BusinessModuleName = (typeof BUSINESS_MODULES)[number]['name'];
 
 export const BUSINESS_MODULE_COUNT = BUSINESS_MODULES.length;
 
-export const BUSINESS_SKILLS: readonly SkillCatalogItem[] = [
+export const BUSINESS_SKILLS = [
   {
     description: `Audit and harden self-hosted Plate sync servers, agent sandboxes, ACL boundaries, and Compliance PDF exports against all ${BUSINESS_CANARY_COUNT} security canaries.`,
     name: 'plate-security-hardening',
     tier: 'business',
     title: 'Plate Security Hardening',
   },
-];
+] as const satisfies readonly SkillCatalogItem[];
+
+export type BusinessSkillName = (typeof BUSINESS_SKILLS)[number]['name'];
 
 export const PRO_SLICE_COUNT = PRO_SLICES.length;
 

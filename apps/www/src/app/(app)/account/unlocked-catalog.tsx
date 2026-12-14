@@ -46,6 +46,7 @@ import {
 } from './account-catalog';
 import {
   BUSINESS_MODULE_COPY_CN,
+  BUSINESS_SKILL_COPY_CN,
   PRO_SKILL_DESC_CN,
   PRO_SLICE_COPY_CN,
   PRO_TEMPLATE_DESC_CN,
@@ -448,13 +449,17 @@ export function UnlockedCatalog({
         summary: cnCopy?.title ?? mod.title,
       };
     }),
-    ...BUSINESS_SKILLS.map((skill) => ({
-      command: getBusinessSkillSyncCommand(apiUrl),
-      description: skill.description,
-      id: skill.name,
-      label: skill.name,
-      summary: skill.title,
-    })),
+    ...BUSINESS_SKILLS.map((skill) => {
+      const cnCopy =
+        locale === 'cn' ? BUSINESS_SKILL_COPY_CN[skill.name] : null;
+      return {
+        command: getBusinessSkillSyncCommand(apiUrl),
+        description: cnCopy?.description ?? skill.description,
+        id: skill.name,
+        label: skill.name,
+        summary: cnCopy?.title ?? skill.title,
+      };
+    }),
     {
       command: getPlateVerifyCommand(),
       description: t.verifyDescription,

@@ -7,14 +7,11 @@ description: Run real-browser Playwright checks for typing, IME input, slash men
 
 ## What it solves
 
-- Ships 16 runnable Playwright browser proof suites covering typing, IME composition, slash commands, table Tab navigation, Ink strokes, two-tab sync, and narrow mobile viewports.
-- Verifies agent workspaces, prompt composer Queue/Steer flows, MCP Apps, workspace AI, supertag types, workspace migration, document sharing, Page Chrome, and Format Blocks.
-- Verifies local-first offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, and post-revocation key-epoch refusal.
-- Checks live FTS5 search latency, incremental delta-query updates, and atomic multi-document branch review merges with locked and private file exclusion.
-- Verifies document audio playback, inline Audio Summary triggers, voice dictation, agent project memory, Incognito mode, and thread branching.
-- Verifies scheduled agent automations with Always Ask argument diff approvals and deep research plans with verified citations.
-- Accepts standard Playwright `Page` and `APIRequestContext` instances with configurable routes and selectors so it drops straight into your existing test runner.
-- Runs locally and in your own CI pipelines without sending app builds or traffic to external hosts.
+- **Core editor & mobile (`16` runnable suites):** Verifies typing, IME composition, slash commands, table Tab navigation, Ink strokes, two-tab sync, and narrow mobile viewports.
+- **Workspaces & local-first E2EE:** Covers offline edit persistence across reloads, cold-merge conflict resolution, blind-relay E2EE ciphertext opacity, post-revocation key-epoch refusal, FTS5 search latency, and atomic multi-document branch review merges.
+- **Agents, sharing & publishing:** Tests agent workspaces and Queue/Steer composers, MCP Apps and workspace AI, supertag types and migration, plus document sharing, Page Chrome, and Format Blocks.
+- **Audio, memory & research:** Verifies document audio playback, inline Audio Summary triggers, voice dictation, agent project memory, Incognito mode, thread branching, Always Ask automations, and deep research citations.
+- **Drop-in self-hosted runner:** Accepts standard Playwright `Page` and `APIRequestContext` instances with configurable routes and selectors, running locally and in your own CI with zero external traffic.
 
 ## Quickstart
 

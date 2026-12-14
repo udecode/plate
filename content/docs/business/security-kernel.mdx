@@ -9,14 +9,16 @@ description: Run the core composable Plate Business security kernel for wire red
 
 ## Included Core modules
 
-- **Redaction & scoped-lens sync (`redaction`, `scoped-lens`, `raster-redaction`):** Wire-level `projectRead` and single-room `lens` partial-tree and sub-block text masking for live `read`, `suggest`, and `edit` WebSocket peers, grant-transition token fencing, presence coordinate masking, write confinement, and pure-TypeScript PNG pixel burning with metadata chunk stripping.
-- **Sharing & comment governance (`doc-share`, `comments`):** Role-scoped share link ACLs, suggest-only Commenter admission fencing, active peer eviction on link revocation, server-enforced export blocks, zero-oracle Named Version History, redacted comment quote filtering, and internal ethical walls.
-- **Approvals & locks (`approvals`):** Revision-pinned approvals with single-use signed receipts, signed `.docx`/change-request comparison receipts, separation of duties, and lock/unlock authority checks on `SyncServerOptions.onAdmit`.
-- **Workspace query (`workspace-query`):** Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards.
-- **Clean document export (`export-clean`):** Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers.
-- **Audit query, signed compliance evidence, and Core readiness (`audit-evidence`, `profile-check`):** Unified zero-PII `kernel.queryAuditLog(...)` filtering across settled commits, refused attempts, and exports; `kernel.exportAuditEvidence({ format: 'json' | 'csv' })` with per-room SHA-256 chain verification, OWASP-formula-neutralized CSV, and signed Ed25519/HMAC receipts (`verifyAuditEvidence`); plus Core-only `assertSecurityProfileReady(kernel.profile)` and `describeSecurityProfile(kernel.profile)` checks without installing `security-proof`.
-- **SIEM streaming and network perimeter (`siem`, `network`):** SSRF-hardened zero-PII SIEM sinks for JSONL, Datadog, Splunk HEC, and OCSF with optional Standard Webhooks signing, 3xx redirect refusal, and non-fatal failure isolation; plus pure Web-Standard IPv4 and IPv6 CIDR allowlists with proxy-hop-safe client IP extraction.
-- **Shared helpers (`stores`, `ssrf`, `webhooks`, `canonical`):** PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding.
+| Submodule | What it enforces |
+| --- | --- |
+| `redaction`, `scoped-lens`, `raster-redaction` | Wire-level `projectRead` and single-room `lens` partial-tree and sub-block text masking for live `read`, `suggest`, and `edit` WebSocket peers, grant-transition token fencing, presence coordinate masking, write confinement, and pure-TypeScript PNG pixel burning with metadata chunk stripping. |
+| `doc-share`, `comments` | Role-scoped share link ACLs, suggest-only Commenter admission fencing, active peer eviction on link revocation, server-enforced export blocks, zero-oracle Named Version History, redacted comment quote filtering, and internal ethical walls. |
+| `approvals` | Revision-pinned approvals with single-use signed receipts, signed `.docx`/change-request comparison receipts, separation of duties, and lock/unlock authority checks on `SyncServerOptions.onAdmit`. |
+| `workspace-query` | Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards. |
+| `export-clean` | Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers. |
+| `audit-evidence`, `profile-check` | Unified zero-PII `kernel.queryAuditLog(...)` filtering across settled commits, refused attempts, and exports; `kernel.exportAuditEvidence({ format: 'json' \| 'csv' })` with per-room SHA-256 chain verification, OWASP-formula-neutralized CSV, and signed Ed25519/HMAC receipts (`verifyAuditEvidence`); plus Core-only `assertSecurityProfileReady(kernel.profile)` and `describeSecurityProfile(kernel.profile)` checks without installing `security-proof`. |
+| `siem`, `network` | SSRF-hardened zero-PII SIEM sinks for JSONL, Datadog, Splunk HEC, and OCSF with optional Standard Webhooks signing, 3xx redirect refusal, and non-fatal failure isolation; plus pure Web-Standard IPv4 and IPv6 CIDR allowlists with proxy-hop-safe client IP extraction. |
+| `stores`, `ssrf`, `webhooks`, `canonical` | PostgreSQL and Cloudflare D1 append-only SHA-256 audit stores with compaction vetoes and crash reconciliation, DNS-pinned SSRF/3xx redirect guards, Standard Webhooks signature helpers, and canonical JSON encoding. |
 
 ## Composing extensions
 
