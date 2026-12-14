@@ -30,26 +30,29 @@ export type UseWorkspaceDefaultTemplateResult = {
   toggleDefault: (selection: WorkspaceDefaultTemplateSelection) => boolean;
 };
 
+type WorkspaceTemplateItemCategory<TItem extends WorkspaceTemplateItem> =
+  NonNullable<TItem['category']>;
+
 /** Catalog items, variable context, default-template selection, and preview sizing for `useWorkspaceTemplateGallery`. */
 export type UseWorkspaceTemplateGalleryOptions<
-  TCategory extends string,
-  TItem extends WorkspaceTemplateItem<TCategory>,
+  TItem extends WorkspaceTemplateItem = WorkspaceTemplateItem,
 > = {
   compactPreviewBlocks?: number;
   defaultTemplate?: WorkspaceDefaultTemplateSelection | null;
-  initialFilter?: WorkspaceTemplateFilter<TCategory>;
+  initialFilter?: WorkspaceTemplateFilter<WorkspaceTemplateItemCategory<TItem>>;
   items: readonly TItem[];
   variableContext?: WorkspaceTemplateVariableContext;
 };
 
 /** Search, category filtering, selection, mobile drill-down, and variable-resolved previews for a template gallery. */
 export type UseWorkspaceTemplateGalleryResult<
-  TCategory extends string,
-  TItem extends WorkspaceTemplateItem<TCategory>,
+  TItem extends WorkspaceTemplateItem = WorkspaceTemplateItem,
 > = {
   clearSearch: () => void;
-  countFor: (filter: WorkspaceTemplateFilter<TCategory>) => number;
-  filter: WorkspaceTemplateFilter<TCategory>;
+  countFor: (
+    filter: WorkspaceTemplateFilter<WorkspaceTemplateItemCategory<TItem>>
+  ) => number;
+  filter: WorkspaceTemplateFilter<WorkspaceTemplateItemCategory<TItem>>;
   mobilePreview: boolean;
   preview: WorkspaceTemplatePreview | null;
   query: string;
@@ -63,7 +66,9 @@ export type UseWorkspaceTemplateGalleryResult<
   selected: TItem | null;
   selectedIsDefault: boolean;
   selectedKey: string | null;
-  setFilter: (filter: WorkspaceTemplateFilter<TCategory>) => void;
+  setFilter: (
+    filter: WorkspaceTemplateFilter<WorkspaceTemplateItemCategory<TItem>>
+  ) => void;
   setMobilePreview: (open: boolean) => void;
   setSearch: (next: string) => void;
   showMobilePreview: boolean;
@@ -149,21 +154,19 @@ export const useWorkspaceDefaultTemplate = (
  * preview drill-down, and variable-resolved previews.
  */
 export const useWorkspaceTemplateGallery = <
-  TCategory extends string,
-  TItem extends WorkspaceTemplateItem<TCategory>,
+  TItem extends WorkspaceTemplateItem,
 >({
   compactPreviewBlocks = 5,
   defaultTemplate = null,
   initialFilter = 'all',
   items,
   variableContext,
-}: UseWorkspaceTemplateGalleryOptions<
-  TCategory,
-  TItem
->): UseWorkspaceTemplateGalleryResult<TCategory, TItem> => {
+}: UseWorkspaceTemplateGalleryOptions<TItem>): UseWorkspaceTemplateGalleryResult<TItem> => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] =
-    useState<WorkspaceTemplateFilter<TCategory>>(initialFilter);
+    useState<WorkspaceTemplateFilter<WorkspaceTemplateItemCategory<TItem>>>(
+      initialFilter
+    );
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [mobilePreview, setMobilePreview] = useState(false);
   const [mountNow] = useState(() => new Date());
