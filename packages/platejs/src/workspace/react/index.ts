@@ -61,6 +61,8 @@ export {
   useWorkspaceDefaultTemplate,
   type UseWorkspaceDefaultTemplateOptions,
   type UseWorkspaceDefaultTemplateResult,
+} from './default-template';
+export {
   useWorkspaceTemplateGallery,
   type UseWorkspaceTemplateGalleryOptions,
   type UseWorkspaceTemplateGalleryResult,

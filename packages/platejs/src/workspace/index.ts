@@ -606,23 +606,25 @@ export {
   type WorkspaceHomeViewMode,
 } from './home-hub';
 export {
+  isWorkspaceDefaultTemplate,
+  parseWorkspaceDefaultTemplate,
+  type WorkspaceDefaultTemplateSelection,
+  type WorkspaceTemplateKind,
+} from './default-template';
+export {
   extractWorkspaceTemplateVariables,
   filterWorkspaceTemplates,
   type FilterWorkspaceTemplatesOptions,
-  isWorkspaceDefaultTemplate,
   matchesWorkspaceTemplateFilter,
-  parseWorkspaceDefaultTemplate,
   resolveWorkspaceTemplateAuthor,
   resolveWorkspaceTemplatePreview,
   type ResolveWorkspaceTemplatePreviewOptions,
   resolveWorkspaceTemplateText,
   resolveWorkspaceTemplateValue,
-  type WorkspaceDefaultTemplateSelection,
   type WorkspaceTemplateAuthor,
   type WorkspaceTemplateFilter,
   type WorkspaceTemplateGalleryState,
   type WorkspaceTemplateItem,
-  type WorkspaceTemplateKind,
   type WorkspaceTemplatePreview,
   type WorkspaceTemplateVariableContext,
 } from './template-gallery';
