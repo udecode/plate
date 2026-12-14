@@ -756,6 +756,7 @@ export const steps = [
       files.some(
         (file) =>
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
+          file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
@@ -786,6 +787,7 @@ export const steps = [
       files.some(
         (file) =>
           file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
+          file === 'tooling/scripts/consumer-bundle-parsers.mjs' ||
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||

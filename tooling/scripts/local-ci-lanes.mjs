@@ -46,6 +46,7 @@ const NON_GATING_STEPS = new Set([
   'test-slow-benchmarks',
   'test-slow-tooling-core',
   'test-slow-tooling-ops',
+  'test-slow-tooling-ops-ci',
   'triage',
 ]);
 

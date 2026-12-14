@@ -1,7 +1,12 @@
-const TOOLING_OPS_SCRIPTS = new Set([
+const TOOLING_OPS_CI_SCRIPTS = new Set([
   'beta-release.test.mjs',
   'dispatch.test.mjs',
   'local-ci.test.mjs',
+  'template-deploy.test.mjs',
+  'triage.test.mjs',
+]);
+
+const TOOLING_OPS_SCRIPTS = new Set([
   'notify.test.mjs',
   'prompt-ff.test.mjs',
   'proof-worktree.test.mjs',
@@ -9,9 +14,11 @@ const TOOLING_OPS_SCRIPTS = new Set([
   'relapse.test.mjs',
   'review-ledger.test.mjs',
   'sweep-pass.test.mjs',
-  'template-deploy.test.mjs',
-  'triage.test.mjs',
 ]);
+
+const isToolingOpsCiFile = (file) =>
+  file.startsWith('tooling/scripts/') &&
+  TOOLING_OPS_CI_SCRIPTS.has(file.slice('tooling/scripts/'.length));
 
 const isToolingOpsFile = (file) =>
   file.startsWith('.agents/') ||
@@ -46,6 +53,14 @@ export const TEST_SLOW_SHARDS = Object.freeze([
     name: 'test-slow-tooling-ops',
   }),
   Object.freeze({
+    areas: ['tooling', '.agents'],
+    cores: 4,
+    holds: [],
+    id: 'tooling-ops-ci',
+    matches: isToolingOpsCiFile,
+    name: 'test-slow-tooling-ops-ci',
+  }),
+  Object.freeze({
     areas: ['tooling', 'apps/plite'],
     cores: 8,
     holds: [],
@@ -53,7 +68,8 @@ export const TEST_SLOW_SHARDS = Object.freeze([
     matches: (file) =>
       !file.startsWith('apps/www/') &&
       !file.startsWith('benchmarks/') &&
-      !isToolingOpsFile(file),
+      !isToolingOpsFile(file) &&
+      !isToolingOpsCiFile(file),
     name: 'test-slow-tooling-core',
   }),
 ]);
