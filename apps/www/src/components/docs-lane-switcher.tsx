@@ -39,7 +39,7 @@ const DOCS_LANES = [
     labelCn: '插件',
   },
   {
-    description: 'Core, hooks, and transforms',
+    description: 'Core, hooks, transforms',
     descriptionCn: '核心、Hooks 与文档 API',
     href: '/docs/api',
     icon: Code2Icon,
@@ -111,7 +111,7 @@ export function DocsLaneSwitcher({
         key={item.id}
         aria-current={selected ? 'page' : undefined}
         className={cn(
-          'flex items-start gap-2.5 rounded-md px-2 py-1.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
+          'flex items-start gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none',
           selected && 'bg-accent/60'
         )}
         data-slot="docs-lane-option"
@@ -126,27 +126,29 @@ export function DocsLaneSwitcher({
           aria-hidden
           className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
         />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span
-            className={cn(
-              'truncate font-medium text-foreground',
-              lg ? 'text-base' : 'text-[13px]'
-            )}
-          >
-            {locale === 'cn' ? item.labelCn : item.label}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center justify-between gap-2">
+            <span
+              className={cn(
+                'truncate font-medium text-foreground',
+                lg ? 'text-base' : 'text-[13px]'
+              )}
+            >
+              {locale === 'cn' ? item.labelCn : item.label}
+            </span>
+            {selected ? (
+              <CheckIcon aria-hidden className="size-3.5 shrink-0" />
+            ) : null}
           </span>
           <span
             className={cn(
-              'truncate text-muted-foreground',
+              'leading-snug text-pretty text-muted-foreground',
               lg ? 'text-sm' : 'text-xs'
             )}
           >
             {locale === 'cn' ? item.descriptionCn : item.description}
           </span>
         </span>
-        {selected ? (
-          <CheckIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-        ) : null}
       </Link>
     );
   });
@@ -175,7 +177,7 @@ export function DocsLaneSwitcher({
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-64 min-w-(--radix-popover-trigger-width) p-1"
+        className="w-(--radix-popover-trigger-width) p-1"
         sideOffset={6}
       >
         <nav

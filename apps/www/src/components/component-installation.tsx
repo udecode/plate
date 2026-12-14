@@ -12,6 +12,7 @@ import {
   parseGeneratedProp,
   parseRegistryItem,
 } from '@/lib/generated-props';
+import { getNpmCommands } from '@/lib/npm-command';
 import {
   toShellPackageArguments,
   getRegistryClipboardInstallCommand,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/registry-install';
 import { getRegistryTitle } from '@/lib/registry-utils';
 
+import { CodeBlockCommand } from './code-block-command';
 import { CodeBlock } from './codeblock';
 import { ComponentPreview } from './component-preview';
 import { H2, Step, Steps } from './typography';
@@ -78,6 +80,8 @@ export function ComponentInstallation({
   const dependenciesString = toShellPackageArguments(dependencies);
   const installCommand = getRegistryInstallCommand(name);
   const clipboardInstallCommand = getRegistryClipboardInstallCommand(name);
+  const installCommands = getNpmCommands(installCommand);
+  const clipboardInstallCommands = getNpmCommands(clipboardInstallCommand);
 
   return (
     <div className="mt-4 mb-12">
@@ -99,12 +103,20 @@ export function ComponentInstallation({
           </TabsTrigger>
         </TabsList>
         <TabsContent value="cli">
-          <CodeBlock
-            className="mt-6 mb-4"
-            value={installCommand}
-            copyValue={clipboardInstallCommand}
-            language="text"
-          />
+          {installCommands ? (
+            <CodeBlockCommand
+              className="mt-6 mb-4"
+              {...installCommands}
+              copyCommands={clipboardInstallCommands ?? undefined}
+            />
+          ) : (
+            <CodeBlock
+              className="mt-6 mb-4"
+              value={installCommand}
+              copyValue={clipboardInstallCommand}
+              language="text"
+            />
+          )}
         </TabsContent>
         <TabsContent value="manual">
           <Steps>

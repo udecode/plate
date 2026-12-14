@@ -16,9 +16,11 @@ export function CodeBlockCommand({
   __pnpmCommand__,
   __yarnCommand__,
   className,
+  copyCommands,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> &
   NpmCommands & {
+    copyCommands?: NpmCommands;
     'data-language'?: string;
     'data-theme'?: string;
   }) {
@@ -43,8 +45,14 @@ export function CodeBlockCommand({
     yarn: __yarnCommand__,
     bun: __bunCommand__,
   };
+  const clipboardTabs = {
+    pnpm: copyCommands?.__pnpmCommand__ ?? __pnpmCommand__,
+    npm: copyCommands?.__npmCommand__ ?? __npmCommand__,
+    yarn: copyCommands?.__yarnCommand__ ?? __yarnCommand__,
+    bun: copyCommands?.__bunCommand__ ?? __bunCommand__,
+  };
   const copyCommand = async () => {
-    const command = tabs[packageManager];
+    const command = clipboardTabs[packageManager];
     if (!command) {
       return;
     }
@@ -98,12 +106,12 @@ export function CodeBlockCommand({
           {Object.entries(tabs).map(([key, value]) => (
             <TabsContent
               key={key}
-              className="mt-0 w-max min-w-full px-4 py-3.5"
+              className="mt-0 min-w-full px-4 py-3.5"
               value={key}
             >
-              <pre>
+              <pre className="break-words whitespace-pre-wrap">
                 <code
-                  className="relative font-mono text-sm leading-none"
+                  className="relative font-mono text-sm leading-relaxed"
                   data-language="bash"
                 >
                   {value}

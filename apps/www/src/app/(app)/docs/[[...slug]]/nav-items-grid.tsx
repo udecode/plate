@@ -2,7 +2,7 @@
 
 import { FileTextIcon } from 'lucide-react';
 import Link from 'next/link';
-import { createElement, useMemo, useState } from 'react';
+import { createElement, useEffect, useMemo, useState } from 'react';
 
 import { Icons } from '@/components/icons';
 import { H3 } from '@/components/typography';
@@ -123,7 +123,7 @@ export function NavItemCard({
       )}
     >
       <Card className="h-full min-w-0 bg-muted/30 p-0 transition-shadow duration-200 hover:shadow-md">
-        <CardContent className="flex min-w-0 items-center gap-3 p-3">
+        <CardContent className="flex min-w-0 items-start gap-3 p-3">
           <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background">
             {createElement(Icon, { className: 'size-5 text-foreground/80' })}
           </div>
@@ -132,7 +132,7 @@ export function NavItemCard({
               {title}
             </CardTitle>
             {description && (
-              <p className="line-clamp-1 text-xs text-muted-foreground">
+              <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
                 {description}
               </p>
             )}
@@ -157,6 +157,26 @@ export function NavItemsGrid({
   const [filter, setFilter] = useState('');
   const locale = useLocale();
   const groups = useDedupeNavItems(initialGroups);
+
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+
+    if (!hash) return;
+
+    let id = hash;
+
+    try {
+      id = decodeURIComponent(hash);
+    } catch {
+      // Keep raw hash when it contains invalid percent-encoding.
+    }
+
+    const target = document.getElementById(id);
+
+    if (target) {
+      target.scrollIntoView({ block: 'start' });
+    }
+  }, []);
   const items = useMemo(() => {
     const lastGroup = groups.at(-1);
 

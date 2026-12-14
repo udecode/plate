@@ -287,6 +287,11 @@ async function DocPageContent({
       slug: slugParam,
     });
 
+    const description =
+      file.meta?.description ??
+      file.description ??
+      getDocsNavMeta(slug)?.description;
+
     return (
       <DocContent
         category={category}
@@ -296,6 +301,7 @@ async function DocPageContent({
           copyPage: markdown
             ? { markdown, product: 'plate', url: docUrl }
             : undefined,
+          description,
           docs,
           experimental: getDocsNavMeta(slug)?.experimental,
           slug,
