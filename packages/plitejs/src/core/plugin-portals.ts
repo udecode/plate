@@ -7,10 +7,11 @@ import type {
   PluginReference,
 } from '../interfaces/editor';
 import { getDefined } from '../internal/get-defined';
+import { KERNEL_DYNAMIC_API } from '../kernel/editor-kernel';
 import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
 import {
   assertSynchronousLifecycleResult,
-  CANONICAL_PLUGINS,
+  promoteKernelPluginDescriptor,
   getFoldedPluginMembers,
   getFoldedRegisteredMember,
   getPluginState,
@@ -106,9 +107,10 @@ export const resolvePluginApi = <TEditor extends Editor>(
   }
 
   return Object.freeze({
-    [plugin.name]: Reflect.get(api, LAZY_PLUGIN_API)
-      ? api
-      : Object.freeze({ ...api }),
+    [plugin.name]:
+      Reflect.get(api, LAZY_PLUGIN_API) || Reflect.get(api, KERNEL_DYNAMIC_API)
+        ? api
+        : Object.freeze({ ...api }),
   });
 };
 
@@ -228,7 +230,7 @@ export const getCandidatePluginApi = (
   editor: Editor,
   plugin: PluginReference
 ) => {
-  if (!CANONICAL_PLUGINS.has(plugin)) return undefined;
+  if (!promoteKernelPluginDescriptor(plugin)) return undefined;
   const apis = CANDIDATE_PLUGIN_APIS.get(getEditorRuntimeOwner(editor));
 
   if (!apis) return undefined;

@@ -1,64 +1,17 @@
+import type { AnyEditor as EditorType, Plugin } from '../../interfaces';
 import {
-  definePlugin,
-  type EditorCommit,
-  type EditorTransactionChangeContext,
-  type Plugin,
-  type PluginApiFactoryContext,
-  type Editor as EditorType,
-} from '../..';
-import { readMountedRootViewEditors } from '../../core/root-target';
-import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-key';
+  DOM_PLUGIN_OPTIONS,
+  type EditorKernel,
+  ensureEditorKernel,
+  KERNEL_PLUGIN_INSTALL,
+  KERNEL_PLUGIN_META,
+  type KernelPluginMeta,
+} from '../../kernel/editor-kernel';
+import type { DOMApi, DOMClipboardApi } from './dom-editor';
 import {
-  EDITOR_TO_USER_MARKS,
-  EDITOR_TO_USER_SELECTION,
-} from '../utils/weak-maps';
-import {
-  clearDOMClipboardFormatKey,
-  domCommands,
-  getDOMClipboardFormatKey,
-  setDOMClipboardFormatKey,
-} from './dom-clipboard-runtime';
-import {
-  createDOMEditorCapability,
-  type DOMApi,
-  type DOMClipboardApi,
-} from './dom-editor';
-import { destroyEditorDOMPhaseSchedulerFallback } from './dom-phase-scheduler';
-import {
-  clearUnprojectedDirtyNodeMaps,
-  markDOMNodeMapDirty,
-} from './dom-root-runtime';
-
-const DOM_ACTIVATION = new WeakMap<EditorType, object>();
-
-const clearUserSelectionRef = (editor: EditorType) => {
-  EDITOR_TO_USER_SELECTION.get(editor)?.release();
-  EDITOR_TO_USER_SELECTION.delete(editor);
-};
-
-const clearUserMarks = (editor: EditorType) => {
-  EDITOR_TO_USER_MARKS.delete(editor);
-};
-
-const handleDOMCommit = (editor: EditorType, commit: EditorCommit) => {
-  clearUnprojectedDirtyNodeMaps(editor, commit);
-
-  if (commit.changed.hasAny('marks')) {
-    clearUserMarks(editor);
-    readMountedRootViewEditors(editor).forEach(clearUserMarks);
-  }
-
-  if (!commit.selectionChanged) return;
-
-  clearUserSelectionRef(editor);
-  readMountedRootViewEditors(editor).forEach(clearUserSelectionRef);
-};
-
-const handleDOMTransactionChange = (
-  context: EditorTransactionChangeContext
-) => {
-  markDOMNodeMapDirty(context.editor, context.change, context.changed);
-};
+  getFullDOMDefinitionFactory,
+  installLeanDOMOnKernel,
+} from './dom-kernel';
 
 export interface DOMEditorOptions {
   /**
@@ -75,10 +28,6 @@ export type DOMPluginTypes = {
   };
 };
 
-type DOMPluginApi = DOMApi & {
-  clipboard: DOMClipboardApi;
-};
-
 type DOMPluginDefinition = {
   activate: true;
   api: DOMPluginTypes['api']['dom'];
@@ -91,7 +40,12 @@ export type DOMPlugin = Plugin<DOMPluginDefinition>;
 
 let defaultDomPlugin: DOMPlugin | null = null;
 
-/** Install DOM clipboard, selection, focus, and node-resolution behavior. */
+/**
+ * Install lightweight kernel DOM hooks (focus, selection, node lookup, and
+ * plain-text clipboard). Heavy drag, coverage, geometry, and rich clipboard
+ * capabilities attach on demand via `domDrag()`, `domCoverage()`,
+ * `domGeometry()`, `domClipboard()`, or full DOM runtimes.
+ */
 export function dom(options: DOMEditorOptions = {}): DOMPlugin {
   if (options.clipboardFormatKey === undefined) {
     defaultDomPlugin ??= createDomPlugin({});
@@ -103,59 +57,110 @@ export function dom(options: DOMEditorOptions = {}): DOMPlugin {
 }
 
 function createDomPlugin(options: DOMEditorOptions): DOMPlugin {
-  const createApi = ({ editor }: PluginApiFactoryContext): DOMPluginApi =>
-    Object.freeze(createDOMEditorCapability(editor));
+  const frozenOptions = Object.freeze({ ...options });
+  const installedApis = new WeakMap<
+    EditorType,
+    Readonly<{
+      api: DOMApi & { clipboard: DOMClipboardApi };
+      cleanup: () => void;
+    }>
+  >();
+  const ensureInstalled = (editor: EditorType, kernel: EditorKernel) => {
+    const existing = installedApis.get(editor);
 
-  const plugin = definePlugin('dom', {
-    activate(context) {
-      const { editor } = context;
-      const previousActivation = DOM_ACTIVATION.get(editor);
-      const previousClipboardFormatKey = getDOMClipboardFormatKey(editor);
-      const activation = {};
+    if (existing) return existing;
+    const created = installLeanDOMOnKernel(editor, kernel, frozenOptions);
 
-      DOM_ACTIVATION.set(editor, activation);
-      context.onCleanup(({ reason }) => {
-        if (DOM_ACTIVATION.get(editor) !== activation) return;
+    installedApis.set(editor, created);
 
-        if (reason === 'rollback') {
-          if (previousActivation) {
-            DOM_ACTIVATION.set(editor, previousActivation);
-          } else {
-            DOM_ACTIVATION.delete(editor);
-          }
-          setDOMClipboardFormatKey(editor, previousClipboardFormatKey);
-          return;
-        }
+    return created;
+  };
+  const install = (editor: EditorType, kernel: EditorKernel) => {
+    const entry = ensureInstalled(editor, kernel);
 
-        DOM_ACTIVATION.delete(editor);
-        destroyEditorDOMPhaseSchedulerFallback(editor);
-        clearDOMClipboardFormatKey(editor);
-      });
-      setDOMClipboardFormatKey(
-        editor,
-        options.clipboardFormatKey ?? DEFAULT_CLIPBOARD_FORMAT_KEY
-      );
+    return () => {
+      installedApis.delete(editor);
+      entry.cleanup();
+    };
+  };
+  let cachedFullDef: {
+    activate?: (context: any) => void;
+    api?: (context: any) => any;
+    commands?: (context: any) => any;
+    on?: {
+      commit?: (context: any) => void;
+      transactionChange?: (context: any) => void;
+    };
+  } | null = null;
+  const resolveFullDef = () => {
+    if (cachedFullDef) return cachedFullDef;
+    const factory = getFullDOMDefinitionFactory();
+
+    if (!factory) return null;
+    cachedFullDef = factory(options) as typeof cachedFullDef;
+
+    return cachedFullDef;
+  };
+  const activate = (context: {
+    editor: EditorType;
+    onCleanup: (fn: (info?: any) => void) => void;
+  }) => {
+    const full = resolveFullDef();
+
+    if (full?.activate) {
+      full.activate(context);
+      return;
+    }
+    const cleanup = install(context.editor, ensureEditorKernel(context.editor));
+
+    context.onCleanup(cleanup);
+  };
+  const api = (context: { editor: EditorType }) => {
+    const full = resolveFullDef();
+
+    if (full?.api) {
+      return full.api(context);
+    }
+
+    return ensureInstalled(context.editor, ensureEditorKernel(context.editor))
+      .api;
+  };
+  const commands = (context: unknown) => {
+    const full = resolveFullDef();
+
+    return full?.commands ? full.commands(context) : [];
+  };
+  const on = Object.freeze({
+    commit(context: unknown) {
+      resolveFullDef()?.on?.commit?.(context);
     },
-    api: createApi,
-    commands: ({ around }) => [
-      around(domCommands.insertData, ({ next, state }) => {
-        const result = next();
-
-        return result === false
-          ? false
-          : state.transaction.extend(result, (tx) => {
-              tx.tags.add('paste');
-            });
-      }),
-    ],
-    on: {
-      commit({ commit, editor }) {
-        handleDOMCommit(editor, commit);
-      },
-      transactionChange(context) {
-        handleDOMTransactionChange(context);
-      },
+    transactionChange(context: unknown) {
+      resolveFullDef()?.on?.transactionChange?.(context);
     },
+  });
+  const meta: KernelPluginMeta = Object.freeze({
+    apiKey: 'dom',
+    createCoreDefinition: () => ({
+      activate,
+      api,
+      commands,
+      name: 'dom' as const,
+      on,
+    }),
+    install,
+    name: 'dom',
+    options: frozenOptions,
+  });
+
+  const plugin = Object.freeze({
+    [DOM_PLUGIN_OPTIONS]: frozenOptions,
+    [KERNEL_PLUGIN_INSTALL]: install,
+    [KERNEL_PLUGIN_META]: meta,
+    activate,
+    api,
+    commands,
+    name: 'dom' as const,
+    on,
   });
 
   return plugin as unknown as DOMPlugin;

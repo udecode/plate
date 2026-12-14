@@ -3,6 +3,7 @@ import {
   documentChangeBetween,
 } from '../../core/change/document-change';
 import { cloneJson, jsonEqual } from '../../core/change/json';
+import { ensureCoreEditorHydrated } from '../../core/create-core-editor';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { projectDocumentChangeFromSnapshots } from '../../core/lens-change-project';
 import { createEditorView } from '../../editor-runtime-view';
@@ -77,23 +78,30 @@ export {
 export const createWorkspaceSyncServer = <
   TEditor extends EditorRuntimeCarrier = Editor,
 >(
-  options: CreateWorkspaceSyncServerOptions<TEditor>
+  rawOptions: CreateWorkspaceSyncServerOptions<TEditor>
 ): WorkspaceSyncServer<TEditor> => {
   assertClosedWorkspaceOptions(
-    options,
+    rawOptions,
     SERVER_ALLOWED_KEYS,
     'createWorkspaceSyncServer'
   );
-  if (typeof options.authorize !== 'function') {
+  if (typeof rawOptions.authorize !== 'function') {
     throw new TypeError(
       'createWorkspaceSyncServer requires an authorize function.'
     );
   }
-  if (typeof options.createEditor !== 'function') {
+  if (typeof rawOptions.createEditor !== 'function') {
     throw new TypeError(
       'createWorkspaceSyncServer requires a createEditor factory.'
     );
   }
+  const rawCreateEditor = rawOptions.createEditor;
+
+  const options: CreateWorkspaceSyncServerOptions<TEditor> = {
+    ...rawOptions,
+    createEditor: (context) =>
+      ensureCoreEditorHydrated(rawCreateEditor(context)),
+  };
 
   const projection = options.projection ?? defaultDocProjection;
   const storage = options.storage ?? memoryWorkspaceStorage();

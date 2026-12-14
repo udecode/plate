@@ -15,7 +15,6 @@ import {
   hasEditorHistoryRuntime,
   withSingleStepHistoryReplay,
 } from '../core/history-bridge';
-import { getViewLensSession } from '../core/lens-host';
 import {
   isInTransaction,
   isBuildingTransactionSpec,
@@ -23,6 +22,7 @@ import {
 import { normalizeSnapshotDocumentValue } from '../core/snapshot-replace';
 import { afterActiveTransactionEnds } from '../core/transaction-spec';
 import { isProposeOnlyView } from '../core/view-scope';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import type { HistoryJSON } from './history';
 import { decodeHistoryValue } from './history-codec';
 import {
@@ -118,7 +118,7 @@ export const restoreEditorHistoryForCoordinator = (
 ): boolean => {
   breakHistoryAutomaticGroup(editor);
   if (!hasEditorHistoryRuntime(editor)) return false;
-  if (getViewLensSession(editor) || isProposeOnlyView(editor)) return false;
+  if (getKernelLensSession(editor) || isProposeOnlyView(editor)) return false;
 
   const owner = getEditorRuntimeOwner(editor);
 

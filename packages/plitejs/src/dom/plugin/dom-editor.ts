@@ -19,6 +19,7 @@ import {
   TextApi,
   type Value,
 } from '../..';
+import { ensureCoreEditorHydrated } from '../../core/create-core-editor';
 import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
@@ -65,6 +66,7 @@ import {
   asShadowElement,
   isNonEditableAttribute,
 } from '../../internal/shadow-dom';
+import { getEditorKernel } from '../../kernel/editor-kernel';
 import { resolveForeignSurfaceScrollTarget } from '../foreign-surface';
 import {
   closestShadowAware,
@@ -1067,12 +1069,27 @@ export const setEditorDOMRootElement = (
   }
 };
 
+export const attachFullDOMToKernel = (editor: EditorType): void => {
+  const owner = getEditorRuntimeOwner(editor);
+  const kernel = getEditorKernel(owner);
+
+  if (kernel && !kernel.coreHydrated) {
+    ensureCoreEditorHydrated(owner);
+  }
+  if (kernel?.dom && !kernel.dom.fullDom) {
+    kernel.dom.fullDom = Object.freeze(createDOMEditorCapability(owner));
+  }
+};
+
 export const setEditorDOMEditableElement = (
   editor: EditorType,
   element: HTMLElement | null,
   root?: RootKey,
   expectedElement?: HTMLElement | null
 ) => {
+  if (element) {
+    attachFullDOMToKernel(editor);
+  }
   const rootKey = getEditorDOMViewRoot(editor, root);
   const currentMap = EDITOR_TO_DOM_EDITABLE.get(editor);
 

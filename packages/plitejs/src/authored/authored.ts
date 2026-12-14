@@ -116,7 +116,6 @@ import {
   isEditorDryRun,
   isDocumentRecordsReplacement,
 } from '../core/owner-store';
-import { definePlugin } from '../core/plugin';
 import {
   getCompiledEditorSchema,
   getPluginContributions,
@@ -127,6 +126,7 @@ import {
 } from '../core/project-range';
 import { withEditorDocumentProjection } from '../core/projection-index';
 import { readingCovered } from '../core/property-validity';
+import { definePlugin } from '../core/public-plugin';
 import {
   applyRecordOps,
   composeRecordOps,

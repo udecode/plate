@@ -1,6 +1,16 @@
 export * from './history';
 export * from './history-coordinator';
 export {
+  linearHistory,
+  type LinearHistoryApi,
+  type LinearHistoryBatch,
+  type LinearHistoryOptions,
+  type LinearHistoryPlugin,
+  type LinearHistoryPluginTypes,
+  type LinearHistoryReplayOptions,
+  type LinearHistoryResult,
+} from './linear-history';
+export {
   history,
   type HistoryBatchEntry,
   type HistoryEntrySummary,

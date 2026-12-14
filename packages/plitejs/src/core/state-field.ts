@@ -9,7 +9,7 @@ import type {
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { cloneFrozen } from './clone';
-import { registerAuthoredPlugin } from './plugin';
+import { registerAuthoredPlugin } from './public-plugin';
 import { registerStateFieldRuntime } from './state-handles';
 import { defineEffect } from './transaction-values';
 import {

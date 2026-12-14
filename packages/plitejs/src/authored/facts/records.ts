@@ -2,7 +2,7 @@ import { isRecord } from '../../core/change/json';
 import { copyFields } from '../../core/change/lazy-root';
 import { canonicalJsonKey } from '../../core/change/transform';
 import type { ConstructionSlot } from '../../core/content-completion';
-import { definePlugin } from '../../core/plugin';
+import { definePlugin } from '../../core/public-plugin';
 import {
   canonicalRecordJson,
   getRecordEntries,

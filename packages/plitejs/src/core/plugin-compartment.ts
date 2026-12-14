@@ -79,19 +79,18 @@ type CompartmentSequenceNode = {
   value?: PluginReference;
 };
 
-/**
- * Define a named plugin compartment that can be replaced as one atomic unit
- * inside an update via `tx.plugins.reconfigure`.
- */
-export const definePluginCompartment = <const TKey extends string>(
-  key: TKey
+/** @internal */
+export const createPluginCompartment = <const TKey extends string>(
+  key: TKey,
+  wrapDescriptor?: (plugin: PluginReference) => PluginReference
 ): PluginCompartment<TKey> => {
   if (!key) throw new Error('Editor plugin compartment key cannot be empty.');
   const values = new WeakMap<object, PluginReference>();
   const sequenceRoot: CompartmentSequenceNode = {};
 
   const createDescriptor = (storedInput: PluginInput) => {
-    const plugin = definePlugin(`compartment:${key}`, {});
+    const raw = definePlugin(`compartment:${key}`, {});
+    const plugin = wrapDescriptor ? wrapDescriptor(raw) : raw;
 
     PLUGIN_COMPARTMENT_INPUTS.set(plugin, storedInput);
     PLUGIN_COMPARTMENT_OWNERS.set(plugin, compartment);
@@ -155,3 +154,11 @@ export const definePluginCompartment = <const TKey extends string>(
 
   return compartment;
 };
+
+/**
+ * Define a named plugin compartment that can be replaced as one atomic unit
+ * inside an update via `tx.plugins.reconfigure`.
+ */
+export const definePluginCompartment = <const TKey extends string>(
+  key: TKey
+): PluginCompartment<TKey> => createPluginCompartment(key);

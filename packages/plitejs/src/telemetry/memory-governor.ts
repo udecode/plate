@@ -12,6 +12,27 @@ import {
   TelemetryOp,
 } from './types';
 
+const EDITOR_RUNTIME_SLOT = Symbol.for('editor.runtimeSlot');
+const EDITOR_KERNEL_SLOT = Symbol.for('editor.kernelSlot');
+
+const resolveRuntimeEditorOwner = (host: object): object | null => {
+  const slot = (
+    host as { [EDITOR_RUNTIME_SLOT]?: { owner?: object; self?: object } }
+  )[EDITOR_RUNTIME_SLOT];
+
+  return slot && slot.self === host ? (slot.owner ?? host) : null;
+};
+
+let defaultEditorMemoryGovernorAttacher:
+  | ((owner: any, governor: MemoryPressureGovernor) => () => void)
+  | null = null;
+
+export const setDefaultEditorMemoryGovernorAttacher = (
+  attacher: (owner: any, governor: MemoryPressureGovernor) => () => void
+): void => {
+  defaultEditorMemoryGovernorAttacher = attacher;
+};
+
 const PRESSURE_RANK: Readonly<Record<MemoryPressureState, number>> =
   Object.freeze({
     critical: 3,
@@ -365,7 +386,9 @@ export const getAttachedMemoryGovernor = (
 ): MemoryPressureGovernor | null => {
   if (!host) return null;
   const binding = GOVERNOR_HOSTS.get(host);
-  const owner = binding?.resolveOwner ? binding.resolveOwner() : host;
+  const owner = binding?.resolveOwner
+    ? binding.resolveOwner()
+    : (resolveRuntimeEditorOwner(host) ?? host);
 
   return ATTACHED_GOVERNORS.get(owner)?.governor ?? null;
 };
@@ -379,7 +402,9 @@ export const subscribeAttachedMemoryGovernor = (
   listener: (governor: MemoryPressureGovernor | null) => void
 ): (() => void) => {
   const binding = GOVERNOR_HOSTS.get(host);
-  const owner = binding?.resolveOwner ? binding.resolveOwner() : host;
+  const owner = binding?.resolveOwner
+    ? binding.resolveOwner()
+    : (resolveRuntimeEditorOwner(host) ?? host);
   let set = GOVERNOR_LISTENERS.get(owner);
 
   if (!set) {
@@ -431,15 +456,24 @@ export const attachMemoryGovernor = (
     );
   }
   const initial = GOVERNOR_HOSTS.get(host);
+  const runtimeOwner = resolveRuntimeEditorOwner(host);
 
-  if (!initial) {
+  if (!initial && !runtimeOwner) {
     throw new TypeError(
       'attachMemoryGovernor: unsupported host object (expected an Editor, Workspace, DocumentSkeletonView, BlobUrlCache, or SearchController).'
     );
   }
 
-  const owner = initial.resolveOwner ? initial.resolveOwner() : host;
-  const binding = GOVERNOR_HOSTS.get(owner) ?? initial;
+  const owner = initial?.resolveOwner
+    ? initial.resolveOwner()
+    : (runtimeOwner ?? host);
+  const binding = GOVERNOR_HOSTS.get(owner) ??
+    initial ?? {
+      attach: (gov: MemoryPressureGovernor) =>
+        defaultEditorMemoryGovernorAttacher
+          ? defaultEditorMemoryGovernorAttacher(owner, gov)
+          : () => {},
+    };
 
   const previous = ATTACHED_GOVERNORS.get(owner);
 
@@ -454,13 +488,22 @@ export const attachMemoryGovernor = (
   ATTACHED_GOVERNORS.set(owner, entry);
   notifyGovernorListeners(owner, governor);
 
-  return () => {
+  const release = () => {
     if (ATTACHED_GOVERNORS.get(owner) === entry) {
       ATTACHED_GOVERNORS.delete(owner);
       entry.disposer();
       notifyGovernorListeners(owner, null);
     }
   };
+  const kernel = (
+    owner as {
+      [EDITOR_KERNEL_SLOT]?: { pluginCleanups?: Array<() => void> };
+    }
+  )[EDITOR_KERNEL_SLOT];
+
+  kernel?.pluginCleanups?.push(release);
+
+  return release;
 };
 
 /**

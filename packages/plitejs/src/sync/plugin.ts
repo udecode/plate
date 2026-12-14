@@ -7,7 +7,7 @@ import { isDocumentView } from '../core/document-view-read';
 import { isBranchEditor } from '../core/editor-lifetime';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { notifyObservers } from '../core/lifecycle-error';
-import { definePlugin } from '../core/plugin';
+import { definePlugin } from '../core/public-plugin';
 import { registerEditorAdmissionCheck } from '../core/record-commit-enforcement';
 import { EditorRefusalError } from '../core/refusal';
 import {

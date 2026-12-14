@@ -16,12 +16,6 @@ import {
   txLocate,
 } from '..';
 import {
-  consumeAnchorHistoryCapture,
-  mapAnchorHistoryRecovery,
-  mergeAnchorHistoryRecovery,
-} from '../core/anchor-state';
-import { getAuthoredUpdateView } from '../core/authored-runtime';
-import {
   collapseHistoryRegisterSteps,
   documentChangeBetween,
   filterDocumentChangeRegisterKeys,
@@ -45,7 +39,6 @@ import {
   recordEditorHistoryReplayReceipt,
   registerEditorHistoryRuntime,
 } from '../core/history-bridge';
-import { getViewLensSession } from '../core/lens-host';
 import {
   documentReplacement,
   getActiveEditorUpdateId,
@@ -59,16 +52,11 @@ import {
   getCompiledEditorSchema,
   getPluginRegistry,
 } from '../core/plugin-registry';
-import { registerEditorTransactionGuard } from '../core/record-commit-enforcement';
 import {
   deriveValue,
   getValueRecords,
   withValueRecords,
 } from '../core/record-store';
-import {
-  EditorNoncanonicalChangeError,
-  EditorSchemaValidationError,
-} from '../core/schema-validation';
 import { emitAnyEditorEffect } from '../core/state-field-runtime';
 import {
   getEffectTypeRuntime,
@@ -89,6 +77,16 @@ import { refuseWritePolicy } from '../core/view-presentation';
 import { isProposeOnlyView } from '../core/view-scope';
 import { countCoreWork } from '../core/work';
 import { EditorLensError } from '../interfaces/lens';
+import {
+  consumeKernelAnchorHistoryCapture,
+  getKernelAuthoredUpdateView,
+  getKernelLensSession,
+  isNoncanonicalChangeError,
+  isSchemaValidationError,
+  mapKernelAnchorHistoryRecovery,
+  mergeKernelAnchorHistoryRecovery,
+  registerKernelTransactionGuard,
+} from '../kernel/editor-kernel';
 import { type Batch, History } from './history';
 import {
   applyHistoryAction,
@@ -294,7 +292,10 @@ const createHistoryPlugin = <
     schema: EditorSchemaIdentity;
   }): PreparedHistoryReplay | undefined => {
     const runtime = getHistoryRuntime(editor);
-    const anchorCapture = consumeAnchorHistoryCapture(commit);
+    const anchorCapture = consumeKernelAnchorHistoryCapture(
+      getEditorRuntimeOwner(editor),
+      commit
+    );
     const commitCarets = consumeCommitCarets(commit);
     const carets = commitCarets
       ? keyedHistoryCarets(commitCarets, before, after)
@@ -960,7 +961,10 @@ const createHistoryPlugin = <
         },
         entry: lastEntry.identity,
         how: 'merge',
-        made: getAuthoredUpdateView(editor),
+        made: getKernelAuthoredUpdateView(
+          editor,
+          getEditorRuntimeOwner(editor)
+        ),
       });
       if (knownHistoryStepId(lastEntry.identity)) {
         COMMIT_STEPS.set(commit, {
@@ -989,19 +993,28 @@ const createHistoryPlugin = <
         lastEntry.group,
         prepared.group
       );
-      const previousRecovery = mapAnchorHistoryRecovery(
+      const previousRecovery = mapKernelAnchorHistoryRecovery(
+        getEditorRuntimeOwner(editor),
         lastEntry.recovery,
         'after',
         { after, before: lastEntry.base, change: changes }
       );
       const currentRecovery = anchorCapture?.recovery
-        ? mapAnchorHistoryRecovery(anchorCapture.recovery, 'before', {
-            after: lastEntry.batch.change.apply(toChangeValue(lastEntry.base)),
-            before: lastEntry.base,
-            change: lastEntry.batch.change,
-          })
+        ? mapKernelAnchorHistoryRecovery(
+            getEditorRuntimeOwner(editor),
+            anchorCapture.recovery,
+            'before',
+            {
+              after: lastEntry.batch.change.apply(
+                toChangeValue(lastEntry.base)
+              ),
+              before: lastEntry.base,
+              change: lastEntry.batch.change,
+            }
+          )
         : null;
-      const mergedRecovery = mergeAnchorHistoryRecovery(
+      const mergedRecovery = mergeKernelAnchorHistoryRecovery(
+        getEditorRuntimeOwner(editor),
         previousRecovery,
         currentRecovery,
         lastEntry.anchorCeiling
@@ -1078,7 +1091,10 @@ const createHistoryPlugin = <
         ...savedEdges,
         entry: identity,
         how: 'push',
-        made: getAuthoredUpdateView(editor),
+        made: getKernelAuthoredUpdateView(
+          editor,
+          getEditorRuntimeOwner(editor)
+        ),
       });
     }
     if (
@@ -1133,10 +1149,7 @@ const createHistoryPlugin = <
           try {
             return attempt(false);
           } catch (error) {
-            if (
-              !failedAt ||
-              !(error instanceof EditorNoncanonicalChangeError)
-            ) {
+            if (!failedAt || !isNoncanonicalChangeError(error)) {
               throw error;
             }
             runtime.preparedReplays.delete(request);
@@ -1160,7 +1173,7 @@ const createHistoryPlugin = <
               if (runtime.preparedReplays.has(request) || trial.committed) {
                 throw error;
               }
-              if (failedAt && !(error instanceof EditorSchemaValidationError)) {
+              if (failedAt && !isSchemaValidationError(error)) {
                 keptError = { value: error };
               }
             } finally {
@@ -1292,7 +1305,7 @@ const createHistoryPlugin = <
         if (blockedPreFlight) return blockedPreFlight;
 
         const owner = getEditorRuntimeOwner(editor);
-        const lensSession = getViewLensSession(editor);
+        const lensSession = getKernelLensSession(editor);
 
         let entry: ReturnType<typeof peekHistoryEntry>;
         const drops = crossingDropCount(editor);
@@ -1500,7 +1513,7 @@ const createHistoryPlugin = <
           return FAILED_HISTORY_RESULT;
         }
 
-        const lensSession = getViewLensSession(editor);
+        const lensSession = getKernelLensSession(editor);
 
         if (
           lensSession &&
@@ -1639,7 +1652,7 @@ const createHistoryPlugin = <
         }
 
         const stack = direction === 'undo' ? 'undos' : 'redos';
-        const lensSession = getViewLensSession(editor);
+        const lensSession = getKernelLensSession(editor);
         let entries: ReturnType<typeof resolveHistoryStackEntries>['entries'];
 
         try {
@@ -1697,7 +1710,7 @@ const createHistoryPlugin = <
 
         if (matchedIndices.length === 0) return EMPTY_HISTORY_RESULT;
 
-        const lensSession = getViewLensSession(editor);
+        const lensSession = getKernelLensSession(editor);
 
         if (lensSession) {
           for (const index of matchedIndices) {
@@ -1924,13 +1937,17 @@ const createHistoryPlugin = <
         merge: createHistoryControl(tx, 'merge'),
         newBatch: createHistoryControl(tx, 'push'),
         restore: txLocate(false, (value) => {
-          if (getViewLensSession(editor)) {
+          if (getKernelLensSession(editor)) {
             throw new EditorLensError(
               'write-denied',
               'Cannot restore editor history through a lens view.'
             );
           }
-          if (isProposeOnlyView(getAuthoredUpdateView(editor))) {
+          if (
+            isProposeOnlyView(
+              getKernelAuthoredUpdateView(editor, getEditorRuntimeOwner(editor))
+            )
+          ) {
             refuseWritePolicy('history.restore');
           }
           if (!History.isHistory(value)) {
@@ -2062,45 +2079,48 @@ const createHistoryPlugin = <
         })
       );
       context.onCleanup(
-        registerEditorTransactionGuard(editor, (guarded) => {
-          if (runtime.activation !== activation) return undefined;
-          const beforeTime = runtime.lastAutomaticGroupTime;
-          const restoreTime = (time: number | undefined) => {
-            runtime.lastAutomaticGroupTime = time;
-          };
-          let next;
-          let nextReplay: PreparedHistoryReplay | undefined;
-          let nextTime;
-          let published: (() => void) | undefined;
-          try {
-            const prepared = withHistoryStateDraft(
-              editor,
-              activationPublished
-                ? captureHistoryState(editor)
-                : activationState,
-              () => reduceHistory({ ...guarded, editor })
-            );
-            nextReplay = prepared.result;
-            next = prepared.state;
-            nextTime = runtime.lastAutomaticGroupTime;
-            published = ON_COMMIT_PUBLISHED.get(guarded.commit);
-            ON_COMMIT_PUBLISHED.delete(guarded.commit);
-          } finally {
-            restoreTime(beforeTime);
-          }
-          return () => {
-            restoreHistoryState(editor, next);
-            restoreTime(nextTime);
-            activationPublished = true;
-            if (nextReplay) {
-              runtime.preparedReplays.set(
-                nextReplay.request,
-                nextReplay.receipt
+        registerKernelTransactionGuard(
+          getEditorRuntimeOwner(editor),
+          (guarded) => {
+            if (runtime.activation !== activation) return undefined;
+            const beforeTime = runtime.lastAutomaticGroupTime;
+            const restoreTime = (time: number | undefined) => {
+              runtime.lastAutomaticGroupTime = time;
+            };
+            let next;
+            let nextReplay: PreparedHistoryReplay | undefined;
+            let nextTime;
+            let published: (() => void) | undefined;
+            try {
+              const prepared = withHistoryStateDraft(
+                editor,
+                activationPublished
+                  ? captureHistoryState(editor)
+                  : activationState,
+                () => reduceHistory({ ...guarded, editor })
               );
+              nextReplay = prepared.result;
+              next = prepared.state;
+              nextTime = runtime.lastAutomaticGroupTime;
+              published = ON_COMMIT_PUBLISHED.get(guarded.commit);
+              ON_COMMIT_PUBLISHED.delete(guarded.commit);
+            } finally {
+              restoreTime(beforeTime);
             }
-            published?.();
-          };
-        })
+            return () => {
+              restoreHistoryState(editor, next);
+              restoreTime(nextTime);
+              activationPublished = true;
+              if (nextReplay) {
+                runtime.preparedReplays.set(
+                  nextReplay.request,
+                  nextReplay.receipt
+                );
+              }
+              published?.();
+            };
+          }
+        )
       );
       context.onCleanup(({ reason }) => {
         if (runtime.pendingSchemaActivation === activation) {

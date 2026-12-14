@@ -4,6 +4,7 @@ import {
   TELEMETRY_WORK_COUNTER_INDEX,
   TELEMETRY_WORK_COUNTER_NAMES,
   telemetryDomainOfOp,
+  TelemetryOp,
   type TelemetryOpId,
   telemetryOpName,
   type TelemetrySink,
@@ -463,6 +464,10 @@ export const popTelemetrySuppression = (): void => {
   }
 };
 
+const ACTIVE_TELEMETRY_COUNTER = Symbol.for(
+  'editor.activeTelemetryWorkCounter'
+);
+
 /**
  * Execute a synchronous callback with `sink` bound as the ambient telemetry sink.
  * Throws `TypeError` if `fn` returns a Promise/thenable because ambient scope routing is synchronous-only.
@@ -478,9 +483,16 @@ export const withTelemetry = <T>(sink: TelemetrySink, fn: () => T): T => {
 
   const prevAmbient = ambientSink;
   const prevActive = activeSink;
+  const g = globalThis as {
+    [ACTIVE_TELEMETRY_COUNTER]?: (index: number, amount?: number) => void;
+  };
+  const prevCounter = g[ACTIVE_TELEMETRY_COUNTER];
 
   ambientSink = internal;
   activeSink = internal;
+  g[ACTIVE_TELEMETRY_COUNTER] = (index, amount = 1) => {
+    internal.countWorkByIndex(index, amount);
+  };
 
   try {
     const result = fn();
@@ -495,6 +507,7 @@ export const withTelemetry = <T>(sink: TelemetrySink, fn: () => T): T => {
   } finally {
     ambientSink = prevAmbient;
     activeSink = prevActive;
+    g[ACTIVE_TELEMETRY_COUNTER] = prevCounter;
   }
 };
 
@@ -631,6 +644,54 @@ export const registerTelemetryHost = (
   HOST_BINDINGS.set(host, binding);
 };
 
+const EDITOR_RUNTIME_SLOT = Symbol.for('editor.runtimeSlot');
+const EDITOR_KERNEL_SLOT = Symbol.for('editor.kernelSlot');
+const TX_HAS_TELEMETRY = 1 << 16;
+
+type KernelTelemetryTarget = {
+  hookMask: number;
+  telemetry: {
+    countWork?: (counterIndex: number, amount?: number) => void;
+    enabled: boolean;
+    withCommitSpan?: <T>(fn: () => T) => T;
+  } | null;
+};
+
+const syncKernelTelemetrySlot = (
+  owner: object,
+  sink: InternalTelemetrySink | null
+): void => {
+  const kernel = (owner as { [EDITOR_KERNEL_SLOT]?: KernelTelemetryTarget })[
+    EDITOR_KERNEL_SLOT
+  ];
+
+  if (!kernel) return;
+  if (sink) {
+    kernel.telemetry = {
+      countWork: (counterIndex, amount = 1) => {
+        if (suppressedDepth === 0) {
+          sink.countWorkByIndex(counterIndex, amount);
+        }
+      },
+      enabled: true,
+      withCommitSpan: <T>(fn: () => T): T =>
+        runTelemetrySyncSpan(sink, TelemetryOp.CommitTransaction, fn),
+    };
+    kernel.hookMask |= TX_HAS_TELEMETRY;
+  } else {
+    kernel.telemetry = null;
+    kernel.hookMask &= ~TX_HAS_TELEMETRY;
+  }
+};
+
+const resolveRuntimeEditorOwner = (host: object): object | null => {
+  const slot = (
+    host as { [EDITOR_RUNTIME_SLOT]?: { owner?: object; self?: object } }
+  )[EDITOR_RUNTIME_SLOT];
+
+  return slot && slot.self === host ? (slot.owner ?? host) : null;
+};
+
 const resolveCanonicalHost = (
   host: object
 ): Readonly<{ binding: TelemetryHostBinding; owner: object }> => {
@@ -642,6 +703,11 @@ const resolveCanonicalHost = (
   const initial = HOST_BINDINGS.get(host);
 
   if (!initial) {
+    const runtimeOwner = resolveRuntimeEditorOwner(host);
+
+    if (runtimeOwner) {
+      return { binding: {}, owner: runtimeOwner };
+    }
     throw new TypeError(
       'attachTelemetry: unsupported host object (expected an Editor, Workspace, CalcGraph, SearchController, SyncServer, or LocalOplog).'
     );
@@ -658,7 +724,9 @@ export const getAttachedTelemetrySink = (
 ): InternalTelemetrySink | null => {
   if (attachedSinkCount === 0 || !host) return null;
   const binding = HOST_BINDINGS.get(host);
-  const owner = binding?.resolveOwner ? binding.resolveOwner() : host;
+  const owner = binding?.resolveOwner
+    ? binding.resolveOwner()
+    : (resolveRuntimeEditorOwner(host) ?? host);
 
   return ATTACHED_SINKS.get(owner) ?? null;
 };
@@ -685,6 +753,7 @@ export const attachTelemetry = (
   const hadExisting = ATTACHED_SINKS.has(owner);
 
   ATTACHED_SINKS.set(owner, internal);
+  syncKernelTelemetrySlot(owner, internal);
   if (!hadExisting) {
     attachedSinkCount += 1;
   }
@@ -693,6 +762,7 @@ export const attachTelemetry = (
   return () => {
     if (ATTACHED_SINKS.get(owner) === internal) {
       ATTACHED_SINKS.delete(owner);
+      syncKernelTelemetrySlot(owner, null);
       attachedSinkCount -= 1;
       binding.onSinkChange?.(null);
     }

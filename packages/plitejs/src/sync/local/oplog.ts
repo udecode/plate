@@ -11,6 +11,7 @@ import {
 } from '../../core/change/document-change';
 import { cloneJson, isRecord } from '../../core/change/json';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
+import { ensureCoreEditorHydrated } from '../../core/create-core-editor';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
@@ -36,6 +37,7 @@ import { createEditor } from '../../create-editor';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import { KERNEL_CHANGE_SNAPSHOTS } from '../../kernel/editor-kernel';
 import {
   getAttachedTelemetrySink,
   registerTelemetryHost,
@@ -197,6 +199,9 @@ export const createLocalOplog = (
   }
 
   const { docId } = options;
+  if (options.editor) {
+    ensureCoreEditorHydrated(options.editor);
+  }
   const peerId = options.peerId ?? generatePeerId('p');
   const namespace = options.namespace ?? DEFAULT_NAMESPACE;
   const { storage } = options;
@@ -259,6 +264,8 @@ export const createLocalOplog = (
             : {}),
         }));
   const authorityOwner = getEditorRuntimeOwner(authorityCarrier);
+
+  ensureCoreEditorHydrated(authorityOwner);
   const ownsAuthorityEditor = options.editor === undefined;
   const compiledSchema = getCompiledEditorSchema(authorityOwner);
   const gridSpec = gridSchemaSpecOf(compiledSchema);
@@ -943,10 +950,23 @@ export const createLocalOplog = (
     commitOptions?: OplogCommitOptions
   ): OplogEntry => {
     assertAlive();
+    const kernelSnaps =
+      changeInput && typeof changeInput === 'object'
+        ? (
+            changeInput as {
+              [KERNEL_CHANGE_SNAPSHOTS]?: {
+                after: EditorDocumentValue;
+                before: EditorDocumentValue;
+              };
+            }
+          )[KERNEL_CHANGE_SNAPSHOTS]
+        : undefined;
     const change =
       changeInput instanceof DocumentChange
         ? changeInput
-        : DocumentChange.fromJSON(changeInput);
+        : kernelSnaps
+          ? documentChangeBetween(kernelSnaps.before, kernelSnaps.after)
+          : DocumentChange.fromJSON(changeInput);
     const changeJson = change.toJSON();
     const effectiveSigner = commitOptions?.signer ?? defaultSigner;
     const effectiveCapability = commitOptions?.capability ?? defaultCapability;

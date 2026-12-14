@@ -76,7 +76,7 @@ export type AnchorHistoryRecovery = Readonly<{
   roots: readonly string[];
 }>;
 
-type AnchorHistoryCapture = Readonly<{
+export type AnchorHistoryCapture = Readonly<{
   anchorCeiling: number;
   recovery: AnchorHistoryRecovery | null;
 }>;

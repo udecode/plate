@@ -9,6 +9,7 @@ import {
   type Selection,
   SelectionApi,
 } from '../interfaces/selection';
+import { installKernelCapability } from '../kernel/editor-kernel';
 import type { LensProjectionSnapshot, LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
 import { filterRecordSelectionIds } from './selection-helpers';
@@ -49,6 +50,10 @@ export const registerViewLensSession = (
   VIEW_LENSES.set(viewRuntime, lens);
   LENS_SESSIONS.set(viewEditor, session);
   LENS_SESSIONS.set(viewRuntime, session);
+  installKernelCapability(viewEditor, 'lens', {
+    enabled: true,
+    getSession: getViewLensSession,
+  });
 };
 
 /** Return the `EditorLens` bound to `editor`, if any. */

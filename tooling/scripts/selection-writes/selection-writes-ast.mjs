@@ -46,6 +46,18 @@ export const EXCEPTIONS = [
     fn: 'applyNativeSelection',
     reason: 'Test automation that selects as a user would.',
   },
+  {
+    file: 'packages/plitejs/src/dom/mount/mounted-selection-writes.ts',
+    fn: 'writeMountedDOMSelection',
+    reason:
+      'Zero-core mounted-editor DOM selection writer avoiding shadow-dom/readback overhead.',
+  },
+  {
+    file: 'packages/plitejs/src/dom/mount/mounted-selection-writes.ts',
+    fn: 'clearMountedDOMSelection',
+    reason:
+      'Zero-core mounted-editor DOM selection clear gate avoiding shadow-dom/readback overhead.',
+  },
 ];
 
 export const RAW_WRITERS = new Set(['changeDOMSelection']);

@@ -38,6 +38,58 @@ export { subscribeEditorDOMScope } from './plugin/dom-editor';
 export type { DOMPlugin, DOMPluginTypes } from './plugin/with-dom';
 export type { DOMEditorOptions } from './plugin/with-dom';
 export { dom } from './plugin/with-dom';
+export { mountEditor } from './mount/mount-editor';
+export {
+  createHighlightDecorationDriver,
+  type DecorationRange,
+  type DecorationSourceFn,
+  type DecorationVisibleRange,
+  type HighlightDecorationDriver,
+  type HighlightDecorationDriverOptions,
+} from './mount/decorations';
+export { FenwickHeights } from './mount/fenwick-heights';
+export {
+  createToroidalSlotView,
+  type ToroidalBlockSlotView,
+  type ToroidalSlotViewOptions,
+} from './mount/toroidal-slot-view';
+export {
+  createWrapOracle,
+  type WrapOracle,
+  type WrapOracleMetrics,
+} from './mount/wrap-oracle';
+export {
+  SLOT_DIRTY_ALL,
+  SLOT_DIRTY_ATTRS,
+  SLOT_DIRTY_LAYOUT,
+  SLOT_DIRTY_MARKS,
+  SLOT_DIRTY_NONE,
+  SLOT_DIRTY_TEXT,
+  SLOT_DIRTY_WIDGET,
+} from './mount/types';
+export type {
+  DOMElementSpec,
+  DOMElementWrapperSpec,
+  DOMLeafSpec,
+  DOMLeafTagSpec,
+  DOMSpec,
+  DOMStyleRecord,
+  MountedBlockSlotView,
+  MountedBlockSlotViewFactory,
+  MountedDecorationDriver,
+  MountedEditorHandle,
+  MountedWidgetHoleHooks,
+  MountedWidgetSlotDescriptor,
+  MountEditorOptions,
+  SlotPinReason,
+} from './mount/types';
+export {
+  domClipboard,
+  domCoverage,
+  domDrag,
+  domFull,
+  domGeometry,
+} from './plugin/dom-capabilities';
 export type {
   ClipboardSliceRead,
   ClipboardSliceWrite,

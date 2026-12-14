@@ -3,6 +3,7 @@ export {
   detachMemoryGovernor,
   getAttachedMemoryGovernor,
   registerMemoryGovernorHost,
+  setDefaultEditorMemoryGovernorAttacher,
   subscribeAttachedMemoryGovernor,
 } from './memory-governor';
 export {

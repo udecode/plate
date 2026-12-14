@@ -4,6 +4,10 @@ import type {
   EditorSchemaValidationDiagnostic,
   EditorSchemaValidationPropertyContext,
 } from '../interfaces/schema-validation';
+import {
+  NONCANONICAL_CHANGE_ERROR_BRAND,
+  SCHEMA_VALIDATION_ERROR_BRAND,
+} from '../kernel/editor-kernel';
 
 /**
  * Location carried by runtime schema walkers.
@@ -106,6 +110,7 @@ const freezeDiagnostic = (
 
 /** Runtime document/fragment validation error with immutable diagnostics. */
 export class EditorSchemaValidationError extends Error {
+  readonly [SCHEMA_VALIDATION_ERROR_BRAND] = true;
   readonly diagnostics: readonly EditorSchemaValidationDiagnostic[];
 
   constructor(
@@ -138,6 +143,7 @@ export class EditorSchemaValidationError extends Error {
 
 /** @internal */
 export class EditorNoncanonicalChangeError extends EditorSchemaValidationError {
+  readonly [NONCANONICAL_CHANGE_ERROR_BRAND] = true;
   constructor() {
     super('Document changes must already use canonical editor representation.');
     this.name = 'EditorNoncanonicalChangeError';

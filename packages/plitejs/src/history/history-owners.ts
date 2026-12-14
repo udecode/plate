@@ -4,11 +4,11 @@ import type {
   HistorySessionReplay,
 } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { getViewLensSession } from '../core/lens-host';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
 import { getPluginRegistry } from '../core/plugin-registry';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import type { AnyEditor } from '../interfaces/editor';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 
 type HistoryOwnerToken = {
   disposed: boolean;
@@ -50,10 +50,10 @@ const HISTORY_OWNER_TABLES = new WeakMap<object, HistoryOwnerTable>();
 const RECORDED_STEP_SCOPES = new WeakMap<object, RecordedSessionStepScope>();
 
 const resolveScopeKey = (editor: AnyEditor): object =>
-  getViewLensSession(editor) ?? getEditorRuntimeOwner(editor);
+  getKernelLensSession(editor) ?? getEditorRuntimeOwner(editor);
 
 const isPassthroughLens = (editor: AnyEditor): boolean =>
-  getViewLensSession(editor)?.getStateFieldsPolicy() === 'passthrough';
+  getKernelLensSession(editor)?.getStateFieldsPolicy() === 'passthrough';
 
 const getOwnerTable = (editor: AnyEditor): HistoryOwnerTable => {
   const runtimeOwner = getEditorRuntimeOwner(editor);

@@ -125,6 +125,21 @@ const getNodeKeyScope = (editor: Editor) => {
 
 const getLiveNodeKeyPrefix = (editor: Editor) => `${getNodeKeyScope(editor)}:n`;
 
+export const adoptNodeKeyScope = (
+  editor: Editor,
+  scope: string,
+  nextKeyId: number
+): void => {
+  NODE_KEY_SCOPES.set(editor, scope);
+  const current = NEXT_NODE_KEY.get(editor) ?? 0;
+
+  if (nextKeyId > current) {
+    NEXT_NODE_KEY.set(editor, nextKeyId);
+  } else if (!NEXT_NODE_KEY.has(editor)) {
+    NEXT_NODE_KEY.set(editor, 0);
+  }
+};
+
 export const allocateNodeKey = (editor: Editor): NodeKey => {
   const next = NEXT_NODE_KEY.get(editor) ?? 0;
   NEXT_NODE_KEY.set(editor, next + 1);
@@ -439,6 +454,9 @@ export const setNodeKey = (
   }
   NODE_OWNERS.set(node, editor);
   getEditorNodeKeys(editor).set(node, nodeKey);
+  if (!NEXT_NODE_KEY.has(editor)) {
+    NEXT_NODE_KEY.set(editor, 0);
+  }
   advanceNextNodeKey(editor, nodeKey);
 };
 

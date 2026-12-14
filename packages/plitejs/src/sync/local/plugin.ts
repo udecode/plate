@@ -16,8 +16,8 @@ import {
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
 import { subscribe } from '../../core/listener-state';
-import { definePlugin } from '../../core/plugin';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
+import { definePlugin } from '../../core/public-plugin';
 import { registerEditorAdmissionCheck } from '../../core/record-commit-enforcement';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import {

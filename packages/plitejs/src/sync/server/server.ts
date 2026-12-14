@@ -7,6 +7,7 @@ import type { DocumentSetPropertyResolver } from '../../core/change/root-change'
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
 import { cloneValue } from '../../core/clone';
+import { hydrateCoreCapabilitiesOntoEditor } from '../../core/create-core-editor';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import {
   mapCanonicalPresenceToLens,
@@ -55,6 +56,7 @@ import {
 } from '../../core/trigger';
 import { createAuthoredEditorView } from '../../editor-runtime-view';
 import type { AnyEditor, Editor, Value } from '../../interfaces/editor';
+import { getEditorKernel } from '../../kernel/editor-kernel';
 import { registerTelemetryHost } from '../../telemetry/internal';
 import {
   createWireChunkBudget,
@@ -372,6 +374,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const createRoomEditor = () => {
     const editor = createEditor();
+    const owner = getEditorRuntimeOwner(editor);
+    const kernel = getEditorKernel(owner);
+
+    if (kernel && !kernel.coreHydrated) {
+      hydrateCoreCapabilitiesOntoEditor(owner, kernel);
+    }
 
     bindSharedRoom(editor);
 

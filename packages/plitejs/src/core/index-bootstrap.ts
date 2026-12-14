@@ -7,6 +7,8 @@ import type {
   SingletonIndexSpec,
 } from '../interfaces/index-engine';
 import type { SchemaRecordSet } from '../interfaces/schema';
+import { registerKernelIndexReader } from '../kernel/editor-kernel';
+import { ensureCoreEditorHydrated } from './create-core-editor';
 import {
   createIndexHandle,
   defineRecordFoldIndex as defineRecordFoldIndexRaw,
@@ -31,6 +33,11 @@ const ensureIndexRuntimeHost = (): void => {
     pinIndexTarget,
     readEditorIndex,
     verifyIndexChangeToken,
+  });
+  registerKernelIndexReader((editor, handle, key) => {
+    ensureCoreEditorHydrated(editor);
+
+    return readEditorIndex(editor, handle, key);
   });
 };
 

@@ -19,6 +19,7 @@ import {
 } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
 import { readDocumentRootChildren } from '../internal/root-location';
+import { getEditorKernel } from '../kernel/editor-kernel';
 import { withActiveScopeFrame } from './active-scope';
 import {
   projectSelectionToView,
@@ -1537,11 +1538,14 @@ export const resolveLiveCaret = (view: Editor): Selection => {
 
 export const getPlacementGeneration = (editor: EditorRuntimeCarrier) => {
   const owner = getEditorRuntimeOwner(editor);
-
-  return (
+  const committed =
     getTransactionSpecContext(owner)?.caret.generation ??
-    getCommittedCarets(owner).generation
-  );
+    getCommittedCarets(owner).generation;
+  const kernel = getEditorKernel(owner);
+
+  return kernel && !kernel.coreHydrated
+    ? Math.max(committed, kernel.selectionVersion)
+    : committed;
 };
 
 export const nextMintedGeneration = (editor: EditorRuntimeCarrier) =>

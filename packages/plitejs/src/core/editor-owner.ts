@@ -1,4 +1,6 @@
 import type { Editor } from '../interfaces/editor';
+import { getEditorKernel } from '../kernel/editor-kernel';
+import { hydrateCoreCapabilitiesOntoEditor } from './create-core-editor';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
@@ -106,9 +108,15 @@ export const createEditorOwner = <E extends EditorRuntimeCarrier>(
   createDormant: () => E
 ): EditorOwner<E> => {
   const editor = createDormant();
+  const ownerEditor = getEditorRuntimeOwner(editor);
+  const kernel = getEditorKernel(ownerEditor);
+
+  if (kernel && !kernel.coreHydrated) {
+    hydrateCoreCapabilitiesOntoEditor(ownerEditor, kernel);
+  }
   const state: OwnerState = {
     destroyed: false,
-    editor: getEditorRuntimeOwner(editor),
+    editor: ownerEditor,
     layout: false,
     passive: false,
     released: false,
@@ -154,7 +162,13 @@ export const createEditorOwner = <E extends EditorRuntimeCarrier>(
 
 /** @internal */
 export const startOwnedEditor = (editor: EditorRuntimeCarrier) => {
-  const state = OWNERS.get(getEditorRuntimeOwner(editor));
+  const ownerEditor = getEditorRuntimeOwner(editor);
+  const kernel = getEditorKernel(ownerEditor);
+
+  if (kernel && !kernel.coreHydrated) {
+    hydrateCoreCapabilitiesOntoEditor(ownerEditor, kernel);
+  }
+  const state = OWNERS.get(ownerEditor);
 
   if (!state) return;
   state.startedByView = true;

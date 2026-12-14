@@ -141,9 +141,6 @@
       "return combineContent('any', references, {"
     ],
     "packages/plitejs/src/core/transfer.ts": ["slice as never,"],
-    "packages/plitejs/src/create-editor.ts": [
-      "readEditor(editor, (state) => state.key(target as never))"
-    ],
     "packages/plitejs/src/diff/lib/comparison-index.ts": [
       "nodes.push(undefined as never);"
     ],

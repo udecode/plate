@@ -104,6 +104,7 @@ import type {
 } from './interfaces/editor';
 import { EditorLensError } from './interfaces/lens';
 import { getDefined } from './internal/get-defined';
+import { hydrateKernelIfRegistered } from './kernel/editor-kernel';
 
 export type LayeredEditorView<TEditor> = Omit<TEditor, 'root'> &
   Pick<EditorView, 'root'>;
@@ -178,6 +179,8 @@ export const createEditorViewRuntime = <
     V,
     TPlugins
   >;
+
+  hydrateKernelIfRegistered(runtimeEditor);
   const sourceRuntime = viewRuntimeOf(sourceEditor);
   const sourceView = sourceRuntime && getViewScopeByRuntime(sourceRuntime);
 

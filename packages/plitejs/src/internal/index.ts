@@ -71,7 +71,7 @@ export {
   createBranchEditor,
   createDormantEditor,
   initializePluginEntries,
-} from '../create-editor';
+} from '../core/create-core-editor';
 export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
@@ -118,8 +118,8 @@ export {
   reportEditorLifecycleError,
   resolveInstalledPlugin,
   setPluginPortalFactory,
-  withPluginPortalCandidates,
 } from '../core/plugin';
+export { withPluginPortalCandidates } from '../core/public-plugin';
 export { notifyObservers, runEditorObserver } from '../core/lifecycle-error';
 export {
   canPlaceBlocksAtPath,

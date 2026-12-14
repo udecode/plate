@@ -59,11 +59,11 @@ import {
   hasReadOnlyAncestorOrOwner,
 } from './non-writable';
 import { getOwnerStore, getTransactionSnapshot } from './owner-store';
-import { definePlugin } from './plugin';
 import {
   getCompiledEditorSchema,
   getConfiguredPluginRegistry,
 } from './plugin-registry';
+import { definePlugin } from './public-plugin';
 import { executeEditorRead } from './read-registry';
 import { withDraftMove } from './recorded-draft';
 import { publishEditorRefusal } from './refusal';

@@ -2,6 +2,7 @@ import type { Node, Path, NodeKey, Value } from '../..';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import type { AnyEditor } from '../../interfaces/editor';
 import { closestShadowAware } from '../../internal/shadow-dom';
+import { getEditorKernel } from '../../kernel/editor-kernel';
 import { containsShadowAware, isDOMElement } from '../utils/dom';
 import {
   EDITOR_TO_ELEMENT,
@@ -9,7 +10,7 @@ import {
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
   ELEMENT_TO_EDITOR,
 } from '../utils/weak-maps';
-import type { DOMEditor } from './dom-editor';
+import { attachFullDOMToKernel, type DOMEditor } from './dom-editor';
 import { getPliteTextHostBounds } from './dom-geometry';
 import { resolveMountedEditorDOMRoot } from './dom-root-runtime';
 
@@ -20,6 +21,15 @@ export const registerRuntimeNodeElement = (
   nodeKey: NodeKey,
   element: HTMLElement
 ) => {
+  const kernel = getEditorKernel(editor);
+  const preHydratePath =
+    kernel && !kernel.coreHydrated
+      ? editor.read((state) => state.nodes.path(nodeKey))
+      : null;
+
+  attachFullDOMToKernel(editor);
+  const resolvedKey =
+    preHydratePath != null ? (editor.key(preHydratePath) ?? nodeKey) : nodeKey;
   const owner = getEditorRuntime(editor);
   let runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
 
@@ -28,11 +38,11 @@ export const registerRuntimeNodeElement = (
     EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.set(owner, runtimeMap);
   }
 
-  let elements = runtimeMap.get(nodeKey);
+  let elements = runtimeMap.get(resolvedKey);
 
   if (!elements) {
     elements = new Set<HTMLElement>();
-    runtimeMap.set(nodeKey, elements);
+    runtimeMap.set(resolvedKey, elements);
   }
   elements.add(element);
 
@@ -40,7 +50,7 @@ export const registerRuntimeNodeElement = (
     elements.delete(element);
 
     if (elements.size === 0) {
-      runtimeMap.delete(nodeKey);
+      runtimeMap.delete(resolvedKey);
     }
   };
 };

@@ -8,6 +8,7 @@ import type { JsonEditorValue } from '../core/change/tokens';
 import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import { isInternalRecordSet } from '../core/change/v4/types';
 import { runWithCohortObserverGuard } from '../core/commit-observers';
+import { ensureCoreEditorHydrated } from '../core/create-core-editor';
 import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
@@ -149,16 +150,23 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 export const createWorkspaceInternal = <
   TEditor extends EditorRuntimeCarrier = Editor,
 >(
-  options: CreateWorkspaceOptions<TEditor>,
+  rawOptions: CreateWorkspaceOptions<TEditor>,
   durable?: Readonly<{
     loadedCohort: LoadedWorkspaceCohort;
     namespace?: string;
     persistence: WorkspacePersistenceRuntime;
   }>
 ): Workspace<TEditor> => {
-  if (typeof options.createEditor !== 'function') {
+  if (typeof rawOptions.createEditor !== 'function') {
     throw new TypeError('createWorkspace requires a createEditor function.');
   }
+  const rawCreateEditor = rawOptions.createEditor;
+
+  const options: CreateWorkspaceOptions<TEditor> = {
+    ...rawOptions,
+    createEditor: (context) =>
+      ensureCoreEditorHydrated(rawCreateEditor(context)),
+  };
   const persistence = durable?.persistence;
 
   const projection = options.projection ?? defaultDocProjection;

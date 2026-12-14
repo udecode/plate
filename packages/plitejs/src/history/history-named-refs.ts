@@ -10,7 +10,7 @@ import {
   getV4RecordSteps,
 } from '../core/change/document-change';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { getViewLensSession } from '../core/lens-host';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import type { Batch } from './history';
 import {
   createEmptyLensHistory,
@@ -34,7 +34,7 @@ import {
 import { type HistoryStateApi, hasScopeFilter } from './history-tokens';
 
 export const createHistoryReadApi = (editor: Editor): HistoryStateApi => {
-  const lensSession = getViewLensSession(editor);
+  const lensSession = getKernelLensSession(editor);
 
   if (lensSession) {
     const owner = getEditorRuntimeOwner(editor);

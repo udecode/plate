@@ -24,7 +24,6 @@ import {
   getEditorRuntimeOwner,
 } from '../core/editor-runtime';
 import { recordEditorHistoryReplayReceipt } from '../core/history-bridge';
-import { getViewLensSession } from '../core/lens-host';
 import { reportEditorLifecycleError } from '../core/lifecycle-error';
 import {
   documentReplacement,
@@ -37,6 +36,7 @@ import { getEffectTypeRuntime } from '../core/state-handles';
 import { applyDocumentChange } from '../core/transaction-step';
 import { createEditorEffect } from '../core/transaction-values';
 import { isProposeOnlyView } from '../core/view-scope';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import type { Batch } from './history';
 import {
   hasDroppedImmutableRecord,
@@ -228,7 +228,7 @@ export const recordHistoryStep = (
     );
   }
 
-  const lensSession = getViewLensSession(editor);
+  const lensSession = getKernelLensSession(editor);
 
   if (lensSession && lensSession.getStateFieldsPolicy() !== 'passthrough') {
     return Object.freeze({ reason: 'read-only', status: 'blocked' });
@@ -398,7 +398,7 @@ export const runSessionHistoryReplay = ({
     if (isProposeOnlyView(editor)) {
       return Object.freeze({ reason: 'propose-only', status: 'blocked' });
     }
-    const lensSession = getViewLensSession(editor);
+    const lensSession = getKernelLensSession(editor);
 
     if (lensSession) {
       if (

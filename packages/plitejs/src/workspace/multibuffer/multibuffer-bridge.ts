@@ -2,7 +2,7 @@ import { editorCommands } from '../../core/editor-commands';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { registerEditorHistoryCoordinator } from '../../core/history-coordinator';
 import { isEditorDryRun, peekOwnerStore } from '../../core/owner-store';
-import { definePlugin } from '../../core/plugin-definition';
+import { definePlugin } from '../../core/public-plugin';
 import { isProposeOnlyView } from '../../core/view-scope';
 import { createEditor } from '../../create-editor';
 import type { Editor, PluginInput } from '../../interfaces/editor';

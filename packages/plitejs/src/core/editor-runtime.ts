@@ -44,10 +44,7 @@ import type {
   TransactionSpec,
   Value,
 } from '../interfaces/editor';
-import {
-  registerMemoryGovernorHost,
-  registerTelemetryHost,
-} from '../telemetry/internal';
+import { getKernelTelemetryHostHooks } from '../kernel/editor-kernel';
 import type { MemoryPressureGovernor } from '../telemetry/types';
 import type { DocumentChange } from './change/document-change';
 import type { NodeList } from './change/document-index';
@@ -320,7 +317,7 @@ export type EditorRuntimeSlot = {
   viewScope?: unknown;
 };
 
-export const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
+export const EDITOR_RUNTIME_SLOT = Symbol.for('editor.runtimeSlot');
 const EDITOR_RUNTIME = new WeakMap<Editor, InternalEditorRuntime>();
 const OWNER_TRANSACTION_HOOKS = new WeakMap<
   Editor,
@@ -366,6 +363,11 @@ export const setEditorMemoryGovernorAttacher = (
   editorMemoryGovernorAttacher = attacher;
 };
 
+/** @internal */
+export const getEditorMemoryGovernorAttacher = ():
+  | ((owner: Editor, governor: MemoryPressureGovernor) => () => void)
+  | null => editorMemoryGovernorAttacher;
+
 export const getEditorRuntimeSlot = (
   editor: unknown
 ): EditorRuntimeSlot | undefined => {
@@ -405,14 +407,16 @@ export const setEditorRuntime = <
   }
   EDITOR_RUNTIME_OWNER.set(editor, owner);
   EDITOR_RUNTIME_ROOT.set(editor, root);
-  registerTelemetryHost(editor, { resolveOwner: () => owner });
-  registerMemoryGovernorHost(editor, {
-    attach: (governor) =>
-      editorMemoryGovernorAttacher
-        ? editorMemoryGovernorAttacher(owner, governor)
-        : () => {},
-    resolveOwner: () => owner,
-  });
+  const telemetryHooks = getKernelTelemetryHostHooks();
+
+  if (telemetryHooks) {
+    telemetryHooks.registerTelemetry(editor, owner);
+    telemetryHooks.registerMemoryGovernor(
+      editor,
+      owner,
+      () => editorMemoryGovernorAttacher
+    );
+  }
 
   const rawSlot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
     EDITOR_RUNTIME_SLOT

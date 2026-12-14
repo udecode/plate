@@ -5,10 +5,10 @@ import type {
   Value,
 } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { getViewLensSession } from '../core/lens-host';
 import { enterEditorRead } from '../core/owner-store';
 import { countCoreWork } from '../core/work';
 import type { AnyEditor } from '../interfaces/editor';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import type { Batch, History } from './history';
 import { createEmptyLensHistory } from './history-confinement';
 import {
@@ -306,7 +306,7 @@ export const joinRedoFreeze = (editor: AnyEditor, identity: object) => {
 
 export const readHistory = <V extends Value>(editor: Editor<V>): History<V> =>
   withPublishedHistoryState(editor, () => {
-    const lensSession = getViewLensSession(editor);
+    const lensSession = getKernelLensSession(editor);
 
     if (lensSession) {
       return createEmptyLensHistory<V>(

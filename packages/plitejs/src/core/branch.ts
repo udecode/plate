@@ -1,4 +1,3 @@
-import { createBranchEditor } from '../create-editor';
 import type {
   EditorBranch,
   EditorBranchCheckpoint,
@@ -75,6 +74,10 @@ import {
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
 } from './change/v4/types';
+import {
+  createBranchEditor,
+  ensureCoreEditorHydrated,
+} from './create-core-editor';
 import {
   areProjectedDocsEqual,
   diffProjectedDocuments,
@@ -560,6 +563,8 @@ const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
   const sourceAsEditor: Editor = sourceEditor as unknown as Editor;
   const parentOwner = getEditorRuntimeOwner(sourceAsEditor);
+
+  ensureCoreEditorHydrated(parentOwner);
 
   if (getEditorLifetime(parentOwner) === 'destroyed') {
     throw new Error('Cannot create a document branch from a destroyed editor.');

@@ -60,6 +60,7 @@ import { isAuthoredPreview } from './authored-runtime';
 import { getInternalDocumentRootChange } from './change/document-change';
 import { jsonEqual } from './change/json';
 import { ContentSlice } from './content-slice';
+import { ensureCoreEditorHydrated } from './create-core-editor';
 import { getEditorDocumentValue } from './document-revisions';
 import { isDocumentView } from './document-view-read';
 import { withEditorUpdateRootScope } from './draft-selection';
@@ -2303,6 +2304,8 @@ export function openSpeculativeLane<
   }
   const owner = getEditorRuntimeOwner(view);
 
+  ensureCoreEditorHydrated(owner);
+
   if (getEditorLifetime(owner) === 'destroyed') {
     throw new Error('Cannot open a speculative lane on a destroyed editor.');
   }
@@ -3184,6 +3187,8 @@ export function getSpeculativeLane(
   if (isDocumentView(view)) return null;
 
   const owner = getEditorRuntimeOwner(view);
+
+  ensureCoreEditorHydrated(owner);
   const registry = peekRegistry(owner);
 
   if (!registry) return null;
@@ -3212,6 +3217,8 @@ export function getSpeculativeLanes(
   if (isDocumentView(view)) return EMPTY_LANES;
 
   const owner = getEditorRuntimeOwner(view);
+
+  ensureCoreEditorHydrated(owner);
   const registry = peekRegistry(owner);
 
   if (!registry || registry.lanes.size === 0) return EMPTY_LANES;
@@ -3258,6 +3265,8 @@ export function subscribeSpeculativeLanes(
   if (isDocumentView(view)) return () => {};
 
   const owner = getEditorRuntimeOwner(view);
+
+  ensureCoreEditorHydrated(owner);
   const registry = ensureRegistry(owner);
   const onChange = () => {
     listener(getSpeculativeLanes(view));
@@ -3427,6 +3436,8 @@ export function createSpeculativeDecorationSource<
       if (isDocumentView(view)) return () => {};
 
       const owner = getEditorRuntimeOwner(view);
+
+      ensureCoreEditorHydrated(owner);
       const registry = ensureRegistry(owner);
       let prevByLaneId = new Map<
         string,
@@ -3499,6 +3510,8 @@ export function createSpeculativeDecorationSource<
       if (isDocumentView(view)) return [];
 
       const owner = getEditorRuntimeOwner(view);
+
+      ensureCoreEditorHydrated(owner);
       const registry = peekRegistry(owner);
 
       if (!registry || registry.lanes.size === 0) return [];

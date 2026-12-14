@@ -12,6 +12,7 @@ import type { Path } from '../interfaces/path';
 import type { Text } from '../interfaces/text';
 import { getDefined } from '../internal/get-defined';
 import { readNamedRootChildren } from '../internal/root-location';
+import { getEditorKernel } from '../kernel/editor-kernel';
 import { getActiveScopeFrame } from './active-scope';
 import {
   documentChangeWritesOnlyElementProperties,
@@ -202,6 +203,12 @@ export const getStoredChildrenSource = (editor: Editor): ChildrenSource => {
     const viewChildren = readViewChildrenSource(editor);
 
     if (viewChildren !== undefined) return viewChildren;
+  }
+
+  const kernel = getEditorKernel(owner);
+
+  if (kernel && !kernel.coreHydrated) {
+    return kernel.children;
   }
 
   return (

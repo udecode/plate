@@ -15,6 +15,7 @@ import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { getDefined } from '../internal/get-defined';
 import { readNamedRootChildren } from '../internal/root-location';
+import { KERNEL_CHANGE_SNAPSHOTS } from '../kernel/editor-kernel';
 import {
   configureAuthoredView,
   getAuthoredSyncCapability,
@@ -25,6 +26,7 @@ import { createDetachedEditorAt } from './branch';
 import {
   DocumentChange,
   createV4DocumentChange,
+  documentChangeBetween,
   getInternalDocumentChangeRecords,
   getV4Steps,
 } from './change/document-change';
@@ -180,10 +182,25 @@ export const projectDocumentChangeFromSnapshots = (
 export const projectDocumentChange = (
   options: ProjectDocumentChangeOptions
 ): DocumentChange => {
-  const { base, change, editor, lens } = options;
+  const { base, change: rawChange, editor, lens } = options;
 
   getInternalEditorLens(lens);
-  if (change.empty) return DocumentChange.empty;
+  if (rawChange.empty) return DocumentChange.empty;
+
+  const kernelSnaps = (
+    rawChange as unknown as {
+      [KERNEL_CHANGE_SNAPSHOTS]?: {
+        after: EditorDocumentValue;
+        before: EditorDocumentValue;
+      };
+    }
+  )[KERNEL_CHANGE_SNAPSHOTS];
+  const change =
+    rawChange instanceof DocumentChange
+      ? rawChange
+      : kernelSnaps
+        ? documentChangeBetween(kernelSnaps.before, kernelSnaps.after)
+        : rawChange;
 
   const owner = getEditorRuntimeOwner(editor);
   const session = new LensSession(owner, lens);
@@ -761,11 +778,33 @@ export const liftLensChange = (
   options: LiftLensChangeOptions,
   internalOptions?: Readonly<{ skipHiddenIdRemint?: boolean }>
 ): DocumentChange => {
-  const { authored, base, change, editor, isReservedId, lens, mintId } =
-    options;
+  const {
+    authored,
+    base,
+    change: rawChange,
+    editor,
+    isReservedId,
+    lens,
+    mintId,
+  } = options;
 
   getInternalEditorLens(lens);
-  if (change.empty) return DocumentChange.empty;
+  if (rawChange.empty) return DocumentChange.empty;
+
+  const kernelSnaps = (
+    rawChange as unknown as {
+      [KERNEL_CHANGE_SNAPSHOTS]?: {
+        after: EditorDocumentValue;
+        before: EditorDocumentValue;
+      };
+    }
+  )[KERNEL_CHANGE_SNAPSHOTS];
+  const change =
+    rawChange instanceof DocumentChange
+      ? rawChange
+      : kernelSnaps
+        ? documentChangeBetween(kernelSnaps.before, kernelSnaps.after)
+        : rawChange;
 
   const owner = getEditorRuntimeOwner(editor);
   const session = new LensSession(owner, lens);

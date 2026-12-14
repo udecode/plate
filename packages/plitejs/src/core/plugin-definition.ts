@@ -18,6 +18,13 @@ import type {
   EditorSchemaDefinition,
 } from '../interfaces/schema';
 import {
+  ensureEditorKernel,
+  getKernelPluginInstaller,
+  KERNEL_PLUGIN_META,
+  type KernelPluginMeta,
+  registerKernelPluginInstaller,
+} from '../kernel/editor-kernel';
+import {
   getEditorRuntimeOwner,
   type InternalCompiledPluginPublicationEntry,
 } from './editor-runtime';
@@ -87,7 +94,7 @@ export type PluginActivation = {
 };
 
 const PLUGIN_STATE = new WeakMap<Editor, PluginState>();
-export const CANONICAL_PLUGINS = new WeakSet<object>();
+const CANONICAL_PLUGINS = new WeakSet<object>();
 export const PLUGIN_AUTHORED_DEFINITIONS = new WeakMap<
   PluginReference,
   PluginRuntimeDefinition
@@ -109,12 +116,63 @@ let nextPluginRecordStamp = 0;
 export const allocatePluginRecordStamp = () => (nextPluginRecordStamp += 1);
 
 /**
+ * Promote a lean kernel-native plugin descriptor (carrying `KERNEL_PLUGIN_META`,
+ * such as `dom()` or `linearHistory()`) into canonical core plugin tables on
+ * first touch while preserving exact object identity.
+ */
+export const promoteKernelPluginDescriptor = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) return false;
+  if (CANONICAL_PLUGINS.has(value)) return true;
+  if (!(KERNEL_PLUGIN_META in value)) return false;
+
+  const meta = (value as { [KERNEL_PLUGIN_META]: KernelPluginMeta })[
+    KERNEL_PLUGIN_META
+  ];
+  const rawDef = meta.createCoreDefinition
+    ? (meta.createCoreDefinition() as PluginRuntimeDefinition)
+    : ({
+        activate(context: {
+          editor: Editor;
+          onCleanup: (fn: () => void) => void;
+        }) {
+          const cleanup = meta.install(
+            context.editor,
+            ensureEditorKernel(context.editor)
+          );
+
+          if (cleanup) context.onCleanup(cleanup);
+        },
+        ...(meta.apiKey
+          ? (() => {
+              const key = meta.apiKey;
+
+              return {
+                api: ({ editor }: { editor: Editor }) =>
+                  (editor.api as Record<string, unknown>)[key],
+              };
+            })()
+          : {}),
+        name: meta.name,
+      } as unknown as PluginRuntimeDefinition);
+
+  const normalized = normalizePluginDefinition(rawDef);
+
+  CANONICAL_PLUGINS.add(value);
+  PLUGIN_AUTHORED_DEFINITIONS.set(
+    value as unknown as PluginReference,
+    normalized
+  );
+
+  return true;
+};
+
+/**
  * Test nominal descriptor identity without structural guessing.
  *
  * @internal
  */
 export const isPlugin = (value: unknown): value is PluginReference =>
-  typeof value === 'object' && value !== null && CANONICAL_PLUGINS.has(value);
+  promoteKernelPluginDescriptor(value);
 
 export type FoldedPluginMember = Readonly<{
   createPortal?: PluginPortalFactory;
@@ -631,6 +689,15 @@ export const cloneAuthoredPluginDescriptor = <T extends PluginReference>(
   );
 
   PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
+  const sourceInstaller = getKernelPluginInstaller(source);
+
+  if (sourceInstaller) {
+    registerKernelPluginInstaller(
+      descriptor,
+      sourceInstaller.install,
+      sourceInstaller.isCore
+    );
+  }
 
   return descriptor;
 };
@@ -698,6 +765,7 @@ export const createAuthoredPluginInput = (
   descriptor: PluginReference,
   editor?: Editor
 ): InternalCompiledPluginPublicationEntry | undefined => {
+  promoteKernelPluginDescriptor(descriptor);
   const definition = PLUGIN_AUTHORED_DEFINITIONS.get(descriptor);
 
   if (!definition) return undefined;
@@ -790,7 +858,7 @@ export const resolveInstalledPlugin = (
   editor: Editor,
   plugin: PluginReference
 ): PluginReference | undefined => {
-  if (!CANONICAL_PLUGINS.has(plugin)) return undefined;
+  if (!promoteKernelPluginDescriptor(plugin)) return undefined;
   const installed = resolvePluginByDescriptor(
     editor,
     getPluginRegistry(editor),

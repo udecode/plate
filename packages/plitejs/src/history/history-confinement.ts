@@ -2,7 +2,6 @@ import { getInternalDocumentChangeRootKeys } from '../core/change/document-chang
 import type { DocumentChange } from '../core/document-change';
 import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { getViewLensSession } from '../core/lens-host';
 import type { LensSession } from '../core/lens-runtime';
 import { getEditorSessionRecords } from '../core/owner-store';
 import { MAIN_ROOT_KEY } from '../core/public-root';
@@ -14,6 +13,7 @@ import type {
   EditorEffect,
   Value,
 } from '../interfaces/editor';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import type { Batch } from './history';
 import { isSessionStepAllowedInScope } from './history-owners';
 
@@ -218,7 +218,7 @@ export const readVisiblePendingDirection = (
   pending: Readonly<{ direction: 'redo' | 'undo'; identity: object }> | null
 ): 'redo' | 'undo' | null => {
   if (!pending) return null;
-  if (!getViewLensSession(editor)) return pending.direction;
+  if (!getKernelLensSession(editor)) return pending.direction;
 
   return isSessionStepAllowedInScope(editor, pending.identity)
     ? pending.direction

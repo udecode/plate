@@ -12,10 +12,6 @@ import {
   type Value,
 } from '..';
 import {
-  hasAnchorHistoryRecovery,
-  stageAnchorHistoryRecovery,
-} from '../core/anchor-state';
-import {
   collapseDocumentElementPropertyWrites,
   filterDocumentChangeRegisterKeys,
   getInternalDocumentChangeRecords,
@@ -58,6 +54,10 @@ import {
 import { applyDocumentChange } from '../core/transaction-step';
 import { invertEffect } from '../core/transaction-values';
 import { restoreHistoryCarets } from '../core/view-carets';
+import {
+  hasKernelAnchorHistoryRecovery,
+  stageKernelAnchorHistoryRecovery,
+} from '../kernel/editor-kernel';
 import type { Batch } from './history';
 import { historyCaretViews } from './history-carets';
 import {
@@ -200,7 +200,7 @@ export const applyHistoryAction = <V extends Value>(
 
   if (!entry) return false;
 
-  stageAnchorHistoryRecovery(
+  stageKernelAnchorHistoryRecovery(
     getEditorRuntimeOwner(editor),
     entry.recovery,
     direction === 'undo' ? 'before' : 'after'
@@ -598,7 +598,10 @@ export const commitChangesHistoryTopStep = (
   const keptEffects = effects.filter(
     (effect) => getEffectTypeRuntime(effect.type).history !== 'skip'
   );
-  const hasRecovery = hasAnchorHistoryRecovery(commit);
+  const hasRecovery = hasKernelAnchorHistoryRecovery(
+    getEditorRuntimeOwner(editor),
+    commit
+  );
 
   if (!shouldSaveCommit(editor, before, commit, keptEffects, hasRecovery)) {
     return false;

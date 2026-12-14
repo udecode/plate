@@ -1,8 +1,5 @@
-export {
-  defineEditorSchema,
-  definePlugin,
-  definePluginPoint,
-} from './core/plugin';
+export { defineEditorSchema, definePlugin } from './core/public-plugin';
+export { definePluginPoint } from './core/plugin';
 export { defineCommand } from './core/command-registry';
 export { editorCommands } from './core/editor-commands';
 export { editorReads } from './core/editor-reads';
@@ -101,7 +98,7 @@ export type {
   JsonEditorValue,
   JsonNode,
 } from './core/document-change';
-export { definePluginCompartment } from './core/plugin-compartment';
+export { definePluginCompartment } from './core/public-plugin';
 export type {
   PluginCompartment,
   PluginCompartmentValue,
@@ -298,7 +295,7 @@ export {
   createSensitivityLens,
   type CreateSensitivityLensOptions,
 } from './core/sensitivity-lens';
-export { createEditorView } from './editor-runtime-view';
+export { createEditorView } from './core/public-plugin';
 export { isEditor } from './editor/is-editor';
 export type {
   BlockInsertOptions,

@@ -1,3 +1,4 @@
+import { ensureCoreEditorHydrated } from '../../core/create-core-editor';
 import { projectDocumentWithLens } from '../../core/lens-change-project';
 import { createEditor } from '../../create-editor';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
@@ -11,9 +12,11 @@ export const projectColdDocumentWithLens = (
   rawDoc: EditorDocumentValue,
   effectiveLens: EditorLens
 ): EditorDocumentValue => {
-  const scratch = (host
-    ? host.createDetachedEditor(docId, rawDoc)
-    : createEditor({ initialValue: rawDoc })) as unknown as Editor;
+  const scratch = ensureCoreEditorHydrated(
+    host
+      ? host.createDetachedEditor(docId, rawDoc)
+      : createEditor({ initialValue: rawDoc })
+  ) as unknown as Editor;
 
   try {
     return projectDocumentWithLens(scratch, rawDoc, effectiveLens)

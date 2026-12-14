@@ -16,6 +16,7 @@ import {
   getPluginLookupReferences,
   normalizePluginInput,
   PLUGIN_AUTHORED_DEFINITIONS,
+  promoteKernelPluginDescriptor,
   type PluginEntry,
   type PluginRecord,
   type PluginState,
@@ -32,6 +33,7 @@ export const containsCompleteEditorSchema = (input: PluginInput): boolean => {
 
   const inspect = (candidate: PluginInput): boolean =>
     normalizePluginInput(candidate).some((plugin) => {
+      promoteKernelPluginDescriptor(plugin);
       const definition = PLUGIN_AUTHORED_DEFINITIONS.get(plugin);
 
       if (!definition) {

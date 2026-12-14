@@ -15,6 +15,7 @@ import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type EditorSelection, SelectionApi } from '../interfaces/selection';
 import { readNamedRootChildren } from '../internal/root-location';
+import { hydrateKernelIfRegistered } from '../kernel/editor-kernel';
 import {
   assertDocumentRootKey,
   createInternalDocumentChange,
@@ -965,6 +966,7 @@ export const replaceEditorSnapshot = (
   input: SnapshotInput,
   options?: ValueReplaceOptions
 ) => {
+  hydrateKernelIfRegistered(editor);
   if (Object.hasOwn(editor, 'root')) {
     getEditorRuntime(editor).update((tx) => {
       tx.value.replace(input, options);

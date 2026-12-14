@@ -1,6 +1,6 @@
 import { defineIndex } from '../core/index-bootstrap';
 import { readCommittedBucketIndex } from '../core/index-engine';
-import { definePlugin } from '../core/plugin-definition';
+import { definePlugin } from '../core/public-plugin';
 import { registerEditorRecordCommitHook } from '../core/record-commit-enforcement';
 import { defineRecordSet } from '../core/record-schema';
 import {

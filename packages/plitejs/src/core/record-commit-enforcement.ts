@@ -2,13 +2,18 @@ import type {
   AnyEditor as Editor,
   EditorUpdateTransaction,
 } from '../interfaces/editor';
+import { hydrateKernelIfRegistered } from '../kernel/editor-kernel';
 import {
   createInternalDocumentChange,
   createRegisterDocumentChange,
 } from './change/document-change';
 import { cloneJson } from './change/json';
 import { historyReplayClaim } from './commit';
-import { setEditorTxInterestBit, TX_INTEREST } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  setEditorTxInterestBit,
+  TX_INTEREST,
+} from './editor-runtime';
 import type { ActiveLensDraftScope } from './lens-runtime';
 import {
   branchInternalSync,
@@ -79,8 +84,10 @@ export const registerEditorAdmissionCheck = (
 export const registerEditorTransactionGuard = (
   editor: Editor,
   guard: EditorTransactionGuard
-) =>
-  registerOwnerStoreSetEntry(
+) => {
+  hydrateKernelIfRegistered(getEditorRuntimeOwner(editor));
+
+  return registerOwnerStoreSetEntry(
     editor,
     (s) => (s.guards ??= new Set()),
     (s) => {
@@ -89,6 +96,7 @@ export const registerEditorTransactionGuard = (
     TX_INTEREST.GUARDS,
     guard
   );
+};
 
 /**
  * Register an internal pre-commit record-lifecycle hook that runs once at the

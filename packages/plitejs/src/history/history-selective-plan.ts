@@ -18,12 +18,12 @@ import { extractV4Between } from '../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
-import { getViewLensSession } from '../core/lens-host';
 import type { EditorHistoryHeadRoots } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import { lookupElementId } from '../core/unique-directory';
 import { countCoreWork } from '../core/work';
+import { getKernelLensSession } from '../kernel/editor-kernel';
 import { isHistoryEntryConfinedToLens } from './history-confinement';
 import { isRedoFrozen } from './history-first-write';
 import { historyReplaySchemaOf } from './history-replay';
@@ -325,7 +325,7 @@ export const readHeadRoots = <V extends Value>(
   withPublishedHistoryState(editor, () => {
     if (direction === 'redo' && isRedoFrozen(editor)) return null;
 
-    const lensSession = getViewLensSession(editor);
+    const lensSession = getKernelLensSession(editor);
 
     if (!hasScopeFilter(filter) && onMissingParent === undefined) {
       let entry: ReturnType<typeof peekHistoryEntry>;
@@ -450,7 +450,7 @@ export const readRevertRoots = (
 
     if (matchedIndices.length === 0) return null;
 
-    const lensSession = getViewLensSession(editor);
+    const lensSession = getKernelLensSession(editor);
 
     for (const index of matchedIndices) {
       if (

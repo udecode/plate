@@ -40,6 +40,7 @@ import {
   getAttachedTelemetrySink,
   isAnyTelemetryActive,
   runTelemetrySyncSpan,
+  setDefaultEditorMemoryGovernorAttacher,
   TELEMETRY_WORK_COUNTER_INDEX,
 } from '../telemetry/internal';
 import {
@@ -4986,6 +4987,7 @@ const attachEditorIndexMemoryGovernor = (
 };
 
 setEditorMemoryGovernorAttacher(attachEditorIndexMemoryGovernor);
+setDefaultEditorMemoryGovernorAttacher(attachEditorIndexMemoryGovernor);
 
 registerLensIndexHost({
   createSchemaView: (owner) => createTrackedSchemaView(owner, () => {}),

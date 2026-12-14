@@ -4,11 +4,13 @@ import type {
   EditorSnapshot,
   Value,
 } from '../interfaces/editor';
+import { getEditorKernel } from '../kernel/editor-kernel';
 import { getEditorCommitSnapshot } from './commit';
 import {
   getLastStartedCommit,
   runWithObserverDrainGuard,
 } from './commit-observers';
+import { hydrateCoreCapabilitiesOntoEditor } from './create-core-editor';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import { runEditorObserver } from './lifecycle-error';
 
@@ -46,6 +48,11 @@ export const subscribePublishedCommits = <V extends Value = Value>(
   options: SubscribePublishedCommitsOptions = {}
 ): (() => void) => {
   const owner = getEditorRuntimeOwner(editor);
+  const kernel = getEditorKernel(owner);
+
+  if (kernel && !kernel.coreHydrated) {
+    hydrateCoreCapabilitiesOntoEditor(owner, kernel);
+  }
   let bus = PUBLISHED_COMMIT_BUSES.get(owner);
 
   if (!bus) {

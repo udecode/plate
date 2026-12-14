@@ -7,6 +7,7 @@ import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import { failInvariant } from '../internal/fail-invariant';
 import { getDefined } from '../internal/get-defined';
+import { getEditorKernel } from '../kernel/editor-kernel';
 import {
   allocateNodeKey,
   assignFreshNodeKey,
@@ -1054,6 +1055,31 @@ export const assertRootDirectory = (
   });
 };
 
+const applyPendingHydrateKeys = (
+  editor: Editor,
+  children: readonly Descendant[]
+): void => {
+  const pending = getEditorKernel(editor)?.pendingHydrateKeys;
+
+  if (!pending || pending.size === 0) return;
+  const bind = (list: readonly Descendant[], prefix: string): void => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      const pendingKey = prefix ? `${prefix},${i}` : `${i}`;
+      const preKey = pending.get(pendingKey);
+
+      if (preKey !== undefined) {
+        setNodeKey(node, editor, preKey, 'stored', true);
+      }
+      if ('children' in node && Array.isArray(node.children)) {
+        bind(node.children as readonly Descendant[], pendingKey);
+      }
+    }
+  };
+
+  bind(children, '');
+};
+
 /** @internal */
 export const snapshotIndexOf = (
   editor: Editor,
@@ -1063,6 +1089,9 @@ export const snapshotIndexOf = (
   const known = registeredVersion(editor, children, lane);
 
   if (known) return known;
+  if (lane === 'stored' && Array.isArray(children)) {
+    applyPendingHydrateKeys(editor, children);
+  }
   countCoreWork('snapshotIndexes');
   const used = lane === 'stored' ? null : new Set<NodeKey>();
   const overlayActive = hasActiveSpecNodeKeyOverlay(editor);
@@ -1104,6 +1133,7 @@ export const seedSnapshotIndex = (
   children: readonly Descendant[],
   schema: CompiledEditorSchema
 ) => {
+  applyPendingHydrateKeys(editor, children);
   const index = versionOf(
     withStoredNodeKeyBatch(editor, (resolveKey) =>
       admitList(editor, children, resolveKey, schema)

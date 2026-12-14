@@ -83,6 +83,7 @@ import {
   publishDropIndicator,
   subscribeDropIndicator,
 } from '../src/dom/utils/drop-indicator';
+import { linearHistory } from '../src/history';
 import { history } from '../src/history/history-plugin';
 import {
   createEditor,
@@ -163,9 +164,13 @@ const assertCorrectionTxSealed = (rawTx: object, rawValue: unknown) => {
   }
 };
 
-const measureMultiBlockSetWork = (blockCount: number) => {
+const measureMultiBlockSetWork = (
+  blockCount: number,
+  withCorePlugin = false
+) => {
   let composeCalls = 0;
   let composeSections = 0;
+  let bareCopyWork = 0;
   const composeDescriptor = Object.getOwnPropertyDescriptor(
     RootChange.prototype,
     'compose'
@@ -188,11 +193,28 @@ const measureMultiBlockSetWork = (blockCount: number) => {
     },
   });
 
+  const telemetrySym = Symbol.for('editor.activeTelemetryWorkCounter');
+  const prevCounter = (globalThis as Record<PropertyKey, unknown>)[
+    telemetrySym
+  ];
+
+  (globalThis as Record<PropertyKey, unknown>)[telemetrySym] = (
+    index: number,
+    amount = 1
+  ) => {
+    if (index === 0) bareCopyWork += amount;
+  };
+
   try {
     const initialValue = Array.from({ length: blockCount }, (_, index) =>
       p(`block ${index}`)
     );
-    const editor = createEditor({ initialValue });
+    const editor = withCorePlugin
+      ? createEditor({ initialValue })
+      : createEditor({
+          initialValue,
+          plugins: [linearHistory()],
+        });
     let appliedCount = 0;
     let noopCount = 0;
 
@@ -218,8 +240,13 @@ const measureMultiBlockSetWork = (blockCount: number) => {
       'center'
     );
 
-    return { composeCalls, composeSections };
+    return { bareCopyWork, composeCalls, composeSections };
   } finally {
+    if (prevCounter === undefined) {
+      delete (globalThis as Record<PropertyKey, unknown>)[telemetrySym];
+    } else {
+      (globalThis as Record<PropertyKey, unknown>)[telemetrySym] = prevCounter;
+    }
     Object.defineProperty(RootChange.prototype, 'compose', composeDescriptor);
   }
 };
@@ -229,8 +256,22 @@ const cases: readonly CaseEntry[] = [
     id: 'multi-step-subquadratic-composition',
     light: true,
     run: () => {
-      const small = measureMultiBlockSetWork(200);
-      const medium = measureMultiBlockSetWork(1000);
+      // Bare kernel createEditor({ initialValue }) must stay O(N), not O(N^2).
+      const smallBare = measureMultiBlockSetWork(200, false);
+      const mediumBare = measureMultiBlockSetWork(1000, false);
+
+      assertReached(
+        'multi-step-subquadratic-composition:bare-work-measured',
+        smallBare.bareCopyWork > 0 && mediumBare.bareCopyWork > 0
+      );
+      assertSubquadraticComposeWork(
+        smallBare.bareCopyWork,
+        mediumBare.bareCopyWork
+      );
+
+      // Core RootChange composition must also stay sub-quadratic.
+      const small = measureMultiBlockSetWork(200, true);
+      const medium = measureMultiBlockSetWork(1000, true);
 
       assertReached(
         'multi-step-subquadratic-composition:compose-ran',
@@ -242,7 +283,16 @@ const cases: readonly CaseEntry[] = [
       );
 
       if (!isLight) {
-        const large = measureMultiBlockSetWork(2000);
+        const largeBare = measureMultiBlockSetWork(2000, false);
+        const largeBareRatio =
+          largeBare.bareCopyWork / Math.max(1, mediumBare.bareCopyWork);
+
+        assert.ok(
+          largeBareRatio < 2.6,
+          `LAW[TX-SCALE-001]: Expected O(N) bare kernel scaling from 1000 to 2000 writes (<2.6x), got ${largeBareRatio.toFixed(2)}x (${mediumBare.bareCopyWork} -> ${largeBare.bareCopyWork})`
+        );
+
+        const large = measureMultiBlockSetWork(2000, true);
         const largeRatio =
           large.composeSections / Math.max(1, medium.composeSections);
 
