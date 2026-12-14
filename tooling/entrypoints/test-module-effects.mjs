@@ -152,6 +152,10 @@ export const testModuleEffects = {
     'writes the trace file that its caller names',
   'packages/test/src/playwright/test.ts':
     "writes editor-state.json in the failed test's output folder",
+  'packages/test/src/device/android-adb.ts':
+    'runs adb and writes outside the repo',
+  'packages/test/src/device/android-keyboard.ts':
+    'runs adb, serves a local calibration page, and writes outside the repo',
   'packages/test/src/device/android.ts': 'runs adb and writes outside the repo',
   'packages/test/src/device/ios-lane.ts': 'runs xcrun simctl on the simulator',
   'packages/test/src/device/ios.ts': 'runs xcodebuild on a prebuilt runner',

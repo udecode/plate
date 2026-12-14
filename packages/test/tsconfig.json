@@ -258,6 +258,7 @@
         "../plitejs/src/workspace/transclusion/index.ts"
       ]
     },
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   }
 }

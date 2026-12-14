@@ -1,6 +1,7 @@
 {
   "extends": "../../tooling/config/tsconfig.build.json",
   "compilerOptions": {
+    "allowImportingTsExtensions": true,
     "outDir": "./dist",
     "rootDir": "./src"
   },

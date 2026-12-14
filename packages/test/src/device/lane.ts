@@ -27,147 +27,63 @@ import {
   createAndroidDriver,
 } from './android-lane';
 import { connectIos, createIosDriver, type IosConnection } from './ios-lane';
+import {
+  measureQueryTapTarget,
+  readCaretRect,
+  readEditableDomSnapshot,
+  readEditorPointRect,
+  readFocusSnapshot,
+  readScrollSnapshot,
+  readToolbarRect,
+  readViewportMetrics,
+  resolveEditorTextPoint,
+  scrollDevicePage,
+} from './lane-dom';
+import {
+  DEVICE_STATE_PATH,
+  type DeviceEditableDomSnapshot,
+  type DeviceFocusSnapshot,
+  type DeviceGesture,
+  type DeviceKnownFailure,
+  type DevicePage,
+  type DevicePhoneItem,
+  type DevicePoint,
+  type DeviceQuery,
+  type DeviceRectSnapshot,
+  type DeviceRunState,
+  type DeviceScreen,
+  type DeviceScrollSnapshot,
+  type DeviceToolbar,
+  type DeviceViewportSnapshot,
+} from './lane-types';
 import { connectWebInspector, inspectorSocket } from './webkit';
 import {
-  type DeviceWitnessGesture,
   type DeviceWitnessStep,
   type DeviceWitnessViolation,
   judgeDeviceWitness,
 } from './witness';
 
-type DeviceRunCommon = {
-  appURL: string;
-  buildFingerprint: string | null;
-  /** The adb serial of an Android device, or the UDID of an iPhone simulator. */
-  serial: string;
-  wwwURL: string | null;
-};
-
-export type AndroidRunState = DeviceRunCommon & {
-  chromePid: string;
-  endpoint: string;
-  gboardVersion: string;
-  platform: 'android';
-  targetId: string;
-};
-
-export type IosRunState = DeviceRunCommon & {
-  pageId: number;
-  platform: 'ios';
-  xctestrun: string;
-};
-
-/** What globalSetup records per serial for workers to reattach. */
-export type DeviceRunState = AndroidRunState | IosRunState;
-
-export const DEVICE_STATE_PATH = 'test-results/device/state.json';
-
-type Point = { x: number; y: number };
-
-export type DeviceToolbar = 'fixed' | 'keyboard';
-
-export const TOOLBAR_SELECTORS: Record<DeviceToolbar, string> = {
-  fixed: '[data-slot="fixed-toolbar"]',
-  keyboard: '[data-slot="keyboard-toolbar"]',
-};
-
-/** An element on the current page, found again on every read. */
-export type DeviceQuery =
-  | { button: RegExp | string; within?: DeviceQuery }
-  | { css: string; index?: number; within?: DeviceQuery }
-  | { menuItem: RegExp | string }
-  | { testId: string }
-  | { text: string }
-  | { toolbar: DeviceToolbar };
-
-export type DeviceFocusRegion =
-  | 'body'
-  | 'editor'
-  | 'fixed-toolbar'
-  | 'keyboard-toolbar'
-  | 'menu'
-  | 'other';
-
-export type DeviceEditableDomSelection = {
-  anchorOffset: number;
-  anchorText: string;
-  collapsed: boolean;
-  focusOffset: number;
-  focusText: string;
-  selectedText: string;
-};
-
-export type DeviceEditableDomSnapshot = {
-  blocks: string[];
-  focused: boolean;
-  selection: DeviceEditableDomSelection | null;
-  text: string | null;
-};
-
-export type DeviceFocusSnapshot = {
-  editorFocused: boolean;
-  menuOpen: boolean;
-  region: DeviceFocusRegion;
-};
-
-export type DeviceRectSnapshot = {
-  bottom: number;
-  height: number;
-  left: number;
-  right: number;
-  top: number;
-  width: number;
-};
-
-export type DevicePhoneItem = {
-  box: [number, number, number, number];
-  name: string;
-};
-
-export type DeviceScrollSnapshot = {
-  containerTop: number;
-  scrollY: number;
-};
-
-export type DeviceViewportSnapshot = {
-  devicePixelRatio: number;
-  height: number;
-  innerHeight: number;
-  innerWidth: number;
-  keyboardShown: boolean;
-  offsetLeft: number;
-  offsetTop: number;
-  pageTop: number;
-  scale: number;
-  screenHeight: number;
-  scrollY: number;
-  width: number;
-};
-
-export type DevicePage = {
-  find: (query: DeviceQuery) => EditorRoot;
-  /** Load a URL in the owned tab and wait for its load event. */
-  open: (url: string) => Promise<void>;
-};
-
-/** Touches at CSS points of the current page's layout viewport. */
-export type DeviceScreen = {
-  doubleTap: (point: Point) => Promise<void>;
-  phoneItems: () => Promise<DevicePhoneItem[]>;
-  press: (point: Point, ms: number) => Promise<void>;
-  afterLoad: () => Promise<void>;
-  settle: () => Promise<void>;
-  swipe: (from: Point, to: Point) => Promise<void>;
-  tap: (point: Point) => Promise<void>;
-  tapScreen: (point: Point) => Promise<void>;
-  toScreen: (point: Point) => Promise<Point>;
-};
-
-export type DeviceGesture = (
-  step: DeviceWitnessGesture,
-  /** Makes the gesture; it returns the gesture it made when that differs from `step`. */
-  act: () => DeviceWitnessGesture | Promise<DeviceWitnessGesture | void> | void
-) => Promise<void>;
+export {
+  type AndroidRunState,
+  DEVICE_STATE_PATH,
+  type DeviceEditableDomSelection,
+  type DeviceEditableDomSnapshot,
+  type DeviceFocusRegion,
+  type DeviceFocusSnapshot,
+  type DeviceGesture,
+  type DeviceKnownFailure,
+  type DevicePage,
+  type DevicePhoneItem,
+  type DeviceQuery,
+  type DeviceRectSnapshot,
+  type DeviceRunState,
+  type DeviceScreen,
+  type DeviceScrollSnapshot,
+  type DeviceToolbar,
+  type DeviceViewportSnapshot,
+  type IosRunState,
+  TOOLBAR_SELECTORS,
+} from './lane-types';
 
 export type DeviceKeyboard = DeviceLane['keyboard'] & {
   forgetPage: () => void;
@@ -230,20 +146,6 @@ const readDeviceRunState = (
   return state;
 };
 
-/**
- * A product bug the lane reproduces. The case passes only while `read`
- * returns `observed`; the desired value means the bug is fixed and any other
- * value is a different failure, and both fail the case.
- */
-export type DeviceKnownFailure<T> = {
-  desired: T;
-  /** The local issue draft that describes the bug. */
-  issue: string;
-  name: string;
-  observed: T;
-  read: () => Promise<T>;
-};
-
 export type DeviceEditor = Pick<
   BrowserEditorHarness,
   'assert' | 'get' | 'snapshot'
@@ -297,7 +199,7 @@ export type DeviceLane = {
     phoneItems: () => Promise<DevicePhoneItem[]>;
     scroll: () => Promise<DeviceScrollSnapshot>;
     toolbar: (toolbar: DeviceToolbar) => Promise<DeviceRectSnapshot | null>;
-    toScreen: (point: Point) => Promise<Point>;
+    toScreen: (point: DevicePoint) => Promise<DevicePoint>;
     viewport: () => Promise<DeviceViewportSnapshot>;
   };
   scroll: (
@@ -311,7 +213,7 @@ export type DeviceLane = {
   };
   tapStrip: (candidate: RegExp | string) => Promise<string>;
   touch: {
-    swipe: (from: Point, to: Point) => Promise<void>;
+    swipe: (from: DevicePoint, to: DevicePoint) => Promise<void>;
     tapButton: (name: RegExp | string) => Promise<void>;
     tapMenuItem: (name: RegExp | string) => Promise<void>;
     tapPhone: (name: RegExp | string) => Promise<string>;
@@ -350,6 +252,7 @@ export const createDeviceLane = ({
   }> = [];
   let steps: DeviceWitnessStep[] = [];
   let root: EditorRoot | null = null;
+  const ios = state.platform === 'ios';
 
   const lastSeq = async () => (root ? readBrowserNativeEventTraceSeq(root) : 0);
 
@@ -412,127 +315,15 @@ export const createDeviceLane = ({
   ) => {
     await driver.screen.settle();
 
-    return editorRoot.evaluate(
-      async (element, { ios, path: textPath, target: textTarget }) => {
-        const renderedHere = (text: Element) =>
-          text.closest('[data-editor="true"]') === element;
-        const handle = (element as Record<string, any>)
-          .__EDITOR_BROWSER_HANDLE__;
-        const nodeKey = handle?.getNodeKey?.(textPath);
-        const host =
-          (nodeKey
-            ? [
-                ...element.querySelectorAll(
-                  `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
-                ),
-              ].find(renderedHere)
-            : undefined) ??
-          [
-            ...element.querySelectorAll(
-              `[data-editor-node="text"][data-editor-path="${textPath.join(',')}"]`
-            ),
-          ].find(renderedHere);
-
-        const block = host?.closest('[data-editor-node="element"]');
-
-        if (!host || !block) return null;
-
-        const measure = () => {
-          if (textTarget === 'past-end') {
-            const contents = document.createRange();
-
-            contents.selectNodeContents(host);
-
-            const line = [...contents.getClientRects()].at(-1);
-
-            if (!line) return null;
-
-            const { right } = block.getBoundingClientRect();
-
-            if (right - line.right < 16) {
-              throw new Error(
-                `The text at ${textPath.join(',')} fills its line.`
-              );
-            }
-            return {
-              x: (line.right + right) / 2,
-              y: line.top + line.height / 2,
-            };
-          }
-
-          const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-          let remaining = textTarget;
-          let node = walker.nextNode() as Text | null;
-
-          while (node && remaining > node.data.length) {
-            remaining -= node.data.length;
-            node = walker.nextNode() as Text | null;
-          }
-
-          if (!node || node.data.length === 0) {
-            const rect = host.getBoundingClientRect();
-            return { x: rect.left + 2, y: rect.top + rect.height / 2 };
-          }
-
-          const range = document.createRange();
-
-          if (remaining === 0) {
-            range.setStart(node, 0);
-            range.setEnd(node, 1);
-            const rect = range.getBoundingClientRect();
-            return { x: rect.left + 1, y: rect.top + rect.height / 2 };
-          }
-
-          range.setStart(node, remaining - 1);
-          range.setEnd(node, remaining);
-          const rect = range.getBoundingClientRect();
-          return { x: rect.right - 1, y: rect.top + rect.height / 2 };
-        };
-        const coveredBy = (point: { x: number; y: number }) => {
-          const view = window.visualViewport;
-          // Safari's client rects already follow the keyboard's scroll.
-          const top = ios ? 0 : (view?.offsetTop ?? 0);
-
-          if (point.y < top || point.y > top + (view?.height ?? innerHeight)) {
-            return 'the edge of the visual viewport';
-          }
-
-          const hit = document.elementFromPoint(point.x, point.y);
-
-          if (block.contains(hit)) return null;
-          return hit ? hit.outerHTML.slice(0, 120) : 'nothing';
-        };
-        let point = measure();
-
-        if (point && coveredBy(point)) {
-          host.scrollIntoView({ block: 'center' });
-          await new Promise((resolveScroll) => {
-            setTimeout(resolveScroll, 400);
-          });
-          point = measure();
-        }
-
-        const covered = point && coveredBy(point);
-
-        if (covered) {
-          throw new Error(
-            `The text at ${textPath.join(',')} is under ${covered}.`
-          );
-        }
-        return point;
-      },
-      { ios: state.platform === 'ios', path, target }
-    );
+    return resolveEditorTextPoint(editorRoot, path, target, ios);
   };
 
   const contentTouch = (
     label: string,
-    css: Point,
-    act: (point: Point) => Promise<void>
+    css: DevicePoint,
+    act: (point: DevicePoint) => Promise<void>
   ) => gesture({ kind: 'content', label, target: css }, () => act(css));
 
-  // The soft keyboard shrinks and scrolls the visual viewport, so a target in
-  // the layout viewport can still sit under the browser toolbar.
   const tapQuery = async (
     label: string,
     query: DeviceQuery,
@@ -540,196 +331,10 @@ export const createDeviceLane = ({
   ) => {
     await driver.screen.settle();
 
-    const found = driver.page.find(query);
-    const center = await found.evaluate(
-      async (element, { edge: targetEdge, ios }) => {
-        const container = element.closest(
-          '[data-slot="keyboard-toolbar"],[data-slot="fixed-toolbar"],[role="menu"]'
-        );
-        const holders: HTMLElement[] = [];
-
-        for (
-          let current = element.parentElement;
-          current && container?.contains(current);
-          current = current.parentElement
-        ) {
-          holders.push(current);
-        }
-
-        const clipBounds = () => {
-          const view = window.visualViewport;
-          // Safari's client rects already follow the keyboard's scroll.
-          let top = ios ? 0 : (view?.offsetTop ?? 0);
-          let left = ios ? 0 : (view?.offsetLeft ?? 0);
-          let bottom = top + (view?.height ?? innerHeight);
-          let right = left + (view?.width ?? innerWidth);
-
-          for (const holder of holders) {
-            const style = getComputedStyle(holder);
-            const box = holder.getBoundingClientRect();
-
-            if (/(?:auto|scroll|clip|hidden)/.test(style.overflowX)) {
-              left = Math.max(left, box.left);
-              right = Math.min(right, box.right);
-            }
-            if (/(?:auto|scroll|clip|hidden)/.test(style.overflowY)) {
-              top = Math.max(top, box.top);
-              bottom = Math.min(bottom, box.bottom);
-            }
-          }
-          return { bottom, left, right, top };
-        };
-
-        const measure = () => {
-          const rect = element.getBoundingClientRect();
-          const bounds = clipBounds();
-
-          if (targetEdge === 'end') {
-            const walker = document.createTreeWalker(
-              element,
-              NodeFilter.SHOW_TEXT
-            );
-            let lastText: Text | null = null;
-            let lastEnd = 0;
-
-            for (
-              let node = walker.nextNode() as Text | null;
-              node;
-              node = walker.nextNode() as Text | null
-            ) {
-              const trimmed = node.data.replace(/\uFEFF+$/, '');
-
-              if (trimmed.length > 0) {
-                lastText = node;
-                lastEnd = trimmed.length;
-              }
-            }
-
-            let targetRect =
-              Array.from(element.getClientRects()).at(-1) ?? rect;
-
-            if (lastText && lastEnd > 0) {
-              const range = document.createRange();
-
-              range.setStart(lastText, lastEnd - 1);
-              range.setEnd(lastText, lastEnd);
-
-              const charRect = range.getBoundingClientRect();
-
-              if (charRect.width > 0 && charRect.height > 0) {
-                targetRect = charRect;
-              }
-            }
-
-            const y = targetRect.top + targetRect.height / 2;
-            const owner =
-              element.closest('[contenteditable="true"]') ??
-              element.parentElement ??
-              element;
-            const pastRight = Math.min(targetRect.right + 1, bounds.right - 1);
-            const insideRight = Math.max(
-              targetRect.left + 1,
-              targetRect.right - 1
-            );
-            const x = owner.contains(document.elementFromPoint(pastRight, y))
-              ? pastRight
-              : insideRight;
-
-            return {
-              reachable:
-                targetRect.width > 0 &&
-                targetRect.height > 0 &&
-                targetRect.top >= bounds.top - 1 &&
-                targetRect.bottom <= bounds.bottom + 1 &&
-                x >= bounds.left - 1 &&
-                x <= bounds.right + 1 &&
-                owner.contains(document.elementFromPoint(x, y)),
-              x,
-              y,
-            };
-          }
-
-          const widestLine =
-            Array.from(element.getClientRects()).toSorted(
-              (a, b) => b.width - a.width
-            )[0] ?? rect;
-          const x = widestLine.left + widestLine.width / 2;
-          const y = widestLine.top + widestLine.height / 2;
-
-          return {
-            reachable:
-              rect.width > 0 &&
-              rect.height > 0 &&
-              rect.top >= bounds.top - 1 &&
-              rect.bottom <= bounds.bottom + 1 &&
-              rect.left >= bounds.left - 1 &&
-              rect.right <= bounds.right + 1 &&
-              element.contains(document.elementFromPoint(x, y)),
-            x,
-            y,
-          };
-        };
-
-        if (!measure().reachable) {
-          if (container) {
-            for (const holder of holders) {
-              const style = getComputedStyle(holder);
-              const box = holder.getBoundingClientRect();
-              const target = element.getBoundingClientRect();
-
-              if (
-                /(?:auto|scroll)/.test(style.overflowX) &&
-                holder.scrollWidth > holder.clientWidth + 1
-              ) {
-                holder.scrollLeft +=
-                  target.left + target.width / 2 - (box.left + box.width / 2);
-              }
-              if (
-                /(?:auto|scroll)/.test(style.overflowY) &&
-                holder.scrollHeight > holder.clientHeight + 1
-              ) {
-                holder.scrollTop +=
-                  target.top + target.height / 2 - (box.top + box.height / 2);
-              }
-            }
-            await new Promise((resolveScroll) => {
-              requestAnimationFrame(() =>
-                requestAnimationFrame(() => resolveScroll(undefined))
-              );
-            });
-            if (
-              !measure().reachable &&
-              container.matches('[data-slot="fixed-toolbar"]')
-            ) {
-              const view = window.visualViewport;
-              const viewTop = ios ? 0 : (view?.offsetTop ?? 0);
-              const box = container.getBoundingClientRect();
-              const delta =
-                box.top < viewTop
-                  ? box.top - viewTop - 8
-                  : Math.max(
-                      0,
-                      box.bottom - (viewTop + (view?.height ?? innerHeight)) + 8
-                    );
-
-              if (delta) {
-                window.scrollBy(0, delta);
-                await new Promise((resolveScroll) => {
-                  setTimeout(resolveScroll, 400);
-                });
-              }
-            }
-          } else {
-            element.scrollIntoView({ block: 'center', inline: 'nearest' });
-            await new Promise((resolveScroll) => {
-              setTimeout(resolveScroll, 400);
-            });
-          }
-        }
-
-        return measure();
-      },
-      { edge, ios: state.platform === 'ios' }
+    const center = await measureQueryTapTarget(
+      driver.page.find(query),
+      edge,
+      ios
     );
 
     if (!center.reachable) throw new Error(`No touch reaches ${label}.`);
@@ -743,7 +348,7 @@ export const createDeviceLane = ({
       verb: string,
       path: number[],
       target: number | 'past-end',
-      act: (point: Point) => Promise<void>
+      act: (point: DevicePoint) => Promise<void>
     ) => {
       const at = `${name}${path.join(',')}`;
       const css = await pointFor(editorRoot, path, target);
@@ -794,72 +399,7 @@ export const createDeviceLane = ({
           `${key} `
         ),
       get,
-      rectAt: (point) =>
-        editorRoot.evaluate(
-          (element, { offset, path }) => {
-            const handle = (element as Record<string, any>)
-              .__EDITOR_BROWSER_HANDLE__;
-            const nodeKey = handle?.getNodeKey?.(path);
-            const host =
-              (nodeKey
-                ? [
-                    ...element.querySelectorAll(
-                      `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
-                    ),
-                  ].find(
-                    (text) => text.closest('[data-editor="true"]') === element
-                  )
-                : undefined) ??
-              [
-                ...element.querySelectorAll(
-                  `[data-editor-node="text"][data-editor-path="${path.join(',')}"]`
-                ),
-              ].find(
-                (text) => text.closest('[data-editor="true"]') === element
-              );
-
-            if (!host) return null;
-
-            const walker = document.createTreeWalker(
-              host,
-              NodeFilter.SHOW_TEXT
-            );
-            let remaining = offset;
-            let node = walker.nextNode() as Text | null;
-
-            while (node && remaining > node.data.length) {
-              remaining -= node.data.length;
-              node = walker.nextNode() as Text | null;
-            }
-
-            let rect: DOMRect;
-
-            if (!node || node.data.length === 0) {
-              rect = host.getBoundingClientRect();
-            } else {
-              const range = document.createRange();
-
-              if (remaining === 0) {
-                range.setStart(node, 0);
-                range.setEnd(node, 1);
-              } else {
-                range.setStart(node, remaining - 1);
-                range.setEnd(node, remaining);
-              }
-              rect = range.getBoundingClientRect();
-            }
-
-            return {
-              bottom: rect.bottom,
-              height: rect.height,
-              left: rect.left,
-              right: rect.right,
-              top: rect.top,
-              width: rect.width,
-            };
-          },
-          { offset: point.offset, path: point.path }
-        ),
+      rectAt: (point) => readEditorPointRect(editorRoot, point),
       selection: { get: () => takeSelectionSnapshotForRoot(editorRoot) },
       snapshot: () => snapshotEditor(get),
       touch: {
@@ -912,15 +452,18 @@ export const createDeviceLane = ({
     return editorFor(query);
   };
 
+  const bodyRoot = () => driver.page.find({ css: 'body' });
+
   const lane: DeviceLane = {
     copy: async (text) => {
-      await driver.page
-        .find({ css: 'body' })
-        .evaluate((_, value) => navigator.clipboard.writeText(value), text);
+      await bodyRoot().evaluate(
+        (_, value) => navigator.clipboard.writeText(value),
+        text
+      );
     },
     focusToolbarButton: async (toolbar, name) => {
       const hadKeyboard = await keyboard.shown();
-      const body = driver.page.find({ css: 'body' });
+      const body = bodyRoot();
 
       await driver.page
         .find({ button: name, within: { toolbar } })
@@ -971,7 +514,7 @@ export const createDeviceLane = ({
       await leavePage();
       await driver.page.open(url);
       await driver.screen.afterLoad();
-      await startTrace(driver.page.find({ css: 'body' }));
+      await startTrace(bodyRoot());
     },
     openControl: async () => {
       await lane.open(`${state.appURL}/ime-control.html`);
@@ -995,12 +538,10 @@ export const createDeviceLane = ({
     editorAt: (index) =>
       editorFor({ css: ANY_EDITOR_ROOT, index }, `editor ${index + 1} `),
     editorCount: () =>
-      driver.page
-        .find({ css: 'body' })
-        .evaluate(
-          (element, selector) => element.querySelectorAll(selector).length,
-          ANY_EDITOR_ROOT
-        ),
+      bodyRoot().evaluate(
+        (element, selector) => element.querySelectorAll(selector).length,
+        ANY_EDITOR_ROOT
+      ),
     openExample: (example) =>
       openEditor(`${state.appURL}/examples/plite/${example}`),
     openWww: (path) => {
@@ -1060,258 +601,19 @@ export const createDeviceLane = ({
     },
     platform: state.platform,
     read: {
-      caret: () =>
-        driver.page.find({ css: 'body' }).evaluate(() => {
-          const selection = document.getSelection();
-
-          if (
-            !selection ||
-            selection.rangeCount === 0 ||
-            !selection.focusNode
-          ) {
-            return null;
-          }
-
-          const focusRange = document.createRange();
-          focusRange.setStart(selection.focusNode, selection.focusOffset);
-          focusRange.collapse(true);
-
-          const usable = (rect: DOMRect) =>
-            rect.width > 0 ||
-            rect.height > 0 ||
-            rect.top !== 0 ||
-            rect.left !== 0 ||
-            rect.bottom !== 0 ||
-            rect.right !== 0;
-          const rangeRect = focusRange.getBoundingClientRect();
-          const focusEl =
-            selection.focusNode instanceof Element
-              ? selection.focusNode
-              : selection.focusNode.parentElement;
-          const rect = usable(rangeRect)
-            ? rangeRect
-            : focusEl?.getBoundingClientRect();
-
-          if (!rect || !usable(rect)) return null;
-
-          return {
-            bottom: rect.bottom,
-            height: rect.height,
-            left: rect.left,
-            right: rect.right,
-            top: rect.top,
-            width: rect.width,
-          };
-        }, undefined),
-      editable: () =>
-        driver.page.find({ css: 'body' }).evaluate(() => {
-          const clean = (value: string | null | undefined) =>
-            (value ?? '').replaceAll('\uFEFF', '');
-          let active: Element | null = document.activeElement;
-
-          while (active?.shadowRoot?.activeElement) {
-            active = active.shadowRoot.activeElement;
-          }
-
-          const activeEditable =
-            active?.closest('[contenteditable="true"]') ?? null;
-          const editable =
-            activeEditable ??
-            [...document.querySelectorAll('[contenteditable="true"]')].find(
-              (element) => element.getClientRects().length > 0
-            ) ??
-            document.querySelector('[contenteditable="true"]');
-          const readSelection = () => {
-            const selection = window.getSelection();
-
-            if (!selection || selection.rangeCount === 0) return null;
-
-            return {
-              anchorOffset: selection.anchorOffset,
-              anchorText: clean(selection.anchorNode?.textContent),
-              collapsed: selection.isCollapsed,
-              focusOffset: selection.focusOffset,
-              focusText: clean(selection.focusNode?.textContent),
-              selectedText: clean(selection.toString()),
-            };
-          };
-
-          if (!editable) {
-            return {
-              blocks: [],
-              focused: false,
-              selection: readSelection(),
-              text: null,
-            };
-          }
-
-          let blockEls = [
-            ...editable.querySelectorAll(
-              '[data-slate-node="element"], [data-editor-node="element"]'
-            ),
-          ].filter((element) => {
-            const parent = element.parentElement?.closest(
-              '[data-slate-node="element"], [data-editor-node="element"]'
-            );
-
-            return !parent || !editable.contains(parent);
-          });
-
-          if (blockEls.length === 0) {
-            blockEls =
-              editable.children.length > 0
-                ? [...editable.children]
-                : [editable];
-          }
-
-          const blocks = blockEls.map((element) => clean(element.textContent));
-
-          return {
-            blocks,
-            focused: Boolean(activeEditable),
-            selection: readSelection(),
-            text: blocks.join('\n'),
-          };
-        }, undefined),
-      focus: () =>
-        driver.page.find({ css: 'body' }).evaluate(() => {
-          let active: Element | null = document.activeElement;
-
-          while (active?.shadowRoot?.activeElement) {
-            active = active.shadowRoot.activeElement;
-          }
-
-          const menuOpen = [
-            ...document.querySelectorAll('[role="menu"],[role="listbox"]'),
-          ].some(
-            (menu) =>
-              !menu.hasAttribute('hidden') &&
-              menu.getAttribute('data-state') !== 'closed' &&
-              !menu.hasAttribute('data-closed') &&
-              menu.getClientRects().length > 0
-          );
-          const editorFocused = Boolean(
-            active?.closest('[data-editor="true"][contenteditable="true"]')
-          );
-          const regions = [
-            ['keyboard-toolbar', '[data-slot="keyboard-toolbar"]'],
-            ['fixed-toolbar', '[data-slot="fixed-toolbar"]'],
-            ['menu', '[role="menu"]'],
-          ] as const;
-          const region: DeviceFocusRegion =
-            !active ||
-            active === document.body ||
-            active === document.documentElement
-              ? 'body'
-              : editorFocused
-                ? 'editor'
-                : (regions.find(([, selector]) =>
-                    active.closest(selector)
-                  )?.[0] ?? 'other');
-
-          return { editorFocused, menuOpen, region };
-        }, undefined),
+      caret: () => readCaretRect(bodyRoot()),
+      editable: () => readEditableDomSnapshot(bodyRoot()),
+      focus: () => readFocusSnapshot(bodyRoot()),
       phoneItems: () => driver.screen.phoneItems(),
-      scroll: () =>
-        driver.page.find({ css: 'body' }).evaluate(() => {
-          const editor = document.querySelector('[data-editor="true"]');
-          let container: Element | null = null;
-
-          for (
-            let el = editor?.parentElement ?? null;
-            el && el !== document.scrollingElement;
-            el = el.parentElement
-          ) {
-            if (
-              /(?:auto|scroll|overlay)/.test(getComputedStyle(el).overflowY) &&
-              el.scrollHeight > el.clientHeight + 1
-            ) {
-              container = el;
-              break;
-            }
-          }
-
-          return {
-            containerTop: container?.scrollTop ?? 0,
-            scrollY: window.scrollY,
-          };
-        }, undefined),
-      toolbar: (toolbar) =>
-        driver.page.find({ css: 'body' }).evaluate((_element, selector) => {
-          const element = document.querySelector(selector);
-
-          if (!element) return null;
-
-          const rect = element.getBoundingClientRect();
-
-          return {
-            bottom: rect.bottom,
-            height: rect.height,
-            left: rect.left,
-            right: rect.right,
-            top: rect.top,
-            width: rect.width,
-          };
-        }, TOOLBAR_SELECTORS[toolbar]),
+      scroll: () => readScrollSnapshot(bodyRoot()),
+      toolbar: (toolbar) => readToolbarRect(bodyRoot(), toolbar),
       toScreen: (point) => driver.screen.toScreen(point),
-      viewport: async () => {
-        const view = await driver.page.find({ css: 'body' }).evaluate(() => {
-          const visual = window.visualViewport;
-
-          return {
-            devicePixelRatio: window.devicePixelRatio || 1,
-            height: visual?.height ?? innerHeight,
-            innerHeight,
-            innerWidth,
-            offsetLeft: visual?.offsetLeft ?? 0,
-            offsetTop: visual?.offsetTop ?? 0,
-            pageTop: visual?.pageTop ?? scrollY,
-            scale: visual?.scale ?? 1,
-            screenHeight: window.screen.height,
-            scrollY,
-            width: visual?.width ?? innerWidth,
-          };
-        }, undefined);
-
-        return {
-          ...view,
-          keyboardShown: await keyboard.shown(),
-        };
-      },
+      viewport: async () => ({
+        ...(await readViewportMetrics(bodyRoot())),
+        keyboardShown: await keyboard.shown(),
+      }),
     },
-    scroll: (dy, target = 'page') =>
-      driver.page.find({ css: 'body' }).evaluate(
-        (_element, { delta, scrollTarget }) => {
-          const editor = document.querySelector('[data-editor="true"]');
-          let container: Element | null = null;
-
-          for (
-            let el = editor?.parentElement ?? null;
-            el && el !== document.scrollingElement;
-            el = el.parentElement
-          ) {
-            if (
-              /(?:auto|scroll|overlay)/.test(getComputedStyle(el).overflowY) &&
-              el.scrollHeight > el.clientHeight + 1
-            ) {
-              container = el;
-              break;
-            }
-          }
-
-          if (scrollTarget === 'container' && container) {
-            container.scrollBy({ behavior: 'instant', top: delta });
-          } else {
-            window.scrollBy({ behavior: 'instant', top: delta });
-          }
-
-          return {
-            containerTop: container?.scrollTop ?? 0,
-            scrollY: window.scrollY,
-          };
-        },
-        { delta: dy, scrollTarget: target }
-      ),
+    scroll: (dy, target = 'page') => scrollDevicePage(bodyRoot(), dy, target),
     steps: () => steps,
     system: {
       back: () => gesture({ kind: 'back', label: 'back' }, driver.system.back),
