@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.67
+
+### Patch Changes
+
+- [`9ca62b6`](https://github.com/udecode/plate/commit/9ca62b6b81d49c5104e6e6c8bbcc9069b5752f82) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix `isPersistedDocument` to accept explicit `selection.marks: undefined` (matching `SelectionApi.isText` and `createEditor`) while rejecting `undefined` entries inside `selection.marks`.
+
 ## 54.0.0-beta.66
 
 ### Patch Changes

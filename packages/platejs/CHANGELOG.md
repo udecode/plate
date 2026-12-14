@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.67
+
+### Patch Changes
+
+- [`9b59846`](https://github.com/udecode/plate/commit/9b59846e1615b71ffb010bc49c2cfd04e237bf04) by [@zbeyens](https://github.com/zbeyens) – Forward `ArrowLeft`, `ArrowRight`, and `Backspace` keys to `useCombobox` `onKeyDown` handlers while a combobox popup is open so hierarchical menus can opt in to keyboard drill-in and back-out.
+
 ## 54.0.0-beta.66
 
 ### Patch Changes
