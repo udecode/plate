@@ -10,6 +10,7 @@ import {
   CommentThread,
   type CommentThreadMessage,
 } from '@/registry/components/editor/comment-thread';
+import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
 
 const ME = { author: 'Maya Lin', initials: 'ML', role: 'Frontend lead' };
 
@@ -68,6 +69,7 @@ export default function Page() {
     React.useState<readonly CommentThreadMessage[]>(INITIAL_MESSAGES);
   const [resolved, setResolved] = React.useState(false);
   const nextId = React.useRef(INITIAL_MESSAGES.length);
+  const { toDownloadableAttachments } = useFileAttachments();
 
   const handleSubmit = (payload: CommentSubmitPayload) => {
     nextId.current += 1;
@@ -76,10 +78,7 @@ export default function Page() {
       ...current,
       {
         ...ME,
-        attachments: payload.attachments.map((file) => ({
-          name: file.name,
-          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        })),
+        attachments: toDownloadableAttachments(payload.attachments),
         id: `c-${nextId.current}`,
         mine: true,
         reactions: [],

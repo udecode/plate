@@ -66,6 +66,7 @@ import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 import { ParagraphElement } from '@/registry/components/editor/paragraph';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
+import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
 
 export type CommentSubmitPayload = Readonly<{
   attachments: File[];
@@ -290,18 +291,20 @@ export function CommentEditor({
     () => window.matchMedia(NARROW_QUERY).matches,
     () => false
   );
-  const [attachments, setAttachments] = React.useState<File[]>([]);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const {
+    addFiles,
+    clearFiles,
+    dropProps,
+    files: attachments,
+    inputProps,
+    openFilePicker,
+    removeFile,
+  } = useFileAttachments();
 
   const editor = useCreateEditor({
     initialValue: EMPTY_COMMENT_VALUE,
     plugins: CommentEditorKit,
   });
-
-  const addFiles = (added: File[]) => {
-    if (added.length === 0) return;
-    setAttachments((current) => [...current, ...added]);
-  };
 
   const handleSubmit = () => {
     const nodes = editor.read.children();
@@ -313,7 +316,7 @@ export function CommentEditor({
     if (!text && attachments.length === 0) return;
 
     onSubmit?.({ attachments, nodes: [...nodes], text });
-    setAttachments([]);
+    clearFiles();
     editor.update({ history: 'skip' }, (tx) => {
       tx.value.replace({ children: EMPTY_COMMENT_VALUE });
       const start = tx.points.start([]);
@@ -331,29 +334,9 @@ export function CommentEditor({
             className
           )}
           data-slot="comment-editor"
-          onDragOver={(event) => {
-            if (event.dataTransfer.types.includes('Files')) {
-              event.preventDefault();
-            }
-          }}
-          onDrop={(event) => {
-            const dropped = Array.from(event.dataTransfer.files);
-            if (dropped.length === 0) return;
-            event.preventDefault();
-            addFiles(dropped);
-          }}
+          {...dropProps}
         >
-          <input
-            ref={fileInputRef}
-            className="sr-only"
-            multiple
-            tabIndex={-1}
-            type="file"
-            onChange={(event) => {
-              addFiles(Array.from(event.target.files ?? []));
-              event.target.value = '';
-            }}
-          />
+          <input {...inputProps} />
           <EditorRoot editor={editor}>
             <EditorFrame>
               <EditorContainer className="h-auto" variant="comment">
@@ -399,11 +382,7 @@ export function CommentEditor({
                       aria-label={`Remove ${file.name}`}
                       className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                       type="button"
-                      onClick={() =>
-                        setAttachments((current) =>
-                          current.filter((candidate) => candidate !== file)
-                        )
-                      }
+                      onClick={() => removeFile(file)}
                     >
                       <XIcon className="size-3" />
                     </button>
@@ -457,13 +436,11 @@ export function CommentEditor({
                   className={cn(TOOL, COMPACT_HIDDEN)}
                   size="sm"
                   tooltip="Attach files"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={openFilePicker}
                 >
                   <PaperclipIcon />
                 </ToolbarButton>
-                <CommentOverflowMenu
-                  onAttach={() => fileInputRef.current?.click()}
-                />
+                <CommentOverflowMenu onAttach={openFilePicker} />
               </Toolbar>
 
               <CommentSubmitButton

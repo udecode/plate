@@ -6,6 +6,7 @@ import type { EditorDocumentValue, PluginReference } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseCommentsPlugin, type SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
+import { BaseLintPlugin, type LintRule } from 'platejs/lint';
 import { EditorRoot, useCreateEditor, type useEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -25,6 +26,7 @@ import {
   FloatingDiscussionSlots,
 } from '@/registry/components/editor/floating-discussion';
 import { readFloatingDiscussionItems } from '@/registry/components/editor/floating-discussion-layout';
+import { LintKit } from '@/registry/components/editor/lint';
 import { LockKit } from '@/registry/components/editor/lock';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
@@ -109,26 +111,36 @@ const useHasMarginCards = (editor: RuntimeEditor, enabled: boolean) => {
   return enabled && cards;
 };
 
+const MARGIN_CARD_TRANSITION =
+  'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none';
+
 export function RichTextEditor({
+  compact = false,
   editorAriaLabel,
   editorClassName,
   editorVariant = 'demo',
   enableBlockLock = true,
+  enableLint,
   floatingDiscussion = true,
   frameClassName,
   frameProps,
   initialComments = richTextEditorComments,
   initialUsers = DEFAULT_USERS,
   initialValue,
+  lintRules,
   plugins,
   presenceSlot,
   showSettings = true,
   userId = 'user',
 }: {
+  /** Compact embedded card layout with narrower margin-card breakpoint. */
+  compact?: boolean;
   editorAriaLabel?: string;
   editorClassName?: string;
   editorVariant?: React.ComponentProps<typeof Editor>['variant'];
   enableBlockLock?: boolean;
+  /** Enables optional `LintKit` diagnostics (auto-enabled when `lintRules` is set). */
+  enableLint?: boolean;
   /** Margin cards beside the text instead of a popover per block. */
   floatingDiscussion?: boolean;
   frameClassName?: string;
@@ -139,6 +151,8 @@ export function RichTextEditor({
   initialComments?: SavedComments;
   initialUsers?: Readonly<Record<string, UserProfile>>;
   initialValue?: EditorDocumentValue;
+  /** Optional lint rules run when `LintKit` is enabled. */
+  lintRules?: readonly LintRule[];
   plugins?: readonly PluginReference[];
   /** Rendered inside the frame, with the editor in context. */
   presenceSlot?:
@@ -148,6 +162,7 @@ export function RichTextEditor({
   userId?: string;
 } = {}) {
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+  const lintEnabled = enableLint ?? Boolean(lintRules);
   const editor = useCreateEditor({
     initialValue:
       initialValue ?? (enableBlockLock ? richTextEditorValue : UNLOCKED_VALUE),
@@ -156,6 +171,7 @@ export function RichTextEditor({
       ...CopilotKit,
       ...(floatingDiscussion ? FloatingDiscussionKit : DiscussionKit),
       ...(enableBlockLock ? LockKit : []),
+      ...(lintEnabled ? LintKit : []),
       CommentsPlugin.configure({
         initialState: { initialComments },
         slots: floatingDiscussion ? FloatingDiscussionSlots : DiscussionSlots,
@@ -165,6 +181,13 @@ export function RichTextEditor({
     userId,
   });
   const hasMarginCards = useHasMarginCards(editor, floatingDiscussion);
+
+  React.useEffect(() => {
+    if (!lintEnabled) return;
+    const lint = editor.plugin(BaseLintPlugin);
+    if (!lint.installed) return;
+    lint.api.run(lintRules);
+  }, [editor, lintEnabled, lintRules]);
 
   return (
     <TooltipProvider>
@@ -179,6 +202,7 @@ export function RichTextEditor({
                 '[&_.editor-comment-actions]:pointer-events-auto [&_.editor-comment-actions]:opacity-100',
               frameClassName
             )}
+            data-compact={compact ? '' : undefined}
             data-has-margin-cards={hasMarginCards ? 'true' : 'false'}
           >
             <EditorContainer ref={setContainer}>
@@ -190,9 +214,13 @@ export function RichTextEditor({
                   // Clearing the last one eases the text back to the center;
                   // a new card reserves the column at once so it never opens
                   // as a popover first.
+                  floatingDiscussion && MARGIN_CARD_TRANSITION,
                   floatingDiscussion &&
-                    editorVariant === 'demo' &&
-                    'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:ps-[max(64px,calc(100%-700px-max(284px,calc(50%-350px))))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(284px,calc(50%-350px))]',
+                    (compact
+                      ? 'group-data-[has-margin-cards=false]/docs-frame:@min-[560px]:pe-9 group-data-[has-margin-cards=true]/docs-frame:@min-[560px]:pe-[296px]'
+                      : editorVariant === 'demo'
+                        ? 'group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:ps-[max(64px,calc(100%-700px-max(284px,calc(50%-350px))))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(284px,calc(50%-350px))]'
+                        : 'group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:pe-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:ps-[max(2.25rem,calc(50%-470px))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(324px,calc(50%-170px))]'),
                   editorClassName
                 )}
                 variant={editorVariant}

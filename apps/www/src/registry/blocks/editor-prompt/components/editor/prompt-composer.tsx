@@ -55,11 +55,11 @@ import {
   PromptQueueRail,
   usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
-import { observeResize } from '@/registry/lib/resize-observer';
+import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
+import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
 
 const LARGE_PASTE_CHARS = 2000;
 const LARGE_PASTE_LINES = 20;
-const PIN_THRESHOLD_PX = 12;
 
 let nextMessageSeq = 0;
 
@@ -414,85 +414,29 @@ export function PromptComposer({
   suggestions?: readonly PromptSuggestion[];
 }) {
   const [text, setText] = React.useState(initialValue);
-  const [files, setFiles] = React.useState<File[]>(() => [...initialFiles]);
+  const { addFiles, files, inputProps, openFilePicker, removeFile, setFiles } =
+    useFileAttachments({ initialFiles });
   const [messages, setMessages] =
     React.useState<readonly PromptChatMessage[]>(initialMessages);
   const [status, setStatus] = React.useState<'ready' | 'streaming'>('ready');
   const [contextOpen, setContextOpen] = React.useState(defaultContextOpen);
   const [contextSheetOpen, setContextSheetOpen] = React.useState(false);
-  const [canScrollUp, setCanScrollUp] = React.useState(false);
   const timerRef = React.useRef<number | null>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
   const editorRef = React.useRef<PromptEditorHandle>(null);
-  const messagesScrollRef = React.useRef<HTMLDivElement>(null);
-  const messagesListRef = React.useRef<HTMLOListElement>(null);
-  const pinnedRef = React.useRef(true);
   const pendingInsertRef = React.useRef<string | null>(null);
+  const {
+    contentRef: messagesListRef,
+    hasTopOverflow: canScrollUp,
+    pinToBottom,
+    scrollerRef: messagesScrollRef,
+  } = useBottomPin({
+    scrollKey: `${messages.length}:${status}`,
+    topOverflowThreshold: 4,
+  });
 
   const hasContext = contextItems.length > 0;
 
   const focus = () => editorRef.current?.focus();
-  const addFiles = (added: File[]) => {
-    if (added.length === 0) return;
-    setFiles((current) => [...current, ...added]);
-  };
-
-  // Keep the thread pinned to its latest message until the user scrolls up;
-  // scrolling back within the threshold of the bottom pins it again.
-  React.useEffect(() => {
-    const scroller = messagesScrollRef.current;
-    const list = messagesListRef.current;
-
-    if (!scroller || !list) return undefined;
-
-    let disposed = false;
-    let lastScrollTop = scroller.scrollTop;
-
-    const onScroll = () => {
-      const distance =
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-
-      if (distance < PIN_THRESHOLD_PX) {
-        pinnedRef.current = true;
-      } else if (scroller.scrollTop + 2 < lastScrollTop) {
-        pinnedRef.current = false;
-      }
-
-      lastScrollTop = scroller.scrollTop;
-      setCanScrollUp(scroller.scrollTop > 4);
-    };
-
-    const pin = () => {
-      if (disposed) return;
-      if (pinnedRef.current) {
-        scroller.scrollTop = scroller.scrollHeight;
-        lastScrollTop = scroller.scrollTop;
-      }
-      setCanScrollUp(scroller.scrollTop > 4);
-    };
-
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    const stopResize = observeResize([scroller, list], pin);
-    pin();
-
-    const rafId = window.requestAnimationFrame(pin);
-    void document.fonts?.ready.then(pin);
-
-    return () => {
-      disposed = true;
-      window.cancelAnimationFrame(rafId);
-      stopResize();
-      scroller.removeEventListener('scroll', onScroll);
-    };
-  }, []);
-
-  React.useLayoutEffect(() => {
-    const scroller = messagesScrollRef.current;
-
-    if (scroller && pinnedRef.current) {
-      scroller.scrollTop = scroller.scrollHeight;
-    }
-  }, [messages.length, status]);
 
   const stopRun = React.useCallback(() => {
     if (timerRef.current !== null) {
@@ -518,7 +462,7 @@ export function PromptComposer({
       const itemFiles = item.files ?? [];
       const userId = createMessageId('u');
 
-      pinnedRef.current = true;
+      pinToBottom();
       setMessages((current) => [
         ...current,
         {
@@ -690,17 +634,7 @@ export function PromptComposer({
             onSubmit={queue.onSubmit}
           >
             <PromptQueueRail {...queue.railProps} className="mb-2" />
-            <input
-              ref={inputRef}
-              className="sr-only"
-              multiple
-              tabIndex={-1}
-              type="file"
-              onChange={(event) => {
-                addFiles(Array.from(event.target.files ?? []));
-                event.target.value = '';
-              }}
-            />
+            <input {...inputProps} />
             {suggestions.length > 0 ? (
               <div
                 className={cn(
@@ -758,9 +692,7 @@ export function PromptComposer({
                         className="size-4 text-muted-foreground hover:text-foreground"
                         size="icon-xs"
                         onClick={() => {
-                          setFiles((current) =>
-                            current.filter((candidate) => candidate !== file)
-                          );
+                          removeFile(file);
                           focus();
                         }}
                       >
@@ -823,9 +755,7 @@ export function PromptComposer({
                       side="top"
                       sideOffset={8}
                     >
-                      <DropdownMenuItem
-                        onSelect={() => inputRef.current?.click()}
-                      >
+                      <DropdownMenuItem onSelect={openFilePicker}>
                         <PaperclipIcon />
                         Attach files
                       </DropdownMenuItem>

@@ -26,7 +26,7 @@ import {
   DEFAULT_COMMENT_REACTIONS,
 } from '@/registry/components/editor/comment-reactions';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
-import { observeResize } from '@/registry/lib/resize-observer';
+import { useBottomPin } from '@/registry/hooks/use-bottom-pin';
 
 export type CommentThreadReaction = Readonly<{
   count: number;
@@ -117,70 +117,6 @@ function avatarTone(
   for (const char of name) hash = (hash + char.charCodeAt(0)) % 997;
 
   return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
-}
-
-/** Keeps the list on its latest message until the user scrolls up. */
-function useBottomPin(count: number) {
-  const scrollerRef = React.useRef<HTMLDivElement>(null);
-  const contentRef = React.useRef<HTMLOListElement>(null);
-  const pinRef = React.useRef<(force: boolean) => void>(() => {});
-  const countRef = React.useRef(count);
-  const [hasTopOverflow, setHasTopOverflow] = React.useState(false);
-
-  React.useEffect(() => {
-    const scroller = scrollerRef.current;
-    const content = contentRef.current;
-
-    if (!scroller || !content) return undefined;
-
-    let pinned = true;
-    let lastScrollTop = 0;
-
-    const syncTopOverflow = () => {
-      setHasTopOverflow(scroller.scrollTop > 2);
-    };
-
-    const pin = (force: boolean) => {
-      if (force) pinned = true;
-      if (pinned) {
-        scroller.scrollTop = scroller.scrollHeight;
-        lastScrollTop = scroller.scrollTop;
-      }
-      syncTopOverflow();
-    };
-
-    const onScroll = () => {
-      const atBottom =
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 12;
-
-      if (atBottom) {
-        pinned = true;
-      } else if (scroller.scrollTop < lastScrollTop) {
-        pinned = false;
-      }
-
-      lastScrollTop = scroller.scrollTop;
-      syncTopOverflow();
-    };
-
-    // The composer may mount lazily and grow; both boxes can move the bottom.
-    const stopResize = observeResize([scroller, content], () => pin(false));
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    pinRef.current = pin;
-    pin(true);
-
-    return () => {
-      stopResize();
-      scroller.removeEventListener('scroll', onScroll);
-    };
-  }, []);
-
-  React.useEffect(() => {
-    if (count > countRef.current) pinRef.current(true);
-    countRef.current = count;
-  }, [count]);
-
-  return { contentRef, hasTopOverflow, scrollerRef };
 }
 
 function MessageText({ text }: { text: string }) {
@@ -532,9 +468,9 @@ export function CommentThread({
   ...props
 }: CommentThreadProps) {
   const [editingId, setEditingId] = React.useState<string | null>(null);
-  const { contentRef, hasTopOverflow, scrollerRef } = useBottomPin(
-    messages.length
-  );
+  const { contentRef, hasTopOverflow, scrollerRef } = useBottomPin({
+    pinTrigger: messages.length,
+  });
 
   const updateMessage = (
     id: string,

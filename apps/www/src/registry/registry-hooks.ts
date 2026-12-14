@@ -4,6 +4,26 @@ export const registryHooks: Registry['items'] = [
   {
     files: [
       {
+        path: 'hooks/use-bottom-pin.ts',
+        type: 'registry:hook',
+      },
+    ],
+    name: 'use-bottom-pin',
+    type: 'registry:hook',
+  },
+  {
+    files: [
+      {
+        path: 'hooks/use-file-attachments.ts',
+        type: 'registry:hook',
+      },
+    ],
+    name: 'use-file-attachments',
+    type: 'registry:hook',
+  },
+  {
+    files: [
+      {
         path: 'hooks/use-floating-rect.ts',
         type: 'registry:hook',
       },

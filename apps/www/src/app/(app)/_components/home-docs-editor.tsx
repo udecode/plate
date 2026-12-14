@@ -1,7 +1,6 @@
 'use client';
 
-import { BaseLintPlugin, type LintRule } from 'platejs/lint';
-import { useEditor } from 'platejs/react';
+import type { LintRule } from 'platejs/lint';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -11,7 +10,6 @@ import {
   commaSpacing,
   fillerWords,
   isProse,
-  LintKit,
 } from '@/registry/components/editor/lint';
 
 import { HOME_MAYA_COLOR } from './home-apps';
@@ -23,7 +21,7 @@ import {
 } from './home-content';
 
 const MAYA_DWELL_MS = 6000;
-const MAYA_LABEL_WIDTH = 44;
+const MAYA_LABEL_WIDTH = 48;
 
 type Box = Readonly<{
   height: number;
@@ -199,13 +197,18 @@ function MayaPresence({
             ? block.getBoundingClientRect().top - frame.top + root.scrollTop
             : box.top;
 
+          const wrapped = box.top - blockTop > 6;
+          const flip = box.left > root.clientWidth - MAYA_LABEL_WIDTH;
+
           return {
-            below: box.top - blockTop > 6,
-            flip: box.left > root.clientWidth - MAYA_LABEL_WIDTH,
+            flip,
             height: box.height,
             left: box.left,
+            // Wrapped heading lines put the label inline beside the caret so it
+            // neither covers line 1 above nor crowds the metadata row below.
+            placement: wrapped ? (flip ? 'below' : 'beside') : 'above',
             top: box.top,
-          };
+          } as const;
         }
       }
 
@@ -232,14 +235,15 @@ function MayaPresence({
       <span
         className={cn(
           'absolute rounded-sm px-1 text-xs leading-4 font-semibold whitespace-nowrap text-white',
-          caret.below ? 'top-full' : 'bottom-full',
-          caret.flip
-            ? caret.below
-              ? 'right-0 rounded-tr-none'
-              : 'right-0 rounded-br-none'
-            : caret.below
-              ? 'left-0 rounded-tl-none'
-              : 'left-0 rounded-bl-none'
+          caret.placement === 'beside' && 'top-0 left-full rounded-tl-none',
+          caret.placement === 'above' &&
+            (caret.flip
+              ? 'right-0 bottom-full rounded-br-none'
+              : 'bottom-full left-0 rounded-bl-none'),
+          caret.placement === 'below' &&
+            (caret.flip
+              ? 'top-full right-0 rounded-tr-none'
+              : 'top-full left-0 rounded-tl-none')
         )}
         style={{ backgroundColor: HOME_MAYA_COLOR }}
       >
@@ -312,17 +316,6 @@ const HOME_DOCS_LINT_RULES: readonly LintRule[] = [
   commaSpacing,
 ];
 
-/** Runs the home page's compliance and style rules once the editor mounts. */
-function RunDocsLint() {
-  const editor = useEditor();
-
-  React.useEffect(() => {
-    editor.plugin(BaseLintPlugin).api.run(HOME_DOCS_LINT_RULES);
-  }, [editor]);
-
-  return null;
-}
-
 /**
  * The one live editor on the home page. `compact` is the bento tile: no fixed
  * toolbar and tighter type. The same instance grows into the full stage.
@@ -330,21 +323,15 @@ function RunDocsLint() {
 export function HomeDocsEditor({ compact }: { compact: boolean }) {
   return (
     <RichTextEditor
+      compact={compact}
       editorAriaLabel="Docs editor"
       editorClassName={cn(
         '[&_h1]:mt-0',
         // The start padding clears the block gutter, which hangs 22px left of
         // each block and holds the lock on §8.4.
         compact
-          ? 'ps-6 pe-5 pt-4 pb-6 text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
-          : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8',
-        // The margin column is reserved only while it has cards. Clearing the
-        // last one eases the text back to full width; a new card reserves the
-        // column at once so it never opens as a popover first.
-        'group-data-[has-margin-cards=false]/docs-frame:transition-[padding] group-data-[has-margin-cards=false]/docs-frame:duration-300 group-data-[has-margin-cards=false]/docs-frame:ease-out group-data-[has-margin-cards=false]/docs-frame:motion-reduce:transition-none',
-        compact
-          ? 'group-data-[has-margin-cards=false]/docs-frame:@min-[560px]:pe-9 group-data-[has-margin-cards=true]/docs-frame:@min-[560px]:pe-[296px]'
-          : 'group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:ps-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=false]/docs-frame:@min-[860px]:pe-[max(2.25rem,calc(50%-340px))] group-data-[has-margin-cards=true]/docs-frame:@min-[860px]:pe-[max(324px,calc(50%-170px))]'
+          ? 'ps-6 pe-5 pt-4 pb-6 text-base sm:text-sm [&_h1]:text-[1.25rem] [&_h1]:leading-7 [&_h2]:mt-4 [&_h2]:text-base'
+          : 'ps-5 pe-4 pt-6 pb-16 sm:ps-[max(2.25rem,calc(50%-470px))] sm:pe-6 sm:pt-8'
       )}
       editorVariant="none"
       enableBlockLock
@@ -359,16 +346,12 @@ export function HomeDocsEditor({ compact }: { compact: boolean }) {
         compact &&
           '[&_[data-suggestion-review]>div]:ps-0 [&_[data-slot=suggestion-reason]]:py-1.5 [&_[data-slot=suggestion-reason]]:text-[13px] [@media(max-height:1000px)]:[&_[data-comment-thread]>div:nth-of-type(n+2)]:hidden'
       )}
-      frameProps={{ 'data-compact': compact ? '' : undefined }}
       initialComments={homeDocsComments}
       initialUsers={HOME_USERS}
       initialValue={homeDocsValue}
-      plugins={LintKit}
+      lintRules={HOME_DOCS_LINT_RULES}
       presenceSlot={({ container }) => (
-        <>
-          <RunDocsLint />
-          <MayaPresence compact={compact} container={container} />
-        </>
+        <MayaPresence compact={compact} container={container} />
       )}
       showSettings={false}
     />

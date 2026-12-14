@@ -20,6 +20,7 @@ import type {
   PromptContextSource,
   PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
+import { useFileAttachments } from '@/registry/hooks/use-file-attachments';
 
 import { HOME_STAGE_BODY_HEIGHT } from './home-apps';
 import {
@@ -540,6 +541,7 @@ export function HomeCommentView() {
   const nextId = React.useRef(HOME_COMMENT_THREAD.length);
   const clauseId = React.useId();
   const threadId = React.useId();
+  const { toDownloadableAttachments } = useFileAttachments();
 
   const handleSubmit = (payload: CommentSubmitPayload) => {
     nextId.current += 1;
@@ -548,11 +550,7 @@ export function HomeCommentView() {
       ...current,
       {
         ...ME,
-        attachments: payload.attachments.map((file) => ({
-          name: file.name,
-          size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-          url: URL.createObjectURL(file),
-        })),
+        attachments: toDownloadableAttachments(payload.attachments),
         id: `c-${nextId.current}`,
         mine: true,
         reactions: [],
