@@ -532,6 +532,154 @@ export const writeCachedWorkspaceArtifact = (
   }
 };
 
+const WORKSPACE_VERSION_CACHE_PREFIX = 'artifact-workspace-version:v1:';
+const WORKSPACE_VERSION_CACHE_INDEX_KEY = 'artifact-workspace-version:v1:index';
+const MAX_WORKSPACE_VERSION_CACHE_BYTES = 131_072;
+const MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES = 65_536;
+
+type CachedWorkspaceVersion = Readonly<{
+  checkpoints?: readonly ArtifactCheckpoint[];
+  version: number;
+}>;
+
+const workspaceVersionMemoryCache = new Map<string, CachedWorkspaceVersion>();
+
+const resolveWorkspaceVersionKey = (cacheScope: string, artifactId: string) =>
+  `${cacheScope}:${artifactId}`;
+
+const isValidCachedCheckpoint = (
+  value: unknown
+): value is ArtifactCheckpoint => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.artifactId === 'string' &&
+    typeof item.id === 'string' &&
+    typeof item.label === 'string' &&
+    typeof item.version === 'number' &&
+    Number.isInteger(item.version) &&
+    item.version > 0
+  );
+};
+
+const parseCachedWorkspaceVersion = (
+  raw: unknown
+): CachedWorkspaceVersion | null => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.version !== 'number' ||
+    !Number.isInteger(obj.version) ||
+    obj.version <= 0
+  ) {
+    return null;
+  }
+  const checkpoints = Array.isArray(obj.checkpoints)
+    ? obj.checkpoints.filter(isValidCachedCheckpoint)
+    : undefined;
+  return {
+    ...(checkpoints && checkpoints.length > 0 ? { checkpoints } : {}),
+    version: obj.version,
+  };
+};
+
+const storeWorkspaceVersionInMemory = (
+  key: string,
+  entry: CachedWorkspaceVersion
+) => {
+  if (workspaceVersionMemoryCache.has(key)) {
+    workspaceVersionMemoryCache.delete(key);
+  } else if (
+    workspaceVersionMemoryCache.size >= MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES
+  ) {
+    const oldest = workspaceVersionMemoryCache.keys().next().value;
+    if (oldest !== undefined) workspaceVersionMemoryCache.delete(oldest);
+  }
+  workspaceVersionMemoryCache.set(key, entry);
+};
+
+/** Reads the last server-confirmed version/checkpoints for an artifact from the bounded local LRU cache. */
+export const readCachedWorkspaceVersion = (
+  cacheScope: string | undefined,
+  artifactId: string
+): CachedWorkspaceVersion | undefined => {
+  if (!cacheScope) return undefined;
+  const fullKey = resolveWorkspaceVersionKey(cacheScope, artifactId);
+  const memory = workspaceVersionMemoryCache.get(fullKey);
+  if (memory) return memory;
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(
+      `${WORKSPACE_VERSION_CACHE_PREFIX}${fullKey}`
+    );
+    if (!raw) return undefined;
+    const parsed = parseCachedWorkspaceVersion(JSON.parse(raw));
+    if (!parsed) return undefined;
+    storeWorkspaceVersionInMemory(fullKey, parsed);
+    return parsed;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Persists the last server-confirmed version/checkpoints in a bounded LRU cache to avoid version flicker across reloads. */
+export const writeCachedWorkspaceVersion = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  value: CachedWorkspaceVersion
+) => {
+  if (!cacheScope || !Number.isInteger(value.version) || value.version <= 0) {
+    return;
+  }
+  const fullKey = resolveWorkspaceVersionKey(cacheScope, artifactId);
+  const normalized: CachedWorkspaceVersion = {
+    ...(value.checkpoints?.length ? { checkpoints: value.checkpoints } : {}),
+    version: value.version,
+  };
+  storeWorkspaceVersionInMemory(fullKey, normalized);
+  if (typeof window === 'undefined') return;
+  try {
+    let serialized = JSON.stringify(normalized);
+    if (
+      serialized.length > MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES &&
+      normalized.checkpoints?.length
+    ) {
+      serialized = JSON.stringify({
+        checkpoints: normalized.checkpoints.map((cp) => ({
+          ...cp,
+          documentJson: '',
+        })),
+        version: normalized.version,
+      });
+    }
+    if (serialized.length > MAX_WORKSPACE_VERSION_CACHE_BYTES) return;
+    const storage = window.localStorage;
+    const rawIndex = storage.getItem(WORKSPACE_VERSION_CACHE_INDEX_KEY);
+    const parsedIndex: unknown = rawIndex ? JSON.parse(rawIndex) : [];
+    const nextIndex = (
+      Array.isArray(parsedIndex)
+        ? parsedIndex.filter(
+            (entry): entry is string => typeof entry === 'string'
+          )
+        : []
+    ).filter((entry) => entry !== fullKey);
+    nextIndex.push(fullKey);
+    while (nextIndex.length > MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES) {
+      const evicted = nextIndex.shift();
+      if (evicted) {
+        storage.removeItem(`${WORKSPACE_VERSION_CACHE_PREFIX}${evicted}`);
+      }
+    }
+    storage.setItem(`${WORKSPACE_VERSION_CACHE_PREFIX}${fullKey}`, serialized);
+    storage.setItem(
+      WORKSPACE_VERSION_CACHE_INDEX_KEY,
+      JSON.stringify(nextIndex)
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+};
+
 const renderSlot = (slot: AgentWorkspaceSlot, api: AgentWorkspaceApi) =>
   typeof slot === 'function' ? slot(api) : slot;
 
@@ -1390,8 +1538,39 @@ export function AgentArtifactWorkspace({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [history, setHistory] = React.useState<CheckpointHistory>(() => {
     const permissionTier = resolvePermissionTier(defaultTier, cap).effective;
-    const seeded = artifacts.flatMap((item) =>
-      item.initialCheckpoints?.length
+    const seeded = artifacts.flatMap((item) => {
+      const cachedVersion = persist?.loadArtifact
+        ? readCachedWorkspaceVersion(persist.cacheScope, item.id)
+        : undefined;
+      const itemDoc = docs[item.id] ?? item.document;
+      if (cachedVersion?.checkpoints?.length) {
+        const lastIdx = cachedVersion.checkpoints.length - 1;
+        return cachedVersion.checkpoints.map((cp, idx) => ({
+          checkpoint: cp,
+          document:
+            parseCheckpointDocument(cp.documentJson) ??
+            (idx === lastIdx ? itemDoc : item.document),
+        }));
+      }
+      if (cachedVersion) {
+        return [
+          {
+            checkpoint: {
+              artifactId: item.id,
+              authorId: userId,
+              createdAt: item.updatedAt,
+              documentJson: canonicalizeWorkspaceJson(itemDoc),
+              id: `${item.id}:turn-0`,
+              label: 'Turn 0',
+              permissionTier,
+              turnIndex: 0,
+              version: cachedVersion.version,
+            },
+            document: itemDoc,
+          },
+        ];
+      }
+      return item.initialCheckpoints?.length
         ? item.initialCheckpoints.map((seed, index) => ({
             checkpoint: {
               artifactId: item.id,
@@ -1424,8 +1603,8 @@ export function AgentArtifactWorkspace({
               },
               document: item.document,
             },
-          ]
-    );
+          ];
+    });
 
     return {
       checkpoints: seeded.map((entry) => entry.checkpoint),
@@ -1439,11 +1618,33 @@ export function AgentArtifactWorkspace({
   );
   const [savedVersions, setSavedVersions] = React.useState<
     Readonly<Record<string, number>>
-  >({});
+  >(() => {
+    if (!persist?.loadArtifact) return {};
+    const initial: Record<string, number> = {};
+    for (const item of artifacts) {
+      const cached = readCachedWorkspaceVersion(persist.cacheScope, item.id);
+      if (cached) initial[item.id] = cached.version;
+    }
+    return initial;
+  });
+  const [versionConfirmed, setVersionConfirmed] = React.useState<
+    Readonly<Record<string, boolean>>
+  >(() => {
+    if (!persist?.loadArtifact) return {};
+    const initial: Record<string, boolean> = {};
+    for (const item of artifacts) {
+      if (readCachedWorkspaceVersion(persist.cacheScope, item.id)) {
+        initial[item.id] = true;
+      }
+    }
+    return initial;
+  });
   const [hydratedRevisions, setHydratedRevisions] = React.useState<
     Readonly<Record<string, number>>
   >({});
-  const savedVersionsRef = React.useRef<Record<string, number>>({});
+  const savedVersionsRef = React.useRef<Record<string, number>>({
+    ...savedVersions,
+  });
   const docsRef = React.useRef(docs);
   const initialDocsRef = React.useRef(docs);
   const dirtyArtifactsRef = React.useRef(new Set<string>());
@@ -1498,26 +1699,43 @@ export function AgentArtifactWorkspace({
   const resolveShare = persistence?.onShareResolve;
 
   const rememberSaved =
-    (artifactId: string) => (saved: AgentWorkspaceSaved | null) => {
+    (artifactId: string, options?: Readonly<{ allowDowngrade?: boolean }>) =>
+    (saved: AgentWorkspaceSaved | null) => {
       if (!saved) return;
+      const previous = savedVersionsRef.current[artifactId];
+      if (
+        !options?.allowDowngrade &&
+        previous !== undefined &&
+        saved.version < previous
+      ) {
+        return;
+      }
       savedVersionsRef.current[artifactId] = saved.version;
       setSavedVersions((prev) =>
         prev[artifactId] === saved.version
           ? prev
           : { ...prev, [artifactId]: saved.version }
       );
+      setVersionConfirmed((prev) =>
+        prev[artifactId] ? prev : { ...prev, [artifactId]: true }
+      );
+      writeCachedWorkspaceVersion(persist?.cacheScope, artifactId, {
+        checkpoints: saved.checkpoints,
+        version: saved.version,
+      });
     };
 
   const enqueuePersist = (
     artifactId: string,
-    task: (expectedVersion: number) => Promise<AgentWorkspaceSaved | null>
+    task: (expectedVersion: number) => Promise<AgentWorkspaceSaved | null>,
+    options?: Readonly<{ allowDowngrade?: boolean }>
   ) => {
     const previous = persistQueueRef.current[artifactId] ?? Promise.resolve();
     const next = previous
       .catch(() => null)
       .then(() => task(savedVersionsRef.current[artifactId] ?? 0))
       .then((saved) => {
-        rememberSaved(artifactId)(saved);
+        rememberSaved(artifactId, options)(saved);
         return saved;
       });
     persistQueueRef.current[artifactId] = next;
@@ -1554,62 +1772,101 @@ export function AgentArtifactWorkspace({
   React.useEffect(() => {
     if (!loadArtifact || !activeId) return undefined;
     let cancelled = false;
-
-    void loadArtifact(activeId).then((saved) => {
-      if (cancelled || !saved) return;
-      savedVersionsRef.current[activeId] = saved.version;
-      setSavedVersions((prev) =>
-        prev[activeId] === saved.version
-          ? prev
-          : { ...prev, [activeId]: saved.version }
+    const markConfirmed = () =>
+      setVersionConfirmed((prev) =>
+        prev[activeId] ? prev : { ...prev, [activeId]: true }
       );
-      const savedCheckpoints = saved.checkpoints;
-      if (savedCheckpoints && savedCheckpoints.length > 0) {
-        const nextSnapshots: Record<string, EditorDocumentValue> = {};
-        for (const entry of savedCheckpoints) {
-          const parsed = parseCheckpointDocument(entry.documentJson);
-          if (parsed) nextSnapshots[entry.id] = parsed;
+
+    void loadArtifact(activeId)
+      .then((saved) => {
+        if (cancelled) return;
+        if (!saved) {
+          markConfirmed();
+          return;
         }
-        setHistory((prev) => ({
-          checkpoints: [
-            ...prev.checkpoints.filter((item) => item.artifactId !== activeId),
-            ...savedCheckpoints,
-          ],
-          snapshots: { ...prev.snapshots, ...nextSnapshots },
-        }));
-      }
-      if (
-        saved.document &&
-        !isBlankWorkspaceDocument(saved.document) &&
-        !dirtyArtifactsRef.current.has(activeId)
-      ) {
-        const currentDoc = docsRef.current[activeId];
-        const initialDoc = initialDocsRef.current[activeId];
-        const currentCanon = currentDoc
-          ? canonicalizeWorkspaceJson(currentDoc)
-          : '';
-        const initialCanon = initialDoc
-          ? canonicalizeWorkspaceJson(initialDoc)
-          : '';
-        const savedCanon = canonicalizeWorkspaceJson(saved.document);
-        const unchangedFromStarter =
-          isBlankWorkspaceDocument(currentDoc) || currentCanon === initialCanon;
-        if (unchangedFromStarter && savedCanon !== currentCanon) {
-          const hydratedDoc = structuredClone(saved.document);
-          setDocs((prev) => ({ ...prev, [activeId]: hydratedDoc }));
-          setBaselines((prev) => ({ ...prev, [activeId]: hydratedDoc }));
-          setHydratedRevisions((prev) => ({
-            ...prev,
-            [activeId]: (prev[activeId] ?? 0) + 1,
-          }));
+        const previous = savedVersionsRef.current[activeId];
+        const staleVersion = previous !== undefined && saved.version < previous;
+        if (!staleVersion) {
+          savedVersionsRef.current[activeId] = saved.version;
+          setSavedVersions((prev) =>
+            prev[activeId] === saved.version
+              ? prev
+              : { ...prev, [activeId]: saved.version }
+          );
+          writeCachedWorkspaceVersion(persist?.cacheScope, activeId, {
+            checkpoints: saved.checkpoints,
+            version: saved.version,
+          });
+          const savedCheckpoints = saved.checkpoints;
+          if (savedCheckpoints && savedCheckpoints.length > 0) {
+            const nextSnapshots: Record<string, EditorDocumentValue> = {};
+            for (const entry of savedCheckpoints) {
+              const parsed = parseCheckpointDocument(entry.documentJson);
+              if (parsed) nextSnapshots[entry.id] = parsed;
+            }
+            setHistory((prev) => ({
+              checkpoints: [
+                ...prev.checkpoints.filter(
+                  (item) => item.artifactId !== activeId
+                ),
+                ...savedCheckpoints,
+              ],
+              snapshots: { ...prev.snapshots, ...nextSnapshots },
+            }));
+          } else if (saved.version > 0) {
+            setHistory((prev) => {
+              const latest = prev.checkpoints.findLast(
+                (item) => item.artifactId === activeId
+              );
+              if (!latest || latest.version === saved.version) return prev;
+              return {
+                ...prev,
+                checkpoints: prev.checkpoints.map((item) =>
+                  item.id === latest.id
+                    ? { ...item, version: saved.version }
+                    : item
+                ),
+              };
+            });
+          }
         }
-      }
-    });
+        markConfirmed();
+        if (
+          saved.document &&
+          !isBlankWorkspaceDocument(saved.document) &&
+          !dirtyArtifactsRef.current.has(activeId)
+        ) {
+          const currentDoc = docsRef.current[activeId];
+          const initialDoc = initialDocsRef.current[activeId];
+          const currentCanon = currentDoc
+            ? canonicalizeWorkspaceJson(currentDoc)
+            : '';
+          const initialCanon = initialDoc
+            ? canonicalizeWorkspaceJson(initialDoc)
+            : '';
+          const savedCanon = canonicalizeWorkspaceJson(saved.document);
+          const unchangedFromStarter =
+            isBlankWorkspaceDocument(currentDoc) ||
+            currentCanon === initialCanon;
+          if (unchangedFromStarter && savedCanon !== currentCanon) {
+            const hydratedDoc = structuredClone(saved.document);
+            setDocs((prev) => ({ ...prev, [activeId]: hydratedDoc }));
+            setBaselines((prev) => ({ ...prev, [activeId]: hydratedDoc }));
+            setHydratedRevisions((prev) => ({
+              ...prev,
+              [activeId]: (prev[activeId] ?? 0) + 1,
+            }));
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) markConfirmed();
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [activeId, loadArtifact]);
+  }, [activeId, loadArtifact, persist?.cacheScope]);
 
   React.useEffect(() => {
     if (!resolveShare) return undefined;
@@ -2465,13 +2722,16 @@ export function AgentArtifactWorkspace({
     });
     if (persist?.onRewind) {
       const saveRewind = persist.onRewind;
-      void enqueuePersist(active.id, (expectedVersion) =>
-        saveRewind({
-          artifactId: active.id,
-          expectedVersion,
-          mutationId: `rewind-${checkpointId}-${timestamp()}`,
-          targetCheckpointId: found.checkpoint.id,
-        })
+      void enqueuePersist(
+        active.id,
+        (expectedVersion) =>
+          saveRewind({
+            artifactId: active.id,
+            expectedVersion,
+            mutationId: `rewind-${checkpointId}-${timestamp()}`,
+            targetCheckpointId: found.checkpoint.id,
+          }),
+        { allowDowngrade: true }
       );
     }
     setMessages((list) => [
@@ -2584,11 +2844,16 @@ export function AgentArtifactWorkspace({
               onSelectExtraTab={selectExtraTab}
             />
           );
+          const hydratingVersion = Boolean(
+            loadArtifact && !versionConfirmed[active.id]
+          );
           const versionPicker =
-            isDocPane && activeCheckpoints.length > 0 ? (
+            isDocPane && (activeCheckpoints.length > 0 || hydratingVersion) ? (
               <ArtifactVersionPicker
+                artifactKey={active.id}
                 className="extend-touch-target h-9 gap-0.5 px-0.5 md:h-7 md:gap-1 md:px-1.5 @[520px]:px-2"
                 compareActive={activePreview?.compare ?? false}
+                hydrating={hydratingVersion}
                 liveId={liveCheckpoint?.id}
                 onCompare={activePreview ? toggleCompare : undefined}
                 onExitPreview={() => setPreview(null)}

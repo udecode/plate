@@ -757,10 +757,15 @@ export function ArtifactVersionPills({
 /**
  * Compact `v3 ▾` version menu for an artifact header. Selecting a row only
  * previews it; the live version stays untouched until the host restores one.
+ * Pass `hydrating` while server persistence is loading so the trigger shows a
+ * neutral placeholder instead of a guessed version, and `artifactKey` to scope
+ * the monotonic non-downgrade guard to the active artifact.
  */
 export function ArtifactVersionPicker({
+  artifactKey,
   className,
   compareActive = false,
+  hydrating = false,
   liveId: liveIdProp,
   onCompare,
   onExitPreview,
@@ -771,9 +776,13 @@ export function ArtifactVersionPicker({
   savedLabel,
   versions,
 }: {
+  /** Identity key of the artifact so monotonic non-downgrade resets on switch. */
+  artifactKey?: string;
   className?: string;
   /** Whether compare mode is on; marks the Compare toggle pressed. */
   compareActive?: boolean;
+  /** Renders a neutral skeleton pill until server-confirmed versions settle. */
+  hydrating?: boolean;
   /** The live version; defaults to the last one. */
   liveId?: string;
   onCompare?: () => void;
@@ -791,16 +800,98 @@ export function ArtifactVersionPicker({
   const liveId = liveIdProp ?? versions.at(-1)?.id;
   const shownId = previewId ?? liveId;
   const shown = versions.find((item) => item.id === shownId) ?? versions.at(-1);
+  const resolvedKey =
+    artifactKey ??
+    (liveId?.includes(':')
+      ? liveId.slice(0, liveId.indexOf(':'))
+      : versions[0]?.id.includes(':')
+        ? versions[0].id.slice(0, versions[0].id.indexOf(':'))
+        : undefined);
+  const [confirmedFloor, setConfirmedFloor] = React.useState<Readonly<{
+    key: string | undefined;
+    pill: ArtifactVersionPill;
+  }> | null>(null);
+  const previewing = Boolean(shown && shown.id !== liveId);
 
-  if (!shown) return null;
+  if (!hydrating && !previewing && shown && shown.version > 0) {
+    const sameKey = confirmedFloor?.key === resolvedKey;
+    const shouldUpdate =
+      !confirmedFloor ||
+      !sameKey ||
+      shown.version > confirmedFloor.pill.version ||
+      (shown.version === confirmedFloor.pill.version &&
+        (confirmedFloor.pill.id !== shown.id ||
+          confirmedFloor.pill.bookmarked !== shown.bookmarked ||
+          confirmedFloor.pill.label !== shown.label));
 
-  const previewing = shown.id !== liveId;
+    if (shouldUpdate) {
+      setConfirmedFloor({ key: resolvedKey, pill: shown });
+    }
+  }
+
+  const activeFloor =
+    confirmedFloor && confirmedFloor.key === resolvedKey
+      ? confirmedFloor.pill
+      : null;
+
+  if (hydrating && !activeFloor) {
+    return (
+      <span
+        aria-busy="true"
+        aria-label="Loading versions"
+        className={cn(
+          'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground',
+          className
+        )}
+        data-slot="artifact-version-picker"
+        data-state="hydrating"
+        role="status"
+      >
+        <span className="h-3 w-5 animate-pulse rounded-xs bg-muted-foreground/20 motion-reduce:animate-none" />
+        <ChevronDownIcon className="size-3 opacity-40" />
+      </span>
+    );
+  }
+
+  const displayed =
+    !previewing &&
+    activeFloor &&
+    (!shown || shown.version < activeFloor.version)
+      ? activeFloor
+      : shown;
+
+  if (!displayed || displayed.version <= 0) {
+    if (!hydrating) return null;
+    return (
+      <span
+        aria-busy="true"
+        aria-label="Loading versions"
+        className={cn(
+          'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground',
+          className
+        )}
+        data-slot="artifact-version-picker"
+        data-state="hydrating"
+        role="status"
+      >
+        <span className="h-3 w-5 animate-pulse rounded-xs bg-muted-foreground/20 motion-reduce:animate-none" />
+        <ChevronDownIcon className="size-3 opacity-40" />
+      </span>
+    );
+  }
+
+  const effectiveVersions =
+    !previewing && !versions.some((item) => item.id === displayed.id)
+      ? [...versions, displayed]
+      : versions;
+  const effectiveLiveId =
+    !previewing && displayed.id !== shown?.id ? displayed.id : liveId;
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
         <Button
-          aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${shown.version}`}
+          aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${displayed.version}`}
           className={cn(
             'h-7 shrink-0 gap-1 rounded-md border px-2 text-xs font-medium tabular-nums',
             className
@@ -814,8 +905,8 @@ export function ArtifactVersionPicker({
           {previewing ? (
             <span className="size-1.5 rounded-full bg-amber-500" />
           ) : null}
-          v{shown.version}
-          {shown.bookmarked ? (
+          v{displayed.version}
+          {displayed.bookmarked ? (
             <StarIcon className="size-3 fill-amber-400 text-amber-500" />
           ) : null}
           <ChevronDownIcon className="size-3 text-muted-foreground" />
@@ -849,9 +940,9 @@ export function ArtifactVersionPicker({
           aria-label="Versions"
           className="flex max-h-72 flex-col gap-0.5 overflow-y-auto py-0.5"
         >
-          {[...versions].reverse().map((item) => {
-            const live = item.id === liveId;
-            const current = item.id === shown.id;
+          {[...effectiveVersions].reverse().map((item) => {
+            const live = item.id === effectiveLiveId;
+            const current = item.id === displayed.id;
 
             return (
               <li
@@ -892,6 +983,7 @@ export function ArtifactVersionPicker({
                     className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
                     data-slot="artifact-version-restore"
                     onClick={() => {
+                      setConfirmedFloor(null);
                       onRestore(item.id);
                       setOpen(false);
                     }}

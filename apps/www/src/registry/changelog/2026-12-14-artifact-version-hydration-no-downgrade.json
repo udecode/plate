@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-artifact-version-hydration-no-downgrade",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-artifact-version-hydration-no-downgrade.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Hold artifact version hydration until server confirmation and prevent silent version downgrades",
+  "targets": [
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-artifact-ux-hold-version-hydration-until-c95e0386",
+      "kind": "fix",
+      "summary": "Hold artifact version hydration until server confirmation and prevent silent version downgrades",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["artifact-ux", "agent-artifact-workspace"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-artifact-version-hydration-no-downgrade",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
