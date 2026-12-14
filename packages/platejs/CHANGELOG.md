@@ -1,5 +1,24 @@
 # platejs
 
+## 54.0.0-beta.66
+
+### Patch Changes
+
+- [`d51cd68`](https://github.com/udecode/plate/commit/d51cd683a6de113522813fd31cafaf3a16c86025) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export `isPersistedDocument` from `platejs` and use it in `sanitizeImportDocument`.
+  - Preserve WeakMap-attached records and `__proto__` record IDs across `migrateDocument` inputs and step outputs.
+
+- [`af2fd55`](https://github.com/udecode/plate/commit/af2fd55466381871b51c694b2f630b3c6191a801) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix SSR `useLayoutEffect` warnings in `EditorRoot` and `EditorContent` providers
+  - Fix `EditorProvider` `useEditorContainerRef()` returning `null` when passed a base editor from `useCreateEditor()`
+  - Skip `EditorController` context subscriptions when an explicit `editor` or `target` is passed to `useSpeculativeLanes`, `useSpeculativeLane`, `useAnchorGeometry`, `useAnchorGeometryFrame`, `useRangeGeometry`, `useRangeAnchorGeometry`, `useRangeAnchorGeometryFrame`, `useLineBoxAnchors`, `useLineBoxAnchorsFrame`, `useRegisterAnchor`, and `useGlobalHistoryShortcuts`
+
+- [`b8b423e`](https://github.com/udecode/plate/commit/b8b423e0fdacdf5d1aa3fbea173665db458a7e86) by [@zbeyens](https://github.com/zbeyens) – Add incremental `useDocumentStats` in `platejs/react`, `usePaginationZoom` and `useVisiblePageNumber` in `platejs/pagination/react`, and `useMarkdownSpanSession` in `platejs/markdown/react`
+
+- [`3d0bf0d`](https://github.com/udecode/plate/commit/3d0bf0d334facdc540b844f91e9e07261c872bca) by [@zbeyens](https://github.com/zbeyens) – Add transactional optimistic document collection store (`createWorkspaceDocumentStore`, `createCoalescingWriteQueue`, `mergeDefinedFields`, `headerPatchMergeKey`, `buildWorkspaceBreadcrumbs`, `filterWorkspaceLinkSuggestions`, `resolveWorkspaceDocumentAccess`) to `platejs/workspace` and unified editor-bridge shells (`WorkspaceEditorShell`, `WorkspacePlaceholderPlate`, `WorkspaceReadOnlyPlate`, `WorkspaceAuthoredAccessSync`, `WorkspaceRoomEventsBridge`, `useWorkspaceRemoteHydration`, `WORKSPACE_LOADING_EDITOR_ID`) to `platejs/workspace/react`.
+
 ## 54.0.0-beta.65
 
 ### Patch Changes

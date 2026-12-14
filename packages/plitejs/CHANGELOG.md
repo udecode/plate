@@ -1,5 +1,21 @@
 # plite
 
+## 54.0.0-beta.66
+
+### Patch Changes
+
+- [`0b323e9`](https://github.com/udecode/plate/commit/0b323e97936e32d61ccba780e1d74070e866d66e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `linearHistory` to `plitejs/history` for lightweight linear undo/redo on top of the opt-in editor kernel
+  - Add zero-React `mountEditor`, `createToroidalSlotView`, `createHighlightDecorationDriver`, and opt-in DOM capability plugins (`domFull`, `domDrag`, `domCoverage`, `domGeometry`, `domClipboard`) to `plitejs/dom`
+
+- [`3d0bf0d`](https://github.com/udecode/plate/commit/3d0bf0d334facdc540b844f91e9e07261c872bca) by [@zbeyens](https://github.com/zbeyens) – Remove the erroneous `@__NO_SIDE_EFFECTS__` annotation from `installKernelCapability` so production builds retain core kernel capability registrations (including history transaction guards, anchors, authored view updates, and lens sessions).
+
+- [`d51cd68`](https://github.com/udecode/plate/commit/d51cd683a6de113522813fd31cafaf3a16c86025) by [@zbeyens](https://github.com/zbeyens) –
+  - Export `isPersistedDocument` to validate canonical `PersistedDocument` envelope structure, schema identity, selection, and document containers fail-closed.
+  - Widen `WorkspaceCreateDocOptions.initialValue` to accept `PersistedDocument` and fence named-schema live and evicted workspace checkpoints against cross-schema restores.
+  - Validate WeakMap-attached document records in `assertNoDroppedInputRecords` and fail closed (`corrupt-schema-identity`) on malformed persisted SQL sync `schema_identity` rows.
+
 ## 54.0.0-beta.65
 
 ### Patch Changes
