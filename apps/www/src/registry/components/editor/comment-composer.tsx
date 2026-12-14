@@ -93,6 +93,16 @@ export const getCommentText = (body: Value) =>
 const normalizeBody = (body: Value): Value | null =>
   getCommentText(body).trim() ? body : null;
 
+const getCommentEndPoint = (children: Value) => {
+  const lastBlock = children.length - 1;
+  if (lastBlock < 0) return null;
+  const [leaf, path] = NodeApi.last(children[lastBlock], []);
+  return {
+    offset: TextApi.isText(leaf) ? leaf.text.length : 0,
+    path: [lastBlock, ...path],
+  };
+};
+
 const pendingDraftKey = (pendingId: string) => `pending:${pendingId}`;
 const replyDraftKey = (threadId: string) => `reply:${threadId}`;
 
@@ -382,6 +392,7 @@ export function CommentComposer(props: {
   onCancel?: () => void;
   onDraftChange?: (body: Value | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
+  takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
   /** `card` draws its own floating card; `inline` sits flush inside a host card. */
   variant?: 'card' | 'inline';
 }) {
@@ -414,17 +425,51 @@ const shouldRestoreComposerFocus = (
   Boolean(form && active && form.contains(active));
 
 function CommentFocusRestorer({
+  autoFocus,
   focusRef,
   formRef,
+  onBufferedInput,
   restoreTick,
+  takeBufferedInput,
 }: {
+  autoFocus: boolean;
   focusRef?: React.RefObject<(() => void) | null>;
   formRef: React.RefObject<HTMLFormElement | null>;
+  onBufferedInput?: (text: string, shouldSubmit: boolean) => void;
   restoreTick: number;
+  takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const handledTickRef = React.useRef(0);
+  const claimedAutoFocusRef = React.useRef(false);
+  const takeBufferedInputRef = React.useRef(takeBufferedInput);
+  const onBufferedInputRef = React.useRef(onBufferedInput);
+
+  useIsomorphicLayoutEffect(() => {
+    takeBufferedInputRef.current = takeBufferedInput;
+    onBufferedInputRef.current = onBufferedInput;
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    if (!autoFocus || readOnly || claimedAutoFocusRef.current) return;
+    claimedAutoFocusRef.current = true;
+    const buffered = takeBufferedInputRef.current?.() ?? null;
+    if (buffered && buffered.text.length > 0) {
+      onBufferedInputRef.current?.(buffered.text, buffered.submit);
+      return;
+    }
+    const { children } = editor.read.value();
+    if (!editor.read.selection() && normalizeBody(children)) {
+      const end = getCommentEndPoint(children);
+      if (end) {
+        editor.update({ history: 'skip' }).selection.set({
+          anchor: end,
+          focus: end,
+        });
+      }
+    }
+  }, [autoFocus, editor, readOnly]);
 
   useIsomorphicLayoutEffect(() => {
     if (!focusRef) return undefined;
@@ -464,6 +509,7 @@ export function CommentInput({
   placeholder,
   showAvatar,
   skipUnchangedSubmit = false,
+  takeBufferedInput,
   variant = 'card',
 }: {
   ariaLabel: string;
@@ -479,6 +525,7 @@ export function CommentInput({
   onDraftChange?: (body: Value | null) => void;
   onInteractionChange?: (blocked: boolean) => void;
   skipUnchangedSubmit?: boolean;
+  takeBufferedInput?: () => Readonly<{ submit: boolean; text: string }> | null;
   variant?: 'card' | 'inline';
 }) {
   const hostEditor = useEditor();
@@ -542,19 +589,50 @@ export function CommentInput({
     if (submitting.current) return;
     commentEditor.update((tx) => {
       // A composer opened by a button press has no caret yet; write at its end.
-      const { children } = commentEditor.read.value();
-      const lastBlock = children.length - 1;
-      if (!commentEditor.read.selection() && lastBlock >= 0) {
-        const [leaf, path] = NodeApi.last(children[lastBlock], []);
-        const end = {
-          offset: TextApi.isText(leaf) ? leaf.text.length : 0,
-          path: [lastBlock, ...path],
-        };
+      const end = getCommentEndPoint(commentEditor.read.value().children);
+      if (!commentEditor.read.selection() && end) {
         tx.selection.set({ anchor: end, focus: end });
       }
       tx.text.insert(text);
     });
     commentEditor.api.dom.focus();
+  };
+  const applyBufferedInput = (text: string, shouldSubmit: boolean) => {
+    const currentChildren = commentEditor.read.value().children;
+    const lines = text.split('\n');
+
+    if (normalizeBody(currentChildren)) {
+      const end = getCommentEndPoint(currentChildren);
+      commentEditor.update({ history: 'skip' }, (tx) => {
+        if (end) tx.selection.set({ anchor: end, focus: end });
+        lines.forEach((line, index) => {
+          if (index > 0) tx.nodes.split();
+          if (line.length > 0) tx.text.insert(line);
+        });
+      });
+    } else {
+      const nextChildren = lines.map((line) => ({
+        children: [{ text: line }],
+        type: 'paragraph',
+      }));
+      const end = getCommentEndPoint(nextChildren);
+      commentEditor.update({ history: 'skip' }).value.replace({
+        children: nextChildren,
+        selection: end ? { anchor: end, focus: end, kind: 'text' } : null,
+      });
+    }
+
+    dirtyRef.current = true;
+    const nextBody = normalizeBody(commentEditor.read.value().children);
+    const nextCanSubmit = Boolean(nextBody);
+    setCanSubmit(nextCanSubmit);
+    draftChangeRef.current?.(nextBody);
+    reportInteraction(nextCanSubmit || submitting.current);
+    if (shouldSubmit && nextCanSubmit) {
+      queueMicrotask(() => {
+        if (!unmountedRef.current) void submitRef.current();
+      });
+    }
   };
   const mentionUsers = Object.values(userDirectory.getUsers()).filter(
     (user) => user.id !== hostEditor.userId
@@ -615,6 +693,11 @@ export function CommentInput({
       );
     }
   };
+  const submitRef = React.useRef(submit);
+  useIsomorphicLayoutEffect(() => {
+    submitRef.current = submit;
+  });
+
   const showToolbar =
     variant !== 'inline' ||
     focused ||
@@ -727,9 +810,12 @@ export function CommentInput({
           }}
         >
           <CommentFocusRestorer
+            autoFocus={autoFocus}
             focusRef={focusRef}
             formRef={formRef}
+            onBufferedInput={applyBufferedInput}
             restoreTick={focusRestoreTick}
+            takeBufferedInput={takeBufferedInput}
           />
           {showAvatar ? (
             <div className="flex items-start gap-2">

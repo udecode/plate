@@ -10,10 +10,14 @@ import type { AuthoredChangeGroup } from 'platejs/authored';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin } from 'platejs/authored/react';
 import {
+  CommentsPlugin,
   type CommentThreadIndex,
   useCommentThreadIndex,
+  usePendingComment,
 } from 'platejs/comments/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  type EditableSiblingProps,
   useEditor,
   useEditorSelector,
   useIsomorphicLayoutEffect,
@@ -519,5 +523,280 @@ export function DiscussionRoot({ children }: WrapRootProps) {
         </SuggestionsInstalledContext>
       </CommentThreadIndexContext>
     </DiscussionContext>
+  );
+}
+
+export type PendingCommentInputBuffer = Readonly<{
+  id: string;
+  submit: boolean;
+  text: string;
+}>;
+
+type PendingCommentFocusRegistry = {
+  buffer: PendingCommentInputBuffer | null;
+  claimedId: string | null;
+  listeners: Set<() => void>;
+};
+
+const pendingCommentFocusByOwner = new WeakMap<
+  object,
+  PendingCommentFocusRegistry
+>();
+
+const getOrCreatePendingCommentFocusRegistry = (
+  owner: object
+): PendingCommentFocusRegistry => {
+  let registry = pendingCommentFocusByOwner.get(owner);
+  if (!registry) {
+    registry = { buffer: null, claimedId: null, listeners: new Set() };
+    pendingCommentFocusByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+const prunePendingCommentFocusRegistry = (
+  owner: object,
+  registry: PendingCommentFocusRegistry
+) => {
+  if (
+    registry.buffer === null &&
+    registry.claimedId === null &&
+    registry.listeners.size === 0
+  ) {
+    pendingCommentFocusByOwner.delete(owner);
+  }
+};
+
+const notifyPendingCommentFocus = (registry: PendingCommentFocusRegistry) => {
+  for (const listener of [...registry.listeners]) {
+    listener();
+  }
+};
+
+const writePendingCommentBuffer = (
+  editor: RuntimeEditor,
+  buffer: PendingCommentInputBuffer
+) => {
+  const owner = getCommentsPanelOwner(editor);
+  const registry = getOrCreatePendingCommentFocusRegistry(owner);
+  registry.buffer = buffer;
+};
+
+const clearPendingCommentBuffer = (
+  editor: RuntimeEditor,
+  pendingId: string
+) => {
+  const owner = getCommentsPanelOwner(editor);
+  const registry = pendingCommentFocusByOwner.get(owner);
+  if (!registry || registry.buffer?.id !== pendingId) return;
+  registry.buffer = null;
+  prunePendingCommentFocusRegistry(owner, registry);
+};
+
+const isPendingCommentFocusClaimed = (
+  editor: RuntimeEditor,
+  pendingId: string
+) =>
+  pendingCommentFocusByOwner.get(getCommentsPanelOwner(editor))?.claimedId ===
+  pendingId;
+
+/**
+ * Claims focus ownership for `pendingId` when a real `PendingCommentComposer`
+ * is ready to focus, returning any input typed before it mounted.
+ */
+export const claimPendingCommentFocus = (
+  editor: RuntimeEditor,
+  pendingId: string
+): PendingCommentInputBuffer | null => {
+  const owner = getCommentsPanelOwner(editor);
+  const registry = getOrCreatePendingCommentFocusRegistry(owner);
+  const buffer = registry.buffer?.id === pendingId ? registry.buffer : null;
+  const changed = registry.claimedId !== pendingId;
+
+  registry.buffer = null;
+  registry.claimedId = pendingId;
+  if (changed) notifyPendingCommentFocus(registry);
+
+  return buffer;
+};
+
+/** Releases focus ownership when a `PendingCommentComposer` unmounts. */
+export const releasePendingCommentFocus = (
+  editor: RuntimeEditor,
+  pendingId: string
+) => {
+  const owner = getCommentsPanelOwner(editor);
+  const registry = pendingCommentFocusByOwner.get(owner);
+  if (!registry || registry.claimedId !== pendingId) return;
+
+  registry.claimedId = null;
+  notifyPendingCommentFocus(registry);
+  prunePendingCommentFocusRegistry(owner, registry);
+};
+
+const useClaimedPendingCommentId = (editor: RuntimeEditor): string | null => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreatePendingCommentFocusRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        prunePendingCommentFocusRegistry(owner, registry);
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () => pendingCommentFocusByOwner.get(owner)?.claimedId ?? null,
+    [owner]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
+};
+
+const shouldCapturePendingFocus = (
+  editable: HTMLElement | null,
+  active: Element | null,
+  doc: Document
+) =>
+  !active ||
+  active === doc.body ||
+  active === doc.documentElement ||
+  Boolean(editable?.contains(active)) ||
+  Boolean(
+    active.closest(
+      '[role="toolbar"], [role="menu"], [data-slot="floating-toolbar"]'
+    )
+  );
+
+function PendingCommentFocusCapture({
+  editableRef,
+  pendingId,
+}: {
+  editableRef: EditableSiblingProps['editableRef'];
+  pendingId: string;
+}) {
+  const editor = useEditor();
+  const textareaRef = React.useRef<HTMLTextAreaElement>(null);
+  const [text, setText] = React.useState('');
+  const [submitted, setSubmitted] = React.useState(false);
+
+  useIsomorphicLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || isPendingCommentFocusClaimed(editor, pendingId)) {
+      return undefined;
+    }
+
+    const doc = textarea.ownerDocument;
+    if (
+      shouldCapturePendingFocus(editableRef.current, doc.activeElement, doc)
+    ) {
+      textarea.focus({ preventScroll: true });
+    }
+
+    return () => {
+      if (isPendingCommentFocusClaimed(editor, pendingId)) return;
+      const comments = editor.plugin(CommentsPlugin);
+      if (
+        comments.installed &&
+        comments.api.getSnapshot().pending?.id === pendingId
+      ) {
+        return;
+      }
+      clearPendingCommentBuffer(editor, pendingId);
+      if (doc.activeElement === textarea) {
+        editableRef.current?.focus({ preventScroll: true });
+      }
+    };
+  }, [editableRef, editor, pendingId]);
+
+  return (
+    <textarea
+      aria-label="Preparing comment"
+      autoComplete="off"
+      className="pointer-events-none fixed top-0 left-0 size-px overflow-hidden opacity-0"
+      data-editor-keep-selection-visible=""
+      data-slot="pending-comment-focus-guard"
+      onChange={(event) => {
+        if (submitted) return;
+        const next = event.target.value;
+        setText(next);
+        writePendingCommentBuffer(editor, {
+          id: pendingId,
+          submit: false,
+          text: next,
+        });
+      }}
+      onKeyDown={(event) => {
+        if (isComposingKeyEvent(event)) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          clearPendingCommentBuffer(editor, pendingId);
+          editor.plugin(CommentsPlugin).api.cancel();
+          editableRef.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          if (text.trim().length > 0) {
+            setSubmitted(true);
+            writePendingCommentBuffer(editor, {
+              id: pendingId,
+              submit: true,
+              text,
+            });
+          }
+        }
+      }}
+      readOnly={submitted}
+      ref={textareaRef}
+      tabIndex={-1}
+      value={text}
+    />
+  );
+}
+
+const PendingCommentFocusGuardContext = React.createContext(false);
+
+function PendingCommentFocusGuard({
+  editableRef,
+}: {
+  editableRef: EditableSiblingProps['editableRef'];
+}) {
+  const editor = useEditor();
+  const pending = usePendingComment();
+  const claimedId = useClaimedPendingCommentId(editor);
+
+  if (!pending || claimedId === pending.id) return null;
+
+  return (
+    <PendingCommentFocusCapture
+      editableRef={editableRef}
+      key={pending.id}
+      pendingId={pending.id}
+    />
+  );
+}
+
+/**
+ * Keeps focus off the host editor and buffers immediate keystrokes while a
+ * pending comment composer chunk or layout measurement is still settling.
+ */
+export function PendingCommentFocusGuardProvider({
+  children,
+  editableRef,
+}: React.PropsWithChildren<{
+  editableRef: EditableSiblingProps['editableRef'];
+}>) {
+  const hasOuterGuard = React.useContext(PendingCommentFocusGuardContext);
+
+  if (hasOuterGuard) return <>{children}</>;
+
+  return (
+    <PendingCommentFocusGuardContext value>
+      <PendingCommentFocusGuard editableRef={editableRef} />
+      {children}
+    </PendingCommentFocusGuardContext>
   );
 }

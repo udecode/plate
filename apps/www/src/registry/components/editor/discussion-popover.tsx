@@ -51,6 +51,7 @@ import {
   type DiscussionSnapshot,
   NO_GROUPS,
   NO_IDS,
+  PendingCommentFocusGuardProvider,
   readAuthoredViewMode,
   sameCommentAnchor,
   sameGroups,
@@ -1431,9 +1432,15 @@ export function Discussion({ editableRef }: EditableSiblingProps) {
   );
   const suggestionsInstalled = React.useContext(SuggestionsInstalledContext);
 
-  return suggestionsInstalled ? (
+  const contentNode = suggestionsInstalled ? (
     <SuggestionDiscussion editableRef={editableRef} snapshot={snapshot} />
   ) : (
     <CommentDiscussion editableRef={editableRef} snapshot={snapshot} />
+  );
+
+  return (
+    <PendingCommentFocusGuardProvider editableRef={editableRef}>
+      {contentNode}
+    </PendingCommentFocusGuardProvider>
   );
 }

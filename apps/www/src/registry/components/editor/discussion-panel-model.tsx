@@ -36,6 +36,10 @@ import {
   setPendingCommentDraft,
 } from '@/registry/components/editor/comment';
 import { resolvePendingChangeThreadGroupIds } from '@/registry/components/editor/discussion-shared';
+import {
+  claimPendingCommentFocus,
+  releasePendingCommentFocus,
+} from '@/registry/components/editor/discussion-store';
 import { useUserDirectory } from '@/registry/components/editor/user-directory';
 import { firstSuggestionGroupRange } from '@/registry/lib/suggestion-review';
 
@@ -512,6 +516,17 @@ export function PendingCommentComposer({
   );
   const commentsPortal = submitEditor.plugin(CommentsPlugin);
   const comments = commentsPortal.installed ? commentsPortal.api : null;
+  const takeBufferedInput = React.useCallback(
+    () => claimPendingCommentFocus(editor, pending.id),
+    [editor, pending.id]
+  );
+
+  React.useEffect(
+    () => () => {
+      releasePendingCommentFocus(editor, pending.id);
+    },
+    [editor, pending.id]
+  );
 
   return (
     <CommentComposer
@@ -520,6 +535,7 @@ export function PendingCommentComposer({
       className={className}
       initialBody={getPendingCommentDraft(editor, pending.id)}
       key={pending.id}
+      takeBufferedInput={takeBufferedInput}
       onCancel={() => {
         setPendingCommentDraft(editor, pending.id, null);
         onSubmitFailed?.(-1);

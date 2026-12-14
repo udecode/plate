@@ -56,6 +56,7 @@ import remarkMath from 'remark-math';
 
 import type { AiBlockRefreshProvider as RegistryAiBlockRefreshProvider } from '@/registry/components/editor/ai-block';
 import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin';
+import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
 import {
   InlineCombobox,
   InlineComboboxContent,
@@ -382,9 +383,11 @@ export function createLazyStandardKits<
     if (!activated) return null;
 
     return (
-      <Suspense fallback={null}>
-        <LazyFloatingDiscussionRuntime editableRef={editableRef} />
-      </Suspense>
+      <PendingCommentFocusGuardProvider editableRef={editableRef}>
+        <Suspense fallback={null}>
+          <LazyFloatingDiscussionRuntime editableRef={editableRef} />
+        </Suspense>
+      </PendingCommentFocusGuardProvider>
     );
   }
 

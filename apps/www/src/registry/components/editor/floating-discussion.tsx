@@ -42,6 +42,7 @@ import {
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   isDiscussionMarginVariantEligible,
 } from '@/registry/components/editor/discussion-shared';
+import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
 import {
   buildFloatingDiscussionHoverRule,
   computeFloatingDiscussionPositions,
@@ -141,10 +142,21 @@ const useFloatingItems = (
 
     read();
     const { api: comments } = editor.plugin(CommentsPlugin);
+    let lastPendingId = comments.getSnapshot().pending?.id ?? null;
+    const onSnapshot = () => {
+      const nextPendingId = comments.getSnapshot().pending?.id ?? null;
+      if (nextPendingId !== lastPendingId) {
+        lastPendingId = nextPendingId;
+        cancelAnimationFrame(frame);
+        read();
+        return;
+      }
+      schedule();
+    };
     const unsubscribes = [
       comments.subscribeThreads(schedule),
       comments.subscribeAttachments(schedule),
-      comments.subscribeSnapshot(schedule),
+      comments.subscribeSnapshot(onSnapshot),
       editor.subscribeCommit((commit) => {
         if (commit.changed.hasAny('document')) schedule();
       }),
@@ -170,7 +182,10 @@ const useMarginColumn = (
   editableRef: EditableSiblingProps['editableRef'],
   reserved: number | boolean
 ) => {
-  const [column, setColumn] = React.useState<MarginColumn | null>(null);
+  const [state, setState] = React.useState<{
+    column: MarginColumn | null;
+    measuredReserved: number | boolean | null;
+  }>({ column: null, measuredReserved: null });
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -213,15 +228,19 @@ const useMarginColumn = (
         },
         write: (next) => {
           cancel = null;
-          setColumn((current) =>
-            next === null
-              ? current === null
-                ? current
-                : null
-              : current?.left === next.left && current.width === next.width
-                ? current
-                : next
-          );
+          setState((current) => {
+            const sameColumn =
+              next === null
+                ? current.column === null
+                : current.column?.left === next.left &&
+                  current.column.width === next.width;
+
+            if (sameColumn && current.measuredReserved === reserved) {
+              return current;
+            }
+
+            return { column: next, measuredReserved: reserved };
+          });
         },
       });
     };
@@ -252,7 +271,10 @@ const useMarginColumn = (
     // column is measured again in the same frame.
   }, [editor, editableRef, reserved]);
 
-  return column;
+  return {
+    column: state.column,
+    settled: state.measuredReserved === reserved,
+  };
 };
 
 type MarginReservation = Readonly<{ pageless: boolean; pagedPx: number }>;
@@ -268,8 +290,10 @@ const useMarginReservation = (
   editor: RuntimeEditor,
   editableRef: EditableSiblingProps['editableRef']
 ) => {
-  const [reservation, setReservation] =
-    React.useState<MarginReservation>(NO_RESERVATION);
+  const [state, setState] = React.useState<{
+    reservation: MarginReservation;
+    settled: boolean;
+  }>({ reservation: NO_RESERVATION, settled: false });
 
   React.useLayoutEffect(() => {
     const editable = editableRef.current;
@@ -320,11 +344,12 @@ const useMarginReservation = (
         },
         write: (next) => {
           cancel = null;
-          setReservation((current) =>
-            current.pageless === next.pageless &&
-            current.pagedPx === next.pagedPx
+          setState((current) =>
+            current.settled &&
+            current.reservation.pageless === next.pageless &&
+            current.reservation.pagedPx === next.pagedPx
               ? current
-              : next
+              : { reservation: next, settled: true }
           );
         },
       });
@@ -349,7 +374,7 @@ const useMarginReservation = (
     };
   }, [editor, editableRef]);
 
-  return reservation;
+  return state;
 };
 
 /**
@@ -919,20 +944,24 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const openThreadIds = useOpenCommentThreadIds();
   const items = useFloatingItems(editor, openThreadIds, suggestions);
   const commentsPanel = useCommentsPanelState(editor);
-  const reservation = useMarginReservation(editor, editableRef);
+  const { reservation, settled: reservationSettled } = useMarginReservation(
+    editor,
+    editableRef
+  );
   const hasCards = !commentsPanel.open && items.length > 0;
   const reserveMargin = hasCards && reservation.pageless;
   const reservePagedPx = hasCards ? reservation.pagedPx : 0;
-  const column = useMarginColumn(
+  const { column, settled: columnSettled } = useMarginColumn(
     editor,
     editableRef,
     reserveMargin || reservePagedPx
   );
   const PopoverDiscussion = DiscussionSlots.afterEditable;
+  const layoutSettled = reservationSettled && columnSettled;
   const showColumn = !commentsPanel.open && column !== null;
 
   return (
-    <>
+    <PendingCommentFocusGuardProvider editableRef={editableRef}>
       {reserveMargin && (
         <>
           <span className="hidden" data-floating-discussion-margin="true" />
@@ -947,7 +976,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
           <style>{reservePagedMarginRule(reservePagedPx)}</style>
         </>
       )}
-      {!showColumn ? (
+      {!commentsPanel.open && !layoutSettled ? null : !showColumn ? (
         <PopoverDiscussion editableRef={editableRef} />
       ) : (
         <>
@@ -972,7 +1001,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
           )}
         </>
       )}
-    </>
+    </PendingCommentFocusGuardProvider>
   );
 }
 
