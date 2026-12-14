@@ -428,7 +428,7 @@ function MediaPreviewDialogContent() {
     >
       <button
         aria-label="Close preview"
-        className="absolute inset-0 size-full border-0 bg-black p-0 opacity-60"
+        className="absolute inset-0 size-full border-0 bg-black/85 p-0 backdrop-blur-sm"
         onClick={api.close}
         type="button"
       />
@@ -440,31 +440,35 @@ function MediaPreviewDialogContent() {
             )}
           />
           <div className="pointer-events-auto fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-40 mx-auto flex w-fit items-center gap-1 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md">
-            <Button
-              aria-label="Previous image"
-              disabled={prevDisabled}
-              onClick={api.previous}
-              size="icon-sm"
-              variant="ghost"
-            >
-              <ArrowLeft className="[&:dir(rtl)]:rotate-180" />
-            </Button>
-            <span className="min-w-10 text-center text-sm text-muted-foreground tabular-nums">
-              {(currentPreviewIndex ?? 0) + 1} / {total}
-            </span>
-            <Button
-              aria-label="Next image"
-              disabled={nextDisabled}
-              onClick={api.next}
-              size="icon-sm"
-              variant="ghost"
-            >
-              <ArrowRight className="[&:dir(rtl)]:rotate-180" />
-            </Button>
-            <Separator
-              className="mx-1 data-[orientation=vertical]:h-5"
-              orientation="vertical"
-            />
+            {total > 1 ? (
+              <>
+                <Button
+                  aria-label="Previous image"
+                  disabled={prevDisabled}
+                  onClick={api.previous}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <ArrowLeft className="[&:dir(rtl)]:rotate-180" />
+                </Button>
+                <span className="min-w-10 text-center text-sm text-muted-foreground tabular-nums">
+                  {(currentPreviewIndex ?? 0) + 1} / {total}
+                </span>
+                <Button
+                  aria-label="Next image"
+                  disabled={nextDisabled}
+                  onClick={api.next}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <ArrowRight className="[&:dir(rtl)]:rotate-180" />
+                </Button>
+                <Separator
+                  className="mx-1 data-[orientation=vertical]:h-5"
+                  orientation="vertical"
+                />
+              </>
+            ) : null}
             <Button
               aria-label="Zoom out"
               disabled={zoomOutDisabled}
