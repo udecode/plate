@@ -1,5 +1,18 @@
 # platejs
 
+## 54.0.0-beta.68
+
+### Patch Changes
+
+- [`a7f342a`](https://github.com/udecode/plate/commit/a7f342ae7b089a0280a0750a44dabe1d89ecab8d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix partial `editOnly` object defaults (`editOnly: { on: false }`) in native BlockFlow rendering so omitted `render`, `inject`, and `slots` flags stay edit-only in read-only views.
+  - Fix `inject.nodeProps` text injection matching for plain `nodeKey` and `styleKey` or `query`-only text plugins.
+  - Harden `render.domSpec`, `Component.domSpec`, `wrapNodeChildren.domSpec`, and `render.useViewElementAttributes` by rejecting unsafe tags, event handlers, refs, and all reserved `data-editor-*` host attributes.
+  - Align empty-`tags` `DOMLeafSpec` rendering across BlockFlow, React fallback, and `EditorStatic` without extra inner `<span>` wrappers or duplicate `domSpec` evaluations.
+
+- [`498cfd0`](https://github.com/udecode/plate/commit/498cfd02344dffdac5e1cd8e0649413da28d54d5) by [@zbeyens](https://github.com/zbeyens) – Target enclosing `tableCell` elements with `LockPlugin`'s `Mod+Shift+L` shortcut across single-cell and multi-cell table selections
+
 ## 54.0.0-beta.67
 
 ### Patch Changes
