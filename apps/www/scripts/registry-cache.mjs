@@ -70,6 +70,8 @@ const REPO_RELATIVE_INPUTS = [
   'tooling/entrypoints/entrypoint-dag.mjs',
 ];
 
+const REPO_RELATIVE_INPUT_DIRS = ['tooling/entrypoints/dag'];
+
 const REQUIRED_OUTPUT_FILES = [
   'public/r/registry.json',
   'src/__registry__/generation.json',
@@ -131,6 +133,14 @@ export function listRegistryCacheInputs(appRoot) {
     const absPath = path.join(repoRoot, relPath);
     if (existsSync(absPath)) {
       inputs.push({ absPath, key: `../../${relPath}` });
+    }
+  }
+
+  for (const relDir of REPO_RELATIVE_INPUT_DIRS) {
+    const dirInputs = [];
+    walkRegistrySourceFiles(repoRoot, path.join(repoRoot, relDir), dirInputs);
+    for (const { absPath, key } of dirInputs) {
+      inputs.push({ absPath, key: `../../${key}` });
     }
   }
 

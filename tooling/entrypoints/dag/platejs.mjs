@@ -1,0 +1,756 @@
+import {
+  client,
+  directory,
+  file,
+  headless,
+  privateDirectory,
+  privateRoot,
+  singletonPartitions,
+  ssr,
+} from './builders.mjs';
+
+export const rootFeatureDependencies = Object.freeze({
+  'basic-nodes': [],
+  'basic-styles': [],
+  'code-block': ['dom'],
+  indent: ['standard/basic-nodes', 'standard/basic-styles'],
+  link: [],
+  list: ['standard/basic-nodes', 'standard/basic-styles', 'standard/indent'],
+});
+
+export const publicFeatureDependencies = Object.freeze({
+  board: [],
+  callout: [],
+  column: [],
+  comments: [],
+  database: [],
+  date: [],
+  details: ['standard/basic-nodes'],
+  dnd: ['lock', 'table'],
+  upload: ['dom'],
+  field: ['lock'],
+  find: ['search'],
+  footnote: [],
+  ink: [],
+  lint: ['diagnostics'],
+  lock: [],
+  media: ['dom'],
+  mention: [],
+  'non-printing': [],
+  'prompt-editor': ['mention'],
+  reference: [],
+  table: ['authored', 'dom'],
+  toc: ['standard/basic-nodes', 'outline', 'pagination'],
+});
+
+export const publicFeatureReactEntrypoints = Object.freeze([
+  'board',
+  'callout',
+  'column',
+  'comments',
+  'database',
+  'date',
+  'details',
+  'dnd',
+  'upload',
+  'field',
+  'footnote',
+  'ink',
+  'lock',
+  'media',
+  'mention',
+  'non-printing',
+  'table',
+  'toc',
+]);
+
+export const publicReactOnlyEntrypoints = Object.freeze([
+  'combobox',
+  'format-painter',
+  'resizable',
+]);
+
+const standardReactDependencies = {
+  board: ['dom', 'spatial', 'static'],
+  database: ['authored'],
+  dnd: ['dom', 'table'],
+  'format-painter': ['standard/basic-styles'],
+  ink: ['dom'],
+  table: ['authored', 'dom'],
+  toc: ['outline', 'pagination/react'],
+};
+
+const standardReactPeerDependencies = {
+  'basic-nodes': ['react'],
+  board: ['react', 'react-dom'],
+  combobox: ['react'],
+  comments: ['react'],
+  database: ['react'],
+  'format-painter': ['react'],
+  ink: ['react'],
+  list: ['react'],
+  lock: ['react'],
+  'non-printing': ['react'],
+  resizable: ['react'],
+  table: ['react'],
+  details: ['react'],
+  dnd: ['react'],
+  footnote: ['react'],
+  toc: ['react'],
+};
+
+const rootReactFeatures = [
+  'basic-nodes',
+  'basic-styles',
+  'code-block',
+  'indent',
+  'link',
+  'list',
+];
+
+const rootFeatureEntrypoints = Object.fromEntries([
+  ...Object.entries(rootFeatureDependencies).map(([name, dependencies]) => [
+    `standard/${name}`,
+    headless(
+      privateDirectory(`features/${name}`, ['core', ...dependencies], [])
+    ),
+  ]),
+  ...rootReactFeatures.map((name) => [
+    `standard/${name}/react`,
+    client(
+      privateDirectory(
+        `react/features/${name}`,
+        [
+          'core',
+          'react-core',
+          `standard/${name}`,
+          ...(standardReactDependencies[name] ?? []),
+        ],
+        [],
+        { peerDependencies: standardReactPeerDependencies[name] ?? [] }
+      )
+    ),
+  ]),
+]);
+
+const runtimeProofPeers = Object.freeze({ board: ['media'] });
+
+const runtimeProofPeersOf = (name, suffix) =>
+  runtimeProofPeers[name]
+    ? {
+        runtimeProofPeers: runtimeProofPeers[name].map(
+          (peer) => `platejs/${peer}${suffix}`
+        ),
+      }
+    : {};
+
+const publicFeatureEntrypoints = Object.fromEntries([
+  ...Object.entries(publicFeatureDependencies).map(([name, dependencies]) => [
+    name,
+    headless(
+      directory(`features/${name}`, ['core', ...dependencies], [], {
+        ...runtimeProofPeersOf(name, ''),
+        runtimeProof: 'plate-plugin',
+      })
+    ),
+  ]),
+  ...publicFeatureReactEntrypoints.map((name) => [
+    `${name}/react`,
+    client(
+      directory(
+        `react/features/${name}`,
+        [
+          'core',
+          'react-core',
+          name,
+          ...(standardReactDependencies[name] ?? []),
+        ],
+        [],
+        {
+          peerDependencies: standardReactPeerDependencies[name] ?? [],
+          ...runtimeProofPeersOf(name, '/react'),
+          runtimeProof: 'plate-plugin-client',
+        }
+      )
+    ),
+  ]),
+  ...publicReactOnlyEntrypoints.map((name) => [
+    `${name}/react`,
+    client(
+      directory(
+        `react/features/${name}`,
+        ['core', 'react-core', ...(standardReactDependencies[name] ?? [])],
+        [],
+        {
+          peerDependencies: standardReactPeerDependencies[name] ?? [],
+        }
+      )
+    ),
+  ]),
+]);
+
+export const platejsEntrypointDag = {
+  entrypoints: {
+    compiler: headless(directory('compiler', ['core'], ['plitejs/compiler'])),
+    ai: headless(
+      directory(
+        'ai',
+        [
+          'ai/artifacts',
+          'authored',
+          'comments',
+          'context',
+          'core',
+          'ink',
+          'markdown',
+          'standard/list',
+          'table',
+        ],
+        [],
+        {
+          peerDependencies: [],
+        }
+      )
+    ),
+    'ai/artifacts': headless(
+      directory('ai/artifacts', [], [], { edgeSafe: true })
+    ),
+    'ai/automations': headless(
+      directory('ai/automations', ['edge-cron', 'edge-crypto'], [], {
+        edgeSafe: true,
+      })
+    ),
+    'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
+    'ai/canvas': headless(directory('ai/canvas', [], [], { edgeSafe: true })),
+    'ai/demo': headless(directory('ai/demo', [], [], { edgeSafe: true })),
+    'ai/memory': headless(
+      directory('ai/memory', ['edge-crypto'], [], { edgeSafe: true })
+    ),
+    'ai/policy': headless(directory('ai/policy', [], [], { edgeSafe: true })),
+    'ai/prompt': headless(directory('ai/prompt', [], [], { edgeSafe: true })),
+    'ai/react': client(
+      directory(
+        'ai/react',
+        [
+          'ai',
+          'authored',
+          'core',
+          'ink/react',
+          'markdown',
+          'prompt-editor',
+          'react-core',
+          'table',
+        ],
+        [],
+        { peerDependencies: ['react'] }
+      )
+    ),
+    'ai/research': headless(
+      directory('ai/research', ['edge-crypto'], [], { edgeSafe: true })
+    ),
+    'ai/starter': headless(directory('ai/starter', [], [], { edgeSafe: true })),
+    'ai/workspace': headless(
+      directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
+    ),
+    authored: headless(directory('authored', ['core'], ['plitejs/authored'])),
+    'authored/react': client(
+      directory('react/authored', ['authored', 'core', 'react-core'], [], {
+        peerDependencies: ['react'],
+        runtimeProof: 'plate-plugin-client',
+      })
+    ),
+    core: headless(
+      privateRoot(
+        ['dom', 'history', 'interchange'],
+        ['plitejs', 'plitejs/compiler', 'plitejs/internal']
+      )
+    ),
+    'code-block/codemirror': client(
+      directory('code-block/codemirror', ['react-core'], [], {
+        peerDependencies: [
+          '@codemirror/language',
+          '@codemirror/state',
+          '@codemirror/view',
+        ],
+      })
+    ),
+    diff: headless(
+      directory('diff', [], ['plitejs/diff'], {
+        peerDependencies: ['diff-match-patch-ts'],
+      })
+    ),
+    dom: client(directory('dom', [], ['plitejs/dom'])),
+    'docx/paste': client(
+      directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
+    ),
+    'docx-internal': headless(
+      privateDirectory('docx/internal', [
+        'authored',
+        'core',
+        'edge-zip',
+        'page-chrome',
+        'pagination',
+      ])
+    ),
+    'docx/export': headless(
+      directory(
+        'docx/export',
+        [
+          'authored',
+          'standard/basic-nodes',
+          'comments',
+          'core',
+          'docx-internal',
+          'page-chrome',
+          'pagination',
+          'standard/list',
+          'table',
+        ],
+        [],
+        {
+          peerDependencies: ['katex'],
+        }
+      )
+    ),
+    'docx/import': headless(
+      directory('docx/import', [
+        'authored',
+        'comments',
+        'core',
+        'docx-internal',
+        'pagination',
+      ])
+    ),
+    'database/automations': headless(
+      directory(
+        'features/database/automations',
+        ['edge-cron', 'edge-crypto'],
+        [],
+        {
+          edgeSafe: true,
+        }
+      )
+    ),
+    'database/records': headless(
+      directory(
+        'features/database/records',
+        ['calc', 'edge-crypto', 'edge-csv', 'edge-zip'],
+        [],
+        {
+          edgeSafe: true,
+        }
+      )
+    ),
+    'docx-html': client(privateDirectory('docx/html', ['core'])),
+    approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
+    citations: headless(directory('citations', [], [], { edgeSafe: true })),
+    deck: headless(directory('deck', [], [], { edgeSafe: true })),
+    'doc-audio': headless(directory('doc-audio', [], [], { edgeSafe: true })),
+    'doc-share': headless(directory('doc-share', [], [], { edgeSafe: true })),
+    'e2ee-vault': headless(directory('e2ee-vault', [], [], { edgeSafe: true })),
+    'edge-cron': headless(
+      privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
+    ),
+    'edge-crypto': headless(
+      privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
+    ),
+    'edge-csv': headless(
+      privateDirectory('internal/edge-csv', [], [], { edgeSafe: true })
+    ),
+    'edge-zip': headless(
+      privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
+    ),
+    emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
+    explainer: headless(
+      directory('explainer', ['database/records'], [], { edgeSafe: true })
+    ),
+    'format-blocks': headless(
+      directory('format-blocks', [], [], { edgeSafe: true })
+    ),
+    guardrails: headless(directory('guardrails', [], [], { edgeSafe: true })),
+    'mcp-apps': headless(directory('mcp-apps', [], [], { edgeSafe: true })),
+    'meeting-docs': headless(
+      directory('meeting-docs', [], [], { edgeSafe: true })
+    ),
+    'page-chrome': headless(
+      directory('page-chrome', ['edge-crypto'], ['plitejs/pagination'], {
+        edgeSafe: true,
+      })
+    ),
+    playbook: headless(directory('playbook', [], [], { edgeSafe: true })),
+    'smart-chip': headless(directory('smart-chip', [], [], { edgeSafe: true })),
+    template: headless(
+      directory('template', ['edge-csv'], ['plitejs/template'])
+    ),
+    history: headless(directory('history', [], ['plitejs/history'])),
+    'history/lazy': headless(directory('history/lazy', ['history'], [])),
+    calc: headless(directory('calc', [], ['plitejs/calc'], { edgeSafe: true })),
+    context: headless(directory('context', [], ['plitejs/context'])),
+    diagnostics: headless(
+      directory('diagnostics', [], ['plitejs/diagnostics'])
+    ),
+    outline: headless(directory('outline', [], ['plitejs/outline'])),
+    search: headless(directory('search', [], ['plitejs/search'])),
+    spatial: headless(directory('spatial', [], ['plitejs/spatial'])),
+    telemetry: headless(directory('telemetry', [], ['plitejs/telemetry'])),
+    timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
+    worker: headless(directory('worker', [], ['plitejs/worker'])),
+    html: client(
+      directory('html', ['core'], [], {
+        runtimeProof: 'plate-plugin-client',
+      })
+    ),
+    'html/parse5': client(directory('html/parse5', ['core'])),
+    'html/server': ssr(
+      directory('html/server', ['core'], [], {
+        peerDependencies: ['linkedom'],
+        runtimeProof: 'plate-html-server',
+      })
+    ),
+    hyperscript: headless(
+      directory('hyperscript', [], ['plitejs/hyperscript'])
+    ),
+    interchange: headless(
+      directory('interchange', [], ['plitejs/interchange'])
+    ),
+    markdown: headless(
+      directory(
+        'markdown',
+        ['authored', 'core', 'edge-crypto', 'standard/list', 'workspace/fs'],
+        [],
+        {
+          peerDependencies: ['remark-parse', 'remark-stringify', 'unified'],
+        }
+      )
+    ),
+    'markdown/react': client(
+      directory('markdown/react', ['core', 'markdown', 'react-core'], [], {
+        peerDependencies: ['react'],
+      })
+    ),
+    math: headless(directory('math', ['core'])),
+    'math/react': client(
+      directory('math/react', ['core', 'math', 'react-core'])
+    ),
+    migrations: headless(
+      directory('migrations', [
+        'authored',
+        'board',
+        'callout',
+        'column',
+        'core',
+        'date',
+        'details',
+        'dom',
+        'footnote',
+        'history',
+        'math',
+        'media',
+        'mention',
+        'standard/basic-nodes',
+        'standard/basic-styles',
+        'standard/code-block',
+        'standard/indent',
+        'standard/link',
+        'standard/list',
+        'table',
+        'toc',
+      ])
+    ),
+    pagination: headless(
+      directory('pagination', ['core'], ['plitejs/pagination'])
+    ),
+    'pagination/react': client(
+      directory(
+        'pagination/react',
+        ['core', 'pagination', 'react-core'],
+        ['plitejs/pagination/react'],
+        {
+          peerDependencies: ['react', 'react-dom'],
+          runtimeProof: 'plate-plugin-client',
+        }
+      )
+    ),
+    'react-core': client(
+      privateDirectory(
+        'react',
+        ['core', 'dom', 'history', 'static'],
+        ['plitejs/react'],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'react/virtualized': client(
+      file('react/virtualized', [], ['plitejs/react/virtualized'], {
+        peerDependencies: ['react', 'react-dom'],
+      })
+    ),
+    react: client(
+      file('react/index', [
+        'react-core',
+        'root-shared',
+        ...rootReactFeatures.map((name) => `standard/${name}/react`),
+      ])
+    ),
+    root: headless(file('index', ['root-shared'])),
+    'root-shared': headless(
+      file(
+        'root',
+        [
+          'authored',
+          'core',
+          ...Object.keys(rootFeatureDependencies).map(
+            (name) => `standard/${name}`
+          ),
+        ],
+        [],
+        { public: false }
+      )
+    ),
+    static: ssr(
+      directory('static', ['authored', 'core'], ['plitejs/react'], {
+        peerDependencies: ['react', 'react-dom'],
+        runtimeProof: 'plate-static-html',
+      })
+    ),
+    sync: headless(directory('sync', ['core'], ['plitejs/sync'])),
+    'sync/local': headless(
+      directory('sync/local', ['core'], ['plitejs/sync/local'])
+    ),
+    'sync/mesh': headless(directory('sync/mesh', [], ['plitejs/sync/mesh'])),
+    'sync/server': headless(
+      directory('sync/server', [], ['plitejs/sync/server'])
+    ),
+    'sync/cloudflare': headless(
+      directory('sync/cloudflare', [], ['plitejs/sync/cloudflare'])
+    ),
+    'sync/postgres': headless(
+      directory('sync/postgres', [], ['plitejs/sync/postgres'])
+    ),
+    'sync/react': client(
+      directory(
+        'sync/react',
+        ['core', 'react-core', 'sync'],
+        ['plitejs/sync/react'],
+        {
+          peerDependencies: ['react'],
+        }
+      )
+    ),
+    testing: headless(directory('testing', [], ['plitejs/testing'])),
+    'testing/sim': headless(
+      directory('testing/sim', [], ['plitejs/testing/sim'])
+    ),
+    workspace: headless(
+      directory(
+        'workspace',
+        ['core', 'edge-csv', 'reference'],
+        ['plitejs/workspace']
+      )
+    ),
+    'workspace/blobs': headless(
+      directory('workspace/blobs', ['upload'], ['plitejs/workspace/blobs'])
+    ),
+    'workspace/context': headless(
+      directory('workspace/context', [], ['plitejs/workspace/context'])
+    ),
+    'workspace/diagnostics': headless(
+      directory('workspace/diagnostics', [], ['plitejs/workspace/diagnostics'])
+    ),
+    'workspace/fs': headless(
+      directory('workspace/fs', [], ['plitejs/workspace/fs'])
+    ),
+    'workspace/history': headless(
+      directory('workspace/history', [], ['plitejs/workspace/history'])
+    ),
+    'workspace/local': headless(
+      directory('workspace/local', [], ['plitejs/workspace/local'])
+    ),
+    'workspace/multibuffer': headless(
+      directory('workspace/multibuffer', [], ['plitejs/workspace/multibuffer'])
+    ),
+    'workspace/search': headless(
+      directory('workspace/search', [], ['plitejs/workspace/search'])
+    ),
+    'workspace/skeleton': headless(
+      directory('workspace/skeleton', [], ['plitejs/workspace/skeleton'])
+    ),
+    'workspace/transclusion': headless(
+      directory(
+        'workspace/transclusion',
+        [],
+        ['plitejs/workspace/transclusion']
+      )
+    ),
+    'workspace/branch-inbox': headless(
+      directory('workspace/branch-inbox', [], [], { edgeSafe: true })
+    ),
+    'workspace/document-tabs': headless(
+      directory('workspace/document-tabs', ['edge-zip'], [], {
+        edgeSafe: true,
+      })
+    ),
+    'workspace/gitsync': headless(
+      directory('workspace/gitsync', ['edge-crypto'], [], { edgeSafe: true })
+    ),
+    'workspace/migrator': headless(
+      directory(
+        'workspace/migrator',
+        ['edge-crypto', 'edge-csv', 'edge-zip'],
+        [],
+        {
+          edgeSafe: true,
+        }
+      )
+    ),
+    'workspace/query': headless(
+      directory('workspace/query', [], ['plitejs/workspace/query'])
+    ),
+    'workspace/server': headless(
+      directory('workspace/server', [], ['plitejs/workspace/server'])
+    ),
+    'workspace/supertags': headless(
+      directory('workspace/supertags', [], [], { edgeSafe: true })
+    ),
+    'workspace/synced-block': headless(
+      directory('workspace/synced-block', [], [], { edgeSafe: true })
+    ),
+    'workspace/react': client(
+      directory(
+        'workspace/react',
+        ['core', 'react-core', 'workspace'],
+        ['plitejs/workspace/react'],
+        {
+          peerDependencies: ['react'],
+        }
+      )
+    ),
+    ...rootFeatureEntrypoints,
+    ...publicFeatureEntrypoints,
+    'tabbable/react': client(
+      directory('tabbable/react', ['core', 'dom', 'react-core'], [], {
+        peerDependencies: ['react', 'tabbable'],
+      })
+    ),
+  },
+  fallbackEntrypoint: 'core',
+  packageRoot: 'packages/platejs',
+  sourceMarker: '/packages/platejs/src/',
+  taskPartitions: {
+    core: ['core'],
+    migrations: ['migrations'],
+    proxies: [
+      'calc',
+      'context',
+      'diagnostics',
+      'diff',
+      'dom',
+      'history',
+      'hyperscript',
+      'interchange',
+      'outline',
+      'search',
+      'spatial',
+      'telemetry',
+      'timeline',
+      'worker',
+      'workspace/context',
+      'workspace/diagnostics',
+      'workspace/fs',
+      'workspace/history',
+      'workspace/local',
+      'workspace/multibuffer',
+      'workspace/search',
+      'workspace/skeleton',
+      'workspace/transclusion',
+    ],
+    pagination: ['pagination'],
+    'pagination-react': ['pagination/react'],
+    react: ['react'],
+    'react-core': ['react-core'],
+    'react-virtualized': ['react/virtualized'],
+    root: ['root', 'root-shared'],
+    static: ['static'],
+    ...singletonPartitions([
+      ...Object.keys(rootFeatureDependencies).map((name) => `standard/${name}`),
+      ...rootReactFeatures.map((name) => `standard/${name}/react`),
+      ...Object.keys(publicFeatureDependencies),
+      ...publicFeatureReactEntrypoints.map((name) => `${name}/react`),
+      ...publicReactOnlyEntrypoints.map((name) => `${name}/react`),
+      'ai',
+      'ai/artifacts',
+      'ai/automations',
+      'ai/blocks',
+      'ai/canvas',
+      'ai/demo',
+      'history/lazy',
+      'ai/memory',
+      'ai/policy',
+      'ai/prompt',
+      'ai/react',
+      'ai/research',
+      'ai/starter',
+      'ai/workspace',
+      'approvals',
+      'authored',
+      'authored/react',
+      'board',
+      'board/react',
+      'citations',
+      'code-block/codemirror',
+      'compiler',
+      'database/automations',
+      'database/records',
+      'deck',
+      'doc-audio',
+      'doc-share',
+      'docx/export',
+      'docx/import',
+      'docx/paste',
+      'docx-html',
+      'docx-internal',
+      'e2ee-vault',
+      'edge-cron',
+      'edge-crypto',
+      'edge-csv',
+      'edge-zip',
+      'emailpress',
+      'explainer',
+      'format-blocks',
+      'guardrails',
+      'html',
+      'html/parse5',
+      'html/server',
+      'markdown',
+      'markdown/react',
+      'math',
+      'math/react',
+      'mcp-apps',
+      'meeting-docs',
+      'page-chrome',
+      'playbook',
+      'smart-chip',
+      'sync',
+      'sync/cloudflare',
+      'sync/local',
+      'sync/mesh',
+      'sync/postgres',
+      'sync/react',
+      'sync/server',
+      'tabbable/react',
+      'template',
+      'testing',
+      'testing/sim',
+      'workspace',
+      'workspace/blobs',
+      'workspace/branch-inbox',
+      'workspace/document-tabs',
+      'workspace/gitsync',
+      'workspace/migrator',
+      'workspace/query',
+      'workspace/react',
+      'workspace/server',
+      'workspace/supertags',
+      'workspace/synced-block',
+    ]),
+  },
+};

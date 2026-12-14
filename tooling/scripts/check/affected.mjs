@@ -287,6 +287,9 @@ const TEST_SUITE_NON_RUNNER_SOURCES = new Set([
   'tooling/entrypoints/entrypoint-dag.mjs',
   'tooling/scripts/import-graph-store.mjs',
 ]);
+const isTestSuiteNonRunnerSource = (file) =>
+  TEST_SUITE_NON_RUNNER_SOURCES.has(file) ||
+  file.startsWith('tooling/entrypoints/dag/');
 const toolingReaches = new Map();
 export const toolingReach = (file) => {
   if (!isToolingScript(file) && !isAgentFile(file)) return null;
@@ -349,7 +352,7 @@ export const toolingReach = (file) => {
       } else if (isToolingScript(hit)) {
         if (
           hit === 'tooling/scripts/test-suite.mjs' &&
-          TEST_SUITE_NON_RUNNER_SOURCES.has(file)
+          isTestSuiteNonRunnerSource(file)
         ) {
           continue;
         }
