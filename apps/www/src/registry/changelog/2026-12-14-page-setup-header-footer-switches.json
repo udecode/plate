@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-page-setup-header-footer-switches",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-page-setup-header-footer-switches.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Stack Different first page and Different odd & even switches into full-width rows in PageSetupDialog",
+  "targets": [
+    {
+      "name": "page-setup-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/page-setup-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-page-setup-dialog-stack-different-first-odd-e593daab",
+      "kind": "fix",
+      "summary": "Stack Different first page and Different odd & even switches into full-width rows in PageSetupDialog",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-setup-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-page-setup-header-footer-switches",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

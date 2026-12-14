@@ -671,10 +671,10 @@ export function PageSetupDialogContent({
                     </Button>
                   </div>
                 </div>
-                <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-                  <div className="flex items-center justify-between gap-2">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
                     <Label
-                      className="cursor-pointer text-xs font-normal text-muted-foreground"
+                      className="cursor-pointer text-sm font-normal text-muted-foreground"
                       htmlFor="page-setup-different-first"
                     >
                       Different first page
@@ -688,9 +688,9 @@ export function PageSetupDialogContent({
                       }
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <Label
-                      className="cursor-pointer text-xs font-normal text-muted-foreground"
+                      className="cursor-pointer text-sm font-normal text-muted-foreground"
                       htmlFor="page-setup-different-odd-even"
                     >
                       Different odd &amp; even
