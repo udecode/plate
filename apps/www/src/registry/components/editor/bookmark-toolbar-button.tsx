@@ -66,15 +66,46 @@ type BookmarkListItem = Readonly<{
   text: string;
 }>;
 
+const CLIPPING_OVERFLOW_PATTERN = /(?:auto|scroll|hidden|clip)/;
+const INDICATOR_TOP_OFFSET_PX = 3;
+const INDICATOR_SIZE_PX = 20;
+const POPOVER_GAP_PX = 6;
+const POPOVER_ESTIMATED_HEIGHT_PX = 48;
+
+type ViewportBox = Readonly<{
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}>;
+
+type MeasuredClipRect = Readonly<{
+  height: number;
+  left: number;
+  top: number;
+  width: number;
+}>;
+
 type MeasuredBookmarkIndicator = Readonly<{
   bottom: number;
   href: string;
   key: string;
   left: number;
+  popoverAbove: boolean;
   slug: string;
   text: string;
   top: number;
 }>;
+
+type MeasuredOverlayState = Readonly<{
+  clip: MeasuredClipRect | null;
+  indicators: readonly MeasuredBookmarkIndicator[];
+}>;
+
+const EMPTY_OVERLAY_STATE: MeasuredOverlayState = {
+  clip: null,
+  indicators: [],
+};
 
 const sameBookmarkItems = (
   previous: readonly BookmarkListItem[],
@@ -89,6 +120,18 @@ const sameBookmarkItems = (
         item.text === next[index]?.text
     ));
 
+const sameMeasuredClip = (
+  previous: MeasuredClipRect | null,
+  next: MeasuredClipRect | null
+) =>
+  previous === next ||
+  (previous !== null &&
+    next !== null &&
+    Math.abs(previous.left - next.left) < 0.5 &&
+    Math.abs(previous.top - next.top) < 0.5 &&
+    Math.abs(previous.width - next.width) < 0.5 &&
+    Math.abs(previous.height - next.height) < 0.5);
+
 const sameMeasuredIndicators = (
   previous: readonly MeasuredBookmarkIndicator[],
   next: readonly MeasuredBookmarkIndicator[]
@@ -100,10 +143,133 @@ const sameMeasuredIndicators = (
         item.key === next[index]?.key &&
         item.slug === next[index]?.slug &&
         item.text === next[index]?.text &&
+        item.popoverAbove === next[index]?.popoverAbove &&
         Math.abs(item.top - (next[index]?.top ?? 0)) < 0.5 &&
         Math.abs(item.bottom - (next[index]?.bottom ?? 0)) < 0.5 &&
         Math.abs(item.left - (next[index]?.left ?? 0)) < 0.5
     ));
+
+const sameMeasuredOverlayState = (
+  previous: MeasuredOverlayState,
+  next: MeasuredOverlayState
+) =>
+  sameMeasuredClip(previous.clip, next.clip) &&
+  sameMeasuredIndicators(previous.indicators, next.indicators);
+
+const readElementPaddingBox = (
+  element: HTMLElement,
+  rect: DOMRect,
+  scaleX: number,
+  scaleY: number
+): ViewportBox => {
+  const left = rect.left + element.clientLeft * scaleX;
+  const top = rect.top + element.clientTop * scaleY;
+  const right =
+    element.clientWidth > 0 ? left + element.clientWidth * scaleX : rect.right;
+  const bottom =
+    element.clientHeight > 0
+      ? top + element.clientHeight * scaleY
+      : rect.bottom;
+
+  return { bottom, left, right, top };
+};
+
+const computeBookmarkClipBoxes = (
+  editable: HTMLElement,
+  overlay: HTMLElement,
+  editableRect: DOMRect,
+  scaleX: number,
+  scaleY: number
+) => {
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  const editableBox = readElementPaddingBox(
+    editable,
+    editableRect,
+    scaleX,
+    scaleY
+  );
+  let overlayLeft = editableBox.left;
+  let overlayTop = editableBox.top;
+  let overlayRight = editableBox.right;
+  let overlayBottom = editableBox.bottom;
+  let visibleLeft = editableBox.left;
+  let visibleTop = editableBox.top;
+  let visibleRight = editableBox.right;
+  let visibleBottom = editableBox.bottom;
+  const clippingAncestors: HTMLElement[] = [];
+
+  for (
+    let parent = editable.parentElement;
+    parent && parent !== doc.body && parent !== doc.documentElement;
+    parent = parent.parentElement
+  ) {
+    const style = win?.getComputedStyle(parent);
+
+    if (!style) continue;
+
+    const clipsX = CLIPPING_OVERFLOW_PATTERN.test(style.overflowX);
+    const clipsY = CLIPPING_OVERFLOW_PATTERN.test(style.overflowY);
+
+    if (!clipsX && !clipsY) continue;
+
+    clippingAncestors.push(parent);
+
+    const parentRect = parent.getBoundingClientRect();
+
+    if (parentRect.width <= 0 && parentRect.height <= 0) continue;
+
+    const parentScaleX =
+      parent.offsetWidth > 0 && parentRect.width > 0
+        ? parentRect.width / parent.offsetWidth
+        : scaleX;
+    const parentScaleY =
+      parent.offsetHeight > 0 && parentRect.height > 0
+        ? parentRect.height / parent.offsetHeight
+        : scaleY;
+    const parentBox = readElementPaddingBox(
+      parent,
+      parentRect,
+      parentScaleX,
+      parentScaleY
+    );
+    const strictlyBetween = !parent.contains(overlay);
+
+    if (clipsX && parentRect.width > 0) {
+      visibleLeft = Math.max(visibleLeft, parentBox.left);
+      visibleRight = Math.min(visibleRight, parentBox.right);
+      if (strictlyBetween) {
+        overlayLeft = Math.max(overlayLeft, parentBox.left);
+        overlayRight = Math.min(overlayRight, parentBox.right);
+      }
+    }
+
+    if (clipsY && parentRect.height > 0) {
+      visibleTop = Math.max(visibleTop, parentBox.top);
+      visibleBottom = Math.min(visibleBottom, parentBox.bottom);
+      if (strictlyBetween) {
+        overlayTop = Math.max(overlayTop, parentBox.top);
+        overlayBottom = Math.min(overlayBottom, parentBox.bottom);
+      }
+    }
+  }
+
+  return {
+    clippingAncestors,
+    overlayClip: {
+      bottom: Math.max(overlayTop, overlayBottom),
+      left: overlayLeft,
+      right: Math.max(overlayLeft, overlayRight),
+      top: overlayTop,
+    },
+    visibleViewport: {
+      bottom: Math.max(visibleTop, visibleBottom),
+      left: visibleLeft,
+      right: Math.max(visibleLeft, visibleRight),
+      top: visibleTop,
+    },
+  };
+};
 
 const findBookmarkDomNode = (
   editor: Editor,
@@ -145,9 +311,8 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   const [openSlug, setOpenSlug] = React.useState<string | null>(null);
   const [copiedSlug, setCopiedSlug] = React.useState<string | null>(null);
   const [copyError, setCopyError] = React.useState<string | null>(null);
-  const [measured, setMeasured] = React.useState<
-    readonly MeasuredBookmarkIndicator[]
-  >([]);
+  const [measured, setMeasured] =
+    React.useState<MeasuredOverlayState>(EMPTY_OVERLAY_STATE);
 
   const bookmarks = useEditorSelector(
     (current) => {
@@ -202,9 +367,21 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
     if (!editable || !overlay) return undefined;
 
+    const doc = editable.ownerDocument;
+    const win = doc.defaultView;
+    const rootNode = editable.getRootNode();
+    const shadowRoot =
+      typeof ShadowRoot === 'function' && rootNode instanceof ShadowRoot
+        ? rootNode
+        : null;
     let frameId = 0;
 
     const measure = () => {
+      if (frameId !== 0) {
+        cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+
       const editableRect = editable.getBoundingClientRect();
       const overlayRect = overlay.getBoundingClientRect();
       const scaleX =
@@ -215,7 +392,45 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         editable.offsetHeight > 0 && editableRect.height > 0
           ? editableRect.height / editable.offsetHeight
           : 1;
-      const next: MeasuredBookmarkIndicator[] = [];
+      const hasLayout = editableRect.width > 0 || editableRect.height > 0;
+      const clipBoxes = hasLayout
+        ? computeBookmarkClipBoxes(
+            editable,
+            overlay,
+            editableRect,
+            scaleX,
+            scaleY
+          )
+        : null;
+      const clip: MeasuredClipRect | null = clipBoxes
+        ? {
+            height: Math.max(
+              0,
+              (clipBoxes.overlayClip.bottom - clipBoxes.overlayClip.top) /
+                scaleY
+            ),
+            left: (clipBoxes.overlayClip.left - overlayRect.left) / scaleX,
+            top: (clipBoxes.overlayClip.top - overlayRect.top) / scaleY,
+            width: Math.max(
+              0,
+              (clipBoxes.overlayClip.right - clipBoxes.overlayClip.left) /
+                scaleX
+            ),
+          }
+        : null;
+      const visibleViewport = clipBoxes?.visibleViewport ?? null;
+      const popoverViewportTop = visibleViewport
+        ? Math.max(visibleViewport.top, 0)
+        : 0;
+      const popoverViewportBottom = visibleViewport
+        ? win && win.innerHeight > 0
+          ? Math.min(visibleViewport.bottom, win.innerHeight)
+          : visibleViewport.bottom
+        : 0;
+      const popoverHeight =
+        (popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT_PX) *
+        scaleY;
+      const indicators: MeasuredBookmarkIndicator[] = [];
 
       for (const item of bookmarks) {
         const domNode = findBookmarkDomNode(editor, editable, item);
@@ -223,39 +438,96 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         if (!domNode) continue;
 
         const blockRect = domNode.getBoundingClientRect();
+
+        if (visibleViewport) {
+          const indicatorViewportTop =
+            blockRect.top + INDICATOR_TOP_OFFSET_PX * scaleY;
+          const indicatorViewportBottom =
+            indicatorViewportTop + INDICATOR_SIZE_PX * scaleY;
+
+          if (
+            indicatorViewportBottom <= visibleViewport.top ||
+            indicatorViewportTop >= visibleViewport.bottom
+          ) {
+            continue;
+          }
+
+          if (
+            blockRect.width > 0 &&
+            (blockRect.right <= visibleViewport.left ||
+              blockRect.left >= visibleViewport.right)
+          ) {
+            continue;
+          }
+        }
+
         const top = (blockRect.top - overlayRect.top) / scaleY;
         const bottom = (blockRect.bottom - overlayRect.top) / scaleY;
         const blockLeft = (blockRect.left - overlayRect.left) / scaleX;
         const minLeft = (editableRect.left - overlayRect.left) / scaleX + 2;
         const left = Math.max(minLeft, blockLeft - 22);
+        const popoverAbove = visibleViewport
+          ? popoverViewportBottom -
+              (blockRect.bottom + POPOVER_GAP_PX * scaleY) <
+              popoverHeight &&
+            blockRect.top - POPOVER_GAP_PX * scaleY - popoverViewportTop >=
+              popoverHeight
+          : false;
 
-        next.push({
+        indicators.push({
           bottom,
           href: item.href,
           key: item.key,
           left,
+          popoverAbove,
           slug: item.slug,
           text: item.text,
           top,
         });
       }
 
+      const next: MeasuredOverlayState = { clip, indicators };
+
       setMeasured((previous) =>
-        sameMeasuredIndicators(previous, next) ? previous : next
+        sameMeasuredOverlayState(previous, next) ? previous : next
       );
+
+      return clipBoxes?.clippingAncestors ?? [];
     };
 
     const scheduleMeasure = () => {
-      if (frameId !== 0) cancelAnimationFrame(frameId);
+      if (frameId !== 0) return;
       frameId = requestAnimationFrame(() => {
         frameId = 0;
         measure();
       });
     };
 
-    measure();
+    const handleScroll = (event: Event) => {
+      const { target } = event;
+      const NodeCtor = win?.Node ?? Node;
 
-    const stopResize = observeResize(editable, scheduleMeasure);
+      if (
+        target &&
+        target !== doc &&
+        target !== win &&
+        target !== shadowRoot &&
+        target instanceof NodeCtor &&
+        !target.contains(editable) &&
+        !target.contains(overlay) &&
+        !editable.contains(target)
+      ) {
+        return;
+      }
+
+      measure();
+    };
+
+    const initialClipAncestors = measure();
+    const stopResize = observeResize(
+      [editable, ...initialClipAncestors],
+      scheduleMeasure
+    );
 
     const mutationObserver =
       typeof MutationObserver === 'function'
@@ -267,17 +539,36 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       childList: true,
       subtree: true,
     });
-    window.addEventListener('resize', scheduleMeasure);
+
+    const scrollTarget: EventTarget = win ?? doc;
+    const visualViewport = win?.visualViewport ?? null;
+
+    win?.addEventListener('resize', scheduleMeasure);
+    scrollTarget.addEventListener('scroll', handleScroll, {
+      capture: true,
+      passive: true,
+    });
+    shadowRoot?.addEventListener('scroll', handleScroll, {
+      capture: true,
+      passive: true,
+    });
+    visualViewport?.addEventListener('scroll', handleScroll);
+    visualViewport?.addEventListener('resize', scheduleMeasure);
 
     return () => {
       if (frameId !== 0) cancelAnimationFrame(frameId);
       stopResize();
       mutationObserver?.disconnect();
-      window.removeEventListener('resize', scheduleMeasure);
+      win?.removeEventListener('resize', scheduleMeasure);
+      scrollTarget.removeEventListener('scroll', handleScroll, true);
+      shadowRoot?.removeEventListener('scroll', handleScroll, true);
+      visualViewport?.removeEventListener('scroll', handleScroll);
+      visualViewport?.removeEventListener('resize', scheduleMeasure);
     };
   }, [bookmarks, editableRef, editor]);
 
-  const visibleMeasured = bookmarks.length === 0 ? [] : measured;
+  const visibleMeasured = bookmarks.length === 0 ? [] : measured.indicators;
+  const activeClip = bookmarks.length === 0 ? null : measured.clip;
   const activeItem = openSlug
     ? (visibleMeasured.find(
         (item) => item.slug.toLowerCase() === openSlug.toLowerCase()
@@ -287,7 +578,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
   useYieldFloatingToolbar(Boolean(activeItem));
 
   React.useEffect(() => {
-    if (!activeItem) return undefined;
+    if (!openSlug) return undefined;
 
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
@@ -318,7 +609,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
       document.removeEventListener('pointerdown', handlePointerDown, true);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [activeItem, editor]);
+  }, [editor, openSlug]);
 
   if (!bookmarkPortal.installed || bookmarks.length === 0) return null;
 
@@ -353,46 +644,66 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
     editor.api.dom.focus();
   };
 
+  const renderIndicator = (item: MeasuredBookmarkIndicator) => {
+    const isOpen = activeItem?.slug.toLowerCase() === item.slug.toLowerCase();
+    const left = activeClip ? item.left - activeClip.left : item.left;
+    const top = activeClip
+      ? item.top + INDICATOR_TOP_OFFSET_PX - activeClip.top
+      : item.top + INDICATOR_TOP_OFFSET_PX;
+
+    return (
+      <button
+        key={item.key}
+        aria-expanded={isOpen}
+        aria-label={`Bookmark #${item.slug}`}
+        className="pointer-events-auto absolute z-20 flex size-5 items-center justify-center rounded-sm text-blue-600 transition-colors hover:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden dark:text-blue-400"
+        data-bookmark-indicator={item.slug}
+        data-slot="bookmark-indicator"
+        data-state={isOpen ? 'open' : 'closed'}
+        style={{ left, top }}
+        title={`Bookmark #${item.slug}`}
+        type="button"
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setCopyError(null);
+          setOpenSlug((current) =>
+            current?.toLowerCase() === item.slug.toLowerCase()
+              ? null
+              : item.slug
+          );
+        }}
+        onMouseDown={(event) => {
+          event.preventDefault();
+        }}
+      >
+        <BookmarkIcon className="size-3.5 fill-current" />
+      </button>
+    );
+  };
+
   return (
     <div
       ref={overlayRef}
       className="pointer-events-none relative h-0 w-full overflow-visible print:hidden"
       data-slot="bookmark-overlay"
     >
-      {visibleMeasured.map((item) => {
-        const isOpen =
-          activeItem?.slug.toLowerCase() === item.slug.toLowerCase();
-
-        return (
-          <button
-            key={item.key}
-            aria-expanded={isOpen}
-            aria-label={`Bookmark #${item.slug}`}
-            className="pointer-events-auto absolute z-20 flex size-5 items-center justify-center rounded-sm text-blue-600 transition-colors hover:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden dark:text-blue-400"
-            data-bookmark-indicator={item.slug}
-            data-slot="bookmark-indicator"
-            data-state={isOpen ? 'open' : 'closed'}
-            style={{ left: item.left, top: item.top + 3 }}
-            title={`Bookmark #${item.slug}`}
-            type="button"
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              setCopyError(null);
-              setOpenSlug((current) =>
-                current?.toLowerCase() === item.slug.toLowerCase()
-                  ? null
-                  : item.slug
-              );
-            }}
-            onMouseDown={(event) => {
-              event.preventDefault();
-            }}
-          >
-            <BookmarkIcon className="size-3.5 fill-current" />
-          </button>
-        );
-      })}
+      {activeClip ? (
+        <div
+          className="pointer-events-none absolute overflow-hidden"
+          data-slot="bookmark-clip"
+          style={{
+            height: activeClip.height,
+            left: activeClip.left,
+            top: activeClip.top,
+            width: activeClip.width,
+          }}
+        >
+          {visibleMeasured.map(renderIndicator)}
+        </div>
+      ) : (
+        visibleMeasured.map(renderIndicator)
+      )}
 
       {activeItem && (
         <div
@@ -404,8 +715,15 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           role="toolbar"
           aria-label={`Bookmark #${activeItem.slug} actions`}
           style={{
-            left: Math.max(0, activeItem.left),
-            top: activeItem.bottom + 6,
+            left: activeClip
+              ? Math.max(activeClip.left + 4, activeItem.left)
+              : Math.max(0, activeItem.left),
+            top: activeItem.popoverAbove
+              ? activeItem.top - POPOVER_GAP_PX
+              : activeItem.bottom + POPOVER_GAP_PX,
+            transform: activeItem.popoverAbove
+              ? 'translateY(-100%)'
+              : undefined,
           }}
         >
           <div className="flex items-center gap-0.5">
