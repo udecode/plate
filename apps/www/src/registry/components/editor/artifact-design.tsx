@@ -300,7 +300,7 @@ function DesignPreviewSkeleton() {
   return (
     <div
       aria-label="Loading design preview"
-      className="flex flex-col gap-3 px-4 py-4"
+      className="flex flex-col gap-3"
       data-slot="artifact-design-skeleton"
       role="status"
     >
@@ -692,11 +692,19 @@ export function ArtifactDesignWorkspace({
         ) : null}
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain @4xl:flex-row @4xl:overflow-hidden">
-          <div className="min-w-0 shrink-0 p-3 sm:p-5 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto">
+          <div className="min-w-0 shrink-0 px-4 py-5 sm:px-8 sm:py-7 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto">
             <div
               className={cn(
-                'mx-auto max-w-2xl transition-[background-color,border-color,box-shadow] duration-200',
-                getArtifactDesignClasses(designRecord)
+                'mx-auto w-full max-w-5xl transition-[background-color,border-color,box-shadow] duration-200',
+                getArtifactDesignClasses(designRecord),
+                Boolean(
+                  designRecord &&
+                  !designRecord.padding &&
+                  (designRecord.accent ||
+                    designRecord.radius ||
+                    designRecord.surface ||
+                    designRecord.tone)
+                ) && 'p-4'
               )}
               data-artifact-node={DESIGN_FRAME_ID}
             >
@@ -704,7 +712,7 @@ export function ArtifactDesignWorkspace({
               <EditorContent
                 aria-label="Design canvas"
                 className={cn(
-                  'min-h-full px-4 py-4 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
+                  'min-h-full outline-none [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
                   isWaitingEmpty && 'sr-only'
                 )}
               />

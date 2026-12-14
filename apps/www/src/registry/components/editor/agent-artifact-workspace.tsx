@@ -6,6 +6,7 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronDownIcon,
+  Code2Icon,
   Columns2Icon,
   CopyIcon,
   EyeIcon,
@@ -15,7 +16,6 @@ import {
   GitBranchIcon,
   GitForkIcon,
   LayoutGridIcon,
-  ListTodoIcon,
   LockIcon,
   Maximize2Icon,
   MessageSquareTextIcon,
@@ -169,6 +169,8 @@ export type AgentWorkspaceArtifact = AgentArtifactDescriptor &
 
 /** A host-owned tab beside the artifact tabs, such as a sandbox preview. */
 export type AgentWorkspaceExtraTab = Readonly<{
+  /** Menu section in the artifact switcher (defaults to `'modality'`). */
+  group?: 'artifact' | 'modality';
   icon?: React.ReactNode;
   id: string;
   /** Short label shown instead of `title` on narrow screens. */
@@ -375,8 +377,7 @@ function renderTierIcon(tier: AgentPermissionTier, className: string) {
 }
 
 function renderKindIcon(kind: AgentArtifactKind, className: string) {
-  if (kind === 'code') return <FileCodeIcon className={className} />;
-  if (kind === 'plan') return <ListTodoIcon className={className} />;
+  if (kind === 'code') return <Code2Icon className={className} />;
   return <FileTextIcon className={className} />;
 }
 
@@ -3489,27 +3490,53 @@ function ArtifactSwitcher({
         className="max-h-[min(28rem,70dvh)] w-64 gap-0 overflow-y-auto p-1.5"
         data-slot="artifact-switcher-content"
       >
-        <p className={MENU_LABEL}>Artifacts</p>
-        {artifacts.map((artifact) =>
-          item(
-            artifact.id,
-            renderKindIcon(artifact.kind, 'size-3.5'),
-            artifact.title,
-            !activeTab && artifact.id === activeId,
-            () => onSelectArtifact(artifact.id),
-            forkIds.includes(artifact.id)
-          )
-        )}
-        {extraTabs?.length ? (
-          <>
-            <p className={cn(MENU_LABEL, 'mt-1 border-t pt-2')}>Modalities</p>
-            {extraTabs.map((tab) =>
-              item(tab.id, tab.icon, tab.title, tab.id === activeTab?.id, () =>
-                onSelectExtraTab(tab.id)
-              )
-            )}
-          </>
-        ) : null}
+        {(() => {
+          const artifactExtraTabs =
+            extraTabs?.filter((tab) => tab.group === 'artifact') ?? [];
+          const modalityExtraTabs =
+            extraTabs?.filter((tab) => tab.group !== 'artifact') ?? [];
+
+          return (
+            <>
+              <p className={MENU_LABEL}>Artifacts</p>
+              {artifacts.map((artifact) =>
+                item(
+                  artifact.id,
+                  renderKindIcon(artifact.kind, 'size-3.5'),
+                  artifact.title,
+                  !activeTab && artifact.id === activeId,
+                  () => onSelectArtifact(artifact.id),
+                  forkIds.includes(artifact.id)
+                )
+              )}
+              {artifactExtraTabs.map((tab) =>
+                item(
+                  tab.id,
+                  tab.icon,
+                  tab.title,
+                  tab.id === activeTab?.id,
+                  () => onSelectExtraTab(tab.id)
+                )
+              )}
+              {modalityExtraTabs.length > 0 ? (
+                <>
+                  <p className={cn(MENU_LABEL, 'mt-1 border-t pt-2')}>
+                    Modalities
+                  </p>
+                  {modalityExtraTabs.map((tab) =>
+                    item(
+                      tab.id,
+                      tab.icon,
+                      tab.title,
+                      tab.id === activeTab?.id,
+                      () => onSelectExtraTab(tab.id)
+                    )
+                  )}
+                </>
+              ) : null}
+            </>
+          );
+        })()}
       </PopoverContent>
     </Popover>
   );
@@ -3604,7 +3631,7 @@ function TierPicker({
   );
 }
 
-const ARTIFACT_CANVAS_PADDING = 'px-5 py-5 @xl:px-14 @xl:py-8';
+const ARTIFACT_CANVAS_PADDING = 'px-4 py-5 sm:px-8 sm:py-7';
 
 const ARTIFACT_TYPOGRAPHY =
   'text-[15px] leading-7 [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5';

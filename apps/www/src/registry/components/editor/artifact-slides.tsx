@@ -610,7 +610,7 @@ export function ArtifactSlidesWorkspace({
           })}
         </nav>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-3 sm:p-4">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-5 sm:px-8 sm:py-7">
           <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col justify-start gap-3">
             <SlideFrame
               className="shadow-sm"

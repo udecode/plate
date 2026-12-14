@@ -220,7 +220,7 @@ function WhiteboardCanvasViewport({
   return (
     <SyncCanvasViewport
       ariaLabel="Whiteboard canvas"
-      className="p-3 sm:p-4"
+      className="px-4 py-5 sm:px-8 sm:py-7"
       connectingLabel="Connecting whiteboard…"
       connectingSlot="whiteboard-connecting-state"
       contentClassName="flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col"
