@@ -3421,23 +3421,32 @@ const extractHasCompounds = (selector) => {
   let idx = selector.indexOf(':has(');
   while (idx !== -1) {
     let compound = '';
-    let depth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
     let subjectEnd = closingParenIndex(selector, idx + ':has'.length) + 1;
     let skippingBranch = false;
     for (let pos = idx - 1; pos >= 0; pos -= 1) {
       const ch = selector[pos] ?? '';
-      if (ch === ')') depth += 1;
-      else if (ch === '(') {
-        if (depth > 0) depth -= 1;
+      if (ch === ']') bracketDepth += 1;
+      else if (ch === '[') {
+        if (bracketDepth > 0) bracketDepth -= 1;
+      } else if (bracketDepth === 0 && ch === ')') parenDepth += 1;
+      else if (bracketDepth === 0 && ch === '(') {
+        if (parenDepth > 0) parenDepth -= 1;
         else {
           if (!isWrapperSubject(selector, subjectEnd)) break;
           skippingBranch = false;
           subjectEnd = closingParenIndex(selector, pos) + 1;
         }
-      } else if (depth === 0 && ch === ',') {
+      } else if (bracketDepth === 0 && parenDepth === 0 && ch === ',') {
         skippingBranch = true;
         continue;
-      } else if (depth === 0 && !skippingBranch && HAS_COMBINATOR.test(ch)) {
+      } else if (
+        bracketDepth === 0 &&
+        parenDepth === 0 &&
+        !skippingBranch &&
+        HAS_COMBINATOR.test(ch)
+      ) {
         break;
       }
       if (!skippingBranch) compound = ch + compound;
@@ -3584,6 +3593,7 @@ const callHookName = (callee) => {
 const walkSameFunctionScope = (node, visit) => {
   if (!node || typeof node !== 'object') return;
   visit(node);
+  if (node.type === 'FunctionDeclaration') return;
   for (const [key, value] of Object.entries(node)) {
     if (key === 'parent' || key === 'range' || key === 'loc') continue;
     if (Array.isArray(value)) {

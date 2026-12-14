@@ -11,6 +11,7 @@ import * as React from 'react';
 
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useUser } from '@/registry/components/editor/user-directory';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const AI_STATE_LABELS: Readonly<Record<string, string>> = {
   idle: 'Online',
@@ -131,15 +132,21 @@ export function AiCaret({
   React.useLayoutEffect(() => {
     const label = labelRef.current;
 
-    if (!label) return;
+    if (!label) return undefined;
 
-    const { height, width } = label.getBoundingClientRect();
+    const measure = () => {
+      const { height, width } = label.getBoundingClientRect();
 
-    setLabelSize((current) =>
-      current.height === height && current.width === width
-        ? current
-        : { height, width }
-    );
+      setLabelSize((current) =>
+        current.height === height && current.width === width
+          ? current
+          : { height, width }
+      );
+    };
+
+    measure();
+
+    return observeResize(label, measure);
   }, [name, statusLabel, clipRect?.width]);
 
   React.useLayoutEffect(() => {
@@ -151,8 +158,6 @@ export function AiCaret({
       presence.selection !== null ||
       syncedCursorActive
     ) {
-      setEditableRect(null);
-
       return undefined;
     }
 
@@ -178,15 +183,15 @@ export function AiCaret({
     const ownerWindow = element.ownerDocument.defaultView ?? window;
 
     measure();
-    const resizeObserver =
-      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-
-    resizeObserver?.observe(element);
+    const stopResize = observeResize(element, measure);
     ownerWindow.addEventListener('resize', measure);
-    ownerWindow.addEventListener('scroll', measure, true);
+    ownerWindow.addEventListener('scroll', measure, {
+      capture: true,
+      passive: true,
+    });
 
     return () => {
-      resizeObserver?.disconnect();
+      stopResize();
       ownerWindow.removeEventListener('resize', measure);
       ownerWindow.removeEventListener('scroll', measure, true);
     };

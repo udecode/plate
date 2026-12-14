@@ -36,6 +36,7 @@ import {
   formatDateChipLabel,
 } from '@/registry/lib/date-reminder';
 import { inlineSuggestionVariants } from '@/registry/lib/inline-suggestion';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   FloatingPopover,
@@ -203,33 +204,46 @@ export function MentionElement(
 
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [chipEl, setChipEl] = React.useState<HTMLElement | null>(null);
-  const [asyncState, setAsyncState] = React.useState<AsyncPreviewState>({
-    status: 'idle',
-  });
+  const [asyncResult, setAsyncResult] = React.useState<{
+    key: string;
+    state: AsyncPreviewState;
+  } | null>(null);
   const requestIdRef = React.useRef(0);
   const loadPreviewRef = React.useRef(loadPreview);
   const previewOpenRef = React.useRef(previewOpen);
+  const asyncKey = `${element.label ?? ''}\0${element.ref}`;
+  const asyncState: AsyncPreviewState =
+    !previewOpen || !loadPreview
+      ? { status: 'idle' }
+      : asyncResult?.key === asyncKey
+        ? asyncResult.state
+        : { status: 'loading' };
 
   React.useLayoutEffect(() => {
     loadPreviewRef.current = loadPreview;
     previewOpenRef.current = previewOpen;
   });
 
+  const handlePreviewOpenChange = React.useCallback((nextOpen: boolean) => {
+    setPreviewOpen(nextOpen);
+    if (!nextOpen) setAsyncResult(null);
+  }, []);
+
   const closePreview = React.useCallback(() => {
-    setPreviewOpen(false);
+    handlePreviewOpenChange(false);
     if (editor.read.view.isReadOnly()) {
       chipEl?.focus({ preventScroll: true });
     } else {
       editor.api.dom.focus();
     }
-  }, [chipEl, editor]);
+  }, [chipEl, editor, handlePreviewOpenChange]);
 
   const onClosePreview = React.useEffectEvent(closePreview);
   const onTogglePreview = React.useEffectEvent(() => {
     if (previewOpenRef.current) {
       closePreview();
     } else {
-      setPreviewOpen(true);
+      handlePreviewOpenChange(true);
     }
   });
 
@@ -254,7 +268,6 @@ export function MentionElement(
   React.useEffect(() => {
     if (!previewOpen || !loadPreviewRef.current) {
       requestIdRef.current += 1;
-      setAsyncState({ status: 'idle' });
 
       return undefined;
     }
@@ -262,8 +275,6 @@ export function MentionElement(
     requestIdRef.current += 1;
     const requestId = requestIdRef.current;
     const controller = new AbortController();
-
-    setAsyncState({ status: 'loading' });
 
     Promise.resolve()
       .then(() =>
@@ -276,22 +287,27 @@ export function MentionElement(
         if (controller.signal.aborted || requestIdRef.current !== requestId) {
           return;
         }
-        if (content === null || content === undefined || content === '') {
-          setAsyncState({ status: 'empty' });
-        } else {
-          setAsyncState({ content, status: 'ready' });
-        }
+        setAsyncResult({
+          key: asyncKey,
+          state:
+            content === null || content === undefined || content === ''
+              ? { status: 'empty' }
+              : { content, status: 'ready' },
+        });
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted || requestIdRef.current !== requestId) {
           return;
         }
-        setAsyncState({
-          error:
-            error instanceof Error && error.message
-              ? error.message
-              : 'Failed to load preview.',
-          status: 'error',
+        setAsyncResult({
+          key: asyncKey,
+          state: {
+            error:
+              error instanceof Error && error.message
+                ? error.message
+                : 'Failed to load preview.',
+            status: 'error',
+          },
         });
       });
 
@@ -299,7 +315,7 @@ export function MentionElement(
       controller.abort();
       requestIdRef.current += 1;
     };
-  }, [element.label, element.ref, previewOpen]);
+  }, [asyncKey, element.label, element.ref, previewOpen]);
 
   const chip = (
     <EditorElement
@@ -365,7 +381,10 @@ export function MentionElement(
     <>
       {chip}
       {previewOpen && chipEl ? (
-        <FloatingPopover open={previewOpen} onOpenChange={setPreviewOpen}>
+        <FloatingPopover
+          open={previewOpen}
+          onOpenChange={handlePreviewOpenChange}
+        >
           <FloatingPopoverAnchor element={chipEl} />
           <FloatingPopoverContent
             align="start"
@@ -537,8 +556,7 @@ export function MentionScrollFade() {
     sync();
     scroller.addEventListener('scroll', sync, { passive: true });
 
-    const resizeObserver = new ResizeObserver(sync);
-    resizeObserver.observe(scroller);
+    const stopResize = observeResize(scroller, sync);
 
     const mutationObserver = new MutationObserver(sync);
     mutationObserver.observe(scroller, {
@@ -549,7 +567,7 @@ export function MentionScrollFade() {
 
     return () => {
       scroller.removeEventListener('scroll', sync);
-      resizeObserver.disconnect();
+      stopResize();
       mutationObserver.disconnect();
     };
   }, []);

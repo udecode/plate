@@ -50,6 +50,7 @@ import {
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
 import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 /** Request payload passed when the user triggers Send on `InkDock`. */
 export type InkSendRequest = Readonly<{
@@ -1948,16 +1949,11 @@ export function InkDock() {
       });
     }
 
-    const ro =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(applyWidth);
-
-    ro?.observe(row);
+    const stopResize = observeResize(row, applyWidth);
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
-      ro?.disconnect();
+      stopResize();
     };
   }, [collapsed, showTools]);
 
@@ -2249,19 +2245,14 @@ export function InkDock() {
 
     if (isRootScroller) window.addEventListener('resize', sync);
 
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
-
-    if (observer) {
-      observer.observe(scroller);
-      if (container && container !== scroller) observer.observe(container);
-      observer.observe(wrapper);
-      if (editable) observer.observe(editable);
-    }
+    const stopResize = observeResize(
+      [scroller, container !== scroller ? container : null, wrapper, editable],
+      sync
+    );
 
     return () => {
       if (isRootScroller) window.removeEventListener('resize', sync);
-      observer?.disconnect();
+      stopResize();
     };
   }, [collapsed, dockVisible, editableRef, showLasso, showTools]);
 

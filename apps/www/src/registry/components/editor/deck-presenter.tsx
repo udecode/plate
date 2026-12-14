@@ -109,6 +109,7 @@ import {
 } from '@/registry/components/editor/export-document-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export const DEFAULT_DECK_PRESENTATION: readonly BasePluginInput[] = [
   ...BaseEditorKit,
@@ -711,8 +712,7 @@ export function createDeckSyncChannel(channelId: string): DeckSyncChannel {
 
   const post = (message: DeckSyncMessage) => {
     try {
-      // BroadcastChannel.postMessage takes one argument (not Window.postMessage).
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel.postMessage takes one argument (not Window.postMessage).
       bc?.postMessage(message);
     } catch {
       // Ignore channel post errors.
@@ -1833,13 +1833,7 @@ export function DeckSlideCanvas({
 
     update();
 
-    if (typeof ResizeObserver === 'undefined') return undefined;
-
-    const observer = new ResizeObserver(update);
-
-    observer.observe(el);
-
-    return () => observer.disconnect();
+    return observeResize(el, update);
   }, [slide.stageSize.height, slide.stageSize.width]);
 
   const autoFitScaleRef = React.useRef(autoFitScale);
@@ -1988,27 +1982,20 @@ export function DeckSlideCanvas({
         ? requestAnimationFrame(runMeasure)
         : null;
 
-    const ro =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(runMeasure)
-        : null;
-
-    ro?.observe(stageEl);
-    ro?.observe(fitEl);
     const liveEditorRoot = fitEl.querySelector<HTMLElement>(
       '[data-deck-live-slide]'
     );
-
-    if (liveEditorRoot) {
-      ro?.observe(liveEditorRoot);
-    }
+    const stopResize = observeResize(
+      [stageEl, fitEl, liveEditorRoot],
+      runMeasure
+    );
 
     return () => {
       active = false;
       if (raf !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(raf);
       }
-      ro?.disconnect();
+      stopResize();
     };
   }, [
     autoFit,

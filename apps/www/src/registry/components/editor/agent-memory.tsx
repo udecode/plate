@@ -129,10 +129,6 @@ const REJECTION_LABELS: Readonly<Record<string, string>> = {
 const focusRing =
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background';
 
-/* ------------------------------------------------------------------------ */
-/* Project workspace shell                                                   */
-/* ------------------------------------------------------------------------ */
-
 export type AgentWorkspaceThreadItem = Readonly<{
   id: string;
   preview?: string;
@@ -602,10 +598,6 @@ function ProjectContextPopover({
     </Popover>
   );
 }
-
-/* ------------------------------------------------------------------------ */
-/* Memory panel                                                              */
-/* ------------------------------------------------------------------------ */
 
 export type MemoryPanelTab = 'active' | 'pending' | 'pinned';
 
@@ -2140,10 +2132,6 @@ function MemoryImportPopover({
     </Popover>
   );
 }
-
-/* ------------------------------------------------------------------------ */
-/* Thread branch tree                                                        */
-/* ------------------------------------------------------------------------ */
 
 export type ThreadBranchForkTarget = Readonly<{
   /** Artifact checkpoint the new branch pins, or `{ kind: 'none' }`. */

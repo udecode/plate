@@ -59,6 +59,7 @@ import {
   TAB_STOP_LABELS,
   updateRulerTabStops,
 } from '@/registry/components/editor/page-ruler-math';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export {
   clampRulerMarginPx,
@@ -231,76 +232,10 @@ function TabStopGlyph({
   );
 }
 
-const rulerResizeListeners = new WeakMap<Element, Set<() => void>>();
-let sharedRulerResizeObserver: ResizeObserver | null = null;
-let sharedRulerResizeCount = 0;
-
 const observeRulerResize = (
   elements: ReadonlyArray<Element | null | undefined>,
   callback: () => void
-): (() => void) => {
-  const targets = [
-    ...new Set(elements.filter((el): el is Element => Boolean(el))),
-  ];
-
-  if (targets.length === 0) return () => {};
-
-  const measureHost = (entries: readonly ResizeObserverEntry[]) => {
-    const callbacks = new Set<() => void>();
-
-    for (const entry of entries) {
-      const listeners = rulerResizeListeners.get(entry.target);
-
-      if (listeners) {
-        for (const listener of listeners) callbacks.add(listener);
-      }
-    }
-    for (const listener of callbacks) listener();
-  };
-
-  const observer =
-    sharedRulerResizeObserver ??
-    (typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(measureHost)
-      : null);
-
-  if (!observer) return () => {};
-  sharedRulerResizeObserver = observer;
-
-  for (const target of targets) {
-    let listeners = rulerResizeListeners.get(target);
-
-    if (!listeners) {
-      listeners = new Set();
-      rulerResizeListeners.set(target, listeners);
-      observer.observe(target);
-      sharedRulerResizeCount += 1;
-    }
-    listeners.add(callback);
-  }
-
-  return () => {
-    for (const target of targets) {
-      const listeners = rulerResizeListeners.get(target);
-
-      if (!listeners) continue;
-      listeners.delete(callback);
-      if (listeners.size === 0) {
-        rulerResizeListeners.delete(target);
-        observer.unobserve(target);
-        sharedRulerResizeCount = Math.max(0, sharedRulerResizeCount - 1);
-      }
-    }
-
-    if (
-      sharedRulerResizeCount === 0 &&
-      sharedRulerResizeObserver === observer
-    ) {
-      observer.disconnect();
-      sharedRulerResizeObserver = null;
-    }
-  };
-};
+): (() => void) => observeResize(new Set(elements), callback);
 
 export function PageRuler({
   className,

@@ -106,7 +106,6 @@ export function createLazyStandardKits<
     fallback: (props: P) => ReactNode
   ) => createLazyElement(load, fallback, lazyLoader);
 
-  // ---- Math ----
   const loadMathModule = createRetryableLoader(
     () => import('@/registry/components/editor/math')
   );
@@ -132,7 +131,6 @@ export function createLazyStandardKits<
     }),
   ];
 
-  // ---- Media ----
   const MediaKit = [
     ImagePlugin.configure({
       component: lazyEl<EditorElementProps<typeof ImagePlugin>>(
@@ -185,7 +183,6 @@ export function createLazyStandardKits<
     }),
   ];
 
-  // ---- Table ----
   const loadTableModule = createRetryableLoader(
     () => import('@/registry/components/editor/table')
   );
@@ -230,7 +227,6 @@ export function createLazyStandardKits<
     }),
   ];
 
-  // ---- Callout, Date, Details ----
   const CalloutKit = [
     CalloutPlugin.configure({
       component: lazyEl<EditorElementProps<typeof CalloutPlugin>>(
@@ -285,7 +281,6 @@ export function createLazyStandardKits<
     }),
   ] as const;
 
-  // ---- Floating Toolbar ----
   const FloatingToolbarGuard = createFloatingToolbarGuard(
     () =>
       import('@/registry/components/editor/floating-toolbar-buttons').then(
@@ -301,7 +296,6 @@ export function createLazyStandardKits<
     }),
   ] as const;
 
-  // ---- Floating Discussion ----
   const loadFloatingDiscussion = createRetryableLoader(
     () => import('@/registry/components/editor/floating-discussion')
   );
@@ -405,7 +399,6 @@ export function createLazyStandardKits<
     }),
   ];
 
-  // ---- Markdown (lazy remark-emoji) ----
   function LazyRemarkEmojiLoader({ children }: WrapRootProps) {
     const editor = useEditor();
 
@@ -460,7 +453,6 @@ export function createLazyStandardKits<
     ),
   ];
 
-  // ---- Emoji ----
   let loadedEmojiData: EmojiDataModule | null = null;
   const loadEmojiData = createRetryableLoader(() =>
     import('@/registry/lib/emoji-data').then((mod) => {
@@ -597,7 +589,6 @@ export function createLazyStandardKits<
     }),
   ];
 
-  // ---- AI Block ----
   const AiBlockRefreshConfigContext = createContext<AiBlockRefreshConfig>({});
 
   function AiBlockRefreshProvider({

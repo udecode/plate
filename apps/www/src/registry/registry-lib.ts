@@ -91,6 +91,19 @@ export const registryLib: Registry['items'] = [
   {
     dependencies: [],
     description:
+      'Shared per-window ResizeObserver pool for copied editor components.',
+    files: [
+      {
+        path: 'lib/resize-observer.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'resize-observer',
+    type: 'registry:lib',
+  },
+  {
+    dependencies: [],
+    description:
       'Spoken editorial feedback clause parser, word timing helper, and fuzzy span matcher.',
     files: [
       {

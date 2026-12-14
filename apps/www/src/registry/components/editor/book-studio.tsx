@@ -128,6 +128,7 @@ import {
 } from '@/registry/components/editor/book-studio-model';
 import { EditorContainer } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export {
   BOOK_3D_PERSPECTIVE_PX,
@@ -609,12 +610,9 @@ function BookReader({
           ? prev
           : { height: element.clientHeight, width: element.clientWidth }
       );
-    const observer = new ResizeObserver(update);
-
-    observer.observe(element);
     update();
 
-    return () => observer.disconnect();
+    return observeResize(element, update);
   }, []);
 
   const prevPagedRef = React.useRef(paged);
@@ -812,11 +810,17 @@ function BookReader({
       before.total === pageCount ||
       before.total <= 1
     ) {
-      return;
+      return undefined;
     }
-    setPulse({ from: before.total, to: pageCount });
-    window.clearTimeout(pulseTimerRef.current);
-    pulseTimerRef.current = window.setTimeout(() => setPulse(null), 2200);
+
+    const nextPulse = { from: before.total, to: pageCount };
+    const frame = window.requestAnimationFrame(() => {
+      setPulse(nextPulse);
+      window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = window.setTimeout(() => setPulse(null), 2200);
+    });
+
+    return () => window.cancelAnimationFrame(frame);
   }, [activePage, canUndo, loading, pageCount]);
 
   const startTurn = (

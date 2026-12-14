@@ -109,6 +109,7 @@ import {
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
 import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
+import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
 
 import {
   ColorDropdownMenuItems,
@@ -2288,7 +2289,7 @@ function useTableScrollIndicators(editor: Editor) {
     const root = editor.api.dom.root();
 
     if (!root) return undefined;
-    const resizeObserver = new ResizeObserver(() => sync());
+    const resizeObserver = createSharedResizeObserver(() => sync());
     const observed = new Set<Element>();
     let frame = 0;
 

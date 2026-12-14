@@ -50,6 +50,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 /** Design records keyed by target id, as `artifactDesignState` holds them. */
 export type ArtifactDesignState = Readonly<
@@ -1045,13 +1046,12 @@ export function ArtifactPinOverlay({
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(measure);
     };
-    const resize = new ResizeObserver(schedule);
+    const stopResize = observeResize(
+      [frame, ...frame.querySelectorAll(TARGET_SELECTOR)],
+      schedule
+    );
     const mutation = new MutationObserver(schedule);
 
-    resize.observe(frame);
-    for (const element of frame.querySelectorAll(TARGET_SELECTOR)) {
-      resize.observe(element);
-    }
     mutation.observe(frame, {
       attributeFilter: ['class', 'hidden', 'style'],
       attributes: true,
@@ -1068,7 +1068,7 @@ export function ArtifactPinOverlay({
 
     return () => {
       cancelAnimationFrame(raf);
-      resize.disconnect();
+      stopResize();
       mutation.disconnect();
       frame.removeEventListener('scroll', schedule, { capture: true });
       frame.removeEventListener('transitionend', schedule);

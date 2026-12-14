@@ -249,7 +249,7 @@ export function FixedToolbar({
     };
     doc.addEventListener('focusin', reset, true);
     doc.addEventListener('pointerdown', reset, true);
-    doc.addEventListener('touchstart', reset, true);
+    doc.addEventListener('touchstart', reset, { capture: true, passive: true });
 
     return () => {
       doc.removeEventListener('focusin', reset, true);

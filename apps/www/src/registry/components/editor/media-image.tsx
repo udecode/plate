@@ -26,6 +26,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { Caption, getMediaTextAlign } from './caption';
 import {
@@ -266,7 +267,7 @@ const createEditableWidthStore = (
 
       update();
 
-      if (!enabled || typeof ResizeObserver === 'undefined') {
+      if (!enabled) {
         return () => {};
       }
 
@@ -274,13 +275,7 @@ const createEditableWidthStore = (
 
       if (!editable) return () => {};
 
-      const observer = new ResizeObserver(update);
-
-      observer.observe(editable);
-
-      return () => {
-        observer.disconnect();
-      };
+      return observeResize(editable, update);
     },
   };
 };

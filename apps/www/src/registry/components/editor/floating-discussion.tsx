@@ -54,6 +54,11 @@ import {
   resolveFloatingDiscussionColumn,
   resolveFloatingDiscussionZoom,
 } from '@/registry/components/editor/floating-discussion-layout';
+import {
+  createSharedResizeObserver,
+  observeResize,
+  type SharedResizeObserverHandle,
+} from '@/registry/lib/resize-observer';
 
 const PAGED_GAP = 16;
 const PAGED_MIN_TOP = 12;
@@ -220,11 +225,12 @@ const useMarginColumn = (
         },
       });
     };
-    const observer = new ResizeObserver(schedule);
+    const stopResize = observeResize(
+      [editable, container !== editable ? container : null],
+      schedule
+    );
     const attrObserver = new MutationObserver(schedule);
 
-    observer.observe(editable);
-    if (container && container !== editable) observer.observe(container);
     attrObserver.observe(editable, {
       attributeFilter: ['data-editor-paged', 'data-editor-paged-id'],
       attributes: true,
@@ -239,7 +245,7 @@ const useMarginColumn = (
 
     return () => {
       cancel?.();
-      observer.disconnect();
+      stopResize();
       attrObserver.disconnect();
     };
     // A reserved margin moves the page before the observer hears it, so the
@@ -414,9 +420,12 @@ function FloatingCard({
   const [placed, setPlaced] = React.useState(false);
 
   React.useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect, react-doctor/no-adjust-state-on-prop-change -- enable CSS transition only after initial anchor paint
-    if (top !== undefined) setPlaced(true);
-  }, [top]);
+    if (top === undefined || placed) return undefined;
+
+    const frame = requestAnimationFrame(() => setPlaced(true));
+
+    return () => cancelAnimationFrame(frame);
+  }, [placed, top]);
 
   return (
     <div
@@ -476,7 +485,7 @@ function FloatingColumn({
     () => new Map()
   );
   const [columnHeight, setColumnHeight] = React.useState(0);
-  const observerRef = React.useRef<ResizeObserver | null>(null);
+  const observerRef = React.useRef<SharedResizeObserverHandle | null>(null);
   // The editor focuses only on its first autoFocus, so each new comment gets
   // a fresh composer, mounted with focus once its card sits at the selection.
   const [placedPending, setPlacedPending] =
@@ -597,7 +606,7 @@ function FloatingColumn({
     );
     const view = editable?.ownerDocument.defaultView;
     const layout = () => layoutRef.current();
-    const observer = new ResizeObserver(layout);
+    const observer = createSharedResizeObserver(layout);
     const zoomObserver = new MutationObserver(layout);
 
     observerRef.current = observer;

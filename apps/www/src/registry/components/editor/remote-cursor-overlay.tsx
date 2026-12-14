@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { useUser } from '@/registry/components/editor/user-directory';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 type CursorEditor = Parameters<typeof useSyncRemoteCursor>[1];
 
@@ -169,15 +170,21 @@ function RemoteCursor({
   React.useLayoutEffect(() => {
     const label = labelRef.current;
 
-    if (!label) return;
+    if (!label) return undefined;
 
-    const { height, width } = label.getBoundingClientRect();
+    const measure = () => {
+      const { height, width } = label.getBoundingClientRect();
 
-    setLabelSize((current) =>
-      current.height === height && current.width === width
-        ? current
-        : { height, width }
-    );
+      setLabelSize((current) =>
+        current.height === height && current.width === width
+          ? current
+          : { height, width }
+      );
+    };
+
+    measure();
+
+    return observeResize(label, measure);
   }, [name, user?.avatarUrl, clipRect?.width, isAI, statusLabel]);
 
   if (!cursor || !clipRect || !geometry?.focusRect) return null;
@@ -410,9 +417,6 @@ export function RemoteCursorOverlay({
     const element = editableRef.current;
 
     if (!element || peerIds.length === 0) {
-      setPortalTarget(null);
-      setEditableRect(null);
-
       return undefined;
     }
 
@@ -443,10 +447,7 @@ export function RemoteCursorOverlay({
     };
 
     measure();
-    const resizeObserver =
-      typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-
-    resizeObserver?.observe(element);
+    const stopResize = observeResize(element, measure);
 
     // Ancestor transforms (such as zoom wrappers) trap `position: fixed` without resizing `element`.
     const mutationObserver =
@@ -470,10 +471,13 @@ export function RemoteCursorOverlay({
     }
 
     window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
+    window.addEventListener('scroll', measure, {
+      capture: true,
+      passive: true,
+    });
 
     return () => {
-      resizeObserver?.disconnect();
+      stopResize();
       mutationObserver?.disconnect();
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
@@ -513,5 +517,9 @@ export function RemoteCursorOverlay({
     </div>
   );
 
-  return portalTarget ? createPortal(overlay, portalTarget) : overlay;
+  const activePortalTarget = peerIds.length > 0 ? portalTarget : null;
+
+  return activePortalTarget
+    ? createPortal(overlay, activePortalTarget)
+    : overlay;
 }

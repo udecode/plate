@@ -36,6 +36,9 @@ import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
 
 import { type RankedOption, rankOptions } from './rank-options';
 
+const noopPortalSubscribe = () => () => {};
+const getServerPortalRoot = () => null;
+
 type AnchorRectCache = {
   editable: HTMLDivElement | null;
   key: string;
@@ -1053,15 +1056,14 @@ const InlineComboboxContent = ({
   const side = resolvedPlacement.split('-')[0];
 
   const portalRootOverride = React.useContext(InlineComboboxPortalRootContext);
-  const [portalRoot, setPortalRoot] = React.useState<
-    Element | DocumentFragment | null
-  >(null);
-
-  React.useLayoutEffect(() => {
-    const nextRoot = resolveOverlayPortalContainer(editableRef.current);
-
-    setPortalRoot((prev) => (prev === nextRoot ? prev : nextRoot));
-  }, [editableRef, open]);
+  const portalRoot = React.useSyncExternalStore(
+    noopPortalSubscribe,
+    () =>
+      resolveOverlayPortalContainer(
+        editableRef.current ?? editor.api.dom.editable()
+      ),
+    getServerPortalRoot
+  );
 
   const effectivePortalRoot =
     portalRootOverride === undefined ? portalRoot : portalRootOverride;

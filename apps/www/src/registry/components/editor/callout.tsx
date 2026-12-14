@@ -40,6 +40,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { EmojiPicker } from './emoji-picker';
 import {
@@ -317,13 +318,7 @@ function useCalloutFirstLineAlign(
 
     alignCalloutIcon(body, icon);
 
-    if (typeof ResizeObserver === 'undefined') return undefined;
-
-    const observer = new ResizeObserver(() => alignCalloutIcon(body, icon));
-
-    observer.observe(body);
-
-    return () => observer.disconnect();
+    return observeResize(body, () => alignCalloutIcon(body, icon));
   }, []);
 
   React.useLayoutEffect(() => {

@@ -26,6 +26,7 @@ import {
   DEFAULT_COMMENT_REACTIONS,
 } from '@/registry/components/editor/comment-reactions';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export type CommentThreadReaction = Readonly<{
   count: number;
@@ -163,15 +164,13 @@ function useBottomPin(count: number) {
     };
 
     // The composer may mount lazily and grow; both boxes can move the bottom.
-    const resize = new ResizeObserver(() => pin(false));
-    resize.observe(scroller);
-    resize.observe(content);
+    const stopResize = observeResize([scroller, content], () => pin(false));
     scroller.addEventListener('scroll', onScroll, { passive: true });
     pinRef.current = pin;
     pin(true);
 
     return () => {
-      resize.disconnect();
+      stopResize();
       scroller.removeEventListener('scroll', onScroll);
     };
   }, []);

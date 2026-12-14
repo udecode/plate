@@ -1,16 +1,5 @@
 {
-  "plate/client-passive-event-listeners": {
-    "apps/www/src/registry/components/editor/fixed-toolbar.tsx": [
-      "doc.addEventListener('touchstart', reset, true);"
-    ],
-    "apps/www/src/registry/components/editor/floating-popover.tsx": [
-      "doc.addEventListener('touchmove', onTouchMove, true);",
-      "doc.addEventListener('touchstart', onTouchStart);"
-    ],
-    "apps/www/src/registry/components/editor/toolbar-overlay.tsx": [
-      "doc.addEventListener('touchmove', onTouchMove, true);"
-    ]
-  },
+  "plate/client-passive-event-listeners": {},
   "plate/editable-own-dom-tree": {
     "packages/plitejs/src/react/editable/android-composition.ts": [
       "const root = ReactEditor.editable(editor);",
@@ -132,10 +121,6 @@
   "plate/effect-observer-needs-disconnect": {},
   "plate/effect-raf-loop-needs-cancel": {},
   "plate/js-hoist-intl": {
-    "apps/www/src/registry/examples/values/field-submit-value.ts": [
-      "return new Intl.DateTimeFormat(locale, {",
-      "return new Intl.NumberFormat(lease.locale, {"
-    ],
     "packages/plitejs/src/workspace/query/fts-text.ts": [
       "const seg = new Intl.Segmenter(locale, { granularity: 'word' });"
     ]
@@ -301,28 +286,6 @@
   },
   "plate/no-list-landing-copy": {},
   "plate/no-low-value-comments": {
-    "apps/www/src/lib/toc.ts": [
-      "// Helper function to flatten nested items into flat structure with depth"
-    ],
-    "apps/www/src/registry/components/editor/agent-memory.tsx": [
-      "/* ------------------------------------------------------------------------ */",
-      "/* ------------------------------------------------------------------------ */",
-      "/* ------------------------------------------------------------------------ */",
-      "/* ------------------------------------------------------------------------ */",
-      "/* ------------------------------------------------------------------------ */",
-      "/* ------------------------------------------------------------------------ */"
-    ],
-    "apps/www/src/registry/components/editor/lazy-editor-kits.tsx": [
-      "// ---- AI Block ----",
-      "// ---- Callout, Date, Details ----",
-      "// ---- Emoji ----",
-      "// ---- Floating Discussion ----",
-      "// ---- Floating Toolbar ----",
-      "// ---- Markdown (lazy remark-emoji) ----",
-      "// ---- Math ----",
-      "// ---- Media ----",
-      "// ---- Table ----"
-    ],
     "packages/platejs/src/features/database/records/autofill/autofill-01.ts": [
       "// --- Auto-increment ID columns ---"
     ],
@@ -553,85 +516,8 @@
       "const observer = new ResizeObserver(update);",
       "const observer = new ResizeObserver(update);"
     ],
-    "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx": [
-      "const resize = new ResizeObserver(pin);"
-    ],
-    "apps/www/src/registry/components/editor/agent-canvas.tsx": [
-      "const observer = new ResizeObserver(([entry]) => {"
-    ],
-    "apps/www/src/registry/components/editor/ai-caret.tsx": [
-      "typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;"
-    ],
-    "apps/www/src/registry/components/editor/artifact-ux.tsx": [
-      "const resize = new ResizeObserver(schedule);"
-    ],
-    "apps/www/src/registry/components/editor/board.tsx": [
-      "const observer = new ResizeObserver(closeIfWide);"
-    ],
-    "apps/www/src/registry/components/editor/book-studio.tsx": [
-      "const observer = new ResizeObserver(update);"
-    ],
-    "apps/www/src/registry/components/editor/bookmark-toolbar-button.tsx": [
-      "? new ResizeObserver(scheduleMeasure)"
-    ],
-    "apps/www/src/registry/components/editor/callout.tsx": [
-      "const observer = new ResizeObserver(() => alignCalloutIcon(body, icon));"
-    ],
-    "apps/www/src/registry/components/editor/citation.tsx": [
-      "const observer = new ResizeObserver(() => recomputePositions());"
-    ],
-    "apps/www/src/registry/components/editor/comment-thread.tsx": [
-      "const resize = new ResizeObserver(() => pin(false));"
-    ],
     "apps/www/src/registry/components/editor/database-views.tsx": [
       "const observer = new ResizeObserver(([entry]) => {"
-    ],
-    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
-      "? new ResizeObserver(runMeasure)",
-      "const observer = new ResizeObserver(update);"
-    ],
-    "apps/www/src/registry/components/editor/details.tsx": [
-      "const observer = new ResizeObserver(place);"
-    ],
-    "apps/www/src/registry/components/editor/diff.tsx": [
-      "const observer = new ResizeObserver(() => {"
-    ],
-    "apps/www/src/registry/components/editor/dnd.tsx": [
-      "? new ResizeObserver(syncPosition)"
-    ],
-    "apps/www/src/registry/components/editor/find.tsx": [
-      "? new ResizeObserver(syncHeight)",
-      "resizeObserver = new ResizeObserver(sync);"
-    ],
-    "apps/www/src/registry/components/editor/floating-discussion.tsx": [
-      "const observer = new ResizeObserver(layout);",
-      "const observer = new ResizeObserver(schedule);"
-    ],
-    "apps/www/src/registry/components/editor/ink-dock.tsx": [
-      ": new ResizeObserver(applyWidth);",
-      "typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);"
-    ],
-    "apps/www/src/registry/components/editor/live-block.tsx": [
-      "const observer = new ResizeObserver(update);",
-      "const observer = new ResizeObserver(update);"
-    ],
-    "apps/www/src/registry/components/editor/media-image.tsx": [
-      "const observer = new ResizeObserver(update);"
-    ],
-    "apps/www/src/registry/components/editor/mention.tsx": [
-      "const resizeObserver = new ResizeObserver(sync);"
-    ],
-    "apps/www/src/registry/components/editor/page-ruler.tsx": [
-      "? new ResizeObserver(measureHost)"
-    ],
-    "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx": [
-      "typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;"
-    ],
-    "apps/www/src/registry/components/editor/table.tsx": [
-      "const resizeObserver = new ResizeObserver(() => sync());"
-    ],
-    "apps/www/src/registry/components/editor/toc.tsx": [
-      "const observer = new ResizeObserver(measure);"
     ],
     "packages/platejs/src/pagination/react/PaginationPlugin.tsx": [
       "const observer = new ResizeObserver(update);",
@@ -739,39 +625,6 @@
   "plate/no-ts-suppression": {},
   "plate/no-unjustified-prevent-default": {},
   "plate/no-unreasoned-state-sync": {
-    "apps/www/src/registry/components/editor/ai-caret.tsx": [
-      "setEditableRect(null);",
-      "setLabelSize((current) =>"
-    ],
-    "apps/www/src/registry/components/editor/book-studio.tsx": [
-      "setPulse({ from: before.total, to: pageCount });"
-    ],
-    "apps/www/src/registry/components/editor/diff.tsx": [
-      "setHunks((current) =>"
-    ],
-    "apps/www/src/registry/components/editor/find.tsx": [
-      "setPortalState(null);"
-    ],
-    "apps/www/src/registry/components/editor/floating-discussion.tsx": [
-      "if (top !== undefined) setPlaced(true);"
-    ],
-    "apps/www/src/registry/components/editor/floating-popover.tsx": [
-      "setHostRoot(resolveOverlayPortalContainer(hostRef.current));"
-    ],
-    "apps/www/src/registry/components/editor/inline-combobox.tsx": [
-      "setPortalRoot((prev) => (prev === nextRoot ? prev : nextRoot));"
-    ],
-    "apps/www/src/registry/components/editor/mention.tsx": [
-      "setAsyncState({ status: 'idle' });"
-    ],
-    "apps/www/src/registry/components/editor/remote-cursor-overlay.tsx": [
-      "setLabelSize((current) =>",
-      "setPortalTarget(null);"
-    ],
-    "apps/www/src/registry/components/editor/slash.tsx": [
-      "setHint(null);",
-      "setRefused("
-    ],
     "packages/platejs/src/react/components/NodeSelection.tsx": [
       "setTargetRevision((revision) => revision + 1);"
     ],
@@ -785,24 +638,11 @@
       "setMountedHost(currentHost);"
     ]
   },
-  "plate/no-unscoped-has": {
-    "apps/www/src/registry/components/editor/book-studio.tsx": [
-      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:block',",
-      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:clear-both',",
-      "'[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:h-1.5',",
-      "\"[&_[data-editor-node=text][data-editor-authored-kind~=delete]:has(+[data-editor-node=text][data-editor-authored-kind~=insert])]:after:content-['']\","
-    ],
-    "apps/www/src/registry/components/editor/column.tsx": [
-      "'[:root:has([data-editor-dragging])_&]:pointer-events-none'"
-    ]
-  },
+  "plate/no-unscoped-has": {},
   "plate/no-wall-clock-bound": {},
   "plate/require-suppression-reason": {
     "apps/www/src/registry/components/editor/agent-chat.tsx": [
       "// eslint-disable-next-line @next/next/no-img-element"
-    ],
-    "apps/www/src/registry/components/editor/deck-presenter.tsx": [
-      "// oxlint-disable-next-line unicorn/require-post-message-target-origin"
     ],
     "packages/platejs/src/docx/internal/xmlWriter.ts": [
       "// eslint-disable-next-line no-control-regex"

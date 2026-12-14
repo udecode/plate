@@ -76,6 +76,7 @@ import {
   type ShortcutKeys,
   useFormatShortcut,
 } from '@/registry/hooks/use-shortcut-props';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export {
   BLOCK_LINK_KEYS,
@@ -1934,15 +1935,7 @@ function DndBlockGutterOverlay({
 
     const blockEl = findBlockElement(editable, nodeKey);
     const win = editable.ownerDocument.defaultView;
-    const resizeObserver =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(syncPosition)
-        : null;
-
-    if (resizeObserver) {
-      resizeObserver.observe(editable);
-      if (blockEl) resizeObserver.observe(blockEl);
-    }
+    const stopResize = observeResize([editable, blockEl], syncPosition);
 
     const mutationObserver =
       typeof MutationObserver === 'function' && blockEl
@@ -1965,7 +1958,7 @@ function DndBlockGutterOverlay({
     editable.addEventListener('scroll', syncPosition, true);
 
     return () => {
-      resizeObserver?.disconnect();
+      stopResize();
       mutationObserver?.disconnect();
       win?.removeEventListener('resize', syncPosition);
       editable.removeEventListener('scroll', syncPosition, true);

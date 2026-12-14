@@ -60,6 +60,7 @@ import {
   useInlineComboboxQuery,
 } from '@/registry/components/editor/inline-combobox';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   BaseCitationPlugin,
@@ -758,10 +759,8 @@ export function TufteSidenoteLayout({
     if (!enabled) return undefined;
     recomputePositions();
     const container = containerRef.current;
-    if (!container || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => recomputePositions());
-    observer.observe(container);
-    return () => observer.disconnect();
+    if (!container) return undefined;
+    return observeResize(container, () => recomputePositions());
   }, [editingRef, enabled, recomputePositions]);
 
   return (

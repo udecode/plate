@@ -103,6 +103,7 @@ import {
   readBoardAsMermaid,
   syncDiagramToBoard,
 } from '@/registry/components/editor/code-block-diagram';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   applySafeLiveBlockSpecPatches,
@@ -741,7 +742,7 @@ function LiveBlockChart({
 
   React.useEffect(() => {
     const node = containerRef.current;
-    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    if (!node) return undefined;
 
     const update = () => {
       const next = Math.round(node.clientWidth);
@@ -749,10 +750,7 @@ function LiveBlockChart({
     };
 
     update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-
-    return () => observer.disconnect();
+    return observeResize(node, update);
   }, []);
 
   const projection = React.useMemo(
@@ -958,7 +956,7 @@ function LiveBlockDiagram({
 
   React.useEffect(() => {
     const node = containerRef.current;
-    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    if (!node) return undefined;
 
     const update = () => {
       const next = Math.round(node.clientWidth);
@@ -966,10 +964,7 @@ function LiveBlockDiagram({
     };
 
     update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-
-    return () => observer.disconnect();
+    return observeResize(node, update);
   }, []);
 
   const isNarrow = measuredWidth !== null && measuredWidth < 480;

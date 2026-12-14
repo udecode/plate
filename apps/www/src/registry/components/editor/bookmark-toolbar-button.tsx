@@ -34,6 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const stripLeadingHash = (value: string) => {
   const trimmed = value.trim();
@@ -255,12 +256,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
     measure();
 
-    const resizeObserver =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(scheduleMeasure)
-        : null;
-
-    resizeObserver?.observe(editable);
+    const stopResize = observeResize(editable, scheduleMeasure);
 
     const mutationObserver =
       typeof MutationObserver === 'function'
@@ -276,7 +272,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
     return () => {
       if (frameId !== 0) cancelAnimationFrame(frameId);
-      resizeObserver?.disconnect();
+      stopResize();
       mutationObserver?.disconnect();
       window.removeEventListener('resize', scheduleMeasure);
     };

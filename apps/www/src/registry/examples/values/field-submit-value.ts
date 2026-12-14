@@ -704,6 +704,41 @@ const refusalIssue = (
   };
 };
 
+const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const currencyFormatterCache = new Map<string, Intl.NumberFormat>();
+
+const getDateFormatter = (locale: string) => {
+  let formatter = dateFormatterCache.get(locale);
+
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+      year: 'numeric',
+    });
+    dateFormatterCache.set(locale, formatter);
+  }
+
+  return formatter;
+};
+
+const getCurrencyFormatter = (locale: string, currency: string) => {
+  const key = `${locale}\0${currency}`;
+  let formatter = currencyFormatterCache.get(key);
+
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      currency,
+      maximumFractionDigits: 0,
+      style: 'currency',
+    });
+    currencyFormatterCache.set(key, formatter);
+  }
+
+  return formatter;
+};
+
 const formatIsoDate = (iso: string, locale: string) => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(iso);
 
@@ -713,12 +748,7 @@ const formatIsoDate = (iso: string, locale: string) => {
     Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
   );
 
-  return new Intl.DateTimeFormat(locale, {
-    day: 'numeric',
-    month: 'long',
-    timeZone: 'UTC',
-    year: 'numeric',
-  }).format(date);
+  return getDateFormatter(locale).format(date);
 };
 
 export const formatFieldDisplayValue = (
@@ -733,11 +763,7 @@ export const formatFieldDisplayValue = (
     return value.length > 0 ? value.map(optionLabel).join(', ') : undefined;
   }
   if (typeof value === 'number') {
-    return new Intl.NumberFormat(lease.locale, {
-      currency: lease.currency,
-      maximumFractionDigits: 0,
-      style: 'currency',
-    }).format(value);
+    return getCurrencyFormatter(lease.locale, lease.currency).format(value);
   }
   if (typeof value === 'string' && value.trim()) {
     if (node.kind === 'date') return formatIsoDate(value, lease.locale);

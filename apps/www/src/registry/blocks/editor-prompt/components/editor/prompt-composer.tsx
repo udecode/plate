@@ -55,6 +55,7 @@ import {
   PromptQueueRail,
   usePromptQueue,
 } from '@/registry/components/editor/prompt-queue';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const LARGE_PASTE_CHARS = 2000;
 const LARGE_PASTE_LINES = 20;
@@ -470,11 +471,8 @@ export function PromptComposer({
       setCanScrollUp(scroller.scrollTop > 4);
     };
 
-    const resize = new ResizeObserver(pin);
-
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    resize.observe(scroller);
-    resize.observe(list);
+    const stopResize = observeResize([scroller, list], pin);
     pin();
 
     const rafId = window.requestAnimationFrame(pin);
@@ -483,7 +481,7 @@ export function PromptComposer({
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
-      resize.disconnect();
+      stopResize();
       scroller.removeEventListener('scroll', onScroll);
     };
   }, []);

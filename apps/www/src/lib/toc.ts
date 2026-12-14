@@ -34,7 +34,6 @@ export type FlatTocItem = {
   url: string;
 };
 
-// Helper function to flatten nested items into flat structure with depth
 function flattenItems(items: Item[], depth = 2): FlatTocItem[] {
   const flattened: FlatTocItem[] = [];
 

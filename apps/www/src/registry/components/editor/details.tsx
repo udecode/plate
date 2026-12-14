@@ -14,6 +14,7 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { headingVariants } from '@/registry/components/editor/heading';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 export function DetailsElement(
   props: EditorElementProps<typeof DetailsPlugin>
@@ -120,11 +121,7 @@ function useToggleOnFirstLine() {
 
     place();
 
-    const observer = new ResizeObserver(place);
-
-    observer.observe(title);
-
-    return () => observer.disconnect();
+    return observeResize(title, place);
   }, []);
 
   return { titleRef, toggleRef };

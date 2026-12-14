@@ -927,7 +927,10 @@ export function useToolbarTouchDismiss(
         stop();
       };
 
-      doc.addEventListener('touchmove', onTouchMove, true);
+      doc.addEventListener('touchmove', onTouchMove, {
+        capture: true,
+        passive: true,
+      });
       doc.addEventListener('touchend', onTouchEnd, true);
       doc.addEventListener('touchcancel', onTouchCancel, true);
       toolbar.addEventListener('scroll', onScroll, { passive: true });

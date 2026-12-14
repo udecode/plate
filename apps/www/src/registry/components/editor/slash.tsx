@@ -2071,8 +2071,6 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
     const view = editable?.ownerDocument.defaultView;
 
     if (!range || !editable || !view) {
-      setHint(null);
-
       return undefined;
     }
 
@@ -2127,7 +2125,7 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
     };
   }, [editableRef, editor, empty, range]);
 
-  if (!hint) return null;
+  if (!range || !hint) return null;
 
   return createPortal(
     <span
@@ -2237,7 +2235,7 @@ function SlashComboboxContentView({
       previous.hasUploadHandler === hasUploadHandler &&
       previous.uploadRules === uploadRules
     ) {
-      return;
+      return undefined;
     }
 
     previousRefusalInputsRef.current = {
@@ -2246,9 +2244,23 @@ function SlashComboboxContentView({
       hasUploadHandler,
       uploadRules,
     };
-    setRefused(
-      computeRefusedSlashLabels(allGroups, editor, initialMatchRangeRef.current)
-    );
+
+    let cancelled = false;
+
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setRefused(
+        computeRefusedSlashLabels(
+          allGroups,
+          editor,
+          initialMatchRangeRef.current
+        )
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [allGroups, editor, hasUploadHandler, uploadRules]);
   const availableGroups = React.useMemo(
     () =>

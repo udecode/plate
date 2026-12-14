@@ -48,6 +48,7 @@ import {
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
 import { useShortcutProps } from '@/registry/hooks/use-shortcut-props';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 /**
  * What `openFind` puts in the bar: a query to search, whether to show Replace,
@@ -542,8 +543,6 @@ const useFindPortalOverlay = (
     const element = editableRef.current;
 
     if (!element || !enabled) {
-      setPortalState(null);
-
       return undefined;
     }
 
@@ -551,7 +550,7 @@ const useFindPortalOverlay = (
     const doc = activeElement.ownerDocument;
     const view = doc.defaultView;
     let listening = false;
-    let resizeObserver: ResizeObserver | null = null;
+    let stopResize: (() => void) | null = null;
     let observedTrap: HTMLElement | null = null;
 
     const detachViewportListeners = () => {
@@ -562,8 +561,8 @@ const useFindPortalOverlay = (
     };
 
     const disconnectResize = () => {
-      resizeObserver?.disconnect();
-      resizeObserver = null;
+      stopResize?.();
+      stopResize = null;
       observedTrap = null;
     };
 
@@ -571,20 +570,20 @@ const useFindPortalOverlay = (
       if (observedTrap === trap) return;
       disconnectResize();
       observedTrap = trap;
-      if (typeof ResizeObserver !== 'function') return;
 
-      resizeObserver = new ResizeObserver(sync);
-      resizeObserver.observe(activeElement);
-      resizeObserver.observe(trap);
+      const targets: Element[] = [activeElement, trap];
+
       for (
         let parent = trap.parentElement;
         parent && parent !== doc.body && parent !== doc.documentElement;
         parent = parent.parentElement
       ) {
         if (isOverflowClipped(parent)) {
-          resizeObserver.observe(parent);
+          targets.push(parent);
         }
       }
+
+      stopResize = observeResize(targets, sync);
     };
 
     function sync() {
@@ -654,7 +653,7 @@ const useFindPortalOverlay = (
     };
   }, [editableRef, enabled]);
 
-  return portalState;
+  return enabled ? portalState : null;
 };
 
 function FindRoot({ children, editableRef }: WrapRootProps) {
@@ -1292,14 +1291,8 @@ function FindBar({
     };
 
     syncHeight();
-    const observer =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(syncHeight)
-        : null;
 
-    observer?.observe(bar);
-
-    return () => observer?.disconnect();
+    return observeResize(bar, syncHeight);
   }, [isPortaled, onHeightChange, showReplace]);
 
   React.useEffect(() => {

@@ -60,6 +60,7 @@ type FloatingPopoverContextValue = {
   contentCallbacksRef: React.RefObject<FloatingContentCallbacks>;
   escapeHandlerRef: React.RefObject<((event: KeyboardEvent) => void) | null>;
   floatingRef: React.RefObject<HTMLDivElement | null>;
+  hostElement: Element | null;
   hostRef: React.RefObject<Element | null>;
   open: boolean;
   pinned: boolean;
@@ -232,6 +233,7 @@ export function FloatingPopover({
   const [anchor, setAnchor] = React.useState<FloatingAnchorTarget>(null);
   const [floatingElement, setFloatingElement] =
     React.useState<HTMLDivElement | null>(null);
+  const [hostElement, setHostElement] = React.useState<Element | null>(null);
   const floatingRef = React.useRef<HTMLDivElement | null>(null);
   const hostRef = React.useRef<Element | null>(null);
   const contentCallbacksRef = React.useRef<FloatingContentCallbacks>({});
@@ -274,6 +276,7 @@ export function FloatingPopover({
 
   const setHost = React.useCallback((host: Element | null) => {
     hostRef.current = host;
+    setHostElement(host);
   }, []);
 
   const setOpen = React.useCallback(
@@ -618,8 +621,11 @@ export function FloatingPopover({
     escapeHandlerRef.current = onKeyDown;
     // Bubble phase lets React capture handlers mark portaled descendants first.
     doc.addEventListener('pointerdown', onPointerDown);
-    doc.addEventListener('touchstart', onTouchStart);
-    doc.addEventListener('touchmove', onTouchMove, true);
+    doc.addEventListener('touchstart', onTouchStart, { passive: true });
+    doc.addEventListener('touchmove', onTouchMove, {
+      capture: true,
+      passive: true,
+    });
     doc.addEventListener('touchend', onTouchEnd, true);
     doc.addEventListener('touchcancel', onTouchCancel, true);
     keyTarget.addEventListener('keydown', onKeyDown as EventListener);
@@ -699,6 +705,7 @@ export function FloatingPopover({
       contentCallbacksRef,
       escapeHandlerRef,
       floatingRef,
+      hostElement,
       hostRef,
       open: resolvedOpen,
       pinned,
@@ -710,6 +717,7 @@ export function FloatingPopover({
     }),
     [
       anchor,
+      hostElement,
       pinned,
       reactTreeHandlers,
       resolvedOpen,
@@ -996,6 +1004,7 @@ export function FloatingPopoverContent({
   const {
     anchor,
     contentCallbacksRef,
+    hostElement,
     hostRef,
     open,
     pinned,
@@ -1184,20 +1193,10 @@ export function FloatingPopoverContent({
     };
   }, [anchor, anchorHidden, hostRef, isPositioned, open, pinned, update]);
 
-  const [hostRoot, setHostRoot] = React.useState<
-    Element | DocumentFragment | null
-  >(null);
-  const [hostLayer, setHostLayer] = React.useState<
-    'none' | 'popover' | 'top-layer'
-  >('none');
-
-  React.useLayoutEffect(() => {
-    setHostRoot(resolveOverlayPortalContainer(hostRef.current));
-    setHostLayer(
-      getAnchorOverlayLayer(resolveAnchorElement(anchor, hostRef.current))
-    );
-  }, [anchor, hostRef, open]);
-
+  const hostRoot = resolveOverlayPortalContainer(hostElement);
+  const hostLayer = getAnchorOverlayLayer(
+    resolveAnchorElement(anchor, hostElement)
+  );
   const anchorLayer = getAnchorOverlayLayer(resolveAnchorElement(anchor, null));
   const overlayLayer = anchorLayer !== 'none' ? anchorLayer : hostLayer;
   const useTopLayer = overlayLayer === 'top-layer';

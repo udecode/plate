@@ -27,6 +27,7 @@ import {
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const tocIndentVariants = cva(
   'group/toc-item relative flex items-center gap-0.5',
@@ -537,12 +538,9 @@ export function TocSidebar({
       setHasGutter(
         Number.parseFloat(getComputedStyle(editable).paddingLeft) >= 48
       );
-    const observer = new ResizeObserver(measure);
-
-    observer.observe(editable);
     measure();
 
-    return () => observer.disconnect();
+    return observeResize(editable, measure);
   }, [editable]);
 
   if (!showSidebar) return null;

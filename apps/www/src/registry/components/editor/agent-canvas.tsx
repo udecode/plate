@@ -47,6 +47,7 @@ import * as React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   type AgentCanvasBoard,
@@ -140,18 +141,14 @@ function useElementSize<T extends HTMLElement>(fallback: {
   React.useEffect(() => {
     const element = ref.current;
 
-    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    if (!element) return undefined;
 
-    const observer = new ResizeObserver(([entry]) => {
-      const width = Math.round(entry?.contentRect.width ?? 0);
-      const height = Math.round(entry?.contentRect.height ?? 0);
+    return observeResize(element, (entry) => {
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
 
       if (width > 0 && height > 0) setSize({ height, width });
     });
-
-    observer.observe(element);
-
-    return () => observer.disconnect();
   }, []);
 
   return [ref, size] as const;

@@ -107,6 +107,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const TOOLS: ReadonlyArray<
   Readonly<{
@@ -1179,18 +1180,11 @@ function BoardStylePanelContent({
     const closeIfWide = () => {
       if (getComputedStyle(button).display === 'none') setOpen(false);
     };
-
-    closeIfWide();
-
     const host = button.closest('[data-board]') ?? button.parentElement;
 
-    if (!host || typeof ResizeObserver === 'undefined') return undefined;
+    if (!host) return undefined;
 
-    const observer = new ResizeObserver(closeIfWide);
-
-    observer.observe(host);
-
-    return () => observer.disconnect();
+    return observeResize(host, closeIfWide);
   }, [isOpen]);
 
   return (

@@ -39,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 const urlChangeClassName = [
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:ml-1',
@@ -2412,35 +2413,28 @@ const useFoldLayout = (
     layoutRef.current = layout;
     layout();
 
-    if (typeof ResizeObserver === 'undefined') {
-      return () => {
-        layoutRef.current = null;
-        resetBlocks(contents);
-      };
-    }
-
     // Relaying out in the next frame keeps the height change it causes out of
     // the current observation, which would otherwise report a resize loop.
     // Blocks are observed too, since one can grow while its root keeps size.
     let frame = 0;
-    const observer = new ResizeObserver(() => {
+    const targets: Element[] = [];
+
+    for (const content of contents) {
+      targets.push(
+        ...content.querySelectorAll('[data-editor-root]'),
+        ...topLevelBlocksOf(content)
+      );
+    }
+
+    const stopResize = observeResize(targets, () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(layout);
     });
 
-    for (const content of contents) {
-      for (const element of [
-        ...content.querySelectorAll('[data-editor-root]'),
-        ...topLevelBlocksOf(content),
-      ]) {
-        observer.observe(element);
-      }
-    }
-
     return () => {
       layoutRef.current = null;
       cancelAnimationFrame(frame);
-      observer.disconnect();
+      stopResize();
       resetBlocks(contents);
     };
   }, [contextBlocks, expanded, layoutKey]);
@@ -3623,26 +3617,35 @@ export function DocumentDiff({
 
     hunksRef.current = collected.map(({ panes }) => panes);
 
-    if (container && importedIds) {
-      const count = hunksRef.current.length;
+    let cancelled = false;
 
-      setHunks((current) =>
-        count > 0
-          ? {
-              active:
-                current?.importedIds === importedIds && current.active < count
-                  ? current.active
-                  : 0,
-              count,
-              ids: collected.map(({ id }) => id),
-              importedIds,
-              scrollSource: 'mount',
-            }
-          : null
-      );
-    } else if (container) {
-      setHunks(null);
-    }
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (container && importedIds) {
+        const count = hunksRef.current.length;
+
+        setHunks((current) =>
+          count > 0
+            ? {
+                active:
+                  current?.importedIds === importedIds && current.active < count
+                    ? current.active
+                    : 0,
+                count,
+                ids: collected.map(({ id }) => id),
+                importedIds,
+                scrollSource: 'mount',
+              }
+            : null
+        );
+      } else if (container) {
+        setHunks(null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [committedEditor, comparison, hunkRoot, importedIds]);
 
   const [activeOutlineRects, setActiveOutlineRects] = React.useState<
