@@ -171,7 +171,9 @@ const HOVER_RESUME_DISTANCE_PX = 4;
 const PILL_OFFSET_PX = 6;
 const PILL_PADDING_PX = 8;
 const PILL_CLEARANCE_PX = 2;
+const PILL_HORIZONTAL_GAP_PX = 8;
 const GUTTER_START_PROXIMITY_PX = 64;
+const GROUP_BOTTOM_MAX_REACH_PX = 160;
 const BLOCK_SELECTOR = '[data-editor-node="element"]:not([data-editor-inline])';
 const VOID_OR_BOX_SELECTOR = 'table, hr, img, svg, canvas, [data-editor-void]';
 const CLIPPING_OVERFLOW_RE = /(?:auto|clip|hidden|overlay|scroll)/;
@@ -217,28 +219,16 @@ const intersectionArea = (a: BoxRect, b: BoxRect, padding = 0) => {
 const hasPaintedSize = (rect: Readonly<{ height: number; width: number }>) =>
   rect.width > 0 && rect.height > 0;
 
-const resolveClippingBoundary = (span: HTMLElement): Element | undefined => {
-  const doc = span.ownerDocument;
-  const view = doc.defaultView;
-  if (!view) return undefined;
+const resolveClippingBoundary = (span: HTMLElement) => {
+  const rect = resolveVisibleContainerRect(span);
+  if (!rect) return undefined;
 
-  const start = span.closest('[contenteditable], [data-editor="true"]') ?? span;
-
-  for (
-    let el = start.parentElement;
-    el && el !== doc.body && el !== doc.documentElement;
-    el = el.parentElement
-  ) {
-    const style = view.getComputedStyle(el);
-    if (
-      CLIPPING_OVERFLOW_RE.test(`${style.overflowX} ${style.overflowY}`) &&
-      hasPaintedSize(el.getBoundingClientRect())
-    ) {
-      return el;
-    }
-  }
-
-  return undefined;
+  return {
+    height: rect.bottom - rect.top,
+    width: rect.right - rect.left,
+    x: rect.left,
+    y: rect.top,
+  };
 };
 
 const resolveVisibleContainerRect = (span: HTMLElement): BoxRect | null => {
@@ -292,11 +282,12 @@ const isVisualBox = (element: Element, view: Window) => {
 const collectBlockContentRects = (
   block: Element,
   doc: Document,
-  view: Window
+  view: Window,
+  textOnly = false
 ): BoxRect[] => {
   const blockRect = block.getBoundingClientRect();
   if (!hasPaintedSize(blockRect)) return [];
-  if (isVisualBox(block, view)) return [blockRect];
+  if (!textOnly && isVisualBox(block, view)) return [blockRect];
 
   const rects: BoxRect[] = [];
   const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -313,17 +304,63 @@ const collectBlockContentRects = (
     node = walker.nextNode();
   }
 
-  if (rects.length === 0 && block.textContent?.trim()) {
+  if (rects.length === 0 && !textOnly && block.textContent?.trim()) {
     return [blockRect];
   }
 
   return rects;
 };
 
-const measureOtherBlockOverlap = (
+const collectAllContentRects = (
   editable: Element,
   currentBlock: Element,
-  box: BoxRect
+  stripTop: number,
+  stripBottom: number
+): BoxRect[] => {
+  const doc = editable.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return [];
+
+  const rects: BoxRect[] = [];
+
+  for (const block of editable.querySelectorAll(BLOCK_SELECTOR)) {
+    const blockRect = block.getBoundingClientRect();
+    if (
+      !hasPaintedSize(blockRect) ||
+      blockRect.bottom < stripTop - PILL_CLEARANCE_PX ||
+      blockRect.top > stripBottom + PILL_CLEARANCE_PX
+    ) {
+      continue;
+    }
+
+    const isSelf =
+      block === currentBlock ||
+      block.contains(currentBlock) ||
+      currentBlock.contains(block);
+
+    for (const contentRect of collectBlockContentRects(
+      block,
+      doc,
+      view,
+      isSelf
+    )) {
+      if (
+        contentRect.bottom >= stripTop - PILL_CLEARANCE_PX &&
+        contentRect.top <= stripBottom + PILL_CLEARANCE_PX
+      ) {
+        rects.push(contentRect);
+      }
+    }
+  }
+
+  return rects;
+};
+
+const measureContentOverlap = (
+  editable: Element,
+  currentBlock: Element,
+  box: BoxRect,
+  excludeSelf = false
 ) => {
   const doc = editable.ownerDocument;
   const view = doc.defaultView;
@@ -332,23 +369,122 @@ const measureOtherBlockOverlap = (
   let overlap = 0;
 
   for (const block of editable.querySelectorAll(BLOCK_SELECTOR)) {
-    if (
+    const isSelf =
       block === currentBlock ||
       block.contains(currentBlock) ||
-      currentBlock.contains(block)
-    ) {
-      continue;
-    }
+      currentBlock.contains(block);
+    if (excludeSelf && isSelf) continue;
 
     const blockRect = block.getBoundingClientRect();
     if (intersectionArea(box, blockRect, PILL_CLEARANCE_PX) === 0) continue;
 
-    for (const contentRect of collectBlockContentRects(block, doc, view)) {
+    for (const contentRect of collectBlockContentRects(
+      block,
+      doc,
+      view,
+      isSelf
+    )) {
       overlap += intersectionArea(box, contentRect, PILL_CLEARANCE_PX);
     }
   }
 
   return overlap;
+};
+
+const collectGroupSpanRects = (
+  editable: Element,
+  groupId: string
+): BoxRect[] => {
+  const selector = `[data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
+    groupId
+  )}"]`;
+  const rects: BoxRect[] = [];
+
+  for (const el of editable.querySelectorAll(selector)) {
+    const clientRects = el.getClientRects();
+    let pushed = false;
+    for (const rect of clientRects) {
+      if (hasPaintedSize(rect)) {
+        rects.push(rect);
+        pushed = true;
+      }
+    }
+    if (!pushed) {
+      const box = el.getBoundingClientRect();
+      if (hasPaintedSize(box)) rects.push(box);
+    }
+  }
+
+  return rects;
+};
+
+const findClearHorizontalX = ({
+  bandLeft,
+  bandRight,
+  currentBlock,
+  editable,
+  idealX,
+  pillH,
+  pillW,
+  top,
+}: {
+  bandLeft: number;
+  bandRight: number;
+  currentBlock: Element;
+  editable: Element;
+  idealX: number;
+  pillH: number;
+  pillW: number;
+  top: number;
+}): number | null => {
+  if (bandRight - bandLeft < pillW) return null;
+
+  const obstacles = collectAllContentRects(
+    editable,
+    currentBlock,
+    top,
+    top + pillH
+  )
+    .map((rect) => ({
+      left: rect.left - PILL_HORIZONTAL_GAP_PX,
+      right: rect.right + PILL_HORIZONTAL_GAP_PX,
+    }))
+    .filter(
+      (interval) => interval.right > bandLeft && interval.left < bandRight
+    )
+    .sort((a, b) => a.left - b.left);
+
+  const merged: Array<{ left: number; right: number }> = [];
+  for (const interval of obstacles) {
+    const last = merged.at(-1);
+    if (last && interval.left <= last.right) {
+      last.right = Math.max(last.right, interval.right);
+    } else {
+      merged.push({ ...interval });
+    }
+  }
+
+  let cursor = bandLeft;
+  let bestX: number | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  const considerGap = (gapLeft: number, gapRight: number) => {
+    if (gapRight - gapLeft < pillW) return;
+    const candidate = Math.min(Math.max(idealX, gapLeft), gapRight - pillW);
+    const distance = Math.abs(candidate - idealX);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestX = candidate;
+    }
+  };
+
+  for (const obstacle of merged) {
+    considerGap(cursor, Math.min(obstacle.left, bandRight));
+    cursor = Math.max(cursor, obstacle.right);
+  }
+  considerGap(cursor, bandRight);
+
+  return bestX;
 };
 
 const hasVisibleGutterObstacle = (
@@ -360,7 +496,12 @@ const hasVisibleGutterObstacle = (
   const view = doc.defaultView;
   if (!view) return false;
 
-  for (const contentRect of collectBlockContentRects(currentBlock, doc, view)) {
+  for (const contentRect of collectBlockContentRects(
+    currentBlock,
+    doc,
+    view,
+    true
+  )) {
     if (intersectionArea(box, contentRect, PILL_CLEARANCE_PX) > 0) return true;
   }
 
@@ -391,17 +532,52 @@ const hasVisibleGutterObstacle = (
   return false;
 };
 
-// Keeps the hover pill from painting over a preceding heading or sibling block
-// above the hovered line: tucks into the inline-start margin gutter when clear,
-// otherwise flips below the hovered line.
-const avoidBlockCollision = (span: HTMLElement): Middleware => ({
-  fn({ elements, middlewareData, placement, rects }) {
-    if (
-      middlewareData.suggestionBlockCollision?.resolved ||
-      placement !== 'top'
-    ) {
+type CollisionMiddlewareData = Readonly<{
+  resolved?: boolean;
+  targetLeft?: number;
+  targetTop?: number;
+}>;
+
+// Keeps the hover pill from covering preceding headings, sibling blocks, or
+// other lines of the hovered suggestion: slides along the clear top band of
+// the suggestion, tucks into a clear margin gutter, or flips below the
+// suggestion's last line when line 2 sits directly underneath.
+const avoidBlockCollision = (
+  span: HTMLElement,
+  groupId: string
+): Middleware => ({
+  fn({ elements, middlewareData, placement, rects, x, y }) {
+    const prev = middlewareData.suggestionBlockCollision as
+      | CollisionMiddlewareData
+      | undefined;
+    const floatingRect = elements.floating.getBoundingClientRect();
+    const pillW = rects.floating.width || floatingRect.width;
+    const pillH = rects.floating.height || floatingRect.height;
+    const refRect = elements.reference.getBoundingClientRect();
+
+    if (prev?.resolved) {
+      if (
+        prev.targetLeft !== undefined &&
+        prev.targetTop !== undefined &&
+        hasPaintedSize(refRect) &&
+        pillW > 0 &&
+        pillH > 0
+      ) {
+        const floatingLeft =
+          refRect.left + (refRect.width - rects.floating.width) / 2;
+        const floatingTop =
+          placement === 'bottom'
+            ? refRect.bottom + PILL_OFFSET_PX
+            : refRect.top - PILL_OFFSET_PX - rects.floating.height;
+        return {
+          x: x + (prev.targetLeft - floatingLeft),
+          y: y + (prev.targetTop - floatingTop),
+        };
+      }
       return {};
     }
+
+    if (placement !== 'top') return {};
 
     const editable = span.closest('[contenteditable], [data-editor="true"]');
     const currentBlock = span.closest(BLOCK_SELECTOR);
@@ -410,15 +586,7 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
     }
 
     const container = resolveVisibleContainerRect(span);
-    const floatingRect = elements.floating.getBoundingClientRect();
-    const pillW = rects.floating.width || floatingRect.width;
-    const pillH = rects.floating.height || floatingRect.height;
-    if (!container || pillW <= 0 || pillH <= 0) {
-      return { data: { resolved: true } };
-    }
-
-    const refRect = elements.reference.getBoundingClientRect();
-    if (!hasPaintedSize(refRect)) {
+    if (!container || pillW <= 0 || pillH <= 0 || !hasPaintedSize(refRect)) {
       return { data: { resolved: true } };
     }
 
@@ -427,8 +595,10 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
       minLeft,
       container.right - PILL_PADDING_PX - pillW
     );
-    const idealX = refRect.left + (refRect.width - pillW) / 2;
-    const clampedX = Math.min(Math.max(idealX, minLeft), maxLeft);
+    const defaultLeft = refRect.left + (refRect.width - pillW) / 2;
+    const floatingLeft =
+      refRect.left + (refRect.width - rects.floating.width) / 2;
+    const clampedX = Math.min(Math.max(defaultLeft, minLeft), maxLeft);
     const topY = refRect.top - PILL_OFFSET_PX - pillH;
     const topBox: BoxRect = {
       bottom: topY + pillH,
@@ -437,12 +607,49 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
       top: topY,
     };
     const topOverflows = topBox.top < container.top + PILL_PADDING_PX / 2;
-    const topOverlap = measureOtherBlockOverlap(editable, currentBlock, topBox);
+    const topOverlap = measureContentOverlap(editable, currentBlock, topBox);
 
     if (!topOverflows && topOverlap === 0) {
       return { data: { resolved: true } };
     }
 
+    // 1. Slide horizontally along the top band of the hovered suggestion line
+    // when a short heading occupies only part of the band above it.
+    const groupRects = collectGroupSpanRects(editable, groupId);
+    const topLineRects = groupRects.filter(
+      (rect) => rect.bottom > refRect.top - 4 && rect.top < refRect.bottom + 4
+    );
+    if (!topOverflows && topLineRects.length > 0) {
+      const lineLeft = Math.min(
+        refRect.left,
+        ...topLineRects.map((rect) => rect.left)
+      );
+      const lineRight = Math.max(
+        refRect.right,
+        ...topLineRects.map((rect) => rect.right)
+      );
+      const slidX = findClearHorizontalX({
+        bandLeft: Math.max(minLeft, lineLeft - PILL_PADDING_PX),
+        bandRight: Math.min(
+          container.right - PILL_PADDING_PX,
+          lineRight + PILL_PADDING_PX
+        ),
+        currentBlock,
+        editable,
+        idealX: clampedX,
+        pillH,
+        pillW,
+        top: topY,
+      });
+      if (slidX !== null) {
+        return {
+          data: { resolved: true },
+          x: x + (slidX - floatingLeft),
+        };
+      }
+    }
+
+    // 2. Tuck into the inline-start margin gutter when wide and unobstructed.
     const currentBlockRect = currentBlock.getBoundingClientRect();
     const view = span.ownerDocument.defaultView;
     const isRtl =
@@ -474,7 +681,7 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
 
       if (
         gutterFits &&
-        measureOtherBlockOverlap(editable, currentBlock, gutterBox) === 0 &&
+        measureContentOverlap(editable, currentBlock, gutterBox, true) === 0 &&
         !hasVisibleGutterObstacle(editable, currentBlock, gutterBox)
       ) {
         return {
@@ -484,6 +691,7 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
       }
     }
 
+    // 3. Flip directly below the hovered line when completely clear of text.
     const bottomY = refRect.bottom + PILL_OFFSET_PX;
     const bottomBox: BoxRect = {
       bottom: bottomY + pillH,
@@ -493,13 +701,88 @@ const avoidBlockCollision = (span: HTMLElement): Middleware => ({
     };
     const bottomOverflows =
       bottomBox.bottom > container.bottom - PILL_PADDING_PX / 2;
-    const bottomOverlap = measureOtherBlockOverlap(
+    const bottomOverlap = measureContentOverlap(
       editable,
       currentBlock,
       bottomBox
     );
 
-    if (!bottomOverflows && (topOverflows || bottomOverlap < topOverlap)) {
+    if (!bottomOverflows && bottomOverlap === 0) {
+      return {
+        data: { resolved: true },
+        reset: { placement: 'bottom' },
+      };
+    }
+
+    // 4. For multi-line suggestions where line 2 sits under line 1, anchor
+    // below the suggestion's last line (sliding clear of any following heading).
+    const groupBottom =
+      groupRects.length > 0
+        ? Math.max(...groupRects.map((rect) => rect.bottom))
+        : refRect.bottom;
+    if (
+      groupBottom > refRect.bottom + 2 &&
+      groupBottom - refRect.bottom <= GROUP_BOTTOM_MAX_REACH_PX
+    ) {
+      const belowGroupY = groupBottom + PILL_OFFSET_PX;
+      if (belowGroupY + pillH <= container.bottom - PILL_PADDING_PX / 2) {
+        const lastLineRects = groupRects.filter(
+          (rect) => rect.bottom >= groupBottom - 4
+        );
+        const lastLeft = Math.min(
+          refRect.left,
+          ...lastLineRects.map((rect) => rect.left)
+        );
+        const lastRight = Math.max(
+          refRect.right,
+          ...lastLineRects.map((rect) => rect.right)
+        );
+        const clearBelowX = findClearHorizontalX({
+          bandLeft: Math.max(minLeft, lastLeft - PILL_PADDING_PX),
+          bandRight: Math.min(
+            container.right - PILL_PADDING_PX,
+            lastRight + PILL_PADDING_PX
+          ),
+          currentBlock,
+          editable,
+          idealX: clampedX,
+          pillH,
+          pillW,
+          top: belowGroupY,
+        });
+        if (clearBelowX !== null) {
+          return {
+            data: {
+              resolved: true,
+              targetLeft: clearBelowX,
+              targetTop: belowGroupY,
+            },
+            reset: { placement: 'bottom' },
+          };
+        }
+      }
+    }
+
+    // 5. Fallback: pick whichever side has less overlap with other blocks.
+    const topOtherOverlap = measureContentOverlap(
+      editable,
+      currentBlock,
+      topBox,
+      true
+    );
+    const bottomOtherOverlap = measureContentOverlap(
+      editable,
+      currentBlock,
+      bottomBox,
+      true
+    );
+
+    if (
+      !bottomOverflows &&
+      (topOverflows ||
+        bottomOverlap < topOverlap ||
+        bottomOtherOverlap < topOtherOverlap)
+    ) {
       return {
         data: { resolved: true },
         reset: { placement: 'bottom' },
@@ -608,7 +891,7 @@ function SuggestionHoverPill({
     elements: { floating },
     middleware: [
       offset(PILL_OFFSET_PX),
-      avoidBlockCollision(target.span),
+      avoidBlockCollision(target.span, group.id),
       flip(() => ({
         boundary: resolveClippingBoundary(target.span),
         padding: PILL_PADDING_PX,
