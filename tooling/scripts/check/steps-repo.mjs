@@ -429,7 +429,7 @@ export const steps = [
         'apps/www/src/lib/block-frame-height.ts',
         'apps/www/src/registry/registry-blocks.ts',
         'apps/www/src/registry/registry-examples.ts',
-        'private-apps/pro-workbench/src/server.ts',
+        'private-apps/pro-workbench/src/',
         'tooling/scripts/check-demo-craft.mjs',
         'tooling/scripts/check-demo-craft-baseline.json',
         'tooling/scripts/finding-baseline.mjs'

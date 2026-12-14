@@ -871,14 +871,22 @@ export const scanOrphanDemos = (root = REPO_ROOT) => {
   }
 
   // Keep intentional Pro-workbench and browser-tested demo routes live.
-  const proWorkbenchSource = readOptional(
-    root,
-    'private-apps/pro-workbench/src/server.ts'
-  );
-  for (const match of proWorkbenchSource.matchAll(
-    /['"]([a-z0-9-]+-demo)\.tsx['"]/gu
-  )) {
-    referencedNames.add(match[1]);
+  const proWorkbenchSrcDir = path.join(root, 'private-apps/pro-workbench/src');
+  if (existsSync(proWorkbenchSrcDir)) {
+    for (const entry of readdirSync(proWorkbenchSrcDir, {
+      withFileTypes: true,
+    })) {
+      if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+      const proWorkbenchSource = readFileSync(
+        path.join(proWorkbenchSrcDir, entry.name),
+        'utf-8'
+      );
+      for (const match of proWorkbenchSource.matchAll(
+        /['"]([a-z0-9-]+-demo)\.tsx['"]/gu
+      )) {
+        referencedNames.add(match[1]);
+      }
+    }
   }
   const browserTestsDirs = [
     path.join(root, 'apps/www/tests/browser'),
