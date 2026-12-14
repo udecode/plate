@@ -1023,12 +1023,27 @@ export function AiBlockElement(
                   Source changed
                 </span>
               )}
-              <span
-                className="max-w-full truncate rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-xs text-muted-foreground sm:max-w-56"
-                data-slot="ai-block-scope"
-              >
-                {scopeLabel}
-              </span>
+              {effectiveReadOnly ? (
+                <span
+                  className="inline-flex h-10 min-h-10 max-w-full items-center rounded-md border border-border/80 bg-background px-3 text-xs text-muted-foreground sm:max-w-56 md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+                  data-slot="ai-block-scope"
+                >
+                  <span className="truncate">{scopeLabel}</span>
+                </span>
+              ) : (
+                <button
+                  aria-label={`Scope: ${scopeLabel}`}
+                  className="extend-touch-target inline-flex h-10 min-h-10 max-w-full items-center rounded-md border border-border/80 bg-background px-3 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 sm:max-w-56 md:h-7 md:min-h-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:px-3"
+                  data-slot="ai-block-scope"
+                  disabled={busy}
+                  title="Edit scope and prompt"
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  onMouseDown={(event) => event.preventDefault()}
+                >
+                  <span className="truncate">{scopeLabel}</span>
+                </button>
+              )}
               {effectiveReadOnly ? null : (
                 <div className="ms-auto flex shrink-0 items-center gap-1.5 md:gap-0.5 pointer-coarse:gap-1.5">
                   <Button

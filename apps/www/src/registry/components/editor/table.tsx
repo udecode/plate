@@ -2464,9 +2464,31 @@ function useTableScrollIndicators(editor: Editor) {
 
     const syncScroller = (frameEl: HTMLElement, scroller: HTMLElement) => {
       const maxScroll = scroller.scrollWidth - scroller.clientWidth;
-      const scrollOffset = Math.abs(scroller.scrollLeft);
-      const scrollStart = maxScroll > 2 && scrollOffset > 2;
-      const scrollEnd = maxScroll > 2 && maxScroll - scrollOffset > 2;
+      const table = scroller.querySelector<HTMLTableElement>(
+        ':scope > [data-table-wrapper="true"] > table'
+      );
+      const scrollerRect = scroller.getBoundingClientRect();
+      const tableRect = table?.getBoundingClientRect();
+      let scrollStart = false;
+      let scrollEnd = false;
+
+      if (maxScroll > 2) {
+        // Measure the table itself so floating chrome outside the wrapper (such
+        // as the Add column bar) never triggers a false scroll fade.
+        if (tableRect && tableRect.width > 0 && scrollerRect.width > 0) {
+          const rtl = getComputedStyle(scroller).direction === 'rtl';
+          const overflowLeft = scrollerRect.left - tableRect.left;
+          const overflowRight = tableRect.right - scrollerRect.right;
+
+          scrollStart = (rtl ? overflowRight : overflowLeft) > 2;
+          scrollEnd = (rtl ? overflowLeft : overflowRight) > 2;
+        } else {
+          const scrollOffset = Math.abs(scroller.scrollLeft);
+
+          scrollStart = scrollOffset > 2;
+          scrollEnd = maxScroll - scrollOffset > 2;
+        }
+      }
 
       if (scrollStart !== frameEl.hasAttribute('data-table-scroll-start')) {
         if (scrollStart) {
@@ -2495,6 +2517,9 @@ function useTableScrollIndicators(editor: Editor) {
         for (const el of [
           scroller,
           scroller.querySelector(':scope > [data-table-wrapper="true"]'),
+          scroller.querySelector(
+            ':scope > [data-table-wrapper="true"] > table'
+          ),
         ]) {
           if (el && !observed.has(el)) {
             observed.add(el);

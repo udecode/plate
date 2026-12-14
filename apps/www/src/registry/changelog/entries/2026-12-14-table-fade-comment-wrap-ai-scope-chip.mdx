@@ -1,0 +1,16 @@
+---
+id: 2026-12-14-table-fade-comment-wrap-ai-scope-chip
+date: 2026-12-14
+status: draft
+kind: fix
+summary: 'Fix false table scroll-end fade, comment header wrapping, and AI block mobile scope chip size'
+change: { 'type': 'source', 'date': '2026-12-14', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-14-table-fix-false-scroll-end-d0862986","kind":"fix","migrationNotes":[]} -->
+
+- **`table`**: Measure horizontal overflow against the `<table>` element so floating chrome outside the wrapper never triggers a false right-edge scroll fade.
+- **`comment`**, **`discussion`**: Wrap comment and suggestion header metadata on narrow cards so author names stay untruncated beside timestamps and `(edited)` labels.
+- **`ai-block`**: Raise the scope chip to a `40px` touch target below `md` and on coarse pointers and open the prompt editor on click.
