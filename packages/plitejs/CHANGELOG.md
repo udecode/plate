@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.69
+
+### Patch Changes
+
+- [`9b659bf`](https://github.com/udecode/plate/commit/9b659bfcd1da387f42e128c3cc4e4dee1f96ef6d) by [@zbeyens](https://github.com/zbeyens) – Scroll inner scrollable ancestors against `visualViewport` before panning the visual viewport when the document shell cannot scroll vertically.
+
 ## 54.0.0-beta.68
 
 ## 54.0.0-beta.67
