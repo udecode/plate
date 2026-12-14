@@ -1,5 +1,15 @@
 # platejs
 
+## 54.0.0-beta.70
+
+### Patch Changes
+
+- [`945c6c4`](https://github.com/udecode/plate/commit/945c6c4a140b136641cc6c8d9cb819127b360adc) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Separate multi-block comment excerpts with `·` in `BaseCommentsPlugin.api.begin()` and `fromDocxComments()` instead of concatenating sibling block text directly.
+
+- [`1121ede`](https://github.com/udecode/plate/commit/1121ede59eeeb6d7074f86db66641ac44a2ddd61) by [@zbeyens](https://github.com/zbeyens) – Support non-collapsed inline `range` targets in `NavigationFeedbackPlugin.api.flashTarget` with live anchor tracking and view-scoped arrival highlight decorations.
+
 ## 54.0.0-beta.69
 
 ### Patch Changes
