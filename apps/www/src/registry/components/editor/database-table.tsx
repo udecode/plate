@@ -1490,7 +1490,7 @@ export function DatabaseTable({
                   />
                 );
               })}
-              {edit && <col className="w-10" />}
+              {edit && <col />}
             </colgroup>
             <thead className="text-muted-foreground">
               <tr
@@ -1564,7 +1564,7 @@ export function DatabaseTable({
                   return property ? header(property, colSeg.index) : null;
                 })}
                 {edit && (
-                  <th className="sticky top-0 z-20 w-10 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
+                  <th className="sticky top-0 z-20 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
                     <AddPropertyMenu edit={edit}>
                       <button
                         aria-label="Add a property"
