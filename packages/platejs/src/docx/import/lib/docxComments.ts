@@ -13,6 +13,7 @@ import {
   type CommentThread,
   encodeCommentAnchor,
 } from '../../../features/comments';
+import { readCommentExcerpt } from '../../../features/comments/comment-excerpt.internal';
 import {
   type DocxCommentUser,
   formatWordCommentUser,
@@ -213,7 +214,7 @@ export const fromDocxComments = (
     const id = `word:${root.id}`;
     const thread: CommentThread = Object.freeze({
       createdAt,
-      excerpt: storedEditor.read.text.string(range),
+      excerpt: readCommentExcerpt(storedEditor, range),
       id,
       messages: Object.freeze(messages),
       resolution:

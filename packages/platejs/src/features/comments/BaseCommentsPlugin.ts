@@ -70,6 +70,7 @@ import { readEditorAuthor } from '../../lib/editor/editorUser.internal';
 import { createActivePresentationRegistry } from './comment-active-presentations.internal';
 import { createCommentCommitReconciler } from './comment-commit-reconciler.internal';
 import { createCrdtCommentStorage } from './comment-crdt-storage.internal';
+import { readCommentExcerpt } from './comment-excerpt.internal';
 import {
   type CommitCommentMutationOptions,
   createExternalCommentSync,
@@ -2486,7 +2487,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               : null;
           }
           if (!range || commandEditor.read.ranges.isEmpty(range)) return false;
-          const excerpt = commandEditor.read.text.string(range);
+          const excerpt = readCommentExcerpt(commandEditor, range);
           const storedRange = liftAuthoredViewRange(commandEditor, range);
           if (!storedRange) return false;
           const anchor = anchorAt(storedRange);
