@@ -188,6 +188,7 @@ export const steps = [
         'apps/www/src/registry/components/editor/discussion.tsx',
         'apps/www/src/registry/components/editor/tabbable.tsx',
         'apps/www/src/registry/components/editor/upload.tsx',
+        'apps/www/src/registry/examples/discussion-demo.tsx',
         'apps/www/src/registry/examples/tabbable-demo.tsx',
         'apps/www/src/registry/examples/upload-demo.tsx',
         'apps/www/src/registry/examples/version-history-demo.tsx',
