@@ -4,6 +4,7 @@ import {
   type PersistedDocument,
   type Value,
 } from '../core';
+import { deriveDocumentValue } from '../facade';
 
 /** Origin of a template entry in a workspace template gallery. */
 export type WorkspaceTemplateKind = 'builtin' | 'custom';
@@ -193,10 +194,9 @@ export function resolveWorkspaceTemplateValue(
   if (isPersistedDocument(value)) {
     return {
       ...value,
-      document: {
-        ...value.document,
+      document: deriveDocumentValue(value.document, {
         children: resolveNodes(value.document.children, resolved) as Value,
-      },
+      }),
     };
   }
 
