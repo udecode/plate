@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.71
+
+### Patch Changes
+
+- [`905a369`](https://github.com/udecode/plate/commit/905a369edb9258f1a1808b006a1bc473ce1a84c0) by [@zbeyens](https://github.com/zbeyens) – Clear orphaned hard-affinity marks such as inline `code` and `kbd` when deletion removes the entire marked span
+
+- [`be2786b`](https://github.com/udecode/plate/commit/be2786b0fbd6d6136801cdede4f35c8be4f5540e) by [@zbeyens](https://github.com/zbeyens) – Strip default black/white text colors and transparent/white backgrounds on HTML clipboard paste across all browsers while preserving highlights, shaded blocks/cells, and `parseHtml` round-trips
+
 ## 54.0.0-beta.70
 
 ### Patch Changes
