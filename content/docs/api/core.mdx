@@ -161,7 +161,10 @@ const imported = migrateDocument(legacyDocument, {
 ```
 
 `output` contains `{ document, schema, selection? }` (`PersistedDocument`) and can be saved or
-passed to `createEditor`. `applied` lists the destination versions that ran, and
+passed to `createEditor`. Use `isPersistedDocument(value)` from `platejs` to check
+whether an unknown storage payload matches the canonical `PersistedDocument`
+envelope shape (validating envelope fields, schema identity, selection, and
+document containers without running full schema validation). `applied` lists the destination versions that ran, and
 `source` is the validated source version. Pass `anchors` (`CommentAnchors`) or legacy `ranges` (keyed by thread id, not both) to
 map saved comment targets through every step and the final fit;
 when supplied, the result also includes `anchors`, encoding migrated targets as

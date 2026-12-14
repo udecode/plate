@@ -4,7 +4,11 @@ import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import { getViewLensSession } from '../../core/lens-host';
 import { getEditorSessionRecords } from '../../core/owner-store';
 import { createEditorView } from '../../editor-runtime-view';
-import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
+import type {
+  Editor,
+  EditorDocumentValue,
+  PersistedDocument,
+} from '../../interfaces/editor';
 import type { EditorIndex } from '../../interfaces/index-engine';
 import type { EditorJsonValue } from '../../interfaces/json';
 import type { EditorLens } from '../../interfaces/lens';
@@ -148,7 +152,10 @@ export type CreateWorkspaceSyncServerOptions<
   authorize: (request: WorkspaceAuthRequest) => WorkspaceGrant | null;
   /** Factory constructing a headless server editor for each document. */
   createEditor: (
-    options: Readonly<{ docId: DocId; initialValue?: EditorDocumentValue }>
+    options: Readonly<{
+      docId: DocId;
+      initialValue?: EditorDocumentValue | PersistedDocument;
+    }>
   ) => TEditor;
   /** Optional custom `DocId` generator for server-minted creates. */
   createId?: () => DocId;

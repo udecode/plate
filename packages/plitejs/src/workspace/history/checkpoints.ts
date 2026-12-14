@@ -7,6 +7,8 @@ import { getWorkspaceHost } from '../workspace-host';
 import { createCheckpointBranchController } from './checkpoints-branches';
 import { compareWorkspaceSnapshots } from './checkpoints-compare';
 import {
+  captureCheckpointSnapshot,
+  type CheckpointSnapshot,
   collectBranchBaseCheckpointIds,
   evictExcessCheckpoints,
   frontiersEqual,
@@ -21,6 +23,7 @@ import {
   resolveAutoParentCheckpointId,
   selectCheckpointEvictionIndex,
   sortCheckpointOrder,
+  unwrapCheckpointSnapshotDocument,
   validateNonEmptyId,
   validatePositiveVersion,
 } from './checkpoints-shared';
@@ -110,7 +113,7 @@ export const createWorkspaceCheckpoints = (
   const pendingIds = new Set<string>();
   const liveDocsByCheckpoint = new Map<
     string,
-    Map<DocId, EditorDocumentValue>
+    Map<DocId, CheckpointSnapshot>
   >();
   const touchedSinceLast = new Set<DocId>();
   const listeners = new Set<() => void>();
@@ -307,7 +310,7 @@ export const createWorkspaceCheckpoints = (
     scopeDocIds.sort();
 
     const docPointers: Record<DocId, NamedCheckpointDocPointer> = {};
-    const liveDocs = new Map<DocId, EditorDocumentValue>();
+    const liveDocs = new Map<DocId, CheckpointSnapshot>();
 
     for (const docId of scopeDocIds) {
       const docOplog = getOplog?.(docId);
@@ -328,12 +331,20 @@ export const createWorkspaceCheckpoints = (
         });
       } else {
         const liveEditor = workspace.doc(docId).editor();
-        const docValue = liveEditor
-          ? liveEditor.read.value()
-          : await workspace.readDocument(docId);
+        let docSnapshot: CheckpointSnapshot | null = null;
 
-        if (docValue) {
-          liveDocs.set(docId, docValue);
+        if (liveEditor) {
+          docSnapshot = captureCheckpointSnapshot(liveEditor.read.persisted());
+        } else if (host) {
+          const envelope = await host.readDocumentEnvelope(docId);
+
+          docSnapshot = envelope ? captureCheckpointSnapshot(envelope) : null;
+        } else {
+          docSnapshot = await workspace.readDocument(docId);
+        }
+
+        if (docSnapshot) {
+          liveDocs.set(docId, docSnapshot);
           docPointers[docId] = Object.freeze({});
         }
       }
@@ -437,7 +448,7 @@ export const createWorkspaceCheckpoints = (
   const resolveLiveDocSnapshot = async (
     checkpointId: string,
     docId: DocId
-  ): Promise<EditorDocumentValue | undefined> => {
+  ): Promise<CheckpointSnapshot | undefined> => {
     const existingMap = liveDocsByCheckpoint.get(checkpointId);
     const cached = existingMap?.get(docId);
 
@@ -453,7 +464,7 @@ export const createWorkspaceCheckpoints = (
       let map = existingMap;
 
       if (!map) {
-        map = new Map<DocId, EditorDocumentValue>();
+        map = new Map<DocId, CheckpointSnapshot>();
         liveDocsByCheckpoint.set(checkpointId, map);
       }
       map.set(docId, loaded);
@@ -462,10 +473,28 @@ export const createWorkspaceCheckpoints = (
     return loaded;
   };
 
+  const resolveLiveDocument = async (
+    checkpointId: string,
+    docId: DocId
+  ): Promise<EditorDocumentValue | undefined> => {
+    const snapshot = await resolveLiveDocSnapshot(checkpointId, docId);
+
+    return snapshot ? unwrapCheckpointSnapshotDocument(snapshot) : undefined;
+  };
+
+  type ReadCheckpointDocsInternalResult =
+    | Exclude<WorkspaceCheckpointReadResult, { status: 'ok' }>
+    | Readonly<{
+        checkpoint: NamedCheckpoint;
+        documents: Readonly<Record<DocId, EditorDocumentValue>>;
+        snapshots: Readonly<Record<DocId, CheckpointSnapshot>>;
+        status: 'ok';
+      }>;
+
   const readCheckpointDocs = async (
     id: string,
     readOptions?: Readonly<{ allowMissingDocs?: boolean }>
-  ): Promise<WorkspaceCheckpointReadResult> => {
+  ): Promise<ReadCheckpointDocsInternalResult> => {
     const record = records.get(id);
 
     if (!record) return Object.freeze({ status: 'not-found' as const });
@@ -475,6 +504,7 @@ export const createWorkspaceCheckpoints = (
       ? undefined
       : new Set(workspace.list().map((s) => s.id));
     const out: Record<DocId, EditorDocumentValue> = {};
+    const snapshots: Record<DocId, CheckpointSnapshot> = {};
 
     for (const [rawDocId, pointer] of Object.entries(record.docs)) {
       const docId = rawDocId as DocId;
@@ -509,11 +539,13 @@ export const createWorkspaceCheckpoints = (
         }
 
         out[docId] = checkedOut.document;
+        snapshots[docId] = checkedOut.document;
       } else {
-        const liveDoc = await resolveLiveDocSnapshot(id, docId);
+        const liveSnapshot = await resolveLiveDocSnapshot(id, docId);
 
-        if (liveDoc) {
-          out[docId] = liveDoc;
+        if (liveSnapshot) {
+          out[docId] = unwrapCheckpointSnapshotDocument(liveSnapshot);
+          snapshots[docId] = liveSnapshot;
         } else {
           return Object.freeze({ docId, status: 'not-found' as const });
         }
@@ -523,11 +555,22 @@ export const createWorkspaceCheckpoints = (
     return Object.freeze({
       checkpoint: record,
       documents: Object.freeze(out),
+      snapshots: Object.freeze(snapshots),
       status: 'ok' as const,
     });
   };
 
-  const read: WorkspaceCheckpoints['read'] = (id) => readCheckpointDocs(id);
+  const read: WorkspaceCheckpoints['read'] = async (id) => {
+    const result = await readCheckpointDocs(id);
+
+    if (result.status !== 'ok') return result;
+
+    return Object.freeze({
+      checkpoint: result.checkpoint,
+      documents: result.documents,
+      status: 'ok' as const,
+    });
+  };
 
   const bookmark: WorkspaceCheckpoints['bookmark'] = async (id, value) => {
     const existing = records.get(id);
@@ -576,7 +619,7 @@ export const createWorkspaceCheckpoints = (
       fromId,
       ...(getOplog !== undefined ? { getOplog } : {}),
       records,
-      resolveLiveDocSnapshot,
+      resolveLiveDocSnapshot: resolveLiveDocument,
       toId: rawToId ?? null,
       touchedSinceLast,
       workspace,
@@ -618,7 +661,7 @@ export const createWorkspaceCheckpoints = (
         oplog: CausalCheckpointOplog;
       }
     >();
-    const preparedLiveDocs = new Map<DocId, EditorDocumentValue>();
+    const preparedLiveDocs = new Map<DocId, CheckpointSnapshot>();
 
     for (const docId of docIds) {
       const pointer = record.docs[docId];
@@ -668,9 +711,16 @@ export const createWorkspaceCheckpoints = (
             status: 'unsupported' as const,
           });
         }
-        const liveDoc = checked.documents[docId];
+        const liveSnapshot = checked.snapshots[docId];
 
-        if (liveDoc) preparedLiveDocs.set(docId, liveDoc);
+        if (!liveSnapshot) {
+          return Object.freeze({
+            docId,
+            message: `Cannot restore workspace checkpoint "${id}" (not-found).`,
+            status: 'not-found' as const,
+          });
+        }
+        preparedLiveDocs.set(docId, liveSnapshot);
       }
     }
 
@@ -697,8 +747,7 @@ export const createWorkspaceCheckpoints = (
                 tx.changes.apply(prepared.change);
               });
             } else {
-              const liveDoc =
-                preparedLiveDocs.get(docId) ?? checked.documents[docId];
+              const liveDoc = preparedLiveDocs.get(docId);
 
               if (liveDoc) {
                 branch.create({ id: docId, initialValue: liveDoc });

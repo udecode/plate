@@ -1,4 +1,8 @@
-import type { PersistedDocument, Value } from '../core';
+import {
+  isPersistedDocument,
+  type PersistedDocument,
+  type Value,
+} from '../core';
 import { deriveDocumentValue, readAttachedDocumentRecords } from '../facade';
 
 /** Options configuring `isSafeImportLinkUrl`. */
@@ -108,14 +112,6 @@ const emptyParagraph = () => ({ children: [{ text: '' }], type: 'paragraph' });
 
 const isRecordObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isPersistedDocumentEnvelope = (
-  value: unknown
-): value is PersistedDocument =>
-  isRecordObject(value) &&
-  'schema' in value &&
-  isRecordObject(value.document) &&
-  Array.isArray(value.document.children);
 
 const hasBlockedPathPrefix = (
   pathname: string,
@@ -247,7 +243,14 @@ const sanitizeRecordValue = (
         blockedPathPrefixes,
         stats
       );
-      if (cleaned !== undefined) out[k] = cleaned;
+      if (cleaned !== undefined) {
+        Object.defineProperty(out, k, {
+          configurable: true,
+          enumerable: true,
+          value: cleaned,
+          writable: true,
+        });
+      }
     }
     return out;
   }
@@ -431,7 +434,7 @@ export const sanitizeImportDocument = (
     };
   }
 
-  if (!isPersistedDocumentEnvelope(raw)) {
+  if (!isPersistedDocument(raw)) {
     return { document: null, strippedMedia: false };
   }
 

@@ -1,7 +1,13 @@
 import { ContextValidationError } from '../../context';
 import { canonicalDocumentDigest } from '../../core/canonical-digest';
 import type { DocumentChange } from '../../core/change/document-change';
-import type { EditorDocumentValue } from '../../interfaces';
+import { cloneJson } from '../../core/change/json';
+import {
+  isEnvelopeInput,
+  isPersistedDocument,
+  isValidDocumentValueContainers,
+} from '../../core/document-shape';
+import type { EditorDocumentValue, PersistedDocument } from '../../interfaces';
 import type { Frontiers, OpId } from '../../sync/wire/coordinates';
 import type {
   StorageAdapter,
@@ -202,15 +208,32 @@ export const removeCheckpointRecord = async (
   await storage.remove(storageKeyFor(namespace, id));
 };
 
+export type CheckpointSnapshot = PersistedDocument | EditorDocumentValue;
+
+/**
+ * Keeps the `PersistedDocument` envelope for named schemas so restores fail
+ * closed across breaking schema changes, while storing raw documents for
+ * derived schemas so additive plugin changes do not strand checkpoints.
+ */
+export const captureCheckpointSnapshot = (
+  envelope: PersistedDocument
+): CheckpointSnapshot =>
+  cloneJson(envelope.schema.kind === 'named' ? envelope : envelope.document);
+
+export const unwrapCheckpointSnapshotDocument = (
+  snapshot: CheckpointSnapshot
+): EditorDocumentValue =>
+  isEnvelopeInput(snapshot) ? snapshot.document : snapshot;
+
 export const persistCheckpointSnapshot = async (
   storage: StorageAdapter | undefined,
   namespace: string,
   checkpointId: string,
   docId: DocId,
-  document: EditorDocumentValue
+  snapshot: CheckpointSnapshot
 ): Promise<void> => {
   if (!storage) return;
-  const bytes = utf8Encoder.encode(JSON.stringify(document));
+  const bytes = utf8Encoder.encode(JSON.stringify(snapshot));
 
   await storage.save(snapshotKeyFor(namespace, checkpointId, docId), bytes);
 };
@@ -220,7 +243,7 @@ export const loadCheckpointSnapshot = async (
   namespace: string,
   checkpointId: string,
   docId: DocId
-): Promise<EditorDocumentValue | undefined> => {
+): Promise<CheckpointSnapshot | undefined> => {
   if (!storage) return undefined;
   const bytes = await storage.load(
     snapshotKeyFor(namespace, checkpointId, docId)
@@ -228,14 +251,13 @@ export const loadCheckpointSnapshot = async (
 
   if (!bytes) return undefined;
   try {
-    const parsed = JSON.parse(utf8Decoder.decode(bytes)) as EditorDocumentValue;
+    const parsed: unknown = JSON.parse(utf8Decoder.decode(bytes));
 
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      Array.isArray(parsed.children)
-    ) {
-      return parsed;
+    if (isEnvelopeInput(parsed)) {
+      return isPersistedDocument(parsed) ? parsed : undefined;
+    }
+    if (isValidDocumentValueContainers(parsed)) {
+      return parsed as EditorDocumentValue;
     }
   } catch {
     // Ignore corrupt snapshot bytes fail-closed.

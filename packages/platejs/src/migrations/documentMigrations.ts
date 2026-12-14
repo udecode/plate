@@ -25,6 +25,7 @@ import {
   readDocumentRecord,
   readPersistedEnvelope,
   readStoredEditorDocument,
+  readWeakMapAttachedRecords,
   type RuntimePluginReference,
   type Selection,
   SelectionApi,
@@ -365,6 +366,26 @@ const rejectDocument =
 
 const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
+
+const attachWeakMapRecords = (
+  target: unknown,
+  original: unknown,
+  label: string
+): unknown => {
+  if (
+    !isJsonRecord(target) ||
+    Object.hasOwn(target, 'records') ||
+    (isJsonRecord(original) && Object.hasOwn(original, 'records'))
+  ) {
+    return target;
+  }
+
+  const attached = readWeakMapAttachedRecords(original);
+
+  if (attached === undefined) return target;
+
+  return snapshotEditorJsonValue({ ...target, records: attached }, label);
+};
 
 const splitHistoricalDocument = (value: unknown, label: string) => {
   if (!isJsonRecord(value)) return rejectDocument(label)({ kind: 'record' });
@@ -774,7 +795,13 @@ export const migrateDocument = <
     ) {
       compatibleSourceSchema = persisted.schema;
     }
-    historical = persisted.document;
+    const originalDocument = isJsonRecord(input) ? input.document : undefined;
+
+    historical = attachWeakMapRecords(
+      persisted.document,
+      originalDocument,
+      'Document migration input'
+    );
     hasSelection = Object.hasOwn(persisted, 'selection');
     selection = persisted.selection as PersistedSelection | undefined;
   } else {
@@ -782,7 +809,9 @@ export const migrateDocument = <
       throw new Error('Raw document input requires explicit source intent.');
     }
     source = fallbackSource;
-    historical = Array.isArray(owned) ? { children: owned } : owned;
+    historical = Array.isArray(owned)
+      ? { children: owned }
+      : attachWeakMapRecords(owned, input, 'Document migration input');
   }
 
   let { document, legacy } = splitHistoricalDocument(
@@ -898,7 +927,11 @@ export const migrateDocument = <
       );
     }
     document = readStoredEditorDocument(
-      snapshotEditorJsonValue(result.document, label),
+      attachWeakMapRecords(
+        snapshotEditorJsonValue(result.document, label),
+        result.document,
+        label
+      ),
       rejectDocument(label)
     );
     if (result.legacy !== undefined) {

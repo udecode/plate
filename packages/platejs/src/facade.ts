@@ -243,12 +243,29 @@ export const EDITOR_DOCUMENT_FIELDS = Object.freeze({
   roots: 'optional',
 } satisfies Record<keyof EditorDocumentValue, 'optional' | 'required'>);
 
-export const readAttachedDocumentRecords = (
-  document: Readonly<{ records?: EditorDocumentRecords }>
-): EditorDocumentRecords | undefined => {
-  if (document.records !== undefined) return document.records;
+const defineOwnRecordProperty = <T>(
+  target: Record<string, T>,
+  key: string,
+  value: T
+): void => {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  });
+};
 
-  const store = getValueRecords(document);
+export const readWeakMapAttachedRecords = (
+  value: unknown
+): EditorDocumentRecords | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const proto = Object.getPrototypeOf(value);
+
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  if (Object.hasOwn(value, 'records')) return undefined;
+
+  const store = getValueRecords(value);
   const sets = Object.keys(store);
 
   if (sets.length === 0) return undefined;
@@ -265,12 +282,31 @@ export const readAttachedDocumentRecords = (
     for (const id of recordSetChanges(null, version)) {
       const record = readRecord(version, id);
 
-      if (record !== undefined) entries[id] = record;
+      if (record !== undefined) defineOwnRecordProperty(entries, id, record);
     }
-    if (Object.keys(entries).length > 0) records[set] = entries;
+    if (Object.keys(entries).length > 0) {
+      defineOwnRecordProperty(records, set, entries);
+    }
   }
 
   return Object.keys(records).length > 0 ? records : undefined;
+};
+
+export const readAttachedDocumentRecords = (
+  document: Readonly<{ records?: EditorDocumentRecords }>
+): EditorDocumentRecords | undefined => {
+  const descriptor = Object.getOwnPropertyDescriptor(document, 'records');
+
+  if (descriptor !== undefined) {
+    if (Object.hasOwn(descriptor, 'value') && descriptor.value !== undefined) {
+      return descriptor.value as EditorDocumentRecords;
+    }
+    if (descriptor.get !== undefined) {
+      return undefined;
+    }
+  }
+
+  return readWeakMapAttachedRecords(document);
 };
 
 export const deriveDocumentValue = <
@@ -341,6 +377,15 @@ export const getReaderRange = (range: Range, root: string): Range | null => {
   };
 };
 
+const holdsOwnField = (value: Record<string, unknown>, field: string) => {
+  const descriptor = Object.getOwnPropertyDescriptor(value, field);
+
+  return (
+    descriptor !== undefined &&
+    (descriptor.get !== undefined || descriptor.value !== undefined)
+  );
+};
+
 export const isEnvelopeInput = (
   value: unknown
 ): value is Readonly<Record<string, unknown>> &
@@ -348,9 +393,9 @@ export const isEnvelopeInput = (
   typeof value === 'object' &&
   value !== null &&
   !Array.isArray(value) &&
-  Object.hasOwn(value, 'document') &&
-  Object.hasOwn(value, 'schema') &&
-  !Object.hasOwn(value, 'children');
+  holdsOwnField(value as Record<string, unknown>, 'document') &&
+  holdsOwnField(value as Record<string, unknown>, 'schema') &&
+  !holdsOwnField(value as Record<string, unknown>, 'children');
 
 export const isAuthoredPreview = (view: Editor) =>
   readAuthoredView(view)?.preview !== undefined;

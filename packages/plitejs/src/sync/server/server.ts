@@ -529,6 +529,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return failUnservable('legacy-schema-boundaries');
       }
 
+      if (stored.schemaIdentityState === 'corrupt') {
+        return failUnservable('corrupt-schema-identity');
+      }
+
       if (stored.wireContractState === 'unrecognized') {
         return failUnservable('unrecognized-wire-contract');
       }

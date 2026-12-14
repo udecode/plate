@@ -583,6 +583,8 @@ export type StoredRoom = Readonly<{
   /** True when a legacy stored row still holds pre-cutover schema boundaries (fail closed). */
   hasLegacySchemaBoundaries?: boolean;
   schemaIdentity: EditorSchemaIdentity | null;
+  /** Set when a non-null persisted `schema_identity` row failed validation (fail closed). */
+  schemaIdentityState?: 'corrupt';
   /** Version fence below which pre-upgrade bases are rejected as expired. */
   upgradeVersion: number;
   /** Persisted live-sync wire contract for directional same-version wake promotion. */

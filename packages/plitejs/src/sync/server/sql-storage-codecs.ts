@@ -1,4 +1,5 @@
 import { cloneValue } from '../../core/clone';
+import { readEditorSchemaIdentity } from '../../core/schema-compiler/canonical';
 import { upgradeLegacyV5WireContract } from '../../core/sync-wire-legacy-v5';
 import type { SyncWireContract } from '../../core/sync-wire-schema';
 import { validateSyncWireContractShape } from '../../core/sync-wire-superset';
@@ -426,13 +427,26 @@ export const leaseOf = (row: SqlRow): SyncActorLease => {
 
 export const roomFromRow = (row: SqlRow, head: number | null): StoredRoom => {
   const floor = toInt(row.floor, 'floor');
-  const rawIdentity = toNullableStr(row.schema_identity, 'schema_identity');
-  const schemaIdentity: EditorSchemaIdentity | null = (() => {
-    if (rawIdentity === null) return null;
+  const rawIdentity = row.schema_identity;
+  const decodedSchemaIdentity: Readonly<{
+    schemaIdentity: EditorSchemaIdentity | null;
+    schemaIdentityState?: 'corrupt';
+  }> = (() => {
+    if (rawIdentity === null || rawIdentity === undefined) {
+      return { schemaIdentity: null };
+    }
+    if (typeof rawIdentity !== 'string') {
+      return { schemaIdentity: null, schemaIdentityState: 'corrupt' };
+    }
     try {
-      return JSON.parse(rawIdentity) as EditorSchemaIdentity;
+      const parsed: unknown = JSON.parse(rawIdentity);
+      const valid = readEditorSchemaIdentity(parsed);
+
+      if (valid !== undefined) return { schemaIdentity: valid };
+
+      return { schemaIdentity: null, schemaIdentityState: 'corrupt' };
     } catch {
-      return null;
+      return { schemaIdentity: null, schemaIdentityState: 'corrupt' };
     }
   })();
   const rawBoundaries = toNullableStr(
@@ -481,7 +495,7 @@ export const roomFromRow = (row: SqlRow, head: number | null): StoredRoom => {
     revision: toNullableInt(row.revision, 'revision') ?? 0,
     rules: toNullableInt(row.rules, 'rules') ?? 0,
     schema,
-    schemaIdentity,
+    ...decodedSchemaIdentity,
     upgradeVersion: toNullableInt(row.upgrade_version, 'upgrade_version') ?? 0,
     ...decodedWireContract,
   };

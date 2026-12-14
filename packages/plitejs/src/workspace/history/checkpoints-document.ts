@@ -5,6 +5,8 @@ import type { Frontiers } from '../../sync/wire/coordinates';
 import type { DocId } from '../types';
 import { createCheckpointBranchController } from './checkpoints-branches';
 import {
+  captureCheckpointSnapshot,
+  type CheckpointSnapshot,
   collectBranchBaseCheckpointIds,
   evictExcessCheckpoints,
   loadCheckpointRecords,
@@ -18,6 +20,7 @@ import {
   resolveAutoParentCheckpointId,
   selectCheckpointEvictionIndex,
   sortCheckpointOrder,
+  unwrapCheckpointSnapshotDocument,
   validateNonEmptyId,
   validatePositiveVersion,
 } from './checkpoints-shared';
@@ -78,7 +81,7 @@ export const createDocumentCheckpoints = (
   const order: string[] = [];
   const records = new Map<string, NamedCheckpoint>();
   const pendingIds = new Set<string>();
-  const liveSnapshots = new Map<string, EditorDocumentValue>();
+  const liveSnapshots = new Map<string, CheckpointSnapshot>();
   const listeners = new Set<() => void>();
 
   const notify = (): void => {
@@ -227,7 +230,7 @@ export const createDocumentCheckpoints = (
     const createdAt = createOptions?.createdAt ?? Date.now();
 
     let docPointer: NamedCheckpointDocPointer;
-    let liveDocToPersist: EditorDocumentValue | undefined;
+    let liveDocToPersist: CheckpointSnapshot | undefined;
 
     if (oplog) {
       const frontiers = oplog.frontiers();
@@ -250,7 +253,9 @@ export const createDocumentCheckpoints = (
         );
       }
       // O(1) structural-sharing reference capture: zero structuredClone, zero O(N) digest.
-      liveDocToPersist = activeEditor.read.value();
+      liveDocToPersist = captureCheckpointSnapshot(
+        activeEditor.read.persisted()
+      );
       docPointer = Object.freeze({});
     }
 
@@ -323,7 +328,7 @@ export const createDocumentCheckpoints = (
 
   const resolveLiveSnapshot = async (
     id: string
-  ): Promise<EditorDocumentValue | undefined> => {
+  ): Promise<CheckpointSnapshot | undefined> => {
     const inMemory = liveSnapshots.get(id);
 
     if (inMemory) return inMemory;
@@ -377,7 +382,7 @@ export const createDocumentCheckpoints = (
 
     return Object.freeze({
       checkpoint: record,
-      document: liveDoc,
+      document: unwrapCheckpointSnapshotDocument(liveDoc),
       status: 'ok' as const,
     });
   };

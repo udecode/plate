@@ -131,6 +131,7 @@ import {
 import { registerDocumentValueRoots, shownRootIndex } from './unique-directory';
 import {
   areEditorJsonValuesEqual,
+  setLazyJsonField,
   snapshotEditorJsonValue,
 } from './value-codec';
 import { setEditorMaxLength } from './view-state';
@@ -160,9 +161,8 @@ const createPersistentMeta = (
     let encoded: unknown;
     let resolved = false;
 
-    Object.defineProperty(result, key, {
-      enumerable: true,
-      get: () => {
+    setLazyJsonField(result, key, {
+      get value() {
         if (!resolved) {
           encoded = field
             ? getStateFieldRuntime(field).serialize(item)

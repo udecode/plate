@@ -438,6 +438,7 @@ export type WorkspaceRuntimeHost<TEditor extends EditorRuntimeCarrier = any> =
       Readonly<{ docId: DocId; editor: Editor }>
     >;
     local: WorkspaceLocalHostPort<TEditor>;
+    readDocumentEnvelope: (docId: DocId) => Promise<PersistedDocument | null>;
     registerTracker: (predicate: WorkspaceUndoTrackPredicate) => () => void;
     skeleton: WorkspaceSkeletonHostPort;
     subscribeCohortDocIds: (

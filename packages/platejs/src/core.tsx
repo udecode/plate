@@ -75,6 +75,7 @@ export {
   hasORSet,
   isEditor,
   isEditorBranch,
+  isPersistedDocument,
   isLensPathPrunedContainer,
   isLensRangeVisible,
   isRelativeAnchorOffset,

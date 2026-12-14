@@ -153,7 +153,8 @@ root variant; `min` and `max` remain runtime validation rules.
 ### Document migrations
 
 Persist the complete `{ document, schema, selection? }` envelope with
-`editor.read.persisted()` (pass `{ selection: true }` to keep the caret), then
+`editor.read.persisted()` (pass `{ selection: true }` to keep the caret), check
+unknown storage values with `isPersistedDocument(value)` from `platejs`, and
 declare one application-owned migration chain. Convert stored input before
 creating or replacing an editor value. Target-version steps run in ascending
 order and the converter returns a complete current envelope.

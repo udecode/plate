@@ -553,7 +553,7 @@ export type WorkspaceTransport = Readonly<{
 /** Options for creating a new document in a workspace or workspace branch. */
 export type WorkspaceCreateDocOptions = Readonly<{
   id?: DocId;
-  initialValue?: EditorDocumentValue;
+  initialValue?: EditorDocumentValue | PersistedDocument;
   summary?: DocSummaryInput;
 }>;
 

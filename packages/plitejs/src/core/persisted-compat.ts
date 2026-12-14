@@ -9,7 +9,10 @@ import {
   canonicalRecordJson,
   collectRecordStore,
   collectValueRecords,
+  getAttachedValueRecords,
+  getRecordIds,
   getRecordSetVersion,
+  hasValueRecords,
   readRecord,
   type RecordStore,
 } from './record-store';
@@ -98,6 +101,22 @@ export const assertNoDroppedInputRecords = (
   collected: RecordStore,
   mismatch: CompatibleSchemaMismatch
 ): void => {
+  const attached = getAttachedValueRecords(input);
+
+  if (attached !== undefined) {
+    for (const set of Object.keys(attached)) {
+      const version = getRecordSetVersion(collected, set);
+
+      for (const id of getRecordIds(attached, set)) {
+        if (!version || readRecord(version, id) === undefined) {
+          throw createSchemaMismatchError(mismatch.source, mismatch.current);
+        }
+      }
+    }
+
+    return;
+  }
+
   if (!isRecord(input.records)) return;
 
   for (const [set, entries] of Object.entries(input.records)) {
@@ -176,17 +195,24 @@ export const assertCompatiblePostFitAdmission = (
     if (hasDuplicateUniqueValues(before, compiled)) {
       throw createSchemaMismatchError(mismatch.source, mismatch.current);
     }
-    const rawRecords =
-      inputRecords !== undefined ? inputRecords : before.records;
 
-    if (isRecord(rawRecords)) {
+    if (inputRecords !== undefined) {
+      if (isRecord(inputRecords)) {
+        const collected =
+          collectedRecords ??
+          collectRecordStore(inputRecords, compiled.recordSets);
+
+        assertNoDroppedInputRecords(
+          { records: inputRecords },
+          collected,
+          mismatch
+        );
+      }
+    } else if (hasValueRecords(before)) {
       const collected =
-        collectedRecords ??
-        (inputRecords !== undefined
-          ? collectRecordStore(rawRecords, compiled.recordSets)
-          : collectValueRecords(before, compiled.recordSets));
+        collectedRecords ?? collectValueRecords(before, compiled.recordSets);
 
-      assertNoDroppedInputRecords({ records: rawRecords }, collected, mismatch);
+      assertNoDroppedInputRecords(before, collected, mismatch);
     }
   }
   if (hasLostAuthoredEntries(before, after)) {
