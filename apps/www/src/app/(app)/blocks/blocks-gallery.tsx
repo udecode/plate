@@ -39,7 +39,7 @@ const COPY = {
     clear: '清除',
     clearFilter: '清除筛选',
     demosDescription:
-      '基于 Plate 构建的概念原型。标有 Demo 的条目只提供源码，可在线预览并查看代码；MIT、Pro 与 Business 区块及起步模板一条命令安装。',
+      '基于 Plate 构建的概念原型。标有 Demo 的条目仅提供在线预览与源码查看；MIT 起步模板与区块 UI 演示均支持一条命令免费安装。',
     demoTopics: '演示主题',
     filter: '筛选区块',
     filterPlaceholder: '筛选区块与演示',
@@ -52,8 +52,8 @@ const COPY = {
     subtitle:
       '开源 Plate 编辑器起步模板、可安装 UI 区块、交互演示与完整应用模板。注册表区块一条命令安装，概念演示可随时查看源码。',
     tabs: '区块分类',
-    templateDemo: '在线演示',
     templateDocs: '模板文档',
+    templatePricing: 'Pro 定价',
     templatesDescription:
       '三个可直接克隆上线的完整应用模板：Plate Space、Paper 与 Plate Agent。',
   },
@@ -62,7 +62,7 @@ const COPY = {
     clear: 'Clear',
     clearFilter: 'Clear filter',
     demosDescription:
-      'Concept prototypes built with Plate. Demo-badged items are source-only: preview them live and read the code. MIT, Pro, and Business blocks and starters install with one command.',
+      'Concept prototypes built with Plate. Demo-badged items are source-only, so you can preview them live and inspect the code. MIT starters and block UI demos install free with one command.',
     demoTopics: 'Demo topics',
     filter: 'Filter blocks',
     filterPlaceholder: 'Filter blocks & demos',
@@ -75,8 +75,8 @@ const COPY = {
     subtitle:
       'Open-source Plate editor starters, installable UI blocks, interactive demos, and full app templates. Install registry blocks with one command, or inspect concept source.',
     tabs: 'Block categories',
-    templateDemo: 'Live demo',
     templateDocs: 'Template docs',
+    templatePricing: 'Pro pricing',
     templatesDescription:
       'Three full app templates (Plate Space, Paper, and Plate Agent) you can clone and ship.',
   },
@@ -104,12 +104,13 @@ function getTemplateActions(
   const template = getBlockTemplate(name);
 
   return [
-    template.demoHref
-      ? { href: template.demoHref, label: copy.templateDemo }
-      : { href: hrefWithLocale('/pricing', locale), label: copy.pricing },
     {
       href: hrefWithLocale(template.docsHref, locale),
       label: copy.templateDocs,
+    },
+    {
+      href: hrefWithLocale('/pricing', locale),
+      label: copy.templatePricing,
     },
   ];
 }
@@ -120,6 +121,7 @@ const SEARCH_INDEX = BLOCKS.map((block) => ({
     block.title,
     block.description,
     block.slug,
+    block.proPack ?? '',
     block.tier,
     BLOCK_TAB_LABELS[block.category].en,
     BLOCK_TAB_LABELS[block.category].cn,

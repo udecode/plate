@@ -4,7 +4,7 @@ import type { RegistryItemFile } from 'shadcn/schema';
 import { highlightFiles } from '@/lib/highlight-code';
 import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { getRegistryItem } from '@/lib/rehype-utils';
-import { getAllAppPreviewNames, isAppPreview } from '@/previews';
+import { getAllAppPreviewNames, isAppPreview } from '@/previews/manifest';
 import { readAppPreviewFiles } from '@/previews/source';
 
 export type HighlightedRegistryFile = RegistryItemFile & {

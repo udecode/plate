@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  ArrowRightIcon,
   ArrowUpRightIcon,
   CheckIcon,
   GlobeIcon,
@@ -33,7 +32,7 @@ const COPY = {
   cn: {
     agent: {
       actions: [
-        { href: TEMPLATE_DEMOS.agent.demoHref, label: '在线演示' },
+        { href: '/cn/docs/pro/templates', label: '模板文档' },
         { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       features: [
@@ -49,7 +48,7 @@ const COPY = {
     inspectPhone: '查看 iPhone',
     paper: {
       actions: [
-        { href: TEMPLATE_DEMOS.paper.demoHref, label: '在线演示' },
+        { href: '/cn/docs/pro/templates', label: '模板文档' },
         { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       features: [
@@ -63,7 +62,7 @@ const COPY = {
     },
     space: {
       actions: [
-        { href: TEMPLATE_DEMOS.space.demoHref, label: '在线演示' },
+        { href: '/cn/docs/pro/templates', label: '模板文档' },
         { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       platforms: [
@@ -100,7 +99,7 @@ const COPY = {
   en: {
     agent: {
       actions: [
-        { href: TEMPLATE_DEMOS.agent.demoHref, label: 'Open demo' },
+        { href: '/docs/pro/templates', label: 'Template docs' },
         { href: '/pricing', label: 'Pro pricing' },
       ],
       features: [
@@ -116,7 +115,7 @@ const COPY = {
     inspectPhone: 'Inspect',
     paper: {
       actions: [
-        { href: TEMPLATE_DEMOS.paper.demoHref, label: 'Open demo' },
+        { href: '/docs/pro/templates', label: 'Template docs' },
         { href: '/pricing', label: 'Pro pricing' },
       ],
       features: [
@@ -130,7 +129,7 @@ const COPY = {
     },
     space: {
       actions: [
-        { href: TEMPLATE_DEMOS.space.demoHref, label: 'Open demo' },
+        { href: '/docs/pro/templates', label: 'Template docs' },
         { href: '/pricing', label: 'Pro pricing' },
       ],
       platforms: [
@@ -409,7 +408,6 @@ export function HomeTemplatesPreview({
                 </Button>
                 {appActions.map((action) => {
                   const external = ABSOLUTE_HREF_REGEX.test(action.href);
-                  const Icon = external ? ArrowUpRightIcon : ArrowRightIcon;
 
                   return (
                     <Button
@@ -428,7 +426,9 @@ export function HomeTemplatesPreview({
                         target={external ? '_blank' : undefined}
                       >
                         {action.label}
-                        {external ? <Icon className="size-3.5" /> : null}
+                        {external ? (
+                          <ArrowUpRightIcon className="size-3.5" />
+                        ) : null}
                       </Link>
                     </Button>
                   );

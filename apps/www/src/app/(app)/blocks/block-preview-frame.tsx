@@ -34,7 +34,7 @@ import {
 } from '@/lib/registry-install';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
-import { isAppPreview } from '@/previews';
+import { isAppPreview } from '@/previews/manifest';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import type { BlockTier } from './blocks-catalog';
@@ -44,6 +44,7 @@ export type BlockFrameItem = {
   description: string;
   docHref: string;
   previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
+  proPack?: string;
   slug: string;
   tier?: BlockTier;
   title: string;
@@ -67,6 +68,10 @@ const COPY = {
     preview: '预览',
     previewFailed: '预览加载失败。',
     previewTimeout: '预览 12 秒后仍未加载，可能被网络或浏览器扩展拦截。',
+    proPackClose: '）',
+    proPackLead: 'MIT 前端演示免费安装 · 自托管后端包',
+    proPackOpen: '（',
+    proPackPlan: 'Plate Pro',
     refresh: '刷新预览',
     retry: '重试',
     tablet: '平板',
@@ -90,6 +95,10 @@ const COPY = {
     previewFailed: 'The preview failed to load.',
     previewTimeout:
       'The preview has not loaded after 12 seconds. The network or a browser extension may be blocking it.',
+    proPackClose: ')',
+    proPackLead: 'MIT UI demo installs free · Self-hosted pack',
+    proPackOpen: ' (',
+    proPackPlan: 'Plate Pro',
     refresh: 'Refresh preview',
     retry: 'Retry',
     tablet: 'Tablet',
@@ -257,6 +266,27 @@ export function BlockPreviewFrame({
         <p className="max-w-3xl text-sm text-pretty text-muted-foreground">
           {block.description}
         </p>
+        {block.proPack && (
+          <p className="text-xs text-pretty text-muted-foreground">
+            {copy.proPackLead}{' '}
+            <Link
+              className="font-mono whitespace-nowrap text-foreground/80 underline decoration-border underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground"
+              href={hrefWithLocale(block.docHref, locale)}
+            >
+              {`@plate-pro/${block.proPack}`}
+            </Link>
+            <span className="whitespace-nowrap">
+              {copy.proPackOpen}
+              <Link
+                className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground hover:decoration-foreground"
+                href={hrefWithLocale('/pricing', locale)}
+              >
+                {copy.proPackPlan}
+              </Link>
+              {copy.proPackClose}
+            </span>
+          </p>
+        )}
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-2">

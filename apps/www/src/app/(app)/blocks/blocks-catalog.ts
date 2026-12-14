@@ -4,9 +4,9 @@ import {
   type ProSliceCategory,
 } from '@/app/(app)/account/account-catalog';
 import type { BlockPreviewHeightTier } from '@/lib/block-frame-height';
-import { isAppPreview } from '@/previews';
+import { isAppPreview } from '@/previews/manifest';
 
-export type BlockTier = 'Business' | 'Demo' | 'MIT' | 'Pro';
+export type BlockTier = 'Demo' | 'MIT' | 'Pro';
 
 export type BlockCategory = 'demos' | 'starters' | ProSliceCategory;
 
@@ -19,6 +19,7 @@ export type Block = {
   docHref: string;
   /** `compact` fits short widgets; `tall` fits paged docs, phone shells, and dense workbenches. */
   previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
+  proPack?: string;
   slug: string;
   tier: BlockTier;
   title: string;
@@ -66,20 +67,6 @@ export const BLOCK_TAB_LABELS: Record<BlockTab, { cn: string; en: string }> = {
   templates: { cn: '模板', en: 'Templates' },
   workspace: { cn: '工作区', en: 'Workspace' },
 };
-
-const BUSINESS_SLICE_NAMES = new Set([
-  'agent-runtime',
-  'collab-do',
-  'connectors',
-  'database-block',
-  'doc-share',
-  'doc-voice',
-  'governance',
-  'legal-redlines',
-  'vault-git',
-  'workspace-ai',
-  'workspace-graph',
-]);
 
 // Free MIT `registry:block` editor starters (also customizable in `/create`).
 const STARTER_BLOCKS: readonly Block[] = [
@@ -188,7 +175,6 @@ const SLICE_BLOCK_COPY: Record<
   'context-chips-demo': {
     description:
       'AI composer with @ context chips, $ skills, Tab-fill slots, slash commands, and a Cmd+K bar.',
-    previewHeight: 'compact',
     title: 'Context chips & command bar',
   },
   'deck-demo': {
@@ -265,8 +251,9 @@ const SLICE_BLOCKS = PRO_SLICES.flatMap((slice): Block[] => {
       description: copy.description,
       docHref: slice.docHref,
       previewHeight: copy.previewHeight,
+      proPack: slice.name,
       slug,
-      tier: BUSINESS_SLICE_NAMES.has(slice.name) ? 'Business' : 'Pro',
+      tier: 'Pro',
       title: copy.title,
     },
   ];
