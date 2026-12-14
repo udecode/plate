@@ -884,7 +884,7 @@ function DiagramBoardActions({
     <div className="flex shrink-0 items-center gap-0.5">
       <Button
         aria-label="Sync to Board"
-        className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
+        className="extend-touch-target h-9 gap-1 rounded-full px-2.5 text-xs text-muted-foreground md:h-6 md:px-2"
         size="xs"
         title="Draw this flowchart on the board; synced shapes update in place"
         type="button"
@@ -901,7 +901,7 @@ function DiagramBoardActions({
       {sourcePath && store ? (
         <Button
           aria-label="Pull from Board"
-          className="h-6 gap-1 rounded-full px-2 text-xs text-muted-foreground"
+          className="extend-touch-target h-9 gap-1 rounded-full px-2.5 text-xs text-muted-foreground md:h-6 md:px-2"
           size="xs"
           title="Rewrite this flowchart from the board's shapes and arrows"
           type="button"
@@ -1053,7 +1053,7 @@ function LiveBlockDiagram({
           <div className="flex items-center gap-1.5">
             <Button
               aria-label="Previous step"
-              className="size-7 rounded-full"
+              className="extend-touch-target size-9 rounded-full md:size-7"
               disabled={inert || activeStep <= 0}
               size="icon-xs"
               type="button"
@@ -1068,7 +1068,7 @@ function LiveBlockDiagram({
                   key={step.index}
                   aria-current={step.index === activeStep ? 'step' : undefined}
                   className={cn(
-                    'h-7 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                    'extend-touch-target h-9 shrink-0 rounded-full border px-3 text-xs font-medium transition-colors md:h-7 md:px-2.5',
                     step.index === activeStep
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'bg-background text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -1083,7 +1083,7 @@ function LiveBlockDiagram({
             </div>
             <Button
               aria-label="Next step"
-              className="size-7 rounded-full"
+              className="extend-touch-target size-9 rounded-full md:size-7"
               disabled={inert || activeStep >= picture.steps.length - 1}
               size="icon-xs"
               type="button"
@@ -1204,21 +1204,29 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
           : undefined;
       const isSelectTier =
         typeof props.label === 'string' && props.label.startsWith('Select ');
+      const sizeKey = props.size ?? 'sm';
 
       return (
         <Button
           aria-label={isStepIcon || isSelectTier ? props.label : undefined}
           aria-pressed={props.active}
           className={cn(
-            'shadow-none',
+            'extend-touch-target shadow-none',
             isStepIcon
-              ? 'size-8 p-0 sm:size-7'
+              ? 'size-9 p-0 md:size-7'
               : statusPillClass
-                ? cn('h-7 rounded-full px-2.5 text-xs', statusPillClass)
-                : (props.size ?? 'sm') === 'sm' && 'h-8 sm:h-7'
+                ? cn(
+                    'h-9 rounded-full px-3 text-xs md:h-7 md:px-2.5',
+                    statusPillClass
+                  )
+                : sizeKey === 'icon'
+                  ? 'size-9 p-0 md:size-7'
+                  : sizeKey === 'lg'
+                    ? 'h-10 md:h-9'
+                    : 'h-9 md:h-8'
           )}
           disabled={inert || props.disabled}
-          size={isStepIcon ? 'icon-sm' : BUTTON_SIZES[props.size ?? 'sm']}
+          size={isStepIcon ? 'icon-sm' : BUTTON_SIZES[sizeKey]}
           type="button"
           variant={
             statusPillClass
@@ -1228,9 +1236,9 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
           onClick={() => emit('press')}
         >
           {isMinus ? (
-            <MinusIcon className="size-3" />
+            <MinusIcon className="size-3.5 md:size-3" />
           ) : isPlus ? (
-            <PlusIcon className="size-3" />
+            <PlusIcon className="size-3.5 md:size-3" />
           ) : isSelectTier ? (
             <>
               <span className="@max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:hidden">
@@ -1369,7 +1377,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             </label>
           ) : null}
           <Input
-            className="h-8 text-sm"
+            className="h-9 text-base md:h-8 md:text-sm"
             disabled={inert}
             id={id}
             inputMode={props.type === 'number' ? 'numeric' : undefined}
@@ -1527,11 +1535,11 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
             emit('change');
           }}
         >
-          <TabsList className="h-8 rounded-full bg-muted p-0.5 sm:h-7">
+          <TabsList className="h-10! rounded-full bg-muted p-0.5 md:h-7!">
             {props.options.map((option) => (
               <TabsTrigger
                 key={option.value}
-                className="h-7 rounded-full px-2.5 text-xs data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs sm:h-6"
+                className="extend-touch-target h-9 rounded-full px-2 text-xs data-[selected]:bg-background data-[selected]:text-foreground data-[selected]:shadow-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6 md:px-2.5"
                 disabled={inert}
                 value={option.value}
               >
@@ -1844,7 +1852,7 @@ export function LiveBlockElement(
         ) : null}
         <div
           className={cn(
-            'flex flex-col gap-0.5 border-b px-3 py-2.5 sm:px-4',
+            'flex flex-col gap-0 border-b px-3 pt-1.5 pb-2.5 sm:px-4 md:gap-0.5 md:py-2.5',
             diffTone?.header
           )}
           data-slot="live-block-diff-header"
@@ -1856,7 +1864,7 @@ export function LiveBlockElement(
             <div className="flex shrink-0 items-center gap-0.5">
               {hasWhatIf ? (
                 <Button
-                  className="h-6 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 text-xs text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                  className="extend-touch-target h-9 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs text-amber-700 hover:bg-amber-500/20 md:h-6 md:px-2 dark:text-amber-300"
                   size="xs"
                   title="These values are a local what-if scenario. The document is unchanged."
                   type="button"
@@ -1879,7 +1887,7 @@ export function LiveBlockElement(
                   aria-label={
                     stateMode === 'document' ? 'Collaborative' : 'Personal'
                   }
-                  className="h-6 gap-1 rounded-full px-2 text-[11px] text-muted-foreground"
+                  className="extend-touch-target h-9 gap-1 rounded-full px-2 text-[11px] text-muted-foreground md:h-6"
                   size="xs"
                   title={
                     stateMode === 'document'
@@ -1965,7 +1973,10 @@ export function LiveBlockElement(
                 <PopoverTrigger asChild>
                   <Button
                     aria-label="How this block stays safe"
-                    className={cn('size-6 rounded-full', headerMetaTextClass)}
+                    className={cn(
+                      'extend-touch-target size-9 rounded-full md:size-6',
+                      headerMetaTextClass
+                    )}
                     size="icon-xs"
                     type="button"
                     variant="ghost"
@@ -1990,7 +2001,7 @@ export function LiveBlockElement(
                   <PopoverTrigger asChild>
                     <Button
                       aria-label="Block actions"
-                      className="size-6 rounded-full text-muted-foreground"
+                      className="extend-touch-target size-9 rounded-full text-muted-foreground md:size-6"
                       size="icon-xs"
                       type="button"
                       variant="ghost"
@@ -2001,7 +2012,7 @@ export function LiveBlockElement(
                   <PopoverContent align="end" className="w-40 p-1">
                     <button
                       aria-label="Remove block"
-                      className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-destructive transition-colors hover:bg-accent"
+                      className="extend-touch-target flex min-h-9 w-full items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-destructive transition-colors hover:bg-accent md:min-h-0"
                       type="button"
                       onClick={() =>
                         editor.update((tx) => tx.nodes.remove({ at: element }))

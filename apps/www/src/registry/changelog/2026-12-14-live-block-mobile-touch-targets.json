@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-live-block-mobile-touch-targets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-live-block-mobile-touch-targets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Raise mobile touch targets in LiveBlock cards to 36px with extended hit areas",
+  "targets": [
+    {
+      "name": "live-block",
+      "files": [
+        "apps/www/src/registry/components/editor/live-block-schema.ts",
+        "apps/www/src/registry/components/editor/live-block-static.tsx",
+        "apps/www/src/registry/components/editor/live-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-live-block-raise-mobile-touch-targets-36px",
+      "kind": "fix",
+      "summary": "Raise interactive buttons, steppers, tabs, inputs, and card header actions in `LiveBlockElement` to `36px` mobile minimums (`h-9`/`size-9` + `extend-touch-target`) below `md` while keeping compact desktop sizing",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["live-block"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-live-block-mobile-touch-targets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
