@@ -20,12 +20,13 @@ import {
 } from '../../../core';
 import { hasNonWritableAt } from '../../../facade';
 import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
-import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
-import { formatting } from './BaseFormattingPlugin';
 import {
   isBrowserComputedStyleElement,
   isBrowserDefaultBackgroundColor,
-} from './browserClipboardStyle.internal';
+  isClipboardHtmlDocument,
+} from '../../../lib/plugins/html/browserClipboardStyle.internal';
+import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
+import { formatting } from './BaseFormattingPlugin';
 import {
   areParagraphBordersEqual,
   buildBorderRenderStyle,
@@ -328,7 +329,8 @@ export const BaseParagraphShadingPlugin = definePlugin(
             }
 
             if (
-              isBrowserComputedStyleElement(element) &&
+              (isClipboardHtmlDocument(element.ownerDocument) ||
+                isBrowserComputedStyleElement(element)) &&
               isBrowserDefaultBackgroundColor(raw)
             ) {
               return undefined;

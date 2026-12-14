@@ -44,6 +44,7 @@ import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
 import type { AnyBasePlugin } from '../../plugin';
 import { definePlugin } from '../../plugin';
+import { markClipboardHtmlDocument } from './browserClipboardStyle.internal';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
   domCreateElement,
@@ -148,6 +149,7 @@ const finishDecodedTransferRoot = (
   }
   restoreAppleConvertedSpaces(root, context.data);
   prepareNotionClipboardHtml(root, context.snapshot);
+  markClipboardHtmlDocument(root.ownerDocument);
   const result = decodeMaterializedHtmlWithEditor(
     editor,
     'slice',

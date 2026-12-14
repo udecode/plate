@@ -21,16 +21,17 @@ import {
 } from '../../../core';
 import { hasNonWritableAt } from '../../../facade';
 import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
-import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
-import { isHtmlBlockElement } from '../../../lib/plugins/html/htmlDom';
-import { formatting } from './BaseFormattingPlugin';
 import {
   isBrowserComputedStyleElement,
   isBrowserDefaultBackgroundColor,
   isBrowserDefaultFontFamily,
   isBrowserDefaultFontSize,
   isBrowserDefaultTextColor,
-} from './browserClipboardStyle.internal';
+  isClipboardHtmlDocument,
+} from '../../../lib/plugins/html/browserClipboardStyle.internal';
+import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
+import { isHtmlBlockElement } from '../../../lib/plugins/html/htmlDom';
+import { formatting } from './BaseFormattingPlugin';
 
 const lineHeightRegex =
   /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?(%|em)?$/i;
@@ -283,6 +284,48 @@ const hasBrowserBackground = (element: HTMLElement | null) =>
   !!element?.style.backgroundColor &&
   !isBrowserDefaultBackgroundColor(element.style.backgroundColor);
 
+const hasBrowserTableCellBackground = (element: HTMLElement | null) => {
+  const raw = element?.style.backgroundColor || element?.style.background;
+
+  return !!raw && !isBrowserDefaultBackgroundColor(raw);
+};
+
+const hasKeptTextBackground = (
+  element: Readonly<HTMLElement>,
+  registry: PluginFormatRegistry
+): boolean => {
+  const hasInlineBackground = registry.has(PLUGINS.backgroundColor);
+  const hasParagraphShading = registry.has(PLUGINS.paragraphShading);
+
+  if (hasInlineBackground || hasParagraphShading) {
+    let current: HTMLElement | null = element;
+
+    while (current) {
+      const isBlock = isHtmlBlockElement(current);
+
+      if (hasBrowserBackground(current)) {
+        if (!isBlock && hasInlineBackground) return true;
+        if (isBlock && (hasParagraphShading || hasInlineBackground)) {
+          return true;
+        }
+      }
+      if (isBlock) break;
+
+      current = current.parentElement;
+    }
+  }
+
+  if (registry.has(PLUGINS.tableCell)) {
+    const cell = element.closest('td, th') as HTMLElement | null;
+
+    if (hasBrowserTableCellBackground(cell)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 const CSS_STYLE_NAMES: Record<keyof typeof docsNormal, string> = {
   backgroundColor: 'background-color',
   color: 'color',
@@ -315,26 +358,23 @@ const decodeTextStyle = (
     return undefined;
   }
   if (docsPastes.get(element.ownerDocument) !== true) {
-    if (!isBrowserComputedStyleElement(element)) return value;
+    const isClipboardPaste = isClipboardHtmlDocument(element.ownerDocument);
+    const isComputedStyle = isBrowserComputedStyleElement(element);
+
+    if (!isClipboardPaste && !isComputedStyle) return value;
 
     if (key === 'backgroundColor') {
       return isBrowserDefaultBackgroundColor(value) ? undefined : value;
     }
     if (key === 'color') {
-      if (
-        (registry.has(PLUGINS.backgroundColor) &&
-          hasBrowserBackground(element)) ||
-        (registry.has(PLUGINS.paragraphShading) &&
-          isHtmlBlockElement(element) &&
-          hasBrowserBackground(element)) ||
-        (registry.has(PLUGINS.tableCell) &&
-          hasBrowserBackground(element.closest('td, th')))
-      ) {
+      if (hasKeptTextBackground(element, registry)) {
         return value;
       }
 
       return isBrowserDefaultTextColor(value) ? undefined : value;
     }
+    if (!isComputedStyle) return value;
+
     if (key === 'fontSize') {
       return isBrowserDefaultFontSize(value) ? undefined : value;
     }

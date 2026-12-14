@@ -93,7 +93,7 @@ const editor = createEditor({
 ### Font marks
 
 Font plugins register string-valued text marks, so they follow the selected
-text instead of a block target list. Every stored value renders, so a pasted
+text instead of a block target list. Every stored value renders, so a stored
 `color: black` draws black in every theme. HTML parsers read font styles
 directly onto text properties; block target injection does not constrain text
 marks.
@@ -114,14 +114,16 @@ editor has `FontBackgroundColorPlugin`, and in a shaded table cell when it has
 `TablePlugin`, because the author read the text against that background. A
 color, size, font or highlight other than those defaults is kept.
 
-When you paste HTML that Chromium or Safari annotated with computed clipboard
-styles from a web page, the font plugins also skip page-canvas defaults that
-the author did not choose: neutral near-black or near-white text colors
-without a kept highlight, paragraph shading, or shaded table cell; transparent
-or white page backgrounds; the browser `medium` default size and its paired
-`Times` / `Times New Roman` default font; and `text-align: start`. Chromatic
-colors, non-white highlights, shaded cells, and directly authored HTML such as
-`<span style="color: black">` keep their styles.
+When you paste HTML from the clipboard in any browser (including Firefox,
+Chrome, and Safari), the font, paragraph-shading, and table-cell HTML decoders
+skip page-canvas color defaults: neutral near-black or near-white text colors
+without a kept inline highlight, paragraph shading, or shaded table cell, and
+transparent or opaque pure white backgrounds. When Chromium or Safari also
+attaches computed clipboard styles to an element, the decoders skip the browser
+`medium` default size, its paired `Times` / `Times New Roman` default font, and
+`text-align: start`. Chromatic colors, non-white highlights, shaded paragraphs
+and cells with their paired text colors, and programmatic HTML parsing
+(`parseHtml` / `editor.api.html.parse`) keep their explicit styles.
 
 Font weight is not a font mark. [Bold](/docs/basic-marks) owns it, so a pasted
 `font-weight` of 600 or more stores `bold`.

@@ -1,4 +1,9 @@
 import type { Descendant } from '../../../../core';
+import {
+  isBrowserComputedStyleElement,
+  isBrowserDefaultBackgroundColor,
+  isClipboardHtmlDocument,
+} from '../../../../lib/plugins/html/browserClipboardStyle.internal';
 import type {
   TableCellBorder,
   TableCellBorders,
@@ -459,8 +464,20 @@ export const getTableCellHtmlMappingProps = (
 });
 
 export const parseTableCellHtml = (element: HTMLElement) => {
-  const backgroundColor =
+  const rawBackground =
     element.style.background || element.style.backgroundColor;
+  const colorToCheck = element.style.backgroundColor || rawBackground;
+  const backgroundColor =
+    rawBackground &&
+    !(
+      (isClipboardHtmlDocument(element.ownerDocument) ||
+        isBrowserComputedStyleElement(element)) &&
+      isBrowserDefaultBackgroundColor(colorToCheck) &&
+      (!element.style.backgroundImage ||
+        element.style.backgroundImage === 'none')
+    )
+      ? rawBackground
+      : '';
   const borders = Object.fromEntries(
     borderDirections.flatMap((direction) => {
       const border = parseBorder(element.style, direction);

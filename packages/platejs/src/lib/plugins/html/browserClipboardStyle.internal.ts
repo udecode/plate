@@ -3,6 +3,14 @@ type RgbColor = Readonly<{ a: number; b: number; g: number; r: number }>;
 const RGB_FUNC_RE = /^rgba?\(([^)]+)\)$/i;
 const HEX_COLOR_RE = /^#([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i;
 const BROWSER_DEFAULT_FONT_FAMILIES = new Set(['times', 'timesnewroman']);
+const CLIPBOARD_HTML_DOCUMENTS = new WeakSet<Document>();
+
+export const markClipboardHtmlDocument = (document: Document | null) => {
+  if (document) CLIPBOARD_HTML_DOCUMENTS.add(document);
+};
+
+export const isClipboardHtmlDocument = (document: Document | null) =>
+  Boolean(document && CLIPBOARD_HTML_DOCUMENTS.has(document));
 
 const parseRgbChannel = (token: string): number | null => {
   const trimmed = token.trim();
