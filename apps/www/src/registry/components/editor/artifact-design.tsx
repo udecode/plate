@@ -15,6 +15,7 @@ import type {
   PluginReference,
 } from 'platejs';
 import {
+  ARTIFACT_DESIGN_RECORD_SET,
   ARTIFACT_DESIGN_TOKEN_KEYS,
   type ArtifactDesignRecord,
   type ArtifactDesignTokenValues,
@@ -26,6 +27,7 @@ import {
   useCreateEditor,
   useEditorSelector,
 } from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
@@ -40,6 +42,7 @@ import {
   artifactDesignStateSet,
   getArtifactDesignClasses,
   readArtifactDesignRecord,
+  readArtifactDesignState,
 } from './artifact-ux';
 import { BasicNodesKit } from './basic-nodes';
 import { LiveBlockKit } from './live-block';
@@ -185,8 +188,141 @@ export function buildInitialDesignDoc(): EditorDocumentValue {
   };
 }
 
+const DESIGN_PREVIEW_CACHE_PREFIX = 'artifact-design-preview:v1:';
+const MAX_DESIGN_PREVIEW_CACHE_ENTRIES = 20;
+const designPreviewMemoryCache = new Map<string, EditorDocumentValue>();
+
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isBlankDesignDocument = (
+  value: EditorDocumentValue | undefined
+): boolean => {
+  if (!value || value.children.length === 0) return true;
+  if (value.children.length !== 1) return false;
+  const first = value.children[0];
+  return (
+    'type' in first &&
+    first.type === 'paragraph' &&
+    Array.isArray(first.children) &&
+    first.children.length === 1 &&
+    'text' in first.children[0] &&
+    first.children[0].text === ''
+  );
+};
+
+const resolvePreviewCacheKey = (
+  cacheKey: string,
+  schema?: EditorApplicationSchema
+) => `${schema?.id ?? 'default'}:${schema?.version ?? 0}:${cacheKey}`;
+
+const snapshotDesignPreview = (
+  value: EditorDocumentValue
+): EditorDocumentValue | null => {
+  if (isBlankDesignDocument(value)) return null;
+  const designState = readArtifactDesignState(value);
+  return {
+    children: value.children,
+    ...(Object.keys(designState).length > 0
+      ? { records: { [ARTIFACT_DESIGN_RECORD_SET]: designState } }
+      : {}),
+  };
+};
+
+const storePreviewInMemory = (key: string, doc: EditorDocumentValue) => {
+  if (designPreviewMemoryCache.has(key)) {
+    designPreviewMemoryCache.delete(key);
+  } else if (
+    designPreviewMemoryCache.size >= MAX_DESIGN_PREVIEW_CACHE_ENTRIES
+  ) {
+    const oldest = designPreviewMemoryCache.keys().next().value;
+    if (oldest !== undefined) designPreviewMemoryCache.delete(oldest);
+  }
+  designPreviewMemoryCache.set(key, doc);
+};
+
+const readCachedDesignPreview = (
+  cacheKey: string | undefined,
+  schema?: EditorApplicationSchema
+): EditorDocumentValue | undefined => {
+  if (!cacheKey) return undefined;
+  const fullKey = resolvePreviewCacheKey(cacheKey, schema);
+  const memory = designPreviewMemoryCache.get(fullKey);
+  if (memory && !isBlankDesignDocument(memory)) {
+    return structuredClone(memory);
+  }
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.sessionStorage.getItem(
+      `${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`
+    );
+    if (!raw) return undefined;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed) || !Array.isArray(parsed.children)) return undefined;
+    const candidate: EditorDocumentValue = {
+      children: parsed.children as EditorDocumentValue['children'],
+      ...(isRecord(parsed.records)
+        ? { records: parsed.records as EditorDocumentValue['records'] }
+        : {}),
+    };
+    const sanitized = snapshotDesignPreview(candidate);
+    if (!sanitized) return undefined;
+    storePreviewInMemory(fullKey, sanitized);
+    return structuredClone(sanitized);
+  } catch {
+    return undefined;
+  }
+};
+
+const writeCachedDesignPreview = (
+  cacheKey: string | undefined,
+  schema: EditorApplicationSchema | undefined,
+  value: EditorDocumentValue
+) => {
+  if (!cacheKey) return;
+  const snapshot = snapshotDesignPreview(value);
+  if (!snapshot) return;
+  const fullKey = resolvePreviewCacheKey(cacheKey, schema);
+  const cloned = structuredClone(snapshot);
+  storePreviewInMemory(fullKey, cloned);
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      `${DESIGN_PREVIEW_CACHE_PREFIX}${fullKey}`,
+      JSON.stringify(cloned)
+    );
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+};
+
+function DesignPreviewSkeleton() {
+  return (
+    <div
+      aria-label="Loading design preview"
+      className="flex flex-col gap-3 px-4 py-4"
+      data-slot="artifact-design-skeleton"
+      role="status"
+    >
+      <div className="h-6 w-44 rounded-md bg-muted/60 motion-safe:animate-pulse" />
+      <div className="h-4 w-72 max-w-full rounded-md bg-muted/45 motion-safe:animate-pulse" />
+      <div className="mt-1 flex flex-col gap-3 rounded-xl border bg-card p-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="space-y-1.5">
+            <div className="h-4 w-32 rounded bg-muted/60 motion-safe:animate-pulse" />
+            <div className="h-3 w-52 max-w-full rounded bg-muted/40 motion-safe:animate-pulse" />
+          </div>
+          <div className="h-6 w-20 rounded-full bg-muted/50 motion-safe:animate-pulse" />
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-3">
+          <div className="h-28 rounded-lg border bg-muted/25 motion-safe:animate-pulse" />
+          <div className="h-28 rounded-lg border bg-muted/25 motion-safe:animate-pulse" />
+          <div className="h-28 rounded-lg border bg-muted/25 motion-safe:animate-pulse" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const tokensOf = (
   record: ArtifactDesignTokenValues | undefined
@@ -366,6 +502,7 @@ function DesignPresetsCard({
  * sync and undo like any other edit.
  */
 export function ArtifactDesignWorkspace({
+  cacheKey,
   className,
   headerTarget,
   initialDocument,
@@ -383,6 +520,7 @@ export function ArtifactDesignWorkspace({
   syncStatusSlot,
   title = 'Design & Live Blocks',
 }: Readonly<{
+  cacheKey?: string;
   className?: string;
   headerTarget?: HTMLElement | null;
   initialDocument?: EditorDocumentValue;
@@ -400,13 +538,36 @@ export function ArtifactDesignWorkspace({
   syncStatusSlot?: React.ReactNode;
   title?: string;
 }>) {
+  // Hydrate immediately from cached synced state or local seed so the preview
+  // band never renders an empty white void while a synced room connects.
+  const [initialValue] = React.useState<EditorDocumentValue>(
+    () =>
+      readCachedDesignPreview(cacheKey, schema) ??
+      initialDocument ??
+      buildInitialDesignDoc()
+  );
   const editor = useCreateEditor({
-    initialValue: syncEnabled
-      ? undefined
-      : (initialDocument ?? buildInitialDesignDoc()),
+    initialValue,
     plugins: [...ArtifactDesignKit, ...(plugins ?? [])],
     ...(schema ? { schema } : {}),
   });
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const isBlank = useEditorSelector(
+    editor,
+    (current) => isBlankDesignDocument(current.read.value()),
+    { dependsOn: 'document' }
+  );
+  const isSyncConnected =
+    !syncEnabled || !syncApi || syncStatus.connection === 'connected';
+  const isWaitingEmpty = Boolean(
+    syncEnabled &&
+    syncApi &&
+    syncStatus.connection !== 'connected' &&
+    syncStatus.connection !== 'stopped' &&
+    isBlank
+  );
+
   // Selecting on the record set re-renders for local edits, undo, and
   // remote room commits alike.
   const designRecord = useEditorSelector(
@@ -415,6 +576,11 @@ export function ArtifactDesignWorkspace({
       readArtifactDesignRecord(current.read.value(), DESIGN_FRAME_ID),
     { dependsOn: { recordSet: artifactDesignStateSet }, equalityFn: sameRecord }
   );
+
+  React.useEffect(() => {
+    if (!cacheKey || !isSyncConnected) return;
+    writeCachedDesignPreview(cacheKey, schema, editor.read.value());
+  }, [cacheKey, designRecord, editor, isSyncConnected, schema]);
   const canUndo = useEditorSelector(
     editor,
     (current) => current.read.history().undos.length > 0
@@ -428,7 +594,16 @@ export function ArtifactDesignWorkspace({
     samePreset(preset, designRecord)
   );
 
+  const isSyncReadOnly = Boolean(
+    syncEnabled &&
+    syncApi &&
+    (syncStatus.connection === 'opening' ||
+      syncStatus.connection === 'stopped' ||
+      syncStatus.access === 'read')
+  );
+
   const applyTokens = (patch: ArtifactDesignTokenValues) => {
+    if (isSyncReadOnly) return;
     applyArtifactDesignRecordUpdate(editor, DESIGN_FRAME_ID, patch);
   };
 
@@ -471,7 +646,14 @@ export function ArtifactDesignWorkspace({
   );
 
   return (
-    <EditorRoot editor={editor}>
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ value }) => {
+        if (cacheKey && isSyncConnected) {
+          writeCachedDesignPreview(cacheKey, schema, value);
+        }
+      }}
+    >
       <div
         className={cn(
           '@container flex h-full min-h-0 flex-col bg-background',
@@ -518,9 +700,13 @@ export function ArtifactDesignWorkspace({
               )}
               data-artifact-node={DESIGN_FRAME_ID}
             >
+              {isWaitingEmpty ? <DesignPreviewSkeleton /> : null}
               <EditorContent
                 aria-label="Design canvas"
-                className="min-h-full px-4 py-4 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
+                className={cn(
+                  'min-h-full px-4 py-4 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground',
+                  isWaitingEmpty && 'sr-only'
+                )}
               />
             </div>
           </div>
