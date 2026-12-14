@@ -1145,6 +1145,7 @@ export function NodeSelectionDrag({
           gesture ||
           event.button !== 0 ||
           event.pointerType === 'pen' ||
+          event.pointerType === 'touch' ||
           editor.read.view.isReadOnly() ||
           editable.getAttribute('contenteditable') === 'false' ||
           editable.getAttribute('data-ink-frozen') === 'true'
@@ -1185,7 +1186,6 @@ export function NodeSelectionDrag({
           containsShadowAware(editable, pressed) ||
           (pressed.getAttribute(START_ATTRIBUTE) ??
             (pressed === activeContainer ? '' : 'false')) === 'false' ||
-          event.pointerType === 'touch' ||
           path.find((node) => node instanceof ownerWindow.HTMLElement)
             ?.isContentEditable ||
           isScrollbarPress(pressed, event)
@@ -1265,11 +1265,7 @@ export function NodeSelectionDrag({
         event.stopPropagation();
         // A pointer released outside the viewport can miss pointerup and report
         // buttons=0 on the next move.
-        if (
-          event.pointerType !== 'touch' &&
-          gesture.primaryButtonHeld &&
-          (event.buttons & 1) === 0
-        ) {
+        if (gesture.primaryButtonHeld && (event.buttons & 1) === 0) {
           finishGesture();
           return;
         }
