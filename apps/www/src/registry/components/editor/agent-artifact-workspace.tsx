@@ -2587,7 +2587,7 @@ export function AgentArtifactWorkspace({
           const versionPicker =
             isDocPane && activeCheckpoints.length > 0 ? (
               <ArtifactVersionPicker
-                className="extend-touch-target h-9 gap-0.5 px-1 md:h-7 md:gap-1 md:px-1.5 @[520px]:px-2"
+                className="extend-touch-target h-9 gap-0.5 px-0.5 md:h-7 md:gap-1 md:px-1.5 @[520px]:px-2"
                 compareActive={activePreview?.compare ?? false}
                 liveId={liveCheckpoint?.id}
                 onCompare={activePreview ? toggleCompare : undefined}
@@ -2793,10 +2793,10 @@ export function AgentArtifactWorkspace({
                 {switcher}
                 {versionPicker}
               </div>
-              <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
+              <div className="ms-auto flex shrink-0 items-center gap-0 md:gap-1">
                 {isDocPane && artifactStatus ? (
                   <div
-                    className="flex shrink-0 items-center"
+                    className="me-0.5 flex shrink-0 items-center md:me-0"
                     data-slot="artifact-header-status"
                   >
                     {artifactStatus}
@@ -3652,7 +3652,7 @@ function ArtifactSwitcher({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Switch artifact: ${activeTitle}`}
-          className="extend-touch-target h-9 max-w-[260px] min-w-0 shrink justify-start gap-1 ps-1 pe-0.5 text-xs font-medium md:h-7.5 md:min-w-[min(140px,100%)] md:gap-1.5 md:px-1.5 @[520px]:px-2"
+          className="extend-touch-target h-9 max-w-[260px] min-w-0 shrink justify-start gap-1 px-0.5 text-xs font-medium md:h-7.5 md:min-w-[min(140px,100%)] md:gap-1.5 md:px-1.5 @[520px]:px-2"
           data-slot="artifact-switcher"
           size="sm"
           title={activeTitle}

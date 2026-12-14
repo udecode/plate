@@ -13,6 +13,14 @@ const statusPillTone: Record<ArtifactStatusTone, string> = {
     'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200',
 };
 
+const statusPillToneDesktop: Record<ArtifactStatusTone, string> = {
+  danger: 'md:border-destructive/40 md:bg-destructive/10 text-destructive',
+  neutral: 'md:border-border md:bg-background text-muted-foreground',
+  success: 'md:border-border md:bg-background text-muted-foreground',
+  warning:
+    'md:border-amber-500/40 md:bg-amber-500/10 text-amber-800 dark:text-amber-200',
+};
+
 const statusDotTone: Record<ArtifactStatusTone, string> = {
   danger: 'bg-destructive',
   neutral: 'bg-muted-foreground/60',
@@ -22,7 +30,7 @@ const statusDotTone: Record<ArtifactStatusTone, string> = {
 
 /**
  * Outlined status pill classes. With `compactOnMobile`, the pill collapses to
- * a 24px circle below `md` so only its state dot shows.
+ * a compact 8px state dot below `md` and expands to an outlined pill at `md+`.
  */
 export function getArtifactStatusPillClassName({
   className,
@@ -36,10 +44,13 @@ export function getArtifactStatusPillClassName({
   tone?: ArtifactStatusTone;
 } = {}) {
   return cn(
-    'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border px-2 text-xs font-medium whitespace-nowrap select-none',
-    compactOnMobile &&
-      'size-6 justify-center p-0 md:h-6 md:w-auto md:gap-1.5 md:px-2',
-    statusPillTone[tone],
+    'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border text-xs font-medium whitespace-nowrap select-none',
+    compactOnMobile
+      ? cn(
+          'size-4 justify-center border-transparent bg-transparent p-0 md:h-6 md:w-auto md:gap-1.5 md:px-2',
+          statusPillToneDesktop[tone]
+        )
+      : cn('px-2', statusPillTone[tone]),
     interactive &&
       'extend-touch-target cursor-pointer transition-colors outline-none hover:bg-accent hover:text-accent-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
     className
