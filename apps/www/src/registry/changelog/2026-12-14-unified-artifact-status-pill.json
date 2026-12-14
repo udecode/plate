@@ -18,6 +18,14 @@
   "summary": "Unify artifact status pill styling, pre-mode-toggle slot placement, and mobile indicators",
   "targets": [
     {
+      "name": "artifact-status-pill",
+      "files": [
+        "apps/www/src/registry/components/editor/artifact-status-pill.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
       "name": "sync-status-indicator",
       "files": [
         "apps/www/src/registry/components/editor/sync-status-indicator.tsx"
@@ -60,6 +68,7 @@
       "details": [],
       "migrationNotes": [],
       "targets": [
+        "artifact-status-pill",
         "sync-status-indicator",
         "artifact-ux",
         "agent-artifact-workspace",

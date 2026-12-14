@@ -58,7 +58,7 @@ export {
   type ArtifactStatusPillProps,
   type ArtifactStatusTone,
   getArtifactStatusPillClassName,
-} from './sync-status-indicator';
+} from './artifact-status-pill';
 
 /** Design records keyed by target id, as `artifactDesignState` holds them. */
 export type ArtifactDesignState = Readonly<

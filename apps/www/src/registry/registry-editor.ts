@@ -968,6 +968,23 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Shared outlined status pill with a state-colored dot that collapses to a compact mobile dot below md.',
+    files: [
+      {
+        path: 'components/editor/artifact-status-pill.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/sync' }],
+      examples: ['collaboration-demo'],
+    },
+    name: 'artifact-status-pill',
+    title: 'Artifact Status Pill',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Compact sync status badge showing connection state, queue depth, active grant restrictions, and inline recovery when stopped.',
     files: [
       {

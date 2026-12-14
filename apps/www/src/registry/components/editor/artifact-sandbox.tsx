@@ -57,7 +57,7 @@ import {
   ArtifactStatusDot,
   type ArtifactStatusTone,
   getArtifactStatusPillClassName,
-} from './artifact-ux';
+} from './artifact-status-pill';
 import { BasicNodesKit } from './basic-nodes';
 import { CodeBlockElement, CodeBlockKit } from './code-block';
 import type { CodeBlockElementProps } from './code-block-container';
