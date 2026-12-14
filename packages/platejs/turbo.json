@@ -504,6 +504,7 @@
         "!src/hyperscript/**",
         "!src/interchange/**",
         "!src/markdown/**",
+        "!src/markdown/react/**",
         "!src/math/**",
         "!src/math/react/**",
         "!src/migrations/**",
@@ -1243,6 +1244,24 @@
       ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:markdown-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown",
+        "source-hash:partition:react-core",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/markdown/react/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -2451,6 +2470,7 @@
         "test:partition:lock",
         "test:partition:lock-react",
         "test:partition:markdown",
+        "test:partition:markdown-react",
         "test:partition:math",
         "test:partition:mcp-apps",
         "test:partition:media",
@@ -3320,6 +3340,7 @@
         "!src/hyperscript/**",
         "!src/interchange/**",
         "!src/markdown/**",
+        "!src/markdown/react/**",
         "!src/math/**",
         "!src/math/react/**",
         "!src/migrations/**",
@@ -3606,6 +3627,9 @@
         "!test/markdown/**",
         "!test/markdown.*",
         "!test/markdown-*",
+        "!test/markdown/react/**",
+        "!test/markdown/react.*",
+        "!test/markdown/react-*",
         "!test/math/**",
         "!test/math.*",
         "!test/math-*",
@@ -4913,9 +4937,13 @@
       ],
       "inputs": [
         "src/markdown/**",
+        "!src/markdown/react/**",
         "test/markdown/**",
         "test/markdown.*",
         "test/markdown-*",
+        "!test/markdown/react/**",
+        "!test/markdown/react.*",
+        "!test/markdown/react-*",
         "$TURBO_ROOT$/packages/platejs/src/features/table/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/index.ts",
         "$TURBO_ROOT$/packages/platejs/src/markdown/index.ts",
@@ -4925,6 +4953,32 @@
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "test/testing/index.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:markdown-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:markdown-react",
+        "source-hash:partition:react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/markdown/react/**",
+        "test/markdown/react/**",
+        "test/markdown/react.*",
+        "test/markdown/react-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5784,6 +5838,9 @@
         "!test/markdown/**",
         "!test/markdown.*",
         "!test/markdown-*",
+        "!test/markdown/react/**",
+        "!test/markdown/react.*",
+        "!test/markdown/react-*",
         "!test/math/**",
         "!test/math.*",
         "!test/math-*",

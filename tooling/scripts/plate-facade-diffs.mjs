@@ -74,7 +74,7 @@ export const PLATE_FACADE_DIFFS = {
     rebound: [],
   },
   'platejs/history': {
-    dropped: ['history'],
+    dropped: ['history', 'linearHistory'],
     rebound: [],
   },
   'platejs/pagination/react': {

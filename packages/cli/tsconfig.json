@@ -98,6 +98,7 @@
       "platejs/lock": ["../platejs/src/features/lock/index.ts"],
       "platejs/lock/react": ["../platejs/src/react/features/lock/index.ts"],
       "platejs/markdown": ["../platejs/src/markdown/index.ts"],
+      "platejs/markdown/react": ["../platejs/src/markdown/react/index.ts"],
       "platejs/math": ["../platejs/src/math/index.ts"],
       "platejs/math/react": ["../platejs/src/math/react/index.ts"],
       "platejs/mcp-apps": ["../platejs/src/mcp-apps/index.ts"],

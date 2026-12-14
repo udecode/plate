@@ -92,6 +92,7 @@ export const plateAdditionalEntries = [
   'src/hyperscript/index.ts',
   'src/interchange/index.ts',
   'src/markdown/index.ts',
+  'src/markdown/react/index.ts',
   'src/math/index.ts',
   'src/math/react/index.ts',
   'src/mcp-apps/index.ts',

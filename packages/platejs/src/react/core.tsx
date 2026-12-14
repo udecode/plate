@@ -152,6 +152,12 @@ export {
 } from './components/plate-nodes';
 export type { Editor, EditorReference } from './editor/Editor';
 export { useCreateEditor } from './editor/useCreateEditor';
+export {
+  type DocumentStats,
+  type DocumentTextStats,
+  useDocumentStats,
+  type UseDocumentStatsOptions,
+} from './editor/useDocumentStats';
 export { createEditor, type CreateEditorOptions } from './editor/withPlate';
 export type { DOMHandler, DOMHandlers } from './plugin/DOMHandlers';
 export type {

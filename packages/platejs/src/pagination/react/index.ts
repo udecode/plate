@@ -82,3 +82,10 @@ export {
   useRunningMarker,
   useTableRowPageBreak,
 } from './PaginationPlugin';
+export {
+  type PaginationZoomState,
+  usePaginationZoom,
+  type UsePaginationZoomOptions,
+  useVisiblePageNumber,
+  type UseVisiblePageNumberOptions,
+} from './usePaginationZoom';

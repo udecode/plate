@@ -500,6 +500,11 @@ export const entrypointDags = {
           }
         )
       ),
+      'markdown/react': client(
+        directory('markdown/react', ['core', 'markdown', 'react-core'], [], {
+          peerDependencies: ['react'],
+        })
+      ),
       math: headless(directory('math', ['core'])),
       'math/react': client(
         directory('math/react', ['core', 'math', 'react-core'])
@@ -803,6 +808,7 @@ export const entrypointDags = {
         'html/parse5',
         'html/server',
         'markdown',
+        'markdown/react',
         'math',
         'math/react',
         'mcp-apps',

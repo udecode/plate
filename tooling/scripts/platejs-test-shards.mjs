@@ -32,6 +32,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'html-parse5',
       'html-server',
       'markdown',
+      'markdown-react',
       'standard-basic-nodes',
       'standard-basic-nodes-react',
       'standard-basic-styles',

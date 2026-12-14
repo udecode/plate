@@ -434,6 +434,11 @@
       "import": "./dist/markdown/index.js",
       "default": "./dist/markdown/index.js"
     },
+    "./markdown/react": {
+      "types": "./dist/markdown/react/index.d.ts",
+      "import": "./dist/markdown/react/index.js",
+      "default": "./dist/markdown/react/index.js"
+    },
     "./math": {
       "types": "./dist/math/index.d.ts",
       "import": "./dist/math/index.js",
@@ -811,6 +816,7 @@
     "test:partition:lock": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock",
     "test:partition:lock-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs lock-react",
     "test:partition:markdown": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown",
+    "test:partition:markdown-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs markdown-react",
     "test:partition:math": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs math",
     "test:partition:mcp-apps": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs mcp-apps",
     "test:partition:media": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs media",

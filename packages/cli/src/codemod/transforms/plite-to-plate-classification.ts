@@ -240,12 +240,107 @@ export const PLITE_ONLY_DIAGNOSTICS: Readonly<Record<string, string>> = {
     'ClearEditableDOMSelectionOptions is a Plite DOM type not re-exported by platejs/dom.',
   'plitejs/dom#WriteEditableDOMSelectionOptions':
     'WriteEditableDOMSelectionOptions is a Plite DOM type not re-exported by platejs/dom.',
+  'plitejs/dom#DOMElementSpec':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DOMElementWrapperSpec':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DOMLeafSpec':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DOMLeafTagSpec':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DOMSpec':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DOMStyleRecord':
+    'Zero-React mountEditor DOM specs are Plite-only; use Plate React renderers and plugins.',
+  'plitejs/dom#DecorationRange':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#DecorationSourceFn':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#DecorationVisibleRange':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#FenwickHeights':
+    'Zero-React toroidal slot virtualization helpers are Plite-only; use <EditorContent virtualized /> in platejs/react.',
+  'plitejs/dom#HighlightDecorationDriver':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#HighlightDecorationDriverOptions':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#MountEditorOptions':
+    'Zero-React mountEditor is Plite-only; use <EditorRoot> and <EditorContent> from platejs/react.',
+  'plitejs/dom#MountedBlockSlotView':
+    'Zero-React mountEditor slot views are Plite-only; use Plate React renderers.',
+  'plitejs/dom#MountedBlockSlotViewFactory':
+    'Zero-React mountEditor slot views are Plite-only; use Plate React renderers.',
+  'plitejs/dom#MountedDecorationDriver':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#MountedEditorHandle':
+    'Zero-React mountEditor handles are Plite-only; use Plate editor instances from platejs/react.',
+  'plitejs/dom#MountedWidgetHoleHooks':
+    'Zero-React mountEditor widget hooks are Plite-only; use Plate React renderers.',
+  'plitejs/dom#MountedWidgetSlotDescriptor':
+    'Zero-React mountEditor widget hooks are Plite-only; use Plate React renderers.',
+  'plitejs/dom#SLOT_DIRTY_ALL':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_ATTRS':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_LAYOUT':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_MARKS':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_NONE':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_TEXT':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SLOT_DIRTY_WIDGET':
+    'Zero-React mountEditor slot bitmasks are Plite-only.',
+  'plitejs/dom#SlotPinReason':
+    'Zero-React toroidal slot virtualization helpers are Plite-only.',
+  'plitejs/dom#ToroidalBlockSlotView':
+    'Zero-React toroidal slot virtualization helpers are Plite-only; use <EditorContent virtualized /> in platejs/react.',
+  'plitejs/dom#ToroidalSlotViewOptions':
+    'Zero-React toroidal slot virtualization helpers are Plite-only; use <EditorContent virtualized /> in platejs/react.',
+  'plitejs/dom#WrapOracle': 'Zero-React wrap oracle helpers are Plite-only.',
+  'plitejs/dom#WrapOracleMetrics':
+    'Zero-React wrap oracle helpers are Plite-only.',
+  'plitejs/dom#createHighlightDecorationDriver':
+    'Zero-React mountEditor decoration drivers are Plite-only; use Plate decorations in platejs/react.',
+  'plitejs/dom#createToroidalSlotView':
+    'Zero-React toroidal slot virtualization helpers are Plite-only; use <EditorContent virtualized /> in platejs/react.',
+  'plitejs/dom#createWrapOracle':
+    'Zero-React wrap oracle helpers are Plite-only.',
+  'plitejs/dom#domClipboard':
+    'Composable Plite DOM capabilities are Plite-only; Plate installs DOM support automatically in platejs/react.',
+  'plitejs/dom#domCoverage':
+    'Composable Plite DOM capabilities are Plite-only; Plate installs DOM support automatically in platejs/react.',
+  'plitejs/dom#domDrag':
+    'Composable Plite DOM capabilities are Plite-only; Plate installs DOM support automatically in platejs/react.',
+  'plitejs/dom#domFull':
+    'Composable Plite DOM capabilities are Plite-only; Plate installs DOM support automatically in platejs/react.',
+  'plitejs/dom#domGeometry':
+    'Composable Plite DOM capabilities are Plite-only; Plate installs DOM support automatically in platejs/react.',
+  'plitejs/dom#mountEditor':
+    'Zero-React mountEditor is Plite-only; use <EditorRoot> and <EditorContent> from platejs/react.',
   'plitejs/history#HistoryPlugin':
     'HistoryPlugin in platejs is a plugin value (not Plite HistoryPlugin type); use typeof HistoryPlugin from platejs.',
   'plitejs/history#HistoryPluginTypeProvider':
     'HistoryPluginTypeProvider is Plite-only; Plate installs HistoryPlugin by default.',
   'plitejs/history#HistoryPluginTypes':
     'HistoryPluginTypes is Plite-only; use HistoryApi or HistoryPluginState from platejs.',
+  'plitejs/history#LinearHistoryApi':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryBatch':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryOptions':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryPlugin':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryPluginTypes':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryReplayOptions':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#LinearHistoryResult':
+    'LinearHistory is a Plite-only raw history substrate; use HistoryPlugin from platejs.',
+  'plitejs/history#linearHistory':
+    'linearHistory() is a Plite-only raw history substrate; Plate installs HistoryPlugin by default.',
   'plitejs/react#CommandDispatcher':
     'CommandDispatcher is Plite-only; call editor.update or editor.tf directly in Plate.',
   'plitejs/react#CommandFocusPolicy':

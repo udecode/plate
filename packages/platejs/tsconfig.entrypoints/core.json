@@ -75,6 +75,7 @@
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
     "../src/markdown/**/*",
+    "../src/markdown/react/**/*",
     "../src/math/**/*",
     "../src/math/react/**/*",
     "../src/migrations/**/*",
