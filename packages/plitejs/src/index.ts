@@ -296,7 +296,7 @@ export {
   type CreateSensitivityLensOptions,
 } from './core/sensitivity-lens';
 export { createEditorView } from './core/public-plugin';
-export { isPersistedDocument } from './core/document-shape';
+export { isPersistedDocument } from './core/persisted-document-guard';
 export { isEditor } from './editor/is-editor';
 export type {
   BlockInsertOptions,

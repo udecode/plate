@@ -8,159 +8,26 @@ import type {
   SerializedEditorValue,
 } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
-import { lazyRootOf } from './change/lazy-root';
 import {
   freezeOwnedJsonValue,
   isOwnedJsonValue,
   isStructurallyImmutable,
   ownJsonValue,
 } from './clone';
+import {
+  getEditorJsonArrayItems,
+  getEditorJsonRecordEntries,
+  getLazyJsonField,
+  isArrayPrototype,
+  isObjectPrototype,
+  setLazyJsonField,
+} from './json-record-inspect';
 import { createEditorEffect, getEffectTypeRuntime } from './state-handles';
 
-const hasIntrinsicConstructor = (prototype: object): boolean => {
-  const descriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor');
-
-  return (
-    descriptor !== undefined &&
-    Object.hasOwn(descriptor, 'value') &&
-    !descriptor.enumerable &&
-    typeof descriptor.value === 'function' &&
-    descriptor.value.prototype === prototype
-  );
-};
-
-const hasIntrinsicHasOwnProperty = (prototype: object): boolean => {
-  const descriptor = Object.getOwnPropertyDescriptor(
-    prototype,
-    'hasOwnProperty'
-  );
-
-  return (
-    descriptor !== undefined &&
-    Object.hasOwn(descriptor, 'value') &&
-    !descriptor.enumerable &&
-    typeof descriptor.value === 'function'
-  );
-};
-
-// This realm's prototypes pass by identity. Foreign prototypes pass when they
-// satisfy ECMA-262 intrinsic Object.prototype / Array.prototype invariants.
-const isObjectPrototype = (prototype: object | null): boolean =>
-  prototype === null ||
-  prototype === Object.prototype ||
-  (Object.getPrototypeOf(prototype) === null &&
-    hasIntrinsicConstructor(prototype) &&
-    hasIntrinsicHasOwnProperty(prototype));
-
-const isArrayPrototype = (prototype: object | null): boolean =>
-  prototype === Array.prototype ||
-  (prototype !== null &&
-    Array.isArray(prototype) &&
-    hasIntrinsicConstructor(prototype) &&
-    isObjectPrototype(Object.getPrototypeOf(prototype)));
-
-/**
- * Read one strict JSON array without traversing its values.
- *
- * @internal
- */
-export const getEditorJsonArrayItems = (
-  value: unknown
-): readonly unknown[] | null => {
-  if (
-    !Array.isArray(value) ||
-    !isArrayPrototype(Object.getPrototypeOf(value))
-  ) {
-    return null;
-  }
-
-  const len = value.length;
-  const keys = Reflect.ownKeys(value);
-
-  if (
-    keys.length !== len + 1 ||
-    (keys[len] !== 'length' && !keys.includes('length'))
-  ) {
-    return null;
-  }
-
-  const items = new Array<unknown>(len);
-
-  for (let index = 0; index < len; index += 1) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, index);
-
-    if (!descriptor?.enumerable || !Object.hasOwn(descriptor, 'value')) {
-      return null;
-    }
-
-    items[index] = descriptor.value;
-  }
-
-  return items;
-};
-
-const LAZY_JSON_FIELDS = new WeakMap<
-  object,
-  Map<string, { readonly value: unknown }>
->();
-
-/** @internal */
-export const setLazyJsonField = (
-  target: object,
-  key: string,
-  field: { readonly value: unknown }
-) => {
-  Object.defineProperty(target, key, {
-    enumerable: true,
-    get: () => field.value,
-  });
-
-  const fields = LAZY_JSON_FIELDS.get(target) ?? new Map();
-
-  fields.set(key, field);
-  LAZY_JSON_FIELDS.set(target, fields);
-};
-
-/**
- * Read one strict JSON record without traversing its values.
- *
- * @internal
- */
-export const getEditorJsonRecordEntries = (
-  value: unknown,
-  only?: (key: string) => boolean
-): ReadonlyArray<readonly [string, unknown]> | null => {
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    Array.isArray(value) ||
-    !isObjectPrototype(Object.getPrototypeOf(value))
-  ) {
-    return null;
-  }
-
-  const entries: Array<readonly [string, unknown]> = [];
-
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== 'string') return null;
-    if (only && !only(key)) continue;
-
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-
-    if (!descriptor?.enumerable) return null;
-    if (Object.hasOwn(descriptor, 'value')) {
-      entries.push([key, descriptor.value]);
-      continue;
-    }
-
-    const lazy =
-      lazyRootOf(value, key) ?? LAZY_JSON_FIELDS.get(value)?.get(key);
-
-    if (!lazy) return null;
-    entries.push([key, lazy.value]);
-  }
-
-  return entries;
+export {
+  getEditorJsonArrayItems,
+  getEditorJsonRecordEntries,
+  setLazyJsonField,
 };
 
 export const isEditorJsonValue = (
@@ -243,7 +110,6 @@ export const isEditorJsonValue = (
         if (!isObjectPrototype(Object.getPrototypeOf(value))) return false;
         const keys = Reflect.ownKeys(value);
         let allOwned = isStructurallyImmutable(value);
-        const lazyFields = LAZY_JSON_FIELDS.get(value);
 
         for (const key of keys) {
           if (typeof key !== 'string') return false;
@@ -255,7 +121,7 @@ export const isEditorJsonValue = (
           if (Object.hasOwn(descriptor, 'value')) {
             item = descriptor.value;
           } else {
-            const lazy = lazyRootOf(value, key) ?? lazyFields?.get(key);
+            const lazy = getLazyJsonField(value, key);
 
             if (!lazy) return false;
             item = lazy.value;
@@ -483,7 +349,6 @@ export const snapshotEditorJsonValue = <T>(
 
           if (!isObjectPrototype(proto)) invalid();
           const out: Record<string, unknown> = {};
-          const lazyFields = LAZY_JSON_FIELDS.get(input);
           const keys = Reflect.ownKeys(input);
 
           for (const key of keys) {
@@ -496,7 +361,7 @@ export const snapshotEditorJsonValue = <T>(
             if (Object.hasOwn(descriptor, 'value')) {
               rawItem = descriptor.value;
             } else {
-              const lazy = lazyRootOf(input, key) ?? lazyFields?.get(key);
+              const lazy = getLazyJsonField(input, key);
 
               if (!lazy) invalid();
               rawItem = lazy.value;

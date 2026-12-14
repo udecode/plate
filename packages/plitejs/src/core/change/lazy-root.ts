@@ -1,4 +1,8 @@
 import { isStructurallyImmutable } from '../clone';
+import {
+  registerLazyJsonField,
+  unregisterLazyJsonField,
+} from '../json-record-inspect';
 import { countCoreWork } from '../work';
 import type { DocumentIndex } from './document-index';
 
@@ -61,6 +65,7 @@ export const setLazyRoot = (
         writable: true,
       });
       LAZY_ROOTS.get(target)?.delete(key);
+      unregisterLazyJsonField(target, key);
     },
   });
 
@@ -68,6 +73,7 @@ export const setLazyRoot = (
 
   keys.set(key, index);
   LAZY_ROOTS.set(target, keys);
+  registerLazyJsonField(target, key, index);
 };
 
 /** @internal */

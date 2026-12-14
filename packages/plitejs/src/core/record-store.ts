@@ -4,6 +4,10 @@ import { deepFreeze, isRecord } from './change/json';
 import { copyFields } from './change/lazy-root';
 import { freezeOwnedJsonValue, isOwnedJsonValue } from './clone';
 import {
+  isBuiltRecordsJson,
+  markBuiltRecordsJson,
+} from './json-record-inspect';
+import {
   persistentMapCeiling,
   persistentMapChanges,
   persistentMapDelete,
@@ -805,8 +809,7 @@ let latestJson: Readonly<{
   store: RecordStore;
 }> | null = null;
 
-export const isBuiltRecordsJson = (json: unknown) =>
-  typeof json === 'object' && json !== null && TABLES_OF_JSON.has(json);
+export { isBuiltRecordsJson };
 
 export const recordStoreToJson = (
   store: RecordStore,
@@ -830,6 +833,7 @@ export const recordStoreToJson = (
   freezeOwnedJsonValue(json);
   STORE_OF_JSON.set(json, store);
   TABLES_OF_JSON.set(json, tables);
+  markBuiltRecordsJson(json);
   latestJson = { json, store };
 
   return json;

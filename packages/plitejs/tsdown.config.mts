@@ -56,7 +56,7 @@ export default defineDirectPackageConfig(
           {
             name: 'leaf-interfaces',
             priority: 30,
-            test: /\/src\/(?:interfaces\/(?:element|location|node|path|point|range|selection|text)|core\/content|core\/editor-runtime|core\/clone|core\/change\/json|core\/text-display-segments|editor\/is-editor|internal\/(?:get-defined|root-location|text-run)|utils\/(?:is-object|format-debug-value))\.ts$/,
+            test: /\/src\/(?:interfaces\/(?:element|location|node|path|point|range|selection|text)|core\/content|core\/editor-runtime|core\/clone|core\/change\/json|core\/json-record-inspect|core\/persisted-document-guard|core\/text-display-segments|editor\/is-editor|internal\/(?:get-defined|root-location|text-run)|utils\/(?:is-object|format-debug-value))\.ts$/,
           },
           {
             name: 'leaf-dom',
