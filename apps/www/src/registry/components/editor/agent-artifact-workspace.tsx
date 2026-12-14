@@ -3816,7 +3816,9 @@ function TierPicker({
   );
 }
 
-const ARTIFACT_CANVAS_PADDING = 'px-4 py-5 sm:px-8 sm:py-7';
+// Reserve 52px desktop horizontal gutters so left block handles (40px) and
+// right-margin discussion triggers (~44px) stay unobstructed in every pane mode.
+const ARTIFACT_CANVAS_PADDING = 'px-4 py-5 sm:px-13 sm:py-7';
 
 const ARTIFACT_TYPOGRAPHY =
   'text-[15px] leading-7 [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5';

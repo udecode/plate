@@ -226,7 +226,7 @@ function DiscussionBlockTriggerButton({
       aria-label={`${isActive ? 'Close' : 'Open'} ${
         totalCount
       } discussion ${itemLabel} for this block`}
-      className="extend-touch-target -mt-0.5 inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:bg-transparent sm:text-muted-foreground/75"
+      className="extend-touch-target -mt-0.5 inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:bg-transparent sm:text-muted-foreground/75 sm:@max-[36rem]:ms-0 sm:@max-[36rem]:-mt-0.5 sm:@max-[36rem]:h-5 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:text-muted-foreground"
       contentEditable={false}
       data-active={isActive}
       data-discussion-block-trigger
@@ -294,12 +294,12 @@ function DiscussionBlockContent({
 
   return (
     <div
-      className="block w-full sm:flex sm:flex-row sm:justify-between"
+      className="block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block"
       data-slot="discussion-block"
     >
       <div className="w-full min-w-0">{children}</div>
       <div
-        className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0"
+        className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px"
         contentEditable={false}
       >
         <DiscussionBlockTriggerButton
