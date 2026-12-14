@@ -65,6 +65,7 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from '@/registry/components/editor/message-scroller';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
@@ -74,6 +75,7 @@ import {
   PromptCiteSelectionPopover,
   type PromptCiteSourceAnchor,
   scrollAndHighlightCite,
+  useChatResizeScrollPin,
 } from '@/registry/components/editor/prompt-cite';
 import {
   PromptEditor,
@@ -85,6 +87,7 @@ import {
   formatPromptMention,
   parsePromptMessage,
   type PromptCite,
+  splitStreamingMarkdownBlocks,
 } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
@@ -448,8 +451,42 @@ const readToolReceipt = (output: unknown): ToolReceipt | null => {
   };
 };
 
+function AgentMarkdownStaticBlock({
+  block,
+  editor,
+}: {
+  block: string;
+  editor: ReturnType<typeof useCreateEditor>;
+}) {
+  const markdownApi = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api,
+    [editor]
+  );
+  const fragment = React.useMemo<Value | undefined>(() => {
+    const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
+
+    if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
+      return undefined;
+    }
+
+    return parsed.slice.content;
+  }, [block, markdownApi]);
+
+  return fragment ? (
+    <EditorStatic
+      className="text-sm [&_[data-slot=editor-content]]:p-0"
+      editor={editor}
+      fragment={fragment}
+      variant="none"
+    />
+  ) : (
+    <p className="whitespace-pre-wrap">{block}</p>
+  );
+}
+
 /**
- * Renders a reply's Markdown with the static editor using `markdown.stream()`.
+ * Renders a reply's Markdown with the static editor using `markdown.stream()`,
+ * memoizing completed prefix blocks so streaming chunks only re-parse the tail.
  * Its editor is inert for remote media, so a URL in a reply never loads.
  */
 function AgentMarkdown({
@@ -477,13 +514,22 @@ function AgentMarkdown({
   React.useEffect(() => () => stream?.reset(), [stream]);
 
   const source = streaming ? deferred : markdown;
+  const blocks = React.useMemo(
+    () => splitStreamingMarkdownBlocks(source),
+    [source]
+  );
+  const prefixBlocks = blocks && blocks.length > 1 ? blocks.slice(0, -1) : null;
+  const tailSource =
+    blocks && blocks.length > 1 ? (blocks.at(-1) ?? '') : source;
   const fragment = React.useMemo<Value | undefined>(() => {
     if (!stream) {
       if (streaming) {
         return undefined;
       }
 
-      const parsed = markdownApi.parseSlice(source, { lossPolicy: 'allow' });
+      const parsed = markdownApi.parseSlice(tailSource, {
+        lossPolicy: 'allow',
+      });
 
       if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
         return undefined;
@@ -492,7 +538,7 @@ function AgentMarkdown({
       return parsed.slice.content;
     }
 
-    const preview = stream.set(source);
+    const preview = stream.set(tailSource);
 
     if (streaming) {
       if (!preview.ok || !ElementApi.isElementList(preview.nodes)) {
@@ -509,7 +555,7 @@ function AgentMarkdown({
     }
 
     return final.slice.content;
-  }, [markdownApi, source, stream, streaming]);
+  }, [markdownApi, stream, streaming, tailSource]);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const lastEntry =
     streaming && fragment
@@ -527,7 +573,7 @@ function AgentMarkdown({
     if (!lastPathKey) return undefined;
 
     const candidate = wrapperRef.current?.querySelector<HTMLElement>(
-      `[data-editor-node="text"][data-editor-path="${lastPathKey}"]`
+      `[data-slot="agent-markdown-tail"] [data-editor-node="text"][data-editor-path="${lastPathKey}"]`
     );
     const target =
       candidate && !candidate.closest('[data-editor-spacer]')
@@ -543,20 +589,30 @@ function AgentMarkdown({
 
   return (
     <div ref={wrapperRef} data-slot="agent-markdown">
-      {fragment ? (
-        <EditorStatic
-          className={cn(
-            'text-sm [&_[data-slot=editor-content]]:p-0',
-            streaming &&
-              '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-2 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-primary [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
-          )}
+      {prefixBlocks?.map((block, index) => (
+        <AgentMarkdownStaticBlock
+          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Completed prefix blocks stay in append-only order.
+          key={index}
+          block={block}
           editor={editor}
-          fragment={fragment}
-          variant="none"
         />
-      ) : (
-        <p className="whitespace-pre-wrap">{markdown}</p>
-      )}
+      ))}
+      <div data-slot="agent-markdown-tail">
+        {fragment ? (
+          <EditorStatic
+            className={cn(
+              'text-sm [&_[data-slot=editor-content]]:p-0',
+              streaming &&
+                '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-2 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-primary [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+            )}
+            editor={editor}
+            fragment={fragment}
+            variant="none"
+          />
+        ) : (
+          <p className="whitespace-pre-wrap">{tailSource}</p>
+        )}
+      </div>
       {/* Stays mounted so the preview's `:last-child` styles never shift. */}
       <span
         data-editor-streaming-end={endWithoutText ? '' : undefined}
@@ -567,6 +623,28 @@ function AgentMarkdown({
       />
     </div>
   );
+}
+
+function AgentChatResizeScrollPin({
+  active,
+  contentRef,
+  viewportRef,
+}: {
+  active: boolean;
+  contentRef: React.RefObject<HTMLDivElement | null>;
+  viewportRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const { scrollToEnd } = useMessageScroller();
+
+  useChatResizeScrollPin({
+    active,
+    containerRef: viewportRef,
+    contentRef,
+    onPinEnd: () => scrollToEnd({ behavior: 'auto' }),
+    reversed: false,
+  });
+
+  return null;
 }
 
 const isInkContextPart = (text: string) =>
@@ -1000,6 +1078,7 @@ function AgentChatSession({
   const chatSessionRef = React.useRef(0);
   const editorRef = React.useRef<PromptEditorHandle>(null);
   const messagesRef = React.useRef<HTMLDivElement>(null);
+  const scrollerViewportRef = React.useRef<HTMLDivElement>(null);
   const [inkNotice, setInkNotice] = React.useState<string | null>(null);
   const handledInkRequestIdRef = React.useRef<number | null>(null);
   const previousSentMarksRef = React.useRef<Map<string, Set<string>>>(
@@ -1742,8 +1821,16 @@ function AgentChatSession({
       </header>
 
       <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+        <AgentChatResizeScrollPin
+          active={busy}
+          contentRef={messagesRef}
+          viewportRef={scrollerViewportRef}
+        />
         <MessageScroller className="min-h-0 grow">
-          <MessageScrollerViewport aria-label="Agent messages">
+          <MessageScrollerViewport
+            ref={scrollerViewportRef}
+            aria-label="Agent messages"
+          >
             <MessageScrollerContent ref={messagesRef} className="gap-4 p-3">
               {chat.messages.length === 0 && (
                 <div className="flex grow flex-col items-center justify-center gap-1 px-6 text-center text-sm text-muted-foreground">

@@ -24,8 +24,10 @@ import {
 } from './floating-popover';
 import { MiddleTruncate } from './middle-truncate';
 import {
+  createChatResizeScrollPinController,
   createPromptCiteSelector,
   findPromptCiteText,
+  getChatScrollEndTop,
   parsePromptMessage,
   parsePromptTurnMetadata,
   PROMPT_CITE_MAX_COMMENT_LENGTH,
@@ -1586,4 +1588,166 @@ export function jumpToEditorBlockAnchor(
   );
 
   return true;
+}
+
+type SharedResizeCallback = (entry: ResizeObserverEntry) => void;
+
+type SharedResizePool = {
+  listeners: Map<Element, Set<SharedResizeCallback>>;
+  observer: ResizeObserver;
+};
+
+const sharedResizePools = new WeakMap<Window, SharedResizePool>();
+
+function observeElementResize(
+  element: Element,
+  callback: SharedResizeCallback
+): () => void {
+  const view = element.ownerDocument.defaultView;
+  if (!view?.ResizeObserver) return () => {};
+
+  let pool = sharedResizePools.get(view);
+  if (!pool) {
+    const listeners = new Map<Element, Set<SharedResizeCallback>>();
+    const observer = new view.ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const set = listeners.get(entry.target);
+        if (!set) continue;
+        for (const listener of set) listener(entry);
+      }
+    });
+    pool = { listeners, observer };
+    sharedResizePools.set(view, pool);
+  }
+
+  let set = pool.listeners.get(element);
+  if (!set) {
+    set = new Set();
+    pool.listeners.set(element, set);
+    pool.observer.observe(element);
+  }
+  set.add(callback);
+
+  return () => {
+    const activeSet = pool.listeners.get(element);
+    if (!activeSet) return;
+    activeSet.delete(callback);
+    if (activeSet.size === 0) {
+      pool.listeners.delete(element);
+      pool.observer.unobserve(element);
+    }
+  };
+}
+
+/**
+ * Keeps a chat scroll container pinned to its latest end across viewport/panel
+ * resizes and bottom-inset shrinks without queueing smooth scroll animations.
+ */
+export function useChatResizeScrollPin({
+  active = false,
+  containerRef,
+  contentRef,
+  contentVersion = 0,
+  insetAdjustment,
+  onPinEnd,
+  reversed = false,
+  threshold,
+}: Readonly<{
+  active?: boolean;
+  containerRef: React.RefObject<HTMLElement | null>;
+  contentRef?: React.RefObject<HTMLElement | null>;
+  contentVersion?: number;
+  insetAdjustment?: number;
+  onPinEnd?: () => void;
+  reversed?: boolean;
+  threshold?: number;
+}>) {
+  const activeRef = React.useRef(active);
+  const onPinEndRef = React.useRef(onPinEnd);
+  const controllerRef = React.useRef<ReturnType<
+    typeof createChatResizeScrollPinController
+  > | null>(null);
+
+  React.useLayoutEffect(() => {
+    activeRef.current = active;
+    onPinEndRef.current = onPinEnd;
+  }, [active, onPinEnd]);
+
+  React.useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const controller = createChatResizeScrollPinController({
+      active: activeRef.current,
+      getMetrics: () => {
+        const el = containerRef.current;
+        if (!el) return null;
+
+        return {
+          clientHeight: el.clientHeight,
+          reversed,
+          scrollHeight: el.scrollHeight,
+          scrollTop: el.scrollTop,
+        };
+      },
+      onPinEnd: () => {
+        if (onPinEndRef.current) {
+          onPinEndRef.current();
+          return;
+        }
+        const el = containerRef.current;
+        if (!el) return;
+        const target = getChatScrollEndTop({
+          clientHeight: el.clientHeight,
+          reversed,
+          scrollHeight: el.scrollHeight,
+        });
+        if (typeof el.scrollTo === 'function') {
+          el.scrollTo({ behavior: 'auto', top: target });
+        } else {
+          el.scrollTop = target;
+        }
+      },
+      reversed,
+      threshold,
+    });
+    controllerRef.current = controller;
+
+    const handleScroll = () => controller.onScroll();
+    container.addEventListener('scroll', handleScroll, { passive: true });
+
+    const unobserveContainer = observeElementResize(container, (entry) => {
+      const width = entry.contentRect?.width ?? container.clientWidth;
+      const height = entry.contentRect?.height ?? container.clientHeight;
+      controller.onViewportResize(width, height);
+    });
+    const content = contentRef?.current ?? null;
+    const unobserveContent =
+      content && content !== container
+        ? observeElementResize(content, (entry) => {
+            const width = entry.contentRect?.width ?? content.clientWidth;
+            const height = entry.contentRect?.height ?? content.clientHeight;
+            controller.onContentResize(width, height);
+          })
+        : null;
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll);
+      unobserveContainer();
+      unobserveContent?.();
+      controller.dispose();
+      if (controllerRef.current === controller) {
+        controllerRef.current = null;
+      }
+    };
+  }, [containerRef, contentRef, reversed, threshold]);
+
+  React.useEffect(() => {
+    controllerRef.current?.setActive(active);
+  }, [active]);
+
+  React.useEffect(() => {
+    if (insetAdjustment === undefined) return;
+    controllerRef.current?.onInsetChange(insetAdjustment, contentVersion);
+  }, [contentVersion, insetAdjustment]);
 }

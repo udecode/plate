@@ -635,3 +635,737 @@ export function expandPromptCitations(message: string): string {
 
   return `${body}\n\n<citations>\n${framing}\n${data}\n</citations>`;
 }
+
+export type ChatScrollMetrics = Readonly<{
+  clientHeight: number;
+  reversed?: boolean;
+  scrollHeight: number;
+  scrollTop: number;
+}>;
+
+export const DEFAULT_CHAT_SCROLL_END_THRESHOLD = 24;
+
+/** Returns whether a chat scroll container is currently pinned to its latest end. */
+export function isChatScrollAtEnd({
+  clientHeight,
+  reversed = false,
+  scrollHeight,
+  scrollTop,
+  threshold = DEFAULT_CHAT_SCROLL_END_THRESHOLD,
+}: ChatScrollMetrics & Readonly<{ threshold?: number }>): boolean {
+  if (scrollHeight <= clientHeight) return true;
+  if (reversed) return Math.abs(scrollTop) <= threshold;
+
+  return scrollHeight - clientHeight - scrollTop <= threshold;
+}
+
+/** Returns the `scrollTop` offset that lands at the latest end of a chat list. */
+export function getChatScrollEndTop({
+  clientHeight,
+  reversed = false,
+  scrollHeight,
+}: Omit<ChatScrollMetrics, 'scrollTop'>): number {
+  return reversed ? 0 : Math.max(0, scrollHeight - clientHeight);
+}
+
+export type ChatResizeScrollPinController = Readonly<{
+  dispose: () => void;
+  isFollowingEnd: () => boolean;
+  onContentResize: (width: number, height: number) => void;
+  onInsetChange: (inset: number, contentVersion: number) => void;
+  onScroll: () => void;
+  onViewportResize: (width: number, height: number) => void;
+  setActive: (active: boolean) => void;
+}>;
+
+/**
+ * Tracks live-follow state across viewport/panel resizes and bottom-inset
+ * shrinks, coalescing instant end-pins in a microtask so narrowing a chat
+ * column or collapsing a drawer never jumps a followed turn to earlier history.
+ */
+export function createChatResizeScrollPinController({
+  active = false,
+  cancelFrame = (id) => {
+    if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+  },
+  getMetrics,
+  onPinEnd,
+  reversed = false,
+  scheduleFrame = (callback) =>
+    typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(callback)
+      : 0,
+  scheduleMicrotask = (callback) => queueMicrotask(callback),
+  threshold = DEFAULT_CHAT_SCROLL_END_THRESHOLD,
+}: Readonly<{
+  active?: boolean;
+  cancelFrame?: (id: number) => void;
+  getMetrics: () => ChatScrollMetrics | null;
+  onPinEnd: () => void;
+  reversed?: boolean;
+  scheduleFrame?: (callback: () => void) => number;
+  scheduleMicrotask?: (callback: () => void) => void;
+  threshold?: number;
+}>): ChatResizeScrollPinController {
+  let isActive = active;
+  let followingEnd = true;
+  let disposed = false;
+  let viewportSize: Readonly<{ height: number; width: number }> | null = null;
+  let laneWidth: number | null = null;
+  let layoutResized = false;
+  let layoutResizeFrame: number | null = null;
+  let pendingResizePin = false;
+  let lastInset: number | null = null;
+  let insetShrinkVersion: number | null = null;
+  let currentContentVersion = 0;
+
+  const markLayoutResized = () => {
+    layoutResized = true;
+    if (layoutResizeFrame !== null) {
+      cancelFrame(layoutResizeFrame);
+    }
+    layoutResizeFrame = scheduleFrame(() => {
+      layoutResizeFrame = null;
+      layoutResized = false;
+    });
+  };
+
+  const canPinForResize = (previousHeight?: number): boolean => {
+    const metrics = getMetrics();
+    if (!metrics) return false;
+    if (followingEnd) return true;
+    if (
+      previousHeight !== undefined &&
+      isChatScrollAtEnd({
+        ...metrics,
+        clientHeight: previousHeight,
+        reversed,
+        threshold,
+      })
+    ) {
+      return true;
+    }
+
+    return isChatScrollAtEnd({ ...metrics, reversed, threshold });
+  };
+
+  const schedulePin = (previousHeight?: number) => {
+    if (disposed || pendingResizePin) return;
+    if (!canPinForResize(previousHeight)) return;
+    pendingResizePin = true;
+    scheduleMicrotask(() => {
+      pendingResizePin = false;
+      if (disposed) return;
+      onPinEnd();
+      followingEnd = true;
+    });
+  };
+
+  return {
+    dispose: () => {
+      disposed = true;
+      if (layoutResizeFrame !== null) {
+        cancelFrame(layoutResizeFrame);
+        layoutResizeFrame = null;
+      }
+      viewportSize = null;
+      laneWidth = null;
+      layoutResized = false;
+    },
+    isFollowingEnd: () => followingEnd,
+    onContentResize: (width) => {
+      if (disposed) return;
+      let widthChanged = false;
+      if (width > 0) {
+        if (laneWidth !== null && laneWidth !== width) {
+          widthChanged = true;
+          markLayoutResized();
+        }
+        laneWidth = width;
+      }
+      const insetSettling =
+        insetShrinkVersion !== null &&
+        insetShrinkVersion === currentContentVersion;
+      if (layoutResized || widthChanged || insetSettling || isActive) {
+        schedulePin();
+      }
+    },
+    onInsetChange: (inset, contentVersion) => {
+      currentContentVersion = contentVersion;
+      if (lastInset !== null && inset < lastInset) {
+        insetShrinkVersion = contentVersion;
+        markLayoutResized();
+        schedulePin();
+      } else if (
+        insetShrinkVersion !== null &&
+        insetShrinkVersion !== contentVersion
+      ) {
+        insetShrinkVersion = null;
+      }
+      lastInset = inset;
+    },
+    onScroll: () => {
+      if (disposed || pendingResizePin) return;
+      const metrics = getMetrics();
+      if (!metrics) return;
+      followingEnd = isChatScrollAtEnd({ ...metrics, reversed, threshold });
+    },
+    onViewportResize: (width, height) => {
+      if (disposed) return;
+      const previous = viewportSize;
+      viewportSize = { height, width };
+      if (
+        previous === null ||
+        (previous.width === width && previous.height === height)
+      ) {
+        return;
+      }
+      markLayoutResized();
+      schedulePin(previous.height);
+    },
+    setActive: (nextActive) => {
+      isActive = nextActive;
+    },
+  };
+}
+
+// Footnotes, block HTML, container directives, and display math can span blocks.
+const STREAM_DOC_WIDE_SYNTAX_RE = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
+// Link reference definitions apply across the whole document.
+const STREAM_REFERENCE_DEF_RE =
+  /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
+// A backtick fence info string cannot contain a backtick (otherwise it is inline code).
+const STREAM_FENCE_RE = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const STREAM_BLANK_LINE_RE = /^[ \t]*$/;
+const STREAM_CONTINUATION_RE = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
+const STREAM_ATX_HEADING_RE =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const STREAM_SETEXT_UNDERLINE_RE =
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
+const STREAM_SIMPLE_HEADING_INLINE_RE = /`[\w.-]+`|\*\*[a-zA-Z0-9.-]+\*\*/g;
+const STREAM_COMPLEX_HEADING_SYNTAX_RE = /[`*_~[\]<&\\!$]|:(?!\s|$)/;
+const STREAM_UNCLOSED_HTML_RE =
+  /<(?!\/)(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|tfoot|textarea|th|thead|title|tr|track|ul)(?=[\s/>]|$)/i;
+
+const isAsciiPunctuation = (code: number) =>
+  (code >= 0x21 && code <= 0x2f) ||
+  (code >= 0x3a && code <= 0x40) ||
+  (code >= 0x5b && code <= 0x60) ||
+  (code >= 0x7b && code <= 0x7e);
+
+/**
+ * Removes CommonMark inline code spans (handling escaped backticks outside
+ * code spans) so unclosed HTML tag checks ignore tags inside real code spans.
+ */
+function stripInlineCodeSpans(text: string): string {
+  let out = '';
+  let index = 0;
+
+  while (index < text.length) {
+    const ch = text[index];
+
+    if (
+      ch === '\\' &&
+      index + 1 < text.length &&
+      isAsciiPunctuation(text.charCodeAt(index + 1))
+    ) {
+      out += text.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+
+    if (ch === '`') {
+      let runEnd = index + 1;
+      while (runEnd < text.length && text[runEnd] === '`') runEnd += 1;
+      const ticks = runEnd - index;
+      let scan = runEnd;
+      let closedAt = -1;
+
+      while (scan < text.length) {
+        if (text[scan] === '`') {
+          let closeEnd = scan + 1;
+          while (closeEnd < text.length && text[closeEnd] === '`') {
+            closeEnd += 1;
+          }
+          if (closeEnd - scan === ticks) {
+            closedAt = closeEnd;
+            break;
+          }
+          scan = closeEnd;
+          continue;
+        }
+        scan += 1;
+      }
+
+      if (closedAt !== -1) {
+        out += ' ';
+        index = closedAt;
+        continue;
+      }
+
+      out += text.slice(index, runEnd);
+      index = runEnd;
+      continue;
+    }
+
+    out += ch;
+    index += 1;
+  }
+
+  return out;
+}
+
+function githubHeadingSlug(headingText: string): string {
+  return headingText
+    .replaceAll('`', '')
+    .replaceAll('**', '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-');
+}
+
+/**
+ * Splits streamed Markdown at blank lines that cleanly close every open block
+ * so completed prefix blocks can stay memoized while new tokens stream into
+ * the final block. Returns `null` when block-spanning syntax requires parsing
+ * the entire message at once (reference definitions, footnotes, unclosed HTML
+ * tags like `<details>` checked across full paragraph boundaries for
+ * multi-line code spans, duplicate heading slugs, or complex inline heading
+ * syntax). ATX headings with simple inline code or bold text still split and
+ * reuse blocks unless the document contains `<`.
+ */
+export function splitStreamingMarkdownBlocks(text: string): string[] | null {
+  if (
+    text.startsWith('\uFEFF') ||
+    text.includes('\r') ||
+    STREAM_DOC_WIDE_SYNTAX_RE.test(text) ||
+    STREAM_REFERENCE_DEF_RE.test(text)
+  ) {
+    return null;
+  }
+
+  const blocks: string[] = [];
+  let blockStart = 0;
+  let lineStart = 0;
+  let fence: string | null = null;
+  let fenceIndent = 0;
+  let afterBlankLine = false;
+  let afterContentLine = false;
+  let paragraphStart = 0;
+  let paragraphHasHtml = false;
+  const headingKeys = new Set<string>();
+  const mayHaveHtml = text.includes('<');
+
+  const needsWholeHeading = (headingText: string | undefined): boolean => {
+    if (headingText === undefined) return false;
+    const remainingSyntax = headingText.replace(
+      STREAM_SIMPLE_HEADING_INLINE_RE,
+      'x'
+    );
+    if (mayHaveHtml && remainingSyntax !== headingText) return true;
+    if (STREAM_COMPLEX_HEADING_SYNTAX_RE.test(remainingSyntax)) return true;
+    const key = githubHeadingSlug(headingText);
+    if (!key) return false;
+    if (headingKeys.has(key)) return true;
+    headingKeys.add(key);
+
+    return false;
+  };
+
+  const headingNeedsWholeDocument = (
+    line: string,
+    mayUnderline = true
+  ): boolean =>
+    (mayUnderline && STREAM_SETEXT_UNDERLINE_RE.test(line)) ||
+    needsWholeHeading(STREAM_ATX_HEADING_RE.exec(line)?.[1]);
+
+  for (const line of text.split('\n')) {
+    const opener = STREAM_FENCE_RE.exec(line)?.[1];
+    const mayUnderline = afterContentLine;
+    afterContentLine = false;
+
+    if (fence !== null) {
+      if (/\S/.test(line.slice(0, fenceIndent))) {
+        for (const restLine of text.slice(lineStart).split('\n')) {
+          if (headingNeedsWholeDocument(restLine)) return null;
+        }
+        break;
+      }
+      if (
+        opener &&
+        opener.startsWith(fence[0]) &&
+        opener.length >= fence.length &&
+        STREAM_BLANK_LINE_RE.test(
+          line.slice(line.indexOf(opener) + opener.length)
+        )
+      ) {
+        fence = null;
+      }
+    } else if (STREAM_BLANK_LINE_RE.test(line)) {
+      afterBlankLine = true;
+    } else {
+      if (headingNeedsWholeDocument(line, mayUnderline)) return null;
+      if (STREAM_UNCLOSED_HTML_RE.test(line)) {
+        if (STREAM_UNCLOSED_HTML_RE.test(stripInlineCodeSpans(line))) {
+          return null;
+        }
+        paragraphHasHtml = true;
+      }
+      afterContentLine = opener === undefined;
+      if (
+        afterBlankLine &&
+        lineStart > blockStart &&
+        !STREAM_CONTINUATION_RE.test(line) &&
+        !line.startsWith('\uFEFF')
+      ) {
+        blocks.push(text.slice(blockStart, lineStart));
+        blockStart = lineStart;
+      }
+      afterBlankLine = false;
+      fence = opener ?? null;
+      if (opener) fenceIndent = line.indexOf(opener);
+    }
+
+    if (!afterContentLine) {
+      if (
+        paragraphHasHtml &&
+        STREAM_UNCLOSED_HTML_RE.test(
+          stripInlineCodeSpans(text.slice(paragraphStart, lineStart))
+        )
+      ) {
+        return null;
+      }
+      paragraphHasHtml = false;
+      paragraphStart = lineStart + line.length + 1;
+    }
+
+    lineStart += line.length + 1;
+  }
+
+  if (
+    paragraphHasHtml &&
+    STREAM_UNCLOSED_HTML_RE.test(
+      stripInlineCodeSpans(text.slice(paragraphStart))
+    )
+  ) {
+    return null;
+  }
+
+  blocks.push(text.slice(blockStart));
+
+  return blocks;
+}
+
+const RELATIVE_PATH_PREFIX_RE = /^(?:~\/|\.{1,2}\/)/;
+const ESCAPED_CURRENCY_RE = /^~?\\\$\d/;
+const ROOT_ONLY_PATH_RE = /^(?:~\/|\.{1,2}\/|\/+|[A-Za-z]:[\\/]|\\\\)$/;
+const PATH_SEPARATOR_RE = /[\\/]/;
+const ELIDED_PATH_SEGMENT_RE = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
+const INLINE_CODE_POSITION_RE =
+  /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+|-L?\d+)?)$/i;
+const WINDOWS_ABSOLUTE_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/])/;
+const SPACED_ABSOLUTE_ROOT_RE = /^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/;
+const SPACED_PATH_BODY_RE =
+  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
+const FILE_EXTENSION_RE = /\.[A-Za-z0-9_-]+$/;
+const ANY_FILE_EXTENSION_RE = /\.[^./\\]+$/;
+const VERSION_SUFFIX_RE = /\d\.\d[^.]*$/;
+const NUMERIC_DOTTED_RE = /^\d+(?:\.\d+)+$/;
+const EXTENSIONLESS_FILE_NAMES = new Set([
+  'AUTHORS',
+  'BUILD',
+  'Brewfile',
+  'CHANGELOG',
+  'CODEOWNERS',
+  'CONTRIBUTORS',
+  'COPYING',
+  'Caddyfile',
+  'Containerfile',
+  'Dockerfile',
+  'Fastfile',
+  'GNUmakefile',
+  'Gemfile',
+  'Jenkinsfile',
+  'Justfile',
+  'LICENCE',
+  'LICENSE',
+  'Makefile',
+  'NOTICE',
+  'Podfile',
+  'Procfile',
+  'README',
+  'Rakefile',
+  'Vagrantfile',
+  'WORKSPACE',
+  'justfile',
+  'makefile',
+]);
+const GENERIC_HOSTNAME_TLDS = new Set([
+  'ai',
+  'app',
+  'biz',
+  'chat',
+  'cloud',
+  'co',
+  'com',
+  'dev',
+  'edu',
+  'gg',
+  'gov',
+  'info',
+  'io',
+  'link',
+  'me',
+  'mil',
+  'net',
+  'online',
+  'org',
+  'site',
+  'store',
+  'tech',
+  'tv',
+  'xyz',
+]);
+const COUNTRY_HOSTNAME_TLDS = new Set([
+  'at',
+  'au',
+  'be',
+  'br',
+  'ca',
+  'cc',
+  'ch',
+  'cn',
+  'cz',
+  'de',
+  'dk',
+  'es',
+  'eu',
+  'fi',
+  'fr',
+  'hk',
+  'ie',
+  'it',
+  'jp',
+  'kr',
+  'mx',
+  'nl',
+  'no',
+  'nz',
+  'pl',
+  'pt',
+  'ru',
+  'se',
+  'sg',
+  'tr',
+  'uk',
+  'us',
+]);
+
+function looksLikeHostname(segment: string, hasPosition: boolean): boolean {
+  if (segment.startsWith('.')) return false;
+  const lowered = segment.toLowerCase();
+  if (lowered === 'localhost' || NUMERIC_DOTTED_RE.test(segment)) return true;
+  const labels = lowered.split('.');
+  const lastLabel = labels.at(-1);
+  if (labels.length < 2 || lastLabel === undefined) return false;
+  if (GENERIC_HOSTNAME_TLDS.has(lastLabel)) return true;
+
+  return !hasPosition && COUNTRY_HOSTNAME_TLDS.has(lastLabel);
+}
+
+function isSpacedAbsoluteFilePath(text: string): boolean {
+  const root = SPACED_ABSOLUTE_ROOT_RE.exec(text)?.[0];
+  if (root === undefined) return false;
+  const body = text.slice(root.length).replace(INLINE_CODE_POSITION_RE, '');
+  if (!SPACED_PATH_BODY_RE.test(body)) return false;
+  const firstSpace = body.indexOf(' ');
+  const foldersBeforeSpace = body
+    .slice(0, firstSpace)
+    .split(PATH_SEPARATOR_RE)
+    .slice(0, -1);
+  if (
+    foldersBeforeSpace.some((folder) => folder === 'bin' || folder === 'sbin')
+  ) {
+    return false;
+  }
+  const spaceInFolder = PATH_SEPARATOR_RE.test(body.slice(firstSpace));
+  if (root === '\\\\' && foldersBeforeSpace.length < (spaceInFolder ? 1 : 2)) {
+    return false;
+  }
+  if (!spaceInFolder && root === '/' && !/^(?:Users|home)[\\/]/.test(body)) {
+    return false;
+  }
+  if (PATH_SEPARATOR_RE.test(body.at(-1) ?? '')) return true;
+  const basename = body.split(PATH_SEPARATOR_RE).at(-1) ?? '';
+
+  return (
+    FILE_EXTENSION_RE.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename)
+  );
+}
+
+/**
+ * Classifies inline code text as a linkable file path candidate or `null`.
+ * Skips bare roots (`~/`, `./`, `../`, `/`, `C:\`, `\\`), elided segments
+ * (`...`), escaped currency, hostnames, and non-path commands.
+ */
+export function inlineCodeFilePathCandidate(codeText: string): string | null {
+  const trimmed = codeText.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.includes('`') ||
+    /[<>]/.test(trimmed) ||
+    ESCAPED_CURRENCY_RE.test(trimmed)
+  ) {
+    return null;
+  }
+  if (/\s/.test(trimmed) && !isSpacedAbsoluteFilePath(trimmed)) {
+    return null;
+  }
+
+  const isWindows = WINDOWS_ABSOLUTE_PATH_RE.test(trimmed);
+  const candidate = isWindows ? trimmed : trimmed.replaceAll('\\', '/');
+  const position = INLINE_CODE_POSITION_RE.exec(candidate)?.[0];
+  const hasPosition = position !== undefined;
+  const withoutPosition = candidate.replace(INLINE_CODE_POSITION_RE, '');
+
+  if (position?.startsWith('#') && withoutPosition.includes('#')) return null;
+  if (!hasPosition && !PATH_SEPARATOR_RE.test(candidate)) return null;
+  if (ELIDED_PATH_SEGMENT_RE.test(withoutPosition)) return null;
+  if (ROOT_ONLY_PATH_RE.test(withoutPosition)) return null;
+
+  const hasExplicitPathShape =
+    RELATIVE_PATH_PREFIX_RE.test(candidate) ||
+    candidate.startsWith('/') ||
+    isWindows;
+
+  if (!hasExplicitPathShape) {
+    if (withoutPosition.endsWith('/')) return null;
+    const firstSegment = withoutPosition.split('/')[0] ?? withoutPosition;
+    if (looksLikeHostname(firstSegment, hasPosition)) return null;
+    const basename =
+      withoutPosition
+        .replace(/[/\\]+$/, '')
+        .split(PATH_SEPARATOR_RE)
+        .at(-1) ?? '';
+    if (VERSION_SUFFIX_RE.test(basename)) return null;
+    if (!FILE_EXTENSION_RE.test(basename)) {
+      if (!hasPosition) {
+        return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
+      }
+      if (
+        withoutPosition.includes('/') &&
+        !ANY_FILE_EXTENSION_RE.test(basename) &&
+        !EXTENSIONLESS_FILE_NAMES.has(basename)
+      ) {
+        return null;
+      }
+    }
+  }
+
+  return candidate;
+}
+
+/**
+ * Rewrites eligible inline-code file paths in Markdown into `[`path`](href)`
+ * links while skipping fenced code blocks, existing links, and bare roots.
+ */
+export function linkifyInlineCodePaths(
+  markdown: string,
+  resolveHref: (path: string) => string | null
+): string {
+  if (!markdown.includes('`')) return markdown;
+
+  const lines = markdown.split('\n');
+  let fence: string | null = null;
+  const nextLines = lines.map((line) => {
+    const opener = STREAM_FENCE_RE.exec(line)?.[1];
+    if (fence !== null) {
+      if (
+        opener &&
+        opener.startsWith(fence[0]) &&
+        opener.length >= fence.length &&
+        STREAM_BLANK_LINE_RE.test(
+          line.slice(line.indexOf(opener) + opener.length)
+        )
+      ) {
+        fence = null;
+      }
+
+      return line;
+    }
+    if (opener) {
+      fence = opener;
+
+      return line;
+    }
+
+    let out = '';
+    let index = 0;
+    let inLinkLabel = false;
+
+    while (index < line.length) {
+      const ch = line[index];
+      if (ch === '\\' && index + 1 < line.length) {
+        out += line.slice(index, index + 2);
+        index += 2;
+        continue;
+      }
+      if (ch === '[') {
+        inLinkLabel = true;
+        out += ch;
+        index += 1;
+        continue;
+      }
+      if (ch === ']') {
+        inLinkLabel = false;
+        out += ch;
+        index += 1;
+        continue;
+      }
+      if (ch === '`') {
+        let runEnd = index + 1;
+        while (runEnd < line.length && line[runEnd] === '`') runEnd += 1;
+        const ticks = runEnd - index;
+        let scan = runEnd;
+        let closeStart = -1;
+        while (scan < line.length) {
+          if (line[scan] === '`') {
+            let closeEnd = scan + 1;
+            while (closeEnd < line.length && line[closeEnd] === '`') {
+              closeEnd += 1;
+            }
+            if (closeEnd - scan === ticks) {
+              closeStart = scan;
+              break;
+            }
+            scan = closeEnd;
+            continue;
+          }
+          scan += 1;
+        }
+        if (closeStart !== -1) {
+          const spanEnd = closeStart + ticks;
+          const rawSpan = line.slice(index, spanEnd);
+          const inner = line.slice(runEnd, closeStart);
+          const candidate = inLinkLabel
+            ? null
+            : inlineCodeFilePathCandidate(inner);
+          const href = candidate ? resolveHref(candidate) : null;
+          out += href ? `[${rawSpan}](${href})` : rawSpan;
+          index = spanEnd;
+          continue;
+        }
+        out += line.slice(index, runEnd);
+        index = runEnd;
+        continue;
+      }
+      out += ch;
+      index += 1;
+    }
+
+    return out;
+  });
+
+  return nextLines.join('\n');
+}

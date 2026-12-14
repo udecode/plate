@@ -224,7 +224,7 @@ const readQuoted = (meta: string, start: number) => {
   return null;
 };
 
-const findTitleToken = (meta: string) => {
+const findTitleToken = (meta: string, skipEmpty = false) => {
   let index = 0;
 
   while (index < meta.length) {
@@ -248,6 +248,11 @@ const findTitleToken = (meta: string) => {
 
       if (!quoted) return null;
 
+      if (skipEmpty && quoted.value.trim().length === 0) {
+        index = quoted.end;
+        continue;
+      }
+
       return { end: quoted.end, start: index, value: quoted.value };
     }
 
@@ -257,16 +262,52 @@ const findTitleToken = (meta: string) => {
   return null;
 };
 
+const FENCE_TITLE_ATTR_RE =
+  /(?:^|\s)(?:title|file(?:name)?)=(?:"([^"]*)"|'([^']*)'|([^\s"']\S*))/gi;
+const FENCE_QUOTED_ATTR_RE = /(?:^|\s)[\w-]+=(?:"[^"]*"|'[^']*')/g;
+const FENCE_FILENAME_TOKEN_RE = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+
 /**
  * The `title="..."` or `title='...'` attribute of a code block's Markdown
  * `meta`, such as `a.ts` in `title="a.ts" {3-5}`, or `null` when it has none.
- * Quoted values of other attributes are skipped, so `label="x title='y'"` has
- * no title.
+ * Empty `title=""` tokens are ignored, and quoted values of other attributes
+ * are skipped so `label="x title='y'"` has no title.
  */
 export function getCodeBlockTitle(meta?: string | null) {
   if (!meta) return null;
 
-  return findTitleToken(meta)?.value.trim() || null;
+  return findTitleToken(meta, true)?.value.trim() || null;
+}
+
+/**
+ * Extracts a display title or filename from a fenced code block's `meta` info
+ * string (`title=`, `file=`, `filename=`, or a bare filename token). Empty
+ * quoted attributes like `title=""` are ignored so they neither render literal
+ * quotes nor mask a following bare filename.
+ */
+export function extractCodeFenceTitle(meta?: string | null): string | null {
+  if (!meta) return null;
+
+  const quotedTitle = getCodeBlockTitle(meta);
+  if (quotedTitle) return quotedTitle;
+
+  FENCE_TITLE_ATTR_RE.lastIndex = 0;
+  for (
+    let match = FENCE_TITLE_ATTR_RE.exec(meta);
+    match !== null;
+    match = FENCE_TITLE_ATTR_RE.exec(meta)
+  ) {
+    const candidate = (match[1] ?? match[2] ?? match[3] ?? '').trim();
+    if (candidate) return candidate;
+  }
+
+  const withoutQuotedAttrs = meta.replace(FENCE_QUOTED_ATTR_RE, ' ');
+
+  return (
+    withoutQuotedAttrs
+      .split(/\s+/)
+      .find((candidate) => FENCE_FILENAME_TOKEN_RE.test(candidate)) ?? null
+  );
 }
 
 /**

@@ -19,6 +19,7 @@ import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   PromptCiteSelectionPopover,
   PromptMessageContent,
+  useChatResizeScrollPin,
 } from '@/registry/components/editor/prompt-cite';
 import { stripPromptTokens } from '@/registry/components/editor/prompt-message';
 import { WorkspaceAiComposer } from '@/registry/components/editor/workspace-ai-composer';
@@ -175,6 +176,14 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
   } = drawer;
 
   const [launcherHovered, setLauncherHovered] = React.useState(false);
+  const threadContentRef = React.useRef<HTMLDivElement>(null);
+
+  useChatResizeScrollPin({
+    active: busy,
+    containerRef: threadRef,
+    contentRef: threadContentRef,
+    reversed: false,
+  });
   const formatShortcut = useFormatShortcut();
   const launcherShortcut =
     !embedded && openShortcut !== false
@@ -406,210 +415,223 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
           )}
           <div
             className={cn(
-              'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4',
+              'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4',
               layoutMode === 'fullscreen' && 'mx-auto w-full max-w-3xl'
             )}
             data-workspace-ai-thread=""
             ref={threadRef}
           >
-            {messages.length === 0 ? (
-              <div
-                className={cn(
-                  'mt-auto flex flex-col gap-3',
-                  hero && 'items-center gap-4 pb-2 text-center'
-                )}
-                data-slot="workspace-ai-empty"
-                data-state={hero ? 'hero' : 'docked'}
-              >
-                <PlateAiIcon
-                  blink
-                  className={cn('text-foreground', hero ? 'size-9' : 'size-7')}
-                />
-                <div className="flex flex-col gap-1">
-                  <p
+            <div
+              className="flex min-h-full min-w-0 flex-col gap-5"
+              ref={threadContentRef}
+            >
+              {messages.length === 0 ? (
+                <div
+                  className={cn(
+                    'mt-auto flex flex-col gap-3',
+                    hero && 'items-center gap-4 pb-2 text-center'
+                  )}
+                  data-slot="workspace-ai-empty"
+                  data-state={hero ? 'hero' : 'docked'}
+                >
+                  <PlateAiIcon
+                    blink
                     className={cn(
-                      'font-semibold',
-                      hero ? 'text-2xl tracking-tight' : 'text-base'
+                      'text-foreground',
+                      hero ? 'size-9' : 'size-7'
                     )}
-                  >
-                    {activeMode
-                      ? MODE_COPY[activeMode].title
-                      : hideActivePageChip
-                        ? 'Ask your workspace'
-                        : 'What would you like to work on?'}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {activeModeOption
-                      ? `${activeModeOption.description}.`
-                      : `Ask about ${
-                          hideActivePageChip
-                            ? 'your workspace'
-                            : (activePage?.title ?? 'this page')
-                        }, or ask for an edit. Edits follow your approval mode.`}
-                  </p>
-                </div>
-                {!hero && modeBar}
-                {!hero && <div className="-mx-2 flex flex-col">{starters}</div>}
-              </div>
-            ) : (
-              messages.map((message, index) =>
-                message.role === 'user' ? (
-                  <div
-                    className={cn(
-                      'group/user flex min-w-0 flex-col items-end gap-1 self-end',
-                      editingMessageId === message.id ? 'w-full' : 'ms-10'
-                    )}
-                    data-workspace-ai-message="user"
-                    key={message.id}
-                  >
-                    {editingMessageId === message.id ? (
-                      <UserPromptEditor
-                        defaultValue={stripPromptTokens(message.text)}
-                        onCancel={() => setEditingMessageId(null)}
-                        onSubmit={(text) => rerun(index, text)}
-                      />
-                    ) : (
-                      <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words text-foreground">
-                        <PromptMessageContent
-                          onJumpToCite={jumpToCite}
-                          text={message.text}
-                        />
-                      </div>
-                    )}
-                    {message.attachments.length > 0 && (
-                      <div className="flex max-w-full flex-wrap justify-end gap-1">
-                        {message.attachments.map((attachment) => (
-                          <PageChip
-                            icon={
-                              <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
-                            }
-                            key={attachment.id}
-                            truncate={false}
-                          >
-                            <MiddleTruncate>{attachment.name}</MiddleTruncate>
-                          </PageChip>
-                        ))}
-                      </div>
-                    )}
-                    {editingMessageId !== message.id && (
-                      <div className="-me-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/user:opacity-100 group-hover/user:opacity-100 [@media(pointer:coarse)]:opacity-100">
-                        <Button
-                          className="text-muted-foreground"
-                          data-workspace-ai-user-copy=""
-                          onClick={() =>
-                            void copyText(
-                              message.id,
-                              stripPromptTokens(message.text)
-                            )
-                          }
-                          size="xs"
-                          variant="ghost"
-                        >
-                          {copy?.id === message.id && copy.ok ? (
-                            <CheckIcon />
-                          ) : (
-                            <CopyIcon />
-                          )}
-                          {copy?.id === message.id
-                            ? copy.ok
-                              ? 'Copied'
-                              : 'Copy failed'
-                            : 'Copy'}
-                        </Button>
-                        <Button
-                          className="text-muted-foreground"
-                          data-workspace-ai-edit-prompt=""
-                          disabled={busy}
-                          onClick={() => setEditingMessageId(message.id)}
-                          size="xs"
-                          variant="ghost"
-                        >
-                          <PencilIcon />
-                          Edit prompt
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <AssistantMessage
-                    activePageId={activePageId}
-                    agentId={access.agentId}
-                    busy={busy}
-                    copy={copy}
-                    creatingPage={creatingPageId === message.id}
-                    editor={editor}
-                    isLatestAppliedForPage={
-                      message.outcome.kind === 'applied' &&
-                      messages.findLastIndex(
-                        (item) =>
-                          item.role === 'ai' &&
-                          item.outcome.kind === 'applied' &&
-                          (item.outcome.pageId ?? activePageId) === activePageId
-                      ) === messages.indexOf(message)
-                    }
-                    key={message.id}
-                    markdownEditor={markdownEditor}
-                    memories={memories}
-                    message={message}
-                    onCitationJump={jumpToCitation}
-                    onCopy={() => void copyText(message.id, message.text)}
-                    onCreatePage={
-                      onCreatePage
-                        ? (title?: string) => {
-                            const prompt = messages
-                              .slice(0, index)
-                              .findLast((item) => item.role === 'user')?.text;
-
-                            void createPageFromReply(
-                              message,
-                              title ??
-                                replyTitle(
-                                  message.text,
-                                  prompt && stripPromptTokens(prompt)
-                                )
-                            );
-                          }
-                        : undefined
-                    }
-                    onInsert={
-                      onInsertText || editor
-                        ? () => insertText(message.text)
-                        : undefined
-                    }
-                    onInsertBlocks={
-                      editor && !hideActivePageChip ? insertBlocks : undefined
-                    }
-                    onManageMemory={() => openView('memory')}
-                    onMemoryAction={(memoryId, type) =>
-                      runMemoryAction({ memoryId, type })
-                    }
-                    onOpenPage={onOpenPage}
-                    onResolve={(pending, approve) =>
-                      activeThread &&
-                      resolvePending(
-                        activeThread.id,
-                        activeThread.activeBranchId,
-                        message.id,
-                        pending,
-                        approve
-                      )
-                    }
-                    onResolveTool={(proposal, decision) =>
-                      void resolveToolProposal(message.id, proposal, decision)
-                    }
-                    onRetry={
-                      message.status !== 'streaming' &&
-                      messages
-                        .slice(0, index)
-                        .some((item) => item.role === 'user')
-                        ? () => retry(index)
-                        : undefined
-                    }
-                    toolDenied={(toolName) => toolDecision(toolName) === 'deny'}
                   />
+                  <div className="flex flex-col gap-1">
+                    <p
+                      className={cn(
+                        'font-semibold',
+                        hero ? 'text-2xl tracking-tight' : 'text-base'
+                      )}
+                    >
+                      {activeMode
+                        ? MODE_COPY[activeMode].title
+                        : hideActivePageChip
+                          ? 'Ask your workspace'
+                          : 'What would you like to work on?'}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {activeModeOption
+                        ? `${activeModeOption.description}.`
+                        : `Ask about ${
+                            hideActivePageChip
+                              ? 'your workspace'
+                              : (activePage?.title ?? 'this page')
+                          }, or ask for an edit. Edits follow your approval mode.`}
+                    </p>
+                  </div>
+                  {!hero && modeBar}
+                  {!hero && (
+                    <div className="-mx-2 flex flex-col">{starters}</div>
+                  )}
+                </div>
+              ) : (
+                messages.map((message, index) =>
+                  message.role === 'user' ? (
+                    <div
+                      className={cn(
+                        'group/user flex min-w-0 flex-col items-end gap-1 self-end',
+                        editingMessageId === message.id ? 'w-full' : 'ms-10'
+                      )}
+                      data-workspace-ai-message="user"
+                      key={message.id}
+                    >
+                      {editingMessageId === message.id ? (
+                        <UserPromptEditor
+                          defaultValue={stripPromptTokens(message.text)}
+                          onCancel={() => setEditingMessageId(null)}
+                          onSubmit={(text) => rerun(index, text)}
+                        />
+                      ) : (
+                        <div className="max-w-full rounded-2xl bg-muted px-3.5 py-2 text-sm break-words text-foreground">
+                          <PromptMessageContent
+                            onJumpToCite={jumpToCite}
+                            text={message.text}
+                          />
+                        </div>
+                      )}
+                      {message.attachments.length > 0 && (
+                        <div className="flex max-w-full flex-wrap justify-end gap-1">
+                          {message.attachments.map((attachment) => (
+                            <PageChip
+                              icon={
+                                <PaperclipIcon className="size-3 shrink-0 text-muted-foreground" />
+                              }
+                              key={attachment.id}
+                              truncate={false}
+                            >
+                              <MiddleTruncate>{attachment.name}</MiddleTruncate>
+                            </PageChip>
+                          ))}
+                        </div>
+                      )}
+                      {editingMessageId !== message.id && (
+                        <div className="-me-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/user:opacity-100 group-hover/user:opacity-100 [@media(pointer:coarse)]:opacity-100">
+                          <Button
+                            className="text-muted-foreground"
+                            data-workspace-ai-user-copy=""
+                            onClick={() =>
+                              void copyText(
+                                message.id,
+                                stripPromptTokens(message.text)
+                              )
+                            }
+                            size="xs"
+                            variant="ghost"
+                          >
+                            {copy?.id === message.id && copy.ok ? (
+                              <CheckIcon />
+                            ) : (
+                              <CopyIcon />
+                            )}
+                            {copy?.id === message.id
+                              ? copy.ok
+                                ? 'Copied'
+                                : 'Copy failed'
+                              : 'Copy'}
+                          </Button>
+                          <Button
+                            className="text-muted-foreground"
+                            data-workspace-ai-edit-prompt=""
+                            disabled={busy}
+                            onClick={() => setEditingMessageId(message.id)}
+                            size="xs"
+                            variant="ghost"
+                          >
+                            <PencilIcon />
+                            Edit prompt
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <AssistantMessage
+                      activePageId={activePageId}
+                      agentId={access.agentId}
+                      busy={busy}
+                      copy={copy}
+                      creatingPage={creatingPageId === message.id}
+                      editor={editor}
+                      isLatestAppliedForPage={
+                        message.outcome.kind === 'applied' &&
+                        messages.findLastIndex(
+                          (item) =>
+                            item.role === 'ai' &&
+                            item.outcome.kind === 'applied' &&
+                            (item.outcome.pageId ?? activePageId) ===
+                              activePageId
+                        ) === messages.indexOf(message)
+                      }
+                      key={message.id}
+                      markdownEditor={markdownEditor}
+                      memories={memories}
+                      message={message}
+                      onCitationJump={jumpToCitation}
+                      onCopy={() => void copyText(message.id, message.text)}
+                      onCreatePage={
+                        onCreatePage
+                          ? (title?: string) => {
+                              const prompt = messages
+                                .slice(0, index)
+                                .findLast((item) => item.role === 'user')?.text;
+
+                              void createPageFromReply(
+                                message,
+                                title ??
+                                  replyTitle(
+                                    message.text,
+                                    prompt && stripPromptTokens(prompt)
+                                  )
+                              );
+                            }
+                          : undefined
+                      }
+                      onInsert={
+                        onInsertText || editor
+                          ? () => insertText(message.text)
+                          : undefined
+                      }
+                      onInsertBlocks={
+                        editor && !hideActivePageChip ? insertBlocks : undefined
+                      }
+                      onManageMemory={() => openView('memory')}
+                      onMemoryAction={(memoryId, type) =>
+                        runMemoryAction({ memoryId, type })
+                      }
+                      onOpenPage={onOpenPage}
+                      onResolve={(pending, approve) =>
+                        activeThread &&
+                        resolvePending(
+                          activeThread.id,
+                          activeThread.activeBranchId,
+                          message.id,
+                          pending,
+                          approve
+                        )
+                      }
+                      onResolveTool={(proposal, decision) =>
+                        void resolveToolProposal(message.id, proposal, decision)
+                      }
+                      onRetry={
+                        message.status !== 'streaming' &&
+                        messages
+                          .slice(0, index)
+                          .some((item) => item.role === 'user')
+                          ? () => retry(index)
+                          : undefined
+                      }
+                      toolDenied={(toolName) =>
+                        toolDecision(toolName) === 'deny'
+                      }
+                    />
+                  )
                 )
-              )
-            )}
+              )}
+            </div>
           </div>
 
           <PromptCiteSelectionPopover

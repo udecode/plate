@@ -8,24 +8,54 @@ import {
   PlateAiIcon,
   type PlateAiIconState,
 } from '@/registry/components/editor/plate-ai-icon';
-import { PromptMessageContent } from '@/registry/components/editor/prompt-cite';
+import {
+  PromptMessageContent,
+  useChatResizeScrollPin,
+} from '@/registry/components/editor/prompt-cite';
 
 export function AgentChatMessageList({
   centered = false,
   children,
   className,
   contentClassName,
+  insetAdjustment,
   ref,
+  streaming = false,
 }: {
   centered?: boolean;
   children: React.ReactNode;
   className?: string;
   contentClassName?: string;
+  insetAdjustment?: number;
   ref?: React.Ref<HTMLDivElement>;
+  streaming?: boolean;
 }) {
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const contentRef = React.useRef<HTMLDivElement | null>(null);
+
+  const setContainerRef = React.useCallback(
+    (node: HTMLDivElement | null) => {
+      containerRef.current = node;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref) {
+        ref.current = node;
+      }
+    },
+    [ref]
+  );
+
+  useChatResizeScrollPin({
+    active: streaming,
+    containerRef,
+    contentRef,
+    insetAdjustment,
+    reversed: true,
+  });
+
   return (
     <div
-      ref={ref}
+      ref={setContainerRef}
       className={cn(
         'flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain px-3 py-3.5 sm:px-4',
         className
@@ -33,6 +63,7 @@ export function AgentChatMessageList({
       data-slot="agent-workspace-messages"
     >
       <div
+        ref={contentRef}
         className={cn(
           'mb-auto flex w-full flex-col gap-3.5',
           centered && 'mx-auto max-w-3xl',

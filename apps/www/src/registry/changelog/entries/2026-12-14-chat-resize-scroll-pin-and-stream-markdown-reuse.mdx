@@ -1,0 +1,14 @@
+---
+id: 2026-12-14-chat-resize-scroll-pin-and-stream-markdown-reuse
+date: 2026-12-14
+status: draft
+kind: fix
+summary: 'Pin chat scroll on resize and reuse streamed Markdown blocks'
+change: { 'type': 'source', 'date': '2026-12-14', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-14-agent-artifact-workspace-pin-chat-scroll-resize-a62629a6","kind":"fix","migrationNotes":[]} -->
+
+- **`agent-artifact-workspace`**, **`agent-chat`**, **`workspace-ai-drawer`**, **`prompt-editor`**, **`code-block-languages`**, **`code-block-static`**: Keep followed chat pinned to the end on panel/viewport resize without smooth-scroll drift, reuse completed streamed Markdown blocks safely across `<details>` and simple formatted headings, ignore empty `title=""` on code fences, and keep bare roots (`~/`, `./`, `../`, `/`) as plain inline code.

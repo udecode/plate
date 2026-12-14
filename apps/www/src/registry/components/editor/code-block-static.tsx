@@ -5,8 +5,8 @@ import * as React from 'react';
 
 import {
   codeSyntaxClassName,
+  extractCodeFenceTitle,
   getCodeBlockLanguageLabel,
-  getCodeBlockTitle,
 } from '@/registry/components/editor/code-block-languages';
 import { createCodeBlockLowlight } from '@/registry/components/editor/code-block-lowlight';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
@@ -20,7 +20,7 @@ export function CodeBlockElementStatic({
   showLanguageLabel?: boolean;
 }) {
   const languageLabel = getCodeBlockLanguageLabel(props.element.language);
-  const title = getCodeBlockTitle(props.element.meta);
+  const title = extractCodeFenceTitle(props.element.meta);
 
   return (
     <EditorElement

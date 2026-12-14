@@ -56,6 +56,7 @@ import {
   parseInlineCitationHref,
   PromptInlineCitationChip,
 } from '@/registry/components/editor/prompt-cite';
+import { splitStreamingMarkdownBlocks } from '@/registry/components/editor/prompt-message';
 import {
   AppliedEditSummary,
   EditProposalCard,
@@ -266,9 +267,44 @@ export const REPLY_MARKDOWN_PLUGINS = [
   InertRemoteMediaPlugin,
 ];
 
+const WORKSPACE_AI_MARKDOWN_CLASSNAME =
+  'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0 [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem] [&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs';
+
+function WorkspaceAiMarkdownStaticBlock({
+  block,
+  editor,
+}: {
+  block: string;
+  editor: ReturnType<typeof useCreateEditor>;
+}) {
+  const markdownApi = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api,
+    [editor]
+  );
+  const fragment = React.useMemo<Value | undefined>(() => {
+    const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
+
+    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
+      ? parsed.slice.content
+      : undefined;
+  }, [block, markdownApi]);
+
+  return fragment ? (
+    <EditorStatic
+      className={WORKSPACE_AI_MARKDOWN_CLASSNAME}
+      editor={editor}
+      fragment={fragment}
+      variant="none"
+    />
+  ) : (
+    <p className="leading-relaxed break-words whitespace-pre-wrap">{block}</p>
+  );
+}
+
 /**
  * Renders reply Markdown through the static Plate editor. While `streaming`,
  * the parser keeps partial syntax and a dot marks the end of the live text.
+ * Completed prefix blocks stay memoized so streaming chunks only re-parse the tail.
  * Bare `[1]` markers within `citations.length` render as citation chips.
  */
 export function WorkspaceAiMarkdown({
@@ -314,18 +350,27 @@ export function WorkspaceAiMarkdown({
   React.useEffect(() => () => stream?.reset(), [stream]);
 
   const source = streaming ? deferred : markdown;
+  const blocks = React.useMemo(
+    () => splitStreamingMarkdownBlocks(source),
+    [source]
+  );
+  const prefixBlocks = blocks && blocks.length > 1 ? blocks.slice(0, -1) : null;
+  const tailSource =
+    blocks && blocks.length > 1 ? (blocks.at(-1) ?? '') : source;
   const fragment = React.useMemo<Value | undefined>(() => {
     if (!stream) {
       if (streaming) return undefined;
 
-      const parsed = markdownApi.parseSlice(source, { lossPolicy: 'allow' });
+      const parsed = markdownApi.parseSlice(tailSource, {
+        lossPolicy: 'allow',
+      });
 
       return parsed.ok && ElementApi.isElementList(parsed.slice.content)
         ? parsed.slice.content
         : undefined;
     }
 
-    const preview = stream.set(source);
+    const preview = stream.set(tailSource);
 
     if (streaming) {
       return preview.ok && ElementApi.isElementList(preview.nodes)
@@ -338,7 +383,7 @@ export function WorkspaceAiMarkdown({
     return final.ok && ElementApi.isElementList(final.slice.content)
       ? final.slice.content
       : undefined;
-  }, [markdownApi, source, stream, streaming]);
+  }, [markdownApi, stream, streaming, tailSource]);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const lastEntry =
     streaming && fragment
@@ -355,7 +400,7 @@ export function WorkspaceAiMarkdown({
     if (!lastPathKey) return undefined;
 
     const candidate = wrapperRef.current?.querySelector<HTMLElement>(
-      `[data-editor-node="text"][data-editor-path="${lastPathKey}"]`
+      `[data-slot="workspace-ai-markdown-tail"] [data-editor-node="text"][data-editor-path="${lastPathKey}"]`
     );
     const target =
       candidate && !candidate.closest('[data-editor-spacer]')
@@ -378,24 +423,34 @@ export function WorkspaceAiMarkdown({
           data-state={streaming ? 'streaming' : 'done'}
           ref={wrapperRef}
         >
-          {fragment ? (
-            <EditorStatic
-              className={cn(
-                'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0',
-                '[&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem]',
-                '[&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs',
-                streaming &&
-                  '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+          <div className={prefixBlocks ? 'space-y-2' : undefined}>
+            {prefixBlocks?.map((block, index) => (
+              <WorkspaceAiMarkdownStaticBlock
+                // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Completed prefix blocks stay in append-only order.
+                key={index}
+                block={block}
+                editor={editor}
+              />
+            ))}
+            <div data-slot="workspace-ai-markdown-tail">
+              {fragment ? (
+                <EditorStatic
+                  className={cn(
+                    WORKSPACE_AI_MARKDOWN_CLASSNAME,
+                    streaming &&
+                      '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
+                  )}
+                  editor={editor}
+                  fragment={fragment}
+                  variant="none"
+                />
+              ) : (
+                <p className="leading-relaxed break-words whitespace-pre-wrap">
+                  {tailSource}
+                </p>
               )}
-              editor={editor}
-              fragment={fragment}
-              variant="none"
-            />
-          ) : (
-            <p className="leading-relaxed break-words whitespace-pre-wrap">
-              {markdown}
-            </p>
-          )}
+            </div>
+          </div>
           {/* Stays mounted so the preview's `:last-child` styles never shift. */}
           <span
             className={cn(

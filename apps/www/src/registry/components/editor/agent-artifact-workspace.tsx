@@ -84,6 +84,7 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { parseHtml } from 'platejs/html';
 import {
+  type MarkdownStream,
   MarkdownPlugin,
   parseMarkdown,
   serializeMarkdown,
@@ -138,7 +139,10 @@ import {
 } from '@/registry/components/editor/export-document-shell';
 import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
-import { formatPromptTitle } from '@/registry/components/editor/prompt-message';
+import {
+  formatPromptTitle,
+  splitStreamingMarkdownBlocks,
+} from '@/registry/components/editor/prompt-message';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import {
@@ -2955,6 +2959,7 @@ export function AgentArtifactWorkspace({
                         ? 'max-h-72 md:max-h-none'
                         : undefined
                     }
+                    streaming={streaming}
                   >
                     {(messages.length > 0 ? messages : initialMessages).map(
                       (message) => {
@@ -3893,48 +3898,161 @@ function ReviewCommentButton({
   );
 }
 
+const WORKSPACE_MARKDOWN_CLASSNAME =
+  'text-sm leading-6 [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-editor-node=element]:first-child]:pt-0 [&_[data-editor-node=element]:last-child]:mb-0 [&_[data-editor-node=element]:last-child]:pb-0 [&_[data-slot=editor-content]]:p-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_strong]:font-semibold';
+
+function WorkspaceMarkdownStaticBlock({
+  block,
+  editor,
+}: {
+  block: string;
+  editor: ReturnType<typeof useCreateEditor>;
+}) {
+  const markdownApi = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api,
+    [editor]
+  );
+  const fragment = React.useMemo<Value | undefined>(() => {
+    const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
+
+    if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
+      return undefined;
+    }
+
+    return parsed.slice.content;
+  }, [block, markdownApi]);
+
+  return fragment ? (
+    <EditorStatic
+      className={WORKSPACE_MARKDOWN_CLASSNAME}
+      editor={editor}
+      fragment={fragment}
+      variant="none"
+    />
+  ) : (
+    <p className="whitespace-pre-wrap">{block}</p>
+  );
+}
+
+function WorkspaceMarkdownTailBlock({
+  editor,
+  markdown,
+  streaming,
+}: {
+  editor: ReturnType<typeof useCreateEditor>;
+  markdown: string;
+  streaming: boolean;
+}) {
+  const markdownApi = React.useMemo(
+    () => editor.plugin(MarkdownPlugin).api,
+    [editor]
+  );
+  const [stream, setStream] = React.useState<MarkdownStream | null>(() =>
+    streaming ? markdownApi.stream({ lossPolicy: 'allow' }) : null
+  );
+
+  if (streaming && !stream) {
+    setStream(markdownApi.stream({ lossPolicy: 'allow' }));
+  }
+
+  React.useEffect(() => () => stream?.reset(), [stream]);
+
+  const fragment = React.useMemo<Value | undefined>(() => {
+    if (!stream) {
+      if (streaming) return undefined;
+
+      const parsed = markdownApi.parseSlice(markdown, { lossPolicy: 'allow' });
+
+      if (!parsed.ok || !ElementApi.isElementList(parsed.slice.content)) {
+        return undefined;
+      }
+
+      return parsed.slice.content;
+    }
+
+    const preview = stream.set(markdown);
+
+    if (streaming) {
+      if (!preview.ok || !ElementApi.isElementList(preview.nodes)) {
+        return undefined;
+      }
+
+      return preview.nodes;
+    }
+
+    const final = stream.finish();
+
+    if (!final.ok || !ElementApi.isElementList(final.slice.content)) {
+      return undefined;
+    }
+
+    return final.slice.content;
+  }, [markdown, markdownApi, stream, streaming]);
+
+  return fragment ? (
+    <EditorStatic
+      className={WORKSPACE_MARKDOWN_CLASSNAME}
+      editor={editor}
+      fragment={fragment}
+      variant="none"
+    />
+  ) : (
+    <p className="whitespace-pre-wrap">{markdown}</p>
+  );
+}
+
 /**
  * Renders assistant Markdown through Plate's static editor with inert remote
- * media so bold, inline code, lists, and blockquotes format cleanly in chat.
+ * media and block-level reuse so bold, inline code, lists, and blockquotes
+ * format cleanly in chat without re-parsing completed blocks while streaming.
  */
 function WorkspaceMarkdown({
   editor,
   markdown,
   messageId,
+  streaming = false,
 }: {
   editor: ReturnType<typeof useCreateEditor>;
   markdown: string;
   messageId: string;
+  streaming?: boolean;
 }) {
-  const fragment = React.useMemo<Value | undefined>(() => {
-    const parsed = parseMarkdown(markdown, {
-      lossPolicy: 'allow',
-      plugins: CHAT_MARKDOWN_PLUGINS,
-    });
-
-    if (!parsed.ok || !ElementApi.isElementList(parsed.document.children)) {
-      return undefined;
-    }
-
-    return parsed.document.children;
-  }, [markdown]);
+  const deferred = React.useDeferredValue(markdown);
+  const source = streaming ? deferred : markdown;
+  const blocks = React.useMemo(
+    () => splitStreamingMarkdownBlocks(source),
+    [source]
+  );
 
   return (
     <div
-      className="min-w-0"
+      className="min-w-0 space-y-2"
       data-cite-kind="assistant"
       data-cite-source={messageId}
       data-slot="agent-workspace-markdown"
     >
-      {fragment ? (
-        <EditorStatic
-          className="text-sm leading-6 [&_[data-editor-node=element]:first-child]:mt-0 [&_[data-editor-node=element]:first-child]:pt-0 [&_[data-editor-node=element]:last-child]:mb-0 [&_[data-editor-node=element]:last-child]:pb-0 [&_[data-slot=editor-content]]:p-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-1.5 [&_h3]:text-sm [&_h3]:font-semibold [&_strong]:font-semibold"
-          editor={editor}
-          fragment={fragment}
-          variant="none"
-        />
+      {blocks && blocks.length > 1 ? (
+        <>
+          {blocks.slice(0, -1).map((block, index) => (
+            <WorkspaceMarkdownStaticBlock
+              // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Completed prefix blocks stay in append-only order.
+              key={index}
+              block={block}
+              editor={editor}
+            />
+          ))}
+          <WorkspaceMarkdownTailBlock
+            editor={editor}
+            markdown={blocks.at(-1) ?? ''}
+            streaming={streaming}
+          />
+        </>
       ) : (
-        <p className="whitespace-pre-wrap">{markdown}</p>
+        <WorkspaceMarkdownTailBlock
+          editor={editor}
+          markdown={source}
+          streaming={streaming}
+        />
       )}
     </div>
   );
@@ -3999,6 +4117,7 @@ function WorkspaceMessage({
             editor={markdownEditor}
             markdown={message.text}
             messageId={message.id}
+            streaming={turn?.status === 'streaming'}
           />
         )
       }
