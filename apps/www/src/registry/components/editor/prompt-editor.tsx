@@ -74,7 +74,11 @@ import {
   useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
-import { MentionElement, type MentionPreviewElement } from './mention';
+import {
+  handleMentionSubmenuKeyDown,
+  MentionElement,
+  type MentionPreviewElement,
+} from './mention';
 import {
   findPromptCiteSourceAnchor,
   PromptCiteCommentPopover,
@@ -1060,6 +1064,7 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
       icon={icon}
       loadPreview={runtime?.loadChipPreview}
       prefix={chipPrefix}
+      previewTrigger="hover"
       renderPreview={
         hasPreview
           ? (element, { close }) => (
@@ -1120,6 +1125,7 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
     sourceId: string;
   } | null>(null);
   const activeSourceRef = React.useRef<string | null>(null);
+  const queryRef = React.useRef('');
   const [pendingCommand, setPendingCommand] =
     React.useState<PendingPromptCommand | null>(null);
 
@@ -1215,19 +1221,20 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
         trigger="@"
         triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
         triggerQuery={hasPromptItems}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && activeSourceRef.current) {
-            setDrillState(null);
-
-            return true;
-          }
-
-          return false;
-        }}
+        onKeyDown={(event) =>
+          handleMentionSubmenuKeyDown({
+            activeSourceId: activeSourceRef.current,
+            editable: editableRef.current,
+            event,
+            onExitSubmenu: () => setDrillState(null),
+            query: queryRef.current,
+          })
+        }
       >
         <PromptEditorOptions
           activeSourceRef={activeSourceRef}
           drillState={drillState}
+          queryRef={queryRef}
           setDrillState={setDrillState}
         />
       </InlineCombobox>
@@ -1289,10 +1296,12 @@ function PromptEditorCombobox({ editableRef }: EditableSiblingProps) {
 function PromptEditorOptions({
   activeSourceRef,
   drillState,
+  queryRef,
   setDrillState,
 }: {
   activeSourceRef: React.RefObject<string | null>;
   drillState: { anchorKey: string; sourceId: string } | null;
+  queryRef: React.RefObject<string>;
   setDrillState: React.Dispatch<
     React.SetStateAction<{ anchorKey: string; sourceId: string } | null>
   >;
@@ -1304,6 +1313,7 @@ function PromptEditorOptions({
   const searchTimeoutMs = runtime?.searchTimeoutMs ?? DEFAULT_SEARCH_TIMEOUT_MS;
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
+  const hasMatch = Boolean(match);
   const anchorKey = match
     ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
     : '';
@@ -1314,7 +1324,14 @@ function PromptEditorOptions({
 
   React.useLayoutEffect(() => {
     activeSourceRef.current = activeSourceId;
-  }, [activeSourceId, activeSourceRef]);
+    queryRef.current = query;
+  }, [activeSourceId, activeSourceRef, query, queryRef]);
+
+  React.useEffect(() => {
+    if (!hasMatch) {
+      setDrillState(null);
+    }
+  }, [hasMatch, setDrillState]);
 
   const [asyncState, setAsyncState] = React.useState<{
     items: readonly PromptEditorItem[];
@@ -1557,7 +1574,7 @@ function PromptEditorOptions({
             type="button"
             onClick={() => setDrillState(null)}
           >
-            <ChevronLeftIcon className="size-3.5" />
+            <ChevronLeftIcon className="size-3.5 rtl:rotate-180" />
             All sources
           </button>
           <span className="text-muted-foreground">/</span>
@@ -1590,7 +1607,7 @@ function PromptEditorOptions({
                 </span>
               ) : null}
               <span className="truncate">{source.label}</span>
-              <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground" />
+              <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground rtl:rotate-180" />
             </InlineComboboxItem>
           ))}
         </InlineComboboxGroup>

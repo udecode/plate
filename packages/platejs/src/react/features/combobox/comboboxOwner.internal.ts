@@ -51,7 +51,16 @@ type Occurrence = {
   readonly triggerText: string;
 };
 
-const POPUP_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Enter', 'Escape', 'Tab']);
+const POPUP_KEYS = new Set([
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'Backspace',
+  'Enter',
+  'Escape',
+  'Tab',
+]);
 // `input` follows each preedit DOM update; `compositionupdate` alone can precede it.
 const PREVIEW_EVENTS = ['compositionupdate', 'input'] as const;
 const refused = new Error('combobox completion refused');

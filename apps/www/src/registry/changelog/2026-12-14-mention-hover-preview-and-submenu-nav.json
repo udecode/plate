@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-mention-hover-preview-and-submenu-nav",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-mention-hover-preview-and-submenu-nav.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add hover-intent previews, async source search, and keyboard submenu navigation to mention and prompt-editor",
+  "targets": [
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-mention-hover-intent-previews-async-3ee15161",
+      "kind": "behavior",
+      "summary": "Add hover-intent chip previews (`previewTrigger=\"hover\"`), async multi-source `search` with abort protection, and `ArrowRight`/`Backspace`/`ArrowLeft` keyboard submenu navigation.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mention", "prompt-editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-mention-hover-preview-and-submenu-nav",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

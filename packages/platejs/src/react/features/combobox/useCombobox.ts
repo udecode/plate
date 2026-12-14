@@ -43,8 +43,9 @@ export type UseComboboxOptions = {
   /** The popup closes once the query is longer. Defaults to 75. */
   maxQueryLength?: number;
   /**
-   * Handle Enter, Tab, ArrowUp, ArrowDown or Escape while this popup shows.
-   * Return true when handled; unhandled Escape dismisses the popup.
+   * Handle Enter, Tab, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Backspace,
+   * or Escape while this popup shows. Return true when handled; unhandled
+   * Escape dismisses the popup.
    */
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => boolean;
   /**

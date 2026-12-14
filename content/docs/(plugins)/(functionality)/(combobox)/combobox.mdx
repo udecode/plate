@@ -190,7 +190,7 @@ While a typed trigger's query is open, the editor reports itself as a combobox. 
 - `queryPattern` (`RegExp | null` *(optional)*): Tested against each query character; the first failure closes the popup. `null` allows any character except a line break. **Default:** `null`.
 - `maxQueryLength` (`number` *(optional)*): Close the popup once the query is longer than this count. **Default:** `75`.
 - `label` (`string` *(optional)*): Fallback `aria-label` written to the editor root while `role="combobox"` is active and neither `aria-label` nor `aria-labelledby` is set. **Default:** `'Autocomplete'`.
-- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(optional)*): Receives unmodified `Enter`, `Tab`, `ArrowUp`, `ArrowDown`, and `Escape` while the popup is open and not IME-composing, before editor shortcuts. Return `true` when handled. An unhandled `Escape` closes the popup.
+- `onKeyDown` (`(event: React.KeyboardEvent<HTMLDivElement>) => boolean` *(optional)*): Receives unmodified `Enter`, `Tab`, `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight`, `Backspace`, and `Escape` while the popup is open and not IME-composing, before editor shortcuts. Return `true` when handled. An unhandled `Escape` closes the popup.
 
 **Returns**
 

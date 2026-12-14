@@ -77,6 +77,89 @@ export type MentionContextSource = {
   id: string;
   items: readonly MentionSourceItem[];
   label: string;
+  /** Optional async source search with abort and stale-result protection. */
+  search?: (
+    query: string,
+    signal: AbortSignal
+  ) => Promise<readonly MentionSourceItem[]>;
+};
+
+const HOVER_OPEN_DELAY = 150;
+const HOVER_CLOSE_DELAY = 150;
+const DEFAULT_SEARCH_TIMEOUT_MS = 5000;
+const EMPTY_MENTION_ITEMS: readonly MentionSourceItem[] = [];
+
+/**
+ * Shared keyboard navigation for hierarchical `@` mention source submenus:
+ * ArrowRight (ArrowLeft in RTL) drills into an active `data-source-id` row;
+ * Escape, or Backspace / ArrowLeft (ArrowRight in RTL) on an empty query, exits back.
+ */
+export function handleMentionSubmenuKeyDown({
+  activeSourceId,
+  editable,
+  event,
+  onExitSubmenu,
+  query,
+}: {
+  activeSourceId: string | null;
+  editable: HTMLElement | null;
+  event: React.KeyboardEvent<HTMLDivElement>;
+  onExitSubmenu: () => void;
+  query: string;
+}): boolean {
+  const isRtl =
+    editable !== null &&
+    editable.ownerDocument.defaultView?.getComputedStyle(editable).direction ===
+      'rtl';
+  const drillInKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+  const backOutKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
+
+  if (event.key === 'Escape' && activeSourceId) {
+    onExitSubmenu();
+
+    return true;
+  }
+  if (
+    (event.key === 'Backspace' || event.key === backOutKey) &&
+    activeSourceId &&
+    query.length === 0
+  ) {
+    onExitSubmenu();
+
+    return true;
+  }
+  if (event.key === drillInKey && !activeSourceId) {
+    const activeId = editable?.getAttribute('aria-activedescendant');
+    const root = editable?.getRootNode();
+    const activeOption =
+      activeId && root && 'getElementById' in root
+        ? (root as Document | ShadowRoot).getElementById(activeId)
+        : null;
+
+    if (activeOption?.hasAttribute('data-source-id')) {
+      activeOption.click();
+
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const sourceSearchIds = new WeakMap<(...args: never[]) => unknown, number>();
+let nextSourceSearchId = 1;
+
+const getSourceSearchId = (fn: (...args: never[]) => unknown): number => {
+  const existing = sourceSearchIds.get(fn);
+
+  if (existing !== undefined) return existing;
+
+  const id = nextSourceSearchId;
+
+  nextSourceSearchId += 1;
+  sourceSearchIds.set(fn, id);
+
+  return id;
 };
 
 type AsyncPreviewState =
@@ -187,6 +270,8 @@ export function MentionElement(
       signal: AbortSignal
     ) => Promise<React.ReactNode>;
     prefix?: string;
+    /** How pointer interaction opens the preview card. Defaults to `'click'`. */
+    previewTrigger?: 'click' | 'hover';
     /** Optional synchronous preview renderer (or header/actions around async content). */
     renderPreview?: (
       element: MentionPreviewElement,
@@ -200,6 +285,7 @@ export function MentionElement(
     icon,
     loadPreview,
     prefix,
+    previewTrigger = 'click',
     renderPreview,
     ...elementProps
   } = props;
@@ -211,6 +297,7 @@ export function MentionElement(
   const hasUnderline = leaf.underline === true;
   const hasStrikethrough = leaf.strikethrough === true;
   const hasPreview = Boolean(renderPreview || loadPreview);
+  const hoverPreview = hasPreview && previewTrigger === 'hover';
 
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [chipEl, setChipEl] = React.useState<HTMLElement | null>(null);
@@ -221,6 +308,9 @@ export function MentionElement(
   const requestIdRef = React.useRef(0);
   const loadPreviewRef = React.useRef(loadPreview);
   const previewOpenRef = React.useRef(previewOpen);
+  const hoverTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const asyncKey = `${element.label ?? ''}\0${element.ref}`;
   const asyncState: AsyncPreviewState =
     !previewOpen || !loadPreview
@@ -234,10 +324,41 @@ export function MentionElement(
     previewOpenRef.current = previewOpen;
   });
 
+  const clearHoverTimer = React.useCallback(() => {
+    if (hoverTimerRef.current !== null) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    clearHoverTimer();
+
+    return clearHoverTimer;
+  }, [clearHoverTimer, hoverPreview, previewOpen]);
+
   const handlePreviewOpenChange = React.useCallback((nextOpen: boolean) => {
     setPreviewOpen(nextOpen);
     if (!nextOpen) setAsyncResult(null);
   }, []);
+
+  const scheduleHoverOpen = React.useCallback(() => {
+    clearHoverTimer();
+    if (previewOpenRef.current) return;
+
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      setPreviewOpen(true);
+    }, HOVER_OPEN_DELAY);
+  }, [clearHoverTimer]);
+
+  const scheduleHoverClose = React.useCallback(() => {
+    clearHoverTimer();
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      handlePreviewOpenChange(false);
+    }, HOVER_CLOSE_DELAY);
+  }, [clearHoverTimer, handlePreviewOpenChange]);
 
   const closePreview = React.useCallback(() => {
     handlePreviewOpenChange(false);
@@ -362,17 +483,45 @@ export function MentionElement(
             ? 'open'
             : 'closed'
           : undefined,
-        draggable: !readOnly && !previewOpen,
+        draggable: !readOnly && (!previewOpen || hoverPreview),
         tabIndex: hasPreview && readOnly ? 0 : undefined,
         onClick: hasPreview
           ? (event: React.MouseEvent<HTMLSpanElement>) => {
               event.stopPropagation();
-              setChipEl(event.currentTarget);
+              clearHoverTimer();
               if (previewOpen) {
                 closePreview();
               } else {
                 setPreviewOpen(true);
               }
+            }
+          : undefined,
+        onDragStart: hasPreview
+          ? () => {
+              clearHoverTimer();
+              handlePreviewOpenChange(false);
+            }
+          : undefined,
+        onPointerCancel: hoverPreview
+          ? () => {
+              clearHoverTimer();
+            }
+          : undefined,
+        onPointerDown: hoverPreview
+          ? () => {
+              clearHoverTimer();
+            }
+          : undefined,
+        onPointerEnter: hoverPreview
+          ? (event: React.PointerEvent<HTMLSpanElement>) => {
+              if (event.pointerType === 'touch') return;
+              scheduleHoverOpen();
+            }
+          : undefined,
+        onPointerLeave: hoverPreview
+          ? (event: React.PointerEvent<HTMLSpanElement>) => {
+              if (event.pointerType === 'touch') return;
+              scheduleHoverClose();
             }
           : undefined,
       }}
@@ -428,6 +577,15 @@ export function MentionElement(
                 closePreview();
               }
             }}
+            onPointerEnter={hoverPreview ? () => clearHoverTimer() : undefined}
+            onPointerLeave={
+              hoverPreview
+                ? (event) => {
+                    if (event.pointerType === 'touch') return;
+                    scheduleHoverClose();
+                  }
+                : undefined
+            }
           >
             {renderPreview?.(
               { label: element.label, ref: element.ref },
@@ -668,10 +826,13 @@ const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
 export function MentionCombobox({
   editableRef,
   onCreateSubPage,
+  searchTimeoutMs = DEFAULT_SEARCH_TIMEOUT_MS,
   sources,
 }: EditableSiblingProps & {
   /** Creates a sub-page titled with the query and links to it. */
   onCreateSubPage?: CreateSubPage;
+  /** Maximum milliseconds to wait for an async source search before aborting. */
+  searchTimeoutMs?: number;
   /** Optional multi-source context groups (`Files`, `Diffs`, `Docs`, `People`). */
   sources?: readonly MentionContextSource[];
 }) {
@@ -680,6 +841,7 @@ export function MentionCombobox({
     sourceId: string;
   } | null>(null);
   const activeSourceRef = React.useRef<string | null>(null);
+  const queryRef = React.useRef('');
   const contextSources = React.useContext(MentionSourcesContext);
   const resolvedSources = sources ?? contextSources;
 
@@ -688,19 +850,21 @@ export function MentionCombobox({
       editableRef={editableRef}
       trigger="@"
       triggerPreviousCharPattern={MENTION_PREVIOUS_CHAR_PATTERN}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && activeSourceRef.current) {
-          setDrillState(null);
-
-          return true;
-        }
-
-        return false;
-      }}
+      onKeyDown={(event) =>
+        handleMentionSubmenuKeyDown({
+          activeSourceId: activeSourceRef.current,
+          editable: editableRef.current,
+          event,
+          onExitSubmenu: () => setDrillState(null),
+          query: queryRef.current,
+        })
+      }
     >
       <MentionComboboxContent
         activeSourceRef={activeSourceRef}
         drillState={drillState}
+        queryRef={queryRef}
+        searchTimeoutMs={searchTimeoutMs}
         setDrillState={setDrillState}
         sources={resolvedSources}
         onCreateSubPage={onCreateSubPage}
@@ -713,12 +877,16 @@ function MentionComboboxContent({
   activeSourceRef,
   drillState,
   onCreateSubPage,
+  queryRef,
+  searchTimeoutMs,
   setDrillState,
   sources,
 }: {
   activeSourceRef: React.RefObject<string | null>;
   onCreateSubPage?: CreateSubPage;
   drillState: { anchorKey: string; sourceId: string } | null;
+  queryRef: React.RefObject<string>;
+  searchTimeoutMs: number;
   setDrillState: React.Dispatch<
     React.SetStateAction<{ anchorKey: string; sourceId: string } | null>
   >;
@@ -727,6 +895,7 @@ function MentionComboboxContent({
   const editor = useEditor();
   const query = useInlineComboboxQuery();
   const match = useInlineComboboxMatch();
+  const hasMatch = Boolean(match);
   const dateInstalled = editor.plugin(DatePlugin).installed;
   const anchorKey = match
     ? `${match.range.anchor.path.join(',')}:${match.range.anchor.offset}`
@@ -738,7 +907,140 @@ function MentionComboboxContent({
 
   React.useLayoutEffect(() => {
     activeSourceRef.current = activeSourceId;
-  }, [activeSourceId, activeSourceRef]);
+    queryRef.current = query;
+  }, [activeSourceId, activeSourceRef, query, queryRef]);
+
+  React.useEffect(() => {
+    if (!hasMatch) {
+      setDrillState(null);
+    }
+  }, [hasMatch, setDrillState]);
+
+  const [asyncState, setAsyncState] = React.useState<{
+    items: readonly MentionSourceItem[];
+    scope: string;
+  }>({ items: EMPTY_MENTION_ITEMS, scope: '' });
+  const searchSeqRef = React.useRef(0);
+
+  const activeSources = React.useMemo(() => {
+    if (!sources || sources.length === 0) return [];
+
+    return activeSourceId
+      ? sources.filter((source) => source.id === activeSourceId)
+      : sources;
+  }, [activeSourceId, sources]);
+
+  const searchableSources = React.useMemo(
+    () =>
+      activeSources.filter(
+        (
+          source
+        ): source is MentionContextSource & {
+          search: NonNullable<MentionContextSource['search']>;
+        } => typeof source.search === 'function'
+      ),
+    [activeSources]
+  );
+  const searchableSourcesRef = React.useRef(searchableSources);
+
+  React.useLayoutEffect(() => {
+    searchableSourcesRef.current = searchableSources;
+  });
+
+  const searchableSignature = searchableSources
+    .map((source) => `${source.id}:${getSourceSearchId(source.search)}`)
+    .join('\0');
+  const searchScope = `${activeSourceId ?? ''}\0${query}\0${searchableSignature}`;
+  const isSearching =
+    hasMatch &&
+    searchableSources.length > 0 &&
+    asyncState.scope !== searchScope;
+  const asyncItems =
+    asyncState.scope === searchScope ? asyncState.items : EMPTY_MENTION_ITEMS;
+
+  React.useEffect(() => {
+    if (!hasMatch) return undefined;
+
+    const currentSources = searchableSourcesRef.current;
+
+    if (currentSources.length === 0) {
+      return undefined;
+    }
+
+    searchSeqRef.current += 1;
+    const seq = searchSeqRef.current;
+    let disposed = false;
+    const controllers: AbortController[] = [];
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+
+    const runSource = (
+      source: MentionContextSource & {
+        search: NonNullable<MentionContextSource['search']>;
+      }
+    ): Promise<readonly MentionSourceItem[]> => {
+      const controller = new AbortController();
+
+      controllers.push(controller);
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (found: readonly MentionSourceItem[]) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(found);
+        };
+        const timer = setTimeout(() => {
+          controller.abort();
+          finish(EMPTY_MENTION_ITEMS);
+        }, searchTimeoutMs);
+
+        timers.push(timer);
+
+        Promise.resolve()
+          .then(() => source.search(query, controller.signal))
+          .then(
+            (found) => {
+              if (controller.signal.aborted || !Array.isArray(found)) {
+                finish(EMPTY_MENTION_ITEMS);
+
+                return;
+              }
+              finish(
+                found.map((item) => ({
+                  ...item,
+                  group: item.group ?? source.label,
+                  icon: item.icon ?? source.icon,
+                }))
+              );
+            },
+            () => {
+              finish(EMPTY_MENTION_ITEMS);
+            }
+          );
+      });
+    };
+
+    void Promise.all(currentSources.map(runSource)).then((batches) => {
+      if (disposed || searchSeqRef.current !== seq) return;
+
+      setAsyncState({ items: batches.flat(), scope: searchScope });
+    });
+
+    return () => {
+      disposed = true;
+      for (const timer of timers) clearTimeout(timer);
+      for (const controller of controllers) controller.abort();
+      searchSeqRef.current += 1;
+    };
+  }, [
+    activeSourceId,
+    hasMatch,
+    query,
+    searchScope,
+    searchTimeoutMs,
+    searchableSignature,
+  ]);
 
   const clearPostTriggerQuery = React.useCallback(() => {
     if (!match || !match.query) return;
@@ -762,27 +1064,38 @@ function MentionComboboxContent({
       : undefined;
 
     if (activeSource) {
-      const items = rankOptions(
-        activeSource.items.map((item) => ({
+      const seenActiveRefs = new Set<string>();
+      const combinedActiveItems: Array<
+        MentionSourceItem & { keywords: string[] }
+      > = [];
+
+      for (const item of [...activeSource.items, ...asyncItems]) {
+        if (seenActiveRefs.has(item.ref)) continue;
+        seenActiveRefs.add(item.ref);
+        combinedActiveItems.push({
           ...item,
           keywords: [
             item.ref,
             ...(item.description ? [item.description] : []),
             ...(item.keywords ?? []),
           ],
-        })),
-        query
-      );
+        });
+      }
+
+      const items = rankOptions(combinedActiveItems, query);
 
       return (
-        <InlineComboboxContent className="my-1.5">
+        <InlineComboboxContent
+          aria-busy={isSearching || undefined}
+          className="my-1.5"
+        >
           <div className="flex items-center gap-1 border-b px-2 py-1.5 text-xs">
             <button
               className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
               type="button"
               onClick={() => setDrillState(null)}
             >
-              <ChevronLeftIcon className="size-3.5" />
+              <ChevronLeftIcon className="size-3.5 rtl:rotate-180" />
               All sources
             </button>
             <span className="text-muted-foreground">/</span>
@@ -790,7 +1103,9 @@ function MentionComboboxContent({
               {activeSource.label}
             </span>
           </div>
-          <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+          <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
+            {isSearching ? 'Searching…' : 'No results'}
+          </InlineComboboxEmpty>
           <InlineComboboxGroup>
             {items.map((item) => {
               const icon = item.icon ?? activeSource.icon;
@@ -841,11 +1156,29 @@ function MentionComboboxContent({
         });
       }
     }
+    for (const item of asyncItems) {
+      if (seenRefs.has(item.ref)) continue;
+      seenRefs.add(item.ref);
+      allItems.push({
+        ...item,
+        keywords: [
+          ...(item.group ? [item.group] : []),
+          item.ref,
+          ...(item.description ? [item.description] : []),
+          ...(item.keywords ?? []),
+        ],
+      });
+    }
     const ranked = rankOptions(allItems, query).slice(0, 50);
 
     return (
-      <InlineComboboxContent className="my-1.5">
-        <InlineComboboxEmpty>No results</InlineComboboxEmpty>
+      <InlineComboboxContent
+        aria-busy={isSearching || undefined}
+        className="my-1.5"
+      >
+        <InlineComboboxEmpty role={isSearching ? 'status' : undefined}>
+          {isSearching ? 'Searching…' : 'No results'}
+        </InlineComboboxEmpty>
         {dateInstalled ? <MentionDateGroup /> : null}
         {showCategories ? (
           <InlineComboboxGroup>
@@ -854,6 +1187,7 @@ function MentionComboboxContent({
               <InlineComboboxItem
                 key={`source:${source.id}`}
                 complete={false}
+                data-source-id={source.id}
                 onClick={() => {
                   clearPostTriggerQuery();
                   setDrillState({ anchorKey, sourceId: source.id });
@@ -865,7 +1199,7 @@ function MentionComboboxContent({
                   </span>
                 ) : null}
                 <span className="truncate">{source.label}</span>
-                <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground" />
+                <ChevronRightIcon className="ms-auto size-3.5 text-muted-foreground rtl:rotate-180" />
               </InlineComboboxItem>
             ))}
           </InlineComboboxGroup>
@@ -906,6 +1240,7 @@ function MentionComboboxContent({
       {dateInstalled ? <MentionDateGroup /> : null}
 
       <InlineComboboxGroup>
+        <InlineComboboxGroupLabel>People</InlineComboboxGroupLabel>
         {rankOptions(MENTIONABLES, query).map((item) => (
           <InlineComboboxItem
             key={item.ref}

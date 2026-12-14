@@ -19,7 +19,8 @@ Typing `@` opens a popup that filters on the text typed after it. Selecting an i
 ## Features
 
 - Inline void `mention` nodes with a required non-blank `ref` and an optional non-blank `label`.
-- A popup over the text typed after `@`, through [Combobox](/docs/combobox).
+- A popup over the text typed after `@`, through [Combobox](/docs/combobox), with optional multi-source `sources` (sync `items` and async `search`), category drill-down (`ArrowRight` / `Enter` to enter, `Backspace` / `ArrowLeft` on empty query or `Escape` to return), and `MentionSourcesProvider`.
+- Opt-in chip preview popovers on `MentionElement` via `renderPreview` and abortable `loadPreview`, opened on click, hover (`previewTrigger="hover"`), or keyboard `Alt+Enter`.
 - Configurable trigger strings, previous-character rules, and trigger queries on `InlineCombobox`.
 - Markable void rendering and export so bold, italic, underline, strikethrough, and other marks style a mention and survive HTML, Markdown, and DOCX conversion.
 - Optional trailing space on `insert()` via `trailingSpace: true` when landing at the end of a block.
@@ -214,4 +215,4 @@ npx shadcn@latest add @plate/mention
 <ComponentProps name="mention" />
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for multi-source `@` context registries and server-side `<mention>` XML context expansion. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for fail-closed context-chip ACLs and redaction before model calls. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/workspace-ai`](/docs/pro/slices/workspace-ai) for multi-source `@` context registries and server-side `<mention>` XML context expansion. Plate Business adds [`@plate-business/agent-security`](/docs/business/agent-security) (extending [`@plate-business/security-kernel`](/docs/business/security-kernel)) for fail-closed context-chip ACLs and redaction before model calls. See [Pricing](/pricing).
