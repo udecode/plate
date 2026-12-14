@@ -429,15 +429,19 @@ export const steps = [
         'apps/www/src/lib/block-frame-height.ts',
         'apps/www/src/registry/registry-blocks.ts',
         'apps/www/src/registry/registry-examples.ts',
+        'private-apps/pro-workbench/src/server.ts',
         'tooling/scripts/check-demo-craft.mjs',
         'tooling/scripts/check-demo-craft-baseline.json',
         'tooling/scripts/finding-baseline.mjs'
       )(files) ||
       files.some(
         (file) =>
-          file.startsWith('content/docs/') &&
-          file.endsWith('.mdx') &&
-          !file.endsWith('.cn.mdx')
+          (file.startsWith('content/docs/') &&
+            file.endsWith('.mdx') &&
+            !file.endsWith('.cn.mdx')) ||
+          ((file.startsWith('apps/www/tests/browser/') ||
+            file.startsWith('api/pro/registry/playwright-suite/')) &&
+            (file.endsWith('.ts') || file.endsWith('.tsx')))
       ),
     key: [],
   },
