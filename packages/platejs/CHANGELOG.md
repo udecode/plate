@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.72
+
+### Patch Changes
+
+- [`9d104a2`](https://github.com/udecode/plate/commit/9d104a218cdca06d6b81af062781b865581312bf) by [@zbeyens](https://github.com/zbeyens) – Add headless workspace home-hub and template-gallery controllers (`platejs/workspace` and `platejs/workspace/react`)
+
 ## 54.0.0-beta.71
 
 ### Patch Changes
