@@ -1084,7 +1084,7 @@ export function AgentArtifactWorkspace({
   activeContext?: AgentWorkspaceActiveContext;
   /** Author id of the agent's tracked suggestions. */
   agentId?: string;
-  /** Compact status beside the version picker, such as a sync indicator. */
+  /** Compact status in the right header cluster before the artifact actions, such as a sync indicator. */
   artifactStatus?: React.ReactNode;
   artifacts: readonly AgentWorkspaceArtifact[];
   /** With `renderComposerInput`, whether the host draft is sendable. */
@@ -2606,13 +2606,16 @@ export function AgentArtifactWorkspace({
               <div className="flex min-w-0 flex-1 items-center gap-0.5 md:min-w-[140px] md:gap-1 @[520px]:gap-1.5">
                 {switcher}
                 {versionPicker}
+              </div>
+              <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
                 {isDocPane && artifactStatus ? (
-                  <div className="hidden shrink-0 @[520px]:flex">
+                  <div
+                    className="hidden shrink-0 @[520px]:flex"
+                    data-slot="artifact-header-status"
+                  >
                     {artifactStatus}
                   </div>
                 ) : null}
-              </div>
-              <div className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
                 {layout === 'inline' ? (
                   <Button
                     className={HEADER_BUTTON}

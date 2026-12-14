@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-artifact-header-sync-status-slot",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-artifact-header-sync-status-slot.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Anchor Docs sync status in the right artifact header cluster before actions",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/agent-chat-thread.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-agent-artifact-workspace-anchor-docs-sync-status-0f80af43",
+      "kind": "fix",
+      "summary": "Anchor Docs sync status in the right artifact header cluster before actions",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-artifact-header-sync-status-slot",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
