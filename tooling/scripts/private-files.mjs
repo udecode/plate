@@ -19,6 +19,11 @@ export const PRIVATE_LIST = '.gitprivate';
 export const BRANCH = 'next';
 export const UPSTREAM = `refs/remotes/origin/${BRANCH}`;
 export const NULL_COMMIT = /^0+$/u;
+export const SECRET_FILE_RE =
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.dev\.vars(?:\.[^/]+)?|[^/]+\.(?:pem|key))$/u;
+export const ALLOWED_SECRET_TEMPLATE_RE = /\.(?:example|sample|template)$/u;
+export const isSecretFile = (file) =>
+  SECRET_FILE_RE.test(file) && !ALLOWED_SECRET_TEMPLATE_RE.test(file);
 
 // Gitignored copies materialized on demand in private-apps/* by sync-plate.mjs.
 export const MATERIALIZED_PRIVATE_APP_RE =

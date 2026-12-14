@@ -138,6 +138,7 @@ vitest.config.*
 /tooling/scripts/benchmark/
 /tooling/scripts/browse-reference.*
 /tooling/scripts/ceo/
+/tooling/scripts/check-agent-contracts/
 /tooling/scripts/check-agent-contracts.*
 /tooling/scripts/check-api-manifests.*
 /tooling/scripts/check-prod-guard.*

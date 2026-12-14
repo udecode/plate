@@ -22,6 +22,7 @@ import {
   entries,
   ignoredPaths,
   inherited,
+  isSecretFile,
   isSplit,
   lacksList,
   listedPublic,
@@ -53,12 +54,6 @@ const BLOCKING_HOOKS = new Set(['pre-commit', 'pre-push']);
 const HOOK_MARK = 'tooling/scripts/git-private.mjs hook';
 const PROBED = 'git-private.unreadable';
 const DAY = 24 * 60 * 60 * 1000;
-const SECRET_FILE_RE =
-  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.dev\.vars(?:\.[^/]+)?|[^/]+\.(?:pem|key))$/u;
-const ALLOWED_SECRET_TEMPLATE_RE = /\.(?:example|sample|template)$/u;
-
-const isSecretFile = (file) =>
-  SECRET_FILE_RE.test(file) && !ALLOWED_SECRET_TEMPLATE_RE.test(file);
 
 const publicLeakErrors = (root, files, context) => {
   if (files.length === 0) return [];

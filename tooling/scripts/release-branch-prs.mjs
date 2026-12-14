@@ -21,8 +21,8 @@ const compareStrings = (left, right) => {
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, '..', '..');
-export const mainToNextSyncCommitMessage = 'chore: sync main to next';
-export const mainToNextSyncSkipReleaseCommitMessage =
+const mainToNextSyncCommitMessage = 'chore: sync main to next';
+const mainToNextSyncSkipReleaseCommitMessage =
   'chore: sync main to next [skip release]';
 const newlinePattern = /\r?\n/;
 const shellSafeArgPattern = /^[A-Za-z0-9_./:=@-]+$/;
@@ -43,7 +43,7 @@ const dependencyFieldNames = [
   'peerDependencies',
 ];
 
-export function getStableVersion(version) {
+function getStableVersion(version) {
   const stableVersion = String(version ?? '').split('-')[0];
 
   if (!stableVersionPattern.test(stableVersion)) {
@@ -53,7 +53,7 @@ export function getStableVersion(version) {
   return stableVersion;
 }
 
-export function buildPromotePullRequest({ version }) {
+function buildPromotePullRequest({ version }) {
   const stableVersion = getStableVersion(version);
 
   return {
@@ -74,72 +74,6 @@ export function buildPromotePullRequest({ version }) {
     head: 'next',
     title: `chore: promote v${stableVersion} to stable`,
   };
-}
-
-function formatVersionList(versions) {
-  return versions.map((version) => `\`${version}\``).join(', ');
-}
-
-export function formatMainToNextSyncResolutionReport(report) {
-  const decisions = [];
-
-  for (const item of report.packageManifests ?? []) {
-    const name = item.packageName ? ` (${item.packageName})` : '';
-
-    decisions.push(
-      `- \`${item.file}\`${name}: kept next/beta version \`${item.keptVersion}\` over main/stable \`${item.mainVersion}\`.`
-    );
-  }
-
-  for (const item of report.preJsonFiles ?? []) {
-    decisions.push(`- \`${item.file}\`: kept next beta pre-release state.`);
-  }
-
-  for (const item of report.changelogs ?? []) {
-    const pieces = [];
-
-    if (item.insertedStableVersions.length > 0) {
-      pieces.push(
-        `inserted stable sections ${formatVersionList(item.insertedStableVersions)}`
-      );
-    }
-
-    if (item.refreshedStableVersions.length > 0) {
-      pieces.push(
-        `refreshed stable sections ${formatVersionList(item.refreshedStableVersions)} from main`
-      );
-    }
-
-    decisions.push(
-      `- \`${item.file}\`: ${pieces.length > 0 ? pieces.join('; ') : 'kept existing changelog order'}.`
-    );
-  }
-
-  if (decisions.length === 0) {
-    decisions.push(
-      '- No release metadata conflicts required automatic resolution.'
-    );
-  }
-
-  const checks =
-    report.checks && report.checks.length > 0
-      ? report.checks
-      : [
-          'no conflict markers in resolved release metadata',
-          'next/beta package versions preserved',
-          'stable changelog sections inserted deterministically',
-          'package manifests checked for unexpected third-state edits',
-        ];
-
-  return [
-    '## Automated release metadata resolution',
-    '',
-    ...decisions,
-    '',
-    '### Verification',
-    '',
-    ...checks.map((check) => `- ${check}`),
-  ].join('\n');
 }
 
 function run(command, args, { allowFailure = false, capture = false } = {}) {
@@ -342,7 +276,7 @@ function getWorkspacePackageDirs() {
   return packageDirs.sort();
 }
 
-export function getMainToNextChangedPackages(files) {
+function getMainToNextChangedPackages(files) {
   const packageNames = new Set();
 
   for (const file of files) {
@@ -390,7 +324,7 @@ export function createMainToNextBetaPreState() {
   };
 }
 
-export function reconcileBetaPreState(preState, currentInitialVersions) {
+function reconcileBetaPreState(preState, currentInitialVersions) {
   validateMainToNextBetaPreState(preState);
 
   return {
@@ -406,7 +340,7 @@ export function reconcileBetaPreState(preState, currentInitialVersions) {
   };
 }
 
-export function validateMainToNextBetaPreState(preState) {
+function validateMainToNextBetaPreState(preState) {
   if (preState?.mode !== 'pre') {
     throw new Error(
       `next must be in active Changesets pre-release mode before direct sync, found ${JSON.stringify(preState?.mode ?? null)}.`
@@ -450,7 +384,7 @@ function ensureMainToNextBetaPreMode() {
   return { action: 'created' };
 }
 
-export function createMainToNextSyncChangesetContent(packageName) {
+function createMainToNextSyncChangesetContent(packageName) {
   return `---\n"${packageName}": patch\n---\n\nSynced latest changes from \`main\` into the beta lane.\n`;
 }
 
@@ -464,7 +398,7 @@ function getMainToNextSyncChangesetFilename(packageName) {
   return `${mainToNextSyncChangesetPrefix}${safeName}.md`;
 }
 
-export function getMainToNextSyncChangesetFiles(packageNames) {
+function getMainToNextSyncChangesetFiles(packageNames) {
   return packageNames.map(
     (packageName) =>
       `.changeset/${getMainToNextSyncChangesetFilename(packageName)}`
@@ -566,7 +500,7 @@ function validateVersionedDependencyChanges({ oursJson, resolvedJson }) {
   }
 }
 
-export function resolvePackageManifestForMainToNextSync({ ours, theirs }) {
+function resolvePackageManifestForMainToNextSync({ ours, theirs }) {
   const oursJson = JSON.parse(ours);
   const theirsJson = JSON.parse(theirs);
 
@@ -729,7 +663,7 @@ function collectStableChangelogInsertions({ oursVersions, theirsSections }) {
   };
 }
 
-export function getMainToNextChangelogResolution({ ours, theirs }) {
+function getMainToNextChangelogResolution({ ours, theirs }) {
   const oursChangelog = parseChangelog(ours);
   const theirsChangelog = parseChangelog(theirs);
   const oursVersions = new Set(
@@ -786,10 +720,6 @@ export function getMainToNextChangelogResolution({ ours, theirs }) {
     insertedStableVersions,
     refreshedStableVersions,
   };
-}
-
-export function mergeChangelogsForMainToNextSync({ ours, theirs }) {
-  return getMainToNextChangelogResolution({ ours, theirs }).content;
 }
 
 function createMainToNextResolutionReport() {
@@ -905,7 +835,7 @@ function getGitMergeBase(left, right) {
   return runGit(['merge-base', left, right], { capture: true });
 }
 
-export function getMainToNextSyncMetadataFiles({
+function getMainToNextSyncMetadataFiles({
   mainChangedFiles,
   resolvedChangedFiles,
 }) {
@@ -918,7 +848,7 @@ export function getMainToNextSyncMetadataFiles({
   ].sort(compareStrings);
 }
 
-export function getMainToNextSyncCommitMessage({ changesets = [] } = {}) {
+function getMainToNextSyncCommitMessage({ changesets = [] } = {}) {
   return changesets.length > 0
     ? mainToNextSyncCommitMessage
     : mainToNextSyncSkipReleaseCommitMessage;
@@ -938,7 +868,7 @@ function isPrereleaseVersion(version) {
   return !!parseSemver(version)?.pre;
 }
 
-export function verifyMainToNextResolvedFile({ file, ours, resolved, theirs }) {
+function verifyMainToNextResolvedFile({ file, ours, resolved, theirs }) {
   assertNoConflictMarkers(file, resolved);
 
   if (isPackageManifest(file)) {
@@ -1071,7 +1001,7 @@ export function verifyMainToNextResolvedFile({ file, ours, resolved, theirs }) {
   throw new Error(`${file} is not a supported main-to-next metadata file.`);
 }
 
-export function verifyMainToNextSyncMergeCommit({ commit = 'HEAD' } = {}) {
+function verifyMainToNextSyncMergeCommit({ commit = 'HEAD' } = {}) {
   const { parents, resolvedCommit } = getGitCommitParents(commit);
 
   if (parents.length < 2) {
@@ -1131,7 +1061,7 @@ export function verifyMainToNextSyncMergeCommit({ commit = 'HEAD' } = {}) {
   };
 }
 
-export function createOrUpdatePromotePullRequest({
+function createOrUpdatePromotePullRequest({
   dryRun = false,
   env = process.env,
   version,
@@ -1199,7 +1129,7 @@ export function createOrUpdatePromotePullRequest({
   return { action: 'created' };
 }
 
-export function syncMainToNextDirect({
+function syncMainToNextDirect({
   dryRun = false,
   env = process.env,
   push = false,
