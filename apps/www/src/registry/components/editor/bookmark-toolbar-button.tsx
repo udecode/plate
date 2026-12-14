@@ -156,6 +156,71 @@ const sameMeasuredOverlayState = (
   sameMeasuredClip(previous.clip, next.clip) &&
   sameMeasuredIndicators(previous.indicators, next.indicators);
 
+const readElementScale = (
+  element: HTMLElement,
+  rect: DOMRect
+): Readonly<{ scaleX: number; scaleY: number }> => {
+  let scaleX: number | null =
+    element.offsetWidth > 0 && rect.width > 0
+      ? rect.width / element.offsetWidth
+      : null;
+  let scaleY: number | null =
+    element.offsetHeight > 0 && rect.height > 0
+      ? rect.height / element.offsetHeight
+      : null;
+
+  if (scaleX !== null && scaleY !== null) {
+    return { scaleX, scaleY };
+  }
+
+  for (
+    let ancestor = element.parentElement;
+    (scaleX === null || scaleY === null) &&
+    ancestor &&
+    ancestor !== element.ownerDocument.documentElement;
+    ancestor = ancestor.parentElement
+  ) {
+    const ancestorRect = ancestor.getBoundingClientRect();
+    const ancestorScaleX =
+      ancestor.offsetWidth > 0 && ancestorRect.width > 0
+        ? ancestorRect.width / ancestor.offsetWidth
+        : null;
+    const ancestorScaleY =
+      ancestor.offsetHeight > 0 && ancestorRect.height > 0
+        ? ancestorRect.height / ancestor.offsetHeight
+        : null;
+
+    if (
+      scaleX !== null &&
+      ancestorScaleX !== null &&
+      Math.abs(ancestorScaleX - scaleX) > 1e-3
+    ) {
+      break;
+    }
+
+    if (
+      scaleY !== null &&
+      ancestorScaleY !== null &&
+      Math.abs(ancestorScaleY - scaleY) > 1e-3
+    ) {
+      break;
+    }
+
+    if (scaleX === null && ancestorScaleX !== null) {
+      scaleX = ancestorScaleX;
+    }
+
+    if (scaleY === null && ancestorScaleY !== null) {
+      scaleY = ancestorScaleY;
+    }
+  }
+
+  return {
+    scaleX: scaleX ?? 1,
+    scaleY: scaleY ?? scaleX ?? 1,
+  };
+};
+
 const readElementPaddingBox = (
   element: HTMLElement,
   rect: DOMRect,
@@ -384,22 +449,16 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
       const editableRect = editable.getBoundingClientRect();
       const overlayRect = overlay.getBoundingClientRect();
-      const scaleX =
-        editable.offsetWidth > 0 && editableRect.width > 0
-          ? editableRect.width / editable.offsetWidth
-          : 1;
-      const scaleY =
-        editable.offsetHeight > 0 && editableRect.height > 0
-          ? editableRect.height / editable.offsetHeight
-          : 1;
+      const editableScale = readElementScale(editable, editableRect);
+      const overlayScale = readElementScale(overlay, overlayRect);
       const hasLayout = editableRect.width > 0 || editableRect.height > 0;
       const clipBoxes = hasLayout
         ? computeBookmarkClipBoxes(
             editable,
             overlay,
             editableRect,
-            scaleX,
-            scaleY
+            editableScale.scaleX,
+            editableScale.scaleY
           )
         : null;
       const clip: MeasuredClipRect | null = clipBoxes
@@ -407,14 +466,18 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
             height: Math.max(
               0,
               (clipBoxes.overlayClip.bottom - clipBoxes.overlayClip.top) /
-                scaleY
+                overlayScale.scaleY
             ),
-            left: (clipBoxes.overlayClip.left - overlayRect.left) / scaleX,
-            top: (clipBoxes.overlayClip.top - overlayRect.top) / scaleY,
+            left:
+              (clipBoxes.overlayClip.left - overlayRect.left) /
+              overlayScale.scaleX,
+            top:
+              (clipBoxes.overlayClip.top - overlayRect.top) /
+              overlayScale.scaleY,
             width: Math.max(
               0,
               (clipBoxes.overlayClip.right - clipBoxes.overlayClip.left) /
-                scaleX
+                overlayScale.scaleX
             ),
           }
         : null;
@@ -429,7 +492,7 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
         : 0;
       const popoverHeight =
         (popoverRef.current?.offsetHeight || POPOVER_ESTIMATED_HEIGHT_PX) *
-        scaleY;
+        overlayScale.scaleY;
       const indicators: MeasuredBookmarkIndicator[] = [];
 
       for (const item of bookmarks) {
@@ -441,9 +504,9 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
 
         if (visibleViewport) {
           const indicatorViewportTop =
-            blockRect.top + INDICATOR_TOP_OFFSET_PX * scaleY;
+            blockRect.top + INDICATOR_TOP_OFFSET_PX * overlayScale.scaleY;
           const indicatorViewportBottom =
-            indicatorViewportTop + INDICATOR_SIZE_PX * scaleY;
+            indicatorViewportTop + INDICATOR_SIZE_PX * overlayScale.scaleY;
 
           if (
             indicatorViewportBottom <= visibleViewport.top ||
@@ -461,16 +524,21 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
           }
         }
 
-        const top = (blockRect.top - overlayRect.top) / scaleY;
-        const bottom = (blockRect.bottom - overlayRect.top) / scaleY;
-        const blockLeft = (blockRect.left - overlayRect.left) / scaleX;
-        const minLeft = (editableRect.left - overlayRect.left) / scaleX + 2;
+        const top = (blockRect.top - overlayRect.top) / overlayScale.scaleY;
+        const bottom =
+          (blockRect.bottom - overlayRect.top) / overlayScale.scaleY;
+        const blockLeft =
+          (blockRect.left - overlayRect.left) / overlayScale.scaleX;
+        const minLeft =
+          (editableRect.left - overlayRect.left) / overlayScale.scaleX + 2;
         const left = Math.max(minLeft, blockLeft - 22);
         const popoverAbove = visibleViewport
           ? popoverViewportBottom -
-              (blockRect.bottom + POPOVER_GAP_PX * scaleY) <
+              (blockRect.bottom + POPOVER_GAP_PX * overlayScale.scaleY) <
               popoverHeight &&
-            blockRect.top - POPOVER_GAP_PX * scaleY - popoverViewportTop >=
+            blockRect.top -
+              POPOVER_GAP_PX * overlayScale.scaleY -
+              popoverViewportTop >=
               popoverHeight
           : false;
 
@@ -524,8 +592,21 @@ export function BookmarkOverlay({ editableRef }: EditableSiblingProps) {
     };
 
     const initialClipAncestors = measure();
+    const intermediateWrappers: HTMLElement[] = [];
+
+    for (
+      let parent = editable.parentElement;
+      parent &&
+      parent !== doc.body &&
+      parent !== doc.documentElement &&
+      !parent.contains(overlay);
+      parent = parent.parentElement
+    ) {
+      intermediateWrappers.push(parent);
+    }
+
     const stopResize = observeResize(
-      [editable, ...initialClipAncestors],
+      [editable, overlay, ...intermediateWrappers, ...initialClipAncestors],
       scheduleMeasure
     );
 
