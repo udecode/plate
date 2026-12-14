@@ -1623,7 +1623,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-rose-600/35 bg-rose-50/95 text-rose-900 dark:border-rose-500/35 dark:bg-rose-950/75 dark:text-rose-200',
     bar: 'bg-editor-delete',
-    card: 'border-editor-delete/45 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_4%,var(--card))]',
+    card: 'border-editor-delete/45 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_3%,var(--card))]',
     dot: 'bg-editor-delete',
     header:
       'border-editor-delete/25 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_8%,transparent)]',
@@ -1632,7 +1632,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-amber-600/35 bg-amber-50/95 text-amber-900 dark:border-amber-500/35 dark:bg-amber-950/75 dark:text-amber-200',
     bar: 'bg-amber-500',
-    card: 'border-amber-500/45 bg-amber-500/[0.04]',
+    card: 'border-amber-500/45 bg-amber-500/[0.025]',
     dot: 'bg-amber-500',
     header: 'border-amber-500/25 bg-amber-500/[0.08]',
   },
@@ -1640,7 +1640,7 @@ const LIVE_BLOCK_DIFF_TONES = {
     badge:
       'border-emerald-600/35 bg-emerald-50/95 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/75 dark:text-emerald-200',
     bar: 'bg-editor-insert',
-    card: 'border-editor-insert/45 bg-[color-mix(in_oklab,var(--editor-insert)_4%,var(--card))]',
+    card: 'border-editor-insert/45 bg-[color-mix(in_oklab,var(--editor-insert)_3%,var(--card))]',
     dot: 'bg-editor-insert',
     header:
       'border-editor-insert/25 bg-[color-mix(in_oklab,var(--editor-insert)_8%,transparent)]',
@@ -1908,7 +1908,10 @@ export function LiveBlockElement(
                   )}
                   {stateMode === 'document' ? (
                     <span>
-                      Collab<span className="hidden sm:inline">orative</span>
+                      Collab
+                      <span className="hidden @[340px]/live-block:inline">
+                        orative
+                      </span>
                     </span>
                   ) : (
                     <span>Personal</span>
@@ -1948,7 +1951,9 @@ export function LiveBlockElement(
                       {stateMode === 'document' ? (
                         <span>
                           Collab
-                          <span className="hidden sm:inline">orative</span>
+                          <span className="hidden @[340px]/live-block:inline">
+                            orative
+                          </span>
                         </span>
                       ) : (
                         <span>Personal</span>
