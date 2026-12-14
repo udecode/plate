@@ -3,6 +3,7 @@
 import {
   autoUpdate,
   flip,
+  type Middleware,
   offset,
   shift,
   useFloating,
@@ -167,6 +168,14 @@ const HOVER_LEAVE_DELAY_MS = 250;
 // A pointer must travel this far before a typing or click suppression lifts,
 // so the jitter of a resting hand never reopens the pill.
 const HOVER_RESUME_DISTANCE_PX = 4;
+const PILL_OFFSET_PX = 6;
+const PILL_PADDING_PX = 8;
+const PILL_CLEARANCE_PX = 2;
+const GUTTER_START_PROXIMITY_PX = 64;
+const BLOCK_SELECTOR = '[data-editor-node="element"]:not([data-editor-inline])';
+const VOID_OR_BOX_SELECTOR = 'table, hr, img, svg, canvas, [data-editor-void]';
+const CLIPPING_OVERFLOW_RE = /(?:auto|clip|hidden|overlay|scroll)/;
+const GUTTER_HANDLE_SELECTOR = '[data-dnd-gutter-for]';
 const HOVER_SPAN_SELECTOR =
   '[data-editor-authored-change][data-editor-authored-groups]';
 const MODIFIER_KEYS = new Set([
@@ -188,6 +197,319 @@ type HoverTarget = Readonly<{
   x: number;
   y: number;
 }>;
+
+type BoxRect = Readonly<{
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}>;
+
+const intersectionArea = (a: BoxRect, b: BoxRect, padding = 0) => {
+  const dx =
+    Math.min(a.right + padding, b.right) - Math.max(a.left - padding, b.left);
+  const dy =
+    Math.min(a.bottom + padding, b.bottom) - Math.max(a.top - padding, b.top);
+
+  return dx > 0 && dy > 0 ? dx * dy : 0;
+};
+
+const hasPaintedSize = (rect: Readonly<{ height: number; width: number }>) =>
+  rect.width > 0 && rect.height > 0;
+
+const resolveClippingBoundary = (span: HTMLElement): Element | undefined => {
+  const doc = span.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return undefined;
+
+  const start = span.closest('[contenteditable], [data-editor="true"]') ?? span;
+
+  for (
+    let el = start.parentElement;
+    el && el !== doc.body && el !== doc.documentElement;
+    el = el.parentElement
+  ) {
+    const style = view.getComputedStyle(el);
+    if (
+      CLIPPING_OVERFLOW_RE.test(`${style.overflowX} ${style.overflowY}`) &&
+      hasPaintedSize(el.getBoundingClientRect())
+    ) {
+      return el;
+    }
+  }
+
+  return undefined;
+};
+
+const resolveVisibleContainerRect = (span: HTMLElement): BoxRect | null => {
+  const doc = span.ownerDocument;
+  const view = doc.defaultView;
+  if (!view || view.innerWidth <= 0 || view.innerHeight <= 0) return null;
+
+  let left = 0;
+  let top = 0;
+  let right = view.innerWidth;
+  let bottom = view.innerHeight;
+
+  const start = span.closest('[contenteditable], [data-editor="true"]') ?? span;
+
+  for (
+    let el = start.parentElement;
+    el && el !== doc.body && el !== doc.documentElement;
+    el = el.parentElement
+  ) {
+    const style = view.getComputedStyle(el);
+    if (!CLIPPING_OVERFLOW_RE.test(`${style.overflowX} ${style.overflowY}`)) {
+      continue;
+    }
+    const rect = el.getBoundingClientRect();
+    if (!hasPaintedSize(rect)) continue;
+
+    left = Math.max(left, rect.left);
+    top = Math.max(top, rect.top);
+    right = Math.min(right, rect.right);
+    bottom = Math.min(bottom, rect.bottom);
+  }
+
+  return right > left && bottom > top ? { bottom, left, right, top } : null;
+};
+
+const isVisualBox = (element: Element, view: Window) => {
+  if (element.matches(VOID_OR_BOX_SELECTOR)) return true;
+
+  const style = view.getComputedStyle(element);
+  const bg = style.backgroundColor;
+  if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true;
+
+  return (
+    Number.parseFloat(style.borderTopWidth) > 0 ||
+    Number.parseFloat(style.borderRightWidth) > 0 ||
+    Number.parseFloat(style.borderBottomWidth) > 0 ||
+    Number.parseFloat(style.borderLeftWidth) > 0
+  );
+};
+
+const collectBlockContentRects = (
+  block: Element,
+  doc: Document,
+  view: Window
+): BoxRect[] => {
+  const blockRect = block.getBoundingClientRect();
+  if (!hasPaintedSize(blockRect)) return [];
+  if (isVisualBox(block, view)) return [blockRect];
+
+  const rects: BoxRect[] = [];
+  const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+
+  while (node) {
+    if (node.textContent?.trim()) {
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (hasPaintedSize(rect)) rects.push(rect);
+      }
+    }
+    node = walker.nextNode();
+  }
+
+  if (rects.length === 0 && block.textContent?.trim()) {
+    return [blockRect];
+  }
+
+  return rects;
+};
+
+const measureOtherBlockOverlap = (
+  editable: Element,
+  currentBlock: Element,
+  box: BoxRect
+) => {
+  const doc = editable.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return 0;
+
+  let overlap = 0;
+
+  for (const block of editable.querySelectorAll(BLOCK_SELECTOR)) {
+    if (
+      block === currentBlock ||
+      block.contains(currentBlock) ||
+      currentBlock.contains(block)
+    ) {
+      continue;
+    }
+
+    const blockRect = block.getBoundingClientRect();
+    if (intersectionArea(box, blockRect, PILL_CLEARANCE_PX) === 0) continue;
+
+    for (const contentRect of collectBlockContentRects(block, doc, view)) {
+      overlap += intersectionArea(box, contentRect, PILL_CLEARANCE_PX);
+    }
+  }
+
+  return overlap;
+};
+
+const hasVisibleGutterObstacle = (
+  editable: Element,
+  currentBlock: Element,
+  box: BoxRect
+) => {
+  const doc = editable.ownerDocument;
+  const view = doc.defaultView;
+  if (!view) return false;
+
+  for (const contentRect of collectBlockContentRects(currentBlock, doc, view)) {
+    if (intersectionArea(box, contentRect, PILL_CLEARANCE_PX) > 0) return true;
+  }
+
+  const host =
+    editable.closest('[data-slot="editor-container"]') ??
+    editable.parentElement ??
+    editable;
+
+  for (const handle of host.querySelectorAll(GUTTER_HANDLE_SELECTOR)) {
+    const style = view.getComputedStyle(handle);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      Number.parseFloat(style.opacity) === 0
+    ) {
+      continue;
+    }
+
+    const rect = handle.getBoundingClientRect();
+    if (
+      hasPaintedSize(rect) &&
+      intersectionArea(box, rect, PILL_CLEARANCE_PX) > 0
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+// Keeps the hover pill from painting over a preceding heading or sibling block
+// above the hovered line: tucks into the inline-start margin gutter when clear,
+// otherwise flips below the hovered line.
+const avoidBlockCollision = (span: HTMLElement): Middleware => ({
+  fn({ elements, middlewareData, placement, rects }) {
+    if (
+      middlewareData.suggestionBlockCollision?.resolved ||
+      placement !== 'top'
+    ) {
+      return {};
+    }
+
+    const editable = span.closest('[contenteditable], [data-editor="true"]');
+    const currentBlock = span.closest(BLOCK_SELECTOR);
+    if (!editable || !currentBlock) {
+      return { data: { resolved: true } };
+    }
+
+    const container = resolveVisibleContainerRect(span);
+    const floatingRect = elements.floating.getBoundingClientRect();
+    const pillW = rects.floating.width || floatingRect.width;
+    const pillH = rects.floating.height || floatingRect.height;
+    if (!container || pillW <= 0 || pillH <= 0) {
+      return { data: { resolved: true } };
+    }
+
+    const refRect = elements.reference.getBoundingClientRect();
+    if (!hasPaintedSize(refRect)) {
+      return { data: { resolved: true } };
+    }
+
+    const minLeft = container.left + PILL_PADDING_PX;
+    const maxLeft = Math.max(
+      minLeft,
+      container.right - PILL_PADDING_PX - pillW
+    );
+    const idealX = refRect.left + (refRect.width - pillW) / 2;
+    const clampedX = Math.min(Math.max(idealX, minLeft), maxLeft);
+    const topY = refRect.top - PILL_OFFSET_PX - pillH;
+    const topBox: BoxRect = {
+      bottom: topY + pillH,
+      left: clampedX,
+      right: clampedX + pillW,
+      top: topY,
+    };
+    const topOverflows = topBox.top < container.top + PILL_PADDING_PX / 2;
+    const topOverlap = measureOtherBlockOverlap(editable, currentBlock, topBox);
+
+    if (!topOverflows && topOverlap === 0) {
+      return { data: { resolved: true } };
+    }
+
+    const currentBlockRect = currentBlock.getBoundingClientRect();
+    const view = span.ownerDocument.defaultView;
+    const isRtl =
+      (view?.getComputedStyle(currentBlock).direction ?? 'ltr') === 'rtl';
+    const startDistance = isRtl
+      ? currentBlockRect.right - refRect.right
+      : refRect.left - currentBlockRect.left;
+
+    if (
+      hasPaintedSize(currentBlockRect) &&
+      startDistance <= GUTTER_START_PROXIMITY_PX
+    ) {
+      const gutterPlacement = isRtl ? 'right' : 'left';
+      const gutterX = isRtl
+        ? refRect.right + PILL_OFFSET_PX
+        : refRect.left - PILL_OFFSET_PX - pillW;
+      const gutterY = refRect.top + (refRect.height - pillH) / 2;
+      const gutterBox: BoxRect = {
+        bottom: gutterY + pillH,
+        left: gutterX,
+        right: gutterX + pillW,
+        top: gutterY,
+      };
+      const gutterFits =
+        gutterBox.left >= container.left + PILL_PADDING_PX &&
+        gutterBox.right <= container.right - PILL_PADDING_PX &&
+        gutterBox.top >= container.top + PILL_PADDING_PX / 2 &&
+        gutterBox.bottom <= container.bottom - PILL_PADDING_PX / 2;
+
+      if (
+        gutterFits &&
+        measureOtherBlockOverlap(editable, currentBlock, gutterBox) === 0 &&
+        !hasVisibleGutterObstacle(editable, currentBlock, gutterBox)
+      ) {
+        return {
+          data: { resolved: true },
+          reset: { placement: gutterPlacement },
+        };
+      }
+    }
+
+    const bottomY = refRect.bottom + PILL_OFFSET_PX;
+    const bottomBox: BoxRect = {
+      bottom: bottomY + pillH,
+      left: clampedX,
+      right: clampedX + pillW,
+      top: bottomY,
+    };
+    const bottomOverflows =
+      bottomBox.bottom > container.bottom - PILL_PADDING_PX / 2;
+    const bottomOverlap = measureOtherBlockOverlap(
+      editable,
+      currentBlock,
+      bottomBox
+    );
+
+    if (!bottomOverflows && (topOverflows || bottomOverlap < topOverlap)) {
+      return {
+        data: { resolved: true },
+        reset: { placement: 'bottom' },
+      };
+    }
+
+    return { data: { resolved: true } };
+  },
+  name: 'suggestionBlockCollision',
+});
 
 const reviewCardSelector = (groupId: string) =>
   `[data-suggestion-review="${escapeCssString(groupId)}"]`;
@@ -282,9 +604,20 @@ function SuggestionHoverPill({
   const canRejectRelated = canReject && (!syncDecideDenied || allRelatedOwned);
 
   const [floating, setFloating] = React.useState<HTMLElement | null>(null);
-  const { floatingStyles, isPositioned, refs } = useFloating({
+  const { floatingStyles, isPositioned, placement, refs } = useFloating({
     elements: { floating },
-    middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
+    middleware: [
+      offset(PILL_OFFSET_PX),
+      avoidBlockCollision(target.span),
+      flip(() => ({
+        boundary: resolveClippingBoundary(target.span),
+        padding: PILL_PADDING_PX,
+      })),
+      shift(() => ({
+        boundary: resolveClippingBoundary(target.span),
+        padding: PILL_PADDING_PX,
+      })),
+    ],
     open: true,
     placement: 'top',
     strategy: 'fixed',
@@ -346,6 +679,7 @@ function SuggestionHoverPill({
       ref={setFloating}
       aria-label="Suggestion quick actions"
       className="z-50 flex items-center gap-0.5 rounded-md border border-border/80 bg-popover/95 p-0.5 text-popover-foreground shadow-md backdrop-blur-xs print:hidden"
+      data-placement={placement}
       data-slot="suggestion-hover-pill"
       data-state="open"
       data-suggestion-hover-group={group.id}
