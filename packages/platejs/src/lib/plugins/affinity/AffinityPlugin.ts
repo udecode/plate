@@ -10,6 +10,7 @@ import {
   getActiveCommandEditor,
   NodeApi,
   PathApi,
+  RangeApi,
   SelectionApi,
   TextApi,
   withEditorUpdateRootScope,
@@ -55,7 +56,7 @@ type EdgeNodeState = Pick<
 
 type AffinitySelectionTx = Pick<
   EditorUpdateTransaction,
-  'marks' | 'points' | 'schema' | 'selection'
+  'marks' | 'nodes' | 'points' | 'schema' | 'selection'
 >;
 
 const stripMetadataTextProps = (
@@ -321,22 +322,51 @@ const getAffinityMarkBoundary = (
   return 'backward';
 };
 
+const clearOrphanedHardAffinityMarks = (
+  editor: Editor,
+  tx: AffinitySelectionTx,
+  root: string | undefined
+) => {
+  if (!tx.selection.isCollapsed()) return;
+
+  const selection = tx.selection();
+  if (!selection) return;
+
+  withAffinityRootScope(editor, root, () => {
+    const rawMarks = tx.marks();
+    if (!rawMarks) return;
+
+    const currentNode = tx.nodes.get(selection.anchor.path)?.[0];
+    const currentText =
+      currentNode && TextApi.isText(currentNode) ? currentNode : null;
+
+    for (const [key, value] of Object.entries(rawMarks)) {
+      if (!value) continue;
+      if (
+        getCompiledPlatePluginByKey(editor, key)?.rules.selection?.affinity !==
+        'hard'
+      ) {
+        continue;
+      }
+      if (currentText && currentText[key] === value) continue;
+
+      tx.marks.remove(key);
+    }
+  });
+};
+
 export const AffinityPlugin = definePlugin('affinity', {}).extend({
   commands: ({ around }) => [
     around(editorCommands.delete, ({ input, state, next }) => {
-      if (
-        input.direction !== 'backward' ||
-        input.unit !== 'character' ||
-        !state.selection.isCollapsed()
-      ) {
-        return next();
-      }
-
       const editor = getActiveCommandEditor() as unknown as Editor;
       const selectionRoot = SelectionApi.root(state.selection());
-      const [start] = getAffinityEdgeNodes(editor, state, selectionRoot) ?? [
-        null,
-      ];
+      const trackDirectional =
+        input.direction === 'backward' &&
+        input.unit === 'character' &&
+        state.selection.isCollapsed();
+      const [start] = trackDirectional
+        ? (getAffinityEdgeNodes(editor, state, selectionRoot) ?? [null])
+        : [null];
       const startText =
         start &&
         (NodeApi.isText(start[0]) ? start[0].text : NodeApi.string(start[0]));
@@ -346,20 +376,49 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend({
 
       return state.transaction.extend(result, (tx) => {
         const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
-        const edgeNodes = getAffinityEdgeNodes(editor, tx, root);
 
-        if (
-          edgeNodes &&
-          isAffinityNodes(editor, edgeNodes, 'directional') &&
-          !hasAffinityElement(edgeNodes)
-        ) {
-          const affinity =
-            startText && startText.length > 1 ? 'backward' : 'forward';
+        if (trackDirectional) {
+          const edgeNodes = getAffinityEdgeNodes(editor, tx, root);
 
-          withAffinityRootScope(editor, root, () => {
-            setAffinitySelection(tx, edgeNodes, affinity);
-          });
+          if (
+            edgeNodes &&
+            isAffinityNodes(editor, edgeNodes, 'directional') &&
+            !hasAffinityElement(edgeNodes)
+          ) {
+            const affinity =
+              startText && startText.length > 1 ? 'backward' : 'forward';
+
+            withAffinityRootScope(editor, root, () => {
+              setAffinitySelection(tx, edgeNodes, affinity);
+            });
+          }
         }
+
+        clearOrphanedHardAffinityMarks(editor, tx, root);
+      });
+    }),
+    around(editorCommands.deleteSlice, ({ input, state, next }) => {
+      const selection = state.selection();
+      const { at } = input;
+      const targetsSelection =
+        at === undefined ||
+        (selection !== null &&
+          RangeApi.isRange(at) &&
+          RangeApi.isRange(selection) &&
+          RangeApi.equals(at, selection));
+
+      if (!targetsSelection) return next();
+
+      const editor = getActiveCommandEditor() as unknown as Editor;
+      const selectionRoot = SelectionApi.root(selection);
+      const result = next();
+
+      if (result === false) return false;
+
+      return state.transaction.extend(result, (tx) => {
+        const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
+
+        clearOrphanedHardAffinityMarks(editor, tx, root);
       });
     }),
     around(editorCommands.insertText, ({ state, next }) => {

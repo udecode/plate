@@ -87,6 +87,33 @@ const hostsInlineAI = ({
   return state.open && !isTableStructure(editor, element);
 };
 
+function PendingAIMenuFallback() {
+  const editor = useEditor();
+
+  React.useEffect(
+    () =>
+      editor.subscribeCommit((commit) => {
+        if (
+          !commit.changed.has('document') ||
+          commit.tags.includes('collaboration') ||
+          commit.tags.includes('collaboration-snapshot')
+        ) {
+          return;
+        }
+
+        const ai = editor.plugin(AIPlugin);
+        const state = ai.store.get();
+
+        if (state.open && state.status === 'idle' && state.mode === null) {
+          ai.api.hide();
+        }
+      }),
+    [editor]
+  );
+
+  return null;
+}
+
 export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
   const lazy = options.lazy ?? React.lazy;
   const LazyInlineAIChatBridge = lazy(() =>
@@ -216,7 +243,7 @@ export function createLazyAIKit(options: { lazy?: LazyComponentLoader } = {}) {
     if (!open) return null;
 
     return (
-      <React.Suspense fallback={null}>
+      <React.Suspense fallback={<PendingAIMenuFallback />}>
         <LazyAIMenu />
       </React.Suspense>
     );
