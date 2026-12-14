@@ -340,7 +340,10 @@ const editor = useCreateEditor({
 
 | Plite | Plate | 说明 |
 | --- | --- | --- |
-| `dom`、`DOMEditorOptions`、`DOMPlugin`、`DOMPluginTypes` | 无 | Plate 会自动安装核心 DOM 插件；在来自 `platejs/react` 的 `createEditor` 或 `useCreateEditor` 中配置 `clipboardFormatKey`。 |
+| `dom`、`domClipboard`、`domCoverage`、`domDrag`、`domFull`、`domGeometry`、`DOMEditorOptions`、`DOMPlugin`、`DOMPluginTypes` | 无 | Plate 会自动安装核心 DOM 插件和 DOM 能力；在来自 `platejs/react` 的 `createEditor` 或 `useCreateEditor` 中配置 `clipboardFormatKey`。 |
+| `mountEditor`、`MountEditorOptions`、`MountedEditorHandle`、`DOMSpec`、`DOMElementSpec`、`DOMElementWrapperSpec`、`DOMLeafSpec`、`DOMLeafTagSpec`、`DOMStyleRecord`、`MountedBlockSlotView`、`MountedBlockSlotViewFactory`、`MountedWidgetHoleHooks`、`MountedWidgetSlotDescriptor` | 来自 `platejs/react` 的 `<EditorRoot>`、`<EditorContent>` 和插件组件 | 零 React 的 `mountEditor` DOM 规格和命令式小部件插槽仅限 Plite；Plate 通过 React 插件组件渲染元素、叶子和小部件。 |
+| `createHighlightDecorationDriver`、`HighlightDecorationDriver`、`HighlightDecorationDriverOptions`、`MountedDecorationDriver`、`DecorationRange`、`DecorationSourceFn`、`DecorationVisibleRange` | `platejs/react` 中的插件 `decorate` | 零 React 的 `mountEditor` 装饰驱动仅限 Plite；请通过插件的 `decorate` 贡献定义装饰。 |
+| `createToroidalSlotView`、`ToroidalBlockSlotView`、`ToroidalSlotViewOptions`、`FenwickHeights`、`createWrapOracle`、`WrapOracle`、`WrapOracleMetrics`、`SlotPinReason`、`SLOT_DIRTY_NONE`、`SLOT_DIRTY_TEXT`、`SLOT_DIRTY_ATTRS`、`SLOT_DIRTY_MARKS`、`SLOT_DIRTY_LAYOUT`、`SLOT_DIRTY_WIDGET`、`SLOT_DIRTY_ALL` | 来自 `platejs/react` 的 `<EditorContent virtualized />` | 零 React 的环形插槽虚拟化、折行估算和插槽脏位掩码仅限 Plite。 |
 | `cleanDOMClipboardContents` | `editor.api.dom.clipboard` 和插件的 `dataTransferFormats` | |
 | `Hotkeys` | 来自 `platejs/dom` 的 `isHotkey` | Plate 移除了 `Hotkeys`；直接使用 `isHotkey` 匹配快捷键。 |
 | `readDOMSelectionRange`、`writeEditableDOMSelection`、`clearEditableDOMSelection`、`captureDOMSelection`、`isElementFocused`、`isNestedEditableOrInput`、`subscribeEditorDOMScope`、`DOMSelectionPoints`、`DOMSelectionSnapshot`、`EditableDOMSelectionWritePolicy`、`EditableDOMSelectionClearPolicy`、`WriteEditableDOMSelectionOptions`、`ClearEditableDOMSelectionOptions` | 无 | `EditorContent` 负责读写 DOM 选区。 |
@@ -356,6 +359,7 @@ const editor = useCreateEditor({
 | 来自 `plitejs/history` 的 `history(options)` | 来自 `platejs` 的 `HistoryPlugin.configure({ initialState: { maxDepth, newBatchDelay } })` | 必需核心插件（`debug`、`html`、`override`、`inputRules`）不可禁用。通过静态禁用可选核心插件（如 `HistoryPlugin.configure({ enabled: false })` 或 `AffinityPlugin.configure({ enabled: false })`）会在运行时卸载该插件，并按元组中“后者优先”的顺序从具体 `createEditor` 类型中移除其命名空间；擦除后的 `Editor` 参数、回调形式的 `.configure()` 和 `override` 仍保留完整的 `CoreEditorApi`。 |
 | `HistoryOptions` | 来自 `platejs` 的 `HistoryPluginState` | 通过 `HistoryPlugin.configure({ initialState })` 传入。 |
 | 来自 `plitejs/history` 的 `HistoryPlugin`、`HistoryPluginTypes`、`HistoryPluginTypeProvider` | 来自 `platejs` 的 `typeof HistoryPlugin` | Plate 的 `HistoryPlugin` 是核心插件描述符。 |
+| 来自 `plitejs/history` 的 `linearHistory(options)`、`LinearHistoryApi`、`LinearHistoryBatch`、`LinearHistoryOptions`、`LinearHistoryPlugin`、`LinearHistoryPluginTypes`、`LinearHistoryReplayOptions`、`LinearHistoryResult` | 来自 `platejs` 的 `HistoryPlugin` | `linearHistory()` 是仅限 Plite 的线性撤销/重做底层；Plate 默认安装 `HistoryPlugin`。 |
 
 ### 审阅和批注
 
