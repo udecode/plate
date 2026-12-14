@@ -467,6 +467,10 @@ const createSegmentRecord = (
   const stringElement = decorationRecords.at(-1)?.element ?? leaf;
 
   for (let layer = 1; layer < decorationRecords.length; layer++) {
+    decorationRecords[layer - 1].element.setAttribute(
+      'data-editor-decoration',
+      'true'
+    );
     decorationRecords[layer - 1].element.append(
       decorationRecords[layer].element
     );

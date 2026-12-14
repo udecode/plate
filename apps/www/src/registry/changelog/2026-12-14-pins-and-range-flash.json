@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-pins-and-range-flash",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-pins-and-range-flash.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Pins out-of-band quote highlights kit and inline range arrival flash styling",
+  "targets": [
+    {
+      "name": "pins",
+      "files": ["apps/www/src/registry/components/editor/pins.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor",
+      "files": ["apps/www/src/registry/components/editor/editor.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-pins-out-band-quote-highlights-8732aa69",
+      "kind": "new",
+      "summary": "Add Pins out-of-band quote highlights kit and inline range arrival flash styling",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pins", "editor"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-pins-and-range-flash",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -1429,6 +1429,25 @@ export const registryFeatures: Registry['items'] = [
   {
     files: [
       {
+        path: 'components/editor/pins.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'pins',
+    type: 'registry:component',
+    description:
+      'Out-of-band reading highlights, saved inline quotes, agent citation pins, and ?pin=<id> deep-link jump with inline arrival flash.',
+    title: 'Pins',
+    meta: {
+      docs: [
+        { route: '/docs/navigation-feedback', title: 'Navigation Feedback' },
+      ],
+      examples: ['pins-demo'],
+    },
+  },
+  {
+    files: [
+      {
         path: 'components/editor/reference.tsx',
         type: 'registry:component',
       },

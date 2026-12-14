@@ -8,11 +8,18 @@ import type { Range } from './range';
 
 type DecorationAttributeValue = boolean | number | string | undefined;
 
+type DecorationStyle = Readonly<
+  | CSSProperties<string | number>
+  | (CSSProperties<string | number> & {
+      [name: `--${string}`]: number | string | undefined;
+    })
+>;
+
 /** Allowed HTML/ARIA/data attributes painted on a decoration span or host. */
 export type DecorationAttributes = Readonly<
   {
     className?: string;
-    style?: Readonly<CSSProperties<string | number>>;
+    style?: DecorationStyle;
   } & {
     [name: `aria-${string}`]: DecorationAttributeValue;
     [name: `data-${string}`]: DecorationAttributeValue;
@@ -22,7 +29,7 @@ export type DecorationAttributes = Readonly<
 /** Allowed HTML/ARIA/data/style attributes painted on an element host via `NodeDecoration`. */
 export type NodeDecorationAttributes = Readonly<
   {
-    style?: Readonly<CSSProperties<string | number>>;
+    style?: DecorationStyle;
   } & {
     [name: `aria-${string}`]: DecorationAttributeValue;
     [name: `data-${string}`]: DecorationAttributeValue;

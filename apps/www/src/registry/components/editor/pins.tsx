@@ -1,0 +1,1276 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  BookmarkIcon,
+  CheckIcon,
+  CopyIcon,
+  PinIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  UserIcon,
+  XIcon,
+} from 'lucide-react';
+import {
+  type Anchor,
+  captureTextQuoteAnchor,
+  NodeApi,
+  type Range,
+  RangeApi,
+  relocateTextQuoteAnchor,
+  TextApi,
+  type TextQuoteAnchor,
+} from 'platejs';
+import {
+  definePlugin,
+  type Editor,
+  NavigationFeedbackPlugin,
+  type ReactDecoration,
+  useEditor,
+  useOptionalEditor,
+} from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
+
+export type PinColor = 'amber' | 'blue' | 'emerald' | 'rose';
+export type PinSource = 'agent' | 'reader';
+export type PinResolutionStatus = 'exact' | 'fuzzy' | 'orphaned';
+
+export type DocumentPin = Readonly<{
+  anchor: TextQuoteAnchor;
+  color: PinColor;
+  createdAt: number;
+  id: string;
+  label?: string;
+  note?: string;
+  source: PinSource;
+}>;
+
+export type ResolvedDocumentPin = Readonly<{
+  pin: DocumentPin;
+  range: Range | null;
+  status: PinResolutionStatus;
+}>;
+
+export type PinQuoteInput = Readonly<{
+  color?: PinColor;
+  exact: string;
+  id?: string;
+  label?: string;
+  maxErrorRatio?: number;
+  note?: string;
+  prefix?: string;
+  source?: PinSource;
+  suffix?: string;
+}>;
+
+export type CapturePinOptions = Readonly<{
+  color?: PinColor;
+  id?: string;
+  label?: string;
+  note?: string;
+  range?: Range;
+  source?: PinSource;
+}>;
+
+export type PinsPluginState = {
+  activePinId: string | null;
+  initialPins: readonly DocumentPin[];
+  onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+};
+
+const PIN_COLOR_META: Record<
+  PinColor,
+  {
+    badge: string;
+    dot: string;
+    highlight: string;
+    label: string;
+    rail: string;
+  }
+> = {
+  amber: {
+    badge:
+      'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+    dot: 'bg-amber-500',
+    highlight:
+      'rounded-xs bg-amber-400/25 decoration-amber-500/70 data-[pin-active=true]:bg-amber-400/40 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-amber-400/20 dark:data-[pin-active=true]:bg-amber-400/35',
+    label: 'Amber',
+    rail: 'bg-amber-500',
+  },
+  blue: {
+    badge: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300',
+    dot: 'bg-blue-500',
+    highlight:
+      'rounded-xs bg-blue-500/15 decoration-blue-500/70 data-[pin-active=true]:bg-blue-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-blue-400/20 dark:data-[pin-active=true]:bg-blue-400/35',
+    label: 'Blue',
+    rail: 'bg-blue-500',
+  },
+  emerald: {
+    badge:
+      'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
+    dot: 'bg-emerald-500',
+    highlight:
+      'rounded-xs bg-emerald-500/15 decoration-emerald-500/70 data-[pin-active=true]:bg-emerald-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-emerald-400/20 dark:data-[pin-active=true]:bg-emerald-400/35',
+    label: 'Green',
+    rail: 'bg-emerald-500',
+  },
+  rose: {
+    badge: 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300',
+    dot: 'bg-rose-500',
+    highlight:
+      'rounded-xs bg-rose-500/15 decoration-rose-500/70 data-[pin-active=true]:bg-rose-500/30 data-[pin-active=true]:underline data-[pin-active=true]:decoration-2 dark:bg-rose-400/20 dark:data-[pin-active=true]:bg-rose-400/35',
+    label: 'Rose',
+    rail: 'bg-rose-500',
+  },
+};
+
+export const PIN_COLORS: readonly PinColor[] = [
+  'amber',
+  'blue',
+  'emerald',
+  'rose',
+];
+
+type TrackedPin = {
+  anchor: Anchor<Range> | null;
+  pin: DocumentPin;
+  status: PinResolutionStatus;
+};
+
+type PinStoreRuntime = {
+  activePinId: string | null;
+  commitUnsubscribe: (() => void) | null;
+  editor: Editor;
+  entries: TrackedPin[];
+  hydrated: boolean;
+  listeners: Set<() => void>;
+  onPinsChange: ((pins: readonly DocumentPin[]) => void) | null;
+  paintRefreshers: Set<() => void>;
+  snapshot: readonly ResolvedDocumentPin[];
+};
+
+const EMPTY_DECORATIONS: readonly ReactDecoration[] = Object.freeze([]);
+const pinRuntimesById = new Map<string, PinStoreRuntime>();
+let pinSequence = 0;
+
+const nextPinId = (prefix = 'pin') => {
+  pinSequence += 1;
+
+  return `${prefix}-${Date.now().toString(36)}-${pinSequence}`;
+};
+
+const buildSnapshot = (
+  runtime: PinStoreRuntime
+): readonly ResolvedDocumentPin[] =>
+  runtime.entries.map((entry) => {
+    const resolved = entry.anchor?.resolve(runtime.editor) ?? null;
+    const validRange =
+      resolved && !RangeApi.isCollapsed(resolved) ? resolved : null;
+
+    return {
+      pin: entry.pin,
+      range: validRange,
+      status: validRange ? entry.status : 'orphaned',
+    };
+  });
+
+const emitRuntimeChange = (
+  runtime: PinStoreRuntime,
+  options?: Readonly<{ notifyOwner?: boolean }>
+) => {
+  runtime.snapshot = buildSnapshot(runtime);
+
+  for (const refresh of runtime.paintRefreshers) {
+    refresh();
+  }
+  for (const listener of runtime.listeners) {
+    listener();
+  }
+  if (options?.notifyOwner) {
+    runtime.onPinsChange?.(runtime.entries.map((entry) => entry.pin));
+  }
+};
+
+const ensureCommitSubscription = (runtime: PinStoreRuntime) => {
+  if (runtime.commitUnsubscribe) return;
+
+  runtime.commitUnsubscribe = runtime.editor.subscribeCommit(() => {
+    let changed = false;
+
+    for (const entry of runtime.entries) {
+      if (!entry.anchor) continue;
+
+      const live = entry.anchor.resolve(runtime.editor);
+
+      if (!live || RangeApi.isCollapsed(live)) {
+        // Terminal drop: mark orphaned without silently jumping onto another match.
+        entry.anchor.release();
+        entry.anchor = null;
+        entry.status = 'orphaned';
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      emitRuntimeChange(runtime);
+    } else if (runtime.entries.length > 0) {
+      runtime.snapshot = buildSnapshot(runtime);
+      for (const listener of runtime.listeners) {
+        listener();
+      }
+    }
+  });
+};
+
+const createTrackedPin = (
+  editor: Editor,
+  pin: DocumentPin,
+  options?: Readonly<{
+    liveRange?: Range;
+    maxErrorRatio?: number;
+    status?: PinResolutionStatus;
+  }>
+): TrackedPin => {
+  if (options?.liveRange && !RangeApi.isCollapsed(options.liveRange)) {
+    const anchor = editor.anchor(options.liveRange, {
+      association: 'inward',
+      deletion: 'drop',
+    });
+    const resolved = anchor.resolve(editor);
+
+    if (resolved && !RangeApi.isCollapsed(resolved)) {
+      return {
+        anchor,
+        pin,
+        status: options.status ?? 'exact',
+      };
+    }
+    anchor.release();
+  }
+
+  const relocated = relocateTextQuoteAnchor(editor, pin.anchor, {
+    maxErrorRatio:
+      options?.maxErrorRatio ?? (pin.source === 'agent' ? 0 : undefined),
+  });
+
+  if (
+    relocated.status === 'orphaned' ||
+    RangeApi.isCollapsed(relocated.range)
+  ) {
+    return { anchor: null, pin, status: 'orphaned' };
+  }
+
+  const anchor = editor.anchor(relocated.range, {
+    association: 'inward',
+    deletion: 'drop',
+  });
+
+  return {
+    anchor,
+    pin,
+    status: relocated.status,
+  };
+};
+
+const getOrCreatePinRuntime = (
+  editor: Editor,
+  initialState?: PinsPluginState
+): PinStoreRuntime => {
+  let runtime = pinRuntimesById.get(editor.id);
+
+  if (!runtime) {
+    runtime = {
+      activePinId: initialState?.activePinId ?? null,
+      commitUnsubscribe: null,
+      editor,
+      entries: [],
+      hydrated: false,
+      listeners: new Set(),
+      onPinsChange: initialState?.onPinsChange ?? null,
+      paintRefreshers: new Set(),
+      snapshot: [],
+    };
+    pinRuntimesById.set(editor.id, runtime);
+  }
+
+  if (initialState?.onPinsChange) {
+    runtime.onPinsChange = initialState.onPinsChange;
+  }
+
+  if (!runtime.hydrated && initialState) {
+    runtime.hydrated = true;
+    runtime.entries = initialState.initialPins.map((pin) =>
+      createTrackedPin(editor, pin)
+    );
+    if (runtime.entries.length > 0) {
+      ensureCommitSubscription(runtime);
+    }
+    runtime.snapshot = buildSnapshot(runtime);
+  }
+
+  return runtime;
+};
+
+/** Parse `?pin=<id>` from a URL search string. */
+export const parsePinParam = (search: string): string | null => {
+  const params = new URLSearchParams(search);
+  const value = params.get('pin')?.trim();
+
+  return value ? value : null;
+};
+
+/** Build a shareable URL carrying `?pin=<id>` while preserving existing query parameters. */
+export const buildPinUrl = (currentHref: string, pinId: string): string => {
+  try {
+    const url = new URL(currentHref);
+
+    url.searchParams.set('pin', pinId);
+
+    return url.toString();
+  } catch {
+    return `?pin=${encodeURIComponent(pinId)}`;
+  }
+};
+
+/** Load persisted pins from browser `localStorage`, returning `fallback` when empty or unavailable. */
+export const loadStoredPins = (
+  storageKey: string,
+  fallback: readonly DocumentPin[] = []
+): readonly DocumentPin[] => {
+  if (typeof window === 'undefined') return fallback;
+
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+
+    if (!raw) return fallback;
+
+    const parsed = JSON.parse(raw) as unknown;
+
+    return Array.isArray(parsed) && parsed.length > 0
+      ? (parsed as readonly DocumentPin[])
+      : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/** Save pins to browser `localStorage` under a document-scoped key. */
+export const saveStoredPins = (
+  storageKey: string,
+  pins: readonly DocumentPin[]
+): void => {
+  if (typeof window === 'undefined') return;
+
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(pins));
+  } catch {
+    // Ignore storage quota or private-browsing errors.
+  }
+};
+
+/** Resolve the current text selection (or live DOM selection in read-only mode) into a pinnable range. */
+export const resolvePinnableRange = (
+  editor: Editor,
+  explicitRange?: Range
+): Range | null => {
+  const candidate =
+    explicitRange ??
+    editor.read.selection() ??
+    (() => {
+      const ownerWindow = editor.api.dom.resolveWindow();
+      const domSelection = ownerWindow?.getSelection();
+
+      if (!domSelection || domSelection.rangeCount === 0) return null;
+
+      return editor.api.dom.resolveRange(domSelection, { exactMatch: false });
+    })();
+
+  if (!candidate) return null;
+
+  if (!RangeApi.isCollapsed(candidate)) {
+    const [start, end] = RangeApi.edges(candidate);
+
+    return { anchor: start, focus: end };
+  }
+
+  const blockEntry = editor.read.nodes.blocks({
+    at: candidate,
+    mode: 'lowest',
+  })[0];
+
+  if (!blockEntry) return null;
+
+  const [blockNode, blockPath] = blockEntry;
+
+  if (!NodeApi.string(blockNode).trim()) return null;
+
+  const blockRange = editor.read.ranges.get(blockPath);
+
+  if (!blockRange || RangeApi.isCollapsed(blockRange)) return null;
+
+  return blockRange;
+};
+
+/**
+ * Out-of-band Pins plugin backed by Plite `TextQuoteAnchor`, live `editor.anchor`,
+ * and view-aware `DecorationSource`. Never mutates the document AST or undo history.
+ */
+export const PinsPlugin = definePlugin('pins', {
+  initialState: {
+    activePinId: null as string | null,
+    initialPins: [] as readonly DocumentPin[],
+    onPinsChange: null as ((pins: readonly DocumentPin[]) => void) | null,
+  },
+  api: ({ editor, store }) => {
+    const getRuntime = () =>
+      getOrCreatePinRuntime(editor, {
+        activePinId: store.get('activePinId'),
+        initialPins: store.get('initialPins'),
+        onPinsChange: store.get('onPinsChange'),
+      });
+
+    return {
+      /** Add an out-of-band pin and track it with a live inward drop anchor. */
+      addPin: (
+        pin: DocumentPin,
+        options?: Readonly<{ liveRange?: Range; status?: PinResolutionStatus }>
+      ): ResolvedDocumentPin => {
+        const runtime = getRuntime();
+        const existingIndex = runtime.entries.findIndex(
+          (item) => item.pin.id === pin.id
+        );
+
+        if (existingIndex !== -1) {
+          runtime.entries[existingIndex]?.anchor?.release();
+          runtime.entries.splice(existingIndex, 1);
+        }
+
+        const tracked = createTrackedPin(editor, pin, options);
+
+        runtime.entries.push(tracked);
+        runtime.activePinId = pin.id;
+        ensureCommitSubscription(runtime);
+        emitRuntimeChange(runtime, { notifyOwner: true });
+
+        return (
+          runtime.snapshot.find((item) => item.pin.id === pin.id) ?? {
+            pin,
+            range: null,
+            status: 'orphaned',
+          }
+        );
+      },
+      /** Get the currently focused pin ID, if any. */
+      getActivePinId: (): string | null => getRuntime().activePinId,
+      /** Get all pins with their live resolved ranges and statuses. */
+      getPins: (): readonly ResolvedDocumentPin[] => getRuntime().snapshot,
+      /** Explicitly attempt to re-locate an orphaned pin using its saved `TextQuoteAnchor`. */
+      relocatePin: (
+        pinId: string,
+        options?: Readonly<{ maxErrorRatio?: number }>
+      ): ResolvedDocumentPin | null => {
+        const runtime = getRuntime();
+        const index = runtime.entries.findIndex(
+          (item) => item.pin.id === pinId
+        );
+
+        if (index === -1) return null;
+
+        const current = runtime.entries[index];
+
+        current.anchor?.release();
+        runtime.entries[index] = createTrackedPin(editor, current.pin, {
+          maxErrorRatio: options?.maxErrorRatio ?? 0.2,
+        });
+        ensureCommitSubscription(runtime);
+        emitRuntimeChange(runtime);
+
+        return runtime.snapshot[index] ?? null;
+      },
+      /** Remove a pin and release its live anchor. */
+      removePin: (pinId: string): boolean => {
+        const runtime = getRuntime();
+        const index = runtime.entries.findIndex(
+          (item) => item.pin.id === pinId
+        );
+
+        if (index === -1) return false;
+
+        runtime.entries[index]?.anchor?.release();
+        runtime.entries.splice(index, 1);
+        if (runtime.activePinId === pinId) {
+          runtime.activePinId = null;
+        }
+        emitRuntimeChange(runtime, { notifyOwner: true });
+
+        return true;
+      },
+      /** Replace all pins from external storage without mutating the document. */
+      replacePins: (
+        pins: readonly DocumentPin[],
+        options?: Readonly<{ notifyOwner?: boolean }>
+      ): void => {
+        const runtime = getRuntime();
+
+        for (const entry of runtime.entries) {
+          entry.anchor?.release();
+        }
+        runtime.hydrated = true;
+        runtime.entries = pins.map((pin) => createTrackedPin(editor, pin));
+        if (runtime.entries.length > 0) {
+          ensureCommitSubscription(runtime);
+        }
+        if (
+          runtime.activePinId &&
+          !runtime.entries.some((item) => item.pin.id === runtime.activePinId)
+        ) {
+          runtime.activePinId = null;
+        }
+        emitRuntimeChange(runtime, {
+          notifyOwner: options?.notifyOwner ?? true,
+        });
+      },
+      /** Mark one pin active (or `null` to clear active state). */
+      setActivePin: (pinId: string | null): void => {
+        const runtime = getRuntime();
+
+        if (runtime.activePinId === pinId) return;
+
+        runtime.activePinId = pinId;
+        emitRuntimeChange(runtime);
+      },
+      /** Subscribe to pin list, status, or active-pin changes. */
+      subscribe: (listener: () => void): (() => void) => {
+        const runtime = getRuntime();
+
+        runtime.listeners.add(listener);
+
+        return () => {
+          runtime.listeners.delete(listener);
+        };
+      },
+      /** Update a pin's color, label, or note without changing its anchor. */
+      updatePin: (
+        pinId: string,
+        patch: Readonly<{ color?: PinColor; label?: string; note?: string }>
+      ): boolean => {
+        const runtime = getRuntime();
+        const entry = runtime.entries.find((item) => item.pin.id === pinId);
+
+        if (!entry) return false;
+
+        entry.pin = {
+          ...entry.pin,
+          ...(patch.color !== undefined ? { color: patch.color } : {}),
+          ...(patch.label !== undefined ? { label: patch.label } : {}),
+          ...(patch.note !== undefined ? { note: patch.note } : {}),
+        };
+        emitRuntimeChange(runtime, { notifyOwner: true });
+
+        return true;
+      },
+    };
+  },
+  decorate: {
+    observe: ({ editor: view, refresh, store }) => {
+      const runtime = getOrCreatePinRuntime(view, {
+        activePinId: store.get('activePinId'),
+        initialPins: store.get('initialPins'),
+        onPinsChange: store.get('onPinsChange'),
+      });
+      const triggerRefresh = () => {
+        if (runtime.entries.length > 0) {
+          refresh({ nodeKeys: 'all' });
+        } else {
+          refresh({ clear: true, nodeKeys: [] });
+        }
+      };
+
+      runtime.paintRefreshers.add(triggerRefresh);
+      triggerRefresh();
+
+      return () => {
+        runtime.paintRefreshers.delete(triggerRefresh);
+        if (
+          runtime.paintRefreshers.size === 0 &&
+          runtime.listeners.size === 0 &&
+          runtime.entries.length === 0
+        ) {
+          runtime.commitUnsubscribe?.();
+          runtime.commitUnsubscribe = null;
+          pinRuntimesById.delete(view.id);
+        }
+      };
+    },
+    read: ({ editor: view, entry: [node, path] }) => {
+      if (!TextApi.isText(node)) return EMPTY_DECORATIONS;
+
+      const runtime = pinRuntimesById.get(view.id);
+
+      if (!runtime || runtime.entries.length === 0) return EMPTY_DECORATIONS;
+
+      const textRange = view.read.ranges.get(path);
+
+      if (!textRange) return EMPTY_DECORATIONS;
+
+      const leafKey = view.key(path) ?? path.join('.');
+      const decorations: ReactDecoration[] = [];
+
+      for (const entry of runtime.entries) {
+        if (!entry.anchor) continue;
+
+        const resolved = entry.anchor.resolve(view);
+
+        if (!resolved || RangeApi.isCollapsed(resolved)) continue;
+
+        const intersection = RangeApi.intersection(resolved, textRange);
+
+        if (!intersection || RangeApi.isCollapsed(intersection)) continue;
+
+        const isActive = runtime.activePinId === entry.pin.id;
+        const meta = PIN_COLOR_META[entry.pin.color];
+
+        decorations.push({
+          attributes: {
+            className: meta.highlight,
+            'data-pin-active': isActive ? 'true' : undefined,
+            'data-pin-color': entry.pin.color,
+            'data-pin-id': entry.pin.id,
+            'data-pin-source': entry.pin.source,
+          },
+          key: `pin:${entry.pin.id}:${leafKey}`,
+          range: intersection,
+        });
+      }
+
+      return decorations.length > 0 ? decorations : EMPTY_DECORATIONS;
+    },
+    static: false,
+  },
+});
+
+/** Capture the active selection (or enclosing non-empty block) as an out-of-band pin. */
+export const capturePinAtSelection = (
+  editor: Editor,
+  options?: CapturePinOptions
+): DocumentPin | null => {
+  const pins = editor.plugin(PinsPlugin);
+
+  if (!pins.installed) return null;
+
+  const targetRange = resolvePinnableRange(editor, options?.range);
+
+  if (!targetRange) return null;
+
+  const anchor = captureTextQuoteAnchor(editor, targetRange);
+
+  if (!anchor) return null;
+
+  const pin: DocumentPin = {
+    anchor,
+    color: options?.color ?? 'amber',
+    createdAt: Date.now(),
+    id: options?.id ?? nextPinId(options?.source ?? 'pin'),
+    ...(options?.label?.trim() ? { label: options.label.trim() } : {}),
+    ...(options?.note?.trim() ? { note: options.note.trim() } : {}),
+    source: options?.source ?? 'reader',
+  };
+
+  pins.api.addPin(pin, { liveRange: targetRange, status: 'exact' });
+
+  return pin;
+};
+
+/**
+ * Relocate an agent or external quote fail-closed (`maxErrorRatio: 0` by default)
+ * and pin it with full captured 32-char context + block-ID hint.
+ */
+export const pinQuoteFromText = (
+  editor: Editor,
+  input: PinQuoteInput
+): DocumentPin | null => {
+  const pins = editor.plugin(PinsPlugin);
+
+  if (!pins.installed || !input.exact.trim()) return null;
+
+  const relocated = relocateTextQuoteAnchor(
+    editor,
+    {
+      quote: {
+        exact: input.exact,
+        ...(input.prefix ? { prefix: input.prefix } : {}),
+        ...(input.suffix ? { suffix: input.suffix } : {}),
+      },
+    },
+    { maxErrorRatio: input.maxErrorRatio ?? 0 }
+  );
+
+  if (
+    relocated.status === 'orphaned' ||
+    RangeApi.isCollapsed(relocated.range)
+  ) {
+    return null;
+  }
+
+  const capturedAnchor = captureTextQuoteAnchor(editor, relocated.range);
+
+  if (!capturedAnchor) return null;
+
+  const pin: DocumentPin = {
+    anchor: capturedAnchor,
+    color: input.color ?? 'blue',
+    createdAt: Date.now(),
+    id: input.id ?? nextPinId(input.source ?? 'agent'),
+    ...(input.label?.trim() ? { label: input.label.trim() } : {}),
+    ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+    source: input.source ?? 'agent',
+  };
+
+  pins.api.addPin(pin, {
+    liveRange: relocated.range,
+    status: relocated.status,
+  });
+
+  return pin;
+};
+
+/**
+ * Reveal, scroll to, and pulse the exact inline quote of a resolved pin using
+ * `NavigationFeedbackPlugin.api.flashTarget({ range })`.
+ */
+export const jumpToPin = (editor: Editor, pinId: string): boolean => {
+  const pins = editor.plugin(PinsPlugin);
+
+  if (!pins.installed) return false;
+
+  const resolved = pins.api.getPins().find((item) => item.pin.id === pinId);
+
+  if (!resolved || !resolved.range || RangeApi.isCollapsed(resolved.range)) {
+    return false;
+  }
+
+  const targetRange = resolved.range;
+
+  pins.api.setActivePin(pinId);
+
+  const scrollAndFlash = () => {
+    const latest = pins.api.getPins().find((item) => item.pin.id === pinId);
+    const liveRange = latest?.range ?? targetRange;
+
+    editor.api.dom.scrollIntoView(liveRange, {
+      block: 'center',
+      scrollMode: 'always',
+    });
+
+    const navigation = editor.plugin(NavigationFeedbackPlugin);
+
+    if (navigation.installed) {
+      navigation.api.flashTarget({ range: liveRange });
+    }
+  };
+
+  const ownerWindow = editor.api.dom.resolveWindow();
+
+  if (
+    editor.api.dom.reveal(targetRange) &&
+    typeof ownerWindow?.requestAnimationFrame === 'function'
+  ) {
+    ownerWindow.requestAnimationFrame(scrollAndFlash);
+  } else {
+    scrollAndFlash();
+  }
+
+  return true;
+};
+
+/** Subscribe a React component to live resolved pins and active pin ID. */
+export const useDocumentPins = () => {
+  const editor = useEditor();
+  const portal = editor.plugin(PinsPlugin);
+
+  const subscribe = React.useCallback(
+    (listener: () => void) =>
+      portal.installed ? portal.api.subscribe(listener) : () => {},
+    [portal]
+  );
+  const getPins = React.useCallback(
+    () =>
+      portal.installed
+        ? portal.api.getPins()
+        : ([] as readonly ResolvedDocumentPin[]),
+    [portal]
+  );
+  const getActiveId = React.useCallback(
+    () => (portal.installed ? portal.api.getActivePinId() : null),
+    [portal]
+  );
+
+  const pins = React.useSyncExternalStore(subscribe, getPins, getPins);
+  const activePinId = React.useSyncExternalStore(
+    subscribe,
+    getActiveId,
+    getActiveId
+  );
+
+  return { activePinId, pins };
+};
+
+export const PinsKit = [PinsPlugin] as const;
+
+export function PinToolbarButton(
+  props: React.ComponentProps<typeof ToolbarButton>
+) {
+  const editor = useOptionalEditor();
+
+  if (!editor) {
+    return (
+      <ToolbarButton tooltip="Pin quote or block" {...props} disabled>
+        <PinIcon />
+      </ToolbarButton>
+    );
+  }
+
+  return <MountedPinToolbarButton {...props} />;
+}
+
+function MountedPinToolbarButton(
+  props: React.ComponentProps<typeof ToolbarButton>
+) {
+  const editor = useEditor();
+  const pinsPortal = editor.plugin(PinsPlugin);
+  const [open, setOpen] = React.useState(false);
+  const [color, setColor] = React.useState<PinColor>('amber');
+  const [label, setLabel] = React.useState('');
+  const [note, setNote] = React.useState('');
+  const capturedRangeRef = React.useRef<Range | null>(null);
+  const [previewText, setPreviewText] = React.useState('');
+  const [error, setError] = React.useState<string | null>(null);
+
+  if (!pinsPortal.installed) return null;
+
+  const captureCurrentSelection = () => {
+    const range = resolvePinnableRange(editor);
+
+    capturedRangeRef.current = range;
+    setError(null);
+    if (range) {
+      const quote = captureTextQuoteAnchor(editor, range)?.quote.exact ?? '';
+
+      setPreviewText(quote);
+    } else {
+      setPreviewText('');
+    }
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      captureCurrentSelection();
+    } else {
+      setLabel('');
+      setNote('');
+      setError(null);
+    }
+    setOpen(nextOpen);
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+
+    const targetRange =
+      capturedRangeRef.current ?? resolvePinnableRange(editor);
+
+    if (!targetRange) {
+      setError('Select a phrase or place the cursor in a non-empty block.');
+
+      return;
+    }
+
+    const created = capturePinAtSelection(editor, {
+      color,
+      label,
+      note,
+      range: targetRange,
+      source: 'reader',
+    });
+
+    if (!created) {
+      setError('Unable to pin this location.');
+
+      return;
+    }
+
+    setOpen(false);
+    setLabel('');
+    setNote('');
+    setError(null);
+    jumpToPin(editor, created.id);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <ToolbarButton
+          tooltip="Pin quote or block"
+          {...props}
+          data-slot="pin-toolbar-button"
+          pressed={open}
+          onMouseDown={(event) => {
+            // Keep read-only and editable selections intact before popover focus shifts.
+            event.preventDefault();
+            captureCurrentSelection();
+            props.onMouseDown?.(event);
+          }}
+        >
+          <PinIcon />
+        </ToolbarButton>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-80 p-3"
+        data-editor-keep-selection-visible=""
+        data-slot="pin-popover"
+      >
+        <form className="flex flex-col gap-2.5" onSubmit={handleSubmit}>
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">
+              Pin quote or block
+            </span>
+            <div className="flex items-center gap-1" role="radiogroup">
+              {PIN_COLORS.map((swatch) => (
+                <button
+                  key={swatch}
+                  aria-checked={color === swatch}
+                  aria-label={PIN_COLOR_META[swatch].label}
+                  className={cn(
+                    'flex size-5 items-center justify-center rounded-full border transition-transform active:scale-[0.95]',
+                    color === swatch
+                      ? 'border-foreground ring-2 ring-ring/40'
+                      : 'border-transparent hover:scale-105'
+                  )}
+                  role="radio"
+                  type="button"
+                  onClick={() => setColor(swatch)}
+                >
+                  <span
+                    className={cn(
+                      'size-3 rounded-full',
+                      PIN_COLOR_META[swatch].dot
+                    )}
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {previewText ? (
+            <blockquote className="line-clamp-2 rounded-s-none rounded-e-md border-s-2 border-border bg-muted/40 px-2.5 py-1.5 text-xs text-foreground/90">
+              {previewText}
+            </blockquote>
+          ) : (
+            <p className="rounded-md bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
+              Select a phrase or click inside a paragraph to pin it without
+              editing the document.
+            </p>
+          )}
+
+          <Input
+            className="h-8 text-xs"
+            placeholder="Label (optional)"
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+          />
+          <Input
+            className="h-8 text-xs"
+            placeholder="Note for later (optional)"
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+          />
+
+          {error && (
+            <p className="text-xs text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="flex justify-end gap-1.5">
+            <Button
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button disabled={!previewText} size="sm" type="submit">
+              <PinIcon className="size-3.5" />
+              Save pin
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function PinsDrawer({
+  className,
+  onClose,
+}: Readonly<{
+  className?: string;
+  onClose?: () => void;
+}>) {
+  const editor = useEditor();
+  const { activePinId, pins } = useDocumentPins();
+  const [filter, setFilter] = React.useState<'all' | PinSource>('all');
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    []
+  );
+
+  const readerCount = pins.filter(
+    (item) => item.pin.source === 'reader'
+  ).length;
+  const agentCount = pins.filter((item) => item.pin.source === 'agent').length;
+  const visiblePins =
+    filter === 'all' ? pins : pins.filter((item) => item.pin.source === filter);
+
+  const handleCopyLink = async (pinId: string) => {
+    const ownerWindow = editor.api.dom.resolveWindow();
+    const href = ownerWindow?.location?.href ?? '';
+    const link = buildPinUrl(href, pinId);
+
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopiedId(pinId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId(null), 1600);
+    } catch {
+      // Clipboard unavailable in restricted contexts.
+    }
+  };
+
+  return (
+    <aside
+      aria-label="Saved pins"
+      className={cn(
+        'flex h-full min-h-0 flex-col border-t bg-muted/15 md:border-t-0 md:border-l',
+        className
+      )}
+      data-slot="pins-drawer"
+    >
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <BookmarkIcon className="size-3.5 text-muted-foreground" />
+          <span>Pins</span>
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+            {pins.length}
+          </span>
+        </div>
+        {onClose && (
+          <Button
+            aria-label="Close pins drawer"
+            className="size-6"
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+            onClick={onClose}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
+      <div
+        aria-label="Filter pins"
+        className="flex items-center gap-1 border-b px-3 py-1.5"
+        role="tablist"
+      >
+        {(
+          [
+            ['all', `All (${pins.length})`],
+            ['reader', `Reader (${readerCount})`],
+            ['agent', `Agent (${agentCount})`],
+          ] as const
+        ).map(([value, text]) => (
+          <button
+            key={value}
+            aria-selected={filter === value}
+            className={cn(
+              'rounded-md px-2 py-1 text-xs font-medium transition-colors',
+              filter === value
+                ? 'bg-background text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+            role="tab"
+            type="button"
+            onClick={() => setFilter(value)}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+        {visiblePins.length === 0 ? (
+          <p className="py-6 text-center text-xs text-muted-foreground">
+            No pins here yet. Select any phrase and click Pin to save a quote
+            without modifying the document.
+          </p>
+        ) : (
+          visiblePins.map(({ pin, status }) => {
+            const isActive = activePinId === pin.id;
+            const meta = PIN_COLOR_META[pin.color];
+            const isOrphaned = status === 'orphaned';
+
+            return (
+              <div
+                key={pin.id}
+                className={cn(
+                  'group relative flex shrink-0 flex-col gap-1.5 overflow-hidden rounded-lg border bg-background p-2.5 pl-3.5 text-left transition-colors',
+                  isActive
+                    ? 'border-blue-500/60 ring-1 ring-blue-500/30'
+                    : 'border-border/80 hover:border-border'
+                )}
+                data-pin-card={pin.id}
+                data-pin-status={status}
+                data-slot="pin-card"
+                data-state={isActive ? 'active' : 'inactive'}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn('absolute inset-y-0 left-0 w-1', meta.rail)}
+                />
+
+                <button
+                  className="flex flex-col gap-1 text-left outline-none disabled:cursor-default"
+                  disabled={isOrphaned}
+                  type="button"
+                  onClick={() => {
+                    jumpToPin(editor, pin.id);
+                  }}
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium',
+                        meta.badge
+                      )}
+                    >
+                      {pin.source === 'agent' ? (
+                        <PlateAiIcon className="size-2.5" />
+                      ) : (
+                        <UserIcon className="size-2.5" />
+                      )}
+                      {pin.source === 'agent' ? 'Agent' : 'Reader'}
+                    </span>
+
+                    {pin.label && (
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {pin.label}
+                      </span>
+                    )}
+
+                    {status !== 'exact' && (
+                      <span
+                        className={cn(
+                          'ms-auto rounded-full px-1.5 py-0.5 text-[10px] font-medium',
+                          status === 'orphaned'
+                            ? 'bg-destructive/10 text-destructive'
+                            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        )}
+                        data-slot="pin-status-badge"
+                      >
+                        {status === 'orphaned' ? 'Orphaned' : 'Fuzzy'}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="line-clamp-3 text-xs leading-relaxed text-foreground/85">
+                    &ldquo;{pin.anchor.quote.exact}&rdquo;
+                  </p>
+
+                  {pin.note && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {pin.note}
+                    </p>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-end gap-1 pt-0.5">
+                  {isOrphaned && (
+                    <Button
+                      className="h-6 px-2 text-[11px]"
+                      size="xs"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        const relocated = editor
+                          .plugin(PinsPlugin)
+                          .api.relocatePin(pin.id);
+
+                        if (relocated?.range) {
+                          jumpToPin(editor, pin.id);
+                        }
+                      }}
+                    >
+                      <RefreshCwIcon className="size-3" />
+                      Re-locate
+                    </Button>
+                  )}
+                  <Button
+                    aria-label="Copy pin link"
+                    className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      void handleCopyLink(pin.id);
+                    }}
+                  >
+                    {copiedId === pin.id ? (
+                      <CheckIcon className="size-3" />
+                    ) : (
+                      <CopyIcon className="size-3" />
+                    )}
+                    {copiedId === pin.id ? 'Copied' : 'Copy link'}
+                  </Button>
+                  <Button
+                    aria-label="Remove pin"
+                    className="size-6 text-muted-foreground hover:text-destructive"
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      editor.plugin(PinsPlugin).api.removePin(pin.id);
+                    }}
+                  >
+                    <Trash2Icon className="size-3" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </aside>
+  );
+}

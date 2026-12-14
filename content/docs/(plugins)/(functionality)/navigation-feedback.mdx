@@ -9,10 +9,10 @@ description: Highlight the destination of a TOC, footnote, search, or custom nav
 
 ## Features
 
-- Flash a live element in the calling mounted view, including read-only views.
-- Keep the highlight on the same element when its document position changes.
+- Flash a live element or inline text range in the calling mounted view, including read-only views.
+- Keep the highlight on the same element or text span when its document position changes.
 - Replace repeated flashes and clear feedback when the target disappears or the view unmounts.
-- Pass whole-element classes, styles, and safe attributes at the call site.
+- Pass whole-element or inline decoration classes, styles, and safe attributes at the call site.
 
 </PackageInfo>
 
@@ -71,19 +71,33 @@ export function FlashFirstBlock() {
 
 Check `editor.plugin(NavigationFeedbackPlugin).installed` when the plugin may be disabled (including through another plugin's weak override).
 
+To highlight a specific inline quote instead of a whole block, pass a non-collapsed `Range` on the calling view:
+
+```tsx title="flash-inline-range.tsx" showLineNumbers
+const selection = editor.read.selection();
+
+if (selection) {
+  editor.plugin(NavigationFeedbackPlugin).api.flashTarget({
+    range: selection,
+    duration: 1200,
+  });
+}
+```
+
 Flashing does not change the document, selection, focus, scroll position, or history. Each mounted view has its own target and timer, even when several views display the same document. A base editor without a mounted view returns `false`; it does not choose another view.
 
-The API returns `false` for a deleted key, a text node, a key from another editor or content root, or an unmounted view. An invalid target leaves the current flash intact. Passing a negative, `NaN`, or non-finite `duration` throws `RangeError`.
+The API returns `false` for a deleted key, a text node key, a collapsed or out-of-bounds range, a target from another editor or content root, an unsupported range decoration attribute, or an unmounted view. An invalid target leaves the current flash intact. Passing a negative, `NaN`, or non-finite `duration` throws `RangeError`.
 
 ### Style the target
 
-`attributes` accepts render-safe whole-element presentation (`ViewElementAttributes`), including `className`, `style` (including CSS custom properties `--*`), `placeholder`, and `data-*` or `aria-*` attributes. It excludes event handlers, refs, and HTML injection. The plugin copies the attributes and style object for each flash.
+For element targets (`key`), `attributes` accepts render-safe whole-element presentation (`ViewElementAttributes`), including `className`, `style` (including CSS custom properties `--*`), `placeholder`, and `data-*` or `aria-*` attributes. For inline range targets (`range`), `attributes` accepts `DecorationAttributes` (`className`, `style` including `--*`, and `data-*` or `aria-*`). Both exclude event handlers, refs, and HTML injection. The plugin copies the attributes and style object for each flash.
 
-The active element also receives these plugin-owned lifecycle markers:
+The active target also receives these plugin-owned lifecycle markers:
 
 | Attribute | Value |
 | --- | --- |
 | `data-nav-target` | `"true"` while the target is active. |
+| `data-nav-target-kind` | `"range"` on inline range decorations (omitted on whole elements). |
 | `data-nav-cycle` | `"0"` or `"1"`, alternating with each flash. |
 | `data-nav-pulse` | Increasing pulse counter for the mounted view. |
 | `--editor-nav-feedback-duration` | CSS duration such as `"1200ms"`. |
@@ -134,14 +148,15 @@ Clearing cancels the timer and returns whether this view had an active target.
 
 ### `flashTarget`
 
-Call `editor.plugin(NavigationFeedbackPlugin).api.flashTarget(options)` to flash one live element in the calling mounted view. Replaces that view's current target and restarts its timer.
+Call `editor.plugin(NavigationFeedbackPlugin).api.flashTarget(options)` to flash one live element or non-collapsed inline range in the calling mounted view. Replaces that view's current target and restarts its timer.
 
 **Parameters** (`NavigationFlashTargetOptions`)
 
 | Name | Type | Description |
 | --- | --- | --- |
-| `key` | `NodeKey` | Target element key in the calling mounted view. |
-| `attributes` | `ViewElementAttributes` *(optional)* | Render-safe whole-element `className`, `style` (including `--*` custom properties), `placeholder`, `data-*`, or `aria-*` attributes. |
+| `key` | `NodeKey` | Target element key in the calling mounted view (mutually exclusive with `range`). |
+| `range` | `Range` | Non-collapsed inline text range in the calling mounted view (mutually exclusive with `key`). |
+| `attributes` | `ViewElementAttributes \| DecorationAttributes` *(optional)* | Render-safe `className`, `style` (including `--*` custom properties), `data-*`, or `aria-*` attributes (`placeholder` applies to element targets only). |
 | `duration` | `number` *(optional)* | Override duration in milliseconds (must be finite and non-negative; otherwise throws `RangeError`). |
 
 **Returns**

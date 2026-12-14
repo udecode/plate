@@ -211,6 +211,7 @@ export const renderTextLeaf = ({
       <span
         key={getDecorationSliceIdentity(decoration)}
         {...decoration.attributes}
+        data-editor-decoration="true"
       >
         {content}
       </span>

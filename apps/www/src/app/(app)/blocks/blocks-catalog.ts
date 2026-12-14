@@ -272,6 +272,15 @@ const MIT_BLOCKS: readonly Block[] = [
   {
     category: 'collaboration',
     description:
+      'Out-of-band reading highlights, saved inline quotes, and edit-surviving AI review citations with inline arrival flash and ?pin=<id> links.',
+    docHref: '/docs/navigation-feedback',
+    slug: 'pins-demo',
+    tier: 'MIT',
+    title: 'Pins & agent citations',
+  },
+  {
+    category: 'collaboration',
+    description:
       'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
     docHref: '/docs/local-sync',
     previewHeight: 'compact',

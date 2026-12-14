@@ -153,7 +153,7 @@ uses the mounted editor returned by `useEditor()`.
 | `editor.api.html.parse` | `(source: string, options?: HtmlEditorParseOptions) => HtmlDocumentParseResult` | Parse one complete semantic HTML document with the installed target. |
 | `editor.api.html.parseSlice` | `(source: string, options?: HtmlEditorParseOptions) => HtmlSliceParseResult` | Parse one closed HTML insertion slice with the installed target. The slice carries `roots` only for content roots a mapping decodes. |
 | `editor.api.html.serialize` | `(options?: HtmlEditorSerializeOptions) => HtmlSerializeResult` | Serialize the current or supplied complete document. Read `data` only after checking `result.ok`. |
-| `editor.api.navigation.flashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element in the calling mounted React view without a document or selection change. |
+| `editor.api.navigation.flashTarget` | `(options: NavigationFlashTargetOptions) => boolean` | Flash a live element or non-collapsed inline range in the calling mounted React view without a document or selection change. |
 | `editor.api.navigation.clear` | `() => boolean` | Clear this mounted view's feedback and return whether a target was active. |
 
 ## Core transactions

@@ -15,6 +15,7 @@ import {
   usePlateModel,
 } from '../internal/plate-context';
 import { EditorRoot, useEditorContext } from '../internal/plite-components';
+import { useNavigationRangeDecorationSource } from '../plugins/navigation-feedback/NavigationFeedbackPlugin';
 
 /**
  * Plite runtime with Plate plugins.
@@ -46,11 +47,17 @@ export function PlateRoot({
     [editor, rootView]
   );
   const modelRevision = React.use(PlateModelRevisionContext);
+  const navRangeSource = useNavigationRangeDecorationSource(
+    editor,
+    editableRef
+  );
   const decorations = React.useMemo(() => {
     void modelRevision;
 
-    return getPlateDecorationSources<React.ReactNode>(editor);
-  }, [editor, modelRevision]);
+    const base = getPlateDecorationSources<React.ReactNode>(editor);
+
+    return navRangeSource ? [...base, navRangeSource] : base;
+  }, [editor, modelRevision, navRangeSource]);
 
   let rootContent = children;
 

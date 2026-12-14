@@ -744,7 +744,7 @@ export const cleanDOMClipboardContents = (root: ParentNode) => {
     .querySelectorAll('button')
     .forEach((button) => button.replaceWith(...Array.from(button.childNodes)));
   root
-    .querySelectorAll(PLITE_STRING_SELECTOR)
+    .querySelectorAll(`${PLITE_STRING_SELECTOR}, [data-editor-decoration]`)
     .forEach((string) => string.removeAttribute('style'));
   root.querySelectorAll('*').forEach((element) => {
     Array.from(element.attributes).forEach(({ name }) => {

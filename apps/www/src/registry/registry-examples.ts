@@ -2,6 +2,25 @@ import type { Registry } from 'shadcn/schema';
 
 export const examples: Registry['items'] = [
   {
+    description:
+      'Out-of-band reading highlights, saved inline quotes, and edit-surviving agent citations with inline arrival flash.',
+    files: [
+      { path: 'examples/pins-demo.tsx', type: 'registry:example' },
+      { path: 'examples/values/pins-value.ts', type: 'registry:example' },
+    ],
+    meta: {
+      docs: [
+        {
+          route: '/docs/navigation-feedback',
+          title: 'Navigation Feedback',
+        },
+      ],
+    },
+    name: 'pins-demo',
+    title: 'Pins & Agent Citations',
+    type: 'registry:example',
+  },
+  {
     description: 'Upload files through a browser-local or R2-backed gateway.',
     files: [{ path: 'examples/upload-demo.tsx', type: 'registry:example' }],
     meta: { docs: [{ route: '/docs/upload' }] },
