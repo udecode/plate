@@ -9,11 +9,25 @@ This guide walks through moving an upstream Slate 0.x editor to the Plite runtim
 
 - [Should You Migrate This Editor?](#should-you-migrate-this-editor)
 - [First Migration Slice](#first-migration-slice)
+- [Before You Begin](#before-you-begin)
 - [Migration Map](#migration-map)
 - [Step 1: Install The Packages](#step-1-install-the-packages)
+- [Step 2: Create The Editor](#step-2-create-the-editor)
+- [Step 3: Move Reads And Writes Into The Runtime](#step-3-move-reads-and-writes-into-the-runtime)
+- [Step 4: Migrate Custom Elements](#step-4-migrate-custom-elements)
+- [Step 5: Migrate Leaves, Text, And Placeholders](#step-5-migrate-leaves-text-and-placeholders)
+- [Step 6: Migrate Event Handlers](#step-6-migrate-event-handlers)
+- [Step 7: Migrate React Hooks](#step-7-migrate-react-hooks)
+- [Step 8: Migrate DOM And React Editor Calls](#step-8-migrate-dom-and-react-editor-calls)
+- [Step 9: Migrate History](#step-9-migrate-history)
+- [Step 10: Persist The Right Value](#step-10-persist-the-right-value)
+- [Step 11: Migrate Document Meta](#step-11-migrate-document-meta)
+- [Step 12: Migrate Extra Roots](#step-12-migrate-extra-roots)
+- [Step 13: Migrate Hyperscript Tests](#step-13-migrate-hyperscript-tests)
 - [Step 14: Check Import Boundaries](#step-14-check-import-boundaries)
 - [Proof Before Deleting The Old Path](#proof-before-deleting-the-old-path)
 - [Validation Checklist](#validation-checklist)
+- [API Reference Links](#api-reference-links)
 
 ## Should you migrate this editor?
 
@@ -749,7 +763,7 @@ import { history } from "plitejs/history";
 import { createHyperscript, jsx } from "plitejs/hyperscript";
 ```
 
-The `Editor` export in `plitejs/react` includes the React and DOM capabilities.
+The `Editor` type export in `plitejs/react` includes the React and DOM capabilities.
 Use `editor.api.dom.*` and `editor.api.react.*` instead of static bridge calls.
 
 ## Proof before deleting the old path
@@ -790,17 +804,18 @@ of view and the codebase no longer depends on old helper aliases.
 
 ## API reference links
 
-- [Installing Plite](walkthroughs/01-installing-plite)
-- [Adding Event Handlers](walkthroughs/02-adding-event-handlers)
-- [Defining Custom Elements](walkthroughs/03-defining-custom-elements)
-- [Executing Commands](walkthroughs/05-executing-commands)
-- [Saving to a Database](walkthroughs/06-saving-to-a-database)
-- [Editor](concepts/07-editor)
-- [Transforms](api/transforms)
-- [Roots](concepts/13-roots)
-- [Document Meta](concepts/14-document-state)
-- [Hooks](libraries/plite-react/hooks)
-- [Event Handling](libraries/plite-react/event-handling)
-- [History](libraries/plite-history)
-- [Hyperscript](libraries/plite-hyperscript)
-- [Sync](libraries/plite-sync)
+- [Walkthrough](/docs/plite/walkthrough)
+- [Nodes](/docs/plite/concepts/02-nodes)
+- [Locations](/docs/plite/concepts/03-locations)
+- [Transforms](/docs/plite/concepts/04-transforms)
+- [Commands](/docs/plite/concepts/06-commands)
+- [Editor](/docs/plite/concepts/07-editor)
+- [Plugins](/docs/plite/concepts/08-plugins)
+- [Rendering](/docs/plite/concepts/09-rendering)
+- [Plite DOM](/docs/plite/libraries/plite-dom)
+- [EditorContent](/docs/plite/libraries/plite-react/editable)
+- [EditorRoot](/docs/plite/libraries/plite-react/plite)
+- [React Editor](/docs/plite/libraries/plite-react/react-editor)
+- [History](/docs/plite/libraries/plite-history)
+- [Sync](/docs/plite/libraries/plite-sync)
+- [Testing](/docs/plite/libraries/plite-testing)

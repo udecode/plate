@@ -16,8 +16,8 @@ docs:
 - Set continuous paragraph indents in CSS pixels (`indentStart`, `indentEnd`, and signed `firstLineIndent` for first-line or hanging indents) through `setParagraphIndent`.
 - Protect list items and nested continuation blocks from `indentStart`, `firstLineIndent`, and discrete `indent.set`/`clear` mutations while allowing `indentEnd`.
 - Remove one indent level with `Backspace` at the start of an indented paragraph. A paragraph with no indent joins the one before it.
-- Round-trip discrete and continuous indents through HTML (`margin-inline-start`, `margin-inline-end`, `text-indent`) and Word DOCX (`w:left`, `w:right`, `w:firstLine`, `w:hanging`).
-- [Clear formatting](/docs/clear-formatting) removes `indent`, `indentStart`, `indentEnd`, and `firstLineIndent` from fully covered blocks, keeping `indent` on list items where it stores list depth.
+- Round-trip discrete and continuous indents through HTML (encoding `margin-left`, `margin-right`, `text-indent`, and `data-editor-html-*` attributes; decoding both physical `margin-left`/`margin-right` and logical `margin-inline-start`/`margin-inline-end` properties) and Word DOCX (`w:left`, `w:right`, `w:firstLine`, `w:hanging`, plus custom `tabStops`).
+- [Clear formatting](/docs/clear-formatting) removes `indent`, `indentStart`, `indentEnd`, `firstLineIndent`, and `tabStops` from fully covered blocks, keeping `indent` on list items where it stores list depth.
 
 </PackageInfo>
 
@@ -146,11 +146,21 @@ Plugin for indenting block elements. It injects an `indent` prop into the elemen
 
 Indents the selected block(s) in the editor and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks.
 
+**Parameters**
 
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 ### `editor.plugin(IndentPlugin).update.decrease`
 
 Decreases the indentation of the selected blocks and returns `true` when at least one writable block changed. When `ListPlugin` is installed, list items move together with their nested items and continuation blocks, and outer list items clear their list fields.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 
 
@@ -189,9 +199,26 @@ editor.plugin(IndentPlugin).update.setParagraphIndent({
 | `values` | `ParagraphIndentInput` | Continuous pixel values (`indentStart`, `indentEnd`, `firstLineIndent`). Pass `0` or `null` to clear a property; omit keys to leave them unchanged. |
 | `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
+### `editor.plugin(IndentPlugin).update.setTabStops`
+
+Replaces custom `tabStops` (`Array<{ alignment: 'left' | 'center' | 'right'; positionPx: number }>`) on matching writable blocks and returns `true` when at least one block changed. Passing an empty list removes `tabStops`.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `stops` | `readonly ParagraphTabStop[]` | Custom tab stops positioned in CSS pixels from the paragraph's leading content edge (up to 64 stops; stops within `2px` collapse). |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
+
 ### `editor.plugin(IndentPlugin).update.clear`
 
 Removes `indentStart`, `indentEnd`, and `firstLineIndent` from matching blocks, and removes `indent` from matching non-list blocks while leaving list depth intact.
+
+**Parameters**
+
+| Name | Type | Description |
+| --- | --- | --- |
+| `options` | `IndentChangeOptions` *(optional)* | Flat options for targeting blocks (`at`, `match`, `mode`). |
 
 ## Types
 

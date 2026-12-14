@@ -9,7 +9,7 @@ description: Style blocks with per-side paragraph borders, adjacent-paragraph bo
 
 ## Features
 
-- Block-level `paragraphBorder` configuration with per-side flags (`top`, `bottom`, `left`, `right`, `between`), stroke `width` (`> 0` to `24` px, default `1`), dash `style` (`'solid' | 'dashed' | 'dotted'`), safe CSS `color` (default `'currentColor'`), and inner `padding` (`0` to `96` px).
+- Block-level `paragraphBorder` configuration with per-side flags (`top`, `bottom`, `left`, `right`, `between`), stroke `width` (`> 0` to `24` px, default `1`), dash `style` (`'solid' | 'dashed' | 'dotted'`, default `'solid'`), safe CSS `color` (default `'currentColor'`), and inner `padding` (`0` to `96` px).
 - Automatic adjacent-paragraph grouping that collapses interior borders and vertical margins when consecutive blocks share the same border or shading, drawing an interior divider when `between: true`.
 - Full-width `paragraphShading` background colors validated for CSS safety, rejecting `transparent`, `none`, and unsafe values.
 - Symmetric HTML (`data-editor-html-paragraph-border`, `data-editor-html-paragraph-border-between`, inline border and `background-color` styles) and Markdown (`<p style="...">`) round-trip.
@@ -109,10 +109,10 @@ Passing a border object with no enabled side (or invalid values) unsets `paragra
 | `ParagraphBorderPlugin` | `platejs/react` | React wrapper around `BaseParagraphBorderPlugin`. |
 | `BaseParagraphShadingPlugin` | `platejs` | Headless full-width block shading plugin (`PLUGINS.paragraphShading`, `paragraphShading` property). |
 | `ParagraphShadingPlugin` | `platejs/react` | React wrapper around `BaseParagraphShadingPlugin`. |
-| `editor.plugin(ParagraphBorderPlugin).update.set(border, options?)` | `platejs` | Normalizes and sets `paragraphBorder` on matching writable blocks (unsets if empty). |
-| `editor.plugin(ParagraphBorderPlugin).update.clear(options?)` | `platejs` | Unsets `paragraphBorder` on matching writable blocks. |
-| `editor.plugin(ParagraphShadingPlugin).update.set(color, options?)` | `platejs` | Validates and sets `paragraphShading` on matching writable blocks (unsets if empty or transparent). |
-| `editor.plugin(ParagraphShadingPlugin).update.clear(options?)` | `platejs` | Unsets `paragraphShading` on matching writable blocks. |
+| `editor.plugin(ParagraphBorderPlugin).update.set(border, options?)` | `platejs/react` (or `BaseParagraphBorderPlugin` from `platejs`) | Normalizes and sets `paragraphBorder` on matching writable blocks (unsets if empty). |
+| `editor.plugin(ParagraphBorderPlugin).update.clear(options?)` | `platejs/react` (or `BaseParagraphBorderPlugin` from `platejs`) | Unsets `paragraphBorder` on matching writable blocks. |
+| `editor.plugin(ParagraphShadingPlugin).update.set(color, options?)` | `platejs/react` (or `BaseParagraphShadingPlugin` from `platejs`) | Validates and sets `paragraphShading` on matching writable blocks (unsets if empty or transparent). |
+| `editor.plugin(ParagraphShadingPlugin).update.clear(options?)` | `platejs/react` (or `BaseParagraphShadingPlugin` from `platejs`) | Unsets `paragraphShading` on matching writable blocks. |
 | `isParagraphBorder`, `normalizeParagraphBorder`, `areParagraphBordersEqual` | `platejs` | Validation, normalization, and equality helpers for `ParagraphBorder`. |
 | `isParagraphShading`, `normalizeParagraphShading` | `platejs` | Validation and normalization helpers for `paragraphShading` colors. |
 | `PARAGRAPH_BORDER_STYLES` | `platejs` | Supported border dash styles (`['solid', 'dashed', 'dotted']`). |

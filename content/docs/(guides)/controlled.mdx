@@ -64,8 +64,13 @@ export function MyEditor() {
 
 Use `onValueChange` when you only need the document value.
 
-```tsx title="components/editor.tsx" showLineNumbers {15-19,25}
-import type { EditorDocumentValue, EditorSchemaIdentity, Value } from 'platejs';
+```tsx title="components/editor.tsx" showLineNumbers {15-20,25-33,39-41}
+import {
+  type EditorDocumentValue,
+  type EditorSchemaIdentity,
+  type Value,
+  isPersistedDocument,
+} from 'platejs';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Editor, EditorContainer } from '@/components/editor/editor';
@@ -91,7 +96,11 @@ export function MyEditor() {
     initialValue: () => {
       const saved = localStorage.getItem(STORAGE_KEY);
 
-      return saved ? JSON.parse(saved) : initialValue;
+      if (!saved) return initialValue;
+
+      const parsed: unknown = JSON.parse(saved);
+
+      return isPersistedDocument(parsed) ? parsed : initialValue;
     },
   });
 
@@ -113,7 +122,9 @@ export function MyEditor() {
 `onValueChange` receives the canonical commit context and the complete
 serializable document. Durable storage should persist `{ document, schema }`
 so primary `children`, named `roots`, persisted `meta`, and source schema
-identity stay together.
+identity stay together. Validate unknown JSON from storage with
+`isPersistedDocument(value)` from `platejs` before passing it to `initialValue`,
+`tx.value.replace(...)`, or `migrateDocument`.
 
 ```tsx title="components/editor.tsx"
 <EditorRoot
@@ -141,14 +152,19 @@ import { EditorRoot, serializePlainText } from 'platejs/react';
 Import `serializePlainText` from `platejs` or `platejs/react`. It returns
 `{ data, diagnostics }`, not a bare string. Use `serializePlainText(editor).data`
 for a live editor, or `serializePlainText(document, { plugins }).data` for a
-detached document outside a mounted editor. Do not pass `value` alone. See
+detached document outside a mounted editor. Do not pass `value` alone. For
+incremental word, character, and reading-time counts without re-serializing on
+every change, use `useDocumentStats` from `platejs/react`. See
 [Import & Export](/docs/serializing#serialize-plain-text).
 
 ### Replace or reset content
 
-Use a transaction group for external changes. `tx.value.replace(...)` replaces
-the document with an explicit value of `children`, `roots`, `meta` and an
-optional `selection`, and it refuses any other field.
+Use a transaction group for external changes. `tx.value.replace(input, options?)`
+accepts either a `PersistedDocument` envelope (`{ document, schema, selection? }`)
+or a snapshot object with `children`, `roots`, `meta`, `records`, and an optional
+`selection`, and rejects any other field. Pass `{ records: 'replace' }` to
+replace stored plugin records; by default (`'merge'`), omitting `records` leaves
+existing records intact.
 
 ```tsx title="components/replace-controls.tsx" showLineNumbers
 import type { Value } from 'platejs';
@@ -200,8 +216,9 @@ export function ReplaceControls() {
 
 <Callout type="info">
   `tx.value.replace(...)` replaces the complete serializable document. A
-  children-only input removes named roots and resets persisted meta. Use it for
-  explicit outside-editor changes, not for every `onValueChange`.
+  children-only input removes named roots and resets persisted meta, while
+  keeping existing plugin records unless `{ records: 'replace' }` is passed. Use
+  it for explicit outside-editor changes, not for every `onValueChange`.
 </Callout>
 
 <ComponentPreview name="controlled-demo" padding="md" caption="Click the external state buttons to replace or reset the editor value cleanly via editor updates." />

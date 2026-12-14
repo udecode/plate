@@ -106,7 +106,7 @@ In the reference below, `nonPrinting` is `editor.plugin(NonPrintingPlugin)` or `
 | `nonPrinting.api.isEnabled()` | `boolean` | Return whether non-printing characters are visible in the current view. |
 | `nonPrinting.api.setEnabled(enabled)` | `boolean` | Show or hide non-printing characters in the current view without mutating the document. |
 | `nonPrinting.api.toggle()` | `boolean` | Toggle non-printing character visibility in the current view and return the new state. |
-| `useNonPrinting()` | `{ enabled, installed, setEnabled, toggle }` | Subscribe to and control visibility for the current React view. Returns `{ enabled: false, installed: false }` when the plugin is not installed. |
+| `useNonPrinting()` | `{ enabled, installed, setEnabled, toggle }` | Subscribe to and control visibility for the current React view. When the plugin is not installed, `enabled` and `installed` are `false`, and `setEnabled` and `toggle` return `false`. |
 
 ## Exports
 

@@ -146,6 +146,10 @@ After pressing `Enter` with `rules: { break: { default: 'lineBreak' } }`:
 </blockquote>
 ```
 
+### `none`
+
+Suppresses the default `Enter` action and leaves the document unchanged (`rules.break.default` and `rules.break.empty`).
+
 ## `rules.break`
 
 Controls what happens when users press `Enter` within specific block types.
@@ -157,9 +161,9 @@ CalloutPlugin.configure({
   rules: {
     break: {
       // Action when Enter is pressed normally
-      default: 'default' | 'lineBreak' | 'exit' | 'deleteExit',
+      default: 'default' | 'lineBreak' | 'exit' | 'deleteExit' | 'none',
       // Action when Enter is pressed in an empty block
-      empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit',
+      empty: 'default' | 'reset' | 'exit' | 'lift' | 'deleteExit' | 'none',
       // Action when Enter is pressed at end of empty line
       emptyLineEnd: 'default' | 'exit' | 'deleteExit',
 
@@ -177,6 +181,7 @@ Each property controls a specific scenario:
   - [`'lineBreak'`](#linebreak)
   - [`'exit'`](#exit)
   - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
 - `empty`
   - [`'default'`](#default)
@@ -184,6 +189,7 @@ Each property controls a specific scenario:
   - [`'exit'`](#exit)
   - [`'lift'`](#lift)
   - [`'deleteExit'`](#deleteexit)
+  - [`'none'`](#none)
 
 - `emptyLineEnd`
   - [`'default'`](#default)
@@ -262,39 +268,6 @@ After (line break):
   Quote text
   |
 </callout>
-```
-
-**Code block with custom empty handling:**
-
-```tsx
-import { NodeApi } from 'platejs';
-import { CodeBlockPlugin } from 'platejs/react';
-
-const plugins = [
-  // ...otherPlugins,
-  CodeBlockPlugin.configure({
-    rules: {
-      delete: {
-        empty: ({ node }) =>
-          NodeApi.string(node).length === 0 ? 'reset' : undefined,
-      },
-    },
-  }),
-];
-```
-
-Before pressing `Backspace` in empty code block:
-```tsx
-<codeBlock>
-  |
-</codeBlock>
-```
-
-After (reset):
-```tsx
-<paragraph>
-  |
-</paragraph>
 ```
 
 ## `rules.delete`
@@ -390,6 +363,39 @@ After (reset):
 <p>
   |List item content
 </p>
+```
+
+**Code block with custom empty handling:**
+
+```tsx
+import { NodeApi } from 'platejs';
+import { CodeBlockPlugin } from 'platejs/react';
+
+const plugins = [
+  // ...otherPlugins,
+  CodeBlockPlugin.configure({
+    rules: {
+      delete: {
+        empty: ({ node }) =>
+          NodeApi.string(node).length === 0 ? 'reset' : undefined,
+      },
+    },
+  }),
+];
+```
+
+Before pressing `Backspace` in empty code block:
+```tsx
+<codeBlock>
+  |
+</codeBlock>
+```
+
+After (reset):
+```tsx
+<paragraph>
+  |
+</paragraph>
 ```
 
 ## `rules.merge`
@@ -841,7 +847,7 @@ After typing:
 </p>
 ```
 
-Users automatically exit comment formatting by typing at the end of commented text.
+Users automatically exit highlight formatting by typing at the end of highlighted text.
 
 #### `hard`
 
