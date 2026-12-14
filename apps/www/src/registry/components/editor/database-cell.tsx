@@ -75,7 +75,7 @@ export const PROPERTY_TYPES: Record<
 export const OPTION_CLASSES: Record<OptionColor, string> = {
   blue: 'bg-blue-100 text-blue-900 dark:bg-blue-900/50 dark:text-blue-100',
   brown: 'bg-amber-100 text-amber-950 dark:bg-amber-950/60 dark:text-amber-100',
-  gray: 'bg-muted text-foreground',
+  gray: 'bg-foreground/10 text-foreground dark:bg-foreground/15',
   green: 'bg-green-100 text-green-900 dark:bg-green-900/50 dark:text-green-100',
   orange:
     'bg-orange-100 text-orange-900 dark:bg-orange-900/50 dark:text-orange-100',
@@ -90,7 +90,7 @@ export const OPTION_CLASSES: Record<OptionColor, string> = {
 export const OPTION_DOT_CLASSES: Record<OptionColor, string> = {
   blue: 'bg-blue-500 dark:bg-blue-400',
   brown: 'bg-amber-700 dark:bg-amber-500',
-  gray: 'bg-muted-foreground/60',
+  gray: 'bg-muted-foreground/80',
   green: 'bg-emerald-500 dark:bg-emerald-400',
   orange: 'bg-orange-500 dark:bg-orange-400',
   pink: 'bg-pink-500 dark:bg-pink-400',
