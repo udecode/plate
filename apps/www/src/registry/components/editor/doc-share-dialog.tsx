@@ -471,7 +471,7 @@ function ShareMembersSection({
               ))}
             </SelectContent>
           </Select>
-          <Button disabled={pending} type="submit">
+          <Button className="bg-clip-border" disabled={pending} type="submit">
             Invite
           </Button>
         </form>

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-doc-share-invite-button-height",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-doc-share-invite-button-height.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Match Invite button filled height to adjacent controls in DocumentShareDialog",
+  "targets": [
+    {
+      "name": "doc-share",
+      "files": ["apps/www/src/registry/components/editor/doc-share-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-doc-share-match-invite-button-filled-88f12a12",
+      "kind": "fix",
+      "summary": "Match Invite button filled height to adjacent controls in DocumentShareDialog",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-share"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-doc-share-invite-button-height",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
