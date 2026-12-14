@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-14-polish-context-chips-demo-fill",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-14-polish-context-chips-demo-fill.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-14",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Fill the context chips demo frame and unify chip, command pill, and composer styling across its tabs",
+  "targets": [
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "command-bar",
+      "files": ["apps/www/src/registry/components/editor/command-bar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "context-chips-demo",
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-14-context-chips-demo-fill-unify-chips-3f1c9a2e",
+      "kind": "behavior",
+      "summary": "`MentionElement` accepts `className` and a leading `icon`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["mention"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-polish-context-chips-demo-fill",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-polish-context-chips-demo-fill-2",
+      "kind": "behavior",
+      "summary": "Prompt chips show their source or skill icon with bordered chip styling. `PromptComposerActions` takes `labeled` to render the submit button as a `Send` / `Queue` / `Save` pill.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-polish-context-chips-demo-fill",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-polish-context-chips-demo-fill-3",
+      "kind": "behavior",
+      "summary": "`CommandBar` takes `attachedRefs` and badges those context items `Attached`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["command-bar"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-polish-context-chips-demo-fill",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-14-polish-context-chips-demo-fill-4",
+      "kind": "behavior",
+      "summary": "Fill the `/blocks` frame, keep mobile headers on one row, unify chip, `/review` pill, and reply list styling across all tabs, open `+ Add context` as a context-only picker, reconcile the 72-hour retry TTL, and sort findings by severity.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["context-chips-demo"],
+      "source": {
+        "line": 17,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-14",
+          "entry": "2026-12-14-polish-context-chips-demo-fill",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

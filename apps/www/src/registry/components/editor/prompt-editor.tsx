@@ -1007,6 +1007,22 @@ function PromptCiteElement(props: EditorElementProps<typeof PromptCitePlugin>) {
   );
 }
 
+const resolvePromptChipIcon = (
+  runtime: PromptEditorCallbacks | null,
+  ref: string,
+  group: string | undefined
+) => {
+  if (!runtime) return undefined;
+  if (classifyPromptChipKind(ref) === 'skill') {
+    return runtime.skills.find((skill) => `skill:${skill.name}` === ref)?.icon;
+  }
+
+  return [...runtime.sources, ...runtime.refSources].find(
+    (source) =>
+      source.label === group || source.items?.some((entry) => entry.ref === ref)
+  )?.icon;
+};
+
 function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
@@ -1015,6 +1031,7 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   const chipKind = classifyPromptChipKind(props.element.ref);
   const chipPrefix =
     chipKind === 'skill' ? '$' : chipKind === 'ref' ? '#' : '@';
+  const icon = resolvePromptChipIcon(runtime, props.element.ref, item?.group);
   const hasPreview = Boolean(
     item?.preview ||
     item?.description ||
@@ -1039,6 +1056,8 @@ function PromptMentionElement(props: EditorElementProps<typeof MentionPlugin>) {
   return (
     <MentionElement
       {...props}
+      className="border border-border/80 bg-muted/60 text-[13px] font-medium text-foreground shadow-2xs"
+      icon={icon}
       loadPreview={runtime?.loadChipPreview}
       prefix={chipPrefix}
       renderPreview={

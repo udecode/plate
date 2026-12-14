@@ -6,6 +6,8 @@ import {
   type UserContent,
 } from 'ai';
 
+import { formatPromptMention } from '@/registry/components/editor/prompt-message';
+
 export type PromptDemoModelParts = Exclude<UserContent, string>;
 
 export const PROMPT_MENTION_ITEMS = [
@@ -37,12 +39,113 @@ export const suggestPromptContinuation = ({ prefix }: { prefix: string }) => {
   return match?.[1] ?? null;
 };
 
+const SPEC_MENTION = formatPromptMention({
+  label: 'Spec',
+  ref: 'docs/spec.md',
+});
+const CHANGELOG_MENTION = formatPromptMention({
+  label: 'Changelog',
+  ref: 'docs/changelog.md',
+});
+
 export const PROMPT_INITIAL_MESSAGES: UIMessage[] = [
+  {
+    id: 'seed-ask',
+    parts: [
+      {
+        text: `Update the parser to stream tokens as ${SPEC_MENTION} describes, then add a line to ${CHANGELOG_MENTION}`,
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
   {
     id: 'welcome',
     parts: [
       {
         text: 'The parser now streams tokens, so long docs render before the whole file loads. I left the changelog entry for you to word.',
+        type: 'text',
+      },
+    ],
+    role: 'assistant',
+  },
+  {
+    id: 'seed-follow-up',
+    parts: [
+      {
+        text: 'Does it still handle a file that ends without a newline?',
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
+  {
+    id: 'seed-follow-up-reply',
+    parts: [
+      {
+        text: 'Yes. The tokenizer flushes the last partial line when the stream closes. New tests cover a 40 MB file with no trailing newline, CRLF line endings split across two chunks, and an empty file that closes with zero tokens.',
+        type: 'text',
+      },
+    ],
+    role: 'assistant',
+  },
+  {
+    id: 'seed-memory',
+    parts: [
+      {
+        text: `Does peak memory stay flat on the 40 MB ${SPEC_MENTION} fixture?`,
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
+  {
+    id: 'seed-memory-reply',
+    parts: [
+      {
+        text: 'Heap stays under 18 MB because each chunk yields tokens directly into the renderer and drops its buffer once parsed. Backpressure pauses reads whenever the UI frame budget is full.',
+        type: 'text',
+      },
+    ],
+    role: 'assistant',
+  },
+  {
+    id: 'seed-abort',
+    parts: [
+      {
+        text: 'What happens if the user switches documents while a stream is still open?',
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
+  {
+    id: 'seed-abort-reply',
+    parts: [
+      {
+        text: 'The reader hooks into the active AbortSignal, cancels the underlying fetch stream on unmount, and discards any trailing chunks before they reach the editor state.',
+        type: 'text',
+      },
+    ],
+    role: 'assistant',
+  },
+  {
+    id: 'seed-changelog',
+    parts: [
+      {
+        text: `Draft the ${CHANGELOG_MENTION} entry so I can tweak it`,
+        type: 'text',
+      },
+    ],
+    role: 'user',
+  },
+  {
+    id: 'seed-changelog-reply',
+    parts: [
+      {
+        text: `Parser: long documents now render while they load. Tokens stream as each line is parsed, so the first screen of a 40 MB file shows up without waiting for the rest.
+
+Select any part of this reply to quote it back with your edits.`,
         type: 'text',
       },
     ],

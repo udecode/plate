@@ -4,12 +4,14 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { convertFileListToFileUIParts, type UIMessage } from 'ai';
 import {
   ArrowUpIcon,
+  AtSignIcon,
   ClipboardPasteIcon,
   FileTextIcon,
   PlayIcon,
   PlusIcon,
   XIcon,
 } from 'lucide-react';
+import { classifyPromptChipKind } from 'platejs/ai/prompt';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -100,6 +102,20 @@ const AgentAvatar = () => (
   </div>
 );
 
+const USER_BUBBLE_CLASS =
+  'max-w-[85%] self-end rounded-2xl rounded-ee-sm border bg-background px-3.5 py-1.5 text-sm leading-6 shadow-xs';
+
+function MessageChip({ chipRef, label }: { chipRef: string; label: string }) {
+  const kind = classifyPromptChipKind(chipRef);
+
+  return (
+    <span className="inline-block rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] leading-5 font-medium text-foreground shadow-2xs">
+      {kind === 'skill' ? '$' : kind === 'ref' ? '#' : '@'}
+      {label}
+    </span>
+  );
+}
+
 function ComposerMessageView({ message }: { message: ComposerMessage }) {
   if (message.role === 'assistant') {
     return (
@@ -107,9 +123,12 @@ function ComposerMessageView({ message }: { message: ComposerMessage }) {
         <AgentAvatar />
         <div className="min-w-0 flex-1 rounded-xl border bg-background p-3 shadow-xs">
           <div className="text-sm font-semibold">{message.title}</div>
-          <ul className="mt-1.5 flex list-disc flex-col gap-1 ps-4 text-sm leading-5 text-muted-foreground">
+          <ul className="mt-2 flex flex-col gap-1.5">
             {message.points.map((point) => (
-              <li key={point}>{point}</li>
+              <li className="flex gap-2.5 text-sm leading-5" key={point}>
+                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+                <span>{point}</span>
+              </li>
             ))}
           </ul>
         </div>
@@ -118,18 +137,13 @@ function ComposerMessageView({ message }: { message: ComposerMessage }) {
   }
 
   return (
-    <div className="max-w-[85%] self-end rounded-2xl rounded-ee-sm border bg-background px-3.5 py-1.5 text-sm leading-6 shadow-xs">
+    <div className={USER_BUBBLE_CLASS}>
       {message.steer ? (
         <span className="me-1.5 text-xs font-medium text-primary">Steer</span>
       ) : null}
       {keyedParts(message.text).map(({ key, part }) =>
         part.type === 'mention' ? (
-          <span
-            key={key}
-            className="mx-0.5 inline-flex items-center rounded-md border bg-muted/40 px-1.5 align-baseline text-[13px] font-medium"
-          >
-            {part.label}
-          </span>
+          <MessageChip chipRef={part.ref} key={key} label={part.label} />
         ) : part.type === 'cite' ? (
           <React.Fragment key={key}>
             {part.cite.comment ?? part.cite.text}
@@ -185,21 +199,21 @@ function AgentComposerPanel({
 
   return (
     <>
-      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
         {modeSwitcher}
         <div className="ms-auto flex shrink-0 items-center gap-1">
           <Button
-            className="h-7 gap-1.5 px-2 text-xs"
+            className="h-7 w-7 gap-1.5 px-0 text-xs sm:w-auto sm:px-2"
             disabled={running}
             onClick={session.simulate}
             size="sm"
             variant="outline"
           >
             <PlayIcon className="size-3.5" />
-            <span className="hidden sm:inline">Simulate run</span>
+            <span className="sr-only sm:not-sr-only">Simulate run</span>
           </Button>
           <Button
-            className="h-7 gap-1.5 px-2 text-xs"
+            className="h-7 w-7 gap-1.5 px-0 text-xs sm:w-auto sm:px-2"
             onClick={() => {
               composer.addPaste(PASTE_SAMPLE);
               promptRef.current?.focus();
@@ -208,13 +222,13 @@ function AgentComposerPanel({
             variant="outline"
           >
             <ClipboardPasteIcon className="size-3.5" />
-            <span className="hidden sm:inline">Paste log</span>
+            <span className="sr-only sm:not-sr-only">Paste log</span>
           </Button>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
-        <div className="mb-auto flex flex-col gap-3">
+        <div className="mt-auto flex flex-col gap-3">
           {messages.map((message) => (
             <ComposerMessageView key={message.id} message={message} />
           ))}
@@ -397,16 +411,25 @@ function PromptEditorPanel({
 
   return (
     <>
-      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
+      <header className="flex min-h-11 shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
         {modeSwitcher}
-        <span className="ms-auto hidden text-xs text-muted-foreground sm:inline">
-          Tab completes · Select a reply to quote
-        </span>
+        <Button
+          className="ms-auto h-7 w-7 shrink-0 gap-1.5 px-0 text-xs sm:w-auto sm:px-2"
+          onClick={() => {
+            editorRef.current?.focus();
+            editorRef.current?.insertMention(PROMPT_MENTION_ITEMS[0]);
+          }}
+          size="sm"
+          variant="outline"
+        >
+          <AtSignIcon className="size-3.5" />
+          <span className="sr-only sm:not-sr-only">Try @Spec</span>
+        </Button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
+      <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
         <ol
-          className="flex flex-col gap-3 text-sm"
+          className="mt-auto flex flex-col gap-3 text-sm"
           data-slot="chat-messages"
           ref={listRef}
         >
@@ -415,91 +438,126 @@ function PromptEditorPanel({
               .map((part) => (part.type === 'text' ? part.text : ''))
               .join('');
 
+            if (message.role === 'user') {
+              const sentParts = modelParts[message.id];
+
+              return (
+                <li
+                  className={`${USER_BUBBLE_CLASS} flex flex-col gap-1.5`}
+                  data-role="user"
+                  data-slot="chat-message"
+                  key={message.id}
+                >
+                  {sentParts ? (
+                    sentParts.map((part, index) => {
+                      if (part.type === 'text') {
+                        const parsed = parsePromptMessage(part.text);
+                        const cites = parsed.flatMap((segment) =>
+                          segment.type === 'cite' ? [segment.cite] : []
+                        );
+                        const modelText = parsed
+                          .flatMap((segment) =>
+                            segment.type === 'cite'
+                              ? []
+                              : [
+                                  segment.type === 'mention'
+                                    ? formatPromptMention(segment)
+                                    : segment.text,
+                                ]
+                          )
+                          .join('')
+                          .trimStart();
+
+                        return (
+                          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
+                          <div key={index}>
+                            {cites.map((cite, citeIndex) => (
+                              <PromptCiteEmbed
+                                cite={cite}
+                                key={`${cite.sourceId}-${citeIndex}`}
+                                onJump={jumpToCite}
+                              />
+                            ))}
+                            <p
+                              className="whitespace-pre-wrap"
+                              data-slot="model-part"
+                              data-type="text"
+                            >
+                              {modelText}
+                            </p>
+                          </div>
+                        );
+                      }
+                      if (part.type !== 'file') return null;
+
+                      return (
+                        <div
+                          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
+                          key={index}
+                          className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground"
+                          data-filename={part.filename}
+                          data-slot="model-part"
+                          data-type="file"
+                        >
+                          <FileTextIcon className="size-4 shrink-0" />
+                          <span className="shrink-0">{part.filename}</span>
+                          <span
+                            className="truncate"
+                            data-slot="model-part-data"
+                          >
+                            {formatFilePartData(part.data)}
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <p className="whitespace-pre-wrap">
+                      {keyedParts(reply).map(({ key, part }) =>
+                        part.type === 'mention' ? (
+                          <MessageChip
+                            chipRef={part.ref}
+                            key={key}
+                            label={part.label}
+                          />
+                        ) : (
+                          <React.Fragment key={key}>
+                            {part.type === 'cite'
+                              ? (part.cite.comment ?? part.cite.text)
+                              : part.text}
+                          </React.Fragment>
+                        )
+                      )}
+                    </p>
+                  )}
+                </li>
+              );
+            }
+
             return (
               <li
-                className="group/cite-source relative flex flex-col gap-1.5 rounded-xl border bg-background p-3 shadow-xs"
+                className="group/cite-source flex gap-2.5"
                 data-role={message.role}
                 data-slot="chat-message"
                 key={message.id}
               >
-                {message.role === 'user' ? (
-                  modelParts[message.id]?.map((part, index) => {
-                    if (part.type === 'text') {
-                      const parsed = parsePromptMessage(part.text);
-                      const cites = parsed.flatMap((segment) =>
-                        segment.type === 'cite' ? [segment.cite] : []
-                      );
-                      const modelText = parsed
-                        .flatMap((segment) =>
-                          segment.type === 'cite'
-                            ? []
-                            : [
-                                segment.type === 'mention'
-                                  ? formatPromptMention(segment)
-                                  : segment.text,
-                              ]
-                        )
-                        .join('')
-                        .trimStart();
-
-                      return (
-                        // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
-                        <div key={index}>
-                          {cites.map((cite, citeIndex) => (
-                            <PromptCiteEmbed
-                              cite={cite}
-                              key={`${cite.sourceId}-${citeIndex}`}
-                              onJump={jumpToCite}
-                            />
-                          ))}
-                          <p
-                            className="whitespace-pre-wrap"
-                            data-slot="model-part"
-                            data-type="text"
-                          >
-                            {modelText}
-                          </p>
-                        </div>
-                      );
-                    }
-                    if (part.type !== 'file') return null;
-
-                    return (
-                      <div
-                        // oxlint-disable-next-line react-doctor/no-array-index-as-key -- A sent message's parts never change.
-                        key={index}
-                        className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground"
-                        data-filename={part.filename}
-                        data-slot="model-part"
-                        data-type="file"
-                      >
-                        <FileTextIcon className="size-4 shrink-0" />
-                        <span className="shrink-0">{part.filename}</span>
-                        <span className="truncate" data-slot="model-part-data">
-                          {formatFilePartData(part.data)}
-                        </span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <>
-                    <p
-                      className="pe-6 whitespace-pre-wrap"
-                      data-cite-kind="assistant"
-                      data-cite-source={message.id}
-                    >
-                      {reply}
-                    </p>
-                    {!(queue.busy && message.id === messages.at(-1)?.id) && (
-                      <PromptCiteReplyButton
-                        className="absolute top-2 right-2"
-                        onCite={(cite) => editorRef.current?.cite(cite)}
-                        sourceId={message.id}
-                        text={reply}
-                      />
-                    )}
-                  </>
-                )}
+                <AgentAvatar />
+                <div className="relative min-w-0 flex-1 rounded-xl border bg-background p-3 leading-6 shadow-xs">
+                  <p
+                    className="pe-6 whitespace-pre-wrap"
+                    data-cite-kind="assistant"
+                    data-cite-source={message.id}
+                  >
+                    {reply}
+                  </p>
+                  {!(queue.busy && message.id === messages.at(-1)?.id) && (
+                    <PromptCiteReplyButton
+                      className="absolute top-2 right-2"
+                      onCite={(cite) => editorRef.current?.cite(cite)}
+                      sourceId={message.id}
+                      text={reply}
+                    />
+                  )}
+                </div>
               </li>
             );
           })}
@@ -571,17 +629,19 @@ function PromptEditorPanel({
             ref={editorRef}
             value={text}
           />
-          <InputGroupAddon align="block-end">
+          <InputGroupAddon align="block-end" className="gap-2 pt-1 pb-2">
             <InputGroupButton
-              aria-label="Attach files"
-              className="rounded-full"
+              className="text-muted-foreground"
               onClick={() => inputRef.current?.click()}
-              size="icon-sm"
-              variant="outline"
             >
               <PlusIcon />
+              Attach files
             </InputGroupButton>
-            <PromptComposerActions onStop={() => void stop()} queue={queue} />
+            <PromptComposerActions
+              labeled
+              onStop={() => void stop()}
+              queue={queue}
+            />
           </InputGroupAddon>
         </InputGroup>
       </form>
@@ -599,13 +659,13 @@ export default function ContextChipsHost({
   const modeSwitcher = (
     <div
       aria-label="Composer mode"
-      className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5"
+      className="inline-flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5"
       role="tablist"
     >
       {COMPOSER_MODES.map((item) => (
         <button
           aria-selected={mode === item.id}
-          className="h-6 shrink-0 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs"
+          className="h-6 shrink-0 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-xs sm:px-2"
           data-composer-mode={item.id}
           key={item.id}
           onClick={() => setMode(item.id)}
@@ -623,10 +683,12 @@ export default function ContextChipsHost({
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-3 sm:p-4">
+    <div className="mx-auto flex w-full max-w-3xl flex-col p-3 in-data-[block-preview]:h-full in-data-[block-preview]:max-w-5xl sm:p-4">
       <div
-        className="flex h-[min(524px,calc(100dvh-1.5rem))] min-h-[460px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs"
-        data-slot="context-chips-demo"
+        className="flex h-[min(560px,calc(100dvh-1.5rem))] min-h-[460px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0"
+        data-slot={
+          mode === 'skills' ? 'agent-composer-demo' : 'context-chips-demo'
+        }
       >
         {mode === 'skills' ? (
           <AgentComposerPanel modeSwitcher={modeSwitcher} />

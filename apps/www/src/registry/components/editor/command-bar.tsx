@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeftIcon } from 'lucide-react';
+import { ArrowLeftIcon, CheckIcon } from 'lucide-react';
 import { type Anchor, IS_APPLE, type Range } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
@@ -107,6 +107,7 @@ const EMPTY_BAR_ITEMS: readonly MentionSourceItem[] = [];
  * replacement for `<Command>` so command navigation never hijacks form input keys.
  */
 export function CommandBar({
+  attachedRefs,
   commands = EMPTY_BAR_COMMANDS,
   description = 'Search commands and context items',
   items = EMPTY_BAR_ITEMS,
@@ -117,6 +118,8 @@ export function CommandBar({
   onOpenChange,
   onSelectItem,
 }: {
+  /** Refs already attached to the draft; their items show an `Attached` badge. */
+  attachedRefs?: ReadonlySet<string>;
   commands?: readonly CommandBarAction[];
   description?: string;
   /** Optional `@` context items offered for quick attachment from the palette. */
@@ -323,6 +326,15 @@ export function CommandBar({
                             </div>
                           ) : null}
                         </div>
+                        {attachedRefs?.has(item.ref) ? (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-xs leading-none font-medium text-primary"
+                            data-slot="command-attached"
+                          >
+                            <CheckIcon className="size-3 text-primary" />
+                            Attached
+                          </span>
+                        ) : null}
                         {item.group ? (
                           <CommandShortcut>{item.group}</CommandShortcut>
                         ) : null}

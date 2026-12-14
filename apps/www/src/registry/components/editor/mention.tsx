@@ -178,6 +178,9 @@ function registerMentionPreview(
 
 export function MentionElement(
   props: EditorElementProps<typeof MentionPlugin> & {
+    className?: string;
+    /** Leading icon rendered inside the chip, before the prefix. */
+    icon?: React.ReactNode;
     /** Optional async preview loader with abort and stale-result protection. */
     loadPreview?: (
       element: MentionPreviewElement,
@@ -191,8 +194,15 @@ export function MentionElement(
     ) => React.ReactNode;
   }
 ) {
-  const { element, loadPreview, prefix, renderPreview, ...elementProps } =
-    props;
+  const {
+    className,
+    element,
+    icon,
+    loadPreview,
+    prefix,
+    renderPreview,
+    ...elementProps
+  } = props;
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const mounted = useMounted();
@@ -317,6 +327,15 @@ export function MentionElement(
     };
   }, [asyncKey, element.label, element.ref, previewOpen]);
 
+  const iconNode = icon ? (
+    <span
+      aria-hidden
+      className="me-1 inline-flex align-[-0.125em] text-muted-foreground [&>svg]:size-3"
+    >
+      {icon}
+    </span>
+  ) : null;
+
   const chip = (
     <EditorElement
       {...elementProps}
@@ -331,7 +350,8 @@ export function MentionElement(
         leaf.italic === true && 'italic',
         hasUnderline && hasStrikethrough
           ? '[text-decoration-line:underline_line-through]'
-          : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through')
+          : cn(hasUnderline && 'underline', hasStrikethrough && 'line-through'),
+        className
       )}
       attributes={{
         ...props.attributes,
@@ -361,12 +381,14 @@ export function MentionElement(
         // Mac OS IME https://github.com/ianstormtaylor/slate/issues/3490
         <>
           {props.children}
+          {iconNode}
           {prefix}
           {label}
         </>
       ) : (
         // Others like Android https://github.com/ianstormtaylor/slate/pull/5360
         <>
+          {iconNode}
           {prefix}
           {label}
           {props.children}

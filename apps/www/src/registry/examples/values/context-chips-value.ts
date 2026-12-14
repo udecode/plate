@@ -76,7 +76,7 @@ await seen.add(event.id, { ttl: 3600 });`,
         group: 'Docs',
         label: 'Checkout API Spec',
         preview:
-          'Every POST must send an Idempotency-Key. Keys stay valid for 24 hours, and a repeated key returns the original response.',
+          "Every POST must send an Idempotency-Key. Keys stay valid for 72 hours to cover Stripe's 3-day retry window, and a repeated key returns the original response.",
         ref: 'doc:checkout-api-spec',
       },
       {
@@ -198,7 +198,7 @@ const FINDINGS: Record<string, readonly Finding[]> = {
   'doc:checkout-api-spec': [
     {
       severity: 'high',
-      text: 'The spec promises a 24-hour idempotency window. Raise the key TTL to 86,400 seconds to match it.',
+      text: 'The spec promises a 72-hour idempotency window. Raise the key TTL from 3,600 to 259,200 seconds to match it.',
     },
   ],
   'doc:incident-runbook': [
@@ -227,6 +227,26 @@ const FINDINGS: Record<string, readonly Finding[]> = {
 
 export const SEED_MESSAGES: readonly Message[] = [
   {
+    id: 'seed-user-runbook',
+    role: 'user',
+    text: `Check ${formatPromptMention({ label: 'Incident Runbook', ref: 'doc:incident-runbook' })} before we ship`,
+  },
+  {
+    findings: [
+      {
+        text: 'Pauses the webhook consumer before replaying failed events from Stripe.',
+      },
+      {
+        text: 'Verifies ledger totals before resuming traffic, though replay still depends on clearing cached event IDs first.',
+      },
+    ],
+    id: 'seed-assistant-runbook',
+    role: 'assistant',
+    sources: ['doc:incident-runbook'],
+    summary: 'The on-call recovery steps are short and mostly safe to run.',
+    title: 'Runbook check',
+  },
+  {
     id: 'seed-user',
     role: 'user',
     text: `Summarize ${formatPromptMention({ label: 'PR #418 · Webhook retries', ref: 'diff:pr-418' })}`,
@@ -246,6 +266,29 @@ export const SEED_MESSAGES: readonly Message[] = [
     sources: ['diff:pr-418'],
     summary: 'This PR makes the billing webhook safe to retry.',
     title: 'Summary',
+  },
+  {
+    id: 'seed-user-checkout',
+    role: 'user',
+    text: `Does ${formatPromptMention({ label: 'checkout-session.ts', ref: 'file:src/api/checkout-session.ts' })} retry the same way?`,
+  },
+  {
+    findings: [
+      {
+        text: 'Retries up to 3 times with exponential backoff: 500 ms, 1 s, then 2 s.',
+      },
+      {
+        text: 'Reuses one Idempotency-Key across attempts, so Stripe never creates a second session.',
+      },
+      {
+        text: 'Only a 409 triggers a retry, and a 409 means the key is still in use, so each retry hits the same conflict.',
+      },
+    ],
+    id: 'seed-assistant-checkout',
+    role: 'assistant',
+    sources: ['file:src/api/checkout-session.ts'],
+    summary: 'Checkout retries are bounded, but they retry the wrong status.',
+    title: 'Checkout retries',
   },
 ];
 
@@ -276,7 +319,7 @@ export const draftSourcesLabel = (draft: string) => {
   return count > 0 ? countSources(count) : null;
 };
 
-const mentionRefs = (text: string) => [
+export const mentionRefs = (text: string) => [
   ...new Set(
     parsePromptMessage(text).flatMap((part) =>
       part.type === 'mention' ? [part.ref] : []
@@ -313,13 +356,20 @@ const joinLabels = (labels: readonly string[]) =>
     ? (labels[0] ?? '')
     : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`;
 
+const SEVERITY_ORDER: readonly Severity[] = ['high', 'medium', 'low'];
+
+const severityRank = (severity?: Severity) =>
+  severity ? SEVERITY_ORDER.indexOf(severity) : SEVERITY_ORDER.length;
+
 const composeReply = (
   text: string,
   command: ActiveCommand | null
 ): AssistantMessage => {
   const refs = mentionRefs(text);
   const labels = refs.map((ref) => contextItem(ref)?.label ?? ref);
-  const findings = refs.flatMap((ref) => FINDINGS[ref] ?? []);
+  const findings = refs
+    .flatMap((ref) => FINDINGS[ref] ?? [])
+    .toSorted((a, b) => severityRank(a.severity) - severityRank(b.severity));
   const subject = labels.length > 0 ? joinLabels(labels) : 'this release';
   const summarize = command?.name === 'summarize';
 

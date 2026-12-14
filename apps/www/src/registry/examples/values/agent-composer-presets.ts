@@ -156,7 +156,7 @@ export const PROMPT_SLOTS: readonly PromptSlotSpec[] = [
   { label: 'Audience', name: 'audience', placeholder: 'on-call team' },
 ];
 
-export const STARTER_PROMPT = `**Review** ${formatPromptMention({ label: 'pr:418', ref: 'pr:418' })} for {{scope}} in \`worker.ts\` and explain it for {{audience}}`;
+export const STARTER_PROMPT = `Review ${formatPromptMention({ label: 'pr:418', ref: 'pr:418' })} for {{scope}} in ${formatPromptMention({ label: 'worker.ts', ref: 'file:src/queue/worker.ts' })} and explain it for {{audience}}`;
 
 export const SIMULATED_PROMPT = `Check ${formatPromptMention({ label: 'issue:205', ref: 'issue:205' })} against the retry changes and list likely causes`;
 
@@ -194,6 +194,20 @@ export const PASTE_SAMPLE = `[12:04:11] worker started pid=4182 queue=emails
 
 export const SEED_MESSAGES: readonly ChatMessage[] = [
   {
+    id: 'seed-user-auth',
+    role: 'user',
+    text: `Check whether ${formatPromptMention({ label: 'Auth flow', ref: 'doc:auth-flow' })} shares the same SMTP queue`,
+  },
+  {
+    id: 'seed-agent-auth',
+    points: [
+      'Password-reset and login-link emails enqueue onto the same emails worker.',
+      'An upstream timeout storm stalls auth mail right behind bulk notifications.',
+    ],
+    role: 'assistant',
+    title: 'Auth mail shares the queue',
+  },
+  {
     id: 'seed-user',
     role: 'user',
     text: `Why does ${formatPromptMention({ label: 'worker.ts', ref: 'file:src/queue/worker.ts' })} retry instantly after a timeout?`,
@@ -206,6 +220,35 @@ export const SEED_MESSAGES: readonly ChatMessage[] = [
     ],
     role: 'assistant',
     title: 'Retries skip the backoff helper',
+  },
+  {
+    id: 'seed-user-runbook',
+    role: 'user',
+    text: `Does the ${formatPromptMention({ label: 'Queue runbook', ref: 'doc:queue-runbook' })} cover jobs that land in dead letter?`,
+  },
+  {
+    id: 'seed-agent-runbook',
+    points: [
+      'It covers draining the queue, but not replaying dead-lettered jobs.',
+      'No alert fires when a job runs out of retries, so on-call finds out from users.',
+    ],
+    role: 'assistant',
+    title: 'The runbook stops at the retry budget',
+  },
+  {
+    id: 'seed-user-backoff',
+    role: 'user',
+    text: `Wire ${formatPromptMention({ label: 'backoff.ts', ref: 'file:src/queue/backoff.ts' })} into the worker`,
+  },
+  {
+    id: 'seed-agent-backoff',
+    points: [
+      'The catch block now waits for nextDelay(attempt) before re-enqueueing.',
+      'Delays double from 200ms to 800ms, matching the pasted worker log.',
+      'Jobs that exhaust the retry budget still move to dead letter.',
+    ],
+    role: 'assistant',
+    title: 'Backoff wired in',
   },
 ];
 

@@ -482,12 +482,15 @@ export function PromptQueueRail({
 export function PromptComposerActions({
   canSend,
   className,
+  labeled,
   queue,
   onStop,
 }: {
   /** Whether Send is enabled while idle. Defaults to a non-empty draft. */
   canSend?: boolean;
   className?: string;
+  /** Renders the submit button as a text pill (`Send`, `Queue`, `Save`) instead of an icon. */
+  labeled?: boolean;
   queue: {
     busy: boolean;
     cancelEdit: () => void;
@@ -554,14 +557,30 @@ export function PromptComposerActions({
           aria-label={
             editing ? 'Save queued message' : busy ? 'Queue message' : 'Send'
           }
-          className="rounded-full"
+          className={cn('rounded-full', labeled && 'h-7 shrink-0 ps-3 pe-2.5')}
           disabled={!editing && !busy && !sendEnabled}
-          size="icon-sm"
+          size={labeled ? 'sm' : 'icon-sm'}
           title={editing ? undefined : busy ? 'Queue message (↵)' : undefined}
           type="submit"
           variant="default"
         >
-          {editing ? <CheckIcon /> : busy ? <ListPlusIcon /> : <ArrowUpIcon />}
+          {labeled ? (editing ? 'Save' : busy ? 'Queue' : 'Send') : null}
+          {editing ? (
+            <CheckIcon
+              aria-hidden
+              className={labeled ? 'size-3.5' : undefined}
+            />
+          ) : busy ? (
+            <ListPlusIcon
+              aria-hidden
+              className={labeled ? 'size-3.5' : undefined}
+            />
+          ) : (
+            <ArrowUpIcon
+              aria-hidden
+              className={labeled ? 'size-3.5' : undefined}
+            />
+          )}
         </InputGroupButton>
       )}
     </div>

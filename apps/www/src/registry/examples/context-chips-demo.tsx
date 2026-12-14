@@ -1,5 +1,6 @@
 'use client';
 
+import { cn } from 'cn';
 import {
   ArrowUpIcon,
   CheckCheckIcon,
@@ -28,6 +29,7 @@ import {
 } from '@/registry/components/editor/prompt-editor';
 
 import {
+  type ActiveCommand,
   activeCommandFor,
   AGENT_COMMANDS,
   ALL_CONTEXT_ITEMS,
@@ -40,6 +42,7 @@ import {
   INITIAL_DRAFT,
   keyedPromptParts,
   type Message,
+  mentionRefs,
   mentionToken,
   SEED_MESSAGES,
   submitLabel,
@@ -61,9 +64,48 @@ const CONTEXT_SOURCES = CONTEXT_GROUPS.map((group) => ({
 function ContextChip({ refId }: { refId: string }) {
   const item = contextItem(refId);
   return (
-    <span className="mx-0.5 inline-flex items-center gap-1 rounded-md border bg-background px-1.5 py-px align-baseline text-[13px] font-medium text-foreground shadow-xs [&>svg]:size-3 [&>svg]:text-muted-foreground">
-      {groupIcon(item?.group)}
-      {item?.label ?? refId}
+    <span className="inline-block rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 align-baseline text-[13px] font-medium text-foreground shadow-2xs">
+      <span
+        aria-hidden
+        className="me-1 inline-flex align-[-0.125em] text-muted-foreground [&>svg]:size-3"
+      >
+        {groupIcon(item?.group)}
+      </span>
+      @{item?.label ?? refId}
+    </span>
+  );
+}
+
+function CommandPill({
+  className,
+  command,
+  onRemove,
+}: {
+  className?: string;
+  command: ActiveCommand;
+  onRemove?: () => void;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-6 items-center gap-1.5 rounded-md bg-primary/10 ps-2 text-xs leading-none font-medium text-primary',
+        onRemove ? 'pe-1' : 'pe-2',
+        className
+      )}
+      data-slot="command-pill"
+    >
+      /{command.name}
+      <span className="text-primary/70">· {command.detail}</span>
+      {onRemove && (
+        <button
+          aria-label={`Remove /${command.name}`}
+          className="inline-flex size-4 items-center justify-center rounded-sm hover:bg-primary/15"
+          onClick={onRemove}
+          type="button"
+        >
+          <XIcon className="size-3" />
+        </button>
+      )}
     </span>
   );
 }
@@ -79,9 +121,10 @@ function MessageView({ message }: { message: Message }) {
     return (
       <div className="max-w-[85%] self-end rounded-2xl rounded-ee-sm border bg-background px-3.5 py-1.5 text-sm leading-6 shadow-xs">
         {message.command && (
-          <span className="me-1 font-medium text-primary">
-            /{message.command.name}
-          </span>
+          <CommandPill
+            className="me-1.5 align-[-0.3em]"
+            command={message.command}
+          />
         )}
         {keyedPromptParts(message.text).map((item) =>
           'ref' in item ? (
@@ -139,7 +182,7 @@ export default function ContextChipsDemo({
   const [command, setCommand] = React.useState(INITIAL_COMMAND);
   const [messages, setMessages] = React.useState(SEED_MESSAGES);
   const [thinking, setThinking] = React.useState<string | null>(null);
-  const [barOpen, setBarOpen] = React.useState(false);
+  const [barMode, setBarMode] = React.useState<'all' | 'context' | null>(null);
   const promptRef = React.useRef<{ focus: () => void }>(null);
   const timerRef = React.useRef<number | undefined>(undefined);
 
@@ -182,12 +225,12 @@ export default function ContextChipsDemo({
   };
 
   return (
-    <div className="mx-auto max-w-3xl p-3 sm:p-4">
+    <div className="mx-auto flex w-full max-w-3xl flex-col p-3 in-data-[block-preview]:h-full in-data-[block-preview]:max-w-5xl sm:p-4">
       <div
-        className="flex h-[min(524px,calc(100dvh-1.5rem))] min-h-[460px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs"
+        className="flex h-[min(560px,calc(100dvh-1.5rem))] min-h-[460px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0"
         data-slot="context-chips-demo"
       >
-        <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
+        <header className="flex min-h-11 shrink-0 items-center gap-2 border-b bg-muted/30 px-3 py-1.5">
           {headerStart ?? (
             <span className="shrink-0 text-sm font-semibold">
               Release review
@@ -200,19 +243,21 @@ export default function ContextChipsDemo({
             <span className="truncate">feat/stripe-idempotency</span>
           </span>
           <Button
-            className="ms-auto h-7 gap-1.5 px-2 text-muted-foreground"
-            onClick={() => setBarOpen(true)}
+            className="ms-auto h-7 w-7 shrink-0 gap-1.5 px-0 text-muted-foreground sm:w-auto sm:px-2"
+            onClick={() => setBarMode('all')}
             size="sm"
             variant="outline"
           >
             <SearchIcon className="size-3.5" />
             <span className="sr-only text-xs sm:not-sr-only">Commands</span>
-            <kbd className="rounded border px-1 font-sans text-[10px]">⌘K</kbd>
+            <kbd className="hidden rounded border px-1 font-sans text-[10px] sm:inline-block">
+              ⌘K
+            </kbd>
           </Button>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto bg-muted/20 px-3 py-3.5 sm:px-5">
-          <div className="mb-auto flex flex-col gap-3">
+          <div className="mt-auto flex flex-col gap-3">
             {messages.map((message) => (
               <MessageView key={message.id} message={message} />
             ))}
@@ -229,21 +274,10 @@ export default function ContextChipsDemo({
           <InputGroup className="bg-background">
             {command && (
               <InputGroupAddon align="block-start" className="pt-2 pb-0">
-                <span
-                  className="inline-flex h-6 items-center gap-1.5 rounded-md bg-primary/10 ps-2 pe-1 text-xs font-medium text-primary"
-                  data-slot="command-pill"
-                >
-                  /{command.name}
-                  <span className="text-primary/70">· {command.detail}</span>
-                  <button
-                    aria-label={`Remove /${command.name}`}
-                    className="inline-flex size-4 items-center justify-center rounded-sm hover:bg-primary/15"
-                    onClick={() => setCommand(null)}
-                    type="button"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                </span>
+                <CommandPill
+                  command={command}
+                  onRemove={() => setCommand(null)}
+                />
               </InputGroupAddon>
             )}
             <PromptEditor
@@ -259,7 +293,7 @@ export default function ContextChipsDemo({
             <InputGroupAddon align="block-end" className="gap-2 pt-1 pb-2">
               <InputGroupButton
                 className="text-muted-foreground"
-                onClick={() => setBarOpen(true)}
+                onClick={() => setBarMode('context')}
               >
                 <PlusIcon />
                 Add context
@@ -283,15 +317,25 @@ export default function ContextChipsDemo({
       </div>
 
       <CommandBar
-        commands={promptCommands.map(({ name, ...spec }) => ({
-          ...spec,
-          id: name,
-          onRun: (args) => run(name, args),
-        }))}
+        attachedRefs={new Set(mentionRefs(draft))}
+        commands={
+          barMode === 'context'
+            ? []
+            : promptCommands.map(({ name, ...spec }) => ({
+                ...spec,
+                id: name,
+                onRun: (args) => run(name, args),
+              }))
+        }
         items={ALL_CONTEXT_ITEMS}
-        onOpenChange={setBarOpen}
+        onOpenChange={(open) => setBarMode(open ? (barMode ?? 'all') : null)}
         onSelectItem={(item) => attach(mentionToken(item))}
-        open={barOpen}
+        open={barMode !== null}
+        placeholder={
+          barMode === 'context'
+            ? 'Attach a file, diff, doc, or person…'
+            : undefined
+        }
       />
     </div>
   );
