@@ -26,6 +26,16 @@ export {
   WorkspaceRoomEventsBridge,
 } from './editor-bridge';
 export {
+  useWorkspaceHomeHub,
+  type UseWorkspaceHomeHubOptions,
+  type UseWorkspaceHomeHubResult,
+  useWorkspaceHomeViewMode,
+  type UseWorkspaceHomeViewModeOptions,
+  type UseWorkspaceHomeViewModeResult,
+  type WorkspaceHomePinnedSection,
+  type WorkspaceHomeTabKeyEvent,
+} from './home-hub';
+export {
   useWorkspaceHoverPeek,
   type UseWorkspaceHoverPeekOptions,
   type UseWorkspaceHoverPeekResult,
@@ -47,6 +57,14 @@ export {
   type UseWorkspaceTreeDndResult,
   type WorkspaceTreeDndAttributes,
 } from './sidebar-tree';
+export {
+  useWorkspaceDefaultTemplate,
+  type UseWorkspaceDefaultTemplateOptions,
+  type UseWorkspaceDefaultTemplateResult,
+  useWorkspaceTemplateGallery,
+  type UseWorkspaceTemplateGalleryOptions,
+  type UseWorkspaceTemplateGalleryResult,
+} from './template-gallery';
 export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
