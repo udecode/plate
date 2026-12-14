@@ -53,6 +53,22 @@ const urlChangeClassName = [
   '[&_[data-editor-authored-url-before][data-editor-authored-url-after]]:after:content-[attr(data-editor-authored-url-before)_"_→_"_attr(data-editor-authored-url-after)]',
 ].join(' ');
 
+// Keep diff-colors token reads inside diff so live-block never depends on diff-colors.
+const liveBlockDiffClassName = [
+  '[&_[data-slot=live-block][data-diff-tone=delete]]:border-editor-delete/45',
+  '[&_[data-slot=live-block][data-diff-tone=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_3%,var(--card))]',
+  '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-bar]]:bg-editor-delete',
+  '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-dot]]:bg-editor-delete',
+  '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-header]]:border-editor-delete/25',
+  '[&_[data-slot=live-block][data-diff-tone=delete]_[data-slot=live-block-diff-header]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_8%,transparent)]',
+  '[&_[data-slot=live-block][data-diff-tone=insert]]:border-editor-insert/45',
+  '[&_[data-slot=live-block][data-diff-tone=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_3%,var(--card))]',
+  '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-bar]]:bg-editor-insert',
+  '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-dot]]:bg-editor-insert',
+  '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-header]]:border-editor-insert/25',
+  '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-header]]:bg-[color-mix(in_oklab,var(--editor-insert)_8%,transparent)]',
+].join(' ');
+
 export const inlineDiffClassName = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-editor-insert/22',
@@ -156,6 +172,7 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-900',
   'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:bg-amber-950/70',
   'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-200',
+  liveBlockDiffClassName,
   urlChangeClassName,
 ].join(' ');
 
@@ -217,6 +234,7 @@ const splitDiffVoidClassName = [
   '[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-emerald-900',
   'dark:[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:bg-emerald-950/70',
   'dark:[&_[data-diff-side=after][data-diff-block-kind][data-editor-void=true]:not([data-editor-inline]):not(:has([data-slot=live-block]))]:before:text-emerald-200',
+  liveBlockDiffClassName,
 ].join(' ');
 
 const activeHunkClassName = [

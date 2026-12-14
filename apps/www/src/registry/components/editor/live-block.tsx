@@ -1622,11 +1622,10 @@ const LIVE_BLOCK_DIFF_TONES = {
   delete: {
     badge:
       'border-rose-600/35 bg-rose-50/95 text-rose-900 dark:border-rose-500/35 dark:bg-rose-950/75 dark:text-rose-200',
-    bar: 'bg-editor-delete',
-    card: 'border-editor-delete/45 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_3%,var(--card))]',
-    dot: 'bg-editor-delete',
-    header:
-      'border-editor-delete/25 bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_8%,transparent)]',
+    bar: 'bg-rose-600',
+    card: 'border-rose-600/45 bg-rose-500/[0.03]',
+    dot: 'bg-rose-600',
+    header: 'border-rose-600/25 bg-rose-500/[0.08]',
   },
   edit: {
     badge:
@@ -1639,11 +1638,10 @@ const LIVE_BLOCK_DIFF_TONES = {
   insert: {
     badge:
       'border-emerald-600/35 bg-emerald-50/95 text-emerald-900 dark:border-emerald-500/35 dark:bg-emerald-950/75 dark:text-emerald-200',
-    bar: 'bg-editor-insert',
-    card: 'border-editor-insert/45 bg-[color-mix(in_oklab,var(--editor-insert)_3%,var(--card))]',
-    dot: 'bg-editor-insert',
-    header:
-      'border-editor-insert/25 bg-[color-mix(in_oklab,var(--editor-insert)_8%,transparent)]',
+    bar: 'bg-emerald-600',
+    card: 'border-emerald-600/45 bg-emerald-500/[0.03]',
+    dot: 'bg-emerald-600',
+    header: 'border-emerald-600/25 bg-emerald-500/[0.08]',
   },
 } as const;
 
@@ -1788,19 +1786,18 @@ export function LiveBlockElement(
     rawDiffSide === 'before' || rawDiffSide === 'after' ? rawDiffSide : null;
   const inDiffView =
     attrs['data-diff-view'] === 'true' || diffChangeKind !== null;
-  const diffTone = diffChangeKind
-    ? LIVE_BLOCK_DIFF_TONES[
-        diffChangeKind === 'insert'
-          ? 'insert'
-          : diffChangeKind === 'delete'
-            ? 'delete'
-            : diffSide === 'before'
-              ? 'delete'
-              : diffSide === 'after'
-                ? 'insert'
-                : 'edit'
-      ]
+  const diffToneKey = diffChangeKind
+    ? diffChangeKind === 'insert'
+      ? 'insert'
+      : diffChangeKind === 'delete'
+        ? 'delete'
+        : diffSide === 'before'
+          ? 'delete'
+          : diffSide === 'after'
+            ? 'insert'
+            : 'edit'
     : null;
+  const diffTone = diffToneKey ? LIVE_BLOCK_DIFF_TONES[diffToneKey] : null;
   const headerMetaTextClass = diffTone
     ? 'text-foreground/80'
     : 'text-muted-foreground';
@@ -1829,6 +1826,7 @@ export function LiveBlockElement(
         )}
         contentEditable={false}
         data-diff-change-kind={diffChangeKind ?? undefined}
+        data-diff-tone={diffToneKey ?? undefined}
         data-live-block-id={blockId || undefined}
         data-live-block-mode={stateMode}
         data-slot="live-block"
@@ -1849,6 +1847,7 @@ export function LiveBlockElement(
             'flex flex-col gap-0.5 border-b px-3 py-2.5 sm:px-4',
             diffTone?.header
           )}
+          data-slot="live-block-diff-header"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0 truncate text-sm font-semibold">
@@ -2036,6 +2035,7 @@ export function LiveBlockElement(
                 <span
                   aria-hidden="true"
                   className={cn('size-1.5 shrink-0 rounded-full', diffTone.dot)}
+                  data-slot="live-block-diff-dot"
                 />
                 {diffLabel}
               </span>
