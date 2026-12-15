@@ -17,7 +17,10 @@ import {
   FixedToolbarButtons,
   FixedToolbarPlugin,
 } from '@/registry/components/editor/fixed-toolbar-buttons';
-import { ImportToolbarButton } from '@/registry/components/editor/import-toolbar-button';
+import {
+  ImportDropzone,
+  ImportToolbarButton,
+} from '@/registry/components/editor/import-toolbar-button';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
@@ -140,19 +143,25 @@ function ExportEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <EditorFrame className="h-[650px]">
-        <FixedToolbar>
-          <FixedToolbarButtons>
-            <ToolbarGroup>
-              <ExportToolbarButton />
-              <ImportToolbarButton onImport={setEditor} plugins={ExportKit} />
-            </ToolbarGroup>
-          </FixedToolbarButtons>
-        </FixedToolbar>
-        <EditorContainer>
-          <Editor />
-        </EditorContainer>
-      </EditorFrame>
+      <ImportDropzone
+        className="h-[650px]"
+        onImport={setEditor}
+        plugins={ExportKit}
+      >
+        <EditorFrame className="h-full">
+          <FixedToolbar>
+            <FixedToolbarButtons>
+              <ToolbarGroup>
+                <ExportToolbarButton />
+                <ImportToolbarButton />
+              </ToolbarGroup>
+            </FixedToolbarButtons>
+          </FixedToolbar>
+          <EditorContainer>
+            <Editor />
+          </EditorContainer>
+        </EditorFrame>
+      </ImportDropzone>
     </EditorRoot>
   );
 }

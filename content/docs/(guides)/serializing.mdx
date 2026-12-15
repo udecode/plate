@@ -16,6 +16,7 @@ Use a format parser or serializer when content crosses an application boundary.
 | Convert semantic HTML | `platejs/html`; Node parsing uses `platejs/html/server` |
 | Convert Markdown | `platejs/markdown` |
 | Import or export Word | `platejs/docx/import` and `platejs/docx/export` |
+| Migrate workspace archives (Notion, Obsidian, Logseq, Evernote, Confluence, DOCX) | `platejs/workspace/migrator` |
 | Render component-styled HTML | `platejs/static` |
 | Exchange browser clipboard MIME payloads | `DataTransferFormat` through `platejs/dom` |
 
@@ -272,4 +273,4 @@ named roots and metadata. Do not invent a destination during detached parsing.
 
 ## Pro and Business
 
-Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake, [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for diff-minimal GitHub and GitLab `.md`/`.mdx` sync, [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, per-page `.md`, CSS `@page`, and Typst PDF publishing, and [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for multi-format clean audience exports across DOCX, HTML, Markdown, plain text, and JSON. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for signed `pcr1.` comparison receipts and pre-merge secret/redaction gates, [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted compliance PDFs with forensic watermarks and signed SHA-256 attestations, and `plate verify` CI probes. See [Pricing](/pricing).
+Plate Pro ships [`@plate-pro/legal-redlines`](/docs/pro/slices/legal-redlines) for Word `.docx` tracked-change intake and multi-format clean audience exports (DOCX, HTML, Markdown, plain text, and JSON), [`@plate-pro/connectors`](/docs/pro/slices/connectors) for API-backed Notion, Confluence, GitBook, and Mintlify batch workspace migrations on Cloudflare Workers/D1/R2, [`@plate-pro/vault-git`](/docs/pro/slices/vault-git) for diff-minimal GitHub and GitLab `.md`/`.mdx` sync, and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, per-page `.md`, CSS `@page`, and Typst PDF publishing. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for signed `pcr1.` comparison receipts and pre-merge secret/redaction gates, [`@plate-business/compliance-pdf`](/docs/business/compliance-pdf) for zero-network AST-redacted compliance PDFs with forensic watermarks and signed SHA-256 attestations, and `plate verify` CI probes. See [Pricing](/pricing).

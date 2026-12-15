@@ -56,8 +56,7 @@ export function isDangerousCsvFormulaCell(raw: string): boolean {
   return false;
 }
 
-/** Evaluates sanitize csv export cell in the workspace migrator and CloudSafe import engine. */
-export function sanitizeCsvExportCell(raw: string): string {
+function sanitizeCsvExportCell(raw: string): string {
   if (stripLeadingZeroWidthAndControls(raw).length === 0) return raw;
   return hasDangerousCsvFormulaLead(raw, { skipBidiAndZeroWidth: true })
     ? `'${raw}`

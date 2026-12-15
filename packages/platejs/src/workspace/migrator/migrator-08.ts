@@ -305,27 +305,11 @@ export async function extractDocxEntries(
       if (
         partPath.includes('vbaproject') ||
         partPath.includes('vbadata') ||
-        partPath.includes('word/activex/')
+        partPath.startsWith('activex/') ||
+        partPath.includes('/activex/')
       ) {
         hasMacroOrActiveX = true;
       }
-    }
-    if (hasMacroOrActiveX) {
-      quarantine.push({
-        action: 'quarantined',
-        category: 'macro-vba',
-        code: 'docx-vba-macro-quarantined',
-        count: 1,
-        sourcePath: entry.path,
-      });
-      ledger.push({
-        category: 'security',
-        code: 'docx-vba-macro-quarantined',
-        detail:
-          'Quarantined VBA macro or ActiveX payload inside .docx package.',
-        severity: 'quarantined',
-        sourcePath: entry.path,
-      });
     }
 
     // 2. Scan ALL *.rels parts for external template/OLE injection & collect hyperlinks/images
@@ -372,7 +356,12 @@ export async function extractDocxEntries(
             const isExternal =
               (attrs.TargetMode ?? '').toLowerCase() === 'external';
 
-            if (relType.includes('vbaproject')) {
+            if (
+              relType.includes('vbaproject') ||
+              relType.includes('wordvbadata') ||
+              relType.includes('activex') ||
+              relType.endsWith('/control')
+            ) {
               hasMacroOrActiveX = true;
             }
             if (isExternal) {
@@ -401,6 +390,24 @@ export async function extractDocxEntries(
         },
         { limits, mode: 'docx' }
       );
+    }
+
+    if (hasMacroOrActiveX) {
+      quarantine.push({
+        action: 'quarantined',
+        category: 'macro-vba',
+        code: 'docx-vba-macro-quarantined',
+        count: 1,
+        sourcePath: entry.path,
+      });
+      ledger.push({
+        category: 'security',
+        code: 'docx-vba-macro-quarantined',
+        detail:
+          'Quarantined VBA macro or ActiveX payload inside .docx package.',
+        severity: 'quarantined',
+        sourcePath: entry.path,
+      });
     }
 
     if (blockedExternalRels > 0) {
@@ -528,12 +535,14 @@ export async function extractDocxEntries(
             currentRow = [];
           } else if (lt === 'w:tbl' && inTable) {
             inTable = false;
-            if (
-              currentTableRows.length >= 2 &&
-              currentTableRows[0].length >= 2
-            ) {
-              const headers = currentTableRows[0].map(
-                (h, idx) => h || `Col ${idx + 1}`
+            const colCount = currentTableRows.reduce(
+              (max, row) => Math.max(max, row.length),
+              0
+            );
+            if (currentTableRows.length >= 2 && colCount >= 2) {
+              const headers = Array.from(
+                { length: colCount },
+                (_, idx) => currentTableRows[0][idx] || `Col ${idx + 1}`
               );
               const tableRows: Array<Record<string, string>> = [];
               for (let r = 1; r < currentTableRows.length; r += 1) {
@@ -551,7 +560,6 @@ export async function extractDocxEntries(
                 rows: tableRows,
                 sourcePath: entry.path,
               });
-              // Also render Markdown table inline
               blocks.push(
                 [
                   `| ${headers.map(escapeMdTableCell).join(' | ')} |`,
@@ -564,6 +572,32 @@ export async function extractDocxEntries(
                     ),
                 ].join('\n')
               );
+            } else if (currentTableRows.length > 0 && colCount > 0) {
+              const nonEmptyRows = currentTableRows
+                .map((row) => row.map((cell) => cell.trim()))
+                .filter((row) => row.some((cell) => cell.length > 0));
+              if (nonEmptyRows.length > 0) {
+                if (colCount === 1 && nonEmptyRows.length === 1) {
+                  blocks.push(nonEmptyRows[0][0]);
+                } else {
+                  const headers = Array.from(
+                    { length: colCount },
+                    (_, idx) => nonEmptyRows[0][idx] || `Col ${idx + 1}`
+                  );
+                  blocks.push(
+                    [
+                      `| ${headers.map(escapeMdTableCell).join(' | ')} |`,
+                      `| ${headers.map(() => '---').join(' | ')} |`,
+                      ...nonEmptyRows
+                        .slice(1)
+                        .map(
+                          (r) =>
+                            `| ${headers.map((_, idx) => escapeMdTableCell(r[idx] ?? '')).join(' | ')} |`
+                        ),
+                    ].join('\n')
+                  );
+                }
+              }
             }
             currentTableRows = [];
           } else if (lt === 'w:p' && !inTable) {

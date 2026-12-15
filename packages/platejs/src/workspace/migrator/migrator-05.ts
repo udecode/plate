@@ -386,8 +386,7 @@ export function scanMigrationHtmlSafe(
 
 const SAFE_URL_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
 
-/** Evaluates normalize url for check in the workspace migrator and CloudSafe import engine. */
-export function normalizeUrlForCheck(rawUrl: string): string {
+function normalizeUrlForCheck(rawUrl: string): string {
   const decoded = decodeHtmlXmlEntities(rawUrl);
   return stripControlChars(decoded).replaceAll(' ', '').trim();
 }

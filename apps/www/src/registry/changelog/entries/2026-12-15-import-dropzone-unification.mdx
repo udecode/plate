@@ -1,0 +1,14 @@
+---
+id: 2026-12-15-import-dropzone-unification
+date: 2026-12-15
+status: draft
+kind: behavior
+summary: 'Unify canvas drag-and-drop import in ImportDropzone and remove duplicate DOCX drop logic from docx-demo'
+change: { 'type': 'source', 'date': '2026-12-15', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-15-import-toolbar-unify-canvas-drag-drop-0b1e64cb","kind":"behavior","migrationNotes":[]} -->
+
+- **`import-toolbar-button`**, **`upload`**, **`docx-demo`**, **`export-demo`**: Add `ImportDropzone` to unify canvas drag-and-drop import (`.docx`, `.md`, `.html`) with `ImportToolbarButton`, pass media drops and inline upload drop slots through to `UploadPlugin`, and remove the duplicated DOCX drop handler and warning popover from `docx-demo`.

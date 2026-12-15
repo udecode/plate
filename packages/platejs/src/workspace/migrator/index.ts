@@ -1,9 +1,4 @@
 export {
-  type CloudSafeStrictEvaluation,
-  DEFAULT_MIGRATION_CLOUD_SAFE_POLICY,
-  DEFAULT_MIGRATION_DLP_DETECTORS,
-  DEFAULT_MIGRATION_LIMITS,
-  HARD_MAX_ZIP_NESTING_DEPTH,
   type LossFidelityCategory,
   type LossFidelityEntry,
   type LossFidelitySeverity,
@@ -19,8 +14,6 @@ export {
   type MigrationAiEnricher,
   type MigrationAiEnricherInput,
   type MigrationAiEnricherOutput,
-  type MigrationArchiveEntry,
-  type MigrationArchiveReadResult,
   type MigrationArtifactManifestEntry,
   type MigrationCloudSafePolicy,
   type MigrationCloudSafeStatus,
@@ -36,53 +29,32 @@ export {
   type MigrationReport,
   type MigrationSourceDetection,
   type MigrationSourceFormat,
-  type MigrationXmlEventHandlers,
-  type MigrationXmlMode,
   type NormalizedSourceAsset,
   type NormalizedSourceDocument,
   type NormalizedSourceTable,
   type NormalizedWorkspaceInput,
   type QuarantineCategory,
   type QuarantineFinding,
-  type ResolvedMigrationLimits,
-  type StrictFrontmatterClassification,
   type StrictFrontmatterScalar,
   WorkspaceMigrationError,
 } from './migrator-01';
-export {
-  canonicalJson,
-  parseStrictFrontmatterLocal,
-  resolveMigrationLimits,
-} from './migrator-02';
+export { canonicalJson } from './migrator-02';
 export {
   applyCloudSafeFrontmatterTag,
   type ApplyCloudSafeTagOptions,
-  classifyFrontmatterCloudSafeStrict,
-  emitStrictFrontmatter,
-  type EmitStrictFrontmatterOptions,
-  sanitizeMigratedSegment,
-  sanitizeMigratedVaultPath,
 } from './migrator-03';
 export {
   buildDeterministicZipArchive,
-  decodeHtmlXmlEntities,
   exportMigratedVaultZip,
-  readMigrationArchiveSafe,
 } from './migrator-04';
 export {
   classifyUrlSafety,
   isPrivateOrBlockedHostLiteral,
-  normalizeUrlForCheck,
-  scanMigrationXmlSafe,
   type UrlSafetyCheck,
 } from './migrator-05';
 export {
   detectMigrationSource,
   type DlpScanMatch,
-  isDangerousCsvFormulaCell,
-  parseCsvTable,
-  redactDlpText,
-  sanitizeCsvExportCell,
   scanMigrationDlpMatches,
 } from './migrator-06';
 export { migrateNormalizedWorkspace } from './migrator-09';

@@ -369,6 +369,7 @@ export function UploadElement(props: EditorElementProps<typeof UploadPlugin>) {
         className="relative"
         contentEditable={false}
         data-drag-over={showDragOver}
+        data-slot="upload-dropzone"
       >
         {showEmbedForm && (
           <form

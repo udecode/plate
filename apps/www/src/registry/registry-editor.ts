@@ -184,7 +184,7 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'An anchored import popover for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.',
+      'An anchored import popover and canvas dropzone for Word, Markdown, and HTML with drag-and-drop auto-detection, replace or insert-at-cursor mode, and loss diagnostics.',
     files: [
       {
         path: 'components/editor/import-toolbar-button.tsx',

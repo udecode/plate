@@ -30,6 +30,7 @@ import {
   useModelEditor,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import { BaseUploadPlugin } from 'platejs/upload';
 import * as React from 'react';
 import { toast } from 'sonner';
 
@@ -49,6 +50,17 @@ type ImportMode = 'insert' | 'replace';
 type ImportReport = Readonly<{
   fileName: string;
   warnings: readonly string[];
+}>;
+type FormatSpec = Readonly<{
+  extensions: readonly string[];
+  format: ImportFormat;
+  label: string;
+}>;
+
+export type DocumentImportOptions = Readonly<{
+  onImport: (editor: Editor) => void;
+  plugins: readonly BasePluginInput[];
+  schema?: EditorApplicationSchema;
 }>;
 
 const LAST_IMPORT_REPORTS = new WeakMap<Editor, ImportReport>();
@@ -77,10 +89,47 @@ const detectFormat = (file: File): ImportFormat | null => {
   }
   if (extension === 'html' || extension === 'htm') return 'html';
   if (type === DOCX_MIME_TYPE) return 'docx';
-  if (type === 'text/markdown') return 'markdown';
+  if (type === 'text/markdown' || type === 'text/x-markdown') return 'markdown';
   if (type === 'text/html') return 'html';
 
   return null;
+};
+
+const isFormatEnabled = (
+  format: ImportFormat | null,
+  htmlInstalled: boolean,
+  markdownInstalled: boolean
+): format is ImportFormat =>
+  format === 'docx' ||
+  (format === 'markdown' && markdownInstalled) ||
+  (format === 'html' && htmlInstalled);
+
+const matchesFormatMime = (type: string, format: ImportFormat): boolean => {
+  if (format === 'docx') return type === DOCX_MIME_TYPE;
+  if (format === 'markdown') {
+    return type === 'text/markdown' || type === 'text/x-markdown';
+  }
+
+  return type === 'text/html';
+};
+
+const isPlausibleImportDrag = (
+  dataTransfer: DataTransfer,
+  formats: readonly FormatSpec[]
+): boolean => {
+  if (!dataTransfer.types.includes('Files')) return false;
+  const fileItems = Array.from(dataTransfer.items ?? []).filter(
+    (item) => item.kind === 'file'
+  );
+
+  if (fileItems.length === 0) return true;
+  if (fileItems.some((item) => item.type === '')) return true;
+
+  return fileItems.some((item) => {
+    const type = item.type.toLowerCase();
+
+    return formats.some(({ format }) => matchesFormatMime(type, format));
+  });
 };
 
 const describeLosses = <
@@ -151,15 +200,11 @@ const describeLosses = <
   return messages;
 };
 
-export function ImportToolbarButton({
+function useDocumentImportController({
   onImport,
   plugins,
   schema,
-}: {
-  onImport: (editor: Editor) => void;
-  plugins: readonly BasePluginInput[];
-  schema?: EditorApplicationSchema;
-}) {
+}: DocumentImportOptions) {
   const editor = useEditor();
   const model = useModelEditor();
   const readOnly = useEditorReadOnly();
@@ -189,9 +234,8 @@ export function ImportToolbarButton({
   const userDirectory = useUserDirectory();
   const htmlInstalled = model.plugin(HtmlPlugin).installed;
   const markdownInstalled = model.plugin(MarkdownPlugin).installed;
-  const [open, setOpen] = React.useState(false);
+  const uploadInstalled = model.plugin(BaseUploadPlugin).installed;
   const [mode, setMode] = React.useState<ImportMode>('replace');
-  const [isDragging, setIsDragging] = React.useState(false);
   const [isImporting, setIsImporting] = React.useState(false);
   const [lastImportState, setLastImportState] = React.useState<{
     editor: Editor;
@@ -205,8 +249,6 @@ export function ImportToolbarButton({
       ? lastImportState.report
       : (LAST_IMPORT_REPORTS.get(model) ?? null);
   const effectiveMode: ImportMode = replaceDisabled ? 'insert' : mode;
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-  const suppressFinalFocusRef = React.useRef(false);
   const inFlightRef = React.useRef(false);
   const mountedRef = React.useRef(true);
   const abortControllerRef = React.useRef<AbortController | null>(null);
@@ -251,13 +293,13 @@ export function ImportToolbarButton({
     };
   }, []);
 
-  const formats = [
+  const formats: FormatSpec[] = [
     { extensions: ['.docx'], format: 'docx', label: 'Word (.docx)' },
     ...(markdownInstalled
       ? [
           {
             extensions: ['.md', '.mdx', '.markdown'],
-            format: 'markdown',
+            format: 'markdown' as const,
             label: 'Markdown (.md)',
           },
         ]
@@ -266,7 +308,7 @@ export function ImportToolbarButton({
       ? [
           {
             extensions: ['.html', '.htm'],
-            format: 'html',
+            format: 'html' as const,
             label: 'HTML (.html)',
           },
         ]
@@ -758,6 +800,235 @@ export function ImportToolbarButton({
     }
   };
 
+  const dismissReport = () => {
+    LAST_IMPORT_REPORTS.delete(model);
+    setLastImportState({ editor: model, report: null });
+  };
+
+  const disabled = cannotEdit || isImporting;
+
+  return {
+    disabled,
+    dismissReport,
+    editor,
+    effectiveMode,
+    formats,
+    htmlInstalled,
+    importFile,
+    isImporting,
+    isProposing,
+    lastImport,
+    markdownInstalled,
+    replaceDisabled,
+    setMode,
+    syncApi,
+    uploadInstalled,
+  };
+}
+
+type DocumentImportController = ReturnType<typeof useDocumentImportController>;
+
+const DocumentImportContext =
+  React.createContext<DocumentImportController | null>(null);
+
+export function ImportDropzone({
+  children,
+  className,
+  onImport,
+  plugins,
+  schema,
+}: DocumentImportOptions & {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const controller = useDocumentImportController({
+    onImport,
+    plugins,
+    schema,
+  });
+  const [isDragging, setIsDragging] = React.useState(false);
+  const [prevDisabled, setPrevDisabled] = React.useState(controller.disabled);
+
+  if (prevDisabled !== controller.disabled) {
+    setPrevDisabled(controller.disabled);
+    if (controller.disabled) setIsDragging(false);
+  }
+
+  React.useEffect(() => {
+    if (!isDragging) return undefined;
+    const clear = () => setIsDragging(false);
+
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, [isDragging]);
+
+  const dropLabel = `Drop a ${FORMAT_CHOICES.format(
+    controller.formats.map(({ format }) => FORMAT_LABELS[format])
+  )} file to ${
+    controller.effectiveMode === 'replace'
+      ? 'replace document'
+      : 'insert at cursor'
+  }`;
+
+  return (
+    <DocumentImportContext.Provider value={controller}>
+      <div
+        className={cn(
+          'relative flex h-full max-h-full min-h-0 w-full min-w-0 flex-col print:h-auto print:max-h-none',
+          className
+        )}
+        data-slot="import-dropzone-frame"
+        data-state={isDragging && !controller.disabled ? 'dragging' : 'idle'}
+        onDragLeave={(event) => {
+          if (
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          ) {
+            return;
+          }
+          setIsDragging(false);
+        }}
+        onDragOverCapture={(event) => {
+          if (controller.disabled) return;
+          if (
+            !(event.target instanceof Node) ||
+            !event.currentTarget.contains(event.target)
+          ) {
+            return;
+          }
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              '[data-slot="import-dropzone"], [data-slot="upload-dropzone"], [data-drag-over]'
+            )
+          ) {
+            setIsDragging(false);
+
+            return;
+          }
+          if (!isPlausibleImportDrag(event.dataTransfer, controller.formats)) {
+            return;
+          }
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setIsDragging(true);
+        }}
+        onDropCapture={(event) => {
+          setIsDragging(false);
+          if (!event.dataTransfer.types.includes('Files')) return;
+          if (
+            !(event.target instanceof Node) ||
+            !event.currentTarget.contains(event.target)
+          ) {
+            return;
+          }
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              '[data-slot="import-dropzone"], [data-slot="upload-dropzone"], [data-drag-over]'
+            )
+          ) {
+            return;
+          }
+          const file = event.dataTransfer.files[0];
+          const format = file ? detectFormat(file) : null;
+          const supported = isFormatEnabled(
+            format,
+            controller.htmlInstalled,
+            controller.markdownInstalled
+          );
+
+          if (!supported && controller.uploadInstalled) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (controller.disabled || !file) return;
+          if (event.dataTransfer.files.length > 1) {
+            toast.info('Importing the first file only.');
+          }
+          void controller.importFile(file);
+        }}
+      >
+        {children}
+        {isDragging && !controller.disabled && (
+          <div
+            className="pointer-events-none absolute inset-2 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-primary/60 bg-background/85 backdrop-blur-xs transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)]"
+            data-slot="import-dropzone-overlay"
+          >
+            <p className="flex items-center gap-2 text-sm font-medium">
+              <FileUpIcon className="size-4 text-primary" />
+              {dropLabel}
+            </p>
+          </div>
+        )}
+      </div>
+    </DocumentImportContext.Provider>
+  );
+}
+
+function ImportToolbarButtonStandalone(options: DocumentImportOptions) {
+  const controller = useDocumentImportController(options);
+
+  return <ImportToolbarButtonView controller={controller} />;
+}
+
+type ImportToolbarButtonProps =
+  | DocumentImportOptions
+  | Readonly<{
+      onImport?: undefined;
+      plugins?: undefined;
+      schema?: undefined;
+    }>;
+
+export function ImportToolbarButton(props: ImportToolbarButtonProps = {}) {
+  const inherited = React.useContext(DocumentImportContext);
+
+  if (props.onImport && props.plugins) {
+    return (
+      <ImportToolbarButtonStandalone
+        onImport={props.onImport}
+        plugins={props.plugins}
+        schema={props.schema}
+      />
+    );
+  }
+  if (!inherited) {
+    throw new Error(
+      'ImportToolbarButton requires onImport and plugins props or a parent ImportDropzone.'
+    );
+  }
+
+  return <ImportToolbarButtonView controller={inherited} />;
+}
+
+function ImportToolbarButtonView({
+  controller,
+}: {
+  controller: DocumentImportController;
+}) {
+  const {
+    disabled,
+    dismissReport,
+    editor,
+    effectiveMode,
+    formats,
+    importFile,
+    isImporting,
+    isProposing,
+    lastImport,
+    replaceDisabled,
+    setMode,
+    syncApi,
+  } = controller;
+  const [open, setOpen] = React.useState(false);
+  const [isDragging, setIsDragging] = React.useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const suppressFinalFocusRef = React.useRef(false);
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) suppressFinalFocusRef.current = false;
     setIsDragging(false);
@@ -771,8 +1042,6 @@ export function ImportToolbarButton({
     setOpen(false);
     fileInputRef.current?.click();
   };
-
-  const disabled = cannotEdit || isImporting;
 
   return (
     <FloatingPopover open={open} onOpenChange={handleOpenChange} modal={false}>
@@ -956,10 +1225,7 @@ export function ImportToolbarButton({
                 size="icon-xs"
                 type="button"
                 variant="ghost"
-                onClick={() => {
-                  LAST_IMPORT_REPORTS.delete(model);
-                  setLastImportState({ editor: model, report: null });
-                }}
+                onClick={dismissReport}
               >
                 <XIcon />
               </Button>
