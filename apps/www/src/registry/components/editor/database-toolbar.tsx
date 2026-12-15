@@ -161,6 +161,11 @@ function LayoutGrid({
 const toolbarFocusRingClassName =
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
+const primaryToolbarFocusRingClassName = cn(
+  toolbarFocusRingClassName,
+  'focus-visible:shadow-[inset_0_0_0_4px_var(--background)]'
+);
+
 const tabButtonClassName = cn(
   'inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:gap-1 md:px-2 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:px-3 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
   toolbarFocusRingClassName
@@ -711,6 +716,9 @@ export function DatabaseQueryToolbar({
   const hiddenCount = valueProps.filter((p) => hiddenSet.has(p.id)).length;
   const { sorts } = view.config;
   const showSearchInput = searchOpen || searchQuery.length > 0;
+  const hasTemplatesMenu = Boolean(
+    edit && (templates.length > 0 || edit.createTemplate)
+  );
   const { attach: attachToolbar, canScrollRight: canScrollToolbarRight } =
     useHorizontalScrollFade<HTMLDivElement>(
       `${showSearchInput}:${filterCount}:${sortCount}:${hiddenCount}:${Boolean(onAddRow)}`
@@ -1021,7 +1029,8 @@ export function DatabaseQueryToolbar({
             <button
               className={cn(
                 'inline-flex min-h-10 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm',
-                toolbarFocusRingClassName
+                hasTemplatesMenu ? 'rounded-l-md' : 'rounded-md',
+                primaryToolbarFocusRingClassName
               )}
               data-database-toolbar-new=""
               onClick={() => onAddRow()}
@@ -1029,7 +1038,7 @@ export function DatabaseQueryToolbar({
             >
               New
             </button>
-            {edit && (templates.length > 0 || edit.createTemplate) && (
+            {hasTemplatesMenu && edit && (
               <Popover
                 onOpenChange={(open) => setMenu('templates', open)}
                 open={menus.templates}
@@ -1038,8 +1047,8 @@ export function DatabaseQueryToolbar({
                   <button
                     aria-label="New from template"
                     className={cn(
-                      'inline-flex min-h-10 w-10 min-w-10 touch-manipulation items-center justify-center border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-10 pointer-coarse:w-10 pointer-coarse:min-w-10',
-                      toolbarFocusRingClassName
+                      'inline-flex min-h-10 w-10 min-w-10 touch-manipulation items-center justify-center rounded-r-md border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-10 pointer-coarse:w-10 pointer-coarse:min-w-10',
+                      primaryToolbarFocusRingClassName
                     )}
                     type="button"
                   >
