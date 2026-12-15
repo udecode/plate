@@ -58,7 +58,6 @@
       "registerEditorViewLifetimeCleanup"
     ],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
-    "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
     "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],
     "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
       "writeDOMFragmentData"

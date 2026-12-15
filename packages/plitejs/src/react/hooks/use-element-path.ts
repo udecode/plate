@@ -86,11 +86,12 @@ export function usePath<T>(
     [nodeKey, renderedPath, selector]
   );
 
+  const hasSelector = selector !== undefined;
   const equalityFn = useCallback(
     (left: PathSelection<T | Path>, right: PathSelection<T | Path>) => {
       if (left.found !== right.found) return false;
       if (!left.found || !right.found) return true;
-      if (selector) {
+      if (hasSelector) {
         return customEqualityFn
           ? customEqualityFn(left.value as T, right.value as T)
           : sameResult(left.value, right.value);
@@ -98,7 +99,7 @@ export function usePath<T>(
 
       return samePath(left.value as Path, right.value as Path);
     },
-    [customEqualityFn, selector]
+    [customEqualityFn, hasSelector]
   );
 
   const resolveTarget = useCallback(

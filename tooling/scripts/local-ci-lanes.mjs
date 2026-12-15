@@ -162,6 +162,7 @@ const PACKAGES_STEPS = new Set([
   'provenance-capabilities-invariants',
   'public-types',
   'react-invariants',
+  'reads-invariants',
   'relational-pivot-invariants',
   'release-artifacts',
   'resilient-range-anchors-invariants',

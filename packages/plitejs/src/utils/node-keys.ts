@@ -318,6 +318,8 @@ const advanceNextNodeKey = (editor: Editor, nodeKey: NodeKey) => {
   }
 };
 
+// Reads any active spec overlay first, then mints stable base-node keys into the
+// persistent map so `withContextsBelow` base-view reads see identical keys.
 export const getOrCreateNodeKey = (
   node: object,
   owner?: Editor,

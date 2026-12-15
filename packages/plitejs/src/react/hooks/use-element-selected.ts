@@ -9,6 +9,7 @@ import {
 
 import type { NodeKey, Path } from '../..';
 import {
+  EMPTY_SELECTOR_DEPENDENCIES,
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,
 } from '../../core/selector-dependencies';
@@ -155,8 +156,9 @@ export const useElementSelected = ({
         { kind: 'path', nodeKey: watchedNodeKey },
       ]);
     }
+    if (!element) return EMPTY_SELECTOR_DEPENDENCIES;
     return ALL_SELECTED_DEPS;
-  }, [explicitPath, watchedNodeKey]);
+  }, [element, explicitPath, watchedNodeKey]);
   const subscriptionKey = selectorDependenciesSubscriptionKey(normalizedDeps);
 
   const resolveTarget = useCallback((): AnyEditor => editor, [editor]);

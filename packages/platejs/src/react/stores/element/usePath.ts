@@ -17,6 +17,7 @@ export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path {
+  const hasSelector = selector !== undefined;
   const customEqualityFn = options?.equalityFn;
   const projectPlite = React.useCallback(
     (path: Path): BoxedPathValue<T | Path> => ({
@@ -26,7 +27,7 @@ export function usePath<T>(
   );
   const equalBoxed = React.useCallback(
     (left: BoxedPathValue<T | Path>, right: BoxedPathValue<T | Path>) => {
-      if (selector) {
+      if (hasSelector) {
         return customEqualityFn
           ? customEqualityFn(left.value as T, right.value as T)
           : sameResult(left.value, right.value);
@@ -34,7 +35,7 @@ export function usePath<T>(
 
       return PathApi.equals(left.value as Path, right.value as Path);
     },
-    [customEqualityFn, selector]
+    [customEqualityFn, hasSelector]
   );
   const live = usePlitePath(projectPlite, { equalityFn: equalBoxed });
 

@@ -502,6 +502,33 @@ export const steps = [
     ),
   },
   {
+    name: 'reads-invariants',
+    cores: 1,
+    invariant:
+      'Speculative promoteInheritedSnapshotIndex rebound-key completeness, MAPPED (binding, lane) cache isolation, TopologyBuilder bulk/incremental admitNode unwind and atomic rekey, re-entrant key-slot/cursor isolation, multi-root NodeKey uniqueness and RootDirectory oracle parity, EMPTY_SELECTOR_DEPENDENCIES zero-wake isolation, and isolateReadValue shallow-frozen container safety.',
+    fix: "Fix packages/plitejs/src/core/{snapshot-index,snapshot-change-mapping,snapshot-root-directory,identity-owner,selector-store,same-result,clone,commit}.ts, packages/plitejs/src/utils/node-keys.ts, or packages/plitejs/src/react/hooks/use-element-selected.ts; debug with pnpm check:reads-invariants --case='<id>' --seed=<n>",
+    affected: runsScript(
+      'packages/plitejs/scripts/reads-invariants.ts',
+      'packages/plitejs/src/core/clone.ts',
+      'packages/plitejs/src/core/commit.ts',
+      'packages/plitejs/src/core/identity-owner.ts',
+      'packages/plitejs/src/core/projection-index.ts',
+      'packages/plitejs/src/core/same-result.ts',
+      'packages/plitejs/src/core/selector-commit-dispatcher.ts',
+      'packages/plitejs/src/core/selector-dependencies.ts',
+      'packages/plitejs/src/core/selector-store.ts',
+      'packages/plitejs/src/core/snapshot-change-mapping.ts',
+      'packages/plitejs/src/core/snapshot-index.ts',
+      'packages/plitejs/src/core/snapshot-root-directory.ts',
+      'packages/plitejs/src/core/state-snapshots.ts',
+      'packages/plitejs/src/react/hooks/use-editor-selector.tsx',
+      'packages/plitejs/src/react/hooks/use-element-path.ts',
+      'packages/plitejs/src/react/hooks/use-element-selected.ts',
+      'packages/plitejs/src/utils/node-keys.ts',
+      'packages/platejs/src/react/stores/element/usePath.ts'
+    ),
+  },
+  {
     name: 'transactions-invariants',
     cores: 1,
     invariant:
