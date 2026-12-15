@@ -216,22 +216,16 @@ function DiscussionBlockTriggerButton({
 
   const icon =
     badge.icon === 'comment' ? (
-      <MessageSquareTextIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 sm:size-3.5"
-      />
+      <MessageSquareTextIcon aria-hidden="true" className="size-3.5 shrink-0" />
     ) : (
-      <PencilLineIcon
-        aria-hidden="true"
-        className="size-3 shrink-0 sm:size-3.5"
-      />
+      <PencilLineIcon aria-hidden="true" className="size-3.5 shrink-0" />
     );
 
   return (
     <Button
       aria-expanded={isActive}
       aria-label={badge.ariaLabel}
-      className="extend-touch-target -mt-0.5 inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:bg-transparent sm:text-muted-foreground/75 sm:@max-[36rem]:ms-0 sm:@max-[36rem]:-mt-0.5 sm:@max-[36rem]:h-5 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:text-muted-foreground"
+      className="extend-touch-target mt-1 inline-flex h-9 min-h-9 items-center gap-1.5 rounded-md bg-muted/60 px-2.5! py-0 text-xs font-medium text-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:min-h-6 sm:gap-1 sm:bg-transparent sm:px-1.5! sm:text-muted-foreground/75 sm:@max-[36rem]:ms-0 sm:@max-[36rem]:-mt-0.5 sm:@max-[36rem]:h-5 sm:@max-[36rem]:min-h-5 sm:@max-[36rem]:gap-1 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:px-1.5! sm:@max-[36rem]:text-foreground/75 pointer-coarse:h-9 pointer-coarse:min-h-9 pointer-coarse:gap-1.5 pointer-coarse:px-2.5! sm:@max-[36rem]:pointer-coarse:mt-1 sm:@max-[36rem]:pointer-coarse:h-9 sm:@max-[36rem]:pointer-coarse:min-h-9 sm:@max-[36rem]:pointer-coarse:gap-1.5 sm:@max-[36rem]:pointer-coarse:px-2.5!"
       contentEditable={false}
       data-active={isActive}
       data-discussion-block-trigger

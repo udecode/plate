@@ -5,7 +5,7 @@ export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
 export const DISCUSSION_BLOCK_CLASS =
   'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block';
 export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
-  'relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px';
+  'relative mb-12 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px sm:@max-[36rem]:pointer-coarse:mb-12';
 
 const ENCLOSING_BLOCK_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline])';
