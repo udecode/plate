@@ -51,6 +51,7 @@ import {
 } from '@/registry/components/editor/tooltip';
 
 const MAX_RECENT_COLORS = 10;
+const MAX_RECENT_TEXT_COLORS = 5;
 const CHANNEL_EPSILON = 0.004;
 const ALPHA_EPSILON = 0.005;
 const SWATCH_NAV_KEYS = new Set([
@@ -301,9 +302,35 @@ function MountedFontColorToolbarButton({
   );
 }
 
+type RecentTextColor = Readonly<{
+  kind: 'background' | 'text';
+  label: string;
+  value: string;
+}>;
+
+const recentTextColorsByEditor = new WeakMap<Editor, RecentTextColor[]>();
+
+function pushRecentTextColor(
+  editor: Editor,
+  entry: RecentTextColor
+): RecentTextColor[] {
+  const existing = recentTextColorsByEditor.get(editor) ?? [];
+  const next = [
+    entry,
+    ...existing.filter(
+      (item) =>
+        !(item.kind === entry.kind && sameColor(item.value, entry.value))
+    ),
+  ].slice(0, MAX_RECENT_TEXT_COLORS);
+
+  recentTextColorsByEditor.set(editor, next);
+
+  return next;
+}
+
 /**
- * One menu for text and background color, with named swatches instead of a
- * custom picker. Renders nothing when neither color plugin is installed.
+ * Compact 5x2 swatch-grid menu for text and background color with a per-editor
+ * Recently used row. Renders nothing when neither color plugin is installed.
  * `swatch` renders a boxed "A" tile showing the current colors and opens the
  * menu without animation.
  */
@@ -321,6 +348,9 @@ export function TextColorToolbarButton({
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
+  const [recentColors, setRecentColors] = React.useState<RecentTextColor[]>(
+    () => recentTextColorsByEditor.get(editor) ?? []
+  );
   const installed = useEditorSelector(
     (innerEditor) => ({
       background: innerEditor.plugin(FontBackgroundColorPlugin).installed,
@@ -350,7 +380,11 @@ export function TextColorToolbarButton({
 
   if (!installed.background && !installed.text) return null;
 
-  const apply = (plugin: ColorPlugin, value: string | null) => {
+  const visibleRecent = recentColors.filter((item) =>
+    item.kind === 'text' ? installed.text : installed.background
+  );
+
+  const apply = (plugin: ColorPlugin, value: string | null, label?: string) => {
     if (
       editor.read.view.isReadOnly() ||
       !editor.plugin(plugin).installed ||
@@ -359,8 +393,21 @@ export function TextColorToolbarButton({
       return;
     }
 
-    if (value === null) clearColor(editor, plugin);
-    else setColor(editor, plugin, value);
+    if (value === null) {
+      clearColor(editor, plugin);
+      return;
+    }
+
+    setColor(editor, plugin, value);
+    const kind =
+      plugin.name === FontBackgroundColorPlugin.name ? 'background' : 'text';
+    setRecentColors(
+      pushRecentTextColor(editor, {
+        kind,
+        label: label ?? value,
+        value,
+      })
+    );
   };
 
   return (
@@ -414,7 +461,7 @@ export function TextColorToolbarButton({
         align="start"
         className={cn(
           variant === 'swatch' && 'animate-none! transition-none!',
-          'ignore-click-outside/toolbar flex w-[228px] flex-col overflow-hidden rounded-xl border border-border/80 p-1 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
+          'ignore-click-outside/toolbar flex w-[204px] flex-col gap-2.5 overflow-hidden rounded-xl border border-border/80 p-2.5 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.12),0_2px_6px_-1px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_28px_-6px_rgba(0,0,0,0.45)]'
         )}
         data-editor-keep-selection-visible=""
         data-slot="text-color-menu"
@@ -423,50 +470,106 @@ export function TextColorToolbarButton({
           editor.api.dom.focus();
         }}
       >
-        <ScrollableMenuArea>
+        <TooltipProvider>
+          {visibleRecent.length > 0 && (
+            <div data-slot="text-color-recent">
+              <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                Recently used
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {visibleRecent.map((item) => {
+                  const isText = item.kind === 'text';
+                  const selected = isText
+                    ? !!current.text && sameColor(current.text, item.value)
+                    : !!current.background &&
+                      sameColor(current.background, item.value);
+
+                  return (
+                    <ColorSwatchTile
+                      key={`recent-${item.kind}-${item.value}`}
+                      label={item.label}
+                      onSelect={() =>
+                        apply(
+                          isText ? FontColorPlugin : FontBackgroundColorPlugin,
+                          item.value,
+                          item.label
+                        )
+                      }
+                      selected={selected}
+                      swatch={isText ? undefined : item.value}
+                    >
+                      {isText ? (
+                        <span style={{ color: item.value }}>A</span>
+                      ) : null}
+                    </ColorSwatchTile>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {installed.text && (
-            <ToolbarMenuGroup className="my-0" label="Text color">
-              <ColorMenuItem
-                label="Default"
-                onSelect={() => apply(FontColorPlugin, null)}
-                selected={!current.text}
-              >
-                <span className="text-foreground">A</span>
-              </ColorMenuItem>
-              {TEXT_COLORS.map(({ name, value }) => (
-                <ColorMenuItem
-                  key={name}
-                  label={name}
-                  onSelect={() => apply(FontColorPlugin, value)}
-                  selected={!!current.text && sameColor(current.text, value)}
+            <div data-slot="text-color-grid">
+              <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                Text color
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                <ColorSwatchTile
+                  label="Default text"
+                  onSelect={() => apply(FontColorPlugin, null)}
+                  selected={!current.text}
                 >
-                  <span style={{ color: value }}>A</span>
-                </ColorMenuItem>
-              ))}
-            </ToolbarMenuGroup>
+                  <span className="text-foreground">A</span>
+                </ColorSwatchTile>
+                {TEXT_COLORS.map(({ name, value }) => (
+                  <ColorSwatchTile
+                    key={name}
+                    label={`${name} text`}
+                    onSelect={() =>
+                      apply(FontColorPlugin, value, `${name} text`)
+                    }
+                    selected={!!current.text && sameColor(current.text, value)}
+                  >
+                    <span style={{ color: value }}>A</span>
+                  </ColorSwatchTile>
+                ))}
+              </div>
+            </div>
           )}
 
           {installed.background && (
-            <ToolbarMenuGroup className="my-0 mt-1" label="Background color">
-              <ColorMenuItem
-                label="Default background"
-                onSelect={() => apply(FontBackgroundColorPlugin, null)}
-                selected={!current.background}
-              />
-              {BACKGROUND_COLORS.map(({ name, value }) => (
-                <ColorMenuItem
-                  key={name}
-                  label={name}
-                  onSelect={() => apply(FontBackgroundColorPlugin, value)}
-                  selected={
-                    !!current.background && sameColor(current.background, value)
-                  }
-                  swatch={value}
+            <div data-slot="background-color-grid">
+              <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                Background color
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                <ColorSwatchTile
+                  label="Default background"
+                  onSelect={() => apply(FontBackgroundColorPlugin, null)}
+                  selected={!current.background}
                 />
-              ))}
-            </ToolbarMenuGroup>
+                {BACKGROUND_COLORS.map(({ name, value }) => (
+                  <ColorSwatchTile
+                    key={name}
+                    label={`${name} background`}
+                    onSelect={() =>
+                      apply(
+                        FontBackgroundColorPlugin,
+                        value,
+                        `${name} background`
+                      )
+                    }
+                    selected={
+                      !!current.background &&
+                      sameColor(current.background, value)
+                    }
+                    swatch={value}
+                  />
+                ))}
+              </div>
+            </div>
           )}
-        </ScrollableMenuArea>
+        </TooltipProvider>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -565,7 +668,7 @@ export function ScrollableMenuArea({
   );
 }
 
-function ColorMenuItem({
+function ColorSwatchTile({
   children,
   label,
   onSelect,
@@ -579,21 +682,29 @@ function ColorMenuItem({
   swatch?: string;
 }) {
   return (
-    <DropdownMenuItem
-      aria-current={selected ? 'true' : undefined}
-      className="h-7 gap-2 rounded-md px-1.5 py-0 text-sm"
-      onSelect={onSelect}
-    >
-      <span
-        aria-hidden="true"
-        className="flex size-[22px] shrink-0 items-center justify-center rounded-md border border-border/80 text-[13px] leading-none font-medium"
-        style={swatch ? { backgroundColor: swatch } : undefined}
-      >
-        {children}
-      </span>
-      <span className="flex-1 truncate">{label}</span>
-      {selected && <CheckIcon className="size-4 text-foreground/80" />}
-    </DropdownMenuItem>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <DropdownMenuItem
+          aria-current={selected ? 'true' : undefined}
+          aria-label={label}
+          className={cn(
+            'flex size-7 cursor-pointer items-center justify-center rounded-md border p-0 text-[13px] leading-none font-semibold transition-transform hover:scale-105 focus:bg-transparent focus-visible:ring-2 focus-visible:ring-ring',
+            selected
+              ? 'border-foreground ring-1 ring-foreground'
+              : swatch
+                ? 'border-foreground/10'
+                : 'border-border/80 bg-background'
+          )}
+          data-selected={selected ? '' : undefined}
+          data-slot="text-color-tile"
+          onSelect={onSelect}
+          style={swatch ? { backgroundColor: swatch } : undefined}
+        >
+          {children}
+        </DropdownMenuItem>
+      </TooltipTrigger>
+      <TooltipContent className="mb-1">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
