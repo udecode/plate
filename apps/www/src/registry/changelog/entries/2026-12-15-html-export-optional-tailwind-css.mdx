@@ -1,0 +1,14 @@
+---
+id: 2026-12-15-html-export-optional-tailwind-css
+date: 2026-12-15
+status: draft
+kind: fix
+summary: 'Allow html-export block to prerender without public/tailwind.css'
+change: { 'type': 'source', 'date': '2026-12-15', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-15-html-export-allow-block-prerender-without-90fcf269","kind":"fix","migrationNotes":[]} -->
+
+- **`html-export`**: Fall back to empty inline CSS when `public/tailwind.css` is absent so `next build` prerenders `/html` in fresh apps.

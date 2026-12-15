@@ -24,7 +24,15 @@ export const metadata: Metadata = {
 const getCachedTailwindCss = React.cache(async () => {
   const cssPath = path.join(process.cwd(), 'public', 'tailwind.css');
 
-  return await fs.readFile(cssPath, 'utf-8');
+  try {
+    return await fs.readFile(cssPath, 'utf-8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return '';
+    }
+
+    throw error;
+  }
 });
 
 const createHtmlDocument = ({
@@ -43,7 +51,7 @@ const createHtmlDocument = ({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <style>${tailwindCss}</style>
+    ${tailwindCss ? `<style>${tailwindCss}</style>` : ''}
     ${katexCDN}
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

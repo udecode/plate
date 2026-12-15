@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-html-export-optional-tailwind-css",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-html-export-optional-tailwind-css.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Allow html-export block to prerender without public/tailwind.css",
+  "targets": [
+    {
+      "name": "html-export",
+      "files": [
+        "apps/www/src/registry/blocks/html-export/components/editor/html-export-value.ts",
+        "apps/www/src/registry/blocks/html-export/page.tsx",
+        "apps/www/src/registry/components/editor/html-export.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-html-export-allow-block-prerender-without-90fcf269",
+      "kind": "fix",
+      "summary": "Fall back to empty inline CSS when `public/tailwind.css` is absent so `next build` prerenders `/html` in fresh apps.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["html-export"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-html-export-optional-tailwind-css",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
