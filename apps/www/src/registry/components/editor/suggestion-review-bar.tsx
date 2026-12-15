@@ -301,7 +301,7 @@ function ReviewViewToggle({
           key={option.value}
           aria-pressed={value === option.value}
           className={cn(
-            'extend-touch-target h-10 min-h-10 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs md:h-4.5 md:min-h-0 dark:hover:bg-transparent dark:data-[state=active]:bg-background pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
+            'extend-touch-target h-10 min-h-10 px-2 text-xs font-medium text-foreground/75 hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs md:h-4.5 md:min-h-0 dark:hover:bg-transparent dark:data-[state=active]:bg-background pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
             fullWidth && 'flex-auto'
           )}
           data-slot={

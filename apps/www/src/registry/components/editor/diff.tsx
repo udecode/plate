@@ -4218,7 +4218,7 @@ export function DocumentDiff({
                 <button
                   key={mode}
                   aria-pressed={diffView === mode}
-                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
+                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
                   data-state={diffView === mode ? 'on' : 'off'}
                   onClick={() => changeView(mode)}
                   type="button"

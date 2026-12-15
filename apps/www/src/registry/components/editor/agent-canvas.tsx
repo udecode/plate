@@ -1826,7 +1826,7 @@ export function AgentCanvasWorkspace({
                   key={value}
                   aria-selected={tab === value}
                   className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
                     tab === value && 'bg-background text-foreground shadow-xs'
                   )}
                   onClick={() => setTab(value)}

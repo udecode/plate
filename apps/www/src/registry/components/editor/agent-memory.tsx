@@ -383,7 +383,7 @@ function WorkspaceSidebar({
             key={value}
             aria-pressed={view === value}
             className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground',
+              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-foreground/75 hover:text-foreground',
               view === value && 'bg-background text-foreground shadow-xs',
               focusRing
             )}

@@ -24,8 +24,11 @@ export const AGENT_COMPOSER_STOP_PILL =
 export const AGENT_COMPOSER_CHIP =
   'h-9 shrink-0 rounded-full px-3 text-xs md:h-7';
 
+/** WCAG AA (>=4.5:1) inactive label ink on `bg-muted` / `bg-muted/50` segmented tracks. */
+export const ARTIFACT_SEGMENT_INACTIVE_TEXT = 'text-foreground/75';
+
 export const ARTIFACT_SEGMENT =
-  'extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[520px]:w-auto @[520px]:px-2 md:@[520px]:px-2';
+  'extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-0 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[520px]:w-auto @[520px]:px-2 md:@[520px]:px-2';
 
 export const ARTIFACT_SEGMENT_GROUP =
   'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';

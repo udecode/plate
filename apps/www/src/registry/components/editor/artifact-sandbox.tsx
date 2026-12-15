@@ -980,7 +980,7 @@ export function ArtifactSandboxPane({
             key={value}
             aria-label={label}
             aria-selected={tab === value}
-            className="extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[700px]:w-auto @[700px]:px-2"
+            className="extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-md px-0 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[700px]:w-auto @[700px]:px-2"
             data-state={tab === value ? 'active' : 'inactive'}
             onClick={() => setTab(value)}
             role="tab"
