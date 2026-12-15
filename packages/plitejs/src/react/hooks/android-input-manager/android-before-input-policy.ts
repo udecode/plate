@@ -7,18 +7,24 @@ import {
   TextApi,
 } from '../../..';
 import { readAuthoredView } from '../../../core/authored-runtime';
-import { getSelection, isDOMElement, isDOMText } from '../../../dom';
+import { closestShadowAware, getSelection } from '../../../dom';
 import {
+  EDITOR_TO_PENDING_INSERTION_MARKS,
   IS_NODE_MAP_DIRTY,
   readEditableDOMSelectionEndpoints,
 } from '../../../dom/internal';
+import { asShadowElement } from '../../../internal/shadow-dom';
 import { readHiddenEndTarget } from '../../editable/dom-coverage-selection';
-import { getInputEventTargetRanges } from '../../editable/dom-input-event';
+import {
+  getInputEventTargetRanges,
+  isDataTransferInput,
+} from '../../editable/dom-input-event';
 import {
   type EditableInputController,
   getModelOwnedTextInputGuard,
   getModelSelectionPreference,
   getSelectionChangeOrigin,
+  getSelectionSource,
   isModelSelectionPreferred,
 } from '../../editable/input-state';
 import { readRuntimeSelectionRange } from '../../editable/runtime-selection-state';
@@ -26,6 +32,34 @@ import {
   ReactEditor,
   type ReactRuntimeEditor,
 } from '../../plugin/react-editor';
+
+const DOUBLE_NEWLINE_AT_END_RE = /.*\n.*\n$/;
+
+export const normalizeAndroidBeforeInputData = (
+  editor: ReactRuntimeEditor,
+  type: string,
+  rawData: DataTransfer | string | undefined
+): DataTransfer | string | undefined => {
+  if (isDataTransferInput(rawData) || typeof rawData !== 'string') {
+    return rawData;
+  }
+
+  let text = rawData;
+
+  // COMPAT: IME typing inside a mark placeholder embeds the placeholder's
+  // zero-width space into the edit event payload.
+  if (EDITOR_TO_PENDING_INSERTION_MARKS.get(editor)) {
+    text = text.replace('\uFEFF', '');
+  }
+
+  // Android clipboard pastes arrive as `insertText` with a trailing extra newline
+  // whenever the copied text already contains newlines.
+  if (type === 'insertText' && DOUBLE_NEWLINE_AT_END_RE.test(text)) {
+    text = text.slice(0, -1);
+  }
+
+  return text;
+};
 
 export type AndroidBeforeInputTarget = Readonly<{
   fromModel: boolean;
@@ -65,12 +99,8 @@ export const resolveTextHostDOMSyncState = (
   }
 
   const [domNode] = domPoint;
-  const element = isDOMText(domNode)
-    ? domNode.parentElement
-    : isDOMElement(domNode)
-      ? domNode
-      : null;
-  const textHost = element?.closest('[data-editor-node="text"]');
+  const element = asShadowElement(domNode);
+  const textHost = closestShadowAware(element, '[data-editor-node="text"]');
 
   return textHost?.getAttribute('data-editor-dom-sync') === 'true'
     ? 'synced'
@@ -356,6 +386,75 @@ export const resolveAndroidBeforeInputTarget = ({
   return null;
 };
 
+export const resolveDelegatedAndroidBeforeInputRange = ({
+  domRoot,
+  editor,
+  event,
+  inputController,
+  resolvedTarget,
+}: {
+  domRoot: Document | ShadowRoot | null;
+  editor: ReactRuntimeEditor;
+  event: InputEvent;
+  inputController: EditableInputController;
+  resolvedTarget: Range | null;
+}): Readonly<{
+  nativeTargetRange: StaticRange | globalThis.Selection | undefined;
+  preferRuntimeSelection: boolean;
+  targetRange: Range | null;
+}> => {
+  const selectionPreference = getModelSelectionPreference(
+    inputController.state
+  );
+  const selectionSource = getSelectionSource(inputController.state);
+  const selectionWasSyncedFromDOM =
+    selectionPreference?.reason === 'native-selection' &&
+    selectionPreference.selectionSource === 'dom-current';
+  const preferRuntimeSelection =
+    selectionWasSyncedFromDOM ||
+    (selectionSource === 'dom-current' &&
+      getSelectionChangeOrigin(inputController.state) !== 'native-user');
+  let innerTargetRange: Range | null =
+    resolvedTarget ??
+    (preferRuntimeSelection ? readRuntimeSelectionRange(editor) : null);
+
+  const preferLiveDOMSelection =
+    selectionSource === 'dom-current' && !preferRuntimeSelection;
+  let nativeTargetRange: StaticRange | globalThis.Selection | undefined =
+    preferLiveDOMSelection ? undefined : getInputEventTargetRanges(event)[0];
+
+  if (!innerTargetRange && nativeTargetRange) {
+    innerTargetRange = ReactEditor.resolveRange(editor, nativeTargetRange, {
+      exactMatch: false,
+    });
+  }
+
+  // COMPAT: SelectionChange fires after the action, so read live DOM selection
+  // when needed to keep the target up to date.
+  const domSelection = domRoot
+    ? getSelection(domRoot)
+    : (ReactEditor.resolveWindow(editor)?.getSelection() ?? null);
+
+  if (
+    !resolvedTarget &&
+    (preferLiveDOMSelection || !innerTargetRange) &&
+    domSelection
+  ) {
+    nativeTargetRange = domSelection;
+    innerTargetRange = ReactEditor.resolveRange(editor, domSelection, {
+      exactMatch: false,
+    });
+  }
+
+  innerTargetRange ??= readRuntimeSelectionRange(editor);
+
+  return {
+    nativeTargetRange,
+    preferRuntimeSelection,
+    targetRange: innerTargetRange,
+  };
+};
+
 /**
  * Decides whether a non-composition Android `beforeinput` runs through the
  * model (canceling Chrome's DOM mutation), snapshots React-owned blocks before
@@ -363,18 +462,22 @@ export const resolveAndroidBeforeInputTarget = ({
  */
 export const classifyAndroidBeforeInputEdit = ({
   compositionTarget,
+  data,
   editor,
   editorElement,
   event,
+  forceCancelModel = false,
   hasPendingChanges,
   inputController,
   isComposing,
   root,
 }: {
   compositionTarget: Range | null;
+  data?: DataTransfer | string;
   editor: ReactRuntimeEditor;
   editorElement: HTMLElement | null;
   event: InputEvent;
+  forceCancelModel?: boolean;
   hasPendingChanges: boolean;
   inputController: EditableInputController;
   isComposing: boolean;
@@ -383,6 +486,18 @@ export const classifyAndroidBeforeInputEdit = ({
   const type = event.inputType;
   const isDeleteEdit = type.startsWith('delete') && type !== 'deleteByDrag';
   const isBreakEdit = type === 'insertParagraph' || type === 'insertLineBreak';
+  const textData = typeof data === 'string' ? data : event.data;
+  const isStringInsertText =
+    type === 'insertText' &&
+    !isDataTransferInput(data) &&
+    typeof textData === 'string';
+  const isSingleLineInsertText = isStringInsertText && !textData.includes('\n');
+  const isMultiLineInsertText = isStringInsertText && textData.includes('\n');
+  const isDirtyTransferInsert =
+    Boolean(IS_NODE_MAP_DIRTY.get(editor)) &&
+    (type === 'insertFromPaste' ||
+      type === 'insertFromDrop' ||
+      type === 'insertFromYank');
   const isProposing = readAuthoredView(editor)?.intent === 'propose';
   const fromComposition = compositionTarget !== null;
   const androidTarget = fromComposition
@@ -422,20 +537,30 @@ export const classifyAndroidBeforeInputEdit = ({
     (isDeleteEdit || type === 'insertReplacementText' || isBreakEdit);
   const isExpandedReplaceOrDelete =
     Boolean(effectiveTarget && RangeApi.isExpanded(effectiveTarget)) &&
-    (isDeleteEdit || type === 'insertReplacementText');
+    (isDeleteEdit || type === 'insertReplacementText' || isStringInsertText);
   const isModelOwnedStructuralEdit =
     (isProposing || fromModel) &&
+    (isDeleteEdit ||
+      isBreakEdit ||
+      type === 'insertReplacementText' ||
+      isSingleLineInsertText);
+  const isCrossLeafSingleLineInsert = spansLeaves && isSingleLineInsertText;
+  const isUnsyncedStructuralEdit =
+    syncState === 'unsynced' &&
     (isDeleteEdit || isBreakEdit || type === 'insertReplacementText');
-  const isUnsyncedDelete = isDeleteEdit && syncState === 'unsynced';
   const isCancelableStructuralEdit =
     event.cancelable &&
     Boolean(effectiveTarget) &&
-    ((spansLeaves && (isDeleteEdit || isBreakEdit)) ||
+    (forceCancelModel ||
+      isMultiLineInsertText ||
+      isDirtyTransferInsert ||
+      (spansLeaves && (isDeleteEdit || isBreakEdit)) ||
       emptiesStructuredLeaf ||
       isExpandedReplaceOrDelete ||
       needsPendingFlushOnStructuralEdit ||
       isModelOwnedStructuralEdit ||
-      isUnsyncedDelete);
+      isCrossLeafSingleLineInsert ||
+      isUnsyncedStructuralEdit);
 
   if (isCancelableStructuralEdit && effectiveTarget) {
     return {

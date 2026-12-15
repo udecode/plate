@@ -243,6 +243,7 @@ export const steps = [
       'packages/plitejs/src/react/viewport-commands.ts',
       'packages/plitejs/src/react/virtualized/grid-window-helpers.internal.ts',
       'packages/plitejs/src/react/hooks/android-input-manager/android-before-input-policy.ts',
+      'packages/plitejs/src/react/hooks/android-input-manager/android-ctrlz-chord.ts',
       'packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),

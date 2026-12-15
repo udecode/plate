@@ -31,6 +31,7 @@ import {
   scrollDOMRangeFocusIntoViewIfNeeded,
 } from '../../dom/internal';
 import type { OpenedInput } from '../../dom/utils/weak-maps';
+import { parentAcrossShadow } from '../../internal/shadow-dom';
 import { resolveNativeAndroidRange } from '../hooks/android-input-manager/android-before-input-policy';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getParkedRange } from './dom-coverage-selection';
@@ -219,7 +220,8 @@ const readLineTextParts = (line: Element) => {
     if (part.text === '') continue;
     if (
       part.text.endsWith('\n') &&
-      part.node.parentElement?.closest(
+      closestShadowAware(
+        part.node.parentElement,
         '[data-editor-string][data-editor-length]'
       )
     ) {
@@ -253,7 +255,7 @@ const readLineOffset = (line: Element, node: Node, offset: number) => {
     total += part.text.length;
   }
 
-  return line.contains(node) ? total : null;
+  return containsShadowAware(line, node) ? total : null;
 };
 
 const readLineSegments = (editor: ReactRuntimeEditor, lineKey: NodeKey) => {
@@ -298,7 +300,7 @@ const captureLinePlacements = (
     const key = getNodeKey(editor, path);
     const element = key && ReactEditor.resolveDOMNode(editor, key);
 
-    if (!key || !isDOMElement(element) || !root.contains(element)) {
+    if (!key || !isDOMElement(element) || !containsShadowAware(root, element)) {
       return null;
     }
 
@@ -311,7 +313,7 @@ const captureLinePlacements = (
         for (
           let hostAncestor: Element | null = textHost;
           hostAncestor && hostAncestor !== element;
-          hostAncestor = hostAncestor.parentElement
+          hostAncestor = parentAcrossShadow(hostAncestor)
         ) {
           if (!hostAncestor.parentNode) continue;
           placements.push({
@@ -326,7 +328,7 @@ const captureLinePlacements = (
     for (
       let ancestor: Element | null = element;
       ancestor && ancestor !== root;
-      ancestor = ancestor.parentElement
+      ancestor = parentAcrossShadow(ancestor)
     ) {
       if (!ancestor.parentNode) return null;
       placements.push({
@@ -1005,7 +1007,8 @@ const readDraft = (
         const host = ReactEditor.resolveDOMNode(editor, segment.key);
 
         return (
-          !host || !liveLines.some(({ element }) => element.contains(host))
+          !host ||
+          !liveLines.some(({ element }) => containsShadowAware(element, host))
         );
       }),
     replacement:

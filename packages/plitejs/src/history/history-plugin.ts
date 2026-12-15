@@ -2005,6 +2005,11 @@ const createHistoryPlugin = <
       context.onCleanup(
         registerEditorHistoryRuntime(editor, {
           admittedSessionEffect: (key) => getAdmittedSessionEffect(editor, key),
+          captureSnapshot: () => {
+            const value = createHistoryReadApi(editor)();
+
+            return { undoCount: value.undos.length, value };
+          },
           changesTopStep: (before, commit, effects) =>
             commitChangesHistoryTopStep(editor, before, commit, effects),
           entryOf: (commit) => COMMIT_ENTRIES.get(commit) ?? null,
@@ -2068,9 +2073,15 @@ const createHistoryPlugin = <
             commit.annotations[historyRestore.key] !== undefined ||
             typeof commit.annotations[historyCoordinatorControl.key] ===
               'number',
+          restoreSnapshot: (caller, snapshot) => {
+            caller.update((tx) => {
+              tx.history.restore(snapshot.value);
+            });
+          },
           revertRoots: (target, onMissingParent) =>
             readRevertRoots(editor, target, onMissingParent),
           stepOf: (commit) => commitStepWith(commit, knownHistoryStepId),
+          undo: (caller) => caller.api.history.undo(),
           undoStepById: (caller, stepId, onMissingParent) =>
             caller.api.history.revert(
               { kind: 'stepIds', stepIds: [stepId] },

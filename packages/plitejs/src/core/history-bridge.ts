@@ -22,6 +22,7 @@ import {
   type EditorHistoryHeadRoots,
   type EditorHistoryReplayReceipt,
   type EditorHistoryRuntime,
+  type EditorHistorySnapshot,
   type EditorHistoryUndoStepSummary,
   getOwnerStore,
   peekOwnerStore,
@@ -124,6 +125,31 @@ export const undoEditorHistoryStepById = (
   }
 
   return runtime.undoStepById(editor, stepId, onMissingParent);
+};
+
+export const captureEditorHistorySnapshot = (
+  editor: Editor
+): EditorHistorySnapshot | null =>
+  peekOwnerStore(editor)?.historyRuntime?.captureSnapshot() ?? null;
+
+export const restoreEditorHistorySnapshot = (
+  editor: Editor,
+  snapshot: EditorHistorySnapshot
+): void => {
+  peekOwnerStore(editor)?.historyRuntime?.restoreSnapshot(editor, snapshot);
+};
+
+export const undoEditorHistory = (editor: Editor): HistoryResult => {
+  const runtime = peekOwnerStore(editor)?.historyRuntime;
+
+  if (!runtime) {
+    return Object.freeze({
+      reason: 'history-not-installed',
+      status: 'blocked',
+    });
+  }
+
+  return runtime.undo(editor);
 };
 
 export const hasEditorHistoryRuntime = (editor: Editor): boolean =>

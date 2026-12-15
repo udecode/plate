@@ -227,8 +227,14 @@ export type EditorHistoryUndoStepSummary = Readonly<{
   origin?: string;
 }>;
 
+export type EditorHistorySnapshot = Readonly<{
+  undoCount: number;
+  value: unknown;
+}>;
+
 export type EditorHistoryRuntime = Readonly<{
   admittedSessionEffect: (key: string) => EditorEffectType | undefined;
+  captureSnapshot: () => EditorHistorySnapshot;
   changesTopStep: (
     before: EditorDocumentValue,
     commit: EditorCommit,
@@ -269,7 +275,9 @@ export type EditorHistoryRuntime = Readonly<{
     matches: (base: EditorDocumentValue) => boolean
   ) => boolean;
   restores: (commit: EditorCommit) => boolean;
+  restoreSnapshot: (editor: Editor, snapshot: EditorHistorySnapshot) => void;
   stepOf: (commit: EditorCommit) => EditorHistoryStep | null;
+  undo: (editor: Editor) => HistoryResult;
   undoStepById: (
     editor: Editor,
     stepId: string,
