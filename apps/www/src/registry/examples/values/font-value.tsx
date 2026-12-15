@@ -7,9 +7,13 @@ jsx;
 
 export const fontValue: Value = (
   <fragment>
-    <hheading level={2}>Colors</hheading>
+    <hheading level={2}>Typography &amp; Colors</hheading>
     <hp>
-      Add{' '}
+      Change{' '}
+      <htext fontFamily='Georgia, Cambria, "Times New Roman", serif'>
+        font family
+      </htext>
+      , <htext fontSize="20px">font size</htext>, and{' '}
       <htext color="white" backgroundColor="#df4538">
         m
       </htext>
@@ -38,7 +42,7 @@ export const fontValue: Value = (
       <htext color="white" backgroundColor="rgb(252, 109, 38)">
         background
       </htext>{' '}
-      colors to create vibrant and eye-catching text.
+      colors directly from the toolbar.
     </hp>
   </fragment>
 );

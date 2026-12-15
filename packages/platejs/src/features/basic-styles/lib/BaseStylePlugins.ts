@@ -2,24 +2,19 @@ import {
   BaseParagraphPlugin,
   definePlugin,
   ElementApi,
-  getInjectMatch,
   PLUGINS,
   property,
   schema,
-  SelectionApi,
   target,
   type Editor,
   type Element,
-  type Node,
   type NodeSetNodesOptions,
-  type Path,
   type PluginFormatRegistry,
   type PluginTransaction,
   type WithNodeTarget,
   txLocate,
   locateAt,
 } from '../../../core';
-import { hasNonWritableAt } from '../../../facade';
 import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
 import {
   isBrowserComputedStyleElement,
@@ -32,6 +27,7 @@ import {
 import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
 import { isHtmlBlockElement } from '../../../lib/plugins/html/htmlDom';
 import { formatting } from './BaseFormattingPlugin';
+import { composeBlockStyleMatch } from './blockStyleMatch.internal';
 
 const lineHeightRegex =
   /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:e([+-]?\d+))?(%|em)?$/i;
@@ -128,48 +124,29 @@ const blockStyleUpdate =
     editor: Editor;
     plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>;
     tx: PluginTransaction;
-  }) => {
-    const composeMatch = (
-      options?: WithNodeTarget<NodeSetNodesOptions<Element>>
-    ) => {
-      const injectMatch = getInjectMatch(editor, plugin);
-      const userMatch = options?.match;
-      const root = tx.view.root();
-
-      return {
-        ...options,
-        match: (node: Node, path: Path) =>
-          ElementApi.isElement(node) &&
-          injectMatch(node) &&
-          !hasNonWritableAt(
-            editor,
-            SelectionApi.nodes([path], {
-              mode: 'block',
-              ...(root ? { root } : {}),
-            })
-          ) &&
-          (!userMatch || userMatch(node, path)),
-      };
-    };
-
-    return {
-      clear: txLocate(
-        locateAt(0),
-        (options?: WithNodeTarget<NodeSetNodesOptions<Element>>) => {
-          tx.nodes.unset(key, composeMatch(options));
-        }
-      ),
-      set: txLocate(
-        locateAt(1),
-        (
-          value: TValue,
-          options?: WithNodeTarget<NodeSetNodesOptions<Element>>
-        ) => {
-          tx.nodes.set({ [key]: value }, composeMatch(options));
-        }
-      ),
-    };
-  };
+  }) => ({
+    clear: txLocate(
+      locateAt(0),
+      (options?: WithNodeTarget<NodeSetNodesOptions<Element>>) => {
+        tx.nodes.unset(
+          key,
+          composeBlockStyleMatch(editor, plugin, tx, options)
+        );
+      }
+    ),
+    set: txLocate(
+      locateAt(1),
+      (
+        value: TValue,
+        options?: WithNodeTarget<NodeSetNodesOptions<Element>>
+      ) => {
+        tx.nodes.set(
+          { [key]: value },
+          composeBlockStyleMatch(editor, plugin, tx, options)
+        );
+      }
+    ),
+  });
 
 export type Alignment =
   | 'center'
@@ -747,26 +724,7 @@ export const BaseLineHeightPlugin = definePlugin(PLUGINS.lineHeight, {
     const base = blockStyleUpdate<number>('lineHeight')({ editor, plugin, tx });
     const composeMatch = (
       options?: WithNodeTarget<NodeSetNodesOptions<Element>>
-    ) => {
-      const injectMatch = getInjectMatch(editor, plugin);
-      const userMatch = options?.match;
-      const root = tx.view.root();
-
-      return {
-        ...options,
-        match: (node: Node, path: Path) =>
-          ElementApi.isElement(node) &&
-          injectMatch(node) &&
-          !hasNonWritableAt(
-            editor,
-            SelectionApi.nodes([path], {
-              mode: 'block',
-              ...(root ? { root } : {}),
-            })
-          ) &&
-          (!userMatch || userMatch(node, path)),
-      };
-    };
+    ) => composeBlockStyleMatch(editor, plugin, tx, options);
 
     const setSpacing = (
       spacing: ParagraphSpacingInput,

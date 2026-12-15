@@ -1151,7 +1151,7 @@ export const htmlExportValue: EditorDocumentValue = {
       level: 2,
       children: [
         {
-          text: 'Colors',
+          text: 'Typography & Colors',
         },
       ],
     },
@@ -1159,7 +1159,21 @@ export const htmlExportValue: EditorDocumentValue = {
       type: 'paragraph',
       children: [
         {
-          text: 'Add ',
+          text: 'Change ',
+        },
+        {
+          fontFamily: 'Georgia, Cambria, "Times New Roman", serif',
+          text: 'font family',
+        },
+        {
+          text: ', ',
+        },
+        {
+          fontSize: '20px',
+          text: 'font size',
+        },
+        {
+          text: ', and ',
         },
         {
           text: 'm',
@@ -1217,7 +1231,7 @@ export const htmlExportValue: EditorDocumentValue = {
           backgroundColor: 'rgb(252, 109, 38)',
         },
         {
-          text: ' colors to create vibrant and eye-catching text.',
+          text: ' colors directly from the toolbar.',
         },
       ],
     },

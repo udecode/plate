@@ -1311,6 +1311,23 @@ export const editorNodes: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'A dropdown toolbar button for selecting and clearing font family.',
+    files: [
+      {
+        path: 'components/editor/font-family-toolbar-button.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/font' }],
+      examples: ['font-demo'],
+    },
+    name: 'font-family-toolbar-button',
+    title: 'Font Family Toolbar Button',
+    type: 'registry:component',
+  },
+  {
     description: 'A toolbar control for adjusting font size.',
     files: [
       {

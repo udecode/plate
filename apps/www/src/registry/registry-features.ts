@@ -1287,6 +1287,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'font',
     registryDependencies: [
+      '@plate/font-family-toolbar-button',
       '@plate/font-size-toolbar-button',
       '@plate/font-color-toolbar-button',
     ],

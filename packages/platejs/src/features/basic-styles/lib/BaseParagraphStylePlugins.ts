@@ -1,25 +1,16 @@
 import {
   BaseParagraphPlugin,
   definePlugin,
-  ElementApi,
-  getInjectMatch,
   locateAt,
   PLUGINS,
   property,
   schema,
-  SelectionApi,
   target,
   txLocate,
-  type Editor,
   type Element,
-  type Node,
   type NodeSetNodesOptions,
-  type Path,
-  type PluginTransaction,
   type WithNodeTarget,
 } from '../../../core';
-import { hasNonWritableAt } from '../../../facade';
-import type { AnyBasePlugin } from '../../../lib/plugin/BasePlugin';
 import {
   isBrowserComputedStyleElement,
   isBrowserDefaultBackgroundColor,
@@ -27,6 +18,7 @@ import {
 } from '../../../lib/plugins/html/browserClipboardStyle.internal';
 import { isSafeStyleValue } from '../../../lib/plugins/html/cssSafety.internal';
 import { formatting } from './BaseFormattingPlugin';
+import { composeBlockStyleMatch } from './blockStyleMatch.internal';
 import {
   areParagraphBordersEqual,
   buildBorderRenderStyle,
@@ -49,32 +41,6 @@ import {
   type ParagraphBorder,
   type ParagraphBorderStyle,
 } from './paragraphStyle';
-
-const composeBlockStyleMatch = (
-  editor: Editor,
-  plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>,
-  tx: PluginTransaction,
-  options?: WithNodeTarget<NodeSetNodesOptions<Element>>
-) => {
-  const injectMatch = getInjectMatch(editor, plugin);
-  const userMatch = options?.match;
-  const root = tx.view.root();
-
-  return {
-    ...options,
-    match: (node: Node, path: Path) =>
-      ElementApi.isElement(node) &&
-      injectMatch(node) &&
-      !hasNonWritableAt(
-        editor,
-        SelectionApi.nodes([path], {
-          mode: 'block',
-          ...(root ? { root } : {}),
-        })
-      ) &&
-      (!userMatch || userMatch(node, path)),
-  };
-};
 
 export {
   areParagraphBordersEqual,

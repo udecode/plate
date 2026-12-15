@@ -54,6 +54,7 @@ import {
   DEFAULT_COLORS,
   FontColorToolbarButton,
 } from './font-color-toolbar-button';
+import { FontFamilyToolbarButton } from './font-family-toolbar-button';
 import { FontSizeToolbarButton } from './font-size-toolbar-button';
 import { FormatPainterToolbarButton } from './format-painter-toolbar-button';
 import { RedoToolbarButton, UndoToolbarButton } from './history-toolbar-button';
@@ -111,6 +112,7 @@ export function FixedToolbarButtons({
           <ToolbarGroup>
             <InsertToolbarButton />
             <TurnIntoToolbarButton />
+            <FontFamilyToolbarButton />
             <FontSizeToolbarButton />
           </ToolbarGroup>
 
