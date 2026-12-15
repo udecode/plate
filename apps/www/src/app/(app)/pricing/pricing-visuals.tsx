@@ -20,10 +20,16 @@ type VisualLocale = 'cn' | 'en';
 const VISUAL_COPY = {
   cn: {
     gate: [
-      { body: '§4 付款期限：30 天 → 45 天', title: 'AI 智能体修改锁定条款' },
+      {
+        body: '§4 付款期限：30\u00A0天\u00A0→\u00A045\u00A0天',
+        title: 'AI 智能体修改锁定条款',
+      },
       { body: '直接写入被拒，降级为建议', title: 'SecurityKernel' },
-      { body: '发票须在收到后 30 → 45 天内付清。', title: '可追踪的修改建议' },
-      { body: 'Dana Kim · 法务 · 锁定 r1842', title: '人工签核' },
+      {
+        body: '发票须在收到后 30\u00A0→\u00A045\u00A0天内付清。',
+        title: '可追踪的修改建议',
+      },
+      { body: 'Dana Kim（法务），锁定\u00A0r1842', title: '人工签核' },
       { body: 'pcr1.7f3a9c0e…b84de21b', title: '签名回执' },
     ],
     redaction: {
@@ -53,7 +59,10 @@ const VISUAL_COPY = {
     verify: {
       checks: {
         'AI-LOCKED-BLOCK-BYPASS': '智能体写入锁定区块',
+        'PRESS-PDF-CANARY-LEAK': '受限文本进入导出 PDF',
         'RECORDS-CSV-INJECTION': '导出单元格中的 =HYPERLINK()',
+        'RECORDS-FIELD-ACL-LEAK': '受限字段出现在查询结果',
+        'SYNC-FORGED-ACTOR': '客户端伪造他人用户身份',
         'SYNC-FORGED-WRITE': '只读客户端伪造同步写入',
         'SYNC-READ-CANARY-LEAK': '受限条款进入同步帧',
       },
@@ -70,15 +79,15 @@ const VISUAL_COPY = {
   en: {
     gate: [
       {
-        body: '§4 Payment terms: 30 days → 45 days',
+        body: '§4 Payment terms: 30\u00A0days\u00A0→\u00A045\u00A0days',
         title: 'AI agent edits a locked clause',
       },
       { body: 'Direct write denied, downgraded', title: 'SecurityKernel' },
       {
-        body: 'Invoices are due within 30 → 45 days of receipt.',
+        body: 'Invoices are due within 30\u00A0→\u00A045\u00A0days of receipt.',
         title: 'Tracked proposal',
       },
-      { body: 'Dana Kim · Legal · pinned r1842', title: 'Human sign-off' },
+      { body: 'Dana Kim (Legal), pinned\u00A0r1842', title: 'Human sign-off' },
       { body: 'pcr1.7f3a9c0e…b84de21b', title: 'Signed receipt' },
     ],
     redaction: {
@@ -114,7 +123,10 @@ const VISUAL_COPY = {
     verify: {
       checks: {
         'AI-LOCKED-BLOCK-BYPASS': 'Agent writes to a locked block',
+        'PRESS-PDF-CANARY-LEAK': 'Restricted text in a PDF export',
         'RECORDS-CSV-INJECTION': '=HYPERLINK() in an exported cell',
+        'RECORDS-FIELD-ACL-LEAK': 'Hidden column returned in query',
+        'SYNC-FORGED-ACTOR': 'Client spoofs another user ID',
         'SYNC-FORGED-WRITE': 'Read-only client forges a sync write',
         'SYNC-READ-CANARY-LEAK': 'Restricted clause in a sync frame',
       },
@@ -134,7 +146,10 @@ const VERIFY_CHECK_IDS = [
   'SYNC-READ-CANARY-LEAK',
   'AI-LOCKED-BLOCK-BYPASS',
   'SYNC-FORGED-WRITE',
+  'SYNC-FORGED-ACTOR',
+  'RECORDS-FIELD-ACL-LEAK',
   'RECORDS-CSV-INJECTION',
+  'PRESS-PDF-CANARY-LEAK',
 ] as const;
 
 const GATE_ICONS = [BotIcon, ShieldCheckIcon, PenToolIcon, UserIcon, CheckIcon];
@@ -182,7 +197,7 @@ export function WireRedactionPreview({ locale }: { locale: VisualLocale }) {
         </span>
       </div>
 
-      <ol className="flex flex-1 flex-col px-2 py-2">
+      <ol className="flex min-h-[224px] flex-1 flex-col px-2 py-2">
         {t.blocks.map((block) => {
           const restricted = 'restricted' in block ? block.restricted : null;
           const hidden = wire && restricted !== null;
@@ -332,7 +347,7 @@ export function AgentGateFlow({ locale }: { locale: VisualLocale }) {
 
   return (
     <ol
-      className="grid overflow-hidden rounded-xl border bg-card lg:grid-cols-[1fr_1.3fr_1fr_1fr_1fr]"
+      className="grid overflow-hidden rounded-xl border bg-card lg:grid-cols-5"
       data-slot="agent-gate-flow"
     >
       {steps.map((step, index) => {

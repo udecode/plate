@@ -767,23 +767,24 @@ export function PricingPageClient({
           ))}
         </section>
 
-        <p
-          className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-muted-foreground"
+        <ul
+          className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-center text-xs text-muted-foreground"
           data-slot="pricing-terms-strip"
         >
           {t.terms.map((term) => (
-            <React.Fragment key={term}>
-              <span>{term}</span>
-              <span aria-hidden>·</span>
-            </React.Fragment>
+            <li key={term} className="whitespace-nowrap">
+              {term}
+            </li>
           ))}
-          <span
-            className="cursor-help font-mono underline decoration-dotted underline-offset-4"
-            title={PLATE_V54_BETA_NOTICE[locale]}
-          >
-            platejs@54 beta
-          </span>
-        </p>
+          <li className="whitespace-nowrap">
+            <span
+              className="cursor-help font-mono underline decoration-dotted underline-offset-4"
+              title={PLATE_V54_BETA_NOTICE[locale]}
+            >
+              platejs@54 beta
+            </span>
+          </li>
+        </ul>
 
         <div
           className="mt-3 flex items-center justify-center gap-3 text-xs"
@@ -854,12 +855,12 @@ export function PricingPageClient({
             </p>
             <nav
               aria-label="Trust and legal documentation"
-              className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground"
+              className="mt-5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground sm:gap-y-2"
             >
               {t.trustLinks.map((link) => (
                 <Link
                   key={link.href}
-                  className="inline-flex items-center gap-1 font-medium text-foreground/85 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                  className="inline-flex min-h-8 items-center gap-1 font-medium text-foreground/85 underline-offset-4 transition-colors hover:text-foreground hover:underline sm:min-h-0"
                   href={link.href}
                 >
                   {link.label}
@@ -901,7 +902,7 @@ export function PricingPageClient({
         >
           <div className="max-w-md">
             <h2
-              className="text-2xl font-semibold tracking-tight"
+              className="text-2xl font-semibold tracking-tight text-balance"
               id="closing-heading"
             >
               {t.closing.title}

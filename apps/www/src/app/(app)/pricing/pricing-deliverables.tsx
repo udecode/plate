@@ -352,7 +352,7 @@ function SectionHeader({
 }) {
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
-      <div className="max-w-2xl">
+      <div className="max-w-3xl">
         <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums">
           <LabelPill label={label} />
           {eyebrow}
@@ -512,19 +512,29 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {bucket.description[locale]}
               </p>
-              <p className="mt-2 hidden font-mono text-xs leading-relaxed text-muted-foreground md:block">
-                {bucket.slices.join(' · ')}
-              </p>
+              <ul className="mt-2 hidden flex-wrap gap-x-3 gap-y-1 font-mono text-xs leading-relaxed text-muted-foreground md:flex">
+                {bucket.slices.map((slice) => (
+                  <li key={slice} className="whitespace-nowrap">
+                    {slice}
+                  </li>
+                ))}
+              </ul>
             </li>
           ))}
         </ul>
         <div className="flex flex-col gap-2 px-4 py-3 text-xs md:flex-row md:items-center md:justify-between">
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground">
-            <span className="font-medium text-foreground">{t.skills}</span>
-            <span className="font-mono text-xs">
-              {PRO_SKILLS.map((skill) => skill.name).join(' · ')}
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-muted-foreground">
+            <span className="shrink-0 font-medium text-foreground">
+              {t.skills}
             </span>
-          </p>
+            <ul className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
+              {PRO_SKILLS.map((skill) => (
+                <li key={skill.name} className="whitespace-nowrap">
+                  {skill.name}
+                </li>
+              ))}
+            </ul>
+          </div>
           <Link
             className={cn(QUIET_LINK, 'shrink-0 text-xs')}
             href={hrefWithLocale('/docs/pro', locale)}
@@ -540,15 +550,17 @@ export function ProDeliverables({ locale }: { locale: PricingLocale }) {
 
 function VisualTile({
   children,
+  className,
   description,
   title,
 }: {
   children: React.ReactNode;
   description: string;
   title: string;
+  className?: string;
 }) {
   return (
-    <figure className="flex min-w-0 flex-col gap-3">
+    <figure className={cn('flex min-w-0 flex-col gap-3', className)}>
       <figcaption>
         <p className="text-sm font-medium">{title}</p>
         <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
@@ -610,11 +622,17 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
         ))}
       </ol>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2 lg:gap-4">
-        <VisualTile {...t.tiles.redaction}>
+      <div className="mt-8 grid gap-6 lg:grid-cols-2 lg:gap-x-4 lg:gap-y-3">
+        <VisualTile
+          className="lg:row-span-2 lg:grid lg:grid-rows-subgrid"
+          {...t.tiles.redaction}
+        >
           <WireRedactionPreview locale={locale} />
         </VisualTile>
-        <VisualTile {...t.tiles.verify}>
+        <VisualTile
+          className="lg:row-span-2 lg:grid lg:grid-rows-subgrid"
+          {...t.tiles.verify}
+        >
           <VerifyCheckRun locale={locale} />
         </VisualTile>
       </div>
@@ -626,19 +644,28 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
       </div>
 
       <div className="mt-4 flex flex-col gap-2 rounded-xl border bg-muted/30 px-4 py-3 text-xs lg:flex-row lg:items-center lg:justify-between">
-        <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground">
-          <span className="font-medium text-foreground">{t.moduleStrip}</span>
-          <span className="font-mono text-xs">
-            {BUSINESS_MODULES.map((module) => module.name).join(' · ')}
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-muted-foreground">
+          <span className="shrink-0 font-medium text-foreground">
+            {t.moduleStrip}
           </span>
-        </p>
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5">
-          <Link className={cn(QUIET_LINK, 'shrink-0 text-xs')} href="/security">
+          <ul className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-xs">
+            {BUSINESS_MODULES.map((module) => (
+              <li key={module.name} className="whitespace-nowrap">
+                {module.name}
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="flex shrink-0 flex-col gap-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2">
+          <Link
+            className={cn(QUIET_LINK, 'min-h-9 shrink-0 text-xs sm:min-h-0')}
+            href="/security"
+          >
             {t.securityLink}
             <ArrowRightIcon aria-hidden className="size-3" />
           </Link>
           <Link
-            className={cn(QUIET_LINK, 'shrink-0 text-xs')}
+            className={cn(QUIET_LINK, 'min-h-9 shrink-0 text-xs sm:min-h-0')}
             href={hrefWithLocale('/docs/business', locale)}
           >
             {t.moduleLink}
