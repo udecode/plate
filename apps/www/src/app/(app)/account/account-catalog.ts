@@ -152,7 +152,7 @@ export function getBusinessSkillSyncCommand(apiUrl: string): string {
 }
 
 export function getPlateVerifyCommand(): string {
-  return `PLATE_VERIFY_KEY=$PLATE_API_KEY ${PLATE_CLI_COMMAND} verify --suite editor,sync-security,ai-sandbox`;
+  return `PLATE_VERIFY_KEY=$PLATE_API_KEY ${PLATE_CLI_COMMAND} verify --suite auto`;
 }
 
 export function getWhoamiCommand(apiUrl: string): string {

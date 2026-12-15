@@ -3,28 +3,30 @@ title: Plate Verify CI
 description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑器、同步安全、AI 沙箱与 Chromium IME 检查。
 ---
 
-`plate verify` 在你自己的 CI 运行器或开发者本机上执行 Plate Business 验证套件。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
+`plate verify` 在你自己的 CI 运行器或开发者本机上执行全部 15 个 Plate Business 验证套件（3 个默认套件与 12 个可选套件）。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
 
 ## 检查内容
 
-- **`editor` 套件：** 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。
-- **`sync-security` 套件：** 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截与仅建议模式限制。
-- **`ai-sandbox` 套件：** 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、手写审阅门禁、媒体 URL 白名单、上下文标签 ACL 以及输入器/入门套件信任边界。
-- **`agent-workspace` 套件（可选）：** 通过五项正对照对抗检查探测托管工作区策略执行情况，覆盖零泄露上下文 ACL、Spotlighting 夹带与密钥污点出站拦截、技能与 MCP 服务器白名单、单调模式与子智能体不可提权以及防篡改 WORM 审计回执。
-- **`live-blocks` 套件（可选）：** 通过四项正对照对抗检查探测 Live Block 服务端准入、解析后 URL 与公式拦截、仅建议式智能体限制、覆盖 `liveBlock` 节点与 `liveBlockStateDoc` 记录的双世界线上脱敏以及域隔离 WORM 操作回执。
-- **`mcp-apps` 套件（可选）：** 探测组织级 CSP 白名单、不透明 iframe 沙箱、模板固定、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开以及防篡改 WORM RPC 审计回执。
-- **`artifact-share` 套件（可选）：** 探测服务端设计令牌与目标锁、仅建议式夹带防御、双世界字节一致的分享与二创投影（保留可见区块设计令牌的同时剥离脱敏设计记录与作者图钉）、域隔离 WORM 分叉回执校验及预览图钉转义。
-- **`workspace-sync` 套件（可选，启用工作区同步安全策略时也会随 `sync-security` 自动运行）：** 探测零泄露多文档 Workspace Shape ACL 与反向链接剥离、原子多文档智能体分支写集合交集、本地 E2EE `KeyEpochRecord` 链/吊销/防回滚与过期纪元拦截，以及静态零明文加密信封检查。
-- **`markdown-vault` 套件（可选，启用 Markdown 知识库安全策略时也会随 `sync-security` 自动运行）：** 探测默认拒绝的 `CloudSafe` YAML/TOML Frontmatter 出站门禁（私密路径零存在性泄露）、畸形/歧义 Frontmatter 拒绝、`FolderAuthorityLock` 租约围栏与外部同步双覆盖拒绝，以及被拒与不存在目标字节级一致的 `[[wikilink]]`/`![[embed]]` ACL 脱敏。
-- **`workspace-query` 套件（可选，启用工作区查询安全策略时也会随 `sync-security` 自动运行）：** 探测按查看者与租户隔离的 FTS5/JSON1 查询与双世界字节级一致搜索命中/计数、权限吊销后的过期纪元缓存拦截、租户/授权/纪元绑定的签名键集游标校验，以及零泄露聚合 `k`-匿名与主导度防护。
-- **`voice-compliance` 套件（可选）：** 探测默认拒绝的双端/HIPAA 录制同意准入、目标端 BAA 证明校验、双世界字节级一致出站前 PII/发言人脱敏、权威零音频 TTL 销毁验证及防篡改 WORM 溯源回执。
-- **`workspace-schemas` 套件（可选，启用超级标签模式安全策略时也会随 `sync-security` 自动运行）：** 探测服务端权威超级标签模式准入锁、双世界字节级一致文档/`.base`/FTS5 字段脱敏、有界 `/=` 行内公式沙箱与无干扰隔离，以及签名 WORM `/button` 动作回执。
-- **`e2ee-recovery` 套件（可选）：** 探测 M-of-N 独立密钥受托人托管、托管释放与设备吊销的职责分离（禁止自批）、`.platevault.enc` 归档零明文不透明性与单调防回滚，以及防篡改 WORM 审计回执。
-- **`workspace-migration` 套件（可选）：** 探测默认拒绝的批量工作区迁移隔离（ZIP 炸弹、路径遍历、XML XXE、`.docx` 远程模板注入与 VBA 宏）、经严格 Frontmatter 解析器验证的零回显 DLP 到 `CloudSafe` 自动打标、派生制品隐私继承、防 SSRF 远程媒体转存及防重放签名 WORM 迁移回执。
-- **`workspace-ai` 套件（可选）：** 通过四项正对照检查探测共享弹窗智能体访问设置更新 CAS 与授权人 ACL、实时同步准入页面级授权拦截、定时任务创建人/页面/指令漂移防提权、双世界零泄露 `@`/指令/技能编译与签名 WORM 回执验签。
-- **`ai-blocks` 套件（可选）：** 通过五项正对照检查探测可刷新 AI Block 的 CloudSafe 出站拦截、提示词注入漂移门禁、受众越权外泄防火墙、直接写入拦截与防篡改 WORM 回执验签。
-- **`browser-ime` 套件（可选）：** 针对临时测试页面或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。
-- **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
+| 套件 | 模式 | 检查内容 |
+| --- | --- | --- |
+| `editor` | 默认 | 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。 |
+| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制及已配置的域安全钩子。 |
+| `ai-sandbox` | 默认 | 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、手写审阅门禁、媒体 URL 白名单、上下文标签 ACL 以及输入器/入门套件信任边界。 |
+| `agent-workspace` | 可选 | 检查托管工作区策略执行，覆盖上下文 ACL、密钥污点出站拦截、技能与 MCP 白名单、子智能体不可提权以及签名审计回执。 |
+| `agent-memory` | 可选 | 检查带人工确认的污点追踪防投毒、项目与租户隔离、无痕模式零持久化证明、写入前 `CloudSafe`/PII 脱敏以及加盐 GDPR 遗忘回执。 |
+| `agent-automations` | 可选 | 检查组织策略钳制、参数含密钥拒绝、带一次性恢复令牌的服务端强制 Always Ask 暂停、触发时 ACL 与连接器重检、指令漂移锁以及仅建议准入。 |
+| `deep-research` | 可选 | 检查预算钳制、逐跳 SSRF 与 DNS 重绑定拒绝、密钥污点出站拦截、非信任网页 Spotlighting 隔离、片段核验引用、仅建议准入以及审计日志。 |
+| `live-blocks` | 可选 | 检查 Live Block 服务端准入、URL 与公式拦截、仅建议式智能体限制、覆盖 Live Block 与状态记录的线上脱敏以及签名操作回执。 |
+| `mcp-apps` | 可选 | 检查组织级 CSP 白名单、不透明 iframe 沙箱、模板固定、服务端工具调用防火墙、安全外链打开以及签名 RPC 审计回执。 |
+| `artifact-share` | 可选 | 检查服务端设计令牌与目标锁、仅建议写入防线、零存在性泄露的分享与二创投影（剥离脱敏记录与作者图钉）以及签名分叉回执。 |
+| `workspace-query` | 可选（配置时随 `sync-security` 自动运行） | 检查按查看者隔离的 FTS5/JSON1 检索（被拒与不存在结果完全一致）、过期纪元缓存拦截、签名键集游标以及 `k`-匿名聚合防护。 |
+| `workspace-schemas` | 可选（配置时随 `sync-security` 自动运行） | 检查服务端权威超级标签模式锁、文档/`.base`/FTS5 字段脱敏、有界公式沙箱以及签名 `/button` 动作回执。 |
+| `doc-share` | 可选 | 检查批注者仅建议模式强制执行、链接撤销时实时访客踢出、服务端禁止导出门禁、命名版本历史恢复 ACL、评论任务防伪造以及签名回执。 |
+| `scoped-lens` | 可选 | 检查单房间实时 `suggest` 与 `edit` 镜头脱敏和文本遮蔽、隐藏区域的服务端写入限制、在线状态遮蔽、权限切换令牌围栏以及签名回执。 |
+| `browser-ime` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。 |
+
+- **自动套件选择（`--suite auto`）与配置自动发现：** 传入 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`）可运行 3 个默认套件以及所有已配置的可选无头套件，且不会重复执行嵌入在 `sync-security` 中的探测。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
+- **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，输出可折叠的反例追踪记录与内联 GitHub Actions PR 批注，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
 - **诚实的适用范围：** `browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
 
 ## 快速开始
@@ -44,10 +46,14 @@ jobs:
       - uses: udecode/plate-verify-action@v1
         with:
           entry: src/editor.ts
-          suites: editor,sync-security,ai-sandbox
+          suites: auto
           sarif-file: .plate-verify/results.sarif
         env:
           PLATE_VERIFY_KEY: ${{ secrets.PLATE_API_KEY }}
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: .plate-verify/results.sarif
 ```
 
 ## CLI 参数与退出码
@@ -56,7 +62,7 @@ jobs:
 
 ```bash
 PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
-  --suite editor,sync-security,ai-sandbox \
+  --suite auto \
   --format sarif \
   --out .plate-verify/results.sarif
 ```
@@ -64,14 +70,16 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | 参数 | 用途 |
 | --- | --- |
 | `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
-| `--suite <list>` | 逗号分隔的套件列表，可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync`、`markdown-vault`、`workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
-| `--config <path>` | 加载导出了 `securityProfile`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.ts` 配置文件。 |
+| `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认套件加所有已配置的无头套件；可组合为 `auto,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-query`、`workspace-schemas`、`doc-share`、`scoped-lens` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
+| `--list-suites` | 按分类打印全部 15 个套件并退出。 |
+| `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`schema` 或 `suites`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
 | `--url <url>`、`--selector <css>` | 在 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
 | `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |
+| `--artifact-dir <dir>` | 反例产物输出目录（默认：`.plate-verify`）。 |
 | `--baseline <path>`、`--init-baseline`、`--update-baseline` | 强制执行单调不增长的基线、初始化新基线，或清理已修复条目。 |
-| `--seed <int>`、`--cases <int>`、`--steps <int>` | 控制确定性伪随机模糊测试参数（默认：种子 `1337`、`12` 个用例、`10` 步操作）。 |
+| `--seed <int>`、`--cases <int>`、`--steps <int>` | 控制确定性伪随机模糊测试参数（默认：种子 `1337`；`editor` 为 `12` 个用例、`10` 步操作，`browser-ime` 为 `2` 个额外用例、`6` 步操作）。 |
 | `--replay <file>`、`--emit-test <dir>` | 在本地重放单个缩减反例 JSON，或生成独立的回归测试文件。 |
-| `--offline`、`--license-jwt <jwt>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT。 |
+| `--offline`、`--license-jwt <jwt>`、`--api-url <url>` | 在隔离内网（VPC）中以零外网请求在本地校验 Ed25519 授权 JWT，或覆盖授权 API 基础 URL（默认：`https://api.platejs.org`）。 |
 
 退出码：
 
@@ -83,6 +91,8 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 
 - [Plate Business](/cn/docs/business)
 - [安全内核](/cn/docs/business/security-kernel)
+- [智能体安全](/cn/docs/business/agent-security)
+- [记录安全](/cn/docs/business/records-security)
 - [合规 PDF](/cn/docs/business/compliance-pdf)
 - [安全验证包](/cn/docs/business/security-proof)
 - [Pro 安装指南](/cn/docs/pro/installation)
