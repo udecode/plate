@@ -1,5 +1,28 @@
 # platejs
 
+## 54.0.0-beta.75
+
+### Patch Changes
+
+- [`b7b37b4`](https://github.com/udecode/plate/commit/b7b37b4a1283c983134f0800bc0e2217e4f314d9) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Confine `commitBranch` receipts to the active lens view, refuse read-only targets with `'locked'`, and remove duplicate mutation-budget evaluation in `editor_edit`.
+  - Forward `budget` on initial mount and `recordProviders` through `useEditorAgent`.
+  - Honor pinned named roots in `editor_list_comments({ blockId })` and per-turn fresh lenses in `createSyncServerAgent` presence checks.
+  - Enforce `additionalProperties: false` in editor tool input validation and preserve custom `blocks` schemas in `registerEditorTools` fallback catalogs.
+
+- [`f8393f6`](https://github.com/udecode/plate/commit/f8393f69540adf0fdb788d41d78f54a036721c0f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Unify `platejs/ai` onto `LocalEditorAgent` (`executeSync` and `commitBranch`), `getEditorTools`, and `parseEditorEdits`; remove the redundant `workspaceProtocol` exports (`AIEditPatch*`, `AIWorkspaceContext`, `applyAIEditPatches`, `commitAIEditBranch`, `getAIEditPatchSchema`, `parseAIEditPatches`, `serializeAIWorkspaceContext`).
+  - Update `useEditorAgent` in `platejs/ai/react` to return `LocalEditorAgent`.
+  - Enforce `MutationBudget`, pending-suggestion conflict checks, lens-pruned container guards, and direct-edit agent attribution across local and branch-bound edits.
+
+- [`950bb13`](https://github.com/udecode/plate/commit/950bb132f7fc07d4e9abd77c960a5c9e4f965631) by [@zbeyens](https://github.com/zbeyens) – Harden `platejs/database` runtime, history, and view hooks, and remove internal runtime plumbing exports (`createDatabaseAutoUpdateController`, `appendRows`, `applyRowValues`, `writeTooBig`, `invertSchemaChange`, `labelForSchemaChange`, snapshot view/row mutation helpers, and history key/timeout constants) from the `platejs/database` barrel.
+
+  **Migration:** Replace direct `createDatabaseAutoUpdateController` calls with `createDatabaseRuntime({ autofill })`.
+
+- [`5240f78`](https://github.com/udecode/plate/commit/5240f780d58f5290997915cad1fd460868875f3e) by [@zbeyens](https://github.com/zbeyens) – Add opt-in `readOnly` support to plugin shortcuts, enable `CommentsPlugin` `mod+shift+m` in read-only views, guard `TablePlugin` read-only keydown writes, clear orphaned `outward`-affinity marks on delete, and clear active `NavigationFeedbackPlugin` range flashes on `editOnly` unmount.
+
 ## 54.0.0-beta.74
 
 ### Patch Changes
