@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import {
+  TriangleAlert,
   Ban,
   Code2,
   Columns2,
@@ -11,6 +12,7 @@ import {
   LockIcon,
   MoreHorizontalIcon,
   PaletteIcon,
+  RefreshCwIcon,
   Scan,
   ShieldCheckIcon,
   SquareSplitHorizontal,
@@ -90,6 +92,8 @@ export type ArtifactSandboxPaneProps = Readonly<{
   defaultDisplayMode?: McpUiDisplayMode;
   defaultTab?: 'code' | 'diff' | 'preview';
   defaultTheme?: McpUiTheme;
+  /** Milliseconds before a cross-origin sandbox handshake fails cleanly. */
+  handshakeTimeoutMs?: number;
   /** Per-theme CSS variables merged over the pane's neutral host palette. */
   hostCssVariables?: Readonly<
     Partial<Record<McpUiTheme, Readonly<Record<string, string>>>>
@@ -129,12 +133,21 @@ export type ArtifactSandboxPaneProps = Readonly<{
 export type ArtifactSandboxStatus = Readonly<{
   action?: React.ReactNode;
   badgeLabel?: string;
+  /** True while the host is compiling the launch token or proxy URL. */
+  compiling?: boolean;
   note?: string;
+  /** Invoked when the user retries after a sandbox handshake failure. */
+  onRetry?: () => void;
   saveLabel?: string;
   verified?: boolean;
 }>;
 
-type Lifecycle = 'idle' | 'initialized' | 'initializing';
+type Lifecycle =
+  | 'compiling'
+  | 'error'
+  | 'idle'
+  | 'initialized'
+  | 'initializing';
 
 const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
   'inline',
@@ -144,6 +157,7 @@ const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
 const PROXY_SANDBOX = 'allow-scripts allow-same-origin';
 const HOST_INFO = { name: 'artifact-sandbox-pane', version: '1.0.0' };
 const MAX_EVENTS = 24;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 8000;
 const SANDBOX_INLINE_CONTROLS_MIN_WIDTH = 700;
 const SANDBOX_PIP_INLINE_MIN_WIDTH = 860;
 
@@ -237,6 +251,7 @@ export function ArtifactSandboxPane({
   defaultDisplayMode = 'inline',
   defaultTab = 'preview',
   defaultTheme = 'light',
+  handshakeTimeoutMs,
   hostCssVariables,
   html,
   onEvent,
@@ -263,7 +278,6 @@ export function ArtifactSandboxPane({
   const eventIdRef = React.useRef(0);
   const [paneWidth, setPaneWidth] = React.useState<number | null>(null);
   const [overflowOpen, setOverflowOpen] = React.useState(false);
-  const [lifecycle, setLifecycle] = React.useState<Lifecycle>('idle');
   const [tab, setTab] = React.useState(defaultTab);
   const [viewport, setViewport] = React.useState<'desktop' | 'mobile'>(
     'desktop'
@@ -293,6 +307,52 @@ export function ArtifactSandboxPane({
   );
 
   const compiled = compileMcpUiCsp(csp);
+  const compiling = Boolean(sandboxStatus?.compiling);
+  const shellHtml = sandboxProxyUrl ? null : html;
+  const shellCsp = sandboxProxyUrl ? null : compiled.metaValue;
+  const frameSessionKey = compiling
+    ? 'compiling'
+    : `${sandboxProxyUrl ?? `srcdoc:${shellCsp ?? ''}:${shellHtml ?? ''}`}:${reloadKey}`;
+  const [runtimeState, setRuntimeState] = React.useState<{
+    lifecycle: 'idle' | 'initialized' | 'initializing';
+    sandboxError: string | null;
+    sessionKey: string;
+    shellReady: boolean;
+  }>({
+    lifecycle: 'idle',
+    sandboxError: null,
+    sessionKey: frameSessionKey,
+    shellReady: false,
+  });
+  const activeRuntime =
+    runtimeState.sessionKey === frameSessionKey
+      ? runtimeState
+      : {
+          lifecycle: 'idle' as const,
+          sandboxError: null,
+          sessionKey: frameSessionKey,
+          shellReady: false,
+        };
+  const { lifecycle, sandboxError, shellReady } = activeRuntime;
+  const patchRuntime = (
+    patch: Partial<{
+      lifecycle: 'idle' | 'initialized' | 'initializing';
+      sandboxError: string | null;
+      shellReady: boolean;
+    }>
+  ) => {
+    setRuntimeState((current) => ({
+      ...(current.sessionKey === frameSessionKey
+        ? current
+        : {
+            lifecycle: 'idle' as const,
+            sandboxError: null,
+            sessionKey: frameSessionKey,
+            shellReady: false,
+          }),
+      ...patch,
+    }));
+  };
   const proxyOrigin = sandboxProxyUrl ? originOf(sandboxProxyUrl) : undefined;
   const boundary =
     sandboxProxyUrl && hostOrigin
@@ -400,7 +460,7 @@ export function ArtifactSandboxPane({
     switch (method) {
       case 'ui/initialize': {
         lifecycleRef.current = 'initializing';
-        setLifecycle('initializing');
+        patchRuntime({ lifecycle: 'initializing' });
         sentContextRef.current = currentContextKey;
         reply(id, {
           hostCapabilities: {
@@ -419,7 +479,7 @@ export function ArtifactSandboxPane({
       case 'ui/notifications/initialized': {
         if (lifecycleRef.current !== 'initializing') break;
         lifecycleRef.current = 'initialized';
-        setLifecycle('initialized');
+        patchRuntime({ lifecycle: 'initialized', sandboxError: null });
         record(method, 'Widget ready', 'ok');
         flushHostContext();
         break;
@@ -530,6 +590,34 @@ export function ArtifactSandboxPane({
           const target = 'blockedURI' in data ? hostOf(data.blockedURI) : '';
 
           record('egress', `${directive} · ${target || 'inline'}`, 'blocked');
+        } else if (params.level === 'error') {
+          const data =
+            typeof params.data === 'object' && params.data !== null
+              ? params.data
+              : null;
+          const code =
+            data && 'code' in data && typeof data.code === 'string'
+              ? data.code
+              : '';
+          const detail =
+            code === 'template-sha256-mismatch'
+              ? 'HTML digest did not match the signed sandbox launch token.'
+              : code === 'unexpected-guest-navigation'
+                ? 'The app tried to navigate inside the sandbox and was blocked.'
+                : typeof params.data === 'string' && params.data.trim()
+                  ? params.data
+                  : code
+                    ? `Sandbox reported an error (${code}).`
+                    : 'Sandbox failed to start the app preview.';
+
+          record(code || 'sandbox-error', detail, 'blocked');
+          if (
+            code === 'template-sha256-mismatch' ||
+            code === 'unexpected-guest-navigation' ||
+            lifecycleRef.current !== 'initialized'
+          ) {
+            patchRuntime({ sandboxError: detail });
+          }
         } else {
           record(
             'log',
@@ -562,10 +650,17 @@ export function ArtifactSandboxPane({
     setReloadKey((key) => key + 1);
   });
 
-  const resetLifecycle = React.useEffectEvent(() => {
-    lifecycleRef.current = 'idle';
-    resourceSentRef.current = false;
-    setLifecycle('idle');
+  const onShellReady = React.useEffectEvent(() => {
+    patchRuntime({ shellReady: true });
+  });
+
+  const onHandshakeTimeout = React.useEffectEvent(() => {
+    const reason = proxyReadyRef.current
+      ? 'The app did not complete its sandbox ready handshake in time.'
+      : 'The sandbox proxy did not respond in time.';
+
+    record('handshake-timeout', reason, 'blocked');
+    patchRuntime({ sandboxError: reason });
   });
 
   const buildShell = React.useEffectEvent((channelId: string, origin: string) =>
@@ -584,21 +679,24 @@ export function ArtifactSandboxPane({
   // are pushed to the already-ready proxy, which reloads its inner guest.
   const resendProxyResource = React.useEffectEvent(() => {
     if (!proxyReadyRef.current) return;
-    resetLifecycle();
+    lifecycleRef.current = 'idle';
+    resourceSentRef.current = false;
+    patchRuntime({ lifecycle: 'idle', sandboxError: null, shellReady: false });
     sendProxyResource();
   });
 
-  // Only the srcdoc shell embeds `html`; the proxy iframe must not remount
-  // the listener on every edit.
-  const shellHtml = sandboxProxyUrl ? null : html;
-  const shellCsp = sandboxProxyUrl ? null : compiled.metaValue;
+  const effectiveTimeoutMs = Math.max(
+    50,
+    handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS
+  );
 
   React.useEffect(() => {
     const frame = iframeRef.current;
 
     proxyReadyRef.current = false;
-    if (!frame || !hostOrigin || refusal) return undefined;
-    resetLifecycle();
+    lifecycleRef.current = 'idle';
+    resourceSentRef.current = false;
+    if (compiling || !frame || !hostOrigin || refusal) return undefined;
 
     let listener: (event: MessageEvent) => void;
 
@@ -636,7 +734,9 @@ export function ArtifactSandboxPane({
         ) {
           return;
         }
-        if ('event' in data && data.event === 'unexpected-navigation') {
+        if ('event' in data && data.event === 'shell-ready') {
+          onShellReady();
+        } else if ('event' in data && data.event === 'unexpected-navigation') {
           onUnexpectedNavigation();
         } else if ('payload' in data) {
           handleRpc(data.payload);
@@ -652,6 +752,7 @@ export function ArtifactSandboxPane({
       sendRef.current = null;
     };
   }, [
+    compiling,
     hostOrigin,
     shellCsp,
     shellHtml,
@@ -662,8 +763,34 @@ export function ArtifactSandboxPane({
   ]);
 
   React.useEffect(() => {
-    if (sandboxProxyUrl) resendProxyResource();
-  }, [html, sandboxProxyUrl]);
+    if (sandboxProxyUrl && !compiling) resendProxyResource();
+  }, [compiling, html, sandboxProxyUrl]);
+
+  React.useEffect(() => {
+    if (
+      !sandboxProxyUrl ||
+      compiling ||
+      refusal ||
+      sandboxError ||
+      lifecycle === 'initialized'
+    ) {
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => {
+      onHandshakeTimeout();
+    }, effectiveTimeoutMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    compiling,
+    effectiveTimeoutMs,
+    lifecycle,
+    refusal,
+    reloadKey,
+    sandboxError,
+    sandboxProxyUrl,
+  ]);
 
   const hostChrome = useArtifactHostChrome();
   const isHosted = hostChrome !== null;
@@ -686,6 +813,24 @@ export function ArtifactSandboxPane({
   }, [currentContextKey]);
 
   const floating = displayMode !== 'inline';
+  const effectiveLifecycle: Lifecycle = compiling
+    ? 'compiling'
+    : sandboxError
+      ? 'error'
+      : lifecycle;
+  const requiresHandshake = Boolean(sandboxProxyUrl || sandboxStatus?.verified);
+  const isFrameReady =
+    !compiling &&
+    !sandboxError &&
+    (requiresHandshake
+      ? lifecycle === 'initialized'
+      : shellReady || lifecycle === 'initialized');
+  const handleRetry = () => {
+    lifecycleRef.current = 'idle';
+    resourceSentRef.current = false;
+    setReloadKey((key) => key + 1);
+    sandboxStatus?.onRetry?.();
+  };
   const connectSrc = compiled.directives['connect-src']?.join(' ') ?? "'none'";
   const inlineSyncStatus = !sandboxStatus && !isHosted ? syncStatusSlot : null;
   const toggleViewport = () =>
@@ -794,8 +939,11 @@ export function ArtifactSandboxPane({
       <SandboxStatusBadge
         blockedCount={blockedCount}
         connectSrc={connectSrc}
+        errorMessage={sandboxError}
         events={events}
+        lifecycle={effectiveLifecycle}
         pip={displayMode === 'pip'}
+        proxyMode={Boolean(sandboxProxyUrl)}
         resourceUri={resourceUri}
         status={sandboxStatus}
         syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
@@ -928,7 +1076,7 @@ export function ArtifactSandboxPane({
       ref={sectionRef}
       className={cn('overflow-hidden', className)}
       dataSlot="artifact-sandbox-pane"
-      dataState={lifecycle}
+      dataState={effectiveLifecycle}
       dataTab={tab}
       headerActions={headerActions}
       headerSlot="artifact-sandbox-header"
@@ -998,26 +1146,105 @@ export function ArtifactSandboxPane({
                   </Button>
                 </div>
               ) : null}
-              {sandboxProxyUrl ? (
-                <iframe
-                  key={`${sandboxProxyUrl}:${reloadKey}`}
-                  ref={iframeRef}
-                  className="min-h-0 w-full flex-1"
-                  referrerPolicy="no-referrer"
-                  sandbox={PROXY_SANDBOX}
-                  src={sandboxProxyUrl}
-                  title={title}
-                />
-              ) : (
-                <iframe
-                  key={`srcdoc:${reloadKey}`}
-                  ref={iframeRef}
-                  className="min-h-0 w-full flex-1"
-                  referrerPolicy="no-referrer"
-                  sandbox="allow-scripts"
-                  title={title}
-                />
-              )}
+              <div className="relative flex min-h-0 w-full flex-1">
+                {compiling ? null : sandboxProxyUrl ? (
+                  <iframe
+                    key={`${sandboxProxyUrl}:${reloadKey}`}
+                    ref={iframeRef}
+                    className="min-h-0 w-full flex-1"
+                    referrerPolicy="no-referrer"
+                    sandbox={PROXY_SANDBOX}
+                    src={sandboxProxyUrl}
+                    title={title}
+                  />
+                ) : (
+                  <iframe
+                    key={`srcdoc:${reloadKey}`}
+                    ref={iframeRef}
+                    className="min-h-0 w-full flex-1"
+                    referrerPolicy="no-referrer"
+                    sandbox="allow-scripts"
+                    title={title}
+                  />
+                )}
+                {sandboxError ? (
+                  <div
+                    className="absolute inset-0 z-10 flex items-center justify-center bg-background p-6"
+                    data-slot="artifact-sandbox-error"
+                    role="alert"
+                  >
+                    <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-card p-5 text-center shadow-xs">
+                      <span className="flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                        <TriangleAlert className="size-5" />
+                      </span>
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-foreground">
+                          App preview unavailable
+                        </p>
+                        <p className="text-xs leading-relaxed text-pretty text-muted-foreground">
+                          {sandboxError}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <Button
+                          onClick={handleRetry}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <RefreshCwIcon />
+                          Retry
+                        </Button>
+                        <Button
+                          onClick={() => setTab('code')}
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <Code2 />
+                          View code
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ) : !isFrameReady ? (
+                  <div
+                    aria-busy="true"
+                    aria-label={
+                      compiling
+                        ? 'Verifying sandbox preview'
+                        : 'Loading app preview'
+                    }
+                    className="absolute inset-0 z-10 flex flex-col bg-background p-5"
+                    data-slot="artifact-sandbox-loading"
+                  >
+                    <div className="mx-auto flex w-full max-w-xl flex-col gap-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="space-y-2">
+                          <div className="h-4 w-36 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+                          <div className="h-3 w-52 animate-pulse rounded-md bg-muted/70 motion-reduce:animate-none" />
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          {compiling
+                            ? 'Verifying sandbox…'
+                            : 'Starting preview…'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="h-20 animate-pulse rounded-xl bg-muted/70 motion-reduce:animate-none" />
+                        <div className="h-20 animate-pulse rounded-xl bg-muted/70 motion-reduce:animate-none" />
+                        <div className="h-20 animate-pulse rounded-xl bg-muted/70 motion-reduce:animate-none" />
+                      </div>
+                      <div className="h-2.5 w-full animate-pulse rounded-full bg-muted/80 motion-reduce:animate-none" />
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="h-14 animate-pulse rounded-lg bg-muted/60 motion-reduce:animate-none" />
+                        <div className="h-14 animate-pulse rounded-lg bg-muted/60 motion-reduce:animate-none" />
+                        <div className="h-14 animate-pulse rounded-lg bg-muted/60 motion-reduce:animate-none" />
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         )}
@@ -1125,37 +1352,74 @@ function ArtifactSandboxEditableSource({
 function SandboxStatusBadge({
   blockedCount,
   connectSrc,
+  errorMessage,
   events,
+  lifecycle,
   onTogglePip,
   pip,
+  proxyMode,
   resourceUri,
   status,
   syncStatusSlot,
 }: {
   blockedCount: number;
   connectSrc: string;
+  errorMessage: string | null;
   events: readonly ArtifactSandboxRpcEvent[];
+  lifecycle: Lifecycle;
   onTogglePip: () => void;
   pip: boolean;
+  proxyMode: boolean;
   resourceUri?: string;
   status?: ArtifactSandboxStatus;
   syncStatusSlot?: React.ReactNode;
 }) {
   const blocked = blockedCount > 0;
-  const badgeLabel =
-    status?.badgeLabel ??
-    (status?.verified ? 'Verified' : status ? 'Sandboxed' : 'CSP');
-  const note = status?.note ?? 'CSP Shield';
-  const tone: ArtifactStatusTone = blocked
-    ? 'warning'
-    : status?.verified || badgeLabel === 'Live'
-      ? 'success'
-      : 'neutral';
+  const isError = lifecycle === 'error';
+  const isReady = lifecycle === 'initialized';
+  const isVerified = Boolean(status?.verified && isReady);
+  const isPending =
+    lifecycle === 'compiling' ||
+    ((Boolean(status?.verified) || proxyMode) && !isReady && !isError);
+  const badgeLabel = isError
+    ? 'Error'
+    : isPending
+      ? lifecycle === 'compiling'
+        ? 'Loading'
+        : 'Connecting'
+      : isVerified
+        ? (status?.badgeLabel ?? 'Verified')
+        : status?.badgeLabel === 'Verified'
+          ? 'Sandboxed'
+          : (status?.badgeLabel ?? (status ? 'Sandboxed' : 'CSP'));
+  const note = isError
+    ? (errorMessage ?? 'Sandbox failed to start.')
+    : isPending
+      ? lifecycle === 'compiling'
+        ? 'Verifying sandbox policy…'
+        : 'Waiting for app ready handshake…'
+      : (status?.note ?? 'CSP Shield');
+  const tone: ArtifactStatusTone = isError
+    ? 'danger'
+    : blocked
+      ? 'warning'
+      : isVerified || (badgeLabel === 'Live' && isReady)
+        ? 'success'
+        : 'neutral';
+  const shieldState = isError
+    ? 'error'
+    : blocked
+      ? 'blocked'
+      : isPending
+        ? 'loading'
+        : 'clear';
   const cspSummary = blocked
     ? `Blocked egress (${blockedCount})`
     : `CSP · connect-src ${connectSrc}`;
   const renderStatusIcon = (className: string) =>
-    status ? (
+    isError ? (
+      <TriangleAlert className={className} />
+    ) : status ? (
       <ShieldCheckIcon className={className} />
     ) : (
       <LockIcon className={className} />
@@ -1169,20 +1433,20 @@ function SandboxStatusBadge({
             <span className="inline-flex shrink-0">
               <PopoverTrigger asChild>
                 <button
-                  aria-label={`${blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
+                  aria-label={`${isError ? 'Error' : blocked ? 'Blocked' : badgeLabel} · ${cspSummary}`}
                   className={getArtifactStatusPillClassName({
                     interactive: true,
                     tone,
                   })}
                   data-slot="csp-shield"
-                  data-state={blocked ? 'blocked' : 'clear'}
+                  data-state={shieldState}
                   type="button"
                 >
                   <ArtifactStatusDot tone={tone} />
                   <span className="hidden md:inline">
-                    {blocked ? 'Blocked' : badgeLabel}
+                    {isError ? 'Error' : blocked ? 'Blocked' : badgeLabel}
                   </span>
-                  {blocked ? (
+                  {blocked && !isError ? (
                     <span className="hidden rounded-full bg-rose-600 px-1.5 text-[10px] leading-4 text-white tabular-nums md:inline">
                       {blockedCount}
                     </span>
@@ -1199,7 +1463,7 @@ function SandboxStatusBadge({
             <div className="space-y-0.5 text-left">
               <p>
                 {note}
-                {status?.verified ? ' · Verified' : ''}
+                {isVerified ? ' · Verified' : ''}
               </p>
               <p>
                 {cspSummary}
@@ -1217,10 +1481,17 @@ function SandboxStatusBadge({
             >
               <div className="flex items-start gap-2">
                 {renderStatusIcon(
-                  'mt-px size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400'
+                  cn(
+                    'mt-px size-3.5 shrink-0',
+                    isError
+                      ? 'text-destructive'
+                      : isVerified
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-muted-foreground'
+                  )
                 )}
                 <p className="min-w-0 flex-1 text-foreground">{note}</p>
-                {status?.verified ? (
+                {isVerified ? (
                   <span className="shrink-0 rounded border bg-background px-1.5 font-mono text-xs">
                     Verified
                   </span>
