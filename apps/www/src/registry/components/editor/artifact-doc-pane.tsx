@@ -1,0 +1,683 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  EyeIcon,
+  GitBranchIcon,
+  PaletteIcon,
+  PencilIcon,
+  RotateCcwIcon,
+} from 'lucide-react';
+import type {
+  EditorApplicationSchema,
+  EditorDocumentValue,
+  PluginReference,
+} from 'platejs';
+import {
+  type AgentArtifactDescriptor,
+  type ArtifactCheckpoint,
+  diffArtifactDesignRecords,
+} from 'platejs/ai/artifacts';
+import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  type Editor,
+  EditorRoot,
+  useCreateEditor,
+  useEditorSelector,
+  useGlobalHistoryShortcuts,
+} from 'platejs/react';
+import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+
+import { AgentArtifactWorkspaceStatic } from './agent-artifact-workspace-static';
+import { cancelDetachedPreviewMedia } from './agent-workspace-shell';
+import {
+  type AgentWorkspaceLayout,
+  ARTIFACT_FRAME_ID,
+} from './agent-workspace-types';
+import { renderKindIcon } from './artifact-chrome-menus';
+import { writeCachedWorkspaceArtifact } from './artifact-hydration';
+import {
+  ARTIFACT_CANVAS_PADDING,
+  ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_SEGMENT,
+  ARTIFACT_SEGMENT_GROUP,
+  ARTIFACT_TYPOGRAPHY,
+  ArtifactModalityShell,
+} from './artifact-modality-shell';
+import { isBlankArtifactDocument } from './artifact-storage-cache';
+import {
+  ArtifactDesignInspector,
+  ArtifactDesignPlugin,
+  ArtifactVersionPicker,
+  getArtifactDesignClasses,
+  readArtifactDesignRecord,
+  readArtifactDesignState,
+} from './artifact-ux';
+import {
+  useWorkspaceDerived,
+  useWorkspaceHost,
+  useWorkspaceState,
+  useWorkspaceStore,
+} from './artifact-workspace-store';
+import { BasicNodesKit } from './basic-nodes';
+import { CodeBlockKit } from './code-block';
+import { DocumentDiff } from './diff';
+import { SuggestionKit } from './suggestion';
+import { SuggestionReviewBar } from './suggestion-review-bar';
+import { SyncCanvasViewport } from './sync-status-indicator';
+
+export const ARTIFACT_PLUGINS: readonly PluginReference[] = [
+  ...BasicNodesKit,
+  ...CodeBlockKit,
+  AuthoredPlugin,
+  ...SuggestionKit,
+  ArtifactDesignPlugin,
+];
+
+export const isLiveSyncPlugin = (plugin: PluginReference) =>
+  plugin.name === 'sync' || plugin.name === 'localSync';
+
+// Insertions read green and deletions red regardless of the author color.
+const TRACKED_COLORS = [
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-700)]!',
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-bg:color-mix(in_oklab,var(--color-emerald-500)_16%,transparent)]!',
+  '[&_[data-editor-authored-kind~=insert]]:[--suggestion-hover:color-mix(in_oklab,var(--color-emerald-500)_24%,transparent)]!',
+  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-700)]!',
+  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-bg:color-mix(in_oklab,var(--color-rose-500)_12%,transparent)]!',
+  '[&_[data-editor-authored-kind~=delete]]:[--suggestion-hover:color-mix(in_oklab,var(--color-rose-500)_20%,transparent)]!',
+  'dark:[&_[data-editor-authored-kind~=insert]]:[--suggestion-fg:var(--color-emerald-300)]!',
+  'dark:[&_[data-editor-authored-kind~=delete]]:[--suggestion-fg:var(--color-rose-300)]!',
+].join(' ');
+
+const DOC_STOP_MESSAGES: Readonly<Record<string, string>> = {
+  auth: 'Your session expired before this document could sync. Recover to reconnect.',
+  protocol:
+    'A newer version is available. Refresh to keep syncing this document.',
+  room: 'This document room is temporarily unavailable. Recover to retry.',
+  unservable:
+    'This document cannot sync with the server right now. Copy or export your content.',
+};
+
+function TurnDiff({
+  after,
+  before,
+  designClassName,
+  initialScrollTop,
+  onBackToEdit,
+  plugins,
+}: Readonly<{
+  after: EditorDocumentValue;
+  before: EditorDocumentValue;
+  designClassName?: string;
+  initialScrollTop?: number;
+  onBackToEdit?: () => void;
+  plugins: readonly PluginReference[];
+}>) {
+  // Pending suggestions count as part of the turn, so diff their proposed state.
+  const proposed = React.useMemo(
+    () => projectAuthoredDocument(after, { projection: 'proposed' }).document,
+    [after]
+  );
+
+  return (
+    <DocumentDiff
+      after={proposed}
+      afterLabel="After this turn"
+      before={before}
+      beforeLabel="Before this turn"
+      contentClassName={ARTIFACT_TYPOGRAPHY}
+      defaultView="unified"
+      identity="reconcile"
+      initialScrollTop={initialScrollTop}
+      onBackToEdit={onBackToEdit}
+      plugins={plugins}
+      scrollOnMount={false}
+      unifiedContentClassName={cn(ARTIFACT_CANVAS_PADDING, designClassName)}
+      variant="frameless"
+    />
+  );
+}
+
+function VersionPreviewPane({
+  againstLabel,
+  againstSnapshot,
+  artifact,
+  checkpoint,
+  compare,
+  onExit,
+  onRestore,
+  onToggleCompare,
+  plugins,
+  snapshot,
+}: Readonly<{
+  againstLabel: string;
+  againstSnapshot: EditorDocumentValue;
+  artifact: AgentArtifactDescriptor;
+  checkpoint: ArtifactCheckpoint;
+  compare: boolean;
+  onExit: () => void;
+  onRestore: () => void;
+  onToggleCompare: () => void;
+  plugins: readonly PluginReference[];
+  snapshot: EditorDocumentValue;
+}>) {
+  const designDiffs = diffArtifactDesignRecords(
+    readArtifactDesignState(snapshot),
+    readArtifactDesignState(againstSnapshot)
+  );
+
+  return (
+    <div
+      ref={cancelDetachedPreviewMedia}
+      className="flex min-h-0 flex-1 flex-col"
+      data-slot="artifact-version-preview"
+      data-state={compare ? 'compare' : 'preview'}
+    >
+      <div
+        className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b bg-muted/40 px-3 py-1.5"
+        data-slot="artifact-preview-banner"
+        role="status"
+      >
+        <EyeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium">
+          {compare
+            ? `v${checkpoint.version} → ${againstLabel}`
+            : `Previewing v${checkpoint.version} · read-only`}
+        </span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            className={ARTIFACT_HEADER_BUTTON}
+            data-slot="artifact-preview-exit"
+            onClick={onExit}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Return to live
+          </Button>
+          <Button
+            aria-pressed={compare}
+            className={cn(
+              ARTIFACT_HEADER_BUTTON,
+              'aria-pressed:bg-background aria-pressed:shadow-xs'
+            )}
+            data-slot="artifact-preview-compare"
+            onClick={onToggleCompare}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Compare
+          </Button>
+          <Button
+            className={ARTIFACT_HEADER_BUTTON}
+            data-slot="artifact-preview-restore"
+            onClick={onRestore}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <RotateCcwIcon className="size-3" />
+            Restore
+          </Button>
+        </div>
+      </div>
+      {compare ? (
+        <div
+          ref={cancelDetachedPreviewMedia}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {designDiffs.length > 0 ? (
+            <div className="flex shrink-0 flex-wrap gap-1.5 border-b px-3 py-1.5">
+              {designDiffs.map((diff) => (
+                <span
+                  key={`${diff.targetId}:${diff.token}`}
+                  className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                  data-slot="artifact-design-diff-badge"
+                >
+                  {diff.token}
+                  <span className="line-through">{diff.before}</span>→
+                  <span className="font-medium text-emerald-700 dark:text-emerald-300">
+                    {diff.after}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          <DocumentDiff
+            after={
+              projectAuthoredDocument(againstSnapshot, {
+                projection: 'proposed',
+              }).document
+            }
+            afterLabel={againstLabel}
+            before={
+              projectAuthoredDocument(snapshot, { projection: 'proposed' })
+                .document
+            }
+            beforeLabel={`v${checkpoint.version}`}
+            contentClassName={ARTIFACT_TYPOGRAPHY}
+            defaultView="unified"
+            identity="reconcile"
+            onBackToEdit={onExit}
+            plugins={plugins}
+            scrollOnMount={false}
+            unifiedContentClassName={cn(
+              ARTIFACT_CANVAS_PADDING,
+              getArtifactDesignClasses(
+                readArtifactDesignRecord(againstSnapshot, ARTIFACT_FRAME_ID)
+              )
+            )}
+            variant="frameless"
+          />
+        </div>
+      ) : (
+        <div
+          ref={cancelDetachedPreviewMedia}
+          className="min-h-0 flex-1 overflow-y-auto p-3"
+        >
+          <AgentArtifactWorkspaceStatic
+            artifact={{
+              ...artifact,
+              document: snapshot,
+              version: checkpoint.version,
+            }}
+            className={cn(
+              getArtifactDesignClasses(
+                readArtifactDesignRecord(snapshot, ARTIFACT_FRAME_ID)
+              ),
+              'm-0 sm:m-0'
+            )}
+            permissionTier={checkpoint.permissionTier}
+            projection="proposed"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Mounted ONLY inside the active `ArtifactDocPane`. Owns the live Plate editor,
+ * debounced snapshot LRU writes once room sync connects, and editor history shortcuts.
+ */
+function ArtifactEditorHost({
+  cacheArtifactId,
+  cacheScope,
+  children,
+  initialValue,
+  onEditorChange,
+  onValueChange,
+  plugins,
+  schema,
+  shortcutsEnabled = true,
+  shortcutsScope,
+  userId,
+}: Readonly<{
+  cacheArtifactId?: string;
+  cacheScope?: string;
+  children: (editor: Editor, hasLiveSync: boolean) => React.ReactNode;
+  initialValue: EditorDocumentValue;
+  onEditorChange: (editor: Editor | null) => void;
+  onValueChange: (value: EditorDocumentValue) => void;
+  plugins: readonly PluginReference[];
+  schema?: EditorApplicationSchema;
+  shortcutsEnabled?: boolean;
+  shortcutsScope?: React.RefObject<HTMLElement | null>;
+  userId: string;
+}>) {
+  const editor = useCreateEditor({
+    initialValue,
+    plugins,
+    ...(schema ? { schema } : {}),
+    userId,
+  });
+  const syncApi = useSyncApi(editor);
+  const syncStatus = useSyncStatus(syncApi ? editor : null);
+  const isSyncConnected = !syncApi || syncStatus.connection === 'connected';
+  const pendingWriteRef = React.useRef<{
+    timer: ReturnType<typeof setTimeout> | null;
+    value: EditorDocumentValue | null;
+  }>({ timer: null, value: null });
+
+  React.useLayoutEffect(() => {
+    onEditorChange(editor);
+    return () => onEditorChange(null);
+  }, [editor, onEditorChange]);
+
+  const flushPendingWrite = React.useCallback(() => {
+    const pending = pendingWriteRef.current;
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+      pending.timer = null;
+    }
+    if (pending.value && cacheScope && cacheArtifactId) {
+      const next = pending.value;
+      pending.value = null;
+      writeCachedWorkspaceArtifact(cacheScope, cacheArtifactId, schema, next);
+    }
+  }, [cacheArtifactId, cacheScope, schema]);
+
+  React.useEffect(() => {
+    if (!isSyncConnected || !cacheScope || !cacheArtifactId) return undefined;
+    writeCachedWorkspaceArtifact(
+      cacheScope,
+      cacheArtifactId,
+      schema,
+      editor.read.value()
+    );
+    window.addEventListener('pagehide', flushPendingWrite);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingWrite);
+      flushPendingWrite();
+    };
+  }, [
+    cacheArtifactId,
+    cacheScope,
+    editor,
+    flushPendingWrite,
+    isSyncConnected,
+    schema,
+  ]);
+
+  useGlobalHistoryShortcuts({
+    editor,
+    enabled: shortcutsEnabled,
+    scope: shortcutsScope,
+  });
+
+  return (
+    <EditorRoot
+      editor={editor}
+      onValueChange={({ value }) => {
+        onValueChange(value);
+        if (isSyncConnected && cacheScope && cacheArtifactId) {
+          const pending = pendingWriteRef.current;
+          pending.value = value;
+          if (pending.timer) clearTimeout(pending.timer);
+          pending.timer = setTimeout(flushPendingWrite, 200);
+        }
+      }}
+    >
+      {children(editor, Boolean(syncApi))}
+    </EditorRoot>
+  );
+}
+
+function DocCanvasBody({
+  designClassName,
+  hasLiveSync,
+  layout,
+  title,
+}: Readonly<{
+  designClassName: string;
+  hasLiveSync: boolean;
+  layout: AgentWorkspaceLayout;
+  title: string;
+}>) {
+  const hasDocContent = useEditorSelector(
+    (current) => !isBlankArtifactDocument(current.read.value()),
+    { dependsOn: 'document' }
+  );
+
+  return (
+    <>
+      <SuggestionReviewBar showViewToggle={layout !== 'inline'} />
+      <SyncCanvasViewport
+        ariaLabel={title}
+        cardClassName="m-4 sm:m-5"
+        className={cn('overflow-x-hidden', layout === 'inline' && 'max-h-80')}
+        connectingLabel="Connecting document…"
+        connectingSlot="docs-connecting-state"
+        containerSlot="editor-container"
+        contentClassName={cn(
+          'min-h-full outline-none **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25',
+          ARTIFACT_TYPOGRAPHY,
+          TRACKED_COLORS,
+          layout === 'inline' ? 'px-4 py-3 ps-9' : ARTIFACT_CANVAS_PADDING
+        )}
+        frameClassName={cn(
+          'transition-[margin,padding,background-color,border-color,border-radius,box-shadow] duration-300',
+          designClassName
+        )}
+        frameDataArtifactNode={ARTIFACT_FRAME_ID}
+        hasContent={hasDocContent}
+        messages={DOC_STOP_MESSAGES}
+        pausedTitle="Document sync paused"
+        recoverySlot="docs-recovery-state"
+        syncEnabled={hasLiveSync}
+      />
+    </>
+  );
+}
+
+/**
+ * Self-contained Docs/Plan/Code modality pane. Reads workspace state directly
+ * from `ArtifactWorkspaceStore` and renders inside `ArtifactModalityShell`.
+ */
+export function ArtifactDocPane({
+  artifactStatus,
+  diffPlugins,
+  editorPlugins,
+  onChangePaneMode,
+  onRestoreCheckpoint,
+  paneRef,
+  schema,
+  shortcutsScope,
+  userId,
+}: Readonly<{
+  artifactStatus?: React.ReactNode;
+  diffPlugins: readonly PluginReference[];
+  editorPlugins: readonly PluginReference[];
+  onChangePaneMode: (mode: 'diff' | 'edit') => void;
+  onRestoreCheckpoint: (editor: Editor, checkpointId: string) => void;
+  paneRef: React.RefObject<HTMLElement | null>;
+  schema?: EditorApplicationSchema;
+  shortcutsScope: React.RefObject<HTMLElement | null>;
+  userId: string;
+}>) {
+  const store = useWorkspaceStore();
+  const state = useWorkspaceState();
+  const derived = useWorkspaceDerived();
+  const host = useWorkspaceHost();
+  const { activeDoc: active, liveDoc } = derived;
+  if (!active || !liveDoc) return null;
+
+  const {
+    activeCheckpoints,
+    activePreview,
+    againstSnapshot,
+    hydratedRevision,
+    hydratingVersion,
+    liveCheckpoint,
+    previewCheckpoint,
+    previewSnapshot,
+    savedVersion,
+  } = derived;
+  const cacheScope = host.persist?.cacheScope;
+  const baselineDoc = state.baselines[active.id] ?? active.document;
+  const designRecord = readArtifactDesignRecord(liveDoc, ARTIFACT_FRAME_ID);
+  const designDiffs = diffArtifactDesignRecords(
+    readArtifactDesignState(
+      liveCheckpoint ? state.history.snapshots[liveCheckpoint.id] : undefined
+    ),
+    readArtifactDesignState(liveDoc)
+  );
+
+  return (
+    <ArtifactEditorHost
+      key={`${active.id}:${hydratedRevision}`}
+      cacheArtifactId={active.id}
+      cacheScope={cacheScope}
+      initialValue={liveDoc}
+      onEditorChange={store.setActiveEditor}
+      onValueChange={(value) => store.handleEditorDocChange(active.id, value)}
+      plugins={editorPlugins}
+      schema={schema}
+      shortcutsEnabled={activePreview === null && state.paneMode === 'edit'}
+      shortcutsScope={shortcutsScope}
+      userId={userId}
+    >
+      {(editor, hasLiveSync) => {
+        const versionPicker =
+          activeCheckpoints.length > 0 || hydratingVersion ? (
+            <ArtifactVersionPicker
+              artifactKey={active.id}
+              className="extend-touch-target h-9 gap-0.5 px-0.5 md:h-7 md:gap-1 md:px-1.5 @[520px]:px-2"
+              compareActive={activePreview?.compare ?? false}
+              hydrating={hydratingVersion}
+              liveId={liveCheckpoint?.id}
+              onCompare={activePreview ? store.toggleCompare : undefined}
+              onExitPreview={store.clearPreview}
+              onRestore={(checkpointId) =>
+                onRestoreCheckpoint(editor, checkpointId)
+              }
+              onSelect={store.previewVersion}
+              onToggleBookmark={store.toggleBookmark}
+              previewId={activePreview?.checkpointId ?? null}
+              savedLabel={savedVersion ? `Saved v${savedVersion}` : undefined}
+              versions={activeCheckpoints}
+            />
+          ) : null;
+
+        const headerActions = (
+          <>
+            <div
+              aria-label="Artifact view"
+              className={ARTIFACT_SEGMENT_GROUP}
+              role="group"
+            >
+              <button
+                aria-label="Edit"
+                aria-pressed={state.paneMode === 'edit'}
+                className={ARTIFACT_SEGMENT}
+                data-state={state.paneMode === 'edit' ? 'on' : 'off'}
+                onClick={() => onChangePaneMode('edit')}
+                title="Edit"
+                type="button"
+              >
+                <PencilIcon className="size-4 md:size-3.5" />
+                <span className="hidden @[520px]:inline">Edit</span>
+              </button>
+              <button
+                aria-label="Diff"
+                aria-pressed={state.paneMode === 'diff'}
+                className={ARTIFACT_SEGMENT}
+                data-state={state.paneMode === 'diff' ? 'on' : 'off'}
+                onClick={() => onChangePaneMode('diff')}
+                title="Diff"
+                type="button"
+              >
+                <GitBranchIcon className="size-4 md:size-3.5" />
+                <span className="hidden @[520px]:inline">Diff</span>
+              </button>
+            </div>
+            <Popover onOpenChange={store.setDesignOpen} open={state.designOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  aria-label="Design"
+                  aria-pressed={state.designOpen}
+                  className="extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7 @[700px]:h-9 @[700px]:w-auto @[700px]:px-2 md:@[700px]:h-7 md:@[700px]:w-auto md:@[700px]:px-2"
+                  data-slot="artifact-design-toggle"
+                  data-state={state.designOpen ? 'on' : 'off'}
+                  size="sm"
+                  title="Restyle the artifact without a model turn"
+                  type="button"
+                  variant="ghost"
+                >
+                  <PaletteIcon className="size-4 md:size-3.5" />
+                  <span className="hidden @[700px]:inline">Design</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
+              >
+                <ArtifactDesignInspector
+                  canUndo={
+                    state.designSteps.length > 0 &&
+                    editor.read.history().undos.at(-1) ===
+                      state.designSteps.at(-1)
+                  }
+                  diffs={designDiffs}
+                  locked={activePreview !== null}
+                  lockedReason="Previewing"
+                  onChange={(patch) => store.updateDesign(editor, patch)}
+                  onUndo={() => store.undoDesign(editor)}
+                  target="Artifact frame"
+                  value={designRecord ?? {}}
+                />
+              </PopoverContent>
+            </Popover>
+          </>
+        );
+
+        return (
+          <ArtifactModalityShell
+            ref={paneRef}
+            dataSlot="artifact-doc-pane"
+            dataState={state.paneMode}
+            headerActions={headerActions}
+            headerLeftExtra={versionPicker}
+            icon={renderKindIcon(
+              active.kind,
+              'size-4 shrink-0 text-muted-foreground'
+            )}
+            status={artifactStatus}
+            title={active.title}
+          >
+            {activePreview && previewSnapshot && previewCheckpoint ? (
+              <VersionPreviewPane
+                againstLabel={
+                  activePreview.againstId
+                    ? `v${activeCheckpoints.find((item) => item.id === activePreview.againstId)?.version ?? '?'}`
+                    : `v${liveCheckpoint?.version ?? active.version} live`
+                }
+                againstSnapshot={againstSnapshot ?? liveDoc}
+                artifact={active}
+                checkpoint={previewCheckpoint}
+                compare={activePreview.compare}
+                onExit={store.clearPreview}
+                onRestore={() =>
+                  onRestoreCheckpoint(editor, activePreview.checkpointId)
+                }
+                onToggleCompare={store.toggleCompare}
+                plugins={diffPlugins}
+                snapshot={previewSnapshot}
+              />
+            ) : state.paneMode === 'edit' ? (
+              <DocCanvasBody
+                designClassName={getArtifactDesignClasses(designRecord)}
+                hasLiveSync={hasLiveSync}
+                layout={state.layout}
+                title={active.title}
+              />
+            ) : (
+              <div
+                ref={cancelDetachedPreviewMedia}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <TurnDiff
+                  after={liveDoc}
+                  before={baselineDoc}
+                  designClassName={getArtifactDesignClasses(designRecord)}
+                  initialScrollTop={state.diffInitialScrollTop}
+                  onBackToEdit={() => onChangePaneMode('edit')}
+                  plugins={diffPlugins}
+                />
+              </div>
+            )}
+          </ArtifactModalityShell>
+        );
+      }}
+    </ArtifactEditorHost>
+  );
+}

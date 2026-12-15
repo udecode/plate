@@ -3,9 +3,9 @@ import {
   type AIContextRecordProvider,
   type AIContextRecordRef,
   type AIDiffSegment,
-  type AIEditPatch,
   type AIVisibilityLens,
-  applyAIEditPatches,
+  createEditorAgent,
+  type EditorEditItem,
   type EditorReadBlock,
 } from 'platejs/ai';
 import {
@@ -56,7 +56,7 @@ import type {
   WorkspaceAiPolicy,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
 
-export type WorkspaceAiEdit = AIEditPatch;
+export type WorkspaceAiEdit = EditorEditItem;
 
 /**
  * A page or web source an answer drew on, shown as a source card. Web sources
@@ -872,15 +872,21 @@ export function applyWorkspaceAiEdits(
 ): number {
   if (edits.length === 0) return 0;
 
-  const receipt = applyAIEditPatches(editor, edits, {
+  const agent = createEditorAgent(editor, {
     access: options.access ?? options.mode,
     authorId: options.authorId,
-    delivery: options.mode === 'edit' ? 'direct' : 'suggest',
     lens: options.lens ?? 'allow-all',
+  });
+  const receipt = agent.executeSync('editor_edit', {
+    delivery: options.mode === 'edit' ? 'direct' : 'suggest',
+    edits: edits.map((edit) => ({ ...edit })),
     ...(options.reason ? { reason: options.reason } : {}),
   });
+  agent.dispose();
 
-  return receipt.ok ? receipt.affectedBlockIds.length : 0;
+  return receipt.ok && receipt.kind === 'write'
+    ? receipt.affectedBlockIds.length
+    : 0;
 }
 
 export async function planTask(

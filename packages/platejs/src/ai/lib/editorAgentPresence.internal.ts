@@ -2,9 +2,67 @@ import type { Editor, Path, Point, Range, RootKey } from '../../core';
 import { readDocumentRootChildren } from '../../facade';
 import type {
   EditorAgentPresenceState,
+  EditorToolResult,
   SyncServerAgentPresencePoint,
   SyncServerAgentPresenceSelection,
-} from './editorAgent';
+} from './editorAgentTypes.internal';
+
+export type ToolResultPresenceTarget = Readonly<{
+  blockId?: string;
+  placement: 'end' | 'start';
+  state: EditorAgentPresenceState;
+  tool?: string;
+}>;
+
+export const resolveToolResultPresenceTarget = (
+  result: EditorToolResult,
+  hasBlock: (blockId: string) => boolean
+): ToolResultPresenceTarget | null => {
+  if (!result.ok) return null;
+
+  if (result.kind === 'read') {
+    return {
+      blockId: result.blocks[0]?.id,
+      placement: 'start',
+      state: 'reading',
+    };
+  }
+  if (result.kind === 'find') {
+    return {
+      blockId: result.matches[0]?.blockId,
+      placement: 'start',
+      state: 'reading',
+    };
+  }
+  if (result.kind === 'ink') {
+    return {
+      blockId: result.passages[0]?.blockId,
+      placement: 'start',
+      state: 'reading',
+      tool: 'read_ink',
+    };
+  }
+  if (result.kind === 'write') {
+    let mountedBlockId: string | undefined;
+
+    for (let i = result.affectedBlockIds.length - 1; i >= 0; i -= 1) {
+      const candidate = result.affectedBlockIds[i];
+
+      if (candidate && hasBlock(candidate)) {
+        mountedBlockId = candidate;
+        break;
+      }
+    }
+
+    return {
+      blockId: mountedBlockId,
+      placement: 'end',
+      state: 'writing',
+    };
+  }
+
+  return null;
+};
 
 type JsonValueSnapshot = Parameters<typeof readDocumentRootChildren>[0];
 

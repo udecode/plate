@@ -46,16 +46,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -105,6 +95,16 @@ import {
   useDeckDesignRecord,
   useProjectedDeck,
 } from '@/registry/components/editor/deck-presenter';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/registry/components/editor/dropdown-menu';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 export type DeckWorkbenchView = 'document' | 'slides';
@@ -1919,7 +1919,7 @@ function DeckWorkbenchInner({
             Notes
           </Button>
           <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
+            <DropdownMenuTrigger>
               <Button
                 aria-label="More slide actions"
                 className="extend-touch-target md:hidden"

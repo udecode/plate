@@ -17,7 +17,6 @@ import {
   ZoomOutIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue } from 'platejs';
-import { AuthoredPlugin } from 'platejs/authored';
 import {
   buildMcpAppChipRef,
   buildNestedSrcdocShellHtml,
@@ -35,9 +34,7 @@ import {
   validateMcpOpenLinkUrl,
   validateSandboxBoundary,
 } from 'platejs/mcp-apps';
-import { CodeBlockPlugin } from 'platejs/react';
 import * as React from 'react';
-import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -52,15 +49,22 @@ import {
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
 
+import { DIFF_PLUGINS } from './artifact-diff-plugins';
+import {
+  ARTIFACT_HEADER_ICON_BUTTON,
+  ARTIFACT_MENU_ICON,
+  ARTIFACT_MENU_ITEM,
+  ARTIFACT_MENU_LABEL,
+  ARTIFACT_SEGMENT_GROUP,
+  ArtifactModalityShell,
+  useArtifactHostChrome,
+} from './artifact-modality-shell';
 import { ArtifactSandboxSource } from './artifact-sandbox-static';
 import {
   ArtifactStatusDot,
   type ArtifactStatusTone,
   getArtifactStatusPillClassName,
 } from './artifact-status-pill';
-import { BasicNodesKit } from './basic-nodes';
-import { CodeBlockElement, CodeBlockKit } from './code-block';
-import type { CodeBlockElementProps } from './code-block-container';
 import { DocumentDiff } from './diff';
 import { MiddleTruncate } from './middle-truncate';
 
@@ -85,17 +89,6 @@ export type ArtifactSandboxPaneProps = Readonly<{
   defaultDisplayMode?: McpUiDisplayMode;
   defaultTab?: 'code' | 'diff' | 'preview';
   defaultTheme?: McpUiTheme;
-  /**
-   * `undefined` renders the pane's own header row; an element receives the
-   * header actions through a portal; `null` renders them nowhere yet.
-   */
-  headerTarget?: HTMLElement | null;
-  /**
-   * `undefined` renders a narrow overflow popover in the header; an element
-   * receives the folded controls through a portal; `null` defers to the host's
-   * closed overflow menu.
-   */
-  moreMenuTarget?: HTMLElement | null;
   /** Per-theme CSS variables merged over the pane's neutral host palette. */
   hostCssVariables?: Readonly<
     Partial<Record<McpUiTheme, Readonly<Record<string, string>>>>
@@ -150,21 +143,8 @@ const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
 const PROXY_SANDBOX = 'allow-scripts allow-same-origin';
 const HOST_INFO = { name: 'artifact-sandbox-pane', version: '1.0.0' };
 const MAX_EVENTS = 24;
-const SANDBOX_INLINE_CONTROLS_MIN_WIDTH = 760;
+const SANDBOX_INLINE_CONTROLS_MIN_WIDTH = 700;
 const SANDBOX_PIP_INLINE_MIN_WIDTH = 860;
-const OVERFLOW_MENU_ITEM =
-  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted';
-const OVERFLOW_MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
-function DiffCodeBlockElement(props: CodeBlockElementProps) {
-  return <CodeBlockElement {...props} defaultLineWrap />;
-}
-
-const DIFF_PLUGINS = [
-  ...BasicNodesKit,
-  ...CodeBlockKit,
-  CodeBlockPlugin.configure({ component: DiffCodeBlockElement }),
-  AuthoredPlugin,
-];
 
 const HOST_PALETTE: Record<McpUiTheme, Readonly<Record<string, string>>> = {
   dark: {
@@ -256,10 +236,8 @@ export function ArtifactSandboxPane({
   defaultDisplayMode = 'inline',
   defaultTab = 'preview',
   defaultTheme = 'light',
-  headerTarget,
   hostCssVariables,
   html,
-  moreMenuTarget,
   onEvent,
   onHtmlChange,
   onMessage,
@@ -686,10 +664,10 @@ export function ArtifactSandboxPane({
     if (sandboxProxyUrl) resendProxyResource();
   }, [html, sandboxProxyUrl]);
 
-  const overflowVisible = Boolean(moreMenuTarget) || overflowOpen;
+  const hostChrome = useArtifactHostChrome();
+  const isHosted = hostChrome !== null;
 
   React.useEffect(() => {
-    if (!overflowVisible) return undefined;
     const node = sectionRef.current;
     if (!node) return undefined;
 
@@ -701,7 +679,7 @@ export function ArtifactSandboxPane({
     window.addEventListener('resize', measure);
 
     return () => window.removeEventListener('resize', measure);
-  }, [overflowVisible]);
+  }, [overflowOpen, isHosted]);
 
   React.useEffect(() => {
     syncHostContext();
@@ -709,8 +687,7 @@ export function ArtifactSandboxPane({
 
   const floating = displayMode !== 'inline';
   const connectSrc = compiled.directives['connect-src']?.join(' ') ?? "'none'";
-  const inlineSyncStatus =
-    !sandboxStatus && headerTarget === undefined ? syncStatusSlot : null;
+  const inlineSyncStatus = !sandboxStatus && !isHosted ? syncStatusSlot : null;
   const toggleViewport = () =>
     setViewport((current) => (current === 'mobile' ? 'desktop' : 'mobile'));
   const toggleTheme = () =>
@@ -741,14 +718,12 @@ export function ArtifactSandboxPane({
 
     return (
       <>
-        <p className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
-          Sandbox
-        </p>
+        <p className={ARTIFACT_MENU_LABEL}>Sandbox</p>
         {showPrimaryOverflow ? (
           <>
             <button
               aria-pressed={viewport === 'mobile'}
-              className={OVERFLOW_MENU_ITEM}
+              className={ARTIFACT_MENU_ITEM}
               data-slot="sandbox-overflow-viewport"
               onClick={() => {
                 toggleViewport();
@@ -757,15 +732,15 @@ export function ArtifactSandboxPane({
               type="button"
             >
               {viewport === 'mobile' ? (
-                <FrameIcon className={OVERFLOW_MENU_ICON} />
+                <FrameIcon className={ARTIFACT_MENU_ICON} />
               ) : (
-                <Columns2 className={OVERFLOW_MENU_ICON} />
+                <Columns2 className={ARTIFACT_MENU_ICON} />
               )}
               {viewportLabel}
             </button>
             <button
               aria-pressed={theme === 'dark'}
-              className={OVERFLOW_MENU_ITEM}
+              className={ARTIFACT_MENU_ITEM}
               data-slot="sandbox-overflow-theme"
               onClick={() => {
                 toggleTheme();
@@ -773,12 +748,12 @@ export function ArtifactSandboxPane({
               }}
               type="button"
             >
-              <PaletteIcon className={OVERFLOW_MENU_ICON} />
+              <PaletteIcon className={ARTIFACT_MENU_ICON} />
               {themeLabel}
             </button>
             <button
               aria-pressed={displayMode === 'fullscreen'}
-              className={OVERFLOW_MENU_ITEM}
+              className={ARTIFACT_MENU_ITEM}
               data-slot="sandbox-overflow-fullscreen"
               onClick={() => {
                 toggleFullscreen();
@@ -786,7 +761,7 @@ export function ArtifactSandboxPane({
               }}
               type="button"
             >
-              <Scan className={OVERFLOW_MENU_ICON} />
+              <Scan className={ARTIFACT_MENU_ICON} />
               {fullscreenLabel}
             </button>
           </>
@@ -794,7 +769,7 @@ export function ArtifactSandboxPane({
         {showPipOverflow ? (
           <button
             aria-pressed={displayMode === 'pip'}
-            className={OVERFLOW_MENU_ITEM}
+            className={ARTIFACT_MENU_ITEM}
             data-slot="sandbox-overflow-pip"
             onClick={() => {
               togglePip();
@@ -802,7 +777,7 @@ export function ArtifactSandboxPane({
             }}
             type="button"
           >
-            <SquareSplitHorizontal className={OVERFLOW_MENU_ICON} />
+            <SquareSplitHorizontal className={ARTIFACT_MENU_ICON} />
             {pipLabel}
           </button>
         ) : null}
@@ -811,7 +786,7 @@ export function ArtifactSandboxPane({
     );
   };
 
-  const headerActions = (
+  const statusNode = (
     <>
       {inlineSyncStatus ? (
         <div className="flex shrink-0 items-center">{inlineSyncStatus}</div>
@@ -826,11 +801,12 @@ export function ArtifactSandboxPane({
         syncStatusSlot={inlineSyncStatus ? null : syncStatusSlot}
         onTogglePip={togglePip}
       />
-      <div
-        aria-label="View"
-        className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5"
-        role="tablist"
-      >
+    </>
+  );
+
+  const headerActions = (
+    <>
+      <div aria-label="View" className={ARTIFACT_SEGMENT_GROUP} role="tablist">
         {(
           [
             [
@@ -856,7 +832,7 @@ export function ArtifactSandboxPane({
             key={value}
             aria-label={label}
             aria-selected={tab === value}
-            className="inline-flex h-6.5 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs"
+            className="extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[700px]:w-auto @[700px]:px-2"
             data-state={tab === value ? 'active' : 'inactive'}
             onClick={() => setTab(value)}
             role="tab"
@@ -864,14 +840,14 @@ export function ArtifactSandboxPane({
             type="button"
           >
             {icon}
-            <span className="hidden @[760px]:inline">{label}</span>
+            <span className="hidden @[700px]:inline">{label}</span>
           </button>
         ))}
       </div>
-      <div className="hidden shrink-0 items-center gap-0.5 @[760px]:flex">
+      <div className="hidden shrink-0 items-center gap-0.5 @[700px]:flex">
         <Button
           aria-label={viewportLabel}
-          className="extend-touch-target size-7"
+          className={ARTIFACT_HEADER_ICON_BUTTON}
           onClick={toggleViewport}
           size="icon-sm"
           title={viewportLabel}
@@ -882,7 +858,7 @@ export function ArtifactSandboxPane({
         </Button>
         <Button
           aria-label={themeLabel}
-          className="extend-touch-target size-7"
+          className={ARTIFACT_HEADER_ICON_BUTTON}
           onClick={toggleTheme}
           size="icon-sm"
           title={themeLabel}
@@ -894,7 +870,7 @@ export function ArtifactSandboxPane({
         <Button
           aria-label="Fullscreen"
           aria-pressed={displayMode === 'fullscreen'}
-          className="extend-touch-target size-7"
+          className={ARTIFACT_HEADER_ICON_BUTTON}
           onClick={toggleFullscreen}
           size="icon-sm"
           title="Fullscreen"
@@ -906,7 +882,10 @@ export function ArtifactSandboxPane({
         <Button
           aria-label="Picture in picture"
           aria-pressed={displayMode === 'pip'}
-          className="extend-touch-target hidden size-7 @[860px]:inline-flex"
+          className={cn(
+            ARTIFACT_HEADER_ICON_BUTTON,
+            'hidden @[860px]:inline-flex'
+          )}
           onClick={togglePip}
           size="icon-sm"
           title="Picture in picture"
@@ -916,66 +895,48 @@ export function ArtifactSandboxPane({
           <SquareSplitHorizontal />
         </Button>
       </div>
-      {moreMenuTarget === undefined ? (
-        <Popover onOpenChange={setOverflowOpen} open={overflowOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label="Sandbox options"
-              className="extend-touch-target size-7 @[860px]:hidden"
-              data-slot="sandbox-more-trigger"
-              size="icon-sm"
-              title="Sandbox options"
-              type="button"
-              variant="ghost"
-            >
-              <MoreHorizontalIcon className="size-4" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="w-56 gap-0 p-1.5"
-            data-slot="sandbox-more-menu"
-          >
-            {renderOverflowMenuItems(false, () => setOverflowOpen(false))}
-          </PopoverContent>
-        </Popover>
-      ) : null}
     </>
   );
 
-  return (
-    <section
-      ref={sectionRef}
-      aria-label={title}
-      className={cn(
-        '@container flex min-h-0 min-w-0 flex-col overflow-hidden bg-background',
-        className
-      )}
-      data-slot="artifact-sandbox-pane"
-      data-state={lifecycle}
-      data-tab={tab}
-    >
-      {headerTarget === undefined ? (
-        <header
-          className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 sm:gap-2 sm:px-3"
-          data-slot="artifact-sandbox-header"
+  const standaloneOverflow = (
+    <Popover onOpenChange={setOverflowOpen} open={overflowOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          aria-label="Sandbox options"
+          className={cn(ARTIFACT_HEADER_ICON_BUTTON, '@[860px]:hidden')}
+          data-slot="sandbox-more-trigger"
+          size="icon-sm"
+          title="Sandbox options"
+          type="button"
+          variant="ghost"
         >
-          <h3
-            className="min-w-[min(140px,100%)] flex-1 truncate text-sm font-medium"
-            title={title}
-          >
-            {title}
-          </h3>
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            {headerActions}
-          </div>
-        </header>
-      ) : headerTarget ? (
-        createPortal(headerActions, headerTarget)
-      ) : null}
-      {moreMenuTarget
-        ? createPortal(renderOverflowMenuItems(true), moreMenuTarget)
-        : null}
+          <MoreHorizontalIcon className="size-4" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-56 gap-0 p-1.5"
+        data-slot="sandbox-more-menu"
+      >
+        {renderOverflowMenuItems(false, () => setOverflowOpen(false))}
+      </PopoverContent>
+    </Popover>
+  );
+
+  return (
+    <ArtifactModalityShell
+      ref={sectionRef}
+      className={cn('overflow-hidden', className)}
+      dataSlot="artifact-sandbox-pane"
+      dataState={lifecycle}
+      dataTab={tab}
+      headerActions={headerActions}
+      headerSlot="artifact-sandbox-header"
+      moreMenuItems={({ close }) => renderOverflowMenuItems(true, close)}
+      standaloneRight={standaloneOverflow}
+      status={statusNode}
+      title={title}
+    >
       <div
         className={cn(
           'relative min-h-0 flex-1 bg-muted/40',
@@ -1109,7 +1070,7 @@ export function ArtifactSandboxPane({
           )
         ) : null}
       </div>
-    </section>
+    </ArtifactModalityShell>
   );
 }
 

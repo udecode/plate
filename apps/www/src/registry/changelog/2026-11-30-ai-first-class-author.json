@@ -33,7 +33,12 @@
     },
     {
       "name": "agent-chat",
-      "files": ["apps/www/src/registry/components/editor/agent-chat.tsx"],
+      "files": [
+        "apps/www/src/registry/components/editor/agent-chat-context.ts",
+        "apps/www/src/registry/components/editor/agent-chat-ink.ts",
+        "apps/www/src/registry/components/editor/agent-chat-message.tsx",
+        "apps/www/src/registry/components/editor/agent-chat.tsx"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
       "diagnostics": []
     },

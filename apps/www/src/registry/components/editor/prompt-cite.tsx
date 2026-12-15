@@ -16,6 +16,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   FloatingPopover,
@@ -1590,55 +1591,6 @@ export function jumpToEditorBlockAnchor(
   return true;
 }
 
-type SharedResizeCallback = (entry: ResizeObserverEntry) => void;
-
-type SharedResizePool = {
-  listeners: Map<Element, Set<SharedResizeCallback>>;
-  observer: ResizeObserver;
-};
-
-const sharedResizePools = new WeakMap<Window, SharedResizePool>();
-
-function observeElementResize(
-  element: Element,
-  callback: SharedResizeCallback
-): () => void {
-  const view = element.ownerDocument.defaultView;
-  if (!view?.ResizeObserver) return () => {};
-
-  let pool = sharedResizePools.get(view);
-  if (!pool) {
-    const listeners = new Map<Element, Set<SharedResizeCallback>>();
-    const observer = new view.ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const set = listeners.get(entry.target);
-        if (!set) continue;
-        for (const listener of set) listener(entry);
-      }
-    });
-    pool = { listeners, observer };
-    sharedResizePools.set(view, pool);
-  }
-
-  let set = pool.listeners.get(element);
-  if (!set) {
-    set = new Set();
-    pool.listeners.set(element, set);
-    pool.observer.observe(element);
-  }
-  set.add(callback);
-
-  return () => {
-    const activeSet = pool.listeners.get(element);
-    if (!activeSet) return;
-    activeSet.delete(callback);
-    if (activeSet.size === 0) {
-      pool.listeners.delete(element);
-      pool.observer.unobserve(element);
-    }
-  };
-}
-
 /**
  * Keeps a chat scroll container pinned to its latest end across viewport/panel
  * resizes and bottom-inset shrinks without queueing smooth scroll animations.
@@ -1716,7 +1668,7 @@ export function useChatResizeScrollPin({
     const handleScroll = () => controller.onScroll();
     container.addEventListener('scroll', handleScroll, { passive: true });
 
-    const unobserveContainer = observeElementResize(container, (entry) => {
+    const unobserveContainer = observeResize(container, (entry) => {
       const width = entry.contentRect?.width ?? container.clientWidth;
       const height = entry.contentRect?.height ?? container.clientHeight;
       controller.onViewportResize(width, height);
@@ -1724,7 +1676,7 @@ export function useChatResizeScrollPin({
     const content = contentRef?.current ?? null;
     const unobserveContent =
       content && content !== container
-        ? observeElementResize(content, (entry) => {
+        ? observeResize(content, (entry) => {
             const width = entry.contentRect?.width ?? content.clientWidth;
             const height = entry.contentRect?.height ?? content.clientHeight;
             controller.onContentResize(width, height);

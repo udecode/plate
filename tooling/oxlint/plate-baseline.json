@@ -634,9 +634,6 @@
   "plate/no-unscoped-has": {},
   "plate/no-wall-clock-bound": {},
   "plate/require-suppression-reason": {
-    "apps/www/src/registry/components/editor/agent-chat.tsx": [
-      "// eslint-disable-next-line @next/next/no-img-element"
-    ],
     "packages/platejs/src/docx/internal/xmlWriter.ts": [
       "// eslint-disable-next-line no-control-regex"
     ],

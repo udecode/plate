@@ -1,10 +1,5 @@
 {
   "react-compiler-bailout": {
-    "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx": [
-      "for await (const chunk of output) {",
-      "try {",
-      "try {"
-    ],
     "apps/www/src/registry/components/editor/agent-chat.tsx": [
       "const rawInput = isRecord(toolCall.input) ? toolCall.input : {};"
     ],

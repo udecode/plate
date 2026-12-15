@@ -10,7 +10,7 @@ import type {
   EditorToolErrorCode,
   EditorToolErrorResult,
   EditorToolResult,
-} from './editorAgent';
+} from './editorAgentTypes.internal';
 
 export type ShortToolName =
   | 'comment'
@@ -24,6 +24,28 @@ export type ShortToolName =
   | 'withdraw_suggestion';
 
 export type EditDelivery = 'direct' | 'suggest';
+
+export const resolveEditDelivery = (
+  effectiveAccess: EditorAgentAccess,
+  delivery: unknown
+):
+  | Readonly<{ delivery: EditDelivery; ok: true }>
+  | Readonly<{ ok: false; reason: string }> => {
+  if (effectiveAccess === 'suggest' && delivery === 'direct') {
+    return {
+      ok: false,
+      reason: 'Direct edits require access: "edit".',
+    };
+  }
+
+  return {
+    delivery:
+      effectiveAccess === 'edit' && delivery !== 'suggest'
+        ? 'direct'
+        : 'suggest',
+    ok: true,
+  };
+};
 
 export const DEFAULT_PREFIX = 'editor';
 const DEFAULT_IDEMPOTENCY_CAPACITY = 256;
@@ -365,24 +387,20 @@ export const createAgentDispatcher = (host: AgentDispatcherHost) => {
       return host.makeError('invalid', validationError, preRevision);
     }
 
-    if (
-      shortName === 'edit' &&
-      effectiveAccess === 'suggest' &&
-      input.delivery === 'direct'
-    ) {
-      return host.makeError(
-        'denied',
-        'Direct edits require access: "edit".',
-        preRevision
-      );
-    }
+    let effectiveDelivery: EditDelivery = 'suggest';
 
-    const effectiveDelivery: EditDelivery =
-      shortName === 'edit' &&
-      effectiveAccess === 'edit' &&
-      input.delivery !== 'suggest'
-        ? 'direct'
-        : 'suggest';
+    if (shortName === 'edit') {
+      const resolvedDelivery = resolveEditDelivery(
+        effectiveAccess,
+        input.delivery
+      );
+
+      if (!resolvedDelivery.ok) {
+        return host.makeError('denied', resolvedDelivery.reason, preRevision);
+      }
+
+      effectiveDelivery = resolvedDelivery.delivery;
+    }
 
     if (host.allow) {
       const call: EditorToolCall = Object.freeze({

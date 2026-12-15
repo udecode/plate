@@ -12,12 +12,15 @@ import {
 import type { EditorDocumentValue } from 'platejs';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
-import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 
+import {
+  ARTIFACT_HEADER_BUTTON,
+  ArtifactModalityShell,
+} from './artifact-modality-shell';
 import { BasicNodesKit } from './basic-nodes';
 
 export type AgentSlide = Readonly<{
@@ -417,7 +420,6 @@ function SlidePresenter({
  */
 export function ArtifactSlidesWorkspace({
   className,
-  headerTarget,
   initialState,
   onChange,
   onQuoteToChat,
@@ -425,7 +427,6 @@ export function ArtifactSlidesWorkspace({
   title = 'Q4 Launch Deck',
 }: Readonly<{
   className?: string;
-  headerTarget?: HTMLElement | null;
   initialState?: ArtifactSlidesState;
   onChange?: (next: ArtifactSlidesState) => void;
   onQuoteToChat?: (text: string) => void;
@@ -505,11 +506,10 @@ export function ArtifactSlidesWorkspace({
 
   const headerActions = (
     <>
-      {syncStatusSlot}
       {onQuoteToChat ? (
         <Button
           aria-label="Cite slide"
-          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          className={ARTIFACT_HEADER_BUTTON}
           onClick={() =>
             onQuoteToChat(
               `Tighten slide ${activeIndex + 1} ("${
@@ -522,22 +522,22 @@ export function ArtifactSlidesWorkspace({
           variant="ghost"
         >
           <QuoteIcon className="size-3.5" />
-          <span className="hidden sm:inline">Cite slide</span>
+          <span className="hidden @[600px]:inline">Cite slide</span>
         </Button>
       ) : null}
       <Button
         aria-label="Add slide"
-        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        className={ARTIFACT_HEADER_BUTTON}
         onClick={addSlide}
         size="sm"
         type="button"
         variant="ghost"
       >
         <PlusIcon className="size-3.5" />
-        <span className="hidden sm:inline">Add slide</span>
+        <span className="hidden @[520px]:inline">Add slide</span>
       </Button>
       <Button
-        className="extend-touch-target h-7 gap-1 px-2.5 text-xs"
+        className={cn(ARTIFACT_HEADER_BUTTON, 'px-2.5')}
         onClick={() => setPresenting(true)}
         size="sm"
         type="button"
@@ -550,27 +550,21 @@ export function ArtifactSlidesWorkspace({
   );
 
   return (
-    <div
-      className={cn('flex h-full min-h-0 flex-col bg-background', className)}
-      data-slot="artifact-slides-pane"
+    <ArtifactModalityShell
+      className={className}
+      dataSlot="artifact-slides-pane"
+      headerActions={headerActions}
+      icon={
+        <PresentationIcon className="size-4 shrink-0 text-muted-foreground" />
+      }
+      standaloneBadge={
+        <span className="hidden shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums @[520px]:inline-flex">
+          {activeIndex + 1} / {slides.length}
+        </span>
+      }
+      status={syncStatusSlot}
+      title={title}
     >
-      {headerTarget === undefined ? (
-        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <PresentationIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">{title}</span>
-            <span className="hidden shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums sm:inline-flex">
-              {activeIndex + 1} / {slides.length}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {headerActions}
-          </div>
-        </div>
-      ) : headerTarget ? (
-        createPortal(headerActions, headerTarget)
-      ) : null}
-
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
         <nav
           aria-label="Slides"
@@ -657,6 +651,6 @@ export function ArtifactSlidesWorkspace({
           total={slides.length}
         />
       ) : null}
-    </div>
+    </ArtifactModalityShell>
   );
 }

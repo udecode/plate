@@ -14,12 +14,13 @@ import {
 import { InkPlugin } from '../../react/features/ink';
 import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
 import {
+  createEditorAgent,
   type EditorAgent,
   type EditorAgentAccess,
   type EditorAgentOptions,
   type EditorAgentPresence,
   type EditorBlockToolAdapter,
-  createEditorAgent,
+  type LocalEditorAgent,
 } from '../lib/editorAgent';
 import { canonicalJson } from '../lib/editorAgentDispatcher.internal';
 import { bindInkImageRenderer } from '../lib/inkRuntime.internal';
@@ -48,6 +49,7 @@ type AgentHandleConfig = Readonly<{
   blockFingerprint: string;
   comments?: boolean;
   editorId?: string;
+  hasAllow: boolean;
   hasIdempotencyStore: boolean;
   hasOnTrace: boolean;
   ink?: boolean;
@@ -166,11 +168,17 @@ const createManagedEditorAgent = (
 
     const innerOptions: EditorAgentOptions = {
       ...(config.access !== undefined ? { access: config.access } : {}),
-      allow: (call, ctx) => {
-        if (!latestOptions) return false;
+      ...(config.hasAllow
+        ? {
+            allow: (call, ctx) => {
+              if (!latestOptions) return false;
 
-        return latestOptions.allow ? latestOptions.allow(call, ctx) : true;
-      },
+              return latestOptions.allow
+                ? latestOptions.allow(call, ctx)
+                : true;
+            },
+          }
+        : {}),
       allowRemoteMediaUrl: (url) =>
         latestOptions?.allowRemoteMediaUrl
           ? latestOptions.allowRemoteMediaUrl(url)
@@ -227,10 +235,12 @@ const createManagedEditorAgent = (
 
   attachInnerPresence();
 
-  const agent: EditorAgent = Object.freeze({
+  const agent: LocalEditorAgent = Object.freeze({
     access: inner.access,
     authorId: inner.authorId,
     comments: inner.comments,
+    commitBranch: (branch, commitOptions) =>
+      inner.commitBranch(branch, commitOptions),
     dispose: () => {
       explicitlyDisposed = true;
       innerDisposed = true;
@@ -242,6 +252,7 @@ const createManagedEditorAgent = (
     ...(inner.editorId !== undefined ? { editorId: inner.editorId } : {}),
     execute: (name, input, executeOptions) =>
       inner.execute(name, input, executeOptions),
+    executeSync: (name, input) => inner.executeSync(name, input),
     ink: inner.ink,
     prefix: inner.prefix,
     presence: () => inner.presence(),
@@ -317,9 +328,10 @@ const areModelContextsEqual = (
  * `idempotencyStore`) fresh without recreating the agent on re-render,
  * and disposes the agent on unmount or identity option change.
  */
-export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
+export function useEditorAgent(options: EditorAgentOptions): LocalEditorAgent {
   const editor = useEditor();
   const { access, authorId, comments, editorId, ink, lens, prefix } = options;
+  const hasAllow = options.allow !== undefined;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const hasOnTrace = options.onTrace !== undefined;
   const blockFingerprint = fingerprintBlockAdapters(options.blocks).fingerprint;
@@ -332,6 +344,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
         blockFingerprint,
         comments,
         editorId,
+        hasAllow,
         hasIdempotencyStore,
         hasOnTrace,
         ink,
@@ -345,6 +358,7 @@ export function useEditorAgent(options: EditorAgentOptions): EditorAgent {
       comments,
       editor,
       editorId,
+      hasAllow,
       hasIdempotencyStore,
       hasOnTrace,
       ink,

@@ -13,7 +13,7 @@ description: 内联 AI 写作辅助、侧边栏 Agent 聊天与 WebMCP 编辑器
 - **侧边栏 `AgentChat`**：基于 AI SDK v7 `useChat`、`PromptEditor` 的 `@` 区块引用以及编辑器工具调用标记。
 - **无头文档工具**（`getEditorTools`、`createEditorAgent`、`createSyncServerAgent`）：位于 `platejs/ai`，不依赖任何 AI SDK 或 React。
 - **WebMCP 注册**（`registerEditorTools`、`useWebMCP`）：向浏览器 Agent 和应用内 MCP 客户端暴露多编辑器复用工具目录。
-- **安全边界**：包含递归可见性过滤（`filter`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）。
+- **安全边界**：包含递归 `EditorLens` 可见性隔离（`lens`）、锁定区块 `<Locked ref="lN" />` 占位符，以及默认拒绝的远程媒体拦截（`allowRemoteMediaUrl`、`InertRemoteMediaPlugin`）。
 
 </PackageInfo>
 
@@ -192,7 +192,6 @@ import { z } from 'zod';
 const agentConfigSchema = z.strictObject({
   access: z.enum(['edit', 'suggest']).optional(),
   comments: z.boolean().optional(),
-  debug: z.boolean().optional(),
   ink: z.boolean().optional(),
   prefix: z.string().min(1).max(40).regex(/^[A-Za-z0-9_-]+$/).optional(),
 });
@@ -291,7 +290,7 @@ export async function POST(req: NextRequest) {
 
 ### 默认工具目录
 
-`getEditorTools({ access?, prefix?, comments?, debug?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`、默认 `access: 'suggest'`：
+`getEditorTools({ access?, prefix?, comments?, ink? })` 返回 JSON Schema 工具定义，默认前缀为 `'editor'`、默认 `access: 'suggest'`：
 
 | 工具名 | 是否写入 | 启用条件 | 用途 |
 | --- | --- | --- | --- |
@@ -304,24 +303,28 @@ export async function POST(req: NextRequest) {
 | `editor_comment` | 是 | `comments: true` | 在可见 `blockId` 或 `changeId` 上创建锚定评论线程，或回复未解决的 `threadId`。 |
 | `editor_read_ink` | 否 | `ink: true` | 在挂载 `InkPlugin` 时读取手写墨迹段落及其渲染的 `inkAlone` / `inkOnText` PNG 图像。 |
 | `editor_set_ink_digitized` | 是 | `ink: true` | 在提交文本建议或评论后将已处理的墨迹笔画标记为已数字化。 |
-| `editor_debug_inspect` | 否 | `debug: true` | 检查过滤后的编辑器结构、版本号与选区。 |
 
 每个工具都附带可读 `title`，将文档内容标为不可信数据、设置 `annotations.untrustedContentHint: true`，且写入工具保持 `idempotent: false`。
 
 ### 无头执行工具
 
-使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `filter`，默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
+使用 `createEditorAgent(editor, options)` 创建 Agent。它要求显式传入 `authorId` 与 `lens`（或已应用镜头隔离的 `EditorView`），默认 `access: 'suggest'`（安装 `AuthoredPlugin` 时通过受限的 `propose-only` 视图写入），默认拦截远程媒体 URL（除非 `allowRemoteMediaUrl` 允许），跟踪实时 `presence()`，并返回结构化的 `EditorToolResult` 回执。
 
 受信任的第一方应用可传入 `access: 'edit'` 直接编辑文档（无待审阅建议标记）：
 
 ```ts
+import { defineLens } from 'platejs';
 import { createEditorAgent, registerEditorTools } from 'platejs/ai';
+
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const agent = createEditorAgent(editor, {
   access: 'edit',
   authorId: 'ai',
   comments: true,
-  filter: ({ block }) => block.type !== 'secretNote',
+  lens: visibilityLens,
 });
 
 const readResult = await agent.execute('editor_read', { limit: 10 });
@@ -352,12 +355,17 @@ agent.dispose();
 要在协作房间中直接针对 `createSyncServer`（`platejs/sync/server`）运行后台 Agent，请将服务端实例传入 `createSyncServerAgent`，可选 `access: 'suggest'`（默认）或 `access: 'edit'`。每次工具调用都在串行房间回合内以 `{ access, actor: authorId, decide: false }` 授权执行，读写期间自动广播带版本租约的实时状态（`server.setPresence`），并将通过校验的提交与 `authored-meta` 持久化并广播给所有已连接的协作者。
 
 ```ts
+import { defineLens } from 'platejs';
 import { createSyncServerAgent } from 'platejs/ai';
+
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const serverAgent = createSyncServerAgent(syncServer, {
   access: 'edit',
   authorId: 'review-bot',
-  filter: ({ block }) => block.type !== 'secretNote',
+  lens: visibilityLens,
   room: 'article-1',
 });
 
@@ -368,7 +376,7 @@ const readResult = await serverAgent.execute('editor_read', { limit: 10 });
 
 ### Agent、状态与 WebMCP 的 React Hooks
 
-在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent`、`useEditorAgentPresence`、`useEditorAgentCaretGeometry` 和 `useWebMCP`。Hooks 会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`filter`、`onError`）最新，并在组件卸载时自动清理。`registerEditorTools` 与 `useWebMCP` 在所有 `modelContext` 上都强制施加 `'suggest'` 上限：从 WebMCP schema 中移除 `delivery` 字段，并在底层 Agent 使用 `access: 'edit'` 时拒绝 `delivery: 'direct'`。
+在 `EditorRoot` 内使用 `platejs/ai/react` 导出的 `useEditorAgent`、`useEditorAgentPresence`、`useEditorAgentCaretGeometry` 和 `useWebMCP`。Hooks 会在不重建 Agent 的前提下保持回调参数（`allow`、`allowRemoteMediaUrl`、`onError`）最新，并在组件卸载时自动清理。`registerEditorTools` 与 `useWebMCP` 在所有 `modelContext` 上都强制施加 `'suggest'` 上限：从 WebMCP schema 中移除 `delivery` 字段，并在底层 Agent 使用 `access: 'edit'` 时拒绝 `delivery: 'direct'`。
 
 ```tsx
 import {
@@ -384,7 +392,7 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
     authorId: 'ai',
     comments: true,
     editorId,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
   const presence = useEditorAgentPresence(agent);
 
@@ -397,7 +405,7 @@ export function EditorWebMCPBridge({ editorId }: { editorId: string }) {
 }
 ```
 
-当多个编辑器注册到同一个 `(modelContext, prefix)` 时，`registerEditorTools` 会将它们复用到同一个分发器，并按 `editorId` 路由调用。共享前缀的编辑器必须使用一致的 `exposedTo`、`comments` 和 `debug` 选项，否则应使用不同的 `prefix`。
+当多个编辑器注册到同一个 `(modelContext, prefix)` 时，`registerEditorTools` 会将它们复用到同一个分发器，并按 `editorId` 路由调用。共享前缀的编辑器必须使用一致的 `exposedTo` 和 `comments` 选项，否则应使用不同的 `prefix`。
 
 ## 框架集成示例
 
@@ -415,7 +423,7 @@ import { useEditorAgent } from 'platejs/ai/react';
 import * as React from 'react';
 
 export function DurableAgentChat() {
-  const agent = useEditorAgent({ authorId: 'ai', filter: 'allow-all' });
+  const agent = useEditorAgent({ authorId: 'ai', lens: 'allow-all' });
   const [transport] = React.useState(
     () =>
       new WorkflowChatTransport({
@@ -455,7 +463,7 @@ export function createMastraEditorTools(editor: Parameters<typeof createEditorAg
   const agent = createEditorAgent(editor, {
     authorId: 'mastra-agent',
     comments: true,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
 
   return Object.fromEntries(
@@ -490,7 +498,7 @@ export function bindLibfxEditorTools(
 ) {
   const agent = createEditorAgent(editor, {
     authorId: 'libfx-agent',
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
 
   for (const def of agent.tools) {
@@ -520,7 +528,7 @@ export function mountEveMcpEditor(
   const agent = createEditorAgent(editor, {
     authorId: 'eve-mcp',
     comments: true,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
 
   const unregister = registerEditorTools(agent, {
@@ -547,7 +555,7 @@ export function CopilotKitEditorTools() {
   const agent = useEditorAgent({
     authorId: 'copilotkit',
     comments: true,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
 
   for (const def of agent.tools) {
@@ -595,7 +603,7 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
   const agent = useEditorAgent({
     authorId: 'mcp-app',
     comments: true,
-    filter: 'allow-all',
+    lens: 'allow-all',
   });
 
   useWebMCP(agent, {
@@ -611,14 +619,18 @@ export function McpAppsEditorBridge({ ready }: { ready: boolean }) {
 
 ### 远程 MCP 与 WebMCP 桥接（`vercel/mcp-handler` 或 Cloudflare Agents）
 
-通过无状态 Streamable HTTP MCP 路由（带 `experimental_webMcp` 的 `vercel/mcp-handler` 或 Cloudflare `registerWebMcp`）暴露服务端 `createSyncServerAgent`。请务必为服务端 Agent 指定独立的 `prefix`（例如 `'server_editor'`），避免与页面内 `editor_*` 工具名冲突；在每个工具回调内按已鉴权请求构造 `authorId` 与 `filter`，并在无状态调用间传入共享的 `idempotencyStore` 与每次请求的 `idempotencyKey`：
+通过无状态 Streamable HTTP MCP 路由（带 `experimental_webMcp` 的 `vercel/mcp-handler` 或 Cloudflare `registerWebMcp`）暴露服务端 `createSyncServerAgent`。请务必为服务端 Agent 指定独立的 `prefix`（例如 `'server_editor'`），避免与页面内 `editor_*` 工具名冲突；在每个工具回调内按已鉴权请求构造 `authorId` 与 `lens`，并在无状态调用间传入共享的 `idempotencyStore` 与每次请求的 `idempotencyKey`：
 
 ```ts
 import { createMcpHandler, withMcpAuth } from 'mcp-handler';
+import { defineLens } from 'platejs';
 import { createSyncServerAgent, getEditorTools } from 'platejs/ai';
 import { z } from 'zod';
 
 const tools = getEditorTools({ prefix: 'server_editor' });
+const visibilityLens = defineLens({
+  blocks: { where: (block) => block.type !== 'secretNote' },
+});
 
 const baseHandler = createMcpHandler(
   (server) => {
@@ -635,8 +647,8 @@ const baseHandler = createMcpHandler(
           const room = String(extra.authInfo?.extra?.roomId ?? 'default');
           const agent = createSyncServerAgent(syncServer, {
             authorId: `bot:${userId}`,
-            filter: ({ block }) => block.type !== 'secretNote',
             idempotencyStore: sharedIdempotencyStore,
+            lens: visibilityLens,
             prefix: 'server_editor',
             room,
           });
@@ -674,7 +686,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 - **独立草稿模式（`mode: 'detached'`）：** 用于 `generate` 请求，以及未安装 `AuthoredPlugin` 时的 `edit` 请求。`push(delta)` 和 `set(markdown)` 驱动编辑器的 Markdown 流并更新 `draftNodes`。`AIChatEditor` 通过宿主编辑器配合 `<EditorStatic fragment={draftNodes} presentation={...} inertRemoteMedia />` 直接渲染这些节点，不修改文档和撤销历史，缺少静态对等组件的自定义元素会自动以纯元素回退渲染。调用 `apply({ mode: 'replace' | 'insert-below' })` 可在单个历史批次中提交草稿，调用 `discard()` 或 `hide()` 可丢弃草稿。
 - **建议模式（`mode: 'suggestion'`）：** 在安装了 `AuthoredPlugin` 时用于 `edit` 和多单元格 `table` 请求。`finish()` 或 `stop()` 会通过受限的 `propose-only` 视图以 `authorId` 落地单条最小差异建议（`changeId`）。调用 `accept()` 或 `reject()` 可裁决该建议。
-- **锁定区块与远程媒体：** 传入来自 `serializeAIEditContext(editor, { filter })` 的 `lockedBlocks`，即可在 Markdown AST 阶段用 `parsePlaceholders` 解析 `<Locked ref="lN" />` 占位符，并拒绝篡改占位符的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowRemoteMediaUrl` 返回 `true`。
+- **锁定区块与远程媒体：** 传入来自 `serializeAIEditContext(editor, { lens })` 的 `lockedBlocks`，即可在 Markdown AST 阶段用 `parsePlaceholders` 解析 `<Locked ref="lN" />` 占位符，并拒绝篡改占位符的输出。流式输出中的远程媒体 URL 默认会被剔除，除非 `allowRemoteMediaUrl` 返回 `true`。
 - **Copilot 抑制：** 当已安装的 `AIPlugin` 处于 `open === true`，或 `status` 为 `'streaming'` / `'reviewing'` 时，`CopilotPlugin` 会暂停幽灵文本触发。
 
 <ComponentPreview name="markdown-streaming-demo" />
@@ -721,7 +733,7 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 <API name="useEditorAgent">
 <APIParameters>
-  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `filter`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`debug`、`editorId`、`idempotencyStore`、`ink` 与 `prefix`。</APIItem>
+  <APIItem name="options" type="EditorAgentOptions">包含 `authorId`、可见性 `lens`、授权回调 `allow`、`allowRemoteMediaUrl`、`comments`、`editorId`、`idempotencyStore`、`ink` 与 `prefix`。</APIItem>
 </APIParameters>
 <APIReturns type="EditorAgent">冻结的 Agent 句柄，包含 `execute`、`tools`、`dispose` 及目录元数据。</APIReturns>
 </API>
@@ -741,8 +753,8 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 来自 `platejs/ai` 的无头导出：
 
-- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments`、`debug` 与 `ink` 默认为 `false`）。
-- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `filter`。
+- `getEditorTools(options?: GetEditorToolsOptions): readonly EditorToolDefinition[]` 构建 JSON Schema 工具目录（`prefix` 默认为 `'editor'`，`comments` 与 `ink` 默认为 `false`）。
+- `createEditorAgent(editor, options: EditorAgentOptions): EditorAgent` 串行执行这些工具，要求显式提供 `authorId` 与 `lens`（或已应用镜头隔离的 `EditorView`）。
 - `createSyncServerAgent(server, options: SyncServerAgentOptions): EditorAgent` 通过权威同步服务端的 `server.run` 在固定 `{ access: 'suggest', actor: authorId, decide: false }` 授权下执行文档工具（`comments` 固定为 `false`）。
 - `registerEditorTools(agent, options: RegisterEditorToolsOptions): () => void` 将 Agent 注册到 `document.modelContext`、`navigator.modelContext` 或显式传入的 `modelContext`（SSR 下为空操作），并返回幂等的注销函数。
 
@@ -752,8 +764,8 @@ export const handler = withMcpAuth(baseHandler, verifyAuthToken);
 
 - `LOCKED_BLOCK_PLACEHOLDER_TAG`：常量 `'Locked'`，用于 `<Locked ref="lN" />` 占位符。
 - `hasEditableAISelection(editor, refs?)`：当选区中至少包含一个可见且可写的区块或表格单元格时返回 `true`。
-- `serializeAIEditContext(editor, { filter, lockedBlocks? })`：返回供多区块改写使用的 `{ lockedContext, markdown, refs }`。
-- `serializeAISelectionMarkdown(editor, { filter, includeSelectionMarkers? })`：在不修改编辑器的情况下将可见选区序列化为 Markdown。
+- `serializeAIEditContext(editor, { lens, lockedBlocks? })`：返回供多区块改写使用的 `{ lockedContext, markdown, refs }`。
+- `serializeAISelectionMarkdown(editor, { lens, includeSelectionMarkers? })`：在不修改编辑器的情况下将可见选区序列化为 Markdown。
 
 ## 自定义
 

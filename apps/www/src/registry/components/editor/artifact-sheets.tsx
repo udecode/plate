@@ -20,7 +20,6 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
-import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -35,6 +34,11 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
+import {
+  ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_TYPOGRAPHY,
+  ArtifactModalityShell,
+} from './artifact-modality-shell';
 import {
   BaseSheetDatabasePlugin,
   createInitialSheetDatabaseState,
@@ -54,7 +58,6 @@ import { canAutofill, useDatabaseAutofill } from './database-autofill';
 import { DatabaseRowProperties } from './database-row-properties';
 import { PlateAiIcon } from './plate-ai-icon';
 import { LedgerTableKit } from './records';
-import { SyncCanvasViewport } from './sync-status-indicator';
 import { renderUnknownElement } from './unknown-element';
 
 const SheetsContext = React.createContext<{
@@ -531,10 +534,19 @@ const SHEET_STOP_MESSAGES: Readonly<Record<string, string>> = {
     'This sheet cannot sync with the server right now. Copy or export your content.',
 };
 
-function SheetsCanvasViewport({
+function SheetsShell({
+  className,
+  headerActions,
   syncEnabled,
+  syncStatusSlot,
   title,
-}: Readonly<{ syncEnabled: boolean; title: string }>) {
+}: Readonly<{
+  className?: string;
+  headerActions: React.ReactNode;
+  syncEnabled: boolean;
+  syncStatusSlot?: React.ReactNode;
+  title: string;
+}>) {
   const hasSheetContent = useEditorSelector(
     (current) =>
       current.read
@@ -548,17 +560,28 @@ function SheetsCanvasViewport({
   );
 
   return (
-    <SyncCanvasViewport
-      ariaLabel={title}
-      cardClassName="m-4 sm:m-5"
-      connectingLabel="Connecting sheet…"
-      connectingSlot="sheets-connecting-state"
-      contentClassName="mx-auto min-h-full w-full max-w-5xl min-w-0 px-4 py-5 text-[15px] leading-7 outline-none sm:px-8 sm:py-7 [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
-      hasContent={hasSheetContent}
-      messages={SHEET_STOP_MESSAGES}
-      pausedTitle="Sheet sync paused"
-      recoverySlot="sheets-recovery-state"
-      syncEnabled={syncEnabled}
+    <ArtifactModalityShell
+      className={className}
+      dataSlot="artifact-sheets"
+      headerActions={headerActions}
+      icon={<TableIcon className="size-4 shrink-0 text-muted-foreground" />}
+      status={syncStatusSlot}
+      syncCanvas={{
+        ariaLabel: title,
+        cardClassName: 'm-4 sm:m-5',
+        connectingLabel: 'Connecting sheet…',
+        connectingSlot: 'sheets-connecting-state',
+        contentClassName: cn(
+          ARTIFACT_TYPOGRAPHY,
+          'px-4 py-5 sm:px-8 sm:py-7 [&_h2]:mt-0 [&_h2]:text-2xl [&_h3]:mt-6 [&_p]:text-sm [&_p]:text-muted-foreground'
+        ),
+        hasContent: hasSheetContent,
+        messages: SHEET_STOP_MESSAGES,
+        pausedTitle: 'Sheet sync paused',
+        recoverySlot: 'sheets-recovery-state',
+        syncEnabled,
+      }}
+      title={title}
     />
   );
 }
@@ -567,7 +590,6 @@ function SheetsCanvasViewport({
 export function ArtifactSheetsWorkspace({
   aiAutofill,
   className,
-  headerTarget,
   initialDocument,
   onQuoteToChat,
   plugins,
@@ -578,7 +600,6 @@ export function ArtifactSheetsWorkspace({
 }: {
   aiAutofill?: DatabaseAutofillAdapter;
   className?: string;
-  headerTarget?: HTMLElement | null;
   initialDocument?: Value;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
@@ -612,54 +633,34 @@ export function ArtifactSheetsWorkspace({
     [syncEnabled]
   );
 
-  const headerActions = (
-    <>
-      {syncStatusSlot}
-      {onQuoteToChat && (
-        <Button
-          className="extend-touch-target h-7 gap-1 px-2 text-xs"
-          onClick={() =>
-            onQuoteToChat(
-              'Check the Q4 Pricing Sheet totals and the Pilot Pipeline monthly value, and flag margin risk for 20% annual discounts.'
-            )
-          }
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          <QuoteIcon className="size-3.5" />
-          <span className="hidden sm:inline">Cite sheet</span>
-        </Button>
-      )}
-    </>
-  );
+  const headerActions = onQuoteToChat ? (
+    <Button
+      aria-label="Cite sheet"
+      className={ARTIFACT_HEADER_BUTTON}
+      onClick={() =>
+        onQuoteToChat(
+          'Check the Q4 Pricing Sheet totals and the Pilot Pipeline monthly value, and flag margin risk for 20% annual discounts.'
+        )
+      }
+      size="sm"
+      type="button"
+      variant="ghost"
+    >
+      <QuoteIcon className="size-3.5" />
+      <span className="hidden @[520px]:inline">Cite sheet</span>
+    </Button>
+  ) : null;
 
   return (
     <SheetsContext value={context}>
       <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
-        <div
-          className={cn(
-            'flex h-full min-h-0 flex-col bg-background',
-            className
-          )}
-          data-slot="artifact-sheets"
-        >
-          {headerTarget === undefined ? (
-            <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-              <div className="flex min-w-0 items-center gap-2">
-                <TableIcon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate text-sm font-medium">{title}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {headerActions}
-              </div>
-            </div>
-          ) : headerTarget ? (
-            createPortal(headerActions, headerTarget)
-          ) : null}
-
-          <SheetsCanvasViewport syncEnabled={syncEnabled} title={title} />
-        </div>
+        <SheetsShell
+          className={className}
+          headerActions={headerActions}
+          syncEnabled={syncEnabled}
+          syncStatusSlot={syncStatusSlot}
+          title={title}
+        />
         <SeedLocalSheet enabled={!syncEnabled} />
         <RowPeekDrawer
           databaseId={peek?.databaseId ?? ''}

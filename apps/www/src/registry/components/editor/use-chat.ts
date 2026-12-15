@@ -18,10 +18,10 @@ import {
 import {
   type AIContextRecordProvider,
   type AILockedBlockRef,
+  createEditorAgent,
   hasEditableAISelection,
   serializeAIEditContext,
   serializeAISelectionMarkdown,
-  serializeAIWorkspaceContext,
 } from 'platejs/ai';
 import {
   type AIDraftActionResult,
@@ -287,11 +287,17 @@ const buildInlineRequest = (
 ): InlineAIRequest => {
   const intent = resolveIntent(editor, requested);
   const lens = aiVisibilityLens;
-  const { recordRefs } = serializeAIWorkspaceContext(editor, {
+  const readAgent = createEditorAgent(editor, {
+    authorId: 'ai:inline-read',
     lens,
-    limit: 200,
     recordProviders: [DATABASE_RECORD_PROVIDER],
   });
+  const readResult = readAgent.executeSync('editor_read', { limit: 200 });
+  readAgent.dispose();
+  const recordRefs =
+    readResult.ok && readResult.kind === 'read'
+      ? (readResult.recordRefs ?? [])
+      : [];
   const withRecordRefs = recordRefs.length > 0 ? { recordRefs } : {};
 
   try {

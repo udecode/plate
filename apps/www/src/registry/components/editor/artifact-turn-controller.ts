@@ -1,0 +1,588 @@
+'use client';
+
+import { createEditorView, type PluginReference } from 'platejs';
+import { decideChange, writeProposal } from 'platejs/ai';
+import {
+  type ArtifactReviewComment,
+  type ArtifactTurnChunk,
+  type ArtifactTurnResult,
+  type ArtifactTurnStatus,
+  type ArtifactTurnStopReason,
+  canonicalizeWorkspaceJson,
+  computeStreamedWordDiff,
+  countArtifactWords,
+  describeDocumentTarget,
+  describeTarget,
+  diffWords,
+  formatArtifactTurnStopMessage,
+  formatReviewCommentChip,
+  listTargets,
+  resolveArtifactTurnFinalStatus,
+  selectArtifactTarget,
+  type WordDiffSpan,
+} from 'platejs/ai/artifacts';
+import { AuthoredPlugin } from 'platejs/authored';
+import { createEditor, type Editor } from 'platejs/react';
+import * as React from 'react';
+
+import {
+  type AgentTurnHandler,
+  type AgentWorkspaceArtifact,
+  type AgentWorkspaceMessage,
+  truncateText,
+} from './agent-workspace-types';
+import { ARTIFACT_PLUGINS } from './artifact-doc-pane';
+import type { ArtifactWorkspaceStore } from './artifact-workspace-store';
+import { formatPromptTitle } from './prompt-message';
+
+type TurnHandle = {
+  controller: AbortController;
+  reason: ArtifactTurnStopReason | null;
+};
+
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true }
+    );
+  });
+
+const consumeTurnStream = async (
+  output: AsyncIterable<ArtifactTurnChunk>,
+  before: string,
+  apply: (
+    spans: readonly WordDiffSpan[],
+    visibleWordCount: number,
+    totalWords: number
+  ) => boolean
+): Promise<string> => {
+  let reply = '';
+  let text = '';
+  for await (const chunk of output) {
+    if (chunk.type === 'reply') {
+      reply += chunk.text;
+      continue;
+    }
+    text = chunk.type === 'delta' ? text + chunk.text : chunk.text;
+    const words = countArtifactWords(text);
+    if (!apply(diffWords(before, text), words, words)) break;
+  }
+  return reply;
+};
+
+const executeTurnOutput = async ({
+  apply,
+  artifact,
+  before,
+  blockId,
+  chips,
+  humanTargetLabel,
+  onSubmitTurn,
+  prompt,
+  signal,
+  streamIntervalMs,
+  turnIndex,
+  turnTier,
+}: Readonly<{
+  apply: (
+    spans: readonly WordDiffSpan[],
+    visibleWordCount: number,
+    totalWords: number
+  ) => boolean;
+  artifact: AgentWorkspaceArtifact;
+  before: string;
+  blockId: string;
+  chips: ReadonlyArray<ReturnType<typeof formatReviewCommentChip>>;
+  humanTargetLabel?: string;
+  onSubmitTurn: AgentTurnHandler;
+  prompt: string;
+  signal: AbortSignal;
+  streamIntervalMs: number;
+  turnIndex: number;
+  turnTier: Parameters<AgentTurnHandler>[0]['tier'];
+}>): Promise<string> => {
+  const output = onSubmitTurn({
+    artifact,
+    before,
+    blockId,
+    chips,
+    prompt,
+    signal,
+    ...(humanTargetLabel ? { targetLabel: humanTargetLabel } : {}),
+    text: [...chips.map((chip) => chip.safeText), prompt]
+      .filter(Boolean)
+      .join('\n'),
+    tier: turnTier,
+    turnIndex,
+  });
+
+  if (isAsyncIterable(output)) {
+    return consumeTurnStream(output, before, apply);
+  }
+
+  const result = await output;
+  const { totalWords } = computeStreamedWordDiff(before, result.rewrite, 0);
+  const reply = result.reply ?? '';
+  if (totalWords === 0) apply(diffWords(before, result.rewrite), 0, 0);
+  for (let words = 1; words <= totalWords; words += 1) {
+    await wait(streamIntervalMs, signal);
+    const step = computeStreamedWordDiff(before, result.rewrite, words);
+    if (!apply(step.spans, step.visibleWordCount, step.totalWords)) break;
+  }
+  return reply;
+};
+
+const isAsyncIterable = (
+  value:
+    | ArtifactTurnResult
+    | AsyncIterable<ArtifactTurnChunk>
+    | Promise<ArtifactTurnResult>
+): value is AsyncIterable<ArtifactTurnChunk> => Symbol.asyncIterator in value;
+
+const createDetachedEditorSlot = (
+  create: () => Editor
+): Readonly<{
+  consume: () => Editor | null;
+  getOrCreate: () => Editor;
+  peek: () => Editor | null;
+}> => {
+  let instance: Editor | null = null;
+  return {
+    consume: () => {
+      const value = instance;
+      instance = null;
+      return value;
+    },
+    getOrCreate: () => {
+      instance ??= create();
+      return instance;
+    },
+    peek: () => instance,
+  };
+};
+
+/**
+ * Owns active turn abort handles, lazy detached editor creation/destruction,
+ * word-diff proposal streaming, and turn review decisions over `ArtifactWorkspaceStore`.
+ */
+export function useArtifactTurnController({
+  agentId,
+  extraPlugins,
+  onSubmitTurn,
+  store,
+  streamIntervalMs,
+  userId,
+}: Readonly<{
+  agentId: string;
+  extraPlugins?: readonly PluginReference[];
+  onSubmitTurn: AgentTurnHandler;
+  store: ArtifactWorkspaceStore;
+  streamIntervalMs: number;
+  userId: string;
+}>) {
+  const turnRef = React.useRef<TurnHandle | null>(null);
+
+  const stopTurn = React.useCallback((reason: ArtifactTurnStopReason) => {
+    const { current } = turnRef;
+    if (!current) return;
+    current.reason = reason;
+    current.controller.abort();
+    turnRef.current = null;
+  }, []);
+
+  React.useEffect(() => {
+    let lastDocId = store.getSnapshot().activeDocId;
+    return store.subscribe(() => {
+      const nextDocId = store.getSnapshot().activeDocId;
+      if (nextDocId !== lastDocId) {
+        lastDocId = nextDocId;
+        stopTurn('switched');
+      }
+    });
+  }, [stopTurn, store]);
+
+  React.useEffect(
+    () => () => {
+      const { current } = turnRef;
+      if (!current) return;
+      current.reason = 'switched';
+      current.controller.abort();
+    },
+    []
+  );
+
+  const submitTurn = async (
+    promptOverride?: string,
+    commentsOverride?: readonly ArtifactReviewComment[]
+  ) => {
+    const snapshot = store.getSnapshot();
+    const derived = store.getDerived();
+    const active = derived.activeDoc;
+    if (!active) return;
+
+    const prompt = (promptOverride ?? snapshot.composer.prompt).trim();
+    const attached = (commentsOverride ?? snapshot.composer.comments).filter(
+      (item) => item.artifactId === active.id
+    );
+    if (!prompt && attached.length === 0) return;
+
+    const getBoundActiveEditor = (): Editor | null => {
+      const snap = store.getSnapshot();
+      return snap.activeDocId === active.id &&
+        !store.getDerived().activeModality
+        ? snap.activeEditor
+        : null;
+    };
+
+    const liveEditor = getBoundActiveEditor();
+    const initialDoc =
+      liveEditor?.read.value() ?? snapshot.docs[active.id] ?? active.document;
+    const target = selectArtifactTarget(
+      listTargets(initialDoc),
+      attached[0]?.blockId
+    );
+    if (!target) {
+      store.setNotice('Quote a block so the agent knows what to rewrite.');
+      return;
+    }
+
+    stopTurn('replaced');
+    const turn: TurnHandle = {
+      controller: new AbortController(),
+      reason: null,
+    };
+    turnRef.current = turn;
+
+    const artifact = active;
+    const turnTier = derived.tier;
+    const baseline = structuredClone(initialDoc);
+
+    // Ephemeral headless editor is created lazily ONLY if a turn produces a Doc
+    // rewrite while no `<ArtifactDocPane>` editor is mounted.
+    const detachedSlot = createDetachedEditorSlot(() =>
+      createEditor({
+        initialValue: structuredClone(
+          store.getSnapshot().docs[artifact.id] ?? artifact.document
+        ),
+        plugins: [...ARTIFACT_PLUGINS, ...(extraPlugins ?? [])],
+        userId,
+      })
+    );
+    const getOrCreateTargetEditor = (): Editor =>
+      getBoundActiveEditor() ?? detachedSlot.getOrCreate();
+
+    if (liveEditor) {
+      const superseded = snapshot.messages.flatMap((item) =>
+        item.turn &&
+        item.turn.artifactId === artifact.id &&
+        item.turn.blockId === target.id
+          ? (liveEditor
+              .plugin(AuthoredPlugin)
+              .read.change(item.turn.changeId) ?? [])
+          : []
+      );
+      if (superseded.length > 0) {
+        createEditorView(liveEditor, { authorId: agentId }).update((tx) => {
+          tx.history.skip();
+          tx.plugin(AuthoredPlugin).withdraw(superseded);
+        });
+      }
+    }
+
+    const currentDoc = liveEditor?.read.value() ?? initialDoc;
+    const before =
+      listTargets(currentDoc).find((item) => item.id === target.id)?.text ??
+      target.text;
+    const turnIndex = store.nextTurnIndex(artifact.id);
+    const humanTargetLabel =
+      describeDocumentTarget(currentDoc, target.id, {
+        artifactTitle: artifact.title,
+      }) ?? undefined;
+    const sent = attached.map((item) => ({
+      ...item,
+      body: item.body || prompt || 'Rewrite this block.',
+      ...(item.targetLabel || humanTargetLabel
+        ? { targetLabel: item.targetLabel ?? humanTargetLabel }
+        : {}),
+    }));
+    const chips = sent.map((item) => formatReviewCommentChip(item));
+    const changeId = store.nextId(`agent-${artifact.id}`);
+    const userMessageId = store.nextId('message');
+    const messageId = store.nextId('message');
+    const label = humanTargetLabel
+      ? `the ${humanTargetLabel}`
+      : describeTarget(target, { style: 'quote' });
+
+    store.setMessages((list) => [
+      ...list,
+      { comments: attached, id: userMessageId, role: 'user', text: prompt },
+      {
+        id: messageId,
+        role: 'agent',
+        text: `Rewriting ${label} in ${artifact.title}…`,
+        turn: {
+          artifactId: artifact.id,
+          blockId: target.id,
+          changeId,
+          status: 'streaming',
+          tier: turnTier,
+          totalWords: 0,
+          words: 0,
+        },
+      },
+    ]);
+    store.clearComposer({
+      clearComments: !commentsOverride,
+      clearPrompt: promptOverride === undefined,
+    });
+    if (attached.length > 0) {
+      store.resolveComments(attached.map((item) => item.id));
+    }
+    store.setBaseline(artifact.id, baseline);
+    store.setNotice(null);
+
+    const cleanReason = formatPromptTitle(prompt) || 'Rewrite';
+    const reason = truncateText(`Turn ${turnIndex}: ${cleanReason}`, 80);
+    let fingerprint = canonicalizeWorkspaceJson(currentDoc);
+    let editedDocument = false;
+
+    const apply = (
+      spans: readonly WordDiffSpan[],
+      words: number,
+      totalWords: number
+    ) => {
+      if (turn.controller.signal.aborted) return false;
+      const hasChange = spans.some((span) => span.kind !== 'equal');
+      if (!hasChange && !editedDocument) return true;
+      if (hasChange) editedDocument = true;
+      const targetEditor = getOrCreateTargetEditor();
+      if (
+        canonicalizeWorkspaceJson(targetEditor.read.value()) !== fingerprint
+      ) {
+        stopTurn('edited');
+        return false;
+      }
+      writeProposal(targetEditor, {
+        agentId,
+        blockId: target.id,
+        changeId,
+        reason,
+        spans,
+      });
+      const updated = targetEditor.read.value();
+      fingerprint = canonicalizeWorkspaceJson(updated);
+      if (detachedSlot.peek()) {
+        store.setDoc(artifact.id, structuredClone(updated), {
+          markDirty: true,
+        });
+      }
+      store.patchTurn(messageId, { totalWords, words });
+      return true;
+    };
+
+    let reply = '';
+    let failure: string | undefined;
+
+    try {
+      reply = await executeTurnOutput({
+        apply,
+        artifact,
+        before,
+        blockId: target.id,
+        chips,
+        humanTargetLabel,
+        onSubmitTurn,
+        prompt,
+        signal: turn.controller.signal,
+        streamIntervalMs,
+        turnIndex,
+        turnTier,
+      });
+    } catch (error) {
+      if (!turn.reason) {
+        turn.reason = 'failed';
+        failure = error instanceof Error && error.message ? error.message : '';
+      }
+    }
+
+    if (turnRef.current === turn) turnRef.current = null;
+    const stopped = turn.reason;
+
+    const finalizeDetached = () => {
+      const detached = detachedSlot.consume();
+      if (!detached) return;
+      const finalValue = structuredClone(detached.read.value());
+      store.setDoc(artifact.id, finalValue);
+      detached.destroy();
+    };
+
+    if (stopped === 'failed') {
+      if (editedDocument) {
+        writeProposal(getOrCreateTargetEditor(), {
+          agentId,
+          blockId: target.id,
+          changeId,
+          spans: [],
+        });
+      }
+      finalizeDetached();
+      store.patchTurn(
+        messageId,
+        { error: failure || undefined, status: 'failed' },
+        failure || reply || formatArtifactTurnStopMessage('failed')
+      );
+      return;
+    }
+
+    if (stopped) {
+      const stopDoc =
+        getBoundActiveEditor()?.read.value() ??
+        detachedSlot.peek()?.read.value() ??
+        store.getSnapshot().docs[artifact.id] ??
+        artifact.document;
+      finalizeDetached();
+      store.patchTurn(
+        messageId,
+        { status: 'stopped' },
+        formatArtifactTurnStopMessage(stopped)
+      );
+      if (stopped === 'edited' || stopped === 'stopped') {
+        store.attachCheckpointToMessage(
+          messageId,
+          store.recordCheckpointFromDoc(stopDoc, artifact, {
+            label: `Turn ${turnIndex} · stopped`,
+            tier: turnTier,
+            turnIndex,
+          })
+        );
+      }
+      return;
+    }
+
+    if (!editedDocument) {
+      finalizeDetached();
+      store.setMessages((list) =>
+        list.map((item) =>
+          item.id === messageId
+            ? { id: item.id, role: item.role, text: reply || item.text }
+            : item
+        )
+      );
+      return;
+    }
+
+    let status: ArtifactTurnStatus = resolveArtifactTurnFinalStatus(turnTier);
+    const targetEditor = getOrCreateTargetEditor();
+    if (
+      turnTier === 'auto' &&
+      !decideChange(targetEditor, changeId, 'accept')
+    ) {
+      status = 'review';
+    }
+    const finalDoc = structuredClone(targetEditor.read.value());
+    finalizeDetached();
+    store.patchTurn(
+      messageId,
+      { status },
+      reply || `Rewrote ${label} in ${artifact.title}.`
+    );
+    store.attachCheckpointToMessage(
+      messageId,
+      store.recordCheckpointFromDoc(finalDoc, artifact, {
+        label: `Turn ${turnIndex}`,
+        tier: turnTier,
+        turnIndex,
+      })
+    );
+  };
+
+  const decideTurn = (
+    message: AgentWorkspaceMessage,
+    action: 'accept' | 'reject'
+  ) => {
+    const editor = store.getSnapshot().activeEditor;
+    const derived = store.getDerived();
+    const active = derived.activeDoc;
+    if (
+      !message.turn ||
+      !editor ||
+      !active ||
+      derived.activeModality ||
+      message.turn.artifactId !== active.id
+    ) {
+      return;
+    }
+    if (decideChange(editor, message.turn.changeId, action)) {
+      const targetArtifact =
+        derived.allDocArtifacts.find(
+          (item) => item.id === message.turn?.artifactId
+        ) ?? active;
+      const nextDoc = structuredClone(editor.read.value());
+      store.setDoc(targetArtifact.id, nextDoc, { markDirty: true });
+      store.patchTurn(message.id, {
+        status: action === 'accept' ? 'approved' : 'rejected',
+      });
+      store.attachCheckpointToMessage(
+        message.id,
+        store.recordCheckpointFromDoc(nextDoc, targetArtifact, {
+          label: action === 'accept' ? 'Approved edit' : 'Rejected edit',
+          tier: derived.tier,
+          turnIndex: store.nextTurnIndex(targetArtifact.id),
+        })
+      );
+      return;
+    }
+    store.patchTurn(message.id, { status: 'review' });
+    store.setNotice('That turn was already reviewed in the artifact.');
+  };
+
+  const retryTurn = (message: AgentWorkspaceMessage) => {
+    if (message.turn?.status !== 'failed') return undefined;
+    const { messages } = store.getSnapshot();
+    const index = messages.findIndex((item) => item.id === message.id);
+    const sent = index > 0 ? messages[index - 1] : undefined;
+    if (sent?.role !== 'user') return undefined;
+    if (!sent.text.trim() && !sent.comments?.length) return undefined;
+    return () => void submitTurn(sent.text, sent.comments ?? []);
+  };
+
+  const recordRewindEvent = (
+    artifact: AgentWorkspaceArtifact,
+    checkpointLabel: string
+  ) => {
+    store.setMessages((list) => [
+      ...list.map((message) =>
+        message.turn?.artifactId === artifact.id &&
+        (message.turn.status === 'approval' || message.turn.status === 'review')
+          ? {
+              ...message,
+              turn: { ...message.turn, status: 'rewound' as const },
+            }
+          : message
+      ),
+      {
+        id: store.nextId('event'),
+        role: 'event',
+        text: `Rewound ${artifact.title} to ${checkpointLabel}. Other artifacts kept their edits.`,
+      },
+    ]);
+  };
+
+  return {
+    decideTurn,
+    recordRewindEvent,
+    retryTurn,
+    stopTurn,
+    submitTurn,
+  };
+}

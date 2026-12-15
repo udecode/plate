@@ -1,11 +1,11 @@
-import {
-  type EditorAgent,
-  type EditorToolCall,
-  type EditorToolDefinition,
-  type EditorToolErrorResult,
-  getEditorTools,
-} from './editorAgent';
 import { canonicalJson } from './editorAgentDispatcher.internal';
+import type {
+  EditorAgent,
+  EditorToolCall,
+  EditorToolDefinition,
+  EditorToolErrorResult,
+} from './editorAgentTypes.internal';
+import { buildEditorToolDefinitions } from './editorToolSchema.internal';
 import { readConfinedSuggestAgent } from './webmcpConfinement.internal';
 
 /** WebMCP producer context capable of registering browser-callable tools. */
@@ -305,7 +305,7 @@ export const registerEditorTools = (
       readConfinedSuggestAgent(agent)?.tools ??
       (agent.tools.length > 0
         ? agent.tools
-        : getEditorTools({
+        : buildEditorToolDefinitions({
             access: 'suggest',
             comments: agent.comments,
             ink: agent.ink,
@@ -460,7 +460,7 @@ export const registerEditorTools = (
 
     const webmcpTools =
       readConfinedSuggestAgent(agent)?.tools ??
-      getEditorTools({
+      buildEditorToolDefinitions({
         access: 'suggest',
         comments: agent.comments,
         ink: agent.ink,

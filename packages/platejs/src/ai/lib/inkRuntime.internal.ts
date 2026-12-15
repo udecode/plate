@@ -1,5 +1,5 @@
 import type { InkPassage } from '../../features/ink';
-import type { EditorInkPassageImage } from './editorAgent';
+import type { EditorInkPassageImage } from './editorAgentTypes.internal';
 
 export type InkImageRenderer = (
   passages: readonly InkPassage[],

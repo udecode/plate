@@ -22,20 +22,15 @@ import {
   BaseLinkPlugin,
   ElementApi,
   NodeApi,
-  TextApi,
   type Value,
 } from 'platejs';
 import type { AgentMemoryEntry } from 'platejs/ai/memory';
 import { projectDeck } from 'platejs/deck';
 import { renderMermaidFlowchartSvg, svgToSafeDataUrl } from 'platejs/explainer';
-import { type MarkdownStream, MarkdownPlugin } from 'platejs/markdown';
-import { type Editor, createEditor, type useCreateEditor } from 'platejs/react';
+import { MarkdownPlugin } from 'platejs/markdown';
+import { type Editor, createEditor } from 'platejs/react';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import * as React from 'react';
-import remarkCjkFriendlyGfmStrikethrough from 'remark-cjk-friendly-gfm-strikethrough/bidi';
-import remarkCjkFriendly from 'remark-cjk-friendly/bidi';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -46,7 +41,6 @@ import {
   compileSlidePlanToPlateBlocks,
 } from '@/registry/components/editor/deck';
 import { EditorStatic } from '@/registry/components/editor/editor-static';
-import { InertRemoteMediaPlugin } from '@/registry/components/editor/inert-remote-media';
 import { LinkElementStatic } from '@/registry/components/editor/link-static';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { BaseEditorKit } from '@/registry/components/editor/plugins-static';
@@ -56,7 +50,10 @@ import {
   parseInlineCitationHref,
   PromptInlineCitationChip,
 } from '@/registry/components/editor/prompt-cite';
-import { splitStreamingMarkdownBlocks } from '@/registry/components/editor/prompt-message';
+import {
+  createStreamingMarkdownPlugins,
+  StreamingMarkdown,
+} from '@/registry/components/editor/streaming-markdown';
 import {
   AppliedEditSummary,
   EditProposalCard,
@@ -237,8 +234,8 @@ export const REPLY_LINK_SCHEMES = [
 ];
 
 /** The static kit for replies, with inline citation chips and Mermaid diagrams. */
-export const REPLY_MARKDOWN_PLUGINS = [
-  ...BaseEditorKit.map((plugin) => {
+export const REPLY_MARKDOWN_PLUGINS = createStreamingMarkdownPlugins(
+  BaseEditorKit.map((plugin) => {
     if (plugin.name === BaseLinkPlugin.name) {
       return BaseLinkPlugin.configure({
         component: ReplyLinkStatic,
@@ -252,59 +249,14 @@ export const REPLY_MARKDOWN_PLUGINS = [
     }
 
     return plugin;
-  }),
-  // Disable single-dollar inline math so currency values ($18, $432) never parse as LaTeX.
-  MarkdownPlugin.configure({
-    initialState: {
-      remarkPlugins: [
-        [remarkMath, { singleDollarTextMath: false }],
-        remarkGfm,
-        remarkCjkFriendly,
-        remarkCjkFriendlyGfmStrikethrough,
-      ],
-    },
-  }),
-  InertRemoteMediaPlugin,
-];
+  })
+);
 
 const WORKSPACE_AI_MARKDOWN_CLASSNAME =
   'text-sm leading-relaxed break-words [&_[data-slot=editor-content]]:p-0 [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:font-semibold [&_:is(h1,h2,h3,h4):first-child]:mt-0 [&_:is(h3,h4)]:text-sm [&_h1]:text-base [&_h2]:text-[0.9375rem] [&_:is(ul,ol)]:my-1 [&_blockquote]:my-1.5 [&_blockquote]:py-0 [&_code]:mx-0 [&_code]:box-decoration-clone [&_code]:px-[0.3em] [&_code]:py-[0.05em] [&_code]:text-[0.85em] [&_p]:my-0 [&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:text-xs';
 
-function WorkspaceAiMarkdownStaticBlock({
-  block,
-  editor,
-}: {
-  block: string;
-  editor: ReturnType<typeof useCreateEditor>;
-}) {
-  const markdownApi = React.useMemo(
-    () => editor.plugin(MarkdownPlugin).api,
-    [editor]
-  );
-  const fragment = React.useMemo<Value | undefined>(() => {
-    const parsed = markdownApi.parseSlice(block, { lossPolicy: 'allow' });
-
-    return parsed.ok && ElementApi.isElementList(parsed.slice.content)
-      ? parsed.slice.content
-      : undefined;
-  }, [block, markdownApi]);
-
-  return fragment ? (
-    <EditorStatic
-      className={WORKSPACE_AI_MARKDOWN_CLASSNAME}
-      editor={editor}
-      fragment={fragment}
-      variant="none"
-    />
-  ) : (
-    <p className="leading-relaxed break-words whitespace-pre-wrap">{block}</p>
-  );
-}
-
 /**
- * Renders reply Markdown through the static Plate editor. While `streaming`,
- * the parser keeps partial syntax and a dot marks the end of the live text.
- * Completed prefix blocks stay memoized so streaming chunks only re-parse the tail.
+ * Renders reply Markdown through the shared `StreamingMarkdown` renderer.
  * Bare `[1]` markers within `citations.length` render as citation chips.
  */
 export function WorkspaceAiMarkdown({
@@ -315,7 +267,7 @@ export function WorkspaceAiMarkdown({
   streaming = false,
 }: {
   citations?: readonly PromptInlineCitation[];
-  editor: ReturnType<typeof useCreateEditor>;
+  editor: Editor;
   markdown: string;
   onCitationJump?: (citation: PromptInlineCitation) => void;
   streaming?: boolean;
@@ -334,132 +286,23 @@ export function WorkspaceAiMarkdown({
         : null,
     [citations, onCitationJump]
   );
-  const deferred = React.useDeferredValue(markdown);
-  const markdownApi = React.useMemo(
-    () => editor.plugin(MarkdownPlugin).api,
-    [editor]
-  );
-  const [stream, setStream] = React.useState<MarkdownStream | null>(() =>
-    streaming ? markdownApi.stream({ lossPolicy: 'allow' }) : null
-  );
-
-  if (streaming && !stream) {
-    setStream(markdownApi.stream({ lossPolicy: 'allow' }));
-  }
-
-  React.useEffect(() => () => stream?.reset(), [stream]);
-
-  const source = streaming ? deferred : markdown;
-  const blocks = React.useMemo(
-    () => splitStreamingMarkdownBlocks(source),
-    [source]
-  );
-  const prefixBlocks = blocks && blocks.length > 1 ? blocks.slice(0, -1) : null;
-  const tailSource =
-    blocks && blocks.length > 1 ? (blocks.at(-1) ?? '') : source;
-  const fragment = React.useMemo<Value | undefined>(() => {
-    if (!stream) {
-      if (streaming) return undefined;
-
-      const parsed = markdownApi.parseSlice(tailSource, {
-        lossPolicy: 'allow',
-      });
-
-      return parsed.ok && ElementApi.isElementList(parsed.slice.content)
-        ? parsed.slice.content
-        : undefined;
-    }
-
-    const preview = stream.set(tailSource);
-
-    if (streaming) {
-      return preview.ok && ElementApi.isElementList(preview.nodes)
-        ? preview.nodes
-        : undefined;
-    }
-
-    const final = stream.finish();
-
-    return final.ok && ElementApi.isElementList(final.slice.content)
-      ? final.slice.content
-      : undefined;
-  }, [markdownApi, stream, streaming, tailSource]);
-  const wrapperRef = React.useRef<HTMLDivElement>(null);
-  const lastEntry =
-    streaming && fragment
-      ? NodeApi.last({ children: fragment, type: '' }, [])
-      : null;
-  const lastNode = lastEntry?.[0] ?? null;
-  const lastPathKey =
-    lastEntry && TextApi.isText(lastNode) && lastNode.text.length > 0
-      ? lastEntry[1].join(',')
-      : null;
-
-  // Marks the last live text node so the streaming dot needs no extra DOM.
-  React.useLayoutEffect(() => {
-    if (!lastPathKey) return undefined;
-
-    const candidate = wrapperRef.current?.querySelector<HTMLElement>(
-      `[data-slot="workspace-ai-markdown-tail"] [data-editor-node="text"][data-editor-path="${lastPathKey}"]`
-    );
-    const target =
-      candidate && !candidate.closest('[data-editor-spacer]')
-        ? candidate
-        : null;
-
-    target?.setAttribute('data-editor-streaming-end', '');
-
-    return () => target?.removeAttribute('data-editor-streaming-end');
-  }, [fragment, lastPathKey]);
-
-  const endWithoutText = streaming && lastPathKey === null;
 
   return (
     <ReplyStreamingContext value={streaming}>
       <ReplyCitationsContext value={replyCitations}>
-        <div
+        <StreamingMarkdown
           className="min-w-0 text-foreground"
-          data-slot="workspace-ai-markdown"
-          data-state={streaming ? 'streaming' : 'done'}
-          ref={wrapperRef}
-        >
-          <div className={prefixBlocks ? 'space-y-2' : undefined}>
-            {prefixBlocks?.map((block, index) => (
-              <WorkspaceAiMarkdownStaticBlock
-                // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Completed prefix blocks stay in append-only order.
-                key={index}
-                block={block}
-                editor={editor}
-              />
-            ))}
-            <div data-slot="workspace-ai-markdown-tail">
-              {fragment ? (
-                <EditorStatic
-                  className={cn(
-                    WORKSPACE_AI_MARKDOWN_CLASSNAME,
-                    streaming &&
-                      '[&_[data-editor-streaming-end]]:after:ms-1 [&_[data-editor-streaming-end]]:after:inline-block [&_[data-editor-streaming-end]]:after:size-1.5 [&_[data-editor-streaming-end]]:after:animate-pulse [&_[data-editor-streaming-end]]:after:rounded-full [&_[data-editor-streaming-end]]:after:bg-foreground/60 [&_[data-editor-streaming-end]]:after:align-middle [&_[data-editor-streaming-end]]:after:content-[""]'
-                  )}
-                  editor={editor}
-                  fragment={fragment}
-                  variant="none"
-                />
-              ) : (
-                <p className="leading-relaxed break-words whitespace-pre-wrap">
-                  {tailSource}
-                </p>
-              )}
-            </div>
-          </div>
-          {/* Stays mounted so the preview's `:last-child` styles never shift. */}
-          <span
-            className={cn(
-              'size-1.5 animate-pulse rounded-full bg-foreground/60 align-middle',
-              endWithoutText ? 'inline-block' : 'hidden'
-            )}
-            data-editor-streaming-end={endWithoutText ? '' : undefined}
-          />
-        </div>
+          contentClassName="space-y-2"
+          dataSlot="workspace-ai-markdown"
+          dataState={streaming ? 'streaming' : 'done'}
+          editor={editor}
+          editorClassName={WORKSPACE_AI_MARKDOWN_CLASSNAME}
+          fallbackClassName="leading-relaxed break-words whitespace-pre-wrap"
+          markdown={markdown}
+          streaming={streaming}
+          streamingDot="muted"
+          tailSlot="workspace-ai-markdown-tail"
+        />
       </ReplyCitationsContext>
     </ReplyStreamingContext>
   );
@@ -564,7 +407,7 @@ export function DeckPreviewCard({
 }: {
   citations?: readonly PromptInlineCitation[];
   creatingPage: boolean;
-  markdownEditor: ReturnType<typeof useCreateEditor>;
+  markdownEditor: Editor;
   onCitationJump?: (citation: PromptInlineCitation) => void;
   onCreatePage?: () => void;
   onInsert?: (blocks: Value) => boolean;
@@ -817,7 +660,7 @@ export function AssistantMessage({
   creatingPage: boolean;
   editor: Editor | null;
   isLatestAppliedForPage: boolean;
-  markdownEditor: ReturnType<typeof useCreateEditor>;
+  markdownEditor: Editor;
   memories: readonly AgentMemoryEntry[];
   message: AiMessage;
   onCitationJump: (citation: PromptInlineCitation) => void;

@@ -31,15 +31,17 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
-import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
+import {
+  ARTIFACT_HEADER_BUTTON,
+  ArtifactModalityShell,
+} from './artifact-modality-shell';
 import { BasicNodesKit } from './basic-nodes';
 import { getInkBrushPrefs, toolForInkKind } from './draw-toolbar-button';
 import { InkKit } from './ink';
-import { SyncCanvasViewport } from './sync-status-indicator';
 import { renderUnknownElement } from './unknown-element';
 
 /** Shapes root of the starter board. */
@@ -206,9 +208,19 @@ const WHITEBOARD_STOP_MESSAGES: Readonly<Record<string, string>> = {
     'This board cannot sync with the server right now. Copy or export your content.',
 };
 
-function WhiteboardCanvasViewport({
+function WhiteboardShell({
+  className,
+  headerActions,
   syncEnabled,
-}: Readonly<{ syncEnabled: boolean }>) {
+  syncStatusSlot,
+  title,
+}: Readonly<{
+  className?: string;
+  headerActions: React.ReactNode;
+  syncEnabled: boolean;
+  syncStatusSlot?: React.ReactNode;
+  title: string;
+}>) {
   const hasBoard = useEditorSelector(
     (current) =>
       current.read
@@ -218,17 +230,26 @@ function WhiteboardCanvasViewport({
   );
 
   return (
-    <SyncCanvasViewport
-      ariaLabel="Whiteboard canvas"
-      className="px-4 py-5 sm:px-8 sm:py-7"
-      connectingLabel="Connecting whiteboard…"
-      connectingSlot="whiteboard-connecting-state"
-      contentClassName="flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col"
-      hasContent={hasBoard}
-      messages={WHITEBOARD_STOP_MESSAGES}
-      pausedTitle="Whiteboard sync paused"
-      recoverySlot="whiteboard-recovery-state"
-      syncEnabled={syncEnabled}
+    <ArtifactModalityShell
+      className={className}
+      dataSlot="artifact-whiteboard-pane"
+      headerActions={headerActions}
+      icon={<ShapesIcon className="size-4 shrink-0 text-muted-foreground" />}
+      status={syncStatusSlot}
+      syncCanvas={{
+        ariaLabel: 'Whiteboard canvas',
+        className: 'px-4 py-5 sm:px-8 sm:py-7',
+        connectingLabel: 'Connecting whiteboard…',
+        connectingSlot: 'whiteboard-connecting-state',
+        contentClassName:
+          'flex min-h-[460px] flex-1 flex-col outline-none [&>*]:flex [&>*]:min-h-0 [&>*]:flex-1 [&>*]:flex-col',
+        hasContent: hasBoard,
+        messages: WHITEBOARD_STOP_MESSAGES,
+        pausedTitle: 'Whiteboard sync paused',
+        recoverySlot: 'whiteboard-recovery-state',
+        syncEnabled,
+      }}
+      title={title}
     />
   );
 }
@@ -239,7 +260,6 @@ function WhiteboardCanvasViewport({
  */
 export function ArtifactWhiteboardWorkspace({
   className,
-  headerTarget,
   initialDocument,
   onQuoteToChat,
   plugins,
@@ -249,7 +269,6 @@ export function ArtifactWhiteboardWorkspace({
   title = 'Whiteboard & Ink',
 }: Readonly<{
   className?: string;
-  headerTarget?: HTMLElement | null;
   initialDocument?: EditorDocumentValue;
   onQuoteToChat?: (text: string) => void;
   plugins?: readonly PluginReference[];
@@ -306,21 +325,20 @@ export function ArtifactWhiteboardWorkspace({
 
   const headerActions = (
     <>
-      {syncStatusSlot}
       <Button
         aria-label="Add note"
-        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        className={ARTIFACT_HEADER_BUTTON}
         onClick={addStickyNote}
         size="sm"
         type="button"
         variant="ghost"
       >
         <StickyNoteIcon className="size-3.5" />
-        <span className="hidden sm:inline">Add note</span>
+        <span className="hidden @[520px]:inline">Add note</span>
       </Button>
       <Button
         aria-pressed={inkEnabled}
-        className="extend-touch-target h-7 gap-1 px-2 text-xs"
+        className={ARTIFACT_HEADER_BUTTON}
         onClick={toggleInk}
         size="sm"
         type="button"
@@ -332,7 +350,7 @@ export function ArtifactWhiteboardWorkspace({
       {onQuoteToChat ? (
         <Button
           aria-label="Cite board"
-          className="extend-touch-target h-7 gap-1 px-2 text-xs"
+          className={ARTIFACT_HEADER_BUTTON}
           onClick={() =>
             onQuoteToChat(
               'Synthesize the @board sticky notes (Price anchor, Annual discount, Overage risk, Lazy hydration) into the Q4 Launch Spec.'
@@ -343,7 +361,7 @@ export function ArtifactWhiteboardWorkspace({
           variant="ghost"
         >
           <QuoteIcon className="size-3.5" />
-          <span className="hidden sm:inline">Cite board</span>
+          <span className="hidden @[600px]:inline">Cite board</span>
         </Button>
       ) : null}
     </>
@@ -351,26 +369,13 @@ export function ArtifactWhiteboardWorkspace({
 
   return (
     <EditorRoot editor={editor} renderUnknownElement={renderUnknownElement}>
-      <div
-        className={cn('flex h-full min-h-0 flex-col bg-background', className)}
-        data-slot="artifact-whiteboard-pane"
-      >
-        {headerTarget === undefined ? (
-          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <ShapesIcon className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate text-sm font-medium">{title}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {headerActions}
-            </div>
-          </div>
-        ) : headerTarget ? (
-          createPortal(headerActions, headerTarget)
-        ) : null}
-
-        <WhiteboardCanvasViewport syncEnabled={syncEnabled} />
-      </div>
+      <WhiteboardShell
+        className={className}
+        headerActions={headerActions}
+        syncEnabled={syncEnabled}
+        syncStatusSlot={syncStatusSlot}
+        title={title}
+      />
     </EditorRoot>
   );
 }

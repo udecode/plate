@@ -276,6 +276,18 @@ export const registryFeatures: Registry['items'] = [
     dependencies: ['@ai-sdk/react@4', 'ai@7'],
     files: [
       {
+        path: 'components/editor/agent-chat-context.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-chat-ink.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-chat-message.tsx',
+        type: 'registry:component',
+      },
+      {
         path: 'components/editor/agent-chat.tsx',
         type: 'registry:component',
       },
@@ -465,6 +477,58 @@ export const registryFeatures: Registry['items'] = [
     ],
     name: 'database',
     title: 'Database',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Bounded browser localStorage + memory LRU cache helper enforcing entry count and aggregate byte budgets for artifact snapshots and metadata.',
+    files: [
+      {
+        path: 'components/editor/artifact-storage-cache.ts',
+        type: 'registry:lib',
+      },
+    ],
+    name: 'artifact-storage-cache',
+    title: 'Artifact Storage Cache',
+    type: 'registry:lib',
+  },
+  {
+    description:
+      'Shared streaming Markdown renderer with memoized completed prefix blocks, MarkdownStream tail parsing, InertRemoteMediaPlugin, currency-safe remarkMath, and live end-dot anchoring.',
+    files: [
+      {
+        path: 'components/editor/streaming-markdown.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'streaming-markdown',
+    title: 'Streaming Markdown',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Shared Plate diff plugin stack with line-wrapped DiffCodeBlockElement for Docs and Sandbox DocumentDiff views.',
+    files: [
+      {
+        path: 'components/editor/artifact-diff-plugins.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-diff-plugins',
+    title: 'Artifact Diff Plugins',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Shared declarative ArtifactHeader and ArtifactModalityShell framing Docs, Sheets, Slides, Whiteboard, Design, and Sandbox over SyncCanvasViewport.',
+    files: [
+      {
+        path: 'components/editor/artifact-modality-shell.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-modality-shell',
+    title: 'Artifact Modality Shell',
     type: 'registry:component',
   },
   {
@@ -1836,6 +1900,42 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/agent-workspace-chat-pane.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-workspace-io.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/agent-workspace-shell.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/agent-workspace-types.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-chrome-menus.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/artifact-doc-pane.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/artifact-workspace-store.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-hydration.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-turn-controller.ts',
+        type: 'registry:lib',
+      },
+      {
         path: 'components/editor/export-document-shell.ts',
         type: 'registry:component',
       },
@@ -1915,7 +2015,7 @@ export const registryFeatures: Registry['items'] = [
     name: 'artifact-ux',
     type: 'registry:component',
     description:
-      'Artifact review UI: a zero-token design inspector over closed tokens with one-step undo, inline v1 · v2 ★ · v3 version pills with bookmarks and read-only preview, and numbered element-anchored preview pins that batch into chat.',
+      'Artifact review UI: a zero-token design inspector over closed tokens with one-step undo and inline v1 · v2 ★ · v3 version pills with bookmarks and read-only preview.',
     title: 'Artifact UX',
     meta: {
       docs: [{ route: '/docs/ai' }],

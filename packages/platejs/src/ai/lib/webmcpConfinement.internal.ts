@@ -3,7 +3,7 @@ import type {
   EditorAgentExecuteOptions,
   EditorToolDefinition,
   EditorToolResult,
-} from './editorAgent';
+} from './editorAgentTypes.internal';
 
 export type ConfinedSuggestBinding = Readonly<{
   executeSuggest: (

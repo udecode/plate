@@ -1,10 +1,14 @@
+import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
+import type { ShortToolName } from './editorAgentDispatcher.internal';
 import type {
   EditorAgentAccess,
   EditorBlockToolSchema,
+  EditorEditItem,
+  EditorEditMode,
   EditorToolAnnotation,
   EditorToolDefinition,
-} from './editorAgent';
-import type { ShortToolName } from './editorAgentDispatcher.internal';
+  ParseEditorEditsResult,
+} from './editorAgentTypes.internal';
 
 const DEFAULT_PREFIX = 'editor';
 const MAX_TOOL_NAME_LENGTH = 64;
@@ -425,7 +429,7 @@ const EDIT_ITEM_SCHEMA = Object.freeze({
   type: 'object',
 });
 
-export const buildEditItemSchema = (
+const buildEditItemSchema = (
   blocks?: Readonly<Record<string, EditorBlockToolSchema>>
 ): Readonly<Record<string, unknown>> => {
   const blockSchema = buildBlockPayloadSchema(blocks);
@@ -472,7 +476,7 @@ const validateEditBlockPayload = (
   return validateBoundedBlockValue(rawBlock.input, label);
 };
 
-export const validateEditPayload = (
+const validateEditPayload = (
   item: Readonly<Record<string, unknown>>,
   label: string,
   blocks?: Readonly<Record<string, EditorBlockToolSchema>>
@@ -786,6 +790,147 @@ const buildEditDefinition = (
     readOnly: false,
     title: access === 'edit' ? 'Edit document' : 'Suggest document edit',
     writes: true,
+  });
+};
+
+const ALLOWED_EDIT_ITEM_KEYS = new Set([
+  'block',
+  'blockId',
+  'expectedRevision',
+  'markdown',
+  'mode',
+  'newText',
+  'occurrence',
+  'oldText',
+]);
+
+const normalizeEditItem = (
+  raw: Readonly<Record<string, unknown>>
+): EditorEditItem => {
+  const mode = (raw.mode ?? 'replace') as EditorEditMode;
+  const blockId = raw.blockId as string;
+  const expectedRevision = raw.expectedRevision as string;
+
+  if (mode === 'delete') {
+    return Object.freeze({ blockId, expectedRevision, mode });
+  }
+  if (raw.block !== undefined) {
+    const rawBlock = raw.block as Readonly<{ input: unknown; type: string }>;
+
+    return Object.freeze({
+      block: Object.freeze({ input: rawBlock.input, type: rawBlock.type }),
+      blockId,
+      expectedRevision,
+      mode,
+    });
+  }
+  if (raw.markdown !== undefined) {
+    return Object.freeze({
+      blockId,
+      expectedRevision,
+      markdown: normalizeEscapedAIEditNewlines(raw.markdown as string),
+      mode,
+    });
+  }
+
+  return Object.freeze({
+    blockId,
+    expectedRevision,
+    mode: 'replace' as const,
+    newText: normalizeEscapedAIEditNewlines(raw.newText as string, {
+      structuralOnly: true,
+    }),
+    ...(raw.occurrence !== undefined
+      ? { occurrence: raw.occurrence as number }
+      : {}),
+    oldText: raw.oldText as string,
+  });
+};
+
+export const parseEditorEditsInternal = (
+  input: unknown,
+  blocks?: Readonly<Record<string, EditorBlockToolSchema>>
+): ParseEditorEditsResult => {
+  let rawList: unknown;
+
+  if (Array.isArray(input)) {
+    rawList = input;
+  } else if (isPlainRecord(input)) {
+    if (Array.isArray(input.edits)) {
+      rawList = input.edits;
+    } else if (typeof input.blockId === 'string') {
+      rawList = [input];
+    }
+  }
+
+  if (!Array.isArray(rawList)) {
+    return Object.freeze({
+      errors: Object.freeze([
+        'Expected an array of edits or an object with an edits array.',
+      ]),
+      ok: false,
+    });
+  }
+
+  if (rawList.length > MAX_BATCH_EDITS) {
+    return Object.freeze({
+      errors: Object.freeze([
+        `Edit batch exceeds the maximum of ${MAX_BATCH_EDITS} items.`,
+      ]),
+      ok: false,
+    });
+  }
+
+  const errors: string[] = [];
+  const edits: EditorEditItem[] = [];
+
+  for (let index = 0; index < rawList.length; index += 1) {
+    const item = rawList[index];
+    const label = `edits[${index}].`;
+
+    if (!isPlainRecord(item)) {
+      errors.push(`${label} must be an object.`);
+      continue;
+    }
+
+    const unknownKeys = Object.keys(item).filter(
+      (key) => !ALLOWED_EDIT_ITEM_KEYS.has(key)
+    );
+
+    if (unknownKeys.length > 0) {
+      errors.push(
+        `${label} contains unexpected keys: ${unknownKeys.join(', ')}.`
+      );
+      continue;
+    }
+
+    // Structured-output models frequently emit `null` for unset optional fields;
+    // strip nullish optional keys so required fields still fail closed.
+    const cleaned = Object.fromEntries(
+      Object.entries(item).filter(
+        ([, value]) => value !== undefined && value !== null
+      )
+    );
+    const validationError = validateEditPayload(cleaned, label, blocks);
+
+    if (validationError !== null) {
+      errors.push(validationError);
+      continue;
+    }
+
+    edits.push(normalizeEditItem(cleaned));
+  }
+
+  if (errors.length > 0) {
+    return Object.freeze({
+      errors: Object.freeze(errors),
+      ok: false,
+    });
+  }
+
+  return Object.freeze({
+    edits: Object.freeze(edits),
+    ok: true,
   });
 };
 

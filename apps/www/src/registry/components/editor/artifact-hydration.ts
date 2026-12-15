@@ -1,0 +1,623 @@
+import type { EditorApplicationSchema, EditorDocumentValue } from 'platejs';
+import {
+  type AgentPermissionTier,
+  type ArtifactCheckpoint,
+  canonicalizeWorkspaceJson,
+  resolvePermissionTier,
+} from 'platejs/ai/artifacts';
+
+import type {
+  AgentWorkspaceArtifact,
+  CheckpointHistory,
+} from './agent-workspace-types';
+import {
+  createBrowserLruCache,
+  formatSchemaCacheKey,
+  isBlankArtifactDocument,
+  parseArtifactDocumentJson,
+} from './artifact-storage-cache';
+
+export type CachedWorkspaceVersion = Readonly<{
+  checkpoints?: readonly ArtifactCheckpoint[];
+  version: number;
+}>;
+
+export type ArtifactHydrationSaved = Readonly<{
+  checkpoints?: readonly ArtifactCheckpoint[];
+  document?: EditorDocumentValue;
+  version: number;
+}>;
+
+/**
+ * Explicit hydration lifecycle per artifact. A `cached-preview` entry renders
+ * cached metadata immediately without claiming server confirmation.
+ */
+export type ArtifactHydrationState =
+  | Readonly<{ dirty: boolean; kind: 'idle'; revision: number }>
+  | Readonly<{
+      cachedVersion?: number;
+      dirty: boolean;
+      kind: 'cached-preview';
+      revision: number;
+    }>
+  | Readonly<{
+      cachedVersion?: number;
+      dirty: boolean;
+      kind: 'syncing';
+      revision: number;
+    }>
+  | Readonly<{
+      dirty: boolean;
+      kind: 'confirmed';
+      revision: number;
+      version?: number;
+    }>
+  | Readonly<{
+      dirty: boolean;
+      kind: 'stale-write';
+      rejectedVersion: number;
+      revision: number;
+      version: number;
+    }>;
+
+export type ArtifactHydrationMap = Readonly<
+  Record<string, ArtifactHydrationState>
+>;
+
+export type ArtifactHydrationEvent =
+  | Readonly<{
+      artifacts: ReadonlyArray<Readonly<{ id: string }>>;
+      cacheScope?: string;
+      hasLoader: boolean;
+      type: 'scope-reset';
+    }>
+  | Readonly<{ artifactId: string; type: 'start-sync' }>
+  | Readonly<{ artifactId: string; type: 'mark-dirty' }>
+  | Readonly<{ artifactId: string; type: 'load-failed' }>
+  | Readonly<{
+      artifactId: string;
+      hydratedDocument: boolean;
+      saved: ArtifactHydrationSaved | null;
+      type: 'load-settled';
+    }>
+  | Readonly<{
+      allowDowngrade?: boolean;
+      artifactId: string;
+      saved: ArtifactHydrationSaved;
+      type: 'persist-saved';
+    }>;
+
+const MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES = 20;
+const MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES = 524_288;
+const MAX_WORKSPACE_VERSION_CACHE_BYTES = 131_072;
+const MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES = 65_536;
+
+const cloneWorkspaceSnapshot = (
+  value: EditorDocumentValue
+): EditorDocumentValue | null => {
+  if (isBlankArtifactDocument(value)) return null;
+  return {
+    children: value.children,
+    ...(value.records && Object.keys(value.records).length > 0
+      ? { records: value.records }
+      : {}),
+    ...(value.roots && Object.keys(value.roots).length > 0
+      ? { roots: value.roots }
+      : {}),
+  };
+};
+
+const workspaceSnapshotCache = createBrowserLruCache<EditorDocumentValue>({
+  indexKey: 'artifact-workspace-snapshot:v1:index',
+  maxBytes: MAX_WORKSPACE_SNAPSHOT_CACHE_BYTES,
+  maxEntries: MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES,
+  parse: (raw) => {
+    const parsed = parseArtifactDocumentJson(raw);
+    return parsed ? cloneWorkspaceSnapshot(parsed) : null;
+  },
+  prefix: 'artifact-workspace-snapshot:v1:',
+});
+
+/** Reads a previously synced workspace artifact snapshot from the bounded local LRU cache. */
+export const readCachedWorkspaceArtifact = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  schema?: EditorApplicationSchema
+): EditorDocumentValue | undefined => {
+  if (!cacheScope) return undefined;
+  return workspaceSnapshotCache.get(
+    formatSchemaCacheKey(`${cacheScope}:${artifactId}`, schema)
+  );
+};
+
+/** Persists a synced workspace artifact snapshot (blocks, authored records, design tokens) in a bounded LRU cache. */
+export const writeCachedWorkspaceArtifact = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  schema: EditorApplicationSchema | undefined,
+  value: EditorDocumentValue
+) => {
+  if (!cacheScope) return;
+  const snapshot = cloneWorkspaceSnapshot(value);
+  if (!snapshot) return;
+  workspaceSnapshotCache.set(
+    formatSchemaCacheKey(`${cacheScope}:${artifactId}`, schema),
+    snapshot
+  );
+};
+
+const isValidCachedCheckpoint = (
+  value: unknown
+): value is ArtifactCheckpoint => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.artifactId === 'string' &&
+    typeof item.id === 'string' &&
+    typeof item.label === 'string' &&
+    typeof item.version === 'number' &&
+    Number.isInteger(item.version) &&
+    item.version > 0
+  );
+};
+
+const parseCachedWorkspaceVersion = (
+  raw: string
+): CachedWorkspaceVersion | null => {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (
+      typeof obj.version !== 'number' ||
+      !Number.isInteger(obj.version) ||
+      obj.version <= 0
+    ) {
+      return null;
+    }
+    const checkpoints = Array.isArray(obj.checkpoints)
+      ? obj.checkpoints.filter(isValidCachedCheckpoint)
+      : undefined;
+    return {
+      ...(checkpoints && checkpoints.length > 0 ? { checkpoints } : {}),
+      version: obj.version,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const workspaceVersionCache = createBrowserLruCache<CachedWorkspaceVersion>({
+  clone: (value) => value,
+  indexKey: 'artifact-workspace-version:v1:index',
+  maxBytes: MAX_WORKSPACE_VERSION_CACHE_BYTES,
+  maxEntries: MAX_WORKSPACE_SNAPSHOT_CACHE_ENTRIES,
+  parse: parseCachedWorkspaceVersion,
+  prefix: 'artifact-workspace-version:v1:',
+  serialize: (value) => {
+    const serialized = JSON.stringify(value);
+    if (
+      serialized.length > MAX_WORKSPACE_VERSION_INLINE_DOC_BYTES &&
+      value.checkpoints?.length
+    ) {
+      return JSON.stringify({
+        checkpoints: value.checkpoints.map((cp) => ({
+          ...cp,
+          documentJson: '',
+        })),
+        version: value.version,
+      });
+    }
+    return serialized;
+  },
+});
+
+/** Reads the last cached version/checkpoints for an artifact from the bounded local LRU cache. */
+export const readCachedWorkspaceVersion = (
+  cacheScope: string | undefined,
+  artifactId: string
+): CachedWorkspaceVersion | undefined => {
+  if (!cacheScope) return undefined;
+  return workspaceVersionCache.get(`${cacheScope}:${artifactId}`);
+};
+
+/** Persists the last server-confirmed version/checkpoints in a bounded LRU cache. */
+export const writeCachedWorkspaceVersion = (
+  cacheScope: string | undefined,
+  artifactId: string,
+  value: CachedWorkspaceVersion
+) => {
+  if (!cacheScope || !Number.isInteger(value.version) || value.version <= 0) {
+    return;
+  }
+  workspaceVersionCache.set(`${cacheScope}:${artifactId}`, {
+    ...(value.checkpoints?.length ? { checkpoints: value.checkpoints } : {}),
+    version: value.version,
+  });
+};
+
+const DEFAULT_IDLE: ArtifactHydrationState = {
+  dirty: false,
+  kind: 'idle',
+  revision: 0,
+};
+
+/** Builds initial per-artifact hydration states; cached entries start in `'cached-preview'`, never `'confirmed'`. */
+export const createInitialHydrationMap = (
+  artifacts: ReadonlyArray<Readonly<{ id: string }>>,
+  options: Readonly<{ cacheScope?: string; hasLoader: boolean }>
+): ArtifactHydrationMap => {
+  const map: Record<string, ArtifactHydrationState> = {};
+  for (const item of artifacts) {
+    if (!options.hasLoader) {
+      map[item.id] = { dirty: false, kind: 'confirmed', revision: 0 };
+      continue;
+    }
+    const cached = readCachedWorkspaceVersion(options.cacheScope, item.id);
+    map[item.id] = cached
+      ? {
+          cachedVersion: cached.version,
+          dirty: false,
+          kind: 'cached-preview',
+          revision: 0,
+        }
+      : DEFAULT_IDLE;
+  }
+  return map;
+};
+
+/** True only once the server (or a local non-loaded workspace) has confirmed the artifact version. */
+export const isArtifactVersionConfirmed = (
+  state: ArtifactHydrationState | undefined
+): boolean => state?.kind === 'confirmed' || state?.kind === 'stale-write';
+
+/** Returns the server-confirmed version when settled, or `undefined` while unconfirmed. */
+export const getConfirmedArtifactVersion = (
+  state: ArtifactHydrationState | undefined
+): number | undefined =>
+  state?.kind === 'confirmed' || state?.kind === 'stale-write'
+    ? state.version
+    : undefined;
+
+/** Returns the best known version for optimistic writes and display. */
+export const getHydrationDisplayVersion = (
+  state: ArtifactHydrationState | undefined
+): number | undefined => {
+  if (!state) return undefined;
+  if (state.kind === 'confirmed' || state.kind === 'stale-write') {
+    return state.version;
+  }
+  if (state.kind === 'cached-preview' || state.kind === 'syncing') {
+    return state.cachedVersion;
+  }
+  return undefined;
+};
+
+export const getArtifactHydratedRevision = (
+  state: ArtifactHydrationState | undefined
+): number => state?.revision ?? 0;
+
+export const isArtifactHydrationDirty = (
+  state: ArtifactHydrationState | undefined
+): boolean => state?.dirty ?? false;
+
+/** Pure reducer driving artifact hydration transitions. */
+export const reduceArtifactHydration = (
+  map: ArtifactHydrationMap,
+  event: ArtifactHydrationEvent
+): ArtifactHydrationMap => {
+  if (event.type === 'scope-reset') {
+    return createInitialHydrationMap(event.artifacts, {
+      cacheScope: event.cacheScope,
+      hasLoader: event.hasLoader,
+    });
+  }
+
+  const current = map[event.artifactId] ?? DEFAULT_IDLE;
+
+  switch (event.type) {
+    case 'start-sync': {
+      if (current.kind === 'confirmed' || current.kind === 'stale-write') {
+        return map;
+      }
+      if (current.kind === 'syncing') return map;
+      return {
+        ...map,
+        [event.artifactId]: {
+          ...(current.kind === 'cached-preview' &&
+          current.cachedVersion !== undefined
+            ? { cachedVersion: current.cachedVersion }
+            : {}),
+          dirty: current.dirty,
+          kind: 'syncing',
+          revision: current.revision,
+        },
+      };
+    }
+
+    case 'mark-dirty': {
+      if (current.dirty) return map;
+      return {
+        ...map,
+        [event.artifactId]: { ...current, dirty: true },
+      };
+    }
+
+    case 'load-failed': {
+      if (current.kind === 'confirmed' || current.kind === 'stale-write') {
+        return map;
+      }
+      const fallbackVersion =
+        current.kind === 'cached-preview' || current.kind === 'syncing'
+          ? current.cachedVersion
+          : undefined;
+      return {
+        ...map,
+        [event.artifactId]: {
+          dirty: current.dirty,
+          kind: 'confirmed',
+          revision: current.revision,
+          ...(fallbackVersion !== undefined
+            ? { version: fallbackVersion }
+            : {}),
+        },
+      };
+    }
+
+    case 'load-settled': {
+      const confirmedVersion = getConfirmedArtifactVersion(current);
+      if (!event.saved) {
+        return {
+          ...map,
+          [event.artifactId]: {
+            dirty: current.dirty,
+            kind: 'confirmed',
+            revision: current.revision,
+            ...(confirmedVersion !== undefined
+              ? { version: confirmedVersion }
+              : {}),
+          },
+        };
+      }
+      if (
+        confirmedVersion !== undefined &&
+        event.saved.version < confirmedVersion
+      ) {
+        return {
+          ...map,
+          [event.artifactId]: {
+            dirty: current.dirty,
+            kind: 'stale-write',
+            rejectedVersion: event.saved.version,
+            revision: current.revision,
+            version: confirmedVersion,
+          },
+        };
+      }
+      return {
+        ...map,
+        [event.artifactId]: {
+          dirty: current.dirty,
+          kind: 'confirmed',
+          revision: event.hydratedDocument
+            ? current.revision + 1
+            : current.revision,
+          version: event.saved.version,
+        },
+      };
+    }
+
+    case 'persist-saved': {
+      const confirmedVersion = getConfirmedArtifactVersion(current);
+      if (
+        !event.allowDowngrade &&
+        confirmedVersion !== undefined &&
+        event.saved.version < confirmedVersion
+      ) {
+        return {
+          ...map,
+          [event.artifactId]: {
+            dirty: current.dirty,
+            kind: 'stale-write',
+            rejectedVersion: event.saved.version,
+            revision: current.revision,
+            version: confirmedVersion,
+          },
+        };
+      }
+      return {
+        ...map,
+        [event.artifactId]: {
+          dirty: current.dirty,
+          kind: 'confirmed',
+          revision: current.revision,
+          version: event.saved.version,
+        },
+      };
+    }
+    default: {
+      return map;
+    }
+  }
+};
+
+/** Serializes async persistence calls per artifact id so expected versions stay monotonic. */
+export function createSerializedPersistQueue() {
+  const queues = new Map<string, Promise<unknown>>();
+  return {
+    enqueue: <T>(artifactId: string, run: () => Promise<T>): Promise<T> => {
+      const previous = queues.get(artifactId) ?? Promise.resolve();
+      const next = previous.catch(() => null).then(run);
+      queues.set(artifactId, next);
+      return next;
+    },
+    reset: () => {
+      queues.clear();
+    },
+  };
+}
+
+export const buildInitialWorkspaceDocs = (
+  artifacts: readonly AgentWorkspaceArtifact[],
+  cacheScope: string | undefined,
+  schema: EditorApplicationSchema | undefined
+): Readonly<Record<string, EditorDocumentValue>> =>
+  Object.fromEntries(
+    artifacts.map((item) => [
+      item.id,
+      readCachedWorkspaceArtifact(cacheScope, item.id, schema) ?? item.document,
+    ])
+  );
+
+export const buildInitialWorkspaceHistory = (
+  artifacts: readonly AgentWorkspaceArtifact[],
+  docs: Readonly<Record<string, EditorDocumentValue>>,
+  options: Readonly<{
+    cacheScope?: string;
+    cap: AgentPermissionTier;
+    defaultTier: AgentPermissionTier;
+    hasLoader: boolean;
+    userId: string;
+  }>
+): CheckpointHistory => {
+  const permissionTier = resolvePermissionTier(
+    options.defaultTier,
+    options.cap
+  ).effective;
+  const seeded = artifacts.flatMap((item) => {
+    const cachedVersion = options.hasLoader
+      ? readCachedWorkspaceVersion(options.cacheScope, item.id)
+      : undefined;
+    const itemDoc = docs[item.id] ?? item.document;
+    if (cachedVersion?.checkpoints?.length) {
+      const lastIdx = cachedVersion.checkpoints.length - 1;
+      return cachedVersion.checkpoints.map((cp, idx) => ({
+        checkpoint: cp,
+        document:
+          parseArtifactDocumentJson(cp.documentJson) ??
+          (idx === lastIdx ? itemDoc : item.document),
+      }));
+    }
+    if (cachedVersion) {
+      return [
+        {
+          checkpoint: {
+            artifactId: item.id,
+            authorId: options.userId,
+            createdAt: item.updatedAt,
+            documentJson: canonicalizeWorkspaceJson(itemDoc),
+            id: `${item.id}:turn-0`,
+            label: 'Turn 0',
+            permissionTier,
+            turnIndex: 0,
+            version: cachedVersion.version,
+          },
+          document: itemDoc,
+        },
+      ];
+    }
+    return item.initialCheckpoints?.length
+      ? item.initialCheckpoints.map((seed, index) => ({
+          checkpoint: {
+            artifactId: item.id,
+            authorId: options.userId,
+            bookmarked: seed.bookmarked,
+            createdAt: seed.createdAt ?? item.updatedAt,
+            documentJson: canonicalizeWorkspaceJson(seed.document),
+            id: `${item.id}:turn-${index}`,
+            label: seed.label,
+            parentCheckpointId:
+              index > 0 ? `${item.id}:turn-${index - 1}` : undefined,
+            permissionTier,
+            turnIndex: index,
+            version: seed.version,
+          },
+          document: seed.document,
+        }))
+      : [
+          {
+            checkpoint: {
+              artifactId: item.id,
+              authorId: options.userId,
+              createdAt: item.updatedAt,
+              documentJson: canonicalizeWorkspaceJson(item.document),
+              id: `${item.id}:turn-0`,
+              label: 'Turn 0',
+              permissionTier,
+              turnIndex: 0,
+              version: item.version,
+            },
+            document: item.document,
+          },
+        ];
+  });
+
+  return {
+    checkpoints: seeded.map((entry) => entry.checkpoint),
+    snapshots: Object.fromEntries(
+      seeded.map((entry) => [entry.checkpoint.id, entry.document])
+    ),
+  };
+};
+
+export const mergeHydratedWorkspaceHistory = (
+  history: CheckpointHistory,
+  artifactId: string,
+  saved: ArtifactHydrationSaved
+): CheckpointHistory => {
+  if (saved.checkpoints?.length) {
+    const nextSnapshots: Record<string, EditorDocumentValue> = {};
+    for (const entry of saved.checkpoints) {
+      const parsed = parseArtifactDocumentJson(entry.documentJson);
+      if (parsed) nextSnapshots[entry.id] = parsed;
+    }
+    return {
+      checkpoints: [
+        ...history.checkpoints.filter((item) => item.artifactId !== artifactId),
+        ...saved.checkpoints,
+      ],
+      snapshots: { ...history.snapshots, ...nextSnapshots },
+    };
+  }
+  if (saved.version > 0) {
+    const latest = history.checkpoints.findLast(
+      (item) => item.artifactId === artifactId
+    );
+    if (latest && latest.version !== saved.version) {
+      return {
+        ...history,
+        checkpoints: history.checkpoints.map((item) =>
+          item.id === latest.id ? { ...item, version: saved.version } : item
+        ),
+      };
+    }
+  }
+  return history;
+};
+
+export const resolveHydratedWorkspaceDocument = (
+  saved: ArtifactHydrationSaved,
+  currentDoc: EditorDocumentValue | undefined,
+  initialDoc: EditorDocumentValue | undefined,
+  hydration: ArtifactHydrationState | undefined
+): EditorDocumentValue | null => {
+  if (
+    !saved.document ||
+    isBlankArtifactDocument(saved.document) ||
+    isArtifactHydrationDirty(hydration)
+  ) {
+    return null;
+  }
+  const currentCanon = currentDoc ? canonicalizeWorkspaceJson(currentDoc) : '';
+  const initialCanon = initialDoc ? canonicalizeWorkspaceJson(initialDoc) : '';
+  const savedCanon = canonicalizeWorkspaceJson(saved.document);
+  if (
+    (isBlankArtifactDocument(currentDoc) || currentCanon === initialCanon) &&
+    savedCanon !== currentCanon
+  ) {
+    return structuredClone(saved.document);
+  }
+  return null;
+};

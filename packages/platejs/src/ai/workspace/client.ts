@@ -67,7 +67,7 @@ export type WorkspaceAiChatTurn<TMode extends string = WorkspaceAiChatMode> =
     webSearch?: boolean;
   }>;
 
-/** Final streamed Workspace AI reply before `edits` are parsed by `parseAIEditPatches`. */
+/** Final streamed Workspace AI reply before `edits` are parsed by `parseEditorEdits`. */
 export type WorkspaceAiStreamedReply<
   TReply = Readonly<Record<string, unknown>>,
 > = Omit<TReply, 'edits'> &

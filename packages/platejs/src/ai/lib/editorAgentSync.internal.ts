@@ -3,8 +3,6 @@ import {
   createEditorView,
   defineLens,
   type Editor,
-  type Element,
-  type Path,
   type Range,
   type RootKey,
 } from '../../core';
@@ -14,22 +12,7 @@ import {
   isAIVisibilityLens,
   tryResolveAILensView,
 } from './aiPolicy.internal';
-import type {
-  EditorAgent,
-  EditorAgentAccess,
-  EditorAgentOptions,
-  EditorAgentPresence,
-  EditorAgentPresenceState,
-  EditorAgentTraceEvent,
-  EditorBlockToolAdapter,
-  EditorBlockToolSchema,
-  EditorIdempotencyStore,
-  EditorToolDefinition,
-  EditorToolErrorCode,
-  EditorToolErrorResult,
-  EditorToolResult,
-  GetEditorToolsOptions,
-} from './editorAgent';
+import { findBlockById } from './editorAgentBlocks.internal';
 import {
   canonicalJson,
   createAgentDispatcher,
@@ -44,23 +27,37 @@ import {
   buildPresenceMeta,
   encodeRangeToWireSelection,
   resolveBlockPresenceRange,
+  resolveToolResultPresenceTarget,
   sanitizeLeaseId,
   withRangeRoot,
 } from './editorAgentPresence.internal';
+import { createEditorAgentRuntime } from './editorAgentRuntime.internal';
+import type {
+  EditorAgent,
+  EditorAgentAccess,
+  EditorAgentOptions,
+  EditorAgentPresence,
+  EditorAgentPresenceState,
+  EditorAgentTraceEvent,
+  EditorBlockToolAdapter,
+  EditorIdempotencyStore,
+  EditorToolErrorCode,
+  EditorToolErrorResult,
+  EditorToolResult,
+  SyncServerAgentPresenceSelection,
+} from './editorAgentTypes.internal';
+import {
+  buildEditorToolDefinitions,
+  validateAccess,
+  validatePrefix,
+  validateToolInput,
+} from './editorToolSchema.internal';
 import { bindConfinedSuggestAgent } from './webmcpConfinement.internal';
 
-/** Wire point reference used by `SyncServerAgentHost.setPresence`. */
-export type SyncServerAgentPresencePoint = Readonly<{
-  id: string;
-  offset: number;
-  root?: string;
-}>;
-
-/** Wire selection reference used by `SyncServerAgentHost.setPresence`. */
-export type SyncServerAgentPresenceSelection = Readonly<{
-  anchor: SyncServerAgentPresencePoint;
-  focus: SyncServerAgentPresencePoint;
-}>;
+export type {
+  SyncServerAgentPresencePoint,
+  SyncServerAgentPresenceSelection,
+} from './editorAgentTypes.internal';
 
 /** Ephemeral non-socket presence payload passed to `SyncServerAgentHost.setPresence`. */
 export type SyncServerAgentPresenceInput = Readonly<{
@@ -194,42 +191,6 @@ export type SyncServerAgentOptions = Readonly<{
   viewport?: Readonly<Record<string, unknown>>;
 }>;
 
-type EphemeralSyncRuntime = Readonly<{
-  agent: EditorAgent;
-  checkReplayWrite: (
-    shortName: ShortToolName,
-    input: Readonly<Record<string, unknown>>
-  ) => EditorToolErrorResult | null;
-  executeSync: (
-    shortName: Exclude<ShortToolName, 'comment'>,
-    input: Readonly<Record<string, unknown>>,
-    forcedAccess?: EditorAgentAccess
-  ) => EditorToolResult;
-}>;
-
-export type SyncServerAgentRuntimeDeps = Readonly<{
-  createRuntime: (
-    editor: Editor,
-    options: EditorAgentOptions,
-    runtimeConfig?: Readonly<{ ephemeral?: boolean }>
-  ) => EphemeralSyncRuntime;
-  findBlockById: (
-    editor: Editor,
-    id: string
-  ) => readonly [Element, Path] | null;
-  getEditorTools: (
-    options?: GetEditorToolsOptions
-  ) => readonly EditorToolDefinition[];
-  validateAccess: (access: unknown) => EditorAgentAccess;
-  validatePrefix: (prefix: string) => string;
-  validateToolInput: (
-    shortName: ShortToolName,
-    input: Readonly<Record<string, unknown>>,
-    editorId?: string,
-    blocks?: Readonly<Record<string, EditorBlockToolSchema>>
-  ) => string | null;
-}>;
-
 const PER_TURN_FRESH_LENS = defineLens({});
 
 const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
@@ -254,7 +215,6 @@ const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
 };
 
 export const createSyncServerAgentInternal = (
-  deps: SyncServerAgentRuntimeDeps,
   server: SyncServerAgentHost,
   options: SyncServerAgentOptions
 ): EditorAgent => {
@@ -273,10 +233,10 @@ export const createSyncServerAgentInternal = (
     );
   }
 
-  const access = deps.validateAccess(options.access);
+  const access = validateAccess(options.access);
   const { authorId, lens, room, root } = options;
   const inkEnabled = Boolean(options.ink);
-  const prefix = deps.validatePrefix(options.prefix ?? DEFAULT_PREFIX);
+  const prefix = validatePrefix(options.prefix ?? DEFAULT_PREFIX);
   const leaseId = sanitizeLeaseId(options.lease?.id ?? options.editorId);
   const leaseTtlMs = options.lease?.ttlMs;
   const presenceOptions: SyncServerAgentPresenceOptions = Object.freeze({
@@ -294,7 +254,7 @@ export const createSyncServerAgentInternal = (
             : {}),
         })
       : undefined;
-  const tools = deps.getEditorTools({
+  const tools = buildEditorToolDefinitions({
     access,
     ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
     comments: false,
@@ -304,7 +264,7 @@ export const createSyncServerAgentInternal = (
   const suggestTools =
     access === 'suggest'
       ? tools
-      : deps.getEditorTools({
+      : buildEditorToolDefinitions({
           access: 'suggest',
           ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
           comments: false,
@@ -476,7 +436,7 @@ export const createSyncServerAgentInternal = (
     // re-evaluate immediately instead of reusing a cached LensSession across turns.
     const turnLens =
       lens === 'allow-all' ? lens : composeLenses(lens, PER_TURN_FRESH_LENS);
-    const runtime = deps.createRuntime(
+    const runtime = createEditorAgentRuntime(
       targetEditor,
       {
         access: effectiveAccess,
@@ -635,42 +595,14 @@ export const createSyncServerAgentInternal = (
               effectiveAccess
             );
 
-            let nextPresenceState: EditorAgentPresenceState | null = null;
-            let nextPresenceTool: string | undefined;
-            let targetBlockId: string | undefined;
-            let placement: 'end' | 'start' = 'start';
-
-            if (toolResult.ok) {
-              if (toolResult.kind === 'read') {
-                nextPresenceState = 'reading';
-                targetBlockId = toolResult.blocks[0]?.id;
-              } else if (toolResult.kind === 'find') {
-                nextPresenceState = 'reading';
-                targetBlockId = toolResult.matches[0]?.blockId;
-              } else if (toolResult.kind === 'ink') {
-                nextPresenceState = 'reading';
-                nextPresenceTool = 'read_ink';
-                targetBlockId = toolResult.passages[0]?.blockId;
-              } else if (toolResult.kind === 'write') {
-                nextPresenceState = 'writing';
-                placement = 'end';
-                for (
-                  let i = toolResult.affectedBlockIds.length - 1;
-                  i >= 0;
-                  i -= 1
-                ) {
-                  const candidate = toolResult.affectedBlockIds[i];
-
-                  if (
-                    candidate &&
-                    deps.findBlockById(targetEditor, candidate)
-                  ) {
-                    targetBlockId = candidate;
-                    break;
-                  }
-                }
-              }
-            }
+            const presenceTarget = resolveToolResultPresenceTarget(
+              toolResult,
+              (candidate) => findBlockById(targetEditor, candidate) !== null
+            );
+            const nextPresenceState = presenceTarget?.state ?? null;
+            const nextPresenceTool = presenceTarget?.tool;
+            const targetBlockId = presenceTarget?.blockId;
+            const placement = presenceTarget?.placement ?? 'start';
 
             let presenceRange: Range | null = null;
             let wireSelection: SyncServerAgentPresenceSelection | null = null;
@@ -683,10 +615,10 @@ export const createSyncServerAgentInternal = (
               );
               const visibleInLens =
                 confinedTarget !== null &&
-                deps.findBlockById(confinedTarget, targetBlockId) !== null;
+                findBlockById(confinedTarget, targetBlockId) !== null;
               // Encode wire selection from `targetEditor` (roomView coordinates), never lens coordinates.
               const roomEntry = visibleInLens
-                ? deps.findBlockById(targetEditor, targetBlockId)
+                ? findBlockById(targetEditor, targetBlockId)
                 : null;
 
               if (roomEntry) {
@@ -790,7 +722,7 @@ export const createSyncServerAgentInternal = (
     prefix,
     tools,
     validateInput: (shortName, input, editorId) =>
-      deps.validateToolInput(shortName, input, editorId, options.blocks),
+      validateToolInput(shortName, input, editorId, options.blocks),
   });
 
   const agent: EditorAgent = Object.freeze({

@@ -154,11 +154,16 @@ export function SyncStatusIndicator({
 
 export type SyncCanvasViewportProps = Readonly<{
   ariaLabel: string;
+  beforeContent?: React.ReactNode;
   cardClassName?: string;
   className?: string;
+  connectingFallback?: React.ReactNode;
   connectingLabel: string;
   connectingSlot: string;
+  containerSlot?: string;
   contentClassName?: string;
+  frameClassName?: string;
+  frameDataArtifactNode?: string;
   hasContent: boolean;
   messages: Readonly<Record<string, string>>;
   pausedTitle: string;
@@ -167,18 +172,23 @@ export type SyncCanvasViewportProps = Readonly<{
 }>;
 
 /**
- * Shared synced-workspace canvas viewport: shows connecting spinner until the
- * room snapshot lands, calm refresh/recover cards on recoverable stops, and a
- * non-blocking banner over a visible read-only canvas on `'unservable'` stops
- * so users can copy or export their content.
+ * Shared synced-workspace canvas viewport: shows connecting spinner (or custom
+ * skeleton) until the room snapshot lands, calm refresh/recover cards on
+ * recoverable stops, and a non-blocking banner over a visible read-only canvas
+ * on `'unservable'` stops so users can copy or export their content.
  */
 export function SyncCanvasViewport({
   ariaLabel,
+  beforeContent,
   cardClassName,
   className,
+  connectingFallback,
   connectingLabel,
   connectingSlot,
+  containerSlot,
   contentClassName,
+  frameClassName,
+  frameDataArtifactNode,
   hasContent,
   messages,
   pausedTitle,
@@ -213,13 +223,39 @@ export function SyncCanvasViewport({
     messages[status.stoppedReason ?? ''] ??
     'Live sync stopped unexpectedly. Recover to reconnect.';
 
+  const editorNode = (
+    <EditorContent
+      aria-label={ariaLabel}
+      className={cn(
+        contentClassName,
+        (isBlockingStop || isWaiting) && 'sr-only'
+      )}
+      readOnly={isUnservable || undefined}
+    />
+  );
+
+  const framedContent =
+    frameClassName || frameDataArtifactNode ? (
+      <div
+        className={frameClassName}
+        data-artifact-node={frameDataArtifactNode}
+      >
+        {isWaiting && connectingFallback ? connectingFallback : null}
+        {editorNode}
+      </div>
+    ) : (
+      editorNode
+    );
+
   return (
     <div
       className={cn(
         'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain',
         className
       )}
+      data-slot={containerSlot}
     >
+      {beforeContent}
       {isUnservable ? (
         <div
           className="mx-4 mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-foreground sm:mx-5"
@@ -285,29 +321,29 @@ export function SyncCanvasViewport({
             )}
           </div>
         </div>
-      ) : isWaiting ? (
-        <div
-          className={cn(
-            'flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground',
-            cardClassName
-          )}
-          data-slot={connectingSlot}
-          role="status"
-        >
-          <div className="inline-flex items-center gap-2">
-            <Loader2Icon className="size-4 animate-spin" />
-            <span>{connectingLabel}</span>
+      ) : isWaiting &&
+        !(connectingFallback && (frameClassName || frameDataArtifactNode)) ? (
+        connectingFallback ? (
+          <div className={cardClassName} data-slot={connectingSlot}>
+            {connectingFallback}
           </div>
-        </div>
+        ) : (
+          <div
+            className={cn(
+              'flex min-h-[360px] flex-1 items-center justify-center rounded-xl border bg-muted/15 p-6 text-xs text-muted-foreground',
+              cardClassName
+            )}
+            data-slot={connectingSlot}
+            role="status"
+          >
+            <div className="inline-flex items-center gap-2">
+              <Loader2Icon className="size-4 animate-spin" />
+              <span>{connectingLabel}</span>
+            </div>
+          </div>
+        )
       ) : null}
-      <EditorContent
-        aria-label={ariaLabel}
-        className={cn(
-          contentClassName,
-          (isBlockingStop || isWaiting) && 'sr-only'
-        )}
-        readOnly={isUnservable || undefined}
-      />
+      {framedContent}
     </div>
   );
 }

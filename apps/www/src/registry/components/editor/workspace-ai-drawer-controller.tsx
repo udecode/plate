@@ -10,11 +10,7 @@ import {
   NodeApi,
   RangeApi,
 } from 'platejs';
-import {
-  applyAIEditPatches,
-  commitAIEditBranch,
-  serializeAIWorkspaceContext,
-} from 'platejs/ai';
+import { createEditorAgent, type EditorEditItem } from 'platejs/ai';
 import type { AgentConnectorManifest } from 'platejs/ai/automations';
 import { type AgentMemoryEntry, forkThreadBranch } from 'platejs/ai/memory';
 import {
@@ -111,6 +107,58 @@ import {
   resolveWorkspaceApproval,
 } from '@/registry/components/editor/workspace-ai-drawer-static';
 import { REPLY_MARKDOWN_PLUGINS } from '@/registry/components/editor/workspace-ai-reply';
+
+const applyPendingDrawerEdits = ({
+  authorId,
+  delivery,
+  editLens,
+  editor,
+  edits,
+  effectiveMode,
+  reason,
+  stagedEntry,
+}: Readonly<{
+  authorId: string;
+  delivery: 'direct' | 'suggest';
+  editLens: Parameters<typeof createEditorAgent>[1]['lens'];
+  editor: Editor | null | undefined;
+  edits: readonly EditorEditItem[];
+  effectiveMode: 'edit' | 'suggest';
+  reason?: string;
+  stagedEntry?: Readonly<{
+    branch: EditorBranch;
+    editor: Editor;
+    expectedRevisions: Readonly<Record<string, string>>;
+  }>;
+}>) => {
+  if (!editor) {
+    return {
+      ok: false as const,
+      reason: 'Open the page to apply these edits.',
+    };
+  }
+  const applyAgent = createEditorAgent(editor, {
+    access: effectiveMode,
+    authorId,
+    lens: editLens,
+  });
+  try {
+    if (stagedEntry && stagedEntry.editor === editor) {
+      return applyAgent.commitBranch(stagedEntry.branch, {
+        delivery,
+        expectedRevisions: stagedEntry.expectedRevisions,
+        ...(reason ? { reason } : {}),
+      });
+    }
+    return applyAgent.executeSync('editor_edit', {
+      delivery,
+      edits: edits.map((edit) => ({ ...edit })),
+      ...(reason ? { reason } : {}),
+    });
+  } finally {
+    applyAgent.dispose();
+  }
+};
 
 export function useWorkspaceAiDrawerController({
   access,
@@ -805,12 +853,16 @@ export function useWorkspaceAiDrawerController({
 
         if (confinedTarget) {
           const branch = createBranch(confinedTarget);
-          const staged = applyAIEditPatches(branch, edits, {
+          const branchAgent = createEditorAgent(branch, {
             access: 'edit',
             authorId: access.agentId,
-            delivery: 'direct',
             lens: 'allow-all',
           });
+          const staged = branchAgent.executeSync('editor_edit', {
+            delivery: 'direct',
+            edits: edits.map((edit) => ({ ...edit })),
+          });
+          branchAgent.dispose();
 
           if (staged.ok) {
             const expectedRevisions: Record<string, string> = {};
@@ -841,16 +893,23 @@ export function useWorkspaceAiDrawerController({
       };
     }
 
-    const receipt = applyAIEditPatches(target, edits, {
+    const editAgent = createEditorAgent(target, {
       access: effectiveMode,
       authorId: access.agentId,
-      delivery: effectiveMode === 'edit' ? 'direct' : 'suggest',
       lens: editLens,
+    });
+    const receipt = editAgent.executeSync('editor_edit', {
+      delivery: effectiveMode === 'edit' ? 'direct' : 'suggest',
+      edits: edits.map((edit) => ({ ...edit })),
       ...(replyMeta?.reason ? { reason: replyMeta.reason } : {}),
     });
+    editAgent.dispose();
 
-    if (!receipt.ok) {
-      return { kind: 'blocked', reason: receipt.reason };
+    if (!receipt.ok || receipt.kind !== 'write') {
+      return {
+        kind: 'blocked',
+        reason: receipt.ok ? 'Unexpected edit response.' : receipt.reason,
+      };
     }
 
     return {
@@ -1084,13 +1143,27 @@ export function useWorkspaceAiDrawerController({
     };
 
     try {
-      const workspaceSnapshot =
-        pageId && target
-          ? serializeAIWorkspaceContext(target, {
-              lens: editLens,
-              ...(recordProviders ? { recordProviders } : {}),
-            })
-          : null;
+      const workspaceSnapshot = (() => {
+        if (!pageId || !target) return null;
+        const readAgent = createEditorAgent(target, {
+          authorId: access.agentId,
+          lens: editLens,
+          ...(recordProviders ? { recordProviders } : {}),
+        });
+        const readRes = readAgent.executeSync('editor_read', {});
+        readAgent.dispose();
+        return readRes.ok && readRes.kind === 'read'
+          ? {
+              blocks: readRes.blocks,
+              recordRefs: readRes.recordRefs ?? [],
+              revision: readRes.postRevision,
+            }
+          : {
+              blocks: [],
+              recordRefs: [],
+              revision: readRes.postRevision,
+            };
+      })();
       const context = await compile(
         pageId,
         attached,
@@ -1330,43 +1403,37 @@ export function useWorkspaceAiDrawerController({
           pending.deliveryCeiling
         );
         const delivery = effectiveMode === 'edit' ? 'direct' : 'suggest';
-        const receipt =
-          stagedEntry && stagedEntry.editor === editor
-            ? commitAIEditBranch(stagedEntry.branch, editor, {
-                access: effectiveMode,
-                authorId: access.agentId,
-                delivery,
-                expectedRevisions: stagedEntry.expectedRevisions,
-                lens: editLens,
-                ...(pending.reason ? { reason: pending.reason } : {}),
-              })
-            : editor
-              ? applyAIEditPatches(editor, pending.edits, {
-                  access: effectiveMode,
-                  authorId: access.agentId,
-                  delivery,
-                  lens: editLens,
-                  ...(pending.reason ? { reason: pending.reason } : {}),
-                })
-              : ({
-                  ok: false,
-                  reason: 'Open the page to apply these edits.',
-                } as const);
+        const receipt = applyPendingDrawerEdits({
+          authorId: access.agentId,
+          delivery,
+          editLens,
+          editor,
+          edits: pending.edits,
+          effectiveMode,
+          reason: pending.reason,
+          stagedEntry,
+        });
 
         if (stagedEntry) {
           stagedEntry.branch.destroy();
           stagedBranchesRef.current.delete(messageId);
         }
 
-        outcome = receipt.ok
-          ? {
-              count: receipt.affectedBlockIds.length,
-              edits: pending.edits,
-              kind: 'applied',
-              mode: effectiveMode,
-              pageId: pending.pageId,
-            }
-          : { kind: 'blocked', reason: receipt.reason };
+        outcome =
+          receipt.ok && receipt.kind === 'write'
+            ? {
+                count: receipt.affectedBlockIds.length,
+                edits: pending.edits,
+                kind: 'applied',
+                mode: effectiveMode,
+                pageId: pending.pageId,
+              }
+            : {
+                kind: 'blocked',
+                reason: receipt.ok
+                  ? 'Unexpected edit response.'
+                  : receipt.reason,
+              };
       }
     }
 
@@ -1965,10 +2032,25 @@ export function useWorkspaceAiDrawerController({
       task.instructionPageIds,
       task.skillPageIds
     );
-    const workspaceSnapshot = serializeAIWorkspaceContext(target, {
+    const taskReadAgent = createEditorAgent(target, {
+      authorId: access.agentId,
       lens: editLens,
       ...(recordProviders ? { recordProviders } : {}),
     });
+    const taskReadRes = taskReadAgent.executeSync('editor_read', {});
+    taskReadAgent.dispose();
+    const workspaceSnapshot =
+      taskReadRes.ok && taskReadRes.kind === 'read'
+        ? {
+            blocks: taskReadRes.blocks,
+            recordRefs: taskReadRes.recordRefs ?? [],
+            revision: taskReadRes.postRevision,
+          }
+        : {
+            blocks: [],
+            recordRefs: [],
+            revision: taskReadRes.postRevision,
+          };
     const reply = await readReply(
       respond({
         approvalMode: task.approvalMode,
