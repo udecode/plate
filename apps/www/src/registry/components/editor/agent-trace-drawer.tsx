@@ -25,6 +25,7 @@ import { useUser } from '@/registry/components/editor/user-directory';
 type AgentTraceEntry = EditorAgentTraceEvent &
   Readonly<{
     id: string;
+    label?: string;
   }>;
 
 /** Props for `<AgentTraceDrawer />`. */
@@ -33,6 +34,7 @@ type AgentTraceDrawerProps = Readonly<{
   defaultOpen?: boolean;
   editor?: Editor | null;
   maxEntries?: number;
+  order?: 'chronological' | 'newest';
   traces?: readonly AgentTraceEntry[];
 }>;
 
@@ -47,6 +49,13 @@ const TRACE_TOOL_LABELS: Readonly<Record<string, string>> = {
   list_suggestions: 'Check suggestions',
   read: 'Read document',
   read_ink: 'Review ink',
+  research_fetch: 'Fetch source',
+  research_publish: 'Publish report',
+  research_search: 'Search sources',
+  research_spotlight: 'Extract quotes',
+  research_synthesize: 'Draft findings',
+  research_verify: 'Verify citations',
+  research_workspace_read: 'Read workspace doc',
   set_ink_digitized: 'Mark ink addressed',
   withdraw_suggestion: 'Withdraw suggestion',
 };
@@ -175,7 +184,9 @@ function TraceActorBadge({
   readonly onClick?: () => void;
 }) {
   const user = useUser(actor);
-  const name = user?.name?.trim() || actor;
+  const name =
+    user?.name?.trim() ||
+    (actor.startsWith('agent:research') ? 'Research agent' : actor);
   const { color } = resolveRemoteCursorStyle(actor);
 
   if (onClick) {
@@ -241,6 +252,7 @@ export function AgentTraceDrawer({
   defaultOpen = false,
   editor: explicitEditor,
   maxEntries = DEFAULT_MAX_ENTRIES,
+  order = 'newest',
   traces: controlledTraces,
 }: AgentTraceDrawerProps): React.ReactNode {
   const contextEditor = useOptionalEditor();
@@ -286,6 +298,7 @@ export function AgentTraceDrawer({
     return seen;
   }, [allTraces]);
 
+  const soleActor = actors.length === 1 ? actors[0] : undefined;
   const activeActor =
     selectedActor && actors.includes(selectedActor) ? selectedActor : null;
   const visibleTraces = activeActor
@@ -363,6 +376,8 @@ export function AgentTraceDrawer({
           )}
         </button>
 
+        {soleActor && <TraceActorBadge actor={soleActor} />}
+
         {actors.length > 1 && (
           <div className="flex flex-wrap items-center gap-1">
             <button
@@ -399,7 +414,10 @@ export function AgentTraceDrawer({
           className="flex max-h-64 flex-col divide-y overflow-y-auto border-t"
           data-slot="agent-trace-list"
         >
-          {[...visibleTraces].reverse().map((trace) => {
+          {(order === 'chronological'
+            ? visibleTraces
+            : [...visibleTraces].reverse()
+          ).map((trace) => {
             const targetBlockId = trace.affectedBlockIds?.[0];
 
             return (
@@ -413,9 +431,9 @@ export function AgentTraceDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <TraceStatusIcon status={trace.status} />
-                    <TraceActorBadge actor={trace.actor} />
+                    {!soleActor && <TraceActorBadge actor={trace.actor} />}
                     <span className="font-medium text-foreground">
-                      {formatToolLabel(trace.tool)}
+                      {trace.label ?? formatToolLabel(trace.tool)}
                     </span>
                     {trace.policyCode && (
                       <Badge

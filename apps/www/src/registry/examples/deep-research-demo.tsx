@@ -1,17 +1,7 @@
 'use client';
 
-import { PlayIcon, SlidersHorizontalIcon } from 'lucide-react';
-import type { Value } from 'platejs';
-import {
-  type ResearchClaim,
-  type ResearchSourceRecord,
-  buildCitedPlateReportValue,
-  createResearchPlan,
-  DEEP_RESEARCH_EXTRACTOR_VERSION,
-  normalizeResearchQuoteText,
-  sha256HexSync,
-  verifyResearchReportCitations,
-} from 'platejs/ai/research';
+import { PlayIcon, ShieldCheckIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { verifyResearchReportCitations } from 'platejs/ai/research';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
 import { Button } from '@/components/ui/button';
@@ -24,6 +14,7 @@ import {
 } from '@/components/ui/sheet';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { CalloutKit } from '@/registry/components/editor/callout';
 import {
   type DeepResearchRunProducer,
   DEEP_RESEARCH_AUTHOR_ID,
@@ -34,13 +25,22 @@ import {
   useDeepResearchWorkspace,
 } from '@/registry/components/editor/deep-research';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
+import { ListKit } from '@/registry/components/editor/list';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
+import { TableKit } from '@/registry/components/editor/table';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-import { DEEP_RESEARCH_DEMO_ORG_POLICY } from './values/deep-research-presets';
+import {
+  DEEP_RESEARCH_DEMO_ORG_POLICY,
+  NORTHWIND_PLAN,
+  NORTHWIND_REPORT,
+  NORTHWIND_SOC2,
+  NORTHWIND_SOURCES,
+  NORTHWIND_STEPS,
+  northwindReviewValue,
+} from './values/deep-research-presets';
 
-const NOW = 1_796_500_000_000;
 const USERS = {
   [DEEP_RESEARCH_AUTHOR_ID]: { id: DEEP_RESEARCH_AUTHOR_ID, name: 'Research' },
   maya: { id: 'maya', name: 'Maya Chen' },
@@ -48,152 +48,51 @@ const USERS = {
 const plugins = [
   ...BasicBlocksKit,
   ...BasicMarksKit,
+  ...CalloutKit,
+  ...ListKit,
+  ...TableKit,
   ...SuggestionKit,
   ...DeepResearchCitationKit,
 ];
 
-// Each entry is one captured source; its full text is the quote the claim cites.
-const ENTRIES = [
-  {
-    fact: 'Northwind must report any breach to us fast enough for our team to notify the regulator within 72 hours.',
-    key: 'gdpr-art-33',
-    text: 'The controller shall without undue delay and, where feasible, not later than 72 hours after having become aware of it, notify the personal data breach to the supervisory authority.',
-    title: 'GDPR Article 33: Notification of a personal data breach',
-    url: 'https://gdpr-info.eu/art-33-gdpr/',
-  },
-  {
-    fact: 'The data processing agreement must require our written approval before Northwind adds any sub-processor.',
-    key: 'gdpr-art-28',
-    text: 'The processor shall not engage another processor without prior specific or general written authorisation of the controller.',
-    title: 'GDPR Article 28: Processor',
-    url: 'https://gdpr-info.eu/art-28-gdpr/',
-  },
-  {
-    fact: 'Our vendor policy requires AES-256 encryption at rest, SAML single sign-on, and a penetration test from the last 12 months.',
-    key: 'vendor-security-policy',
-    text: 'Any vendor that stores or processes customer data must encrypt it at rest with AES-256, support SAML single sign-on for every employee account, and share a penetration test report from the last 12 months.',
-    title: 'Vendor Security Policy',
-  },
-  {
-    fact: 'The Northwind SOC 2 report lists three sub-processors added after our agreement was signed, so the renewal needs an updated sub-processor schedule.',
-    key: 'northwind-soc2',
-    text: 'Section 5 of the SOC 2 report lists three sub-processors that were added after the current data processing agreement was signed.',
-    title: 'Northwind Analytics SOC 2 Type II report',
-  },
-].map(({ fact, key, text, title, url }) => {
-  const shared = {
-    canonicalText: normalizeResearchQuoteText(text),
-    citationKey: key,
-    contentSha256: sha256HexSync(normalizeResearchQuoteText(text)),
-    sourceId: `src_${key}`,
-    title,
-  };
-  const workspace = { docId: key, revision: 'rev-3' };
-  const source: ResearchSourceRecord = url
-    ? {
-        ...shared,
-        byteLength: text.length,
-        domain: 'gdpr-info.eu',
-        egressVerified: true,
-        extractorVersion: DEEP_RESEARCH_EXTRACTOR_VERSION,
-        fetchedAtMs: NOW,
-        finalUrl: url,
-        requestedUrl: url,
-        sourceKind: 'web',
-        strippedHiddenBlocks: 0,
-        taint: 'untrusted-web',
-      }
-    : {
-        ...shared,
-        ...workspace,
-        aclAuthorized: true,
-        authorizedAtMs: NOW,
-        cloudSafePrivate: false,
-        confidential: false,
-        sourceKind: 'workspace',
-      };
-  const evidence = {
-    citationKey: key,
-    claimedQuote: text,
-    snippetSha256: shared.contentSha256,
-    sourceContentSha256: shared.contentSha256,
-    sourceId: shared.sourceId,
-    sourceKind: source.sourceKind,
-  };
-  const claim: ResearchClaim = {
-    citationKeys: [key],
-    claimId: `claim-${key}`,
-    evidences: [url ? { ...evidence, url } : { ...evidence, ...workspace }],
-    text: fact,
-  };
-  return { claim, source };
-});
-const [GDPR_33, GDPR_28, POLICY, SOC2] = ENTRIES;
-const BRIEF = [GDPR_33, GDPR_28, POLICY];
-const SOURCES = BRIEF.map((e) => e.source);
-
-const REPORT = {
-  claims: BRIEF.map((e) => e.claim),
-  runId: 'dr_northwind',
-  summary:
-    'Northwind renewal brief, checked against GDPR and our vendor policy.',
-  title: 'Vendor Review: Northwind Analytics',
-};
-const initialValue = buildCitedPlateReportValue(REPORT) as unknown as Value;
-
-const ALL_STEPS = (
-  [
-    ['search', 'Search GDPR processor duties', 'Found Articles 28 and 33'],
-    ['workspace_read', 'Read Vendor Security Policy', 'Workspace doc, rev 3'],
-    ['verify_citations', 'Verify quotes', 'Every quote matches its source'],
-    ['workspace_read', 'Read Northwind SOC 2', 'Found 3 new sub-processors'],
-  ] as const
-).map(([kind, title, detail], stepIndex) => ({
-  costMicrosUsd: 20_000,
-  detail,
-  effectId: `step-${stepIndex}`,
-  kind,
-  startedAtMs: NOW + stepIndex * 4000,
-  status: 'completed' as const,
-  stepIndex,
-  title,
-}));
-const PLAN = createResearchPlan({
-  planId: 'plan_northwind',
-  prompt: 'Check the Northwind renewal against GDPR and our vendor policy.',
-  steps: ALL_STEPS.map((s) => ({ ...s, enabled: true, id: s.effectId })),
-  title: 'Northwind Analytics renewal review',
-});
-
 const produceFollowUpResearch: DeepResearchRunProducer = ({ plan }) => ({
   report: {
-    claims: [{ ...SOC2.claim, claimId: `claim-soc2-${plan.revision}` }],
+    claims: [
+      { ...NORTHWIND_SOC2.claim, claimId: `claim-soc2-${plan.revision}` },
+    ],
     runId: `dr_northwind_followup_${plan.revision}`,
     summary: 'Follow-up finding from the Northwind SOC 2 report.',
     title: 'Follow-up: Northwind SOC 2 findings',
   },
-  sources: [...SOURCES, SOC2.source],
-  steps: ALL_STEPS,
+  sources: [...NORTHWIND_SOURCES, NORTHWIND_SOC2.source],
+  steps: NORTHWIND_STEPS,
 });
 
 export default function DeepResearchDemo() {
-  const editor = useCreateEditor({ initialValue, plugins, userId: 'maya' });
+  const editor = useCreateEditor({
+    initialValue: northwindReviewValue,
+    plugins,
+    userId: 'maya',
+  });
 
   const research = useDeepResearchWorkspace({
     editor,
-    initialPlan: PLAN,
-    initialReport: REPORT,
-    initialSources: SOURCES,
-    initialSteps: ALL_STEPS.slice(0, 3),
+    initialPlan: NORTHWIND_PLAN,
+    initialReport: NORTHWIND_REPORT,
+    initialSources: NORTHWIND_SOURCES,
+    initialSteps: NORTHWIND_STEPS.slice(0, 3),
     orgPolicy: DEEP_RESEARCH_DEMO_ORG_POLICY,
     produce: produceFollowUpResearch,
   });
 
   // The hook verifies only the latest run; keep the original brief's pills verified beside the follow-up.
-  const followUp = research.report !== REPORT;
+  const followUp = research.report !== NORTHWIND_REPORT;
   const verification = followUp
     ? verifyResearchReportCitations(
-        { ...REPORT, claims: [...REPORT.claims, ...research.report.claims] },
+        {
+          ...NORTHWIND_REPORT,
+          claims: [...NORTHWIND_REPORT.claims, ...research.report.claims],
+        },
         research.sources
       )
     : research.verification;
@@ -201,9 +100,9 @@ export default function DeepResearchDemo() {
   const status = research.running
     ? 'Reading the Northwind SOC 2 report...'
     : !followUp
-      ? `${verification.verifiedCount} verified citations · Click any [1] pill`
+      ? `Renewal due Jan 31 · ${verification.verifiedCount} verified citations`
       : research.verification.ok
-        ? 'Follow-up suggested · Review below'
+        ? `Follow-up suggested · ${verification.verifiedCount} verified citations`
         : research.statusMessage;
 
   return (
@@ -238,13 +137,13 @@ export default function DeepResearchDemo() {
               <Sheet>
                 <SheetTrigger asChild>
                   <Button
-                    aria-label="Open research plan and progress"
+                    aria-label="Open plan and sources"
                     className="extend-touch-target"
                     size="sm"
                     variant="outline"
                   >
                     <SlidersHorizontalIcon className="size-3.5" />
-                    <span className="hidden sm:inline">Plan & Rail</span>
+                    <span className="hidden sm:inline">Plan &amp; sources</span>
                   </Button>
                 </SheetTrigger>
                 <SheetContent
@@ -252,12 +151,13 @@ export default function DeepResearchDemo() {
                   className="w-full gap-0 overflow-y-auto sm:max-w-xl"
                 >
                   <SheetHeader>
-                    <SheetTitle>Research plan and progress</SheetTitle>
+                    <SheetTitle>Plan &amp; sources</SheetTitle>
                   </SheetHeader>
                   <div className="flex flex-col gap-4 px-4 pb-6">
                     <ResearchPlanCard
                       budget={research.budget}
                       clampedFields={research.clampedFields}
+                      completed={followUp && !research.running}
                       onApprove={() => void research.runPlan()}
                       onEffortChange={research.setEffort}
                       onPlanChange={research.setPlan}
@@ -271,6 +171,9 @@ export default function DeepResearchDemo() {
                       onRecheckCitations={
                         research.recheckCitationsAgainstEditor
                       }
+                      plannedStepCount={
+                        research.plan.steps.filter((s) => s.enabled).length
+                      }
                       runId={research.report.runId}
                       sources={research.sources}
                       steps={research.steps}
@@ -283,9 +186,14 @@ export default function DeepResearchDemo() {
             </header>
             <SuggestionReviewBar />
             <EditorContainer className="min-h-0 flex-1 bg-background">
+              <p className="mx-auto flex max-w-3xl items-center gap-1.5 px-6 pt-6 text-xs text-muted-foreground sm:px-12">
+                <ShieldCheckIcon className="size-3.5 text-emerald-600 dark:text-emerald-400" />
+                Researched · {research.sources.length} verified sources · GDPR &
+                vendor policy
+              </p>
               <Editor
                 aria-label="Vendor review brief"
-                className="mx-auto max-w-3xl px-6 pt-8 pb-72 text-[16px] leading-[1.7] sm:px-12"
+                className="mx-auto max-w-3xl px-6 pt-1 pb-72 text-[16px] leading-[1.7] sm:px-12 [&_:is(th,td):last-child]:w-px [&_:is(th,td):last-child]:whitespace-nowrap [&_:is(th,td):nth-child(2)]:w-24 sm:[&_:is(th,td):nth-child(2)]:w-32 [&_[data-editor-node=element]:has([data-table-scroll-frame])]:pe-0 [&_[data-table-scroll]]:py-2 [&_h1]:mt-2 [&_table]:table-auto"
                 variant="none"
               />
             </EditorContainer>

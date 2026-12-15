@@ -72,7 +72,6 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
-import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import {
   RESEARCH_EFFORT_LABELS,
@@ -83,6 +82,8 @@ import {
 } from './deep-research-static';
 
 export const DEEP_RESEARCH_AUTHOR_ID = 'agent:research:deep-research';
+
+const formatRevision = (revision: string) => revision.replace(/^rev-/i, 'Rev ');
 
 export type DeepResearchRunProducer = (
   input: Readonly<{
@@ -312,7 +313,7 @@ export function DeepResearchCitationElement(
                       source
                         ? source.sourceKind === 'web'
                           ? source.domain
-                          : `Workspace · ${source.docId}`
+                          : 'Workspace'
                         : key
                     }
                     sourceKind={source?.sourceKind ?? 'web'}
@@ -329,8 +330,10 @@ export function DeepResearchCitationElement(
                 )}
                 <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                   {source && (
-                    <span className="font-mono">
-                      sha256:{shortResearchDigest(source.contentSha256)}
+                    <span title={`sha256:${source.contentSha256}`}>
+                      Verified snapshot
+                      {source.sourceKind === 'workspace' &&
+                        ` · ${formatRevision(source.revision)}`}
                     </span>
                   )}
                   {source?.sourceKind === 'web' && (
@@ -470,6 +473,7 @@ export function ResearchBudgetDial({
 export function ResearchPlanCard({
   budget,
   clampedFields,
+  completed = false,
   editablePrompt = false,
   onApprove,
   onEffortChange,
@@ -480,6 +484,8 @@ export function ResearchPlanCard({
 }: Readonly<{
   budget: ResearchBudget;
   clampedFields: readonly string[];
+  /** Collapses the plan into a read-only summary until the user chooses to edit and re-run. */
+  completed?: boolean;
   /** Shows the research question as an editable field. */
   editablePrompt?: boolean;
   onApprove: () => void;
@@ -492,6 +498,7 @@ export function ResearchPlanCard({
   const promptId = React.useId();
   const [newStepTitle, setNewStepTitle] = React.useState('');
   const [newStepQuery, setNewStepQuery] = React.useState('');
+  const [editing, setEditing] = React.useState(false);
   const planDigest = React.useMemo(
     () => computeResearchPlanDigestSha256(plan),
     [plan]
@@ -517,19 +524,50 @@ export function ResearchPlanCard({
     setNewStepQuery('');
   };
 
+  if (completed && !editing) {
+    return (
+      <section
+        className="space-y-2.5 rounded-xl border border-border bg-card p-3.5 text-card-foreground"
+        data-slot="research-plan-card"
+        data-state="completed"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Research plan</h3>
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+            title={`Plan digest: ${planDigest}`}
+          >
+            <CheckIcon className="size-3" />
+            Completed
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">{plan.prompt}</p>
+        <div className="flex justify-end pt-0.5">
+          <Button
+            data-action="edit-research-plan"
+            onClick={() => setEditing(true)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Edit & re-run
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       className="space-y-3 rounded-xl border border-border bg-card p-3.5 text-card-foreground"
       data-slot="research-plan-card"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">Research Plan</h3>
-        {plan.prompt.trim().length > 0 || plan.steps.length > 0 ? (
-          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            pin:{shortResearchDigest(planDigest)}
-          </span>
-        ) : null}
-      </div>
+      <h3
+        className="text-sm font-semibold"
+        title={`Plan digest: ${planDigest}`}
+      >
+        Research plan
+      </h3>
       {editablePrompt ? (
         <div className="flex w-full flex-col gap-1">
           <label
@@ -704,10 +742,23 @@ export function ResearchPlanCard({
       </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">
+        {completed && (
+          <Button
+            onClick={() => setEditing(false)}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Cancel
+          </Button>
+        )}
         <Button
           data-action="approve-research-plan"
           disabled={running || !canRun}
-          onClick={onApprove}
+          onClick={() => {
+            setEditing(false);
+            onApprove();
+          }}
           size="sm"
           type="button"
         >
@@ -725,6 +776,7 @@ export function ResearchProgressRail({
   costMicrosUsd,
   onInsertSource,
   onRecheckCitations,
+  plannedStepCount = 0,
   runId,
   sources,
   steps,
@@ -736,6 +788,8 @@ export function ResearchProgressRail({
   /** Shows an `Insert [n]` button on each source. `index` is zero-based. */
   onInsertSource?: (source: ResearchSourceRecord, index: number) => void;
   onRecheckCitations?: () => void;
+  /** Steps the plan intends to run; defaults to the recorded steps. */
+  plannedStepCount?: number;
   runId: string;
   sources: readonly ResearchSourceRecord[];
   steps: readonly ResearchStepRecord[];
@@ -744,23 +798,25 @@ export function ResearchProgressRail({
 }>) {
   const traces = React.useMemo(
     () =>
-      buildResearchTraceEntries(runId, steps).map((entry) => ({
+      buildResearchTraceEntries(runId, steps).map((entry, index) => ({
         ...entry,
         inputKeys: [] as readonly string[],
+        label: steps[index]?.title,
       })),
     [runId, steps]
   );
   const blockedCount = steps.filter((s) => s.status === 'blocked').length;
+  const completedCount = steps.filter((s) => s.status === 'completed').length;
 
   return (
     <div className="space-y-3" data-slot="research-progress-rail">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-foreground tabular-nums">
-            {steps.length}/{budget.maxSteps} steps
-          </span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-muted-foreground tabular-nums">
-            {formatResearchCostUsd(costMicrosUsd)} /{' '}
+            <span className="font-medium text-foreground">
+              {completedCount}/{Math.max(steps.length, plannedStepCount)} steps
+            </span>{' '}
+            of {budget.maxSteps} max · {formatResearchCostUsd(costMicrosUsd)} /{' '}
             {formatResearchCostUsd(budget.maxCostMicrosUsd)}
           </span>
           {blockedCount > 0 && (
@@ -779,23 +835,25 @@ export function ResearchProgressRail({
         {onRecheckCitations && (
           <Button
             onClick={onRecheckCitations}
-            size="xs"
+            size="sm"
             type="button"
             variant="outline"
           >
-            <RefreshCwIcon className="size-3" />
+            <RefreshCwIcon className="size-3.5" />
             Re-verify
           </Button>
         )}
       </div>
 
-      <AgentTraceDrawer defaultOpen traces={traces} />
+      <AgentTraceDrawer defaultOpen order="chronological" traces={traces} />
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs">
-          <h4 className="font-medium text-muted-foreground">
-            Verified Sources{' '}
-            <span className="tabular-nums">({sources.length})</span>
+      <section className="rounded-lg border border-border bg-card text-card-foreground shadow-xs">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+          <h4 className="font-medium text-foreground">
+            Verified sources{' '}
+            <span className="text-muted-foreground tabular-nums">
+              ({sources.length})
+            </span>
           </h4>
           {verification && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
@@ -804,10 +862,10 @@ export function ResearchProgressRail({
             </span>
           )}
         </div>
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border/60 border-t">
           {sources.map((source, index) => (
             <li
-              className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/60 bg-card px-3 py-2.5 text-xs"
+              className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5 text-xs"
               data-slot="research-source"
               key={source.citationKey}
             >
@@ -833,26 +891,46 @@ export function ResearchProgressRail({
                   </Button>
                 )}
               </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-6">
-                <SourceKindBadge
-                  label={
-                    source.sourceKind === 'web' ? source.domain : 'Workspace'
-                  }
-                  sourceKind={source.sourceKind}
-                />
-                <MiddleTruncate className="min-w-0 flex-1 font-mono text-xs text-muted-foreground">
-                  {source.sourceKind === 'web'
-                    ? source.finalUrl
-                    : `${source.docId}@${source.revision}`}
-                </MiddleTruncate>
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                  sha256:{shortResearchDigest(source.contentSha256)}
-                </span>
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pl-6">
+                <div className="flex min-w-0 items-center gap-2">
+                  <SourceKindBadge
+                    label={
+                      source.sourceKind === 'web' ? source.domain : 'Workspace'
+                    }
+                    sourceKind={source.sourceKind}
+                  />
+                  {source.sourceKind === 'workspace' && (
+                    <span className="text-xs text-muted-foreground">
+                      {formatRevision(source.revision)}
+                    </span>
+                  )}
+                </div>
+                {source.sourceKind === 'web' ? (
+                  <a
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-700 hover:underline dark:text-emerald-300"
+                    href={source.finalUrl}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    title={`sha256:${source.contentSha256}`}
+                  >
+                    <ShieldCheckIcon className="size-3" />
+                    Snapshot
+                    <ExternalLinkIcon className="size-3" />
+                  </a>
+                ) : (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300"
+                    title={`sha256:${source.contentSha256}`}
+                  >
+                    <ShieldCheckIcon className="size-3" />
+                    Snapshot
+                  </span>
+                )}
               </div>
             </li>
           ))}
         </ul>
-      </div>
+      </section>
     </div>
   );
 }
@@ -1000,10 +1078,22 @@ export function useDeepResearchWorkspace({
             tx.nodes.insert(blocks, { at: [at] });
           }
         );
+        const targetPath = [at];
+        const scrollToInserted = () => {
+          editor.api.dom?.scrollIntoView(targetPath, {
+            block: 'center',
+            scrollMode: 'if-needed',
+          });
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(scrollToInserted);
+        } else {
+          scrollToInserted();
+        }
       }
 
       setStatusMessage(
-        `Drafted ${nextVerification.verifiedCount} verified citations (${RESEARCH_EFFORT_LABELS[clamped.budget.effort]} · plan ${shortResearchDigest(planDigestSha256)}).`
+        `Drafted ${nextVerification.verifiedCount} verified citations (${RESEARCH_EFFORT_LABELS[clamped.budget.effort]}).`
       );
     } finally {
       setRunning(false);
@@ -1179,6 +1269,11 @@ export function DeepResearchSheet({
           <ResearchPlanCard
             budget={clamped.budget}
             clampedFields={clamped.clampedFields}
+            completed={
+              !busy &&
+              steps.length > 0 &&
+              steps.every((step) => step.status === 'completed')
+            }
             editablePrompt
             onApprove={onApproveAndRun}
             onEffortChange={(effort) =>
@@ -1201,6 +1296,7 @@ export function DeepResearchSheet({
               costMicrosUsd={spent}
               onInsertSource={onInsertSource}
               onRecheckCitations={onRecheckCitations}
+              plannedStepCount={plan.steps.filter((s) => s.enabled).length}
               runId={runId}
               sources={sources}
               steps={steps}

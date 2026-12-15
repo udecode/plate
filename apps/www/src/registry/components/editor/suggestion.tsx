@@ -108,8 +108,9 @@ function SuggestionColorStyles({ editableRef }: EditableSiblingProps) {
         `${scope} [data-editor-authored-color="${slot}"]{${restingDeclarations(slot)}}`
     ),
     // The `ai` author hashes to the rust slot, which reads as an error beside a
-    // strikethrough; its edits take the indigo slot.
+    // strikethrough; its edits take the indigo slot. Agent authors take emerald.
     `${scope} [data-editor-authored-author="ai"]{--editor-suggestion-5:var(--editor-suggestion-7);}`,
+    `${scope} [data-editor-authored-author^="agent:"]{--editor-suggestion-5:var(--editor-suggestion-1);}`,
     activeCard
       ? `${scope} [data-editor-authored-change][data-editor-authored-groups~="${escapeCssString(
           activeCard.id
