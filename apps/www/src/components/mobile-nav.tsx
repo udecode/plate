@@ -112,8 +112,7 @@ export function MobileNav({
         <Button
           variant="ghost"
           className={cn(
-            'extend-touch-target !p-0 h-8 touch-manipulation items-center justify-start gap-2.5 hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 active:bg-transparent dark:hover:bg-transparent',
-            '-ml-2 mr-2 size-8 px-0 text-base lg:hidden',
+            'extend-touch-target mr-2 h-8 w-auto touch-manipulation items-center justify-start gap-2.5 px-0 text-base hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-0 active:bg-transparent lg:hidden dark:hover:bg-transparent',
             className
           )}
           onFocus={() => {
@@ -128,13 +127,13 @@ export function MobileNav({
               <span
                 className={cn(
                   'absolute top-1/2 left-0 block h-0.5 w-4 -translate-y-1/2 bg-foreground transition-transform duration-150 ease-out',
-                  open ? '-rotate-45' : '-translate-y-1.5'
+                  open ? '-rotate-45' : '-translate-y-[5px]'
                 )}
               />
               <span
                 className={cn(
                   'absolute top-1/2 left-0 block h-0.5 w-4 -translate-y-1/2 bg-foreground transition-transform duration-150 ease-out',
-                  open ? 'rotate-45' : 'translate-y-1'
+                  open ? 'rotate-45' : 'translate-y-[3px]'
                 )}
               />
             </div>

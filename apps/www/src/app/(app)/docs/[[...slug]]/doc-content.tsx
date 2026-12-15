@@ -153,7 +153,7 @@ export function DocContent({
         <div className="h-(--top-spacing) shrink-0" />
         <article
           className={cn(
-            'mx-auto flex w-full min-w-0 max-w-[808px] flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
+            'mx-auto flex w-full min-w-0 max-w-[816px] flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
             isWideContent ? 'gap-8' : 'gap-6'
           )}
         >

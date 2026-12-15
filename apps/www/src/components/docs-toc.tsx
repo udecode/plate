@@ -135,10 +135,10 @@ export function DocsTableOfContents({
         <DropdownMenuTrigger asChild>
           <Button
             size="sm"
-            variant="outline"
-            className={cn('h-8 text-xs shadow-none md:h-7', className)}
+            variant="secondary"
+            className={cn('h-8 shadow-none md:h-7 md:text-[0.8rem]', className)}
           >
-            <IconMenu3 className="size-3.5" /> On This Page
+            <IconMenu3 /> On This Page
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
