@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-slash-color-and-shared-recent-colors",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-slash-color-and-shared-recent-colors.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add Color slash commands and share per-editor Recent colors across fixed, floating, and block menus",
+  "targets": [
+    {
+      "name": "font-color-toolbar-button",
+      "files": [
+        "apps/www/src/registry/components/editor/font-color-toolbar-button.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-menu",
+      "files": ["apps/www/src/registry/components/editor/block-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-font-color-toolbar-slash-commands-share-per-69ec0021",
+      "kind": "behavior",
+      "summary": "Add Color slash commands and share per-editor Recent colors across fixed, floating, and block menus",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["font-color-toolbar-button", "block-menu", "slash"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-slash-color-and-shared-recent-colors",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

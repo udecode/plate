@@ -41,6 +41,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useModelEditor,
   useSelectionFragmentProp,
 } from 'platejs/react';
 import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
@@ -97,6 +98,7 @@ import {
 import { useEditorActionGuard } from '@/registry/components/editor/editor';
 import {
   BACKGROUND_COLORS,
+  recordRecentEditorColor,
   ScrollableMenuArea,
   TEXT_COLORS,
 } from '@/registry/components/editor/font-color-toolbar-button';
@@ -484,6 +486,7 @@ function ColorItems({
   state: BlockMenuState;
 }) {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const textInstalled = editor.plugin(FontColorPlugin).installed;
   const backgroundInstalled = editor.plugin(
     FontBackgroundColorPlugin
@@ -498,19 +501,35 @@ function ColorItems({
 
   const writable = () =>
     readBlocks(editor).length > 0 && !editor.read.view.isReadOnly();
-  const setText = (value?: string) => {
+  const setText = (value?: string, name?: string) => {
     const font = editor.plugin(FontColorPlugin);
 
     if (!font.installed || !writable()) return;
-    if (value) font.update.set(value);
-    else font.update.clear();
+    if (value) {
+      font.update.set(value);
+      recordRecentEditorColor(modelEditor, {
+        kind: 'text',
+        label: name ? `${name} text` : value,
+        value,
+      });
+    } else {
+      font.update.clear();
+    }
   };
-  const setBackground = (value?: string) => {
+  const setBackground = (value?: string, name?: string) => {
     const background = editor.plugin(FontBackgroundColorPlugin);
 
     if (!background.installed || !writable()) return;
-    if (value) background.update.set(value);
-    else background.update.clear();
+    if (value) {
+      background.update.set(value);
+      recordRecentEditorColor(modelEditor, {
+        kind: 'background',
+        label: name ? `${name} background` : value,
+        value,
+      });
+    } else {
+      background.update.clear();
+    }
   };
 
   return (
@@ -536,7 +555,7 @@ function ColorItems({
                 Default
               </Item>
               {TEXT_COLORS.map(({ name, value }) => (
-                <Item key={name} onSelect={() => setText(value)}>
+                <Item key={name} onSelect={() => setText(value, name)}>
                   <ColorSwatch color={value} label="A" />
                   {name}
                 </Item>
@@ -560,7 +579,7 @@ function ColorItems({
                 Default background
               </Item>
               {BACKGROUND_COLORS.map(({ name, value }) => (
-                <Item key={name} onSelect={() => setBackground(value)}>
+                <Item key={name} onSelect={() => setBackground(value, name)}>
                   <ColorSwatch background={value} />
                   {name}
                 </Item>

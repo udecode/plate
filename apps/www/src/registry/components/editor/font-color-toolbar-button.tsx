@@ -29,6 +29,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useModelEditor,
   useOptionalEditor,
 } from 'platejs/react';
 import * as React from 'react';
@@ -187,14 +188,14 @@ function MountedFontColorToolbarButton({
   tooltip,
 }: React.ComponentProps<typeof FontColorToolbarButton>) {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const { installed } = editor.plugin(plugin);
   const disabled = readOnly || !installed;
+  const isBackground = plugin.name === FontBackgroundColorPlugin.name;
+  const kind: RecentEditorColorKind = isBackground ? 'background' : 'text';
   const colors =
-    colorsProp ??
-    (plugin.name === FontBackgroundColorPlugin.name
-      ? DEFAULT_BACKGROUND_COLORS
-      : DEFAULT_COLORS);
+    colorsProp ?? (isBackground ? DEFAULT_BACKGROUND_COLORS : DEFAULT_COLORS);
   const color = useEditorSelector(
     (innerEditor) =>
       innerEditor.plugin(plugin).installed
@@ -203,13 +204,17 @@ function MountedFontColorToolbarButton({
     { dependsOn: ['document', 'selection', 'marks'] }
   );
   const [open, setOpen] = React.useState(false);
-  const [localRecentColors, setLocalRecentColors] = React.useState<string[]>(
-    []
-  );
+  const sharedRecentColors = useRecentEditorColors(modelEditor);
 
   const normalizedRecentColors = React.useMemo(
-    () => normalizeRecentColors(recentColors ?? localRecentColors),
-    [localRecentColors, recentColors]
+    () =>
+      normalizeRecentColors(
+        recentColors ??
+          sharedRecentColors
+            .filter((item) => item.kind === kind)
+            .map((item) => item.value)
+      ),
+    [kind, recentColors, sharedRecentColors]
   );
 
   const recentColorOptions = React.useMemo(
@@ -240,15 +245,29 @@ function MountedFontColorToolbarButton({
 
       setColor(editor, plugin, next);
 
+      const matched = colors.find((option) => sameColor(option.value, next));
+      const label = matched
+        ? `${matched.name.charAt(0).toUpperCase()}${matched.name.slice(1)} ${kind === 'background' ? 'background' : 'text'}`
+        : next;
+
+      recordRecentEditorColor(modelEditor, { kind, label, value: next });
+
       const nextRecentColors = normalizeRecentColors([
         next,
         ...normalizedRecentColors,
       ]);
 
-      if (recentColors === undefined) setLocalRecentColors(nextRecentColors);
       onRecentColorsChange?.(nextRecentColors);
     },
-    [editor, normalizedRecentColors, onRecentColorsChange, plugin, recentColors]
+    [
+      colors,
+      editor,
+      kind,
+      modelEditor,
+      normalizedRecentColors,
+      onRecentColorsChange,
+      plugin,
+    ]
   );
 
   return (
@@ -302,30 +321,99 @@ function MountedFontColorToolbarButton({
   );
 }
 
+export type RecentEditorColorKind = 'background' | 'text';
+
 type RecentTextColor = Readonly<{
-  kind: 'background' | 'text';
+  kind: RecentEditorColorKind;
   label: string;
   value: string;
 }>;
 
-const recentTextColorsByEditor = new WeakMap<Editor, RecentTextColor[]>();
+type RecentColorStore = {
+  entries: readonly RecentTextColor[];
+  listeners: Set<() => void>;
+};
 
-function pushRecentTextColor(
+const EMPTY_RECENT_COLORS: readonly RecentTextColor[] = [];
+const recentColorStoresByEditor = new WeakMap<Editor, RecentColorStore>();
+
+function getRecentColorStore(editor: Editor): RecentColorStore {
+  let store = recentColorStoresByEditor.get(editor);
+
+  if (!store) {
+    store = { entries: EMPTY_RECENT_COLORS, listeners: new Set() };
+    recentColorStoresByEditor.set(editor, store);
+  }
+
+  return store;
+}
+
+/** Records a recently applied text or background color for all color pickers on an editor. */
+export function recordRecentEditorColor(
   editor: Editor,
-  entry: RecentTextColor
-): RecentTextColor[] {
-  const existing = recentTextColorsByEditor.get(editor) ?? [];
-  const next = [
-    entry,
-    ...existing.filter(
-      (item) =>
-        !(item.kind === entry.kind && sameColor(item.value, entry.value))
-    ),
-  ].slice(0, MAX_RECENT_TEXT_COLORS);
+  entry: Readonly<{
+    kind: RecentEditorColorKind;
+    label?: string;
+    value: string;
+  }>
+): readonly RecentTextColor[] {
+  const value = entry.value.trim();
 
-  recentTextColorsByEditor.set(editor, next);
+  if (parseColor(value) === null) {
+    return (
+      recentColorStoresByEditor.get(editor)?.entries ?? EMPTY_RECENT_COLORS
+    );
+  }
+
+  const store = getRecentColorStore(editor);
+  const normalized: RecentTextColor = {
+    kind: entry.kind,
+    label: entry.label ?? value,
+    value,
+  };
+  const deduped = [
+    normalized,
+    ...store.entries.filter(
+      (item) => !(item.kind === normalized.kind && sameColor(item.value, value))
+    ),
+  ];
+  const counts = { background: 0, text: 0 };
+  const next: RecentTextColor[] = [];
+
+  for (const item of deduped) {
+    if (counts[item.kind] >= MAX_RECENT_COLORS) continue;
+    counts[item.kind] += 1;
+    next.push(item);
+  }
+
+  store.entries = next;
+  for (const listener of store.listeners) {
+    listener();
+  }
 
   return next;
+}
+
+function useRecentEditorColors(editor: Editor): readonly RecentTextColor[] {
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      const store = getRecentColorStore(editor);
+
+      store.listeners.add(onStoreChange);
+
+      return () => {
+        store.listeners.delete(onStoreChange);
+      };
+    },
+    [editor]
+  );
+
+  const getSnapshot = React.useCallback(
+    () => recentColorStoresByEditor.get(editor)?.entries ?? EMPTY_RECENT_COLORS,
+    [editor]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /**
@@ -346,11 +434,10 @@ export function TextColorToolbarButton({
   variant?: 'default' | 'swatch';
 }) {
   const editor = useEditor();
+  const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const [open, setOpen] = React.useState(false);
-  const [recentColors, setRecentColors] = React.useState<RecentTextColor[]>(
-    () => recentTextColorsByEditor.get(editor) ?? []
-  );
+  const recentColors = useRecentEditorColors(modelEditor);
   const installed = useEditorSelector(
     (innerEditor) => ({
       background: innerEditor.plugin(FontBackgroundColorPlugin).installed,
@@ -380,9 +467,11 @@ export function TextColorToolbarButton({
 
   if (!installed.background && !installed.text) return null;
 
-  const visibleRecent = recentColors.filter((item) =>
-    item.kind === 'text' ? installed.text : installed.background
-  );
+  const visibleRecent = recentColors
+    .filter((item) =>
+      item.kind === 'text' ? installed.text : installed.background
+    )
+    .slice(0, MAX_RECENT_TEXT_COLORS);
 
   const apply = (plugin: ColorPlugin, value: string | null, label?: string) => {
     if (
@@ -401,13 +490,11 @@ export function TextColorToolbarButton({
     setColor(editor, plugin, value);
     const kind =
       plugin.name === FontBackgroundColorPlugin.name ? 'background' : 'text';
-    setRecentColors(
-      pushRecentTextColor(editor, {
-        kind,
-        label: label ?? value,
-        value,
-      })
-    );
+    recordRecentEditorColor(modelEditor, {
+      kind,
+      label: label ?? value,
+      value,
+    });
   };
 
   return (

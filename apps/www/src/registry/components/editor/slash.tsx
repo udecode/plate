@@ -46,6 +46,8 @@ import {
   BaseBlockquotePlugin,
   BaseCodeBlockPlugin,
   BaseCodePlugin,
+  BaseFontBackgroundColorPlugin,
+  BaseFontColorPlugin,
   BaseHeadingPlugin,
   BaseHorizontalRulePlugin,
   BaseListPlugin,
@@ -171,6 +173,7 @@ type BuiltInSchemaProbe =
   | { kind: 'duplicate' }
   | { kind: 'inline'; type: (editor: Editor) => string }
   | { kind: 'insert'; summarySafe?: boolean; type: (editor: Editor) => string }
+  | { kind: 'mark'; key: 'backgroundColor' | 'color' }
   | {
       kind: 'turn-into';
       summarySafe?: boolean;
@@ -709,6 +712,149 @@ const fieldSlashItem = ({
       type: (editor) => editor.plugin(BaseFieldPlugin).schema.type,
     }
   );
+
+const SLASH_TEXT_COLORS = [
+  { name: 'Gray', value: '#787774' },
+  { name: 'Brown', value: '#9f6b53' },
+  { name: 'Orange', value: '#d9730d' },
+  { name: 'Yellow', value: '#cb912f' },
+  { name: 'Green', value: '#448361' },
+  { name: 'Blue', value: '#337ea9' },
+  { name: 'Purple', value: '#9065b0' },
+  { name: 'Pink', value: '#c14c8a' },
+  { name: 'Red', value: '#d44c47' },
+] as const;
+
+const SLASH_BACKGROUND_COLORS = [
+  { name: 'Gray', value: 'rgba(140, 140, 140, 0.2)' },
+  { name: 'Brown', value: 'rgba(159, 107, 83, 0.2)' },
+  { name: 'Orange', value: 'rgba(217, 115, 13, 0.2)' },
+  { name: 'Yellow', value: 'rgba(223, 171, 1, 0.2)' },
+  { name: 'Green', value: 'rgba(68, 131, 97, 0.2)' },
+  { name: 'Blue', value: 'rgba(51, 126, 169, 0.2)' },
+  { name: 'Purple', value: 'rgba(144, 101, 176, 0.2)' },
+  { name: 'Pink', value: 'rgba(193, 76, 138, 0.2)' },
+  { name: 'Red', value: 'rgba(212, 76, 71, 0.2)' },
+] as const;
+
+const applyBlockMarkColor = (
+  tx: CanTransaction,
+  key: 'backgroundColor' | 'color',
+  value?: string
+) => {
+  const entry = tx.nodes.block();
+
+  if (!entry) return false;
+
+  const [, blockPath] = entry;
+  const savedSelection = tx.selection();
+  const hasText = tx.text.string(blockPath).length > 0;
+
+  if (hasText) {
+    const blockRange = tx.ranges.get(blockPath);
+
+    if (blockRange) {
+      tx.selection.set(blockRange);
+      if (value) {
+        tx.marks.add(key, value);
+      } else {
+        tx.marks.remove(key);
+      }
+      if (savedSelection) {
+        tx.selection.set(savedSelection);
+      }
+    }
+  }
+
+  if (value) {
+    tx.marks.add(key, value);
+  } else {
+    tx.marks.remove(key);
+  }
+
+  return true;
+};
+
+const slashColorItems = (): Item[] => [
+  withProbe(
+    {
+      icon: (
+        <span className="text-xs leading-none font-semibold text-foreground">
+          A
+        </span>
+      ),
+      isAvailable: (editor) => editor.plugin(BaseFontColorPlugin).installed,
+      keywords: ['color', 'default', 'reset', 'clear color', 'text color'],
+      label: 'Default text',
+      onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'color'),
+    },
+    { kind: 'mark', key: 'color' }
+  ),
+  ...SLASH_TEXT_COLORS.map(({ name, value }) =>
+    withProbe(
+      {
+        icon: (
+          <span
+            className="text-xs leading-none font-semibold"
+            style={{ color: value }}
+          >
+            A
+          </span>
+        ),
+        isAvailable: (editor) => editor.plugin(BaseFontColorPlugin).installed,
+        keywords: ['color', 'text color', name.toLowerCase()],
+        label: `${name} text`,
+        onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'color', value),
+      },
+      { kind: 'mark', key: 'color' }
+    )
+  ),
+  withProbe(
+    {
+      icon: (
+        <span className="size-3.5 rounded-[3px] border border-border/80 bg-background" />
+      ),
+      isAvailable: (editor) =>
+        editor.plugin(BaseFontBackgroundColorPlugin).installed,
+      keywords: [
+        'background',
+        'highlight',
+        'default',
+        'reset',
+        'clear background',
+        'bg',
+      ],
+      label: 'Default background',
+      onSelect: (_editor, tx) => applyBlockMarkColor(tx, 'backgroundColor'),
+    },
+    { kind: 'mark', key: 'backgroundColor' }
+  ),
+  ...SLASH_BACKGROUND_COLORS.map(({ name, value }) =>
+    withProbe(
+      {
+        icon: (
+          <span
+            className="size-3.5 rounded-[3px] border border-foreground/15"
+            style={{ backgroundColor: value }}
+          />
+        ),
+        isAvailable: (editor) =>
+          editor.plugin(BaseFontBackgroundColorPlugin).installed,
+        keywords: [
+          'background',
+          'highlight',
+          'bg',
+          'color',
+          name.toLowerCase(),
+        ],
+        label: `${name} background`,
+        onSelect: (_editor, tx) =>
+          applyBlockMarkColor(tx, 'backgroundColor', value),
+      },
+      { kind: 'mark', key: 'backgroundColor' }
+    )
+  ),
+];
 
 const groups: Group[] = [
   // Each label lives in exactly one group, so search never lists it twice.
@@ -1457,6 +1603,10 @@ const groups: Group[] = [
       ),
     ],
   },
+  {
+    group: 'Color',
+    items: slashColorItems(),
+  },
 ];
 
 export const isNotInCode = (editor: Editor) => {
@@ -1491,16 +1641,35 @@ const FORMATTING_MARKS = [
   'underline',
 ] as const;
 
+const SLASH_BLOCKING_MARKS = [
+  'bold',
+  'code',
+  'fontFamily',
+  'fontSize',
+  'highlight',
+  'italic',
+  'kbd',
+  'script',
+  'strikethrough',
+  'sub',
+  'subscript',
+  'sup',
+  'superscript',
+  'underline',
+] as const;
+
 /**
  * Whether typing `/` should open the slash menu: not in code, and not while
- * the caret carries a formatting mark, where `/` is usually prose (`and/or`).
+ * the caret carries a non-color formatting mark, where `/` is usually prose
+ * (`and/or`). Color marks stay eligible so colored blocks can recolor or reset
+ * via `/red` or `/default`.
  */
 export const canTriggerSlash = (editor: Editor) => {
   if (!isNotInCode(editor)) return false;
 
   const marks = editor.read.marks();
 
-  return !marks || !FORMATTING_MARKS.some((key) => Boolean(marks[key]));
+  return !marks || !SLASH_BLOCKING_MARKS.some((key) => Boolean(marks[key]));
 };
 
 const mergeGroups = (appItems: readonly SlashItem[]): readonly Group[] => {
@@ -1747,6 +1916,14 @@ const computeRefusedSlashLabels = (
           allowed = editor.read.schema.allowsElementType(
             blockNode.type,
             probe.type(editor)
+          );
+        } else if (probe.kind === 'mark') {
+          allowed = Boolean(
+            editor.read.schema.property({
+              key: probe.key,
+              placement: 'text',
+              type: blockNode.type,
+            })
           );
         } else if (probe.kind === 'duplicate') {
           canDuplicate ??= inSummary
