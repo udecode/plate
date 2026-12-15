@@ -2480,6 +2480,7 @@ function FoldButtons({
 
 type ActiveOutlineRect = Readonly<{
   height: number;
+  inline: boolean;
   left: number;
   top: number;
   width: number;
@@ -2498,6 +2499,7 @@ const sameOutlineRects = (
       pane.length === right[paneIndex].length &&
       pane.every(
         (rect, index) =>
+          rect.inline === right[paneIndex][index].inline &&
           Math.abs(rect.left - right[paneIndex][index].left) < 0.5 &&
           Math.abs(rect.top - right[paneIndex][index].top) < 0.5 &&
           Math.abs(rect.width - right[paneIndex][index].width) < 0.5 &&
@@ -2541,9 +2543,88 @@ const collectTextNodes = (elements: readonly HTMLElement[]): Text[] => {
   return nodes;
 };
 
-// Measures active hunk spans per enclosing block and collapses multi-line runs
-// into one block-width active band so wrapped paragraphs and multi-line code
-// edits render a single soft wrapper instead of stacked per-line boxes.
+const hasPeerHunkOnVisualRow = (
+  block: HTMLElement,
+  groupElements: readonly HTMLElement[],
+  originTop: number,
+  minTop: number,
+  maxBottom: number
+): boolean => {
+  const peers = block.querySelectorAll<HTMLElement>(
+    '[data-editor-authored-kind], [data-diff-hunk-id]'
+  );
+
+  for (const peer of peers) {
+    if (
+      groupElements.some(
+        (el) => el === peer || el.contains(peer) || peer.contains(el)
+      )
+    ) {
+      continue;
+    }
+
+    for (const rect of Array.from(peer.getClientRects())) {
+      if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+      const top = rect.top - originTop;
+      const bottom = rect.bottom - originTop;
+
+      if (Math.min(bottom, maxBottom) - Math.max(top, minTop) > 1) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
+const hasUnchangedCodeOnLogicalLine = (
+  codePre: HTMLElement,
+  activeTextNodes: readonly Text[],
+  firstOffset: number,
+  lastOffset: number
+): boolean => {
+  const firstActive = activeTextNodes[0];
+  const lastActive = activeTextNodes.at(-1);
+
+  if (!firstActive || !lastActive) return false;
+
+  const allNodes = collectTextNodes([codePre]);
+  const firstIndex = allNodes.indexOf(firstActive);
+  const lastIndex = allNodes.indexOf(lastActive);
+
+  if (firstIndex === -1 || lastIndex === -1) return false;
+
+  const leadingText = firstActive.data.slice(0, firstOffset);
+  if (!leadingText.includes('\n')) {
+    for (let index = firstIndex - 1; index >= 0; index -= 1) {
+      const text = allNodes[index].data;
+      const nlIndex = text.lastIndexOf('\n');
+      const tail = nlIndex === -1 ? text : text.slice(nlIndex + 1);
+
+      if (/[^\s\u200B\uFEFF]/.test(tail)) return true;
+      if (nlIndex !== -1) break;
+    }
+  }
+
+  const trailingText = lastActive.data.slice(lastOffset);
+  if (!trailingText.includes('\n')) {
+    for (let index = lastIndex + 1; index < allNodes.length; index += 1) {
+      const text = allNodes[index].data;
+      const nlIndex = text.indexOf('\n');
+      const head = nlIndex === -1 ? text : text.slice(0, nlIndex);
+
+      if (/[^\s\u200B\uFEFF]/.test(head)) return true;
+      if (nlIndex !== -1) break;
+    }
+  }
+
+  return false;
+};
+
+// Measures active hunk spans per enclosing block: multi-row and whole-line
+// hunks take the union of their wrapped client rects across the block/pre
+// width, while single-row inline hunks that share a visual line stay tight so
+// their frame never swallows or slices an adjacent wrapped hunk.
 const measureHunkOverlayRects = (
   container: HTMLElement,
   elements: readonly HTMLElement[]
@@ -2589,6 +2670,9 @@ const measureHunkOverlayRects = (
       right: number;
       top: number;
     }> = [];
+    let visibleTextNodes: Text[] = [];
+    let visibleStartOffset = 0;
+    let visibleEndOffset = 0;
 
     if (textNodes.length > 0) {
       let firstNode = -1;
@@ -2614,6 +2698,11 @@ const measureHunkOverlayRects = (
       const hasVisibleText = firstNode >= 0;
       const startNodeIndex = hasVisibleText ? firstNode : 0;
       const endNodeIndex = hasVisibleText ? lastNode : textNodes.length - 1;
+      visibleTextNodes = textNodes.slice(startNodeIndex, endNodeIndex + 1);
+      visibleStartOffset = hasVisibleText ? firstOffset : 0;
+      visibleEndOffset = hasVisibleText
+        ? lastOffset
+        : textNodes[endNodeIndex].data.length;
       let atLineStart = false;
 
       for (
@@ -2708,6 +2797,7 @@ const measureHunkOverlayRects = (
     let bottom = 0;
     let left = 0;
     let right = 0;
+    let inline = false;
 
     if (rawRects.length > 0) {
       top = Math.min(...rawRects.map((rect) => rect.top));
@@ -2736,18 +2826,74 @@ const measureHunkOverlayRects = (
         const maxRight = clampBox
           ? Math.min(clipRight, clampBox.right - originLeft - 2)
           : clipRight;
-
-        left = Math.max(minLeft, contentLeft - 12);
-        right = Math.min(maxRight, contentRight + (isCodeFrame ? 6 : 3));
-
-        const padY = isCodeFrame ? 3 : 4;
+        const maxLineHeight = Math.max(
+          ...rawRects.map((rect) => rect.bottom - rect.top)
+        );
+        const isMultiRow = bottom - top > maxLineHeight * 1.35;
         const frameTop = frameRect.top - originTop;
         const frameBottom = frameRect.bottom - originTop;
+        const useInlineBounds =
+          !isMultiRow &&
+          Boolean(
+            (block &&
+              hasPeerHunkOnVisualRow(
+                block,
+                groupElements,
+                originTop,
+                top,
+                bottom
+              )) ||
+            (isCodeFrame &&
+              codePre &&
+              hasUnchangedCodeOnLogicalLine(
+                codePre,
+                visibleTextNodes,
+                visibleStartOffset,
+                visibleEndOffset
+              ))
+          );
 
-        top = isCodeFrame ? Math.max(frameTop + 2, top - padY) : top - padY;
-        bottom = isCodeFrame
-          ? Math.min(frameBottom - 2, bottom + padY)
-          : bottom + padY;
+        if (useInlineBounds) {
+          inline = true;
+
+          // Include painted leading/trailing inline spaces on the active span
+          // without pulling in newline rects.
+          for (const element of groupElements) {
+            if (element.textContent?.includes('\n')) continue;
+
+            for (const rect of Array.from(element.getClientRects())) {
+              if (rect.width <= 0.5 || rect.height <= 0.5) continue;
+              const elTop = rect.top - originTop;
+              const elBottom = rect.bottom - originTop;
+
+              if (Math.min(elBottom, bottom) - Math.max(elTop, top) <= 1) {
+                continue;
+              }
+              left = Math.min(left, Math.max(clipLeft, rect.left - originLeft));
+              right = Math.max(
+                right,
+                Math.min(clipRight, rect.right - originLeft)
+              );
+            }
+          }
+
+          left = Math.max(minLeft, left - 2);
+          right = Math.min(maxRight, right + 2);
+          top = isCodeFrame ? Math.max(frameTop + 2, top - 2) : top - 2;
+          bottom = isCodeFrame
+            ? Math.min(frameBottom - 2, bottom + 2)
+            : bottom + 2;
+        } else {
+          left = Math.max(minLeft, contentLeft - 12);
+          right = Math.min(maxRight, contentRight + (isCodeFrame ? 6 : 3));
+
+          const padY = isCodeFrame ? 3 : 4;
+
+          top = isCodeFrame ? Math.max(frameTop + 2, top - padY) : top - padY;
+          bottom = isCodeFrame
+            ? Math.min(frameBottom - 2, bottom + padY)
+            : bottom + padY;
+        }
       }
     } else if (
       hasFrameBounds &&
@@ -2767,6 +2913,7 @@ const measureHunkOverlayRects = (
 
     merged.push({
       height: Math.round((bottom - top) * 2) / 2,
+      inline,
       left: Math.round(left * 2) / 2,
       top: Math.round(top * 2) / 2,
       width: Math.round((right - left) * 2) / 2,
@@ -2785,8 +2932,14 @@ function ActiveHunkOutlines({
     <div
       key={index}
       aria-hidden="true"
-      className="pointer-events-none absolute rounded-md ring-1 ring-ring/40 before:absolute before:inset-y-1.5 before:start-1 before:w-0.5 before:rounded-full before:bg-foreground/55 before:content-['']"
+      className={cn(
+        'pointer-events-none absolute ring-1',
+        rect.inline
+          ? 'rounded-sm ring-ring/55'
+          : "rounded-md ring-ring/40 before:absolute before:inset-y-1.5 before:start-1 before:w-0.5 before:rounded-full before:bg-foreground/55 before:content-['']"
+      )}
       data-diff-active-outline="true"
+      data-diff-active-outline-mode={rect.inline ? 'inline' : 'block'}
       style={{
         height: rect.height,
         left: rect.left,
@@ -3561,103 +3714,110 @@ export function DocumentDiff({
   const [hunkRoot, setHunkRoot] = React.useState<HTMLDivElement | null>(null);
   const hunkContainerRef = setHunkRoot;
 
-  // Collects hunks after child island portals commit, keeping the active hunk
-  // when only the view mode changed.
-  React.useEffect(() => {
-    const container = hunkRoot;
-    const split = container?.hasAttribute('data-split-diff') ? container : null;
+  const collectHunks = React.useCallback(
+    (container: HTMLDivElement | null) => {
+      if (!container || !importedIds || !comparison) return [];
 
-    const mapInlineHunkIds = (
-      hunkContainer: HTMLDivElement,
-      groups: HTMLElement[][],
-      activeComparison: Comparison,
-      previewEditor: Editor | null
-    ): Array<string | null> => {
-      const changesByBlockId = new Map<string, string[]>();
+      if (container.hasAttribute('data-split-diff')) {
+        return collectSplitHunks(container, comparison);
+      }
 
-      for (const pane of diffPanes) {
-        const snapshotChildren = activeComparison[pane].document.children;
-        const { topLevel } = splitPaintOf(
-          snapshotChildren,
-          activeComparison,
-          pane
-        );
+      const mapInlineHunkIds = (
+        hunkContainer: HTMLDivElement,
+        groups: HTMLElement[][],
+        activeComparison: Comparison,
+        previewEditor: Editor | null
+      ): Array<string | null> => {
+        const changesByBlockId = new Map<string, string[]>();
 
-        for (const change of activeComparison.changes) {
-          const spans = change[pane];
+        for (const pane of diffPanes) {
+          const snapshotChildren = activeComparison[pane].document.children;
+          const { topLevel } = splitPaintOf(
+            snapshotChildren,
+            activeComparison,
+            pane
+          );
 
-          for (const block of topLevel) {
-            if (!block.id) continue;
-            const [from, to] = block.span;
+          for (const change of activeComparison.changes) {
+            const spans = change[pane];
 
-            if (
-              spans.some(
-                (span) => span.root === null && span.from < to && from < span.to
-              )
-            ) {
-              const list = changesByBlockId.get(block.id);
+            for (const block of topLevel) {
+              if (!block.id) continue;
+              const [from, to] = block.span;
 
-              if (list) {
-                if (!list.includes(change.id)) list.push(change.id);
-              } else {
-                changesByBlockId.set(block.id, [change.id]);
+              if (
+                spans.some(
+                  (span) =>
+                    span.root === null && span.from < to && from < span.to
+                )
+              ) {
+                const list = changesByBlockId.get(block.id);
+
+                if (list) {
+                  if (!list.includes(change.id)) list.push(change.id);
+                } else {
+                  changesByBlockId.set(block.id, [change.id]);
+                }
               }
             }
           }
         }
-      }
 
-      const domBlocks = topLevelBlocksOf(hunkContainer);
-      const editorChildren = previewEditor?.read.children() ?? [];
-      const seenPerBlock = new Map<string, number>();
+        const domBlocks = topLevelBlocksOf(hunkContainer);
+        const editorChildren = previewEditor?.read.children() ?? [];
+        const seenPerBlock = new Map<string, number>();
 
-      return groups.map((group, index) => {
-        const first = group[0];
-        const blockElement = domBlocks.find(
-          (block) => block === first || block.contains(first)
-        );
-        const blockIndex = blockElement ? domBlocks.indexOf(blockElement) : -1;
-        const node =
-          blockIndex >= 0
-            ? (editorChildren[blockIndex] as PaintedNode | undefined)
-            : undefined;
-        const blockId = typeof node?.id === 'string' ? node.id : null;
-        const matches = blockId ? changesByBlockId.get(blockId) : undefined;
+        return groups.map((group, index) => {
+          const first = group[0];
+          const blockElement = domBlocks.find(
+            (block) => block === first || block.contains(first)
+          );
+          const blockIndex = blockElement
+            ? domBlocks.indexOf(blockElement)
+            : -1;
+          const node =
+            blockIndex >= 0
+              ? (editorChildren[blockIndex] as PaintedNode | undefined)
+              : undefined;
+          const blockId = typeof node?.id === 'string' ? node.id : null;
+          const matches = blockId ? changesByBlockId.get(blockId) : undefined;
 
-        if (blockId && matches && matches.length > 0) {
-          const offset = seenPerBlock.get(blockId) ?? 0;
+          if (blockId && matches && matches.length > 0) {
+            const offset = seenPerBlock.get(blockId) ?? 0;
 
-          seenPerBlock.set(blockId, offset + 1);
-          return matches[Math.min(offset, matches.length - 1)] ?? null;
-        }
+            seenPerBlock.set(blockId, offset + 1);
+            return matches[Math.min(offset, matches.length - 1)] ?? null;
+          }
 
-        return (
-          activeComparison.changes[
-            Math.min(index, activeComparison.changes.length - 1)
-          ]?.id ?? null
-        );
-      });
-    };
+          return (
+            activeComparison.changes[
+              Math.min(index, activeComparison.changes.length - 1)
+            ]?.id ?? null
+          );
+        });
+      };
 
-    const collected =
-      container && importedIds && comparison
-        ? split
-          ? collectSplitHunks(split, comparison)
-          : (() => {
-              const inlineGroups = collectInlineHunks(container, importedIds);
-              const inlineIds = mapInlineHunkIds(
-                container,
-                inlineGroups,
-                comparison,
-                committedEditor
-              );
+      const inlineGroups = collectInlineHunks(container, importedIds);
+      const inlineIds = mapInlineHunkIds(
+        container,
+        inlineGroups,
+        comparison,
+        committedEditor
+      );
 
-              return inlineGroups.map((group, index) => ({
-                id: inlineIds[index] ?? null,
-                panes: [group],
-              }));
-            })()
-        : [];
+      return inlineGroups.map((group, index) => ({
+        id: inlineIds[index] ?? null,
+        panes: [group],
+      }));
+    },
+    [committedEditor, comparison, importedIds]
+  );
+
+  // Collects hunks after child island portals commit, keeping the active hunk
+  // when only the view mode changed.
+  React.useEffect(() => {
+    const container = hunkRoot;
+    const collected = collectHunks(container);
 
     hunksRef.current = collected.map(({ panes }) => panes);
 
@@ -3690,7 +3850,7 @@ export function DocumentDiff({
     return () => {
       cancelled = true;
     };
-  }, [committedEditor, comparison, hunkRoot, importedIds]);
+  }, [collectHunks, hunkRoot, importedIds]);
 
   const [activeOutlineRects, setActiveOutlineRects] = React.useState<
     ReadonlyArray<readonly ActiveOutlineRect[]>
@@ -3701,22 +3861,40 @@ export function DocumentDiff({
   }, []);
 
   React.useEffect(() => {
-    hunksRef.current.forEach((hunk, index) => {
-      const isActive = index === hunks?.active;
+    const syncConnectedHunks = () => {
+      if (!hunkRoot) return;
+      const hasDisconnected = hunksRef.current.some((hunk) =>
+        hunk.some((paneGroup) =>
+          paneGroup.some((element) => !element.isConnected)
+        )
+      );
 
-      for (const paneGroup of hunk) {
-        for (const element of paneGroup) {
-          if (isActive) {
-            element.setAttribute('data-diff-active-hunk', 'true');
-          } else {
-            element.removeAttribute('data-diff-active-hunk');
-            element.removeAttribute('data-diff-active-overlay');
-          }
+      if (hasDisconnected || (hunks && hunksRef.current.length === 0)) {
+        const refreshed = collectHunks(hunkRoot);
+
+        if (refreshed.length > 0) {
+          hunksRef.current = refreshed.map(({ panes }) => panes);
         }
       }
-    });
+    };
 
-    const activeGroups = hunks ? (hunksRef.current[hunks.active] ?? []) : [];
+    const applyActiveAttributes = () => {
+      hunksRef.current.forEach((hunk, index) => {
+        const isActive = index === hunks?.active;
+
+        for (const paneGroup of hunk) {
+          for (const element of paneGroup) {
+            if (isActive) {
+              element.setAttribute('data-diff-active-hunk', 'true');
+            } else {
+              element.removeAttribute('data-diff-active-hunk');
+              element.removeAttribute('data-diff-active-overlay');
+            }
+          }
+        }
+      });
+    };
+
     const getPaneContainers = (): Array<HTMLElement | null> => {
       if (!hunkRoot) return [];
       if (hunkRoot.hasAttribute('data-split-diff')) {
@@ -3730,6 +3908,10 @@ export function DocumentDiff({
     };
 
     const measureOutlines = () => {
+      syncConnectedHunks();
+      applyActiveAttributes();
+      const activeGroups = hunks ? (hunksRef.current[hunks.active] ?? []) : [];
+
       if (!hunks || activeGroups.length === 0) {
         setActiveOutlineRects((current) =>
           current.length === 0 ? current : emptyPaneOutlineRects
@@ -3773,6 +3955,7 @@ export function DocumentDiff({
     const shouldScroll = !containOnly || scrollOnMount;
     const behavior: ScrollBehavior =
       containOnly || prefersReducedMotion() ? 'auto' : 'smooth';
+    const activeGroups = hunksRef.current[hunks.active] ?? [];
 
     if (shouldScroll) {
       scrollHunkGroups(activeGroups, { behavior, containOnly });
@@ -3782,8 +3965,11 @@ export function DocumentDiff({
 
     if (containOnly) {
       mountFrame = requestAnimationFrame(() => {
+        syncConnectedHunks();
+        const freshGroups = hunksRef.current[hunks.active] ?? [];
+
         if (scrollOnMount) {
-          scrollHunkGroups(activeGroups, {
+          scrollHunkGroups(freshGroups, {
             behavior: 'auto',
             containOnly: true,
             onlyIfHidden: true,
@@ -3797,7 +3983,7 @@ export function DocumentDiff({
       measureActiveOutlinesRef.current = null;
       cancelAnimationFrame(mountFrame);
     };
-  }, [hunkRoot, hunks, scrollOnMount]);
+  }, [collectHunks, hunkRoot, hunks, scrollOnMount]);
 
   const bodyElRef = React.useRef<HTMLDivElement | null>(null);
   const appliedInitialScrollRef = React.useRef(false);
