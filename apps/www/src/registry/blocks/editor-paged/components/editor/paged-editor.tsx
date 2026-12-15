@@ -13,16 +13,14 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import {
-  type EditorDocumentValue,
-  NodeApi,
-  TrailingBlockPlugin,
-} from 'platejs';
+import { type EditorDocumentValue, TrailingBlockPlugin } from 'platejs';
 import type { PagePreset } from 'platejs/pagination';
 import {
   normalizePageMargins,
   PaginationPlugin,
   usePageLayout,
+  usePaginationZoom,
+  useVisiblePageNumber,
 } from 'platejs/pagination/react';
 import {
   BoldPlugin,
@@ -35,9 +33,9 @@ import {
   StrikethroughPlugin,
   UnderlinePlugin,
   useCreateEditor,
+  useDocumentStats,
   useEditor,
   useEditorHistory,
-  useEditorSelector,
   useGlobalHistoryShortcuts,
 } from 'platejs/react';
 import { BaseTablePlugin } from 'platejs/table';
@@ -197,60 +195,6 @@ const pluralRules = new Intl.PluralRules('en');
 
 function countLabel(count: number, one: string, other: string) {
   return `${count.toLocaleString('en')} ${pluralRules.select(count) === 'one' ? one : other}`;
-}
-
-function resolveZoomStyles(
-  canvasWidth: number,
-  contentHeight: number,
-  isPaged: boolean,
-  pageWidth: number,
-  rawZoom: number
-) {
-  const userZoom = Number.isFinite(rawZoom)
-    ? Math.min(2, Math.max(0.5, rawZoom))
-    : 1;
-  const width = pageWidth > 0 ? pageWidth : 816;
-  const fitZoom =
-    isPaged && canvasWidth > 0 && canvasWidth < width + 16
-      ? Math.min(1, Math.max(0.2, (canvasWidth - 16) / width))
-      : 1;
-  const zoom = Math.min(2, Math.max(0.2, fitZoom * userZoom));
-
-  if (!isPaged || Math.abs(zoom - 1) <= 1e-4) {
-    return { unscaledWidth: width, zoom: 1 };
-  }
-
-  const minWidth = fitZoom < 1 ? width + Math.floor(16 / zoom) : width + 64;
-  const unscaledWidth =
-    canvasWidth > 0
-      ? Math.max(
-          userZoom <= 1 ? width : minWidth,
-          Math.floor((canvasWidth - (userZoom <= 1 ? 0.5 : 0)) / zoom)
-        )
-      : width;
-  const rawScaled = unscaledWidth * zoom;
-  const scaledWidth =
-    canvasWidth > 0 && userZoom <= 1 && rawScaled <= canvasWidth + 1
-      ? Math.min(canvasWidth, Math.floor(rawScaled))
-      : Math.ceil(rawScaled);
-
-  return {
-    contentStyle: {
-      left: 0,
-      position: 'absolute' as const,
-      top: 0,
-      transform: `scale(${zoom})`,
-      transformOrigin: 'top left',
-      width: `${unscaledWidth}px`,
-    },
-    sizerStyle: {
-      height:
-        contentHeight > 0 ? `${Math.ceil(contentHeight * zoom)}px` : undefined,
-      width: `max(100%, ${scaledWidth}px)`,
-    },
-    unscaledWidth,
-    zoom,
-  };
 }
 
 function PagedMenubar({
@@ -456,56 +400,11 @@ function PagedMenubar({
   );
 }
 
-const WORD_RE = /\S+/g;
-
-function PagedStatusBar({
-  canvasRef,
-  onExportDocx,
-}: {
-  canvasRef: React.RefObject<HTMLDivElement | null>;
-  onExportDocx: () => void;
-}) {
+function PagedStatusBar({ onExportDocx }: { onExportDocx: () => void }) {
   const layout = usePageLayout();
-  const [page, setPage] = React.useState(1);
+  const visiblePage = useVisiblePageNumber();
+  const { words } = useDocumentStats();
   const pageCount = layout?.pageCount ?? 1;
-  const words = useEditorSelector(
-    (current) =>
-      current.read
-        .children()
-        .reduce(
-          (total, node) =>
-            total + (NodeApi.string(node).match(WORD_RE)?.length ?? 0),
-          0
-        ),
-    { dependsOn: ['document'] }
-  );
-
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return undefined;
-
-    const update = () => {
-      if (canvas.scrollTop <= 1) {
-        setPage(1);
-        return;
-      }
-      const perPage = canvas.scrollHeight / pageCount;
-      const middle = canvas.scrollTop + canvas.clientHeight / 2;
-
-      setPage(Math.min(pageCount, Math.max(1, Math.ceil(middle / perPage))));
-    };
-
-    update();
-    canvas.addEventListener('scroll', update, { passive: true });
-    const observer = new ResizeObserver(update);
-    observer.observe(canvas);
-    if (canvas.firstElementChild) observer.observe(canvas.firstElementChild);
-
-    return () => {
-      canvas.removeEventListener('scroll', update);
-      observer.disconnect();
-    };
-  }, [canvasRef, pageCount]);
 
   return (
     <div
@@ -513,7 +412,9 @@ function PagedStatusBar({
       data-slot="paged-status"
     >
       <span className="min-w-0 truncate">
-        {layout === null ? 'Web layout' : `Page ${page} of ${pageCount}`}
+        {layout === null
+          ? 'Web layout'
+          : `Page ${visiblePage ?? 1} of ${pageCount}`}
         {` · ${countLabel(words, 'word', 'words')}`}
       </span>
       <button
@@ -556,12 +457,17 @@ function PagedEditorSurface({
   const { chrome, setActive, setChrome, setPageNumbersOpen } = usePageChrome();
   const [setupOpen, setSetupOpen] = React.useState(false);
   const [menusHidden, setMenusHidden] = React.useState(false);
-  const [zoom, setZoom] = React.useState(1);
-  const canvasRef = React.useRef<HTMLDivElement>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const [size, setSize] = React.useState({ height: 0, width: 0 });
   const mobileCheckedRef = React.useRef(false);
   const ownsMenubar = showMenubar && header === undefined;
+  const {
+    canvasRef,
+    contentRef,
+    contentStyle,
+    effectiveZoom,
+    setZoom,
+    sizerStyle,
+    zoom,
+  } = usePaginationZoom();
 
   // Reflow to readable 16px web layout below md instead of shrinking an
   // 816px Letter sheet to ~6px type; Print layout stays one switch away.
@@ -582,39 +488,6 @@ function PagedEditorSurface({
 
     return () => window.removeEventListener('beforeprint', handleBeforePrint);
   }, [editor, pagination]);
-
-  const pageWidth =
-    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
-    (layout?.settings.preset === 'a4' ? 794 : 816);
-  const {
-    contentStyle,
-    sizerStyle,
-    unscaledWidth,
-    zoom: effectiveZoom,
-  } = resolveZoomStyles(size.width, size.height, paged, pageWidth, zoom);
-
-  React.useLayoutEffect(() => {
-    const canvas = canvasRef.current;
-    const content = contentRef.current;
-    if (!canvas) return undefined;
-
-    const update = () => {
-      const next = {
-        height: content?.offsetHeight ?? 0,
-        width: canvas.clientWidth,
-      };
-      setSize((prev) =>
-        prev.width === next.width && prev.height === next.height ? prev : next
-      );
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(canvas);
-    if (content) observer.observe(content);
-    update();
-
-    return () => observer.disconnect();
-  }, [layout?.pageCount, unscaledWidth]);
 
   const currentPage = pagination.getPage();
 
@@ -850,10 +723,7 @@ function PagedEditorSurface({
 
       {footer ??
         (showStatusBar ? (
-          <PagedStatusBar
-            canvasRef={canvasRef}
-            onExportDocx={() => void handleExportDocx()}
-          />
+          <PagedStatusBar onExportDocx={() => void handleExportDocx()} />
         ) : null)}
 
       <PageSetupDialog

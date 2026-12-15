@@ -509,10 +509,6 @@
   "plate/no-polling-loop-in-tests": {},
   "plate/no-raised-test-timeout": {},
   "plate/no-raw-resize-observer": {
-    "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx": [
-      "const observer = new ResizeObserver(update);",
-      "const observer = new ResizeObserver(update);"
-    ],
     "apps/www/src/registry/components/editor/database-views.tsx": [
       "const observer = new ResizeObserver(([entry]) => {"
     ],

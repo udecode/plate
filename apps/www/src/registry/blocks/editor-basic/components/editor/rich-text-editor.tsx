@@ -8,7 +8,7 @@ import {
   StrikethroughIcon,
   UnderlineIcon,
 } from 'lucide-react';
-import { NodeApi, TrailingBlockPlugin, type Value } from 'platejs';
+import { TrailingBlockPlugin, type Value } from 'platejs';
 import {
   BoldPlugin,
   CodePlugin,
@@ -18,7 +18,7 @@ import {
   StrikethroughPlugin,
   UnderlinePlugin,
   useCreateEditor,
-  useEditorSelector,
+  useDocumentStats,
 } from 'platejs/react';
 
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
@@ -104,35 +104,16 @@ function countLabel(count: number, one: string, other: string) {
 }
 
 function EditorCountFooter() {
-  const count = useEditorSelector(
-    (current) => {
-      let characters = 0;
-      let words = 0;
-
-      for (const node of current.read.children()) {
-        const text = NodeApi.string(node);
-
-        characters += text.length;
-        words += text.split(/\s+/).filter(Boolean).length;
-      }
-
-      return { characters, words };
-    },
-    {
-      dependsOn: ['document'],
-      equalityFn: (a, b) =>
-        a.characters === b.characters && a.words === b.words,
-    }
-  );
+  const { characters, words } = useDocumentStats();
 
   return (
     <div
       className="flex shrink-0 items-center justify-end gap-2 border-t bg-muted/20 px-4 py-1.5 text-xs text-muted-foreground tabular-nums"
       data-slot="basic-editor-footer"
     >
-      <span>{countLabel(count.words, 'word', 'words')}</span>
+      <span>{countLabel(words, 'word', 'words')}</span>
       <span aria-hidden>·</span>
-      <span>{countLabel(count.characters, 'character', 'characters')}</span>
+      <span>{countLabel(characters, 'character', 'characters')}</span>
     </div>
   );
 }

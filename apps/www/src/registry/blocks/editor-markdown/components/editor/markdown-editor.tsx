@@ -27,7 +27,8 @@ import {
   StrikethroughRules,
   TrailingBlockPlugin,
 } from 'platejs';
-import { createMarkdownSpanSession, MarkdownPlugin } from 'platejs/markdown';
+import { MarkdownPlugin } from 'platejs/markdown';
+import { useMarkdownSpanSession } from 'platejs/markdown/react';
 import { ImageRules } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
 import {
@@ -38,7 +39,7 @@ import {
   HorizontalRulePlugin,
   ItalicPlugin,
   StrikethroughPlugin,
-  useCreateEditor,
+  useDocumentStats,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -105,8 +106,6 @@ import {
 } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
-
-const MARKDOWN_SYNC_TAG = 'markdown-editor-sync';
 
 type MarkdownEditorMode = 'rich' | 'source' | 'split';
 
@@ -443,6 +442,24 @@ function MarkdownHorizontalRuleButton({ disabled }: { disabled?: boolean }) {
   );
 }
 
+function MarkdownSplitHeader({ lineCount }: { lineCount: number }) {
+  const { words } = useDocumentStats();
+
+  return (
+    <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-4 py-1.5 text-xs font-medium text-muted-foreground">
+      <span>
+        Markdown <span className="font-mono">.md</span>
+      </span>
+      <span className="tabular-nums">
+        {words.toLocaleString('en')}{' '}
+        {pluralRules.select(words) === 'one' ? 'word' : 'words'} ·{' '}
+        {lineCount.toLocaleString('en')}{' '}
+        {pluralRules.select(lineCount) === 'one' ? 'line' : 'lines'}
+      </span>
+    </div>
+  );
+}
+
 export function MarkdownEditor({
   className,
   defaultMode = 'rich',
@@ -460,58 +477,17 @@ export function MarkdownEditor({
   readOnly?: boolean;
   value?: string;
 }) {
-  const isControlled = value !== undefined;
   const [mode, setMode] = React.useState(defaultMode);
-  const [uncontrolledValue, setUncontrolledValue] =
-    React.useState(defaultValue);
-  const currentMarkdown = isControlled ? value : uncontrolledValue;
-  const [session] = React.useState(() =>
-    createMarkdownSpanSession({
-      initialSource: currentMarkdown,
-      plugins: MarkdownEditorKit,
-    })
-  );
-  const lastEmittedRef = React.useRef<string>(currentMarkdown);
-
-  const editor = useCreateEditor({
-    initialValue: session.getBase().doc,
-    plugins: MarkdownEditorKit,
-  });
-
-  const syncMarkdownIntoEditor = React.useCallback(
-    (nextMarkdown: string) => {
-      const nextBase = session.parse(nextMarkdown);
-      lastEmittedRef.current = nextMarkdown;
-      editor.update({ history: 'skip', tags: MARKDOWN_SYNC_TAG }, (tx) => {
-        tx.value.replace({ children: nextBase.doc.children });
-      });
-    },
-    [editor, session]
-  );
-
-  React.useEffect(() => {
-    if (currentMarkdown === lastEmittedRef.current) return;
-    if (mode !== 'source') {
-      syncMarkdownIntoEditor(currentMarkdown);
-    }
-  }, [currentMarkdown, mode, syncMarkdownIntoEditor]);
-
-  const handleModeChange = (nextMode: MarkdownEditorMode) => {
-    if (nextMode === mode) return;
-    if (nextMode !== 'source' && currentMarkdown !== lastEmittedRef.current) {
-      syncMarkdownIntoEditor(currentMarkdown);
-    }
-    setMode(nextMode);
-  };
-
-  const emitMarkdown = (nextMarkdown: string) => {
-    if (!isControlled) setUncontrolledValue(nextMarkdown);
-    onChange?.(nextMarkdown);
-  };
-
   const isSource = mode === 'source';
   const isSplit = mode === 'split';
-  const lineCount = currentMarkdown ? currentMarkdown.split('\n').length : 0;
+  const { editor, markdown, setMarkdown } = useMarkdownSpanSession({
+    defaultValue,
+    onChange,
+    plugins: MarkdownEditorKit,
+    syncToEditor: !isSource,
+    value,
+  });
+  const lineCount = markdown ? markdown.split('\n').length : 0;
 
   return (
     <TooltipProvider>
@@ -522,31 +498,7 @@ export function MarkdownEditor({
         )}
         data-slot="markdown-editor"
       >
-        <EditorRoot
-          editor={editor}
-          readOnly={readOnly}
-          onValueChange={({ commit }) => {
-            if (commit.tags.includes(MARKDOWN_SYNC_TAG)) return;
-
-            const spanResult = session.serialize(editor.read.value());
-
-            let nextMarkdown: string;
-
-            if (spanResult.ok) {
-              nextMarkdown = spanResult.text;
-            } else {
-              const fallback = editor
-                .plugin(MarkdownPlugin)
-                .api.serialize({ lossPolicy: 'allow' });
-              if (!fallback.ok) return;
-              nextMarkdown = fallback.data;
-            }
-
-            if (nextMarkdown === lastEmittedRef.current) return;
-            lastEmittedRef.current = nextMarkdown;
-            emitMarkdown(nextMarkdown);
-          }}
-        >
+        <EditorRoot editor={editor} readOnly={readOnly}>
           <div
             className="flex shrink-0 items-center justify-between gap-2 border-b bg-transparent px-2 py-1.5 print:hidden"
             data-editor-keep-selection-visible=""
@@ -578,7 +530,7 @@ export function MarkdownEditor({
               </ToolbarGroup>
             </FixedToolbar>
             <div className="flex shrink-0 items-center gap-1">
-              <MarkdownCopyButton markdown={currentMarkdown} />
+              <MarkdownCopyButton markdown={markdown} />
               <div
                 aria-label="Editor mode"
                 className="inline-flex items-center rounded-md border bg-muted/50 p-0.5 text-xs"
@@ -603,7 +555,7 @@ export function MarkdownEditor({
                           'max-md:bg-background max-md:text-foreground max-md:shadow-2xs'
                       )}
                       type="button"
-                      onClick={() => handleModeChange(id)}
+                      onClick={() => setMode(id)}
                     >
                       {icon}
                       {label}
@@ -648,19 +600,7 @@ export function MarkdownEditor({
                 )}
                 data-slot="markdown-source-pane"
               >
-                {isSplit && (
-                  <div className="flex shrink-0 items-center justify-between border-b border-border/60 bg-muted/30 px-4 py-1.5 text-[11px] font-medium text-muted-foreground">
-                    <span>
-                      Markdown <span className="font-mono">.md</span>
-                    </span>
-                    <span className="tabular-nums">
-                      {lineCount.toLocaleString('en')}{' '}
-                      {pluralRules.select(lineCount) === 'one'
-                        ? 'line'
-                        : 'lines'}
-                    </span>
-                  </div>
-                )}
+                {isSplit && <MarkdownSplitHeader lineCount={lineCount} />}
                 <textarea
                   aria-label="Markdown source"
                   className={cn(
@@ -672,9 +612,9 @@ export function MarkdownEditor({
                   placeholder={placeholder}
                   readOnly={readOnly}
                   spellCheck={false}
-                  value={currentMarkdown}
+                  value={markdown}
                   onChange={(event) => {
-                    emitMarkdown(event.target.value);
+                    setMarkdown(event.target.value);
                   }}
                 />
                 <MarkdownScrollFade />
