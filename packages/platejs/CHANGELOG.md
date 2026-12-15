@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.74
+
+### Patch Changes
+
+- [`22269ff`](https://github.com/udecode/plate/commit/22269ffe1f7ec947d018ca4cd5e6f49cb655d248) by [@zbeyens](https://github.com/zbeyens) –
+  - Keep `usePath` equality callback stable across parent re-renders when using inline selectors
+
 ## 54.0.0-beta.73
 
 ### Patch Changes
