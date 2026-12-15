@@ -29,6 +29,7 @@ import {
   type UiSyncStateV1,
 } from './schemas';
 import {
+  matchesShadcnStrippedLeadingTrivia,
   resolveAliases,
   resolveAtAliasPrefix,
   resolveRegistryTargetPath,
@@ -39,6 +40,21 @@ const namespaceOf = (spec: string): string | null => {
   const match = /^(@[a-z0-9-]+)\//.exec(spec);
   return match ? match[1] : null;
 };
+
+const localMatchesReference = (
+  relPath: string,
+  localContent: string,
+  localHash: string,
+  referenceContent: string | null,
+  referenceHash: string | null
+): boolean =>
+  (referenceHash !== null && localHash === referenceHash) ||
+  (referenceContent !== null &&
+    matchesShadcnStrippedLeadingTrivia(
+      relPath,
+      localContent,
+      referenceContent
+    ));
 
 export async function syncRegistryItems(
   options: SyncRegistryOptions
@@ -217,7 +233,7 @@ export async function syncRegistryItems(
     let patchPath: string | undefined;
     let upstreamPath: string | undefined;
 
-    if (localHash === null) {
+    if (localContent === null || localHash === null) {
       status = 'added';
       if (!dryRun) {
         await writeFileAtomic(destAbs, entry.content);
@@ -227,10 +243,20 @@ export async function syncRegistryItems(
         item: entry.itemSpecifier,
         sha256: entry.upstreamHash,
       };
-    } else if (localHash === entry.upstreamHash) {
+    } else if (
+      localMatchesReference(
+        entry.relPath,
+        localContent,
+        localHash,
+        entry.content,
+        entry.upstreamHash
+      )
+    ) {
       status = baseHash === entry.upstreamHash ? 'unchanged' : 'synced';
       if (!dryRun && baseHash !== entry.upstreamHash) {
         await writeFileAtomic(baseAbs, entry.content);
+        await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
+        await fs.rm(patchAbs, { force: true }).catch(() => undefined);
       }
       nextFilesState[entry.relPath] = {
         item: entry.itemSpecifier,
@@ -242,18 +268,29 @@ export async function syncRegistryItems(
         item: entry.itemSpecifier,
         sha256: baseHash,
       };
-    } else if (baseHash !== null && localHash === baseHash) {
+    } else if (
+      baseHash !== null &&
+      localMatchesReference(
+        entry.relPath,
+        localContent,
+        localHash,
+        baseContent,
+        baseHash
+      )
+    ) {
       status = 'updated';
       if (options.diff) {
         diffText = createUnifiedDiff(
           entry.relPath,
-          localContent ?? '',
+          localContent,
           entry.content
         );
       }
       if (!dryRun) {
         await writeFileAtomic(destAbs, entry.content);
         await writeFileAtomic(baseAbs, entry.content);
+        await fs.rm(upstreamAbs, { force: true }).catch(() => undefined);
+        await fs.rm(patchAbs, { force: true }).catch(() => undefined);
       }
       nextFilesState[entry.relPath] = {
         item: entry.itemSpecifier,

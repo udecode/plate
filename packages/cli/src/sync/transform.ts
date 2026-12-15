@@ -16,6 +16,9 @@ const ICON_PLACEHOLDER_IMPORT_REGEX =
   /import\s*\{\s*IconPlaceholder\s*\}\s*from\s*['"]@\/components\/icon-placeholder['"];?\n?/;
 const ICON_LIBRARY_ATTR_REGEX =
   /[ \t]*(?:lucide|tabler|hugeicons|phosphor|remixicon)="[^"]*"/g;
+const SHADCN_TRANSFORMED_CODE_EXT_REGEX = /\.(?:[cm]?[jt]sx?)$/i;
+const LEADING_WHITESPACE_CHAR_REGEX = /[\s\u0085\u200B]/;
+const LINE_BREAK_CHAR_REGEX = /[\n\r\u2028\u2029]/;
 
 export type ResolvedAliases = Readonly<{
   componentsDir: string;
@@ -368,6 +371,62 @@ export function transformRegistryFileContent(
   );
 
   return transformIcons(out, iconLibrary);
+}
+
+function stripLeadingJsTsTrivia(content: string): string {
+  let i = content.codePointAt(0) === 0xfe_ff ? 1 : 0;
+
+  if (content.startsWith('#!', i)) {
+    while (i < content.length && !LINE_BREAK_CHAR_REGEX.test(content[i])) {
+      i += 1;
+    }
+  }
+
+  while (i < content.length) {
+    if (LEADING_WHITESPACE_CHAR_REGEX.test(content[i])) {
+      i += 1;
+      continue;
+    }
+
+    if (content.startsWith('//', i)) {
+      i += 2;
+      while (i < content.length && !LINE_BREAK_CHAR_REGEX.test(content[i])) {
+        i += 1;
+      }
+      continue;
+    }
+
+    if (content.startsWith('/*', i)) {
+      const end = content.indexOf('*/', i + 2);
+      if (end === -1) {
+        return content;
+      }
+      i = end + 2;
+      continue;
+    }
+
+    break;
+  }
+
+  return content.slice(i);
+}
+
+export function matchesShadcnStrippedLeadingTrivia(
+  relPath: string,
+  localContent: string,
+  referenceContent: string
+): boolean {
+  if (!SHADCN_TRANSFORMED_CODE_EXT_REGEX.test(relPath)) {
+    return false;
+  }
+
+  const stripped = stripLeadingJsTsTrivia(referenceContent);
+
+  return (
+    stripped.length > 0 &&
+    stripped !== referenceContent &&
+    localContent === stripped
+  );
 }
 
 function normalizeOverrideDir(rawDir: string): string {
