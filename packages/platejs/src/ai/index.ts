@@ -90,3 +90,12 @@ export {
   registerEditorTools,
   type WebMCPProducerContext,
 } from './lib/registerEditorTools';
+export {
+  annotatePendingAuthoredBlocks,
+  type ReadWorkspaceAiEditorSnapshotOptions,
+  readWorkspaceAiEditableBlocks,
+  readWorkspaceAiEditorSnapshot,
+  readWorkspaceAiRecordRefs,
+  type WorkspaceAiEditorSnapshot,
+  type WorkspaceAiSnapshotBlock,
+} from './lib/workspaceSnapshot';

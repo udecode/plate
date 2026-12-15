@@ -169,6 +169,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:ai",
+        "source-hash:partition:ai-workspace",
         "source-hash:partition:ink-react",
         "source-hash:partition:prompt-editor",
         "source-hash:tsconfig"

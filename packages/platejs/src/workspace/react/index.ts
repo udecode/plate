@@ -87,6 +87,11 @@ export {
   type UseWorkspacePreviewGuardOptions,
 } from './preview-guard';
 export {
+  useWorkspaceInbox,
+  type UseWorkspaceInboxOptions,
+  type UseWorkspaceInboxResult,
+} from './inbox';
+export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,

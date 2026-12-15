@@ -233,6 +233,7 @@ export const platejsEntrypointDag = {
         'ai/react',
         [
           'ai',
+          'ai/workspace',
           'authored',
           'core',
           'ink/react',

@@ -5,3 +5,4 @@
 export * from './AIPlugin';
 export * from './CopilotPlugin';
 export * from './useEditorAgent';
+export * from './useWorkspaceAiSession';
