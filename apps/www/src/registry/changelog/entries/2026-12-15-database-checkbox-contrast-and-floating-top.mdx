@@ -1,0 +1,14 @@
+---
+id: 2026-12-15-database-checkbox-contrast-and-floating-top
+date: 2026-12-15
+status: draft
+kind: fix
+summary: 'Raise database select-all checkbox contrast and keep floating toolbars above line 1 in overflow-visible containers'
+change: { 'type': 'source', 'date': '2026-12-15', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-15-database-raise-select-all-checkbox-1060def9","kind":"fix","migrationNotes":[]} -->
+
+- **`database`**, **`use-floating-rect`**: Raise the database table select-all checkbox border and focus ring to WCAG 1.4.11 contrast (`border-muted-foreground`), and inherit the vertical scroll host top edge in `useFloatingRect` when `EditorContainer` uses `overflow-visible` so top-placed floating toolbars stay above line 1 instead of flipping over line 2.

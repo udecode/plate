@@ -158,8 +158,44 @@ function findEditorCanvas(anchor: Element | null): HTMLElement | null {
       : null;
 }
 
+function isVerticalClipContainer(view: Window, el: HTMLElement): boolean {
+  const { overflowY } = view.getComputedStyle(el);
+
+  return (
+    overflowY === 'auto' ||
+    overflowY === 'scroll' ||
+    overflowY === 'overlay' ||
+    overflowY === 'hidden' ||
+    overflowY === 'clip'
+  );
+}
+
+function findVerticalClipAncestor(
+  view: Window,
+  el: HTMLElement
+): HTMLElement | null {
+  let current = el.parentElement;
+
+  while (
+    current &&
+    current !== el.ownerDocument.documentElement &&
+    current !== el.ownerDocument.body
+  ) {
+    if (isVerticalClipContainer(view, current)) {
+      return current;
+    }
+
+    current = current.parentElement;
+  }
+
+  return null;
+}
+
 // Body-portaled overlays need the editor container's visible bounds below any
 // fixed toolbar so they stay off sidebars, drawers, and top toolbar controls.
+// An overflow-visible editor container inside a taller scroll host inherits
+// that host's vertical clip bounds so top-placed toolbars use open room above
+// line 1 instead of flipping over line 2.
 function readCanvasBoundary(canvas: HTMLElement) {
   const view = canvas.ownerDocument.defaultView;
 
@@ -173,10 +209,26 @@ function readCanvasBoundary(canvas: HTMLElement) {
   } = canvas.getBoundingClientRect();
   const x = Math.max(0, left);
   const width = Math.max(0, Math.min(view.innerWidth, right) - x);
-  let y = Math.max(0, canvasTop);
+  const verticalClip =
+    view.getComputedStyle(canvas).overflowY === 'visible'
+      ? findVerticalClipAncestor(view, canvas)
+      : canvas;
+  const clipRect =
+    verticalClip && verticalClip !== canvas
+      ? verticalClip.getBoundingClientRect()
+      : null;
+  let y =
+    verticalClip === canvas
+      ? Math.max(0, canvasTop)
+      : clipRect
+        ? Math.max(0, clipRect.top)
+        : 0;
+  const clipBottom = clipRect
+    ? Math.min(view.innerHeight, clipRect.bottom)
+    : view.innerHeight;
 
-  // Also clear a sticky/top-pinned FixedToolbar nested inside EditorContainer.
-  const innerFixedToolbar = canvas.querySelector<HTMLElement>(
+  // Also clear a sticky/top-pinned FixedToolbar nested inside the clip root.
+  const innerFixedToolbar = (verticalClip ?? canvas).querySelector<HTMLElement>(
     '[data-slot="fixed-toolbar"]'
   );
 
@@ -187,14 +239,14 @@ function readCanvasBoundary(canvas: HTMLElement) {
       toolbarRect.height > 0 &&
       toolbarRect.bottom > y &&
       toolbarRect.top <= y + 8 &&
-      toolbarRect.bottom < bottom
+      toolbarRect.bottom < Math.max(bottom, clipBottom)
     ) {
       y = Math.min(view.innerHeight, toolbarRect.bottom);
     }
   }
 
   return {
-    height: Math.max(0, view.innerHeight - y),
+    height: Math.max(0, clipBottom - y),
     width,
     x,
     y,

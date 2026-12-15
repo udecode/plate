@@ -1507,7 +1507,7 @@ export function DatabaseTable({
                         }
                         aria-label="Select all visible rows"
                         className={cn(
-                          'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 max-sm:hidden',
+                          'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-muted-foreground transition-colors outline-none hover:border-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 max-sm:hidden',
                           (allRowsSelected || someRowsSelected) &&
                             'border-primary bg-primary text-primary-foreground',
                           hasRowSelection
