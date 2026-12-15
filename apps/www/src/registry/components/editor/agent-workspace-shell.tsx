@@ -26,12 +26,16 @@ import type {
   AgentWorkspaceActiveContext,
   AgentWorkspaceLayout,
 } from './agent-workspace-types';
-import {
-  ARTIFACT_MENU_ITEM,
-  ARTIFACT_MENU_LABEL,
-} from './artifact-modality-shell';
 
 export type { AgentPanelMode } from './agent-workspace-types';
+
+// Keep menu item classes local so AgentWorkspaceShell never imports
+// artifact-modality-shell -> sync-status-indicator -> platejs/react into light host routes.
+const WORKSPACE_MENU_ITEM =
+  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
+
+const WORKSPACE_MENU_LABEL =
+  'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
 
 const WORKSPACE_PANE_SELECTOR =
   '[data-slot="agent-artifact-chat"], [data-slot="agent-artifact-pane"], [data-slot="agent-artifact-extra-pane"], [data-slot="agent-workspace-stage"]';
@@ -403,12 +407,12 @@ export function AgentChatHeader({
             data-slot="agent-chat-menu"
           >
             <div aria-label="AI panel" role="menu">
-              <p className={ARTIFACT_MENU_LABEL}>Layout</p>
+              <p className={WORKSPACE_MENU_LABEL}>Layout</p>
               {PANEL_MODES.map((item) => (
                 <button
                   key={item.mode}
                   aria-checked={mode === item.mode}
-                  className={ARTIFACT_MENU_ITEM}
+                  className={WORKSPACE_MENU_ITEM}
                   data-slot="agent-chat-menu-item"
                   onClick={() => {
                     onModeChange(item.mode);
@@ -428,7 +432,7 @@ export function AgentChatHeader({
                 <>
                   <div aria-hidden className="-mx-1 my-1 h-px bg-border" />
                   <button
-                    className={ARTIFACT_MENU_ITEM}
+                    className={WORKSPACE_MENU_ITEM}
                     data-slot="agent-chat-menu-close"
                     onClick={() => {
                       setOpen(false);
