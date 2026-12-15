@@ -249,7 +249,31 @@ export function PageSetupDialogContent({
   const [form, setForm] = React.useState(() => toFormState(defaultValues));
   const [marginError, setMarginError] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const bodyRef = React.useRef<HTMLDivElement>(null);
   const disabled = saving || readOnly;
+
+  // Move initial dialog auto-focus off the first segmented tab onto the dialog
+  // container so pointer opens do not paint a focus ring on "Pages".
+  React.useEffect(() => {
+    const focusDialog = () => {
+      const dialog = bodyRef.current?.closest<HTMLElement>('[role="dialog"]');
+      const active = document.activeElement;
+
+      if (
+        dialog &&
+        active instanceof HTMLElement &&
+        dialog.contains(active) &&
+        active.getAttribute('role') === 'tab'
+      ) {
+        dialog.focus({ preventScroll: true });
+      }
+    };
+
+    focusDialog();
+    const frame = window.requestAnimationFrame(focusDialog);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
 
   const update = (patch: Partial<FormState>) =>
     setForm((prev) => ({ ...prev, ...patch }));
@@ -508,7 +532,10 @@ export function PageSetupDialogContent({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-4">
+      <div
+        ref={bodyRef}
+        className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-4"
+      >
         <Tabs
           className="flex-col gap-0"
           value={form.mode}
