@@ -75,6 +75,16 @@ export {
   type SyncServerAgentTurnOptions,
 } from './lib/editorAgent';
 export {
+  type CitationSourceBlock,
+  type CitationSourceEntry,
+  type CitationSources,
+  createCitationSources,
+  type GroundedCitation,
+  normalizeMatchText,
+  textMentionsTitleOrId,
+  textReflectsBlocks,
+} from './lib/groundedCitations';
+export {
   type AILockedBlockRef,
   type HasEditableAISelectionRefs,
   hasEditableAISelection,
@@ -85,6 +95,11 @@ export {
   serializeAIEditContext,
   serializeAISelectionMarkdown,
 } from './lib/lockedContext';
+export {
+  citationSnippet,
+  clipCitationSnippet,
+  markdownToPlainText,
+} from './lib/plainText';
 export {
   type RegisterEditorToolsOptions,
   registerEditorTools,
