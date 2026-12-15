@@ -13,11 +13,7 @@ import { mountEditor } from '../../../packages/platejs/src/vnext/dom/index';
 import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
 import { HistoryPlugin } from '../../../packages/platejs/src/vnext/history/index';
 import { createSensitivityLens } from '../../../packages/platejs/src/vnext/lens/index';
-import {
-  SYNC_CAPABILITY_ID,
-  type SyncControllerApi,
-  SyncPlugin,
-} from '../../../packages/platejs/src/vnext/sync/index';
+import { SyncPlugin } from '../../../packages/platejs/src/vnext/sync/index';
 import { assert, p, type SuiteCases, textOf } from './helpers';
 
 export const authoredReviewDomTests: SuiteCases = [
@@ -155,13 +151,8 @@ export const authoredReviewDomTests: SuiteCases = [
     },
   ],
   [
-    'suggesting mode confines non-text ops, avoids hydrated ID collision, respects LensPlugin in api.project, and remaps sequential inserts & overlapping deletes',
+    'suggesting mode confines non-text ops & applySteps, avoids hydrated/MAX_SAFE_INTEGER ID collision, respects LensPlugin in api.project, and remaps sequential inserts & overlapping deletes',
     () => {
-      const sensLens = createSensitivityLens({
-        name: 'redact-secret',
-        pattern: /TOPSECRET/,
-        replacement: '[MASKED]',
-      });
       const ed = createEditor(
         createKit([
           ParagraphPlugin,
@@ -169,10 +160,9 @@ export const authoredReviewDomTests: SuiteCases = [
             mode: 'suggesting',
             viewMode: 'proposed',
           }),
-          sensLens.plugin,
         ]),
         {
-          children: [p('Hello TOPSECRET')],
+          children: [p('Hello')],
           records: {
             suggestions: {
               sug_alice_1: {
@@ -184,6 +174,15 @@ export const authoredReviewDomTests: SuiteCases = [
                 path: [0, 0],
                 text: ' EXISTING',
               },
+              sug_alice_9007199254740991: {
+                authorId: 'alice',
+                createdAt: 2,
+                id: 'sug_alice_9007199254740991',
+                kind: 'insert',
+                offset: 5,
+                path: [0, 0],
+                text: '!',
+              },
             },
           },
         },
@@ -191,38 +190,107 @@ export const authoredReviewDomTests: SuiteCases = [
       );
       const { api } = AuthoredPlugin.of(ed);
 
-      // Confine createRoot, splitLeaf, setMeta, setRecord in suggesting mode
+      // Confine createRoot, splitLeaf, setMeta, setRecord AND direct applySteps in suggesting mode
       ed.tx((tx) => {
         tx.createRoot('hacked', [p('evil')]);
         tx.splitLeaf([0, 0], 2);
         tx.setMeta({ pwned: true });
         tx.setRecord('comments', 'c1', { hacked: true });
       });
+      const directStepBypass = ed.applySteps([
+        {
+          insert: 'BYPASS',
+          kind: 'spliceText',
+          offset: 0,
+          path: [0, 0],
+          removed: '',
+        },
+      ]);
       assert(
-        ed.read.value().roots?.hacked === undefined &&
+        directStepBypass === null &&
+          ed.read.value().roots?.hacked === undefined &&
           ed.read.value().meta?.pwned === undefined &&
           ed.read.value().records?.comments === undefined &&
           (ed.read.value().children[0] as { children: unknown[] }).children
             .length === 1,
-        'Suggesting mode failed to confine createRoot/splitLeaf/setMeta/setRecord'
+        'Suggesting mode failed to confine createRoot/splitLeaf/setMeta/setRecord/applySteps'
       );
 
-      // Hydrated sug_alice_1 MUST NOT be overwritten on next insert by alice
+      // Hydrated sug_alice_1 & MAX_SAFE_INTEGER ID MUST NOT collide or hang on next inserts by alice
       ed.tx((tx) => tx.insertText([0, 0], 0, 'A'));
       ed.tx((tx) => tx.insertText([0, 0], 1, 'B'));
       const sugs = api.getSuggestions();
       assert(
         sugs.some((s) => s.id === 'sug_alice_1' && s.text === ' EXISTING') &&
-          sugs.length === 3,
-        `Hydrated sug_alice_1 collided: ${JSON.stringify(sugs)}`
+          textOf(ed.read.value()) === 'ABHello EXISTING!',
+        `Hydrated sug_alice_1 collided or sequential proposed insert corrupted: sugs=${JSON.stringify(sugs)}, text="${textOf(ed.read.value())}"`
+      );
+
+      // Proposed-view delete across insert + base segment boundary shrinks insert and records base delete
+      ed.tx((tx) => tx.deleteText([0, 0], 1, 2));
+      assert(
+        textOf(ed.read.value()) === 'Aello EXISTING!',
+        `Cross-segment proposed delete failed: "${textOf(ed.read.value())}"`
       );
 
       // AuthoredPlugin.api.project MUST respect LensPlugin redaction
-      const projected = api.project('proposed');
+      const sensLens = createSensitivityLens({
+        name: 'redact-secret',
+        pattern: /TOPSECRET/,
+        replacement: '[MASKED]',
+      });
+      const lensedEd = createEditor(
+        createKit([
+          ParagraphPlugin,
+          AuthoredPlugin.configure({
+            mode: 'suggesting',
+            viewMode: 'proposed',
+          }),
+          sensLens.plugin,
+        ]),
+        { children: [p('Hello TOPSECRET')] }
+      );
+      const projected = AuthoredPlugin.of(lensedEd).api.project('proposed');
       assert(
         !textOf(projected).includes('TOPSECRET') &&
           textOf(projected).includes('[MASKED]'),
         `AuthoredPlugin.api.project leaked secret past LensPlugin: "${textOf(projected)}"`
+      );
+
+      // Overlapping deletes in projectAuthoredDocument MUST preserve untouched suffix ('abcdef' -> 'f') and strip authored-contexts
+      const overlapProj = projectAuthoredDocument(
+        {
+          children: [p('abcdef')],
+          records: {
+            'authored-contexts': { c1: { secret: true } },
+            suggestions: {
+              d1: {
+                authorId: 'a',
+                createdAt: 1,
+                id: 'd1',
+                kind: 'delete',
+                offset: 0,
+                path: [0, 0],
+                text: 'abc',
+              },
+              d2: {
+                authorId: 'b',
+                createdAt: 2,
+                id: 'd2',
+                kind: 'delete',
+                offset: 2,
+                path: [0, 0],
+                text: 'cde',
+              },
+            },
+          },
+        },
+        { projection: 'proposed' }
+      );
+      assert(
+        textOf(overlapProj.document) === 'f' &&
+          overlapProj.document.records?.['authored-contexts'] === undefined,
+        `Overlapping delete projection corrupted or leaked authored-contexts: text="${textOf(overlapProj.document)}", records=${JSON.stringify(overlapProj.document.records)}`
       );
 
       // Overlapping deletes: accepting d1 ('lo ') must shrink d2 ('lo wo') to 'wo'
@@ -287,9 +355,7 @@ export const authoredReviewDomTests: SuiteCases = [
         { children: [p('First'), p('Second')] }
       );
       const { api } = AuthoredPlugin.of(ed);
-      const syncApi = ed
-        .getSession()
-        .capabilityInstances.get(SYNC_CAPABILITY_ID)?.api as SyncControllerApi;
+      const syncApi = SyncPlugin.of(ed).api;
 
       ed.tx((tx) => tx.insertText([0, 0], 5, ' edited'));
       assert(api.getSuggestions().length === 1, 'Expected 1 suggestion');
@@ -415,12 +481,12 @@ export const authoredReviewDomTests: SuiteCases = [
       } finally {
         if (registeredHere) {
           await GlobalRegistrator.unregister();
+          assert(
+            globalThis.document === undefined,
+            'GlobalRegistrator.unregister() leaked document global'
+          );
         }
       }
-      assert(
-        globalThis.document === undefined,
-        'GlobalRegistrator.unregister() leaked document global'
-      );
     },
   ],
 ];

@@ -1,9 +1,10 @@
 import {
-  applyStepsToValue,
+  applyStep,
   type CommitAdmission,
   type CommitDraft,
   type Descendant,
   type DocumentValue,
+  getPlainText,
   isSafeObjectKey,
   type Step,
 } from '../core';
@@ -13,24 +14,65 @@ import type {
   RecordLensHandle,
 } from './types';
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value) as unknown;
+  return proto === Object.prototype || proto === null;
+}
+
 export function isRootAllowed(
   definition: LensDefinition,
   rootName: string
 ): boolean {
-  if (typeof definition.roots === 'function') {
-    return definition.roots(rootName);
+  try {
+    if (typeof definition.roots === 'function') {
+      return Boolean(definition.roots(rootName));
+    }
+    if (definition.roots && typeof definition.roots.allow === 'function') {
+      return Boolean(definition.roots.allow(rootName));
+    }
+    return true;
+  } catch {
+    return false;
   }
-  if (definition.roots && typeof definition.roots.allow === 'function') {
-    return definition.roots.allow(rootName);
-  }
-  return true;
 }
 
-function getRootBlocks(
-  value: DocumentValue,
+export function computeSelectedIndices(
+  definition: LensDefinition,
+  blocks: readonly Descendant[],
   root: string
+): Set<number> | null {
+  if (!definition.blocks) return null;
+  try {
+    if (typeof definition.blocks === 'function') {
+      const pred = definition.blocks;
+      const set = new Set<number>();
+      for (let i = 0; i < blocks.length; i += 1) {
+        if (pred(blocks[i])) set.add(i);
+      }
+      return set;
+    }
+    if (typeof definition.blocks.select === 'function') {
+      const indices = definition.blocks.select(blocks, { root });
+      const set = new Set<number>();
+      for (const idx of indices) {
+        if (Number.isInteger(idx) && idx >= 0 && idx < blocks.length) {
+          set.add(idx);
+        }
+      }
+      return set;
+    }
+    return null;
+  } catch {
+    return new Set<number>();
+  }
+}
+
+function getRootBlocksByOptRoot(
+  value: DocumentValue,
+  root: string | undefined
 ): readonly Descendant[] {
-  if (root === 'main') return value.children;
+  if (root === undefined) return value.children;
   if (
     value.roots &&
     isSafeObjectKey(root) &&
@@ -39,25 +81,6 @@ function getRootBlocks(
     return value.roots[root];
   }
   return [];
-}
-
-function getStepTargetRoots(step: Step): readonly string[] {
-  if (
-    step.kind === 'setSelection' ||
-    step.kind === 'recordOp' ||
-    step.kind === 'setMeta'
-  ) {
-    return [];
-  }
-  if (step.kind === 'moveNode') {
-    const fromRoot = step.fromRoot ?? 'main';
-    const toRoot = step.toRoot ?? 'main';
-    return fromRoot === toRoot ? [fromRoot] : [fromRoot, toRoot];
-  }
-  if (step.kind === 'rootOp') {
-    return [step.root];
-  }
-  return [step.root ?? 'main'];
 }
 
 function safeBlockGuard(
@@ -74,37 +97,52 @@ function safeBlockGuard(
   }
 }
 
-export function checkRootsWriteAdmission(
+function blockHasMaskedText(
   definition: LensDefinition,
-  draft: CommitDraft,
+  block: Descendant | undefined
+): boolean {
+  if (!definition.text?.mask || !block) return false;
+  try {
+    const spans = definition.text.mask(getPlainText([block]));
+    return spans.some(
+      (s) =>
+        Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start
+    );
+  } catch {
+    return true;
+  }
+}
+
+function checkStepRootAccess(
+  definition: LensDefinition,
+  step: Step,
   lensName: string
 ): CommitAdmission | null {
-  if (!definition.roots) return null;
-  const spec =
-    typeof definition.roots === 'object' ? definition.roots : undefined;
-
-  for (const step of draft.steps) {
-    if (
-      step.kind === 'setSelection' ||
-      step.kind === 'recordOp' ||
-      step.kind === 'setMeta'
-    ) {
-      continue;
+  if (step.kind === 'rootOp') {
+    if (step.root === 'main') {
+      return {
+        allow: false,
+        reason: `lens-root-reserved-main:${lensName}`,
+      };
     }
-    if (step.kind === 'rootOp') {
-      if (spec) {
-        if (step.op === 'create' && spec.allowCreate !== true) {
-          return {
-            allow: false,
-            reason: `lens-root-create-denied:${lensName}:${step.root}`,
-          };
-        }
-        if (step.op === 'delete' && spec.allowDelete !== true) {
-          return {
-            allow: false,
-            reason: `lens-root-delete-denied:${lensName}:${step.root}`,
-          };
-        }
+    if (definition.roots) {
+      if (typeof definition.roots === 'function') {
+        return {
+          allow: false,
+          reason: `lens-root-op-denied:${lensName}:${step.root}`,
+        };
+      }
+      if (step.op === 'create' && definition.roots.allowCreate !== true) {
+        return {
+          allow: false,
+          reason: `lens-root-create-denied:${lensName}:${step.root}`,
+        };
+      }
+      if (step.op === 'delete' && definition.roots.allowDelete !== true) {
+        return {
+          allow: false,
+          reason: `lens-root-delete-denied:${lensName}:${step.root}`,
+        };
       }
       if (!isRootAllowed(definition, step.root)) {
         return {
@@ -112,33 +150,102 @@ export function checkRootsWriteAdmission(
           reason: `lens-root-denied:${lensName}:${step.root}`,
         };
       }
-      continue;
     }
+    return null;
+  }
 
-    for (const root of getStepTargetRoots(step)) {
-      if (!isRootAllowed(definition, root)) {
-        return {
-          allow: false,
-          reason: `lens-root-denied:${lensName}:${root}`,
-        };
-      }
+  if (step.kind === 'moveNode') {
+    if (step.fromRoot === 'main' || step.toRoot === 'main') {
+      return {
+        allow: false,
+        reason: `lens-root-reserved-main:${lensName}`,
+      };
+    }
+    const fromName = step.fromRoot ?? 'main';
+    const toName = step.toRoot ?? 'main';
+    if (!isRootAllowed(definition, fromName)) {
+      return {
+        allow: false,
+        reason: `lens-root-denied:${lensName}:${fromName}`,
+      };
+    }
+    if (!isRootAllowed(definition, toName)) {
+      return { allow: false, reason: `lens-root-denied:${lensName}:${toName}` };
+    }
+    return null;
+  }
+
+  if (
+    step.kind === 'spliceText' ||
+    step.kind === 'setLeafMarks' ||
+    step.kind === 'spliceChildren' ||
+    step.kind === 'splitNode' ||
+    step.kind === 'joinNodes' ||
+    step.kind === 'setProps'
+  ) {
+    if (step.root === 'main') {
+      return {
+        allow: false,
+        reason: `lens-root-reserved-main:${lensName}`,
+      };
+    }
+    const rName = step.root ?? 'main';
+    if (!isRootAllowed(definition, rName)) {
+      return { allow: false, reason: `lens-root-denied:${lensName}:${rName}` };
     }
   }
   return null;
 }
 
-export function checkRecordsWriteAdmission(
+function checkRecordStep(
   definition: LensDefinition,
-  draft: CommitDraft,
+  setMap: ReadonlyMap<string, RecordLensHandle>,
+  curDoc: DocumentValue,
+  step: Extract<Step, { readonly kind: 'recordOp' }>,
   lensName: string
 ): CommitAdmission | null {
+  // Block suggesting-mode exfiltration of hidden/denied/masked content via records.suggestions.
+  if (
+    step.collection === 'suggestions' &&
+    step.next !== undefined &&
+    isPlainRecord(step.next) &&
+    Array.isArray(step.next.path)
+  ) {
+    const sugRoot =
+      typeof step.next.root === 'string' ? step.next.root : undefined;
+    const sugRootName = sugRoot ?? 'main';
+    if (!isRootAllowed(definition, sugRootName)) {
+      return {
+        allow: false,
+        reason: `lens-suggestion-root-denied:${lensName}:${sugRootName}`,
+      };
+    }
+    const blocks = getRootBlocksByOptRoot(curDoc, sugRoot);
+    const blockIdx = step.next.path[0];
+    if (typeof blockIdx === 'number') {
+      const selected = computeSelectedIndices(definition, blocks, sugRootName);
+      if (selected && !selected.has(blockIdx)) {
+        return {
+          allow: false,
+          reason: `lens-suggestion-block-hidden:${lensName}`,
+        };
+      }
+      if (blockHasMaskedText(definition, blocks[blockIdx])) {
+        return {
+          allow: false,
+          reason: `lens-suggestion-masked-block:${lensName}`,
+        };
+      }
+    }
+  }
+
   if (!definition.records) return null;
+
+  const existing = curDoc.records?.[step.collection]?.[step.id];
 
   if (typeof definition.records === 'function') {
     const pred = definition.records;
-    for (const step of draft.steps) {
-      if (step.kind !== 'recordOp') continue;
-      const existing = draft.before.records?.[step.collection]?.[step.id];
+    try {
       if (existing !== undefined && !pred(step.collection, step.id, existing)) {
         return {
           allow: false,
@@ -154,29 +261,26 @@ export function checkRecordsWriteAdmission(
           reason: `lens-record-where-denied:${lensName}:${step.collection}`,
         };
       }
+    } catch {
+      return {
+        allow: false,
+        reason: `lens-record-where-denied:${lensName}:${step.collection}`,
+      };
     }
     return null;
   }
 
-  const spec = definition.records;
-  const setMap = new Map<string, RecordLensHandle>();
-  for (const handle of spec.sets ?? []) {
-    setMap.set(handle.collection, handle);
-  }
-  const defaultAccess = spec.defaultAccess ?? 'deny';
-
-  for (const step of draft.steps) {
-    if (step.kind !== 'recordOp') continue;
-    const handle = setMap.get(step.collection);
-    if (handle) {
-      if (handle.readOnly) {
-        return {
-          allow: false,
-          reason: `lens-record-read-only:${lensName}:${step.collection}`,
-        };
-      }
-      const existing = draft.before.records?.[step.collection]?.[step.id];
-      if (handle.spec.where) {
+  const defaultAccess = definition.records.defaultAccess ?? 'deny';
+  const handle = setMap.get(step.collection);
+  if (handle) {
+    if (handle.readOnly) {
+      return {
+        allow: false,
+        reason: `lens-record-read-only:${lensName}:${step.collection}`,
+      };
+    }
+    if (handle.spec.where) {
+      try {
         if (existing !== undefined && !handle.spec.where(existing, step.id)) {
           return {
             allow: false,
@@ -189,363 +293,381 @@ export function checkRecordsWriteAdmission(
             reason: `lens-record-where-denied:${lensName}:${step.collection}`,
           };
         }
+      } catch {
+        return {
+          allow: false,
+          reason: `lens-record-where-denied:${lensName}:${step.collection}`,
+        };
       }
-      if (handle.spec.fields && step.next !== undefined) {
-        const allowed = new Set(handle.spec.fields);
-        if (
-          step.next !== null &&
-          typeof step.next === 'object' &&
-          !Array.isArray(step.next)
-        ) {
-          for (const key of Object.keys(step.next)) {
-            if (!allowed.has(key)) {
-              return {
-                allow: false,
-                reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
-              };
-            }
-          }
-        }
-        // Whole-record replacement under a field allowlist would wipe hidden existing fields.
-        if (
-          existing !== undefined &&
-          existing !== null &&
-          typeof existing === 'object' &&
-          !Array.isArray(existing)
-        ) {
-          for (const key of Object.keys(existing)) {
-            if (!allowed.has(key)) {
-              return {
-                allow: false,
-                reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
-              };
-            }
-          }
+    }
+    if (handle.spec.fields && step.next !== undefined) {
+      if (!isPlainRecord(step.next)) {
+        return {
+          allow: false,
+          reason: `lens-record-field-denied:${lensName}:${step.collection}`,
+        };
+      }
+      const allowed = new Set(handle.spec.fields);
+      for (const key of Object.keys(step.next)) {
+        if (!allowed.has(key)) {
+          return {
+            allow: false,
+            reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
+          };
         }
       }
-      continue;
+      if (isPlainRecord(existing)) {
+        for (const key of Object.keys(existing)) {
+          if (!allowed.has(key)) {
+            return {
+              allow: false,
+              reason: `lens-record-hidden-field-wipe:${lensName}:${step.collection}:${key}`,
+            };
+          }
+        }
+      }
     }
-    if (defaultAccess === 'deny' || defaultAccess === 'read-only') {
-      return {
-        allow: false,
-        reason: `lens-record-denied:${lensName}:${step.collection}`,
-      };
-    }
+    return null;
+  }
+
+  if (defaultAccess === 'deny' || defaultAccess === 'read-only') {
+    return {
+      allow: false,
+      reason: `lens-record-denied:${lensName}:${step.collection}`,
+    };
   }
   return null;
 }
 
-export function checkStateFieldsWriteAdmission(
+function checkStateFieldsStep(
   definition: LensDefinition,
-  draft: CommitDraft,
+  step: Extract<Step, { readonly kind: 'setMeta' }>,
   lensName: string
 ): CommitAdmission | null {
   if (!definition.stateFields || definition.stateFields === 'allow') {
     return null;
   }
-  const allowed = Array.isArray(definition.stateFields)
-    ? new Set(definition.stateFields)
-    : null;
-  for (const step of draft.steps) {
-    if (step.kind !== 'setMeta') continue;
-    if (!allowed) {
+  if (!Array.isArray(definition.stateFields)) {
+    return { allow: false, reason: `lens-state-fields-denied:${lensName}` };
+  }
+  const allowed = new Set(definition.stateFields);
+  for (const key of Object.keys(step.prev)) {
+    if (!allowed.has(key)) {
       return {
         allow: false,
-        reason: `lens-state-fields-denied:${lensName}`,
+        reason: `lens-state-field-denied:${lensName}:${key}`,
       };
     }
-    const touchedKeys = new Set([
-      ...Object.keys(step.prev),
-      ...Object.keys(step.next),
-    ]);
-    for (const key of touchedKeys) {
-      if (!allowed.has(key)) {
-        return {
-          allow: false,
-          reason: `lens-state-field-denied:${lensName}:${key}`,
-        };
-      }
+  }
+  for (const key of Object.keys(step.next)) {
+    if (!allowed.has(key)) {
+      return {
+        allow: false,
+        reason: `lens-state-field-denied:${lensName}:${key}`,
+      };
     }
   }
   return null;
 }
 
-export function checkBlocksWriteAdmission(
-  definition: LensDefinition,
-  draft: CommitDraft,
-  lensName: string
-): CommitAdmission | null {
-  if (!definition.blocks || typeof definition.blocks === 'function') {
-    return null;
-  }
-  const spec = definition.blocks;
-  if (!spec.writable && !spec.canInsert && !spec.canRemove) {
-    return null;
-  }
+/**
+ * Evaluates all declarative lens write rules step-by-step against the evolving
+ * document state so multi-step index shifts, hidden blocks, masked text,
+ * joinNodes/splitNode/moveNode/rootOp, record filters, and stateFields cannot bypass confinement.
+ */
+export function evaluateLensWriteAdmission(params: {
+  readonly definition: LensDefinition;
+  readonly draft: CommitDraft;
+  readonly hasExplicitBlockGuards: boolean;
+  readonly lensName: string;
+  readonly projectNodes: (
+    nodes: readonly Descendant[],
+    root?: string
+  ) => readonly Descendant[];
+  readonly setMap: ReadonlyMap<string, RecordLensHandle>;
+}): CommitAdmission {
+  const {
+    definition,
+    draft,
+    hasExplicitBlockGuards,
+    lensName,
+    projectNodes,
+    setMap,
+  } = params;
+  const blocksSpec =
+    typeof definition.blocks === 'object' && definition.blocks !== null
+      ? definition.blocks
+      : null;
+  const blocksReadOnly = blocksSpec?.readOnly === true;
+  const effectiveCanRemove =
+    blocksSpec?.canRemove ?? blocksSpec?.writable ?? undefined;
+  const effectiveCanInsert = blocksSpec?.canInsert;
+  const effectiveWritable = blocksSpec?.writable;
 
-  const denyFallback = () => false;
-  const writableGuard =
-    spec.writable ?? (spec.select ? denyFallback : undefined);
-  const removeGuard =
-    spec.canRemove ?? spec.writable ?? (spec.select ? denyFallback : undefined);
-  const insertGuard =
-    spec.canInsert ?? spec.writable ?? (spec.select ? denyFallback : undefined);
-
-  const isSelected = (
-    blocks: readonly Descendant[],
-    idx: number,
-    root: string
-  ): boolean => {
-    if (!spec.select) return true;
-    if (idx < 0 || idx >= blocks.length) return false;
-    try {
-      return spec.select(blocks, { root }).includes(idx);
-    } catch {
-      return false;
-    }
-  };
-
-  let curValue = draft.before;
+  let curDoc: DocumentValue = draft.before;
 
   for (const step of draft.steps) {
-    if (
-      step.kind === 'setSelection' ||
-      step.kind === 'recordOp' ||
-      step.kind === 'setMeta' ||
-      step.kind === 'rootOp'
-    ) {
+    if (step.kind === 'setSelection') continue;
+
+    if (step.kind === 'setMeta') {
+      const metaDenied = checkStateFieldsStep(definition, step, lensName);
+      if (metaDenied) return metaDenied;
       try {
-        curValue = applyStepsToValue(curValue, [step]);
+        curDoc = applyStep(curDoc, step);
       } catch {
-        return { allow: false, reason: `lens-block-step-invalid:${lensName}` };
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
       }
       continue;
     }
 
-    if (step.kind === 'moveNode') {
-      const fromRoot = step.fromRoot ?? 'main';
-      const toRoot = step.toRoot ?? 'main';
-      const fromBlocks = getRootBlocks(curValue, fromRoot);
-      const fromIdx = step.from[0];
-      const movedBlock =
-        typeof fromIdx === 'number' ? fromBlocks[fromIdx] : undefined;
-      if (step.from.length === 1) {
-        if (
-          typeof fromIdx !== 'number' ||
-          !isSelected(fromBlocks, fromIdx, fromRoot) ||
-          !safeBlockGuard(removeGuard, movedBlock, fromRoot)
-        ) {
-          return {
-            allow: false,
-            reason: `lens-block-remove-denied:${lensName}`,
-          };
-        }
-      } else if (
-        typeof fromIdx !== 'number' ||
-        !isSelected(fromBlocks, fromIdx, fromRoot) ||
-        !safeBlockGuard(writableGuard, movedBlock, fromRoot)
-      ) {
-        return {
-          allow: false,
-          reason: `lens-block-not-writable:${lensName}`,
-        };
+    if (step.kind === 'recordOp') {
+      const recDenied = checkRecordStep(
+        definition,
+        setMap,
+        curDoc,
+        step,
+        lensName
+      );
+      if (recDenied) return recDenied;
+      try {
+        curDoc = applyStep(curDoc, step);
+      } catch {
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
       }
-      if (step.to.length === 1) {
-        if (!safeBlockGuard(insertGuard, movedBlock, toRoot)) {
-          return {
-            allow: false,
-            reason: `lens-block-insert-denied:${lensName}`,
-          };
-        }
-      } else {
-        const toBlocks = getRootBlocks(curValue, toRoot);
-        const toIdx = step.to[0];
-        const destBlock =
-          typeof toIdx === 'number' ? toBlocks[toIdx] : undefined;
-        if (
-          typeof toIdx !== 'number' ||
-          !isSelected(toBlocks, toIdx, toRoot) ||
-          !safeBlockGuard(writableGuard, destBlock, toRoot)
-        ) {
-          return {
-            allow: false,
-            reason: `lens-block-not-writable:${lensName}`,
-          };
-        }
-      }
-    } else {
-      const root = step.root ?? 'main';
-      const blocks = getRootBlocks(curValue, root);
-      if (step.kind === 'spliceChildren' && step.path.length === 0) {
-        for (const inserted of step.insert) {
-          if (!safeBlockGuard(insertGuard, inserted, root)) {
-            return {
-              allow: false,
-              reason: `lens-block-insert-denied:${lensName}`,
-            };
-          }
-        }
-        const removeCount = step.removed.length;
-        for (let i = 0; i < removeCount; i += 1) {
-          const idx = step.index + i;
-          const liveBlock = blocks[idx] ?? step.removed[i];
-          if (
-            !isSelected(blocks, idx, root) ||
-            !safeBlockGuard(removeGuard, liveBlock, root)
-          ) {
+      continue;
+    }
+
+    // Content step (blocks/roots)
+    if (blocksReadOnly) {
+      return { allow: false, reason: `lens-blocks-read-only:${lensName}` };
+    }
+
+    const rootDenied = checkStepRootAccess(definition, step, lensName);
+    if (rootDenied) return rootDenied;
+
+    let nextDoc: DocumentValue;
+    try {
+      nextDoc = applyStep(curDoc, step);
+    } catch {
+      return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+    }
+
+    if (step.kind === 'rootOp') {
+      const prevBlocks = getRootBlocksByOptRoot(curDoc, step.root);
+      const nextBlocks = step.next ?? [];
+      if (step.op === 'delete' || prevBlocks.length > 0) {
+        for (const removed of prevBlocks) {
+          if (!safeBlockGuard(effectiveCanRemove, removed, step.root)) {
             return {
               allow: false,
               reason: `lens-block-remove-denied:${lensName}`,
             };
           }
         }
-      } else if (step.kind === 'joinNodes' && step.path.length === 1) {
-        const idx = step.path[0];
-        if (typeof idx !== 'number' || idx < 1 || idx >= blocks.length) {
-          return {
-            allow: false,
-            reason: `lens-block-not-writable:${lensName}`,
-          };
+      }
+      if (step.op === 'create') {
+        for (const inserted of nextBlocks) {
+          if (!safeBlockGuard(effectiveCanInsert, inserted, step.root)) {
+            return {
+              allow: false,
+              reason: `lens-block-insert-denied:${lensName}`,
+            };
+          }
         }
-        if (
-          !isSelected(blocks, idx - 1, root) ||
-          !safeBlockGuard(writableGuard, blocks[idx - 1], root)
-        ) {
-          return {
-            allow: false,
-            reason: `lens-block-not-writable:${lensName}`,
-          };
-        }
-        if (
-          !isSelected(blocks, idx, root) ||
-          !safeBlockGuard(removeGuard, blocks[idx], root)
-        ) {
+      }
+      curDoc = nextDoc;
+      continue;
+    }
+
+    if (step.kind === 'moveNode') {
+      const fromOpt = step.fromRoot;
+      const toOpt = step.toRoot;
+      const fromName = fromOpt ?? 'main';
+      const toName = toOpt ?? 'main';
+      const fromBlocks = getRootBlocksByOptRoot(curDoc, fromOpt);
+      const toBlocks = getRootBlocksByOptRoot(curDoc, toOpt);
+      const fromIdx = step.from[0];
+      const movedRootBlock =
+        typeof fromIdx === 'number' ? fromBlocks[fromIdx] : undefined;
+
+      const fromSel = computeSelectedIndices(definition, fromBlocks, fromName);
+      if (fromSel && typeof fromIdx === 'number' && !fromSel.has(fromIdx)) {
+        return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+      }
+      if (blockHasMaskedText(definition, movedRootBlock)) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      }
+
+      if (step.from.length === 1) {
+        if (!safeBlockGuard(effectiveCanRemove, movedRootBlock, fromName)) {
           return {
             allow: false,
             reason: `lens-block-remove-denied:${lensName}`,
           };
         }
-      } else if (step.kind === 'splitNode' && step.path.length === 1) {
-        const blockIdx = step.path[0];
-        const targetBlock =
-          typeof blockIdx === 'number' ? blocks[blockIdx] : undefined;
-        if (
-          typeof blockIdx !== 'number' ||
-          !isSelected(blocks, blockIdx, root) ||
-          !safeBlockGuard(writableGuard, targetBlock, root)
-        ) {
-          return {
-            allow: false,
-            reason: `lens-block-not-writable:${lensName}`,
-          };
-        }
-        let nextVal: DocumentValue;
-        try {
-          nextVal = applyStepsToValue(curValue, [step]);
-        } catch {
-          return {
-            allow: false,
-            reason: `lens-block-step-invalid:${lensName}`,
-          };
-        }
-        const splitRight = getRootBlocks(nextVal, root)[blockIdx + 1];
-        if (!safeBlockGuard(insertGuard, splitRight, root)) {
+      } else if (!safeBlockGuard(effectiveWritable, movedRootBlock, fromName)) {
+        return { allow: false, reason: `lens-block-not-writable:${lensName}` };
+      }
+
+      if (step.to.length === 1) {
+        const destBlocks = getRootBlocksByOptRoot(nextDoc, toOpt);
+        const insertedNode = destBlocks[step.to[0]];
+        if (!safeBlockGuard(effectiveCanInsert, insertedNode, toName)) {
           return {
             allow: false,
             reason: `lens-block-insert-denied:${lensName}`,
           };
         }
-        curValue = nextVal;
-        continue;
       } else {
-        const blockIdx = step.path[0];
-        const targetBlock =
-          typeof blockIdx === 'number' ? blocks[blockIdx] : undefined;
-        if (
-          typeof blockIdx !== 'number' ||
-          !isSelected(blocks, blockIdx, root) ||
-          !safeBlockGuard(writableGuard, targetBlock, root)
-        ) {
+        const destIdx = step.to[0];
+        const destBlock =
+          typeof destIdx === 'number' ? toBlocks[destIdx] : undefined;
+        const toSel = computeSelectedIndices(definition, toBlocks, toName);
+        if (toSel && typeof destIdx === 'number' && !toSel.has(destIdx)) {
+          return {
+            allow: false,
+            reason: `lens-hidden-block-write:${lensName}`,
+          };
+        }
+        if (blockHasMaskedText(definition, destBlock)) {
+          return {
+            allow: false,
+            reason: `lens-masked-block-write:${lensName}`,
+          };
+        }
+        if (!safeBlockGuard(effectiveWritable, destBlock, toName)) {
           return {
             allow: false,
             reason: `lens-block-not-writable:${lensName}`,
           };
         }
       }
+      curDoc = nextDoc;
+      continue;
     }
 
-    try {
-      curValue = applyStepsToValue(curValue, [step]);
-    } catch {
-      return { allow: false, reason: `lens-block-step-invalid:${lensName}` };
+    const optRoot = step.root;
+    const rootName = optRoot ?? 'main';
+    const beforeBlocks = getRootBlocksByOptRoot(curDoc, optRoot);
+    const afterBlocks = getRootBlocksByOptRoot(nextDoc, optRoot);
+    const selectedBefore = computeSelectedIndices(
+      definition,
+      beforeBlocks,
+      rootName
+    );
+
+    // Unconditional text.mask / filtering check when no explicit block guards exist
+    if (
+      !hasExplicitBlockGuards &&
+      !definition.allowWrite &&
+      (definition.text?.mask !== undefined ||
+        definition.blocks !== undefined ||
+        (typeof definition.projectNodes === 'function' &&
+          projectNodes(beforeBlocks, rootName).length !== beforeBlocks.length))
+    ) {
+      return { allow: false, reason: `lens-filtered-write:${lensName}` };
     }
-  }
-  return null;
-}
 
-export function checkFilteredWriteConfinement(
-  definition: LensDefinition,
-  draft: CommitDraft,
-  lensName: string,
-  projectNodes: (
-    nodes: readonly Descendant[],
-    root?: string
-  ) => readonly Descendant[],
-  hasExplicitBlockGuards = false
-): CommitAdmission | null {
-  const hasContentStep = draft.steps.some(
-    (s) =>
-      s.kind !== 'setSelection' && s.kind !== 'recordOp' && s.kind !== 'setMeta'
-  );
-  if (!hasContentStep) return null;
+    if (step.kind === 'spliceChildren' && step.path.length === 0) {
+      for (let k = 0; k < step.removed.length; k += 1) {
+        const idx = step.index + k;
+        if (selectedBefore && !selectedBefore.has(idx)) {
+          return {
+            allow: false,
+            reason: `lens-hidden-block-write:${lensName}`,
+          };
+        }
+        if (blockHasMaskedText(definition, beforeBlocks[idx])) {
+          return {
+            allow: false,
+            reason: `lens-masked-block-write:${lensName}`,
+          };
+        }
+        if (!safeBlockGuard(effectiveCanRemove, step.removed[k], rootName)) {
+          return {
+            allow: false,
+            reason: `lens-block-remove-denied:${lensName}`,
+          };
+        }
+      }
+      for (const inserted of step.insert) {
+        if (!safeBlockGuard(effectiveCanInsert, inserted, rootName)) {
+          return {
+            allow: false,
+            reason: `lens-block-insert-denied:${lensName}`,
+          };
+        }
+      }
+      curDoc = nextDoc;
+      continue;
+    }
 
-  if (definition.text?.mask !== undefined) {
-    return {
-      allow: false,
-      reason: `lens-filtered-write:${lensName}`,
-    };
-  }
+    const blockIdx = step.path[0];
+    const targetBefore =
+      typeof blockIdx === 'number' ? beforeBlocks[blockIdx] : undefined;
+    const targetAfter =
+      typeof blockIdx === 'number' ? afterBlocks[blockIdx] : undefined;
 
-  if (!hasExplicitBlockGuards && definition.blocks !== undefined) {
-    return {
-      allow: false,
-      reason: `lens-filtered-write:${lensName}`,
-    };
-  }
+    if (
+      selectedBefore &&
+      typeof blockIdx === 'number' &&
+      !selectedBefore.has(blockIdx)
+    ) {
+      return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+    }
+    if (blockHasMaskedText(definition, targetBefore)) {
+      return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+    }
 
-  if (typeof definition.projectNodes === 'function') {
-    const touchedRoots = new Set<string>();
-    for (const step of draft.steps) {
-      for (const root of getStepTargetRoots(step)) {
-        touchedRoots.add(root);
+    if (step.kind === 'joinNodes' && step.path.length === 1) {
+      const prevIdx = blockIdx - 1;
+      const prevBlock = prevIdx >= 0 ? beforeBlocks[prevIdx] : undefined;
+      if (selectedBefore && !selectedBefore.has(prevIdx)) {
+        return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
+      }
+      if (blockHasMaskedText(definition, prevBlock)) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      }
+      if (!safeBlockGuard(effectiveWritable, prevBlock, rootName)) {
+        return { allow: false, reason: `lens-block-not-writable:${lensName}` };
+      }
+      if (!safeBlockGuard(effectiveCanRemove, targetBefore, rootName)) {
+        return { allow: false, reason: `lens-block-remove-denied:${lensName}` };
+      }
+      curDoc = nextDoc;
+      continue;
+    }
+
+    if (!safeBlockGuard(effectiveWritable, targetBefore, rootName)) {
+      return { allow: false, reason: `lens-block-not-writable:${lensName}` };
+    }
+
+    if (step.kind === 'setProps' && step.path.length === 1) {
+      if (!safeBlockGuard(effectiveWritable, targetAfter, rootName)) {
+        return { allow: false, reason: `lens-block-not-writable:${lensName}` };
+      }
+      const selectedAfter = computeSelectedIndices(
+        definition,
+        afterBlocks,
+        rootName
+      );
+      if (selectedAfter && !selectedAfter.has(blockIdx)) {
+        return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
       }
     }
-    if (touchedRoots.size === 0) touchedRoots.add('main');
 
-    for (const root of touchedRoots) {
-      const rawBefore = getRootBlocks(draft.before, root);
-      const projBefore = projectNodes(rawBefore, root);
-      if (
-        projBefore.length !== rawBefore.length ||
-        JSON.stringify(projBefore) !== JSON.stringify(rawBefore)
-      ) {
-        return {
-          allow: false,
-          reason: `lens-filtered-write:${lensName}`,
-        };
-      }
-      const rawAfter = getRootBlocks(draft.after, root);
-      const projAfter = projectNodes(rawAfter, root);
-      if (
-        projAfter.length !== rawAfter.length ||
-        JSON.stringify(projAfter) !== JSON.stringify(rawAfter)
-      ) {
-        return {
-          allow: false,
-          reason: `lens-filtered-write:${lensName}`,
-        };
+    if (step.kind === 'splitNode' && step.path.length === 1) {
+      const rightCreated = afterBlocks[blockIdx + 1];
+      if (!safeBlockGuard(effectiveCanInsert, rightCreated, rootName)) {
+        return { allow: false, reason: `lens-block-insert-denied:${lensName}` };
       }
     }
+
+    curDoc = nextDoc;
   }
-  return null;
+
+  if (definition.allowWrite) {
+    return definition.allowWrite(draft);
+  }
+  return { allow: true };
 }

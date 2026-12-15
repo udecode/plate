@@ -413,17 +413,74 @@ export function assertSafeValueGraph(
   walk(value, 0);
 }
 
-/** Extracts newline-delimited plain text from a list of descendant nodes. */
-export function getPlainText(nodes: readonly Descendant[]): string {
+const projectedNodeOrigins = new WeakMap<object, object>();
+
+/** Records that a projected node clone originated from `rawNode` so NodeKeys stay stable. */
+export function recordProjectedNodeOrigin(
+  projectedNode: object,
+  rawNode: object
+): void {
+  if (projectedNode === rawNode) return;
+  const rootOrigin = projectedNodeOrigins.get(rawNode) ?? rawNode;
+  projectedNodeOrigins.set(projectedNode, rootOrigin);
+}
+
+/** Returns the original raw node recorded for a projected node clone, if any. */
+export function getProjectedNodeOrigin(
+  projectedNode: object
+): object | undefined {
+  return projectedNodeOrigins.get(projectedNode);
+}
+
+const INLINE_TEXT_ELEMENT_TYPES = new Set([
+  'a',
+  'abbr',
+  'badge',
+  'cite',
+  'code',
+  'comment',
+  'comment_anchor',
+  'date',
+  'em',
+  'footnote',
+  'inline_equation',
+  'kbd',
+  'link',
+  'mark',
+  'mention',
+  'span',
+  'strong',
+  'sub',
+  'sup',
+  'tag',
+]);
+
+function getPlainTextInternal(
+  nodes: readonly Descendant[],
+  seen: WeakSet<object>
+): string {
+  const hasInlineSibling = nodes.some(isTextNode);
   let out = '';
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
     if (isTextNode(n)) {
       out += n.text;
     } else if (isElementNode(n)) {
-      if (i > 0 && out.length > 0 && !out.endsWith('\n')) out += '\n';
-      out += getPlainText(n.children);
+      if (seen.has(n)) continue;
+      seen.add(n);
+      const isInlineEl =
+        hasInlineSibling || INLINE_TEXT_ELEMENT_TYPES.has(n.type);
+      if (!isInlineEl && i > 0 && out.length > 0 && !out.endsWith('\n')) {
+        out += '\n';
+      }
+      out += getPlainTextInternal(n.children, seen);
+      seen.delete(n);
     }
   }
   return out;
+}
+
+/** Extracts newline-delimited plain text from a list of descendant nodes. */
+export function getPlainText(nodes: readonly Descendant[]): string {
+  return getPlainTextInternal(nodes, new WeakSet<object>());
 }

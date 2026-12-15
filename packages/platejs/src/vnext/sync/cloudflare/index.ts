@@ -1,6 +1,11 @@
-import { cloneValue, type DocumentValue } from '../../core';
-import { SyncServerRoom, type SyncServerRoomOptions } from '../server';
-import type { WireEnvelopeV4 } from '../wire';
+import { cloneValue, type DocumentValue, sameValue } from '../../core';
+import {
+  type ServerAdmissionResult,
+  type SyncAdmitCallOptions,
+  SyncServerRoom,
+  type SyncServerRoomOptions,
+} from '../server';
+import { validateWireSteps, type WireEnvelopeV4 } from '../wire';
 
 export {
   CloudflareSyncRoomAdapter,
@@ -54,29 +59,10 @@ export interface RoomCheckpoint {
   readonly version: number;
 }
 
-/** Persisted step log entry returned by `sqliteStorage.entries()` (compatible with both `SyncStorage` and `SyncServerRoom.initialLog`). */
-export interface SqliteStorageLogEntry {
-  readonly actorId: string;
-  readonly baseRevision: number;
-  readonly change: Readonly<{
-    actorId: string;
-    clientSeq: number;
-    encryptedPayload?: string;
-    steps: WireEnvelopeV4['steps'];
-    timestamp: number;
-  }>;
-  readonly clientBaseRevision?: number;
-  readonly clientSeq: number;
-  readonly encryptedPayload?: string;
-  readonly entryMeta?: Readonly<Record<string, unknown>>;
-  readonly originalSteps?: WireEnvelopeV4['steps'];
-  readonly revision: number;
-  readonly steps: WireEnvelopeV4['steps'];
-  readonly timestamp: number;
-  /** Sequential document version (1, 2, 3...) matching SyncStorage audit contract. */
+/** Audit log entry returned by `SqliteRoomStorage.entries` (matches SyncStorage contract). */
+export interface SqliteRoomLogEntry {
+  readonly change: WireEnvelopeV4;
   readonly version: number;
-  /** Wire envelope protocol version (4). */
-  readonly wireVersion: 4;
 }
 
 /** Room-isolated SQLite checkpoint and step log persistence for Cloudflare Durable Objects. */
@@ -89,8 +75,8 @@ export interface SqliteRoomStorage {
   readonly entries: (
     roomName: string,
     sinceRevision?: number,
-    throughRevision?: number
-  ) => Promise<readonly SqliteStorageLogEntry[]>;
+    limit?: number
+  ) => Promise<readonly SqliteRoomLogEntry[]>;
   readonly loadCheckpoint: (roomName: string) => Promise<RoomCheckpoint | null>;
   readonly loadStepsSince: (
     roomName: string,
@@ -101,23 +87,6 @@ export interface SqliteRoomStorage {
     roomName: string,
     checkpoint: RoomCheckpoint
   ) => Promise<void>;
-}
-
-/** Hibernatable Durable Object room host returned by `syncRoom()`. */
-export interface SyncRoomHost {
-  readonly attachSocket: (socket: RoomSocket, attachment?: unknown) => void;
-  readonly getRoom: () => SyncServerRoom;
-  readonly load: () => Promise<SyncServerRoom>;
-  readonly roomName: string;
-  readonly saveCheckpoint: () => Promise<RoomCheckpoint>;
-  readonly storage: SqliteRoomStorage;
-}
-
-/** Options accepted by `syncRoom()`. */
-export interface SyncRoomOptions extends SyncServerRoomOptions {
-  readonly initialValue?: DocumentValue;
-  readonly maxCellBytes?: number;
-  readonly roomName?: string;
 }
 
 const MAX_ROOM_NAME_LEN = 256;
@@ -134,8 +103,13 @@ function utf8ByteLength(text: string): number {
     if (code < 0x80) bytes += 1;
     else if (code < 0x8_00) bytes += 2;
     else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      bytes += 4;
-      i += 1;
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
     } else bytes += 3;
   }
   return bytes;
@@ -173,6 +147,56 @@ function assertValidRoomName(roomName: string): void {
   }
 }
 
+function assertValidStoredEnvelope(env: WireEnvelopeV4): void {
+  if (!env || typeof env !== 'object') {
+    throw new TypeError('Invalid WireEnvelopeV4 object');
+  }
+  if (env.version !== 4) {
+    throw new TypeError(
+      `Expected WireEnvelopeV4 version 4, got ${String(env.version)}`
+    );
+  }
+  if (typeof env.actorId !== 'string' || env.actorId.length === 0) {
+    throw new TypeError('WireEnvelopeV4 requires a non-empty actorId');
+  }
+  if (
+    typeof env.revision !== 'number' ||
+    !Number.isSafeInteger(env.revision) ||
+    env.revision <= 0
+  ) {
+    throw new TypeError(
+      `WireEnvelopeV4 requires a positive integer revision, got ${String(env.revision)}`
+    );
+  }
+  if (
+    typeof env.clientSeq !== 'number' ||
+    !Number.isSafeInteger(env.clientSeq) ||
+    env.clientSeq < 0
+  ) {
+    throw new TypeError(
+      'WireEnvelopeV4 requires a non-negative integer clientSeq'
+    );
+  }
+  if (
+    typeof env.baseRevision !== 'number' ||
+    !Number.isSafeInteger(env.baseRevision) ||
+    env.baseRevision < 0
+  ) {
+    throw new TypeError(
+      'WireEnvelopeV4 requires a non-negative integer baseRevision'
+    );
+  }
+  if (typeof env.timestamp !== 'number' || !Number.isFinite(env.timestamp)) {
+    throw new TypeError('WireEnvelopeV4 requires a finite timestamp');
+  }
+  if (env.encryptedPayload === undefined) {
+    if (!Array.isArray(env.steps)) {
+      throw new TypeError('Plaintext WireEnvelopeV4 requires a steps array');
+    }
+    validateWireSteps(env.steps);
+  }
+}
+
 /**
  * Creates a room-isolated Cloudflare Durable Object SQLite storage adapter
  * persisting chunked document checkpoints and immutable ordered WireEnvelopeV4
@@ -184,38 +208,45 @@ export function sqliteStorage(
   options?: { readonly maxCellBytes?: number }
 ): SqliteRoomStorage {
   assertValidRoomName(roomName);
+  if (
+    options?.maxCellBytes !== undefined &&
+    (typeof options.maxCellBytes !== 'number' ||
+      !Number.isFinite(options.maxCellBytes) ||
+      options.maxCellBytes <= 0)
+  ) {
+    throw new RangeError(
+      `Invalid maxCellBytes "${String(options.maxCellBytes)}": expected positive finite number`
+    );
+  }
   const { sql } = storage;
   const maxCellBytes = Math.max(
     1024,
     Math.min(
       DO_SQLITE_PART_BYTES,
-      options?.maxCellBytes ?? DO_SQLITE_PART_BYTES
+      Math.floor(options?.maxCellBytes ?? DO_SQLITE_PART_BYTES)
     )
   );
 
-  let manualTxDepth = 0;
+  let savepointSeq = 0;
   const runAtomic = <T>(fn: () => T): T => {
     if (typeof storage.transactionSync === 'function') {
       return storage.transactionSync(fn);
     }
-    if (manualTxDepth > 0) {
-      return fn();
-    }
-    manualTxDepth += 1;
-    sql.exec('BEGIN');
+    savepointSeq += 1;
+    const sp = `sp_room_${savepointSeq}`;
+    sql.exec(`SAVEPOINT ${sp}`);
     try {
       const result = fn();
-      sql.exec('COMMIT');
+      sql.exec(`RELEASE SAVEPOINT ${sp}`);
       return result;
     } catch (error) {
       try {
-        sql.exec('ROLLBACK');
+        sql.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+        sql.exec(`RELEASE SAVEPOINT ${sp}`);
       } catch {
         // Ignore secondary rollback failure
       }
       throw error;
-    } finally {
-      manualTxDepth -= 1;
     }
   };
 
@@ -276,6 +307,11 @@ export function sqliteStorage(
         revision
       )
       .toArray();
+    if (partRows.length === 0) {
+      throw new Error(
+        `Corrupted chunked step payload for room "${roomName}" revision ${revision}`
+      );
+    }
     return partRows
       .map((p) => (typeof p.data === 'string' ? p.data : ''))
       .join('');
@@ -283,8 +319,7 @@ export function sqliteStorage(
 
   const readStepsSinceSync = (
     targetRoom: string,
-    sinceRevision: number,
-    throughRevision?: number
+    sinceRevision: number
   ): readonly WireEnvelopeV4[] => {
     assertRoomMatch(targetRoom);
     if (
@@ -296,33 +331,13 @@ export function sqliteStorage(
         `Invalid sinceRevision "${String(sinceRevision)}": expected non-negative integer`
       );
     }
-    if (
-      throughRevision !== undefined &&
-      (typeof throughRevision !== 'number' ||
-        !Number.isSafeInteger(throughRevision) ||
-        throughRevision < 0)
-    ) {
-      throw new TypeError(
-        `Invalid throughRevision "${String(throughRevision)}": expected non-negative integer`
-      );
-    }
-    const rows =
-      throughRevision !== undefined
-        ? sql
-            .exec(
-              'SELECT revision, payload FROM room_steps WHERE room_name = ? AND revision > ? AND revision <= ? ORDER BY revision ASC',
-              roomName,
-              sinceRevision,
-              throughRevision
-            )
-            .toArray()
-        : sql
-            .exec(
-              'SELECT revision, payload FROM room_steps WHERE room_name = ? AND revision > ? ORDER BY revision ASC',
-              roomName,
-              sinceRevision
-            )
-            .toArray();
+    const rows = sql
+      .exec(
+        'SELECT revision, payload FROM room_steps WHERE room_name = ? AND revision > ? ORDER BY revision ASC',
+        roomName,
+        sinceRevision
+      )
+      .toArray();
     const out: WireEnvelopeV4[] = [];
     for (const row of rows) {
       if (typeof row.payload === 'string' && typeof row.revision === 'number') {
@@ -333,39 +348,6 @@ export function sqliteStorage(
     return out;
   };
 
-  const toStorageLogEntry = (env: WireEnvelopeV4): SqliteStorageLogEntry => {
-    const rev = env.revision ?? 0;
-    return {
-      actorId: env.actorId,
-      baseRevision: env.baseRevision,
-      change: {
-        actorId: env.actorId,
-        clientSeq: env.clientSeq,
-        ...(env.encryptedPayload !== undefined
-          ? { encryptedPayload: env.encryptedPayload }
-          : {}),
-        steps: env.steps,
-        timestamp: env.timestamp,
-      },
-      ...(env.clientBaseRevision !== undefined
-        ? { clientBaseRevision: env.clientBaseRevision }
-        : {}),
-      clientSeq: env.clientSeq,
-      ...(env.encryptedPayload !== undefined
-        ? { encryptedPayload: env.encryptedPayload }
-        : {}),
-      ...(env.entryMeta !== undefined ? { entryMeta: env.entryMeta } : {}),
-      ...(env.originalSteps !== undefined
-        ? { originalSteps: env.originalSteps }
-        : {}),
-      revision: rev,
-      steps: env.steps,
-      timestamp: env.timestamp,
-      version: rev,
-      wireVersion: 4,
-    };
-  };
-
   return {
     appendSteps: (targetRoom, envelopes) =>
       asAsync(() => {
@@ -374,24 +356,17 @@ export function sqliteStorage(
         runAtomic(() => {
           const maxRows = sql
             .exec(
-              'SELECT MAX(revision) AS max_rev FROM room_steps WHERE room_name = ?',
+              'SELECT COALESCE(MAX(revision), 0) AS max_rev FROM room_steps WHERE room_name = ?',
               roomName
             )
             .toArray();
-          let maxRev =
-            typeof maxRows[0]?.max_rev === 'number' ? maxRows[0].max_rev : 0;
+          let expectedNextRev =
+            (typeof maxRows[0]?.max_rev === 'number' ? maxRows[0].max_rev : 0) +
+            1;
 
           for (const env of envelopes) {
-            const rev = env.revision;
-            if (
-              typeof rev !== 'number' ||
-              !Number.isSafeInteger(rev) ||
-              rev <= 0
-            ) {
-              throw new TypeError(
-                `WireEnvelopeV4 requires a positive integer revision, got ${String(rev)}`
-              );
-            }
+            assertValidStoredEnvelope(env);
+            const rev = env.revision as number;
             const serialized = JSON.stringify(env);
             const existingRows = sql
               .exec(
@@ -403,10 +378,16 @@ export function sqliteStorage(
             const existing = existingRows[0];
             if (existing && typeof existing.payload === 'string') {
               const existingPayload = readStepPayload(rev, existing.payload);
+              let existingObj: unknown;
+              try {
+                existingObj = JSON.parse(existingPayload);
+              } catch {
+                existingObj = null;
+              }
               if (
                 existing.actor_id === env.actorId &&
                 existing.client_seq === env.clientSeq &&
-                existingPayload === serialized
+                sameValue(existingObj, env)
               ) {
                 continue;
               }
@@ -414,12 +395,12 @@ export function sqliteStorage(
                 `Revision conflict: immutable revision ${rev} already committed in room "${roomName}"`
               );
             }
-
-            if (maxRev > 0 && rev !== maxRev + 1) {
+            if (rev !== expectedNextRev) {
               throw new Error(
-                `Non-monotonic revision ${rev}: expected ${maxRev + 1} in room "${roomName}"`
+                `Non-monotonic revision ${rev} in room "${roomName}": expected ${expectedNextRev}`
               );
             }
+            expectedNextRev += 1;
 
             const byteLength = utf8ByteLength(serialized);
             if (byteLength <= maxCellBytes) {
@@ -453,7 +434,6 @@ export function sqliteStorage(
                 );
               }
             }
-            maxRev = rev;
           }
         });
       }),
@@ -475,12 +455,18 @@ export function sqliteStorage(
         });
       }),
 
-    entries: (targetRoom, sinceRevision, throughRevision) =>
-      asAsync(() =>
-        readStepsSinceSync(targetRoom, sinceRevision ?? 0, throughRevision).map(
-          toStorageLogEntry
-        )
-      ),
+    entries: (targetRoom, sinceRevision, limit) =>
+      asAsync(() => {
+        const steps = readStepsSinceSync(targetRoom, sinceRevision ?? 0);
+        const sliced =
+          limit !== undefined && Number.isFinite(limit) && limit >= 0
+            ? steps.slice(0, Math.floor(limit))
+            : steps;
+        return sliced.map((env) => ({
+          change: env,
+          version: env.revision ?? 0,
+        }));
+      }),
 
     loadCheckpoint: (targetRoom) =>
       asAsync(() => {
@@ -508,7 +494,11 @@ export function sqliteStorage(
               row.version
             )
             .toArray();
-          if (partRows.length === 0) return null;
+          if (partRows.length === 0) {
+            throw new Error(
+              `Corrupted chunked checkpoint payload for room "${roomName}" version ${row.version}`
+            );
+          }
           rawPayload = partRows
             .map((p) => (typeof p.data === 'string' ? p.data : ''))
             .join('');
@@ -544,17 +534,17 @@ export function sqliteStorage(
           : Date.now();
         const byteLength = utf8ByteLength(serialized);
         runAtomic(() => {
-          const existingRows = sql
+          const sameRows = sql
             .exec(
               'SELECT payload FROM room_checkpoints WHERE room_name = ? AND version = ? LIMIT 1',
               roomName,
               checkpoint.version
             )
             .toArray();
-          const existingRow = existingRows[0];
-          if (existingRow && typeof existingRow.payload === 'string') {
-            let existingPayload = existingRow.payload;
-            if (existingPayload === CHUNKED_PAYLOAD_SENTINEL) {
+          const existingSame = sameRows[0];
+          if (existingSame && typeof existingSame.payload === 'string') {
+            let existingRaw = existingSame.payload;
+            if (existingRaw === CHUNKED_PAYLOAD_SENTINEL) {
               const partRows = sql
                 .exec(
                   'SELECT data FROM room_checkpoint_parts WHERE room_name = ? AND version = ? ORDER BY part_idx ASC',
@@ -562,20 +552,36 @@ export function sqliteStorage(
                   checkpoint.version
                 )
                 .toArray();
-              existingPayload = partRows
+              existingRaw = partRows
                 .map((p) => (typeof p.data === 'string' ? p.data : ''))
                 .join('');
             }
-            if (existingPayload === serialized) {
+            let existingDoc: unknown;
+            try {
+              existingDoc = JSON.parse(existingRaw);
+            } catch {
+              existingDoc = null;
+            }
+            if (sameValue(existingDoc, checkpoint.document)) {
               return;
             }
             throw new Error(
-              `Checkpoint conflict: version ${checkpoint.version} already exists in room "${roomName}"`
+              `Checkpoint conflict: version ${checkpoint.version} already persisted in room "${roomName}"`
             );
           }
 
+          const latestRows = sql
+            .exec(
+              'SELECT MAX(version) AS max_ver FROM room_checkpoints WHERE room_name = ?',
+              roomName
+            )
+            .toArray();
+          const maxVer = latestRows[0]?.max_ver;
+          if (typeof maxVer === 'number' && maxVer > checkpoint.version) {
+            return;
+          }
           sql.exec(
-            'DELETE FROM room_checkpoint_parts WHERE room_name = ? AND version < ?',
+            'DELETE FROM room_checkpoint_parts WHERE room_name = ? AND version <= ?',
             roomName,
             checkpoint.version
           );
@@ -586,7 +592,7 @@ export function sqliteStorage(
           );
           if (byteLength <= maxCellBytes) {
             sql.exec(
-              'INSERT INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
+              'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
               roomName,
               checkpoint.version,
               at,
@@ -594,7 +600,7 @@ export function sqliteStorage(
             );
           } else {
             sql.exec(
-              'INSERT INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
+              'INSERT OR REPLACE INTO room_checkpoints (room_name, version, at, payload) VALUES (?, ?, ?, ?)',
               roomName,
               checkpoint.version,
               at,
@@ -616,57 +622,92 @@ export function sqliteStorage(
   };
 }
 
-/**
- * Creates a hibernatable Cloudflare Durable Object sync room host combining
- * `sqliteStorage` and `SyncServerRoom`.
- */
-export function syncRoom(
-  state: RoomState,
-  options: SyncRoomOptions = {}
-): SyncRoomHost {
-  const roomName = options.roomName ?? options.room ?? state.id.name ?? 'room';
-  const storage = sqliteStorage(roomName, state.storage, {
-    maxCellBytes: options.maxCellBytes,
-  });
-  let room = new SyncServerRoom(options.initialValue ?? { children: [] }, {
-    ...options,
-    room: roomName,
-  });
+/** Options accepted by `syncRoom` for a Cloudflare Durable Object room controller. */
+export interface SyncRoomOptions extends SyncServerRoomOptions {
+  readonly initialDocument?: DocumentValue;
+  readonly roomName?: string;
+  readonly state: RoomState;
+  readonly storage?: SqliteRoomStorage;
+}
+
+/** Durable Object room facade binding `SyncServerRoom` to `sqliteStorage`. */
+export interface SyncRoomHandle {
+  readonly admit: (
+    envelope: WireEnvelopeV4,
+    options?: SyncAdmitCallOptions
+  ) => Promise<ServerAdmissionResult>;
+  readonly getSnapshot: (
+    options?: SyncAdmitCallOptions
+  ) => Promise<{ readonly revision: number; readonly value: DocumentValue }>;
+  readonly roomName: string;
+  readonly saveCheckpoint: () => Promise<void>;
+  readonly storage: SqliteRoomStorage;
+}
+
+/** Creates a Cloudflare Durable Object sync room backed by `SyncServerRoom` and `sqliteStorage`. */
+export function syncRoom(options: SyncRoomOptions): SyncRoomHandle {
+  const roomName = options.roomName ?? options.state.id.name ?? '';
+  assertValidRoomName(roomName);
+  const store =
+    options.storage ?? sqliteStorage(roomName, options.state.storage);
+  const fallback: DocumentValue = options.initialDocument ?? { children: [] };
+  let room: SyncServerRoom | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
+    const task = queue.then(fn);
+    queue = task.then(
+      () => undefined,
+      () => undefined
+    );
+    return task;
+  };
+
+  const ensureLoaded = async (): Promise<SyncServerRoom> => {
+    if (room) return room;
+    const cp = await store.loadCheckpoint(roomName);
+    const tail = await store.loadStepsSince(roomName, cp?.version ?? 0);
+    room = new SyncServerRoom(cp?.document ?? fallback, {
+      ...options,
+      initialLog: tail,
+      initialRevision: cp?.version ?? 0,
+      room: roomName,
+    });
+    return room;
+  };
 
   return {
-    attachSocket: (socket, attachment) => {
-      state.acceptWebSocket(socket);
-      if (attachment !== undefined) {
-        socket.serializeAttachment(attachment);
-      }
-    },
-    getRoom: () => room,
-    load: async () => {
-      const cp = await storage.loadCheckpoint(roomName);
-      const baseRev = cp?.version ?? 0;
-      const tail = await storage.loadStepsSince(roomName, baseRev);
-      room = new SyncServerRoom(
-        cp?.document ?? options.initialValue ?? { children: [] },
-        {
-          ...options,
-          initialLog: tail,
-          initialRevision: baseRev,
-          room: roomName,
+    admit: (envelope, callOptions) =>
+      enqueue(async () => {
+        const active = await ensureLoaded();
+        const prevRev = active.getRevision();
+        const res = await active.admitAsync(envelope, callOptions);
+        if (res.accepted && res.committed && active.getRevision() !== prevRev) {
+          try {
+            await store.appendSteps(roomName, [res.committed]);
+          } catch (error) {
+            room = null;
+            throw error;
+          }
         }
-      );
-      return room;
-    },
+        return res;
+      }),
+    getSnapshot: (callOptions) =>
+      enqueue(async () => {
+        const active = await ensureLoaded();
+        return active.getSnapshot(callOptions);
+      }),
     roomName,
-    saveCheckpoint: async () => {
-      const persisted = room.getPersistedState();
-      const cp: RoomCheckpoint = {
-        at: Date.now(),
-        document: persisted.value,
-        version: persisted.revision,
-      };
-      await storage.saveCheckpoint(roomName, cp);
-      return cp;
-    },
-    storage,
+    saveCheckpoint: () =>
+      enqueue(async () => {
+        const active = await ensureLoaded();
+        const snap = active.getSnapshot();
+        await store.saveCheckpoint(roomName, {
+          at: Date.now(),
+          document: snap.value,
+          version: snap.revision,
+        });
+      }),
+    storage: store,
   };
 }

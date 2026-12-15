@@ -1,10 +1,11 @@
-import { type DocumentValue, getPlainText, isSafeObjectKey } from '../core';
+import { isSafeObjectKey } from '../core';
 import type { SensitivityLabel } from '../core/sensitivity';
 
 /** Branded validated workspace document identifier. */
 export type DocId = string & { readonly __docId: unique symbol };
 
-const DOC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const DOC_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
+const MAX_FILTER_DEPTH = 32;
 
 /** Returns true when `value` is a safe, non-empty workspace document identifier. */
 export function isValidDocId(value: unknown): value is DocId {
@@ -78,78 +79,6 @@ export type WorkspaceShapeOp =
       seq: number;
     }>;
 
-/** Partial summary input produced by a document projection callback. */
-export type DocSummaryInput = Partial<DocSummary>;
-
-/** Projection specification extracting a `DocSummary` from a `DocumentValue`. */
-export interface DocProjectionSpec {
-  readonly project: (doc: DocumentValue, docId: DocId) => DocSummaryInput;
-}
-
-/** Creates the default Plate document-to-summary projection for workspace servers. */
-export function createPlateDocProjection(): DocProjectionSpec {
-  return {
-    project: (doc, docId) => {
-      const meta = doc.meta ?? {};
-      const bodyText = getPlainText(doc.children);
-      let title = typeof meta.title === 'string' ? meta.title : '';
-      if (!title) {
-        const firstLine = bodyText.split('\n')[0]?.trim() ?? '';
-        title = firstLine.slice(0, 120);
-      }
-      const properties: Record<string, unknown> = {};
-      for (const key of Object.keys(meta)) {
-        if (!isSafeObjectKey(key)) continue;
-        properties[key] = meta[key];
-      }
-      const aliases = Array.isArray(meta.aliases)
-        ? meta.aliases.filter((v): v is string => typeof v === 'string')
-        : undefined;
-      const tags = Array.isArray(meta.tags)
-        ? meta.tags.filter((v): v is string => typeof v === 'string')
-        : undefined;
-      return {
-        ...(aliases ? { aliases } : {}),
-        bodyText,
-        docId,
-        id: docId,
-        properties,
-        ...(tags ? { tags } : {}),
-        title,
-      };
-    },
-  };
-}
-
-/** Create entry inside a structured `workspace-submit` payload. */
-export interface WorkspaceSubmitCreateEntry {
-  readonly docId?: DocId;
-  readonly document?: DocumentValue;
-  readonly initialValue?: DocumentValue;
-  readonly properties?: Readonly<Record<string, unknown>>;
-  readonly title?: string;
-}
-
-/** Update entry inside a structured `workspace-submit` payload. */
-export interface WorkspaceSubmitDocEntry {
-  readonly baseVersion?: number;
-  readonly docId: DocId;
-  readonly document?: DocumentValue;
-  readonly properties?: Readonly<Record<string, unknown>>;
-  readonly title?: string;
-  readonly value?: DocumentValue;
-}
-
-/** Receipt returned inside `workspace-receipt` server wire frames. */
-export interface WorkspaceSubmitReceipt {
-  readonly accepted: readonly DocId[];
-  readonly grantGeneration: number;
-  readonly reason?: string;
-  readonly rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
-  readonly status?: 'committed' | 'refused';
-  readonly txid?: string;
-}
-
 /** Wire message sent from a workspace client over a multiplexed WebSocket. */
 export type WorkspaceWireClientMessage =
   | Readonly<{
@@ -180,13 +109,8 @@ export type WorkspaceWireClientMessage =
       type: 'doc-close';
     }>
   | Readonly<{
-      creates?: readonly WorkspaceSubmitCreateEntry[];
-      deletes?: readonly DocId[];
-      docs?: readonly WorkspaceSubmitDocEntry[];
-      grantGeneration?: number;
       payload?: unknown;
       requestId?: string;
-      txid?: string;
       type: 'workspace-submit';
       writes?: ReadonlyArray<
         | Readonly<{
@@ -230,16 +154,10 @@ export type WorkspaceWireServerMessage =
     }>
   | Readonly<{
       grantGeneration: number;
-      ops: readonly WorkspaceShapeOp[];
-      subscriptionId: string;
-      type: 'shape-data';
-    }>
-  | Readonly<{
-      grantGeneration: number;
       handle: string;
       kind: 'up-to-date';
       offset: number;
-      subscriptionId: string;
+      subscriptionId?: string;
       type: 'shape-control';
     }>
   | Readonly<{
@@ -247,14 +165,17 @@ export type WorkspaceWireServerMessage =
       handle: string;
       kind: 'must-refetch';
       reason: 'acl-changed' | 'compacted' | 'shape-changed';
-      subscriptionId: string;
+      subscriptionId?: string;
       type: 'shape-control';
     }>
   | Readonly<{
-      access?: 'edit' | 'none' | 'read' | 'suggest';
+      ops: readonly WorkspaceShapeOp[];
+      subscriptionId?: string;
+      type: 'shape-data';
+    }>
+  | Readonly<{
       docId: DocId;
       document?: unknown;
-      projected?: boolean;
       requestId?: string;
       summary: DocSummary;
       type: 'doc-snapshot';
@@ -267,7 +188,11 @@ export type WorkspaceWireServerMessage =
     }>
   | Readonly<{
       ok: boolean;
-      receipt: WorkspaceSubmitReceipt;
+      receipt: Readonly<{
+        accepted: readonly DocId[];
+        grantGeneration: number;
+        rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
+      }>;
       requestId?: string;
       type: 'workspace-receipt';
     }>
@@ -312,70 +237,103 @@ export function readSummaryField(summary: DocSummary, field: string): unknown {
   return undefined;
 }
 
-/** Evaluates a ShapeFilter against a DocSummary in memory (matches SQL compiler semantics). */
-export function evaluateShapeFilter(
+function isComparableScalar(v: unknown): v is number | string {
+  return (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'string';
+}
+
+function evaluateShapeFilterDepth(
   summary: DocSummary,
-  filter: ShapeFilter | undefined
+  filter: ShapeFilter | undefined,
+  depth: number
 ): boolean {
-  if (!filter) return true;
+  if (filter === undefined) return true;
+  if (depth > MAX_FILTER_DEPTH) return false;
+  if (!filter || typeof filter !== 'object' || Array.isArray(filter)) {
+    return false;
+  }
   switch (filter.op) {
     case 'and': {
-      return filter.filters.every((f) => evaluateShapeFilter(summary, f));
+      if (!Array.isArray(filter.filters)) return false;
+      return filter.filters.every((f) =>
+        evaluateShapeFilterDepth(summary, f, depth + 1)
+      );
     }
     case 'or': {
-      return filter.filters.some((f) => evaluateShapeFilter(summary, f));
+      if (!Array.isArray(filter.filters)) return false;
+      return filter.filters.some((f) =>
+        evaluateShapeFilterDepth(summary, f, depth + 1)
+      );
     }
     case 'not': {
-      return !evaluateShapeFilter(summary, filter.filter);
+      if (!filter.filter || typeof filter.filter !== 'object') return false;
+      return !evaluateShapeFilterDepth(summary, filter.filter, depth + 1);
     }
     case 'exists': {
+      if (typeof filter.field !== 'string') return false;
       const val = readSummaryField(summary, filter.field);
-      const present = val !== undefined && val !== null;
+      const present =
+        filter.field === 'tags' || filter.field === 'aliases'
+          ? Array.isArray(val) && val.length > 0
+          : val !== undefined && val !== null;
       return filter.value === false ? !present : present;
     }
     case 'eq': {
-      return readSummaryField(summary, filter.field) === filter.value;
+      if (typeof filter.field !== 'string') return false;
+      const val = readSummaryField(summary, filter.field);
+      if (filter.value === null || filter.value === undefined) {
+        return val === null || val === undefined;
+      }
+      if (typeof filter.value === 'number' && !Number.isFinite(filter.value)) {
+        return false;
+      }
+      return val === filter.value;
     }
     case 'neq': {
-      return readSummaryField(summary, filter.field) !== filter.value;
-    }
-    case 'gt': {
+      if (typeof filter.field !== 'string') return false;
       const val = readSummaryField(summary, filter.field);
-      return (
-        typeof val === typeof filter.value &&
-        (typeof val === 'number' || typeof val === 'string') &&
-        val > (filter.value as number | string)
-      );
+      if (filter.value === null || filter.value === undefined) {
+        return val !== null && val !== undefined;
+      }
+      if (typeof filter.value === 'number' && !Number.isFinite(filter.value)) {
+        return true;
+      }
+      return val !== filter.value;
     }
-    case 'gte': {
-      const val = readSummaryField(summary, filter.field);
-      return (
-        typeof val === typeof filter.value &&
-        (typeof val === 'number' || typeof val === 'string') &&
-        val >= (filter.value as number | string)
-      );
-    }
-    case 'lt': {
-      const val = readSummaryField(summary, filter.field);
-      return (
-        typeof val === typeof filter.value &&
-        (typeof val === 'number' || typeof val === 'string') &&
-        val < (filter.value as number | string)
-      );
-    }
+    case 'gt':
+    case 'gte':
+    case 'lt':
     case 'lte': {
+      if (typeof filter.field !== 'string') return false;
+      if (!isComparableScalar(filter.value)) return false;
       const val = readSummaryField(summary, filter.field);
-      return (
-        typeof val === typeof filter.value &&
-        (typeof val === 'number' || typeof val === 'string') &&
-        val <= (filter.value as number | string)
-      );
+      if (!isComparableScalar(val) || typeof val !== typeof filter.value) {
+        return false;
+      }
+      if (filter.op === 'gt') return val > filter.value;
+      if (filter.op === 'gte') return val >= filter.value;
+      if (filter.op === 'lt') return val < filter.value;
+      return val <= filter.value;
     }
     case 'in': {
+      if (typeof filter.field !== 'string' || !Array.isArray(filter.values)) {
+        return false;
+      }
       const val = readSummaryField(summary, filter.field);
-      return filter.values.includes(val);
+      for (const candidate of filter.values) {
+        if (candidate === null || candidate === undefined) {
+          if (val === null || val === undefined) return true;
+        } else if (
+          !(typeof candidate === 'number' && !Number.isFinite(candidate)) &&
+          val === candidate
+        ) {
+          return true;
+        }
+      }
+      return false;
     }
     case 'contains': {
+      if (typeof filter.field !== 'string') return false;
+      if (filter.value === null || filter.value === undefined) return false;
       const val = readSummaryField(summary, filter.field);
       if (Array.isArray(val)) return val.includes(filter.value);
       if (typeof val === 'string' && typeof filter.value === 'string') {
@@ -387,4 +345,12 @@ export function evaluateShapeFilter(
       return false;
     }
   }
+}
+
+/** Evaluates a ShapeFilter against a DocSummary in memory (matches SQL compiler semantics). */
+export function evaluateShapeFilter(
+  summary: DocSummary,
+  filter: ShapeFilter | undefined
+): boolean {
+  return evaluateShapeFilterDepth(summary, filter, 0);
 }

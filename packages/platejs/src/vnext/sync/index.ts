@@ -7,12 +7,14 @@ import {
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
+  type InternalSession,
   invertSteps,
   pathEquals,
   sameValue,
   type Step,
   SyncPolicyPort,
 } from '../core';
+import { runWithTrustedRemote } from '../core/trusted-remote';
 import { transformStepLists } from './ot';
 import {
   type E2EECipher,
@@ -73,10 +75,15 @@ export interface SyncControllerApi {
   readonly getPendingOutbound: () => readonly WireEnvelopeV4[];
   readonly getPersistedState: () => PersistedClientSyncState;
   readonly getRevision: () => number;
+  readonly receiveRemote: (
+    envelope: WireEnvelopeV4,
+    cipher?: E2EECipher
+  ) => Commit | null;
   readonly selectiveUndoForActor: (actorId: string) => boolean;
 }
 
 export const SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.sync');
+const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {};
 
 let nextDefaultActorCounter = 0;
 const DEFAULT_CLIENT_MAX_LOG_SIZE = 5000;
@@ -186,7 +193,6 @@ export function createSyncCapability(
 
       host.registerPort(SyncPolicyPort, {
         getRevision: () => state.revision,
-        isApplyingTrustedRemote: () => activeRemoteApply !== null,
         isReadOnly: () => state.readOnly,
       });
 
@@ -451,10 +457,12 @@ export function createSyncCapability(
         const gate = { applySyncState };
         activeRemoteApply = gate;
         try {
-          return host.applySteps(effectiveSteps, {
-            origin: 'sync:remote',
-            save: false,
-          });
+          return runWithTrustedRemote(host, () =>
+            host.applySteps(effectiveSteps, {
+              origin: 'sync:remote',
+              save: false,
+            })
+          );
         } finally {
           if (activeRemoteApply === gate) {
             activeRemoteApply = null;
@@ -555,6 +563,8 @@ export function createSyncCapability(
           ...(undoneKeys.size > 0 ? { undoneKeys: [...undoneKeys] } : {}),
         }),
         getRevision: () => state.revision,
+        receiveRemote: (envelope, cipher) =>
+          api.applyRemoteEnvelope(envelope, cipher),
         selectiveUndoForActor: (targetActorId) => {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const entry = state.committedLog[i];
@@ -605,15 +615,7 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           const isTrustedRemote =
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
-          const isLocalAuthoredRemap =
-            draft.meta.origin === 'authored:remap-remote' &&
-            draft.steps.every(
-              (s) =>
-                s.kind === 'recordOp' &&
-                (s.collection === 'suggestions' ||
-                  s.collection === 'authored-events')
-            );
-          if (state.readOnly && !isTrustedRemote && !isLocalAuthoredRemap) {
+          if (state.readOnly && !isTrustedRemote) {
             return { allow: false, reason: 'sync-read-only' };
           }
           return { allow: true };
@@ -663,13 +665,8 @@ export function createSyncCapability(
           if (
             (draft.meta.origin === 'sync:remote' &&
               activeRemoteApply !== null) ||
-            (draft.meta.origin === 'authored:remap-remote' &&
-              draft.steps.every(
-                (s) =>
-                  s.kind === 'recordOp' &&
-                  (s.collection === 'suggestions' ||
-                    s.collection === 'authored-events')
-              ))
+            draft.meta.origin === 'authored:remap' ||
+            draft.meta.origin === 'read:invalidate'
           ) {
             return;
           }
@@ -694,8 +691,35 @@ export function createSyncCapability(
   };
 }
 
-export const SyncPlugin = definePlugin<'sync', SyncPluginOptions>({
+export const SyncPlugin = definePlugin({
+  api: ({ editor }) => {
+    const getCtrl = (): SyncControllerApi | undefined =>
+      (editor.getSession() as InternalSession).capabilityInstances.get(
+        SYNC_CAPABILITY_ID
+      )?.api as SyncControllerApi | undefined;
+    return {
+      acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
+        getCtrl()?.acknowledgeServerEnvelope(envelope);
+      },
+      applyRemoteEnvelope: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
+        getCtrl()?.applyRemoteEnvelope(envelope, cipher) ?? null,
+      flushOutbound: (): readonly WireEnvelopeV4[] =>
+        getCtrl()?.flushOutbound() ?? [],
+      getActorId: (): string => getCtrl()?.getActorId() ?? '',
+      getCommittedLog: (): readonly WireEnvelopeV4[] =>
+        getCtrl()?.getCommittedLog() ?? [],
+      getPendingOutbound: (): readonly WireEnvelopeV4[] =>
+        getCtrl()?.getPendingOutbound() ?? [],
+      getPersistedState: (): PersistedClientSyncState | null =>
+        getCtrl()?.getPersistedState() ?? null,
+      getRevision: (): number => getCtrl()?.getRevision() ?? 0,
+      receiveRemote: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
+        getCtrl()?.receiveRemote(envelope, cipher) ?? null,
+      selectiveUndoForActor: (actorId: string): boolean =>
+        getCtrl()?.selectiveUndoForActor(actorId) ?? false,
+    };
+  },
   capabilities: (options) => [createSyncCapability(options)],
   key: 'sync',
-  options: {},
+  options: DEFAULT_SYNC_OPTIONS,
 });

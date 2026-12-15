@@ -820,7 +820,15 @@ export function applyStep(
           ...node,
           text: node.text.slice(0, step.position),
         };
-        const rightProps = cloneValue(step.props);
+        const rightProps = cloneValue(step.props) as Record<string, unknown>;
+        if (
+          Object.hasOwn(rightProps, 'type') ||
+          Object.hasOwn(rightProps, 'children')
+        ) {
+          throw new Error(
+            'Invalid splitNode props on TextNode: "type" and "children" are forbidden'
+          );
+        }
         const right: TextNode = {
           ...rightProps,
           text: node.text.slice(step.position),
@@ -940,6 +948,9 @@ export function applyStep(
     }
 
     case 'rootOp': {
+      if (step.root === 'main') {
+        throw new Error('Reserved root name "main" is forbidden in rootOp');
+      }
       if (step.op === 'delete') {
         if (
           step.root === '__proto__' ||

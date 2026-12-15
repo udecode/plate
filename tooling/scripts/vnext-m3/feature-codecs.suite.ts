@@ -112,6 +112,24 @@ export const featureCodecsTests: SuiteCases = [
           imgNode.alt === 'Logo',
         `Markdown image failed round-trip: ${JSON.stringify(para.children)}`
       );
+
+      // Backslash-escaped bracket MUST NOT allow URL-hijack and pathological bracket input stays linear
+      const escImg = mdMod.deserializeMarkdown(
+        '![a\\]b](https://safe.test)'
+      )[0] as ElementNode;
+      const escImgNode = escImg.children[0] as ElementNode;
+      assert(
+        escImgNode.type === 'img' &&
+          escImgNode.alt === 'a]b' &&
+          escImgNode.url === 'https://safe.test',
+        `Escaped bracket image failed: ${JSON.stringify(escImg)}`
+      );
+      const t0 = performance.now();
+      mdMod.deserializeMarkdown(`${'![a'.repeat(15_000)}]`);
+      assert(
+        performance.now() - t0 < 500,
+        'Pathological bracket Markdown input triggered quadratic blowup'
+      );
     },
   ],
   [
@@ -207,11 +225,12 @@ export const featureCodecsTests: SuiteCases = [
         `DOCX XML output invalid: ${xml.slice(0, 500)}`
       );
 
-      const wordHtml = `<!--[if gte mso 9]><xml><w:WordDocument/></xml><![endif]--><p>From Word</p><script>alert(1)</script><p><a href="${JS_XSS_URL}">Bad</a></p>`;
+      const wordHtml = `<!--[if gte mso 9]><xml><w:WordDocument/></xml><![endif]--><!--[if !mso]><!--><p>Revealed Content</p><!--<![endif]--><p>From Word</p><script>alert(1)</script><p><a href="${JS_XSS_URL}">Bad</a></p>`;
       const imported = docxMod.importDocxHtml(wordHtml);
       const importedText = textOf({ children: imported });
       assert(
         imported.length >= 1 &&
+          importedText.includes('Revealed Content') &&
           importedText.includes('From Word') &&
           !importedText.includes('WordDocument') &&
           !htmlMod

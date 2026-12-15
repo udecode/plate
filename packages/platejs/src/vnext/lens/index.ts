@@ -9,8 +9,8 @@ import {
   HOOK_PROJECT_READ,
   isSafeObjectKey,
   type ReadView,
-  SyncPolicyPort,
 } from '../core';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
 import {
   createRegexMaskFn,
   maskInlineLeavesInNodes,
@@ -24,11 +24,8 @@ import type {
   RecordLensSpec,
 } from './types';
 import {
-  checkBlocksWriteAdmission,
-  checkFilteredWriteConfinement,
-  checkRecordsWriteAdmission,
-  checkRootsWriteAdmission,
-  checkStateFieldsWriteAdmission,
+  computeSelectedIndices,
+  evaluateLensWriteAdmission,
   isRootAllowed,
 } from './write-check';
 
@@ -65,33 +62,38 @@ export function defineRecordLens(
   });
 }
 
+function buildRecordSetMap(
+  definition: LensDefinition
+): Map<string, RecordLensHandle> {
+  const setMap = new Map<string, RecordLensHandle>();
+  if (
+    definition.records &&
+    typeof definition.records === 'object' &&
+    definition.records.sets
+  ) {
+    for (const handle of definition.records.sets) {
+      if (setMap.has(handle.collection)) {
+        throw new TypeError(
+          `Duplicate record lens set for collection "${handle.collection}"`
+        );
+      }
+      setMap.set(handle.collection, handle);
+    }
+  }
+  return setMap;
+}
+
 function projectNodesWithDef(
   definition: LensDefinition,
   nodes: readonly Descendant[],
   root = 'main'
 ): readonly Descendant[] {
   let out = nodes;
-  if (typeof definition.blocks === 'function') {
-    out = out.filter((b) =>
-      (definition.blocks as (block: Descendant) => boolean)(b)
-    );
-  } else if (
-    definition.blocks &&
-    typeof definition.blocks.select === 'function'
-  ) {
-    const indices = definition.blocks.select(out, { root });
+  const selected = computeSelectedIndices(definition, out, root);
+  if (selected !== null) {
     const picked: Descendant[] = [];
-    const seen = new Set<number>();
-    for (const idx of indices) {
-      if (
-        Number.isInteger(idx) &&
-        idx >= 0 &&
-        idx < out.length &&
-        !seen.has(idx)
-      ) {
-        seen.add(idx);
-        picked.push(out[idx]);
-      }
+    for (const idx of selected) {
+      picked.push(out[idx]);
     }
     out = picked;
   }
@@ -110,6 +112,7 @@ function projectNodesWithDef(
 
 function projectRecordsWithDef(
   definition: LensDefinition,
+  setMap: ReadonlyMap<string, RecordLensHandle>,
   records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
 ): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
   let cur = records;
@@ -126,7 +129,13 @@ function projectRecordsWithDef(
       let anyKept = false;
       for (const id of Object.keys(srcCol)) {
         if (!isSafeObjectKey(id)) continue;
-        if (pred(col, id, srcCol[id])) {
+        let ok = false;
+        try {
+          ok = Boolean(pred(col, id, srcCol[id]));
+        } catch {
+          ok = false;
+        }
+        if (ok) {
           dstCol[id] = srcCol[id];
           anyKept = true;
         }
@@ -135,12 +144,7 @@ function projectRecordsWithDef(
     }
     cur = filtered;
   } else if (definition.records && typeof definition.records === 'object') {
-    const spec = definition.records;
-    const setMap = new Map<string, RecordLensHandle>();
-    for (const handle of spec.sets ?? []) {
-      setMap.set(handle.collection, handle);
-    }
-    const defaultAccess = spec.defaultAccess ?? 'deny';
+    const defaultAccess = definition.records.defaultAccess ?? 'deny';
     const filtered = Object.create(null) as Record<
       string,
       Record<string, unknown>
@@ -155,7 +159,15 @@ function projectRecordsWithDef(
       for (const id of Object.keys(srcCol)) {
         if (!isSafeObjectKey(id)) continue;
         let rec = srcCol[id];
-        if (handle?.spec.where && !handle.spec.where(rec, id)) continue;
+        if (handle?.spec.where) {
+          let keep = false;
+          try {
+            keep = Boolean(handle.spec.where(rec, id));
+          } catch {
+            keep = false;
+          }
+          if (!keep) continue;
+        }
         if (handle?.spec.project) {
           rec = handle.spec.project(rec, id);
         } else if (
@@ -217,6 +229,7 @@ export function defineLens(definition: LensDefinition): EditorLens {
   const uid = nextLensUid;
   nextLensUid += 1;
   const lensName = definition.name ?? `lens_${uid}`;
+  const setMap = buildRecordSetMap(definition);
   const blocksSpec =
     typeof definition.blocks === 'object' && definition.blocks !== null
       ? definition.blocks
@@ -226,13 +239,15 @@ export function defineLens(definition: LensDefinition): EditorLens {
     blocksSpec &&
     (blocksSpec.writable || blocksSpec.canInsert || blocksSpec.canRemove)
   );
-  const isReadOnly = definition.readOnly === true || blocksReadOnly;
+  // Global readOnly only when explicitly requested (blocks.readOnly scopes to block/root content steps only).
+  const isReadOnly = definition.readOnly === true;
   const isFiltering =
     definition.blocks !== undefined ||
     typeof definition.projectNodes === 'function' ||
     definition.text?.mask !== undefined;
 
   const hasStructuredPolicy =
+    blocksReadOnly ||
     definition.records !== undefined ||
     definition.roots !== undefined ||
     hasExplicitBlockGuards ||
@@ -245,48 +260,22 @@ export function defineLens(definition: LensDefinition): EditorLens {
   const effectiveAllowWrite:
     | ((draft: CommitDraft) => CommitAdmission)
     | undefined = isReadOnly
-    ? () => ({ allow: false, reason: `lens-read-only:${lensName}` })
-    : definition.allowWrite || isFiltering || hasStructuredPolicy
-      ? (draft) => {
-          const rootDenied = checkRootsWriteAdmission(
-            definition,
-            draft,
-            lensName
-          );
-          if (rootDenied) return rootDenied;
-          const recordDenied = checkRecordsWriteAdmission(
-            definition,
-            draft,
-            lensName
-          );
-          if (recordDenied) return recordDenied;
-          const stateFieldDenied = checkStateFieldsWriteAdmission(
-            definition,
-            draft,
-            lensName
-          );
-          if (stateFieldDenied) return stateFieldDenied;
-          const blockDenied = checkBlocksWriteAdmission(
-            definition,
-            draft,
-            lensName
-          );
-          if (blockDenied) return blockDenied;
-          if (definition.allowWrite) {
-            return definition.allowWrite(draft);
-          }
-          if (isFiltering) {
-            const filteredDenied = checkFilteredWriteConfinement(
-              definition,
-              draft,
-              lensName,
-              projectNodes,
-              hasExplicitBlockGuards
-            );
-            if (filteredDenied) return filteredDenied;
-          }
+    ? (draft) => {
+        if (draft.steps.every((s) => s.kind === 'setSelection')) {
           return { allow: true };
         }
+        return { allow: false, reason: `lens-read-only:${lensName}` };
+      }
+    : definition.allowWrite || isFiltering || hasStructuredPolicy
+      ? (draft) =>
+          evaluateLensWriteAdmission({
+            definition,
+            draft,
+            hasExplicitBlockGuards,
+            lensName,
+            projectNodes,
+            setMap,
+          })
       : undefined;
 
   const checkWrite: (draft: CommitDraft) => CommitAdmission =
@@ -306,7 +295,7 @@ export function defineLens(definition: LensDefinition): EditorLens {
       }
     }
     const nextRecords = value.records
-      ? projectRecordsWithDef(definition, value.records)
+      ? projectRecordsWithDef(definition, setMap, value.records)
       : undefined;
     const nextMeta = value.meta
       ? projectMetaWithDef(definition, value.meta)
@@ -329,7 +318,7 @@ export function defineLens(definition: LensDefinition): EditorLens {
         ? (draft) => {
             if (
               draft.meta.origin === 'sync:remote' &&
-              host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true
+              isTrustedRemoteActive(host)
             ) {
               return { allow: true };
             }
@@ -343,12 +332,82 @@ export function defineLens(definition: LensDefinition): EditorLens {
           records: view.records,
           roots: view.roots,
         });
+        let nextSelection = view.selection;
+        if (nextSelection) {
+          if (nextSelection.kind === 'record') {
+            const projCol = projected.records?.[nextSelection.collection];
+            const visibleIds = projCol
+              ? nextSelection.ids.filter(
+                  (id) =>
+                    Object.hasOwn(projCol, id) && projCol[id] !== undefined
+                )
+              : [];
+            if (visibleIds.length === 0) {
+              nextSelection = null;
+            } else if (visibleIds.length !== nextSelection.ids.length) {
+              nextSelection = { ...nextSelection, ids: visibleIds };
+            }
+          } else {
+            const selRoot = nextSelection.root ?? 'main';
+            if (!isRootAllowed(definition, selRoot)) {
+              nextSelection = null;
+            } else {
+              const rawBlocks =
+                selRoot === 'main'
+                  ? view.children
+                  : isSafeObjectKey(selRoot) &&
+                      Object.hasOwn(view.roots, selRoot)
+                    ? view.roots[selRoot]
+                    : [];
+              const selIdx = computeSelectedIndices(
+                definition,
+                rawBlocks,
+                selRoot
+              );
+              if (selIdx !== null) {
+                if (
+                  nextSelection.kind === 'text' &&
+                  (!selIdx.has(nextSelection.anchor.path[0]) ||
+                    !selIdx.has(nextSelection.focus.path[0]))
+                ) {
+                  nextSelection = null;
+                } else if (nextSelection.kind === 'multi-range') {
+                  const visibleRanges = nextSelection.ranges.filter(
+                    (r) =>
+                      selIdx.has(r.anchor.path[0]) &&
+                      selIdx.has(r.focus.path[0])
+                  );
+                  if (visibleRanges.length === 0) {
+                    nextSelection = null;
+                  } else if (
+                    visibleRanges.length !== nextSelection.ranges.length
+                  ) {
+                    nextSelection = { ...nextSelection, ranges: visibleRanges };
+                  }
+                } else if (
+                  nextSelection.kind === 'grid' &&
+                  !selIdx.has(nextSelection.tablePath[0])
+                ) {
+                  nextSelection = null;
+                }
+              }
+            }
+          }
+        }
+        const nextStoredMarks =
+          view.storedMarks && typeof definition.projectMeta === 'function'
+            ? definition.projectMeta(view.storedMarks)
+            : view.storedMarks && definition.stateFields === 'deny'
+              ? null
+              : view.storedMarks;
         return {
           ...view,
           children: projected.children,
-          ...(projected.roots ? { roots: projected.roots } : {}),
-          ...(projected.records ? { records: projected.records } : {}),
-          ...(projected.meta ? { meta: projected.meta } : {}),
+          meta: projected.meta ?? {},
+          records: projected.records ?? {},
+          roots: projected.roots ?? {},
+          selection: nextSelection,
+          storedMarks: nextStoredMarks,
         };
       },
       state: {},
@@ -382,8 +441,9 @@ export function composeLenses(
   name: string,
   lenses: readonly EditorLens[]
 ): EditorLens {
-  const anyReadOnly = lenses.some((l) => l.readOnly);
+  const anyReadOnly = lenses.some((l) => l.definition.readOnly === true);
   const scopeTags = lenses.flatMap((l) => l.scopeTags ?? []);
+  const setMaps = lenses.map((l) => buildRecordSetMap(l.definition));
   return defineLens({
     allowWrite: (draft) => {
       for (const lens of lenses) {
@@ -409,8 +469,8 @@ export function composeLenses(
     },
     projectRecords: (records) => {
       let cur = records;
-      for (const lens of lenses) {
-        cur = projectRecordsWithDef(lens.definition, cur);
+      for (let i = 0; i < lenses.length; i += 1) {
+        cur = projectRecordsWithDef(lenses[i].definition, setMaps[i], cur);
       }
       return cur;
     },
@@ -421,7 +481,7 @@ export function composeLenses(
   });
 }
 
-/** Creates a redaction lens masking matched patterns and optionally blocking writes. */
+/** Creates a redaction lens masking matched patterns (defaults to readOnly: true fail-closed). */
 export function createSensitivityLens(options: {
   readonly name?: string;
   readonly pattern: RegExp;
@@ -437,10 +497,9 @@ export function createSensitivityLens(options: {
   const redactNodes = (nodes: readonly Descendant[]): Descendant[] =>
     maskInlineLeavesInNodes(nodes, maskFn, replacement, redactProp);
 
+  const readOnly = options.readOnly ?? true;
+
   return defineLens({
-    allowWrite: options.readOnly
-      ? () => ({ allow: false, reason: 'lens-read-only' })
-      : undefined,
     name: options.name ?? 'sensitivity',
     projectMeta: (meta) =>
       redactProp(meta) as Readonly<Record<string, unknown>>,
@@ -449,6 +508,7 @@ export function createSensitivityLens(options: {
       redactProp(records) as Readonly<
         Record<string, Readonly<Record<string, unknown>>>
       >,
-    readOnly: options.readOnly,
+    readOnly,
+    ...(readOnly ? {} : { text: { mask: maskFn, replacement } }),
   });
 }

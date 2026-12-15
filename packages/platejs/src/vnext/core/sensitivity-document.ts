@@ -1,3 +1,4 @@
+import { isSafeObjectKey } from './clone';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,
@@ -21,7 +22,14 @@ export const readExplicitSensitivityLabelFailClosed = (
   lattice: SensitivityLattice = DEFAULT_SENSITIVITY_LATTICE,
   labelProperty = DEFAULT_SENSITIVITY_PROPERTY
 ): SensitivityLabel | undefined => {
-  if (typeof target !== 'object' || target === null) return undefined;
+  if (
+    typeof target !== 'object' ||
+    target === null ||
+    !isSafeObjectKey(labelProperty) ||
+    !Object.hasOwn(target, labelProperty)
+  ) {
+    return undefined;
+  }
   const raw = (target as Readonly<Record<string, unknown>>)[labelProperty];
 
   if (raw === undefined || raw === null) return undefined;

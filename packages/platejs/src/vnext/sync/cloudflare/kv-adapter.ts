@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import { cloneValue, type DocumentValue } from '../../core';
 import {
   type PersistedSyncRoomState,
   type ServerAdmissionResult,
@@ -29,11 +29,33 @@ interface ChunkedRoomMetaV3 {
 type ChunkedRoomMeta = ChunkedRoomMetaV2 | ChunkedRoomMetaV3;
 
 const MAX_CHUNK_JSON_BYTES = 48 * 1024;
+const textEncoder =
+  typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+function utf8ByteLength(text: string): number {
+  if (textEncoder) return textEncoder.encode(text).byteLength;
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x8_00) bytes += 2;
+    else if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 /**
- * DOM-free & React-free Cloudflare Durable Object sync adapter over SyncServerRoom.
- * Serializes ALL reads, writes, and cache resets through a single promise queue
- * and commits generation-keyed snapshots and bounded KV log chunks atomically.
+ * DOM-free & React-free Cloudflare Durable Object KV sync adapter over SyncServerRoom.
+ * Kept for frozen M2-16 compatibility; serializes all reads, writes, and cache resets
+ * through a single promise queue with generation-keyed snapshots and UTF-8 bounded chunks.
  */
 export class CloudflareSyncRoomAdapter {
   private generation = 0;
@@ -98,6 +120,11 @@ export class CloudflareSyncRoomAdapter {
             const snap = await this.storage.get<DocumentValue>(
               this.snapKey(gen)
             );
+            if (!snap && meta.revision > 0) {
+              throw new Error(
+                `Corrupted KV room "${this.storageKey}": missing snapshot at revision ${meta.revision}`
+              );
+            }
             const chunkIndices: number[] = [];
             for (let i = 0; i < meta.chunkCount; i += 1) chunkIndices.push(i);
             const chunks = await Promise.all(
@@ -114,6 +141,7 @@ export class CloudflareSyncRoomAdapter {
             const room = new SyncServerRoom(snap ?? fallback, {
               initialLog: log,
               initialRevision: meta.revision,
+              room: this.storageKey,
             });
             this.generation = meta.version === 3 ? meta.generation : 0;
             this.lastChunkCount = meta.chunkCount;
@@ -127,6 +155,7 @@ export class CloudflareSyncRoomAdapter {
           const room = new SyncServerRoom(saved?.value ?? fallback, {
             initialLog: saved?.log,
             initialRevision: saved?.revision,
+            room: this.storageKey,
           });
           this.generation = 0;
           this.lastChunkCount = 0;
@@ -147,7 +176,7 @@ export class CloudflareSyncRoomAdapter {
     let currentBytes = 2;
 
     for (const env of state.log) {
-      const size = JSON.stringify(env).length + 1;
+      const size = utf8ByteLength(JSON.stringify(env)) + 1;
       if (current.length > 0 && currentBytes + size > MAX_CHUNK_JSON_BYTES) {
         chunks.push(current);
         current = [env];
@@ -177,11 +206,18 @@ export class CloudflareSyncRoomAdapter {
     this.generation = nextGen;
     this.lastChunkCount = chunks.length;
 
-    if (prevGen > 0 && typeof this.storage.delete === 'function') {
+    if (typeof this.storage.delete === 'function') {
       try {
-        await this.storage.delete(this.snapKey(prevGen));
-        for (let i = 0; i < prevChunkCount; i += 1) {
-          await this.storage.delete(this.logChunkKey(i, prevGen));
+        if (prevGen > 0) {
+          await this.storage.delete(this.snapKey(prevGen));
+          for (let i = 0; i < prevChunkCount; i += 1) {
+            await this.storage.delete(this.logChunkKey(i, prevGen));
+          }
+        } else if (prevChunkCount > 0) {
+          await this.storage.delete(this.snapKey(undefined));
+          for (let i = 0; i < prevChunkCount; i += 1) {
+            await this.storage.delete(this.logChunkKey(i, undefined));
+          }
         }
       } catch {
         // Best-effort cleanup of superseded generation keys
@@ -190,7 +226,15 @@ export class CloudflareSyncRoomAdapter {
   }
 
   load(fallback: DocumentValue): Promise<SyncServerRoom> {
-    return this.enqueue(() => this.loadInternal(fallback));
+    return this.enqueue(async () => {
+      const room = await this.loadInternal(fallback);
+      const state = room.getPersistedState();
+      return new SyncServerRoom(cloneValue(state.value), {
+        initialLog: cloneValue(state.log),
+        initialRevision: state.revision,
+        room: this.storageKey,
+      });
+    });
   }
 
   getSnapshot(

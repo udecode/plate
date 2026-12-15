@@ -5,18 +5,26 @@ import { resolve } from 'node:path';
 export const BROWSER_DOM_GLOBALS = new Set([
   'CSS',
   'DOMParser',
+  'DocumentFragment',
   'Element',
   'HTMLDivElement',
   'HTMLElement',
+  'HTMLInputElement',
   'MutationObserver',
   'Node',
   'Range',
+  'ResizeObserver',
+  'SVGElement',
   'Selection',
+  'ShadowRoot',
+  'XMLSerializer',
   'cancelAnimationFrame',
   'document',
   'getComputedStyle',
+  'getSelection',
   'localStorage',
   'location',
+  'matchMedia',
   'navigator',
   'requestAnimationFrame',
   'self',
@@ -26,9 +34,32 @@ export const BROWSER_DOM_GLOBALS = new Set([
 
 const ALWAYS_FORBIDDEN_TYPE_DOM_GLOBALS = new Set([
   'DOMParser',
+  'DocumentFragment',
   'HTMLDivElement',
   'HTMLElement',
+  'HTMLInputElement',
   'MutationObserver',
+  'ResizeObserver',
+  'SVGElement',
+  'ShadowRoot',
+  'XMLSerializer',
+]);
+
+const SAFE_GLOBALTHIS_PROPS = new Set([
+  'AbortController',
+  'Buffer',
+  'TextDecoder',
+  'TextEncoder',
+  'URL',
+  'atob',
+  'btoa',
+  'clearTimeout',
+  'console',
+  'crypto',
+  'performance',
+  'queueMicrotask',
+  'setTimeout',
+  'structuredClone',
 ]);
 
 export function resolveEsbuildStrict(cwd = process.cwd()) {
@@ -74,6 +105,20 @@ export function resolveAstParserStrict(cwd = process.cwd()) {
   return null;
 }
 
+export function parseSourceAst(parser, source, filePath = 'file.ts') {
+  const isTsx = filePath.endsWith('.tsx');
+  const isTs = isTsx || filePath.endsWith('.ts') || filePath.endsWith('.mts');
+  const plugins = [];
+  if (isTs) plugins.push('typescript');
+  if (isTsx) plugins.push('jsx');
+  return parser.parse(source, {
+    allowReturnOutsideFunction: true,
+    errorRecovery: false,
+    plugins,
+    sourceType: 'unambiguous',
+  });
+}
+
 function collectPatternNames(pattern, target) {
   if (!pattern || typeof pattern !== 'object') return;
   switch (pattern.type) {
@@ -113,7 +158,7 @@ function collectPatternNames(pattern, target) {
   }
 }
 
-function collectStatementDecls(body, scope) {
+function collectStatementDecls(body, valueScope, typeScope) {
   if (!Array.isArray(body)) return;
   for (const rawStmt of body) {
     const stmt =
@@ -124,20 +169,29 @@ function collectStatementDecls(body, scope) {
     if (!stmt) continue;
     if (stmt.type === 'VariableDeclaration') {
       for (const decl of stmt.declarations ?? []) {
-        collectPatternNames(decl.id, scope);
+        collectPatternNames(decl.id, valueScope);
       }
     } else if (
       (stmt.type === 'FunctionDeclaration' ||
         stmt.type === 'ClassDeclaration' ||
-        stmt.type === 'TSInterfaceDeclaration' ||
-        stmt.type === 'TSTypeAliasDeclaration' ||
         stmt.type === 'TSEnumDeclaration') &&
       stmt.id?.type === 'Identifier'
     ) {
-      scope.add(stmt.id.name);
+      valueScope.add(stmt.id.name);
+      typeScope.add(stmt.id.name);
+    } else if (
+      (stmt.type === 'TSInterfaceDeclaration' ||
+        stmt.type === 'TSTypeAliasDeclaration') &&
+      stmt.id?.type === 'Identifier'
+    ) {
+      typeScope.add(stmt.id.name);
     } else if (stmt.type === 'ImportDeclaration') {
+      const declIsType = stmt.importKind === 'type';
       for (const spec of stmt.specifiers ?? []) {
-        if (spec.local?.type === 'Identifier') scope.add(spec.local.name);
+        if (spec.local?.type !== 'Identifier') continue;
+        const specIsType = declIsType || spec.importKind === 'type';
+        typeScope.add(spec.local.name);
+        if (!specIsType) valueScope.add(spec.local.name);
       }
     }
   }
@@ -156,27 +210,19 @@ function readStaticString(node) {
   return null;
 }
 
-function isGlobalThisExpr(node) {
+function unwrapExpr(node) {
   let cur = node;
-  while (cur && cur.type === 'ParenthesizedExpression') cur = cur.expression;
-  return cur?.type === 'Identifier' && cur.name === 'globalThis';
-}
-
-function checkGlobalThisObjectPattern(pattern, hits) {
-  if (!pattern || pattern.type !== 'ObjectPattern') return;
-  for (const prop of pattern.properties ?? []) {
-    if (prop.type !== 'ObjectProperty') continue;
-    let keyName = null;
-    if (!prop.computed && prop.key?.type === 'Identifier') {
-      keyName = prop.key.name;
-    } else {
-      keyName = readStaticString(prop.key);
-    }
-    if (keyName && BROWSER_DOM_GLOBALS.has(keyName)) {
-      const line = prop.loc?.start?.line ?? 0;
-      hits.push(`globalThis.{${keyName}} at line ${line}`);
-    }
+  while (
+    cur &&
+    (cur.type === 'ParenthesizedExpression' ||
+      cur.type === 'TSAsExpression' ||
+      cur.type === 'TSTypeAssertion' ||
+      cur.type === 'TSNonNullExpression' ||
+      cur.type === 'TSSatisfiesExpression')
+  ) {
+    cur = cur.expression;
   }
+  return cur;
 }
 
 function isTypeNode(node) {
@@ -194,147 +240,215 @@ function isTypeNode(node) {
   );
 }
 
+const SKIP_CHILD_KEYS = new Set([
+  'comments',
+  'end',
+  'extra',
+  'leadingComments',
+  'loc',
+  'start',
+  'tokens',
+  'trailingComments',
+]);
+
+/** Extracts all static and dynamic import/export module specifiers from a parsed AST. */
+export function extractImportsFromAst(parser, source, filePath = 'file.ts') {
+  const ast = parseSourceAst(parser, source, filePath);
+  const specs = [];
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (
+      (node.type === 'ImportDeclaration' ||
+        node.type === 'ExportAllDeclaration' ||
+        node.type === 'ExportNamedDeclaration') &&
+      node.source?.type === 'StringLiteral'
+    ) {
+      specs.push(node.source.value);
+    } else if (
+      node.type === 'CallExpression' &&
+      (node.callee?.type === 'Import' ||
+        (node.callee?.type === 'Identifier' &&
+          node.callee.name === 'require')) &&
+      node.arguments?.length > 0
+    ) {
+      const lit = readStaticString(node.arguments[0]);
+      if (lit) specs.push(lit);
+    } else if (
+      node.type === 'TSImportType' &&
+      node.argument?.type === 'StringLiteral'
+    ) {
+      specs.push(node.argument.value);
+    }
+    for (const key of Object.keys(node)) {
+      if (SKIP_CHILD_KEYS.has(key)) continue;
+      walk(node[key]);
+    }
+  };
+  walk(ast.program);
+  return specs;
+}
+
 /**
  * Scans TypeScript/JavaScript source with @babel/parser's real AST and returns
- * any browser DOM global references (including globalThis access, computed indexing,
- * destructuring, and template expressions).
+ * any browser DOM global references, unsafe globalThis access/aliasing, or
+ * dynamic code execution (`eval` / `Function`).
  */
 export function findBrowserDomGlobalsInCode(
   parser,
   source,
   filePath = 'file.ts'
 ) {
-  const isTsx = filePath.endsWith('.tsx');
-  const isTs = isTsx || filePath.endsWith('.ts') || filePath.endsWith('.mts');
-  const plugins = [];
-  if (isTs) plugins.push('typescript');
-  if (isTsx) plugins.push('jsx');
-
-  const ast = parser.parse(source, {
-    allowReturnOutsideFunction: true,
-    errorRecovery: false,
-    plugins,
-    sourceType: 'unambiguous',
-  });
-
+  const ast = parseSourceAst(parser, source, filePath);
   const hits = [];
-  const scopes = [new Set()];
-  collectStatementDecls(ast.program.body, scopes[0]);
+  const valueScopes = [new Set()];
+  const typeScopes = [new Set()];
+  collectStatementDecls(ast.program.body, valueScopes[0], typeScopes[0]);
 
-  const isBound = (name) => {
-    for (let i = scopes.length - 1; i >= 0; i -= 1) {
-      if (scopes[i].has(name)) return true;
+  const isBoundIn = (stack, name) => {
+    for (let i = stack.length - 1; i >= 0; i -= 1) {
+      if (stack[i].has(name)) return true;
     }
     return false;
   };
 
-  const skipChildKeys = new Set([
-    'comments',
-    'end',
-    'extra',
-    'leadingComments',
-    'loc',
-    'start',
-    'tokens',
-    'trailingComments',
-  ]);
+  const approvedGlobalThisNodes = new WeakSet();
 
-  const visit = (node, parent, key, inType, inPattern) => {
+  const visit = (node, parent, key, inType, inPattern, exportHasSource) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const item of node) visit(item, parent, key, inType, inPattern);
+      for (const item of node) {
+        visit(item, parent, key, inType, inPattern, exportHasSource);
+      }
       return;
     }
     if (typeof node.type !== 'string') return;
 
     const nextInType = inType || isTypeNode(node);
+    const nextExportHasSource =
+      node.type === 'ExportNamedDeclaration'
+        ? node.source !== null && node.source !== undefined
+        : exportHasSource;
 
-    // Check globalThis.window / globalThis?.document / globalThis["document"]
+    // Allowlist ONLY direct `globalThis.<safeProp>` / `globalThis?.<safeProp>` / `globalThis['<safeProp>']`.
     if (
-      (node.type === 'MemberExpression' ||
-        node.type === 'OptionalMemberExpression') &&
-      isGlobalThisExpr(node.object)
+      node.type === 'MemberExpression' ||
+      node.type === 'OptionalMemberExpression'
     ) {
-      let propName = null;
-      if (!node.computed && node.property?.type === 'Identifier') {
-        propName = node.property.name;
-      } else if (node.computed) {
-        propName = readStaticString(node.property);
-      }
-      if (propName && BROWSER_DOM_GLOBALS.has(propName)) {
-        const line = node.loc?.start?.line ?? 0;
-        hits.push(
-          node.computed
-            ? `globalThis["${propName}"] at line ${line}`
-            : `globalThis.${propName} at line ${line}`
-        );
+      const rawObj = unwrapExpr(node.object);
+      if (rawObj?.type === 'Identifier' && rawObj.name === 'globalThis') {
+        let propName = null;
+        if (!node.computed && node.property?.type === 'Identifier') {
+          propName = node.property.name;
+        } else if (node.computed) {
+          propName = readStaticString(node.property);
+        }
+        if (!propName || !SAFE_GLOBALTHIS_PROPS.has(propName)) {
+          const line = node.loc?.start?.line ?? 0;
+          hits.push(
+            propName
+              ? `globalThis.${propName} at line ${line}`
+              : `globalThis[dynamic] at line ${line}`
+          );
+        }
+        approvedGlobalThisNodes.add(rawObj);
       }
     }
 
-    // Check const { document: d } = globalThis
-    if (node.type === 'VariableDeclarator' && isGlobalThisExpr(node.init)) {
-      checkGlobalThisObjectPattern(node.id, hits);
-    }
-
-    // Check ({ window } = globalThis)
+    // Check <window.Widget /> JSX member roots
     if (
-      node.type === 'AssignmentExpression' &&
-      node.operator === '=' &&
-      isGlobalThisExpr(node.right)
+      node.type === 'JSXMemberExpression' &&
+      node.object?.type === 'JSXIdentifier' &&
+      BROWSER_DOM_GLOBALS.has(node.object.name) &&
+      !isBoundIn(valueScopes, node.object.name)
     ) {
-      checkGlobalThisObjectPattern(node.left, hits);
+      const line = node.loc?.start?.line ?? 0;
+      hits.push(`JSX ${node.object.name} at line ${line}`);
     }
 
     // Check identifier references
     if (node.type === 'Identifier') {
       const { name } = node;
-      if (BROWSER_DOM_GLOBALS.has(name) && !inPattern && !isBound(name)) {
-        const isPropOrDeclName =
-          ((parent?.type === 'MemberExpression' ||
-            parent?.type === 'OptionalMemberExpression') &&
-            key === 'property' &&
-            !parent.computed) ||
-          (parent?.type === 'ObjectProperty' &&
-            key === 'key' &&
-            !parent.computed) ||
-          ((parent?.type === 'ObjectMethod' ||
-            parent?.type === 'ClassMethod' ||
-            parent?.type === 'ClassProperty' ||
-            parent?.type === 'TSPropertySignature' ||
-            parent?.type === 'TSMethodSignature') &&
-            key === 'key' &&
-            !parent.computed) ||
-          ((parent?.type === 'VariableDeclarator' ||
-            parent?.type === 'FunctionDeclaration' ||
-            parent?.type === 'FunctionExpression' ||
-            parent?.type === 'ClassDeclaration' ||
-            parent?.type === 'ClassExpression' ||
-            parent?.type === 'TSInterfaceDeclaration' ||
-            parent?.type === 'TSTypeAliasDeclaration' ||
-            parent?.type === 'TSEnumDeclaration' ||
-            parent?.type === 'TSEnumMember') &&
-            key === 'id') ||
-          parent?.type === 'ImportSpecifier' ||
-          parent?.type === 'ImportDefaultSpecifier' ||
-          parent?.type === 'ImportNamespaceSpecifier' ||
-          (parent?.type === 'ExportSpecifier' && key === 'exported') ||
-          parent?.type === 'TSTypeParameter' ||
-          (parent?.type === 'TSQualifiedName' && key === 'right') ||
-          ((parent?.type === 'LabeledStatement' ||
-            parent?.type === 'BreakStatement' ||
-            parent?.type === 'ContinueStatement') &&
-            key === 'label');
+      const isPropOrDeclName =
+        ((parent?.type === 'MemberExpression' ||
+          parent?.type === 'OptionalMemberExpression') &&
+          key === 'property' &&
+          !parent.computed) ||
+        (parent?.type === 'ObjectProperty' &&
+          key === 'key' &&
+          !parent.computed) ||
+        ((parent?.type === 'ObjectMethod' ||
+          parent?.type === 'ClassMethod' ||
+          parent?.type === 'ClassProperty' ||
+          parent?.type === 'TSPropertySignature' ||
+          parent?.type === 'TSMethodSignature') &&
+          key === 'key' &&
+          !parent.computed) ||
+        ((parent?.type === 'VariableDeclarator' ||
+          parent?.type === 'FunctionDeclaration' ||
+          parent?.type === 'FunctionExpression' ||
+          parent?.type === 'ClassDeclaration' ||
+          parent?.type === 'ClassExpression' ||
+          parent?.type === 'TSInterfaceDeclaration' ||
+          parent?.type === 'TSTypeAliasDeclaration' ||
+          parent?.type === 'TSEnumDeclaration' ||
+          parent?.type === 'TSEnumMember') &&
+          key === 'id') ||
+        parent?.type === 'ImportSpecifier' ||
+        parent?.type === 'ImportDefaultSpecifier' ||
+        parent?.type === 'ImportNamespaceSpecifier' ||
+        (parent?.type === 'ExportSpecifier' &&
+          (key === 'exported' || exportHasSource)) ||
+        parent?.type === 'TSTypeParameter' ||
+        (parent?.type === 'TSQualifiedName' && key === 'right') ||
+        ((parent?.type === 'LabeledStatement' ||
+          parent?.type === 'BreakStatement' ||
+          parent?.type === 'ContinueStatement') &&
+          key === 'label');
 
-        if (
-          !isPropOrDeclName &&
-          (!nextInType || ALWAYS_FORBIDDEN_TYPE_DOM_GLOBALS.has(name))
+      if (!inPattern && !isPropOrDeclName) {
+        if (!nextInType) {
+          if (
+            name === 'globalThis' &&
+            !approvedGlobalThisNodes.has(node) &&
+            !isBoundIn(valueScopes, 'globalThis')
+          ) {
+            const line = node.loc?.start?.line ?? 0;
+            hits.push(`globalThis (unallowlisted/aliased) at line ${line}`);
+          } else if (
+            (name === 'eval' || name === 'Function') &&
+            !isBoundIn(valueScopes, name)
+          ) {
+            const line = node.loc?.start?.line ?? 0;
+            hits.push(`${name} at line ${line}`);
+          } else if (
+            BROWSER_DOM_GLOBALS.has(name) &&
+            !isBoundIn(valueScopes, name)
+          ) {
+            const line = node.loc?.start?.line ?? 0;
+            hits.push(`${name} at line ${line}`);
+          }
+        } else if (
+          ALWAYS_FORBIDDEN_TYPE_DOM_GLOBALS.has(name) &&
+          !isBoundIn(typeScopes, name)
         ) {
           const line = node.loc?.start?.line ?? 0;
           hits.push(`${name} at line ${line}`);
         }
       }
+
       if (node.typeAnnotation) {
-        visit(node.typeAnnotation, node, 'typeAnnotation', true, false);
+        visit(
+          node.typeAnnotation,
+          node,
+          'typeAnnotation',
+          true,
+          false,
+          nextExportHasSource
+        );
       }
       return;
     }
@@ -352,9 +466,10 @@ export function findBrowserDomGlobalsInCode(
       node.type === 'ForOfStatement';
 
     if (createsScope) {
-      const nextScope = new Set();
+      const nextValScope = new Set();
+      const nextTypeScope = new Set();
       if (node.type === 'BlockStatement') {
-        collectStatementDecls(node.body, nextScope);
+        collectStatementDecls(node.body, nextValScope, nextTypeScope);
       }
       if (
         node.type === 'FunctionDeclaration' ||
@@ -363,15 +478,17 @@ export function findBrowserDomGlobalsInCode(
         node.type === 'ObjectMethod' ||
         node.type === 'ClassMethod'
       ) {
-        if (node.id?.type === 'Identifier') nextScope.add(node.id.name);
-        for (const p of node.params ?? []) collectPatternNames(p, nextScope);
+        if (node.id?.type === 'Identifier') nextValScope.add(node.id.name);
+        for (const p of node.params ?? []) collectPatternNames(p, nextValScope);
         for (const tp of node.typeParameters?.params ?? []) {
-          if (typeof tp.name === 'string') nextScope.add(tp.name);
-          else if (tp.name?.type === 'Identifier') nextScope.add(tp.name.name);
+          if (typeof tp.name === 'string') nextTypeScope.add(tp.name);
+          else if (tp.name?.type === 'Identifier') {
+            nextTypeScope.add(tp.name.name);
+          }
         }
       }
       if (node.type === 'CatchClause' && node.param) {
-        collectPatternNames(node.param, nextScope);
+        collectPatternNames(node.param, nextValScope);
       }
       if (
         (node.type === 'ForStatement' ||
@@ -383,12 +500,13 @@ export function findBrowserDomGlobalsInCode(
         const declList =
           node.init?.type === 'VariableDeclaration' ? node.init : node.left;
         for (const d of declList.declarations ?? []) {
-          collectPatternNames(d.id, nextScope);
+          collectPatternNames(d.id, nextValScope);
         }
       }
-      scopes.push(nextScope);
+      valueScopes.push(nextValScope);
+      typeScopes.push(nextTypeScope);
       for (const childKey of Object.keys(node)) {
-        if (skipChildKeys.has(childKey)) continue;
+        if (SKIP_CHILD_KEYS.has(childKey)) continue;
         const childInPattern =
           inPattern ||
           (childKey === 'params' &&
@@ -398,14 +516,22 @@ export function findBrowserDomGlobalsInCode(
               node.type === 'ObjectMethod' ||
               node.type === 'ClassMethod')) ||
           (node.type === 'CatchClause' && childKey === 'param');
-        visit(node[childKey], node, childKey, nextInType, childInPattern);
+        visit(
+          node[childKey],
+          node,
+          childKey,
+          nextInType,
+          childInPattern,
+          nextExportHasSource
+        );
       }
-      scopes.pop();
+      valueScopes.pop();
+      typeScopes.pop();
       return;
     }
 
     for (const childKey of Object.keys(node)) {
-      if (skipChildKeys.has(childKey)) continue;
+      if (SKIP_CHILD_KEYS.has(childKey)) continue;
       let childInPattern = inPattern;
       if (childKey === 'typeAnnotation') {
         childInPattern = false;
@@ -427,10 +553,17 @@ export function findBrowserDomGlobalsInCode(
       ) {
         childInPattern = true;
       }
-      visit(node[childKey], node, childKey, nextInType, childInPattern);
+      visit(
+        node[childKey],
+        node,
+        childKey,
+        nextInType,
+        childInPattern,
+        nextExportHasSource
+      );
     }
   };
 
-  visit(ast.program, null, null, false, false);
+  visit(ast.program, null, null, false, false, false);
   return hits;
 }

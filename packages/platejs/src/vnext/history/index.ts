@@ -14,10 +14,10 @@ import {
   pathIsAncestor,
   type Selection,
   type Step,
-  SyncPolicyPort,
   transformSpliceInterval,
   transformTextSplice,
 } from '../core';
+import { isTrustedRemoteActive } from '../core/trusted-remote';
 
 export interface HistoryOptions {
   readonly maxDepth?: number;
@@ -587,8 +587,7 @@ export function createHistoryCapability(
             return;
           }
           const isTrustedRemote =
-            commit.meta.origin === 'sync:remote' &&
-            host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true;
+            commit.meta.origin === 'sync:remote' && isTrustedRemoteActive(host);
           if (commit.meta.save === false || isTrustedRemote) {
             state.pendingEffects.length = 0;
             if (docSteps.length > 0) {

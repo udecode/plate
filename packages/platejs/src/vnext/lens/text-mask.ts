@@ -3,6 +3,7 @@ import {
   type ElementNode,
   isSafeObjectKey,
   isTextNode,
+  recordProjectedNodeOrigin,
   type TextNode,
 } from '../core';
 
@@ -19,33 +20,40 @@ export interface EditorLensTextSpec {
   readonly replacement?: string;
 }
 
-const INLINE_ELEMENT_TYPES = new Set([
-  'a',
-  'abbr',
-  'badge',
-  'cite',
-  'code',
-  'comment',
-  'comment_anchor',
-  'date',
-  'em',
-  'footnote',
-  'inline_equation',
-  'kbd',
-  'link',
-  'mark',
-  'mention',
-  'span',
-  'strong',
-  'sub',
-  'sup',
-  'tag',
+const BLOCK_ELEMENT_TYPES = new Set([
+  'blockquote',
+  'callout',
+  'code_block',
+  'column',
+  'column_group',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'heading',
+  'hr',
+  'li',
+  'list_item',
+  'ol',
+  'p',
+  'paragraph',
+  'table',
+  'tbody',
+  'td',
+  'tfoot',
+  'th',
+  'thead',
+  'toggle',
+  'tr',
+  'ul',
 ]);
 
 export function toGlobalRegex(pattern: RegExp): RegExp {
-  const flags = pattern.flags.includes('g')
-    ? pattern.flags
-    : `${pattern.flags}g`;
+  // Strip sticky 'y' flag so matches past index 0 cannot be missed.
+  const cleanFlags = pattern.flags.replace(/y/g, '');
+  const flags = cleanFlags.includes('g') ? cleanFlags : `${cleanFlags}g`;
   return new RegExp(pattern.source, flags);
 }
 
@@ -77,7 +85,8 @@ export function redactUnknownValue(
   value: unknown,
   re: RegExp,
   replacement: string,
-  seen = new WeakSet<object>()
+  memo = new WeakMap<object, unknown>(),
+  active = new WeakSet<object>()
 ): unknown {
   if (typeof value === 'string') {
     re.lastIndex = 0;
@@ -86,25 +95,64 @@ export function redactUnknownValue(
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  if (seen.has(value)) {
+  if (value instanceof Date) {
+    return new Date(value);
+  }
+  if (value instanceof RegExp) {
+    return new RegExp(value.source, value.flags);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return value;
+  }
+  if (active.has(value)) {
     return replacement;
   }
-  seen.add(value);
+  if (memo.has(value)) {
+    return memo.get(value);
+  }
+
+  active.add(value);
+  let result: unknown;
   if (Array.isArray(value)) {
-    const out = value.map((item) =>
-      redactUnknownValue(item, re, replacement, seen)
+    result = value.map((item) =>
+      redactUnknownValue(item, re, replacement, memo, active)
     );
-    seen.delete(value);
-    return out;
+  } else if (value instanceof Map) {
+    const nextMap = new Map<unknown, unknown>();
+    for (const [k, v] of value.entries()) {
+      nextMap.set(
+        redactUnknownValue(k, re, replacement, memo, active),
+        redactUnknownValue(v, re, replacement, memo, active)
+      );
+    }
+    result = nextMap;
+  } else if (value instanceof Set) {
+    const nextSet = new Set<unknown>();
+    for (const item of value.values()) {
+      nextSet.add(redactUnknownValue(item, re, replacement, memo, active));
+    }
+    result = nextSet;
+  } else {
+    const src = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(src)) {
+      if (!isSafeObjectKey(k)) continue;
+      re.lastIndex = 0;
+      const redactedKey = k.replace(re, () => replacement);
+      if (!isSafeObjectKey(redactedKey)) continue;
+      out[redactedKey] = redactUnknownValue(
+        src[k],
+        re,
+        replacement,
+        memo,
+        active
+      );
+    }
+    result = out;
   }
-  const src = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const k of Object.keys(src)) {
-    if (!isSafeObjectKey(k)) continue;
-    out[k] = redactUnknownValue(src[k], re, replacement, seen);
-  }
-  seen.delete(value);
-  return out;
+  active.delete(value);
+  memo.set(value, result);
+  return result;
 }
 
 function mergeDisjointSpans(
@@ -141,45 +189,14 @@ function mergeDisjointSpans(
   return merged;
 }
 
-const BLOCK_ELEMENT_TYPES = new Set([
-  'blockquote',
-  'callout',
-  'code_block',
-  'column',
-  'column_group',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'heading',
-  'hr',
-  'li',
-  'list_item',
-  'ol',
-  'p',
-  'paragraph',
-  'table',
-  'tbody',
-  'td',
-  'th',
-  'thead',
-  'toggle',
-  'tr',
-  'ul',
-]);
-
 function isInlineFlowElement(node: ElementNode): boolean {
-  if (INLINE_ELEMENT_TYPES.has(node.type)) return true;
-  if (BLOCK_ELEMENT_TYPES.has(node.type)) return false;
-  return node.children.length > 0 && node.children.every(isTextNode);
+  return !BLOCK_ELEMENT_TYPES.has(node.type);
 }
 
 function isInlineRun(children: readonly Descendant[]): boolean {
   for (const child of children) {
     if (isTextNode(child)) return true;
-    if (INLINE_ELEMENT_TYPES.has(child.type)) return true;
+    if (!BLOCK_ELEMENT_TYPES.has(child.type)) return true;
   }
   return false;
 }
@@ -202,7 +219,10 @@ function redactTextNodeProps(
       out[k] = next;
     }
   }
-  return changed ? (out as unknown as TextNode) : leaf;
+  if (!changed) return leaf;
+  const nextLeaf = out as unknown as TextNode;
+  recordProjectedNodeOrigin(nextLeaf, leaf);
+  return nextLeaf;
 }
 
 function redactElementOwnProps(
@@ -211,7 +231,10 @@ function redactElementOwnProps(
   propRedactor?: (value: unknown) => unknown
 ): ElementNode {
   if (!propRedactor) {
-    return children === el.children ? el : { ...el, children };
+    if (children === el.children) return el;
+    const nextEl: ElementNode = { ...el, children };
+    recordProjectedNodeOrigin(nextEl, el);
+    return nextEl;
   }
   const nextEl: Record<string, unknown> = {};
   for (const k of Object.keys(el)) {
@@ -223,7 +246,9 @@ function redactElementOwnProps(
     }
   }
   nextEl.children = children;
-  return nextEl as unknown as ElementNode;
+  const result = nextEl as unknown as ElementNode;
+  recordProjectedNodeOrigin(result, el);
+  return result;
 }
 
 function collectRunLeaves(
@@ -253,7 +278,13 @@ function rebuildRunNodes(
       const nextText = maskedTexts[cursor.index] ?? node.text;
       cursor.index += 1;
       const base = redactTextNodeProps(node, propRedactor);
-      out.push(nextText === base.text ? base : { ...base, text: nextText });
+      if (nextText === base.text) {
+        out.push(base);
+      } else {
+        const nextLeaf: TextNode = { ...base, text: nextText };
+        recordProjectedNodeOrigin(nextLeaf, node);
+        out.push(nextLeaf);
+      }
     } else if (isInlineFlowElement(node)) {
       const nextChildren = rebuildRunNodes(
         node.children,
@@ -279,8 +310,8 @@ function rebuildRunNodes(
 
 /**
  * Masks text across contiguous inline leaf runs (including split leaves across
- * inline elements like links) while optionally redacting non-text props on both
- * element and text nodes.
+ * nested/custom inline elements) while optionally redacting non-text props and
+ * preserving raw-node provenance for stable NodeKeys.
  */
 export function maskInlineLeavesInNodes(
   children: readonly Descendant[],

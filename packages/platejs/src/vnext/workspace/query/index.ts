@@ -7,26 +7,26 @@ import {
 } from '../../core/sensitivity';
 import { type DocSummary, parseDocId } from '../types';
 import {
+  buildOrderBySql,
   compileFts5Query,
-  computeScopeTokens,
-  extractScopeFilterTokens,
-  parseSnippetSegments,
-  rescoreClearedHitsLocally,
-  resolveSnippetColumnIndices,
-  sanitizeWeight,
-} from './fts';
-import {
+  compileWhereFilter,
   extractDocumentBodyText,
   initializeQuerySchema,
+  isRowCleared,
   meetClearance,
+  parseSnippetSegments,
+  parseStoredSensitivity,
+  rescoreClearedHitsLocally,
   resolveIngestSensitivity,
+  resolveSnippetColumnIndex,
   rowToDocSummary,
-} from './schema';
-import {
-  buildOrderBySql,
-  compileWhereFilter,
+  sanitizeWeight,
+  SNIPPET_END,
+  SNIPPET_START,
+  sortClearedHits,
+  stripSnippetSentinels,
   validateJsonPath,
-} from './sql-filter';
+} from './sql';
 import type {
   BodyTextExtractor,
   CreateWorkspaceQueryStoreOptions,
@@ -79,6 +79,7 @@ export type {
 export { compileFts5Query, extractDocumentBodyText };
 
 const TABLE_PREFIX_RE = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+const NON_NEG_INT_STR_RE = /^(?:0|[1-9]\d*)$/;
 const ALLOWED_TOKENIZERS = new Set<FtsTokenizerSpec>([
   'porter',
   'trigram',
@@ -86,9 +87,37 @@ const ALLOWED_TOKENIZERS = new Set<FtsTokenizerSpec>([
 ]);
 
 function parseOffsetCursor(cursor: string | undefined): number {
-  if (!cursor) return 0;
-  const n = Number.parseInt(cursor, 10);
-  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  if (cursor === undefined) return 0;
+  if (typeof cursor !== 'string' || !NON_NEG_INT_STR_RE.test(cursor)) {
+    throw new TypeError(
+      `Invalid pagination cursor "${String(cursor)}": expected non-negative integer string`
+    );
+  }
+  const n = Number(cursor);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new TypeError(`Invalid pagination cursor "${cursor}"`);
+  }
+  return n;
+}
+
+function parseOptionalLimit(limit: number | undefined): number | undefined {
+  if (limit === undefined) return undefined;
+  if (typeof limit !== 'number' || !Number.isFinite(limit) || limit < 0) {
+    throw new TypeError(
+      `Invalid limit "${String(limit)}": expected non-negative finite number`
+    );
+  }
+  return Math.floor(limit);
+}
+
+function parseOptionalOffset(offset: number | undefined): number | undefined {
+  if (offset === undefined) return undefined;
+  if (typeof offset !== 'number' || !Number.isFinite(offset) || offset < 0) {
+    throw new TypeError(
+      `Invalid offset "${String(offset)}": expected non-negative finite number`
+    );
+  }
+  return Math.floor(offset);
 }
 
 function assertFiniteIntField(
@@ -105,8 +134,7 @@ function assertFiniteIntField(
 
 /**
  * Creates a real SQLite-backed workspace query store with typed JSON1 generated
- * columns (`docs` & `records`), B-tree indexes, FTS5 full-text search with scoped
- * filter tokens, and fail-closed sensitivity clearance.
+ * columns, B-tree indexes, FTS5 full-text search, and fail-closed sensitivity clearance.
  */
 export async function createWorkspaceQueryStore(
   options: CreateWorkspaceQueryStoreOptions
@@ -122,19 +150,17 @@ export async function createWorkspaceQueryStore(
   const ftsEnabled = options.fts !== false;
   const lattice = options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
   const labelProperty = options.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+  if (!isSafeObjectKey(labelProperty)) {
+    throw new TypeError(`Unsafe labelProperty "${String(labelProperty)}"`);
+  }
+  if (options.ftsFilterFields) {
+    for (const f of options.ftsFilterFields.slice(0, 32)) {
+      validateJsonPath(f, 'properties.');
+    }
+  }
   const { driver } = options;
 
-  const ftsFilterFields =
-    ftsEnabled && tokenizer !== 'trigram' && options.ftsFilterFields
-      ? options.ftsFilterFields.slice(0, 32).filter((f) => {
-          validateJsonPath(f, 'properties.');
-          return true;
-        })
-      : [];
-  const ftsFilterFieldSet = new Set(ftsFilterFields);
-
   const docsTable = `${prefix}docs`;
-  const recordsTable = `${prefix}records`;
   const ftsTable = `${prefix}docs_fts`;
   const metaTable = `${prefix}meta`;
 
@@ -146,7 +172,6 @@ export async function createWorkspaceQueryStore(
     docsTable,
     driver,
     ftsEnabled,
-    ftsFilterFields,
     ftsTable,
     generatedColumns: options.generatedColumns,
     labelProperty,
@@ -154,7 +179,6 @@ export async function createWorkspaceQueryStore(
     metaTable,
     options,
     prefix,
-    recordsTable,
     tokenizer,
   });
 
@@ -182,13 +206,44 @@ export async function createWorkspaceQueryStore(
     };
   };
 
-  let snippetMarkerSeq = 0;
-
-  const buildUpsertStatements = (
+  const buildUpsertStatements = async (
     upserts: readonly WorkspaceQueryIngestDoc[],
     statements: SqliteStatement[],
-    existingSensByDocId?: ReadonlyMap<string, SensitivityLabel>
-  ): void => {
+    isRebuild: boolean
+  ): Promise<void> => {
+    // Load existing sensitivity_json for metadata-only upserts so they can NEVER declassify a doc.
+    const existingSensByDocId = new Map<
+      string,
+      { readonly corrupted: boolean; readonly sensitivity?: SensitivityLabel }
+    >();
+    if (!isRebuild) {
+      const metaOnlyIds: string[] = [];
+      for (const item of upserts) {
+        if (item.document !== undefined) continue;
+        const rawId = item.id ?? item.docId ?? item.summary?.id;
+        const docId = parseDocId(rawId);
+        if (docId) metaOnlyIds.push(docId);
+      }
+      if (metaOnlyIds.length > 0) {
+        const unique = [...new Set(metaOnlyIds)];
+        const placeholders = unique.map(() => '?').join(', ');
+        const rows = await driver.query<{
+          readonly doc_id: SqliteValue;
+          readonly sensitivity_json: SqliteValue;
+        }>(
+          `SELECT doc_id, sensitivity_json FROM ${docsTable} WHERE doc_id IN (${placeholders})`,
+          unique
+        );
+        for (const row of rows) {
+          if (typeof row.doc_id !== 'string') continue;
+          existingSensByDocId.set(
+            row.doc_id,
+            parseStoredSensitivity(row.sensitivity_json, lattice)
+          );
+        }
+      }
+    }
+
     for (const item of upserts) {
       const rawId = item.id ?? item.docId ?? item.summary?.id;
       const docId = parseDocId(rawId);
@@ -196,50 +251,87 @@ export async function createWorkspaceQueryStore(
         throw new TypeError(`Invalid docId "${String(rawId)}" in ingest batch`);
       }
       const props = item.properties ?? item.summary?.properties ?? {};
-      const title = item.title ?? item.summary?.title ?? '';
-      const tags = item.tags ?? item.summary?.tags ?? [];
-      const aliases = item.aliases ?? item.summary?.aliases ?? [];
+      const title = stripSnippetSentinels(
+        item.title ?? item.summary?.title ?? ''
+      );
+      const hasTags =
+        item.tags !== undefined || item.summary?.tags !== undefined;
+      const hasAliases =
+        item.aliases !== undefined || item.summary?.aliases !== undefined;
+      const tags = (item.tags ?? item.summary?.tags ?? []).map(
+        stripSnippetSentinels
+      );
+      const aliases = (item.aliases ?? item.summary?.aliases ?? []).map(
+        stripSnippetSentinels
+      );
       const hasExplicitBody =
         item.bodyText !== undefined ||
         item.summary?.bodyText !== undefined ||
         item.document !== undefined;
-      const bodyText =
+      const bodyText = stripSnippetSentinels(
         item.bodyText ??
-        item.summary?.bodyText ??
-        (item.document
-          ? options.bodyTextExtractor
-            ? options.bodyTextExtractor(item.document, docId)
-            : extractDocumentBodyText(item.document)
-          : '');
+          item.summary?.bodyText ??
+          (item.document
+            ? options.bodyTextExtractor
+              ? options.bodyTextExtractor(item.document, docId)
+              : extractDocumentBodyText(item.document)
+            : '')
+      );
       const rawUpdatedAt =
         item.updatedAt ??
         item.summary?.updatedAt ??
         (typeof props.updatedAt === 'number' ? props.updatedAt : Date.now());
+      const hasVersion =
+        item.version !== undefined || item.summary?.version !== undefined;
       const rawVersion = item.version ?? item.summary?.version ?? 0;
       const updatedAt = assertFiniteIntField(rawUpdatedAt, 'updatedAt');
       const version = assertFiniteIntField(rawVersion, 'version');
+
       let sensitivity = resolveIngestSensitivity(
         item,
         props,
         lattice,
         labelProperty
       );
-      // Never downgrade sensitivity on a metadata-only update that omits `document`.
-      if (item.document === undefined && existingSensByDocId) {
-        const prior = existingSensByDocId.get(docId);
-        if (prior) {
-          sensitivity = sensitivity ? lattice.join(prior, sensitivity) : prior;
+      let keepCorruptedExisting = false;
+      if (item.document === undefined && !isRebuild) {
+        const existingSens = existingSensByDocId.get(docId);
+        if (existingSens?.corrupted) {
+          keepCorruptedExisting = true;
+        } else if (existingSens?.sensitivity) {
+          sensitivity = sensitivity
+            ? lattice.join(existingSens.sensitivity, sensitivity)
+            : existingSens.sensitivity;
         }
       }
-      const scopeTokens = computeScopeTokens(props, ftsFilterFields);
+      // Track updated sensitivity within the same batch for duplicate docIds.
+      if (!keepCorruptedExisting) {
+        existingSensByDocId.set(docId, {
+          corrupted: false,
+          sensitivity,
+        });
+      }
 
-      const updateBodyClause = hasExplicitBody
-        ? 'body_text = excluded.body_text,'
-        : '';
-      const updateSensitivityClause =
-        item.document !== undefined
-          ? 'sensitivity_json = excluded.sensitivity_json,'
-          : `sensitivity_json = COALESCE(excluded.sensitivity_json, ${docsTable}.sensitivity_json),`;
+      const updateClauses = [
+        'title = excluded.title',
+        ...(hasExplicitBody ? ['body_text = excluded.body_text'] : []),
+        ...(hasTags
+          ? ['tags_text = excluded.tags_text', 'tags_json = excluded.tags_json']
+          : []),
+        ...(hasAliases
+          ? [
+              'aliases_text = excluded.aliases_text',
+              'aliases_json = excluded.aliases_json',
+            ]
+          : []),
+        'properties_json = excluded.properties_json',
+        ...(keepCorruptedExisting
+          ? []
+          : ['sensitivity_json = excluded.sensitivity_json']),
+        'updated_at = excluded.updated_at',
+        ...(hasVersion ? ['version = excluded.version'] : []),
+      ];
+
       statements.push({
         params: [
           docId,
@@ -247,7 +339,6 @@ export async function createWorkspaceQueryStore(
           bodyText,
           tags.join(' '),
           aliases.join(' '),
-          scopeTokens,
           JSON.stringify(tags),
           JSON.stringify(aliases),
           JSON.stringify(props),
@@ -255,46 +346,11 @@ export async function createWorkspaceQueryStore(
           updatedAt,
           version,
         ],
-        sql: `INSERT INTO ${docsTable} (doc_id, title, body_text, tags_text, aliases_text, scope_tokens, tags_json, aliases_json, properties_json, sensitivity_json, updated_at, version)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sql: `INSERT INTO ${docsTable} (doc_id, title, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, sensitivity_json, updated_at, version)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(doc_id) DO UPDATE SET
-  title = excluded.title,
-  ${updateBodyClause}
-  tags_text = excluded.tags_text,
-  aliases_text = excluded.aliases_text,
-  scope_tokens = excluded.scope_tokens,
-  tags_json = excluded.tags_json,
-  aliases_json = excluded.aliases_json,
-  properties_json = excluded.properties_json,
-  ${updateSensitivityClause}
-  updated_at = excluded.updated_at,
-  version = excluded.version`,
+  ${updateClauses.join(',\n  ')}`,
       });
-
-      if (item.document !== undefined) {
-        statements.push({
-          params: [docId],
-          sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
-        });
-        const docRecords = item.document.records;
-        if (docRecords) {
-          for (const col of Object.keys(docRecords)) {
-            if (!isSafeObjectKey(col) || !Object.hasOwn(docRecords, col)) {
-              continue;
-            }
-            const colMap = docRecords[col];
-            for (const recId of Object.keys(colMap)) {
-              if (!isSafeObjectKey(recId) || !Object.hasOwn(colMap, recId)) {
-                continue;
-              }
-              statements.push({
-                params: [docId, col, recId, JSON.stringify(colMap[recId])],
-                sql: `INSERT INTO ${recordsTable} (doc_id, collection, record_id, data_json) VALUES (?, ?, ?, ?)`,
-              });
-            }
-          }
-        }
-      }
     }
   };
 
@@ -312,61 +368,15 @@ ON CONFLICT(doc_id) DO UPDATE SET
       for (const rawId of removeIds) {
         const docId = parseDocId(rawId);
         if (!docId) continue;
-        statements.push(
-          {
-            params: [docId],
-            sql: `DELETE FROM ${docsTable} WHERE doc_id = ?`,
-          },
-          {
-            params: [docId],
-            sql: `DELETE FROM ${recordsTable} WHERE doc_id = ?`,
-          }
-        );
+        statements.push({
+          params: [docId],
+          sql: `DELETE FROM ${docsTable} WHERE doc_id = ?`,
+        });
       }
       const upserts = [...(batch.docs ?? []), ...(batch.upserts ?? [])];
-      const existingSensByDocId = new Map<string, SensitivityLabel>();
-      const metadataOnlyIds = new Set<string>();
-      for (const item of upserts) {
-        if (item.document === undefined) {
-          const id = parseDocId(item.id ?? item.docId ?? item.summary?.id);
-          if (id) metadataOnlyIds.add(id);
-        }
-      }
-      if (metadataOnlyIds.size > 0) {
-        const idList = [...metadataOnlyIds];
-        const placeholders = idList.map(() => '?').join(', ');
-        const existingRows = await driver.query<{
-          readonly doc_id: SqliteValue;
-          readonly sensitivity_json: SqliteValue;
-        }>(
-          `SELECT doc_id, sensitivity_json FROM ${docsTable} WHERE doc_id IN (${placeholders})`,
-          idList
-        );
-        for (const row of existingRows) {
-          if (
-            typeof row.doc_id === 'string' &&
-            typeof row.sensitivity_json === 'string' &&
-            row.sensitivity_json.length > 0
-          ) {
-            try {
-              existingSensByDocId.set(
-                row.doc_id,
-                lattice.normalize(JSON.parse(row.sensitivity_json))
-              );
-            } catch {
-              existingSensByDocId.set(row.doc_id, lattice.top);
-            }
-          }
-        }
-      }
-      buildUpsertStatements(upserts, statements, existingSensByDocId);
+      await buildUpsertStatements(upserts, statements, false);
       if (statements.length > 0) {
-        statements.push({
-          params: ['0'],
-          sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
-        });
         await driver.batch(statements);
-        needsRebuild = false;
       }
     },
 
@@ -391,10 +401,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         false
       );
       const offset = parseOffsetCursor(spec.cursor);
-      const limit =
-        spec.limit !== undefined && Number.isFinite(spec.limit)
-          ? Math.max(0, Math.floor(spec.limit))
-          : undefined;
+      const limit = parseOptionalLimit(spec.limit);
 
       if (limit === 0) {
         let totalCount: number | undefined;
@@ -404,12 +411,13 @@ ON CONFLICT(doc_id) DO UPDATE SET
               `SELECT d.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version FROM ${docsTable} d WHERE ${whereSql}`,
               params
             );
-            totalCount = allRows.filter((row) => {
-              const { sensitivity } = rowToDocSummary(row, effLattice);
-              return (
-                !sensitivity || effLattice.dominates(clearance, sensitivity)
-              );
-            }).length;
+            totalCount = allRows.filter((row) =>
+              isRowCleared(
+                rowToDocSummary(row, effLattice),
+                clearance,
+                effLattice
+              )
+            ).length;
           } else {
             const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
               `SELECT COUNT(*) AS cnt FROM ${docsTable} d WHERE ${whereSql}`,
@@ -460,15 +468,9 @@ ON CONFLICT(doc_id) DO UPDATE SET
       );
       const visible: DocSummary[] = [];
       for (const row of rows) {
-        const { sensitivity, summary } = rowToDocSummary(row, effLattice);
-        if (
-          clearance &&
-          sensitivity &&
-          !effLattice.dominates(clearance, sensitivity)
-        ) {
-          continue;
-        }
-        visible.push(summary);
+        const parsed = rowToDocSummary(row, effLattice);
+        if (!isRowCleared(parsed, clearance, effLattice)) continue;
+        visible.push(parsed.summary);
       }
       const pageLimit = limit ?? visible.length;
       const pageItems = visible.slice(offset, offset + pageLimit);
@@ -485,9 +487,8 @@ ON CONFLICT(doc_id) DO UPDATE SET
       assertOpen();
       const statements: SqliteStatement[] = [
         { sql: `DELETE FROM ${docsTable}` },
-        { sql: `DELETE FROM ${recordsTable}` },
       ];
-      buildUpsertStatements(docs, statements);
+      await buildUpsertStatements(docs, statements, true);
       statements.push({
         params: ['0'],
         sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
@@ -501,40 +502,16 @@ ON CONFLICT(doc_id) DO UPDATE SET
       if (!ftsEnabled) {
         throw new Error('searchDocs requires fts: true on WorkspaceQueryStore');
       }
-      if (
-        spec.offset !== undefined &&
-        (typeof spec.offset !== 'number' ||
-          !Number.isFinite(spec.offset) ||
-          spec.offset < 0)
-      ) {
-        throw new RangeError(
-          `Invalid search offset "${String(spec.offset)}": expected non-negative finite number`
-        );
-      }
-      if (
-        spec.limit !== undefined &&
-        (typeof spec.limit !== 'number' ||
-          Number.isNaN(spec.limit) ||
-          spec.limit < 0)
-      ) {
-        throw new RangeError(
-          `Invalid search limit "${String(spec.limit)}": expected non-negative number`
-        );
-      }
       const { clearance, effLattice } = resolveEffectiveSecurity(
         spec.sensitivityLattice,
         spec.clearance
       );
-      const effectiveFields: readonly DocSearchField[] =
-        spec.fields && spec.fields.length > 0
-          ? spec.fields
-          : ['title', 'body', 'tags', 'aliases'];
-      const baseMatch = compileFts5Query(spec.query, {
-        fields: effectiveFields,
+      const matchQuery = compileFts5Query(spec.query, {
+        fields: spec.fields,
         prefix: spec.prefix,
         tokenizer,
       });
-      if (!baseMatch) {
+      if (!matchQuery) {
         return {
           hits: [],
           items: [],
@@ -544,41 +521,29 @@ ON CONFLICT(doc_id) DO UPDATE SET
         };
       }
 
-      const scopeTokens = extractScopeFilterTokens(
-        spec.where,
-        ftsFilterFieldSet
-      );
-      const matchQuery =
-        scopeTokens.length > 0
-          ? `(${baseMatch}) AND scope_tokens : (${scopeTokens.map((t) => `"${t}"`).join(' ')})`
-          : baseMatch;
-
-      snippetMarkerSeq += 1;
-      const startMarker = `\uE001_${snippetMarkerSeq}_`;
-      const endMarker = `\uE002_${snippetMarkerSeq}_`;
-      const snippetCols = resolveSnippetColumnIndices(spec.fields);
+      const snippetColIdx = resolveSnippetColumnIndex(spec.fields);
       const ellipsis = spec.snippet?.ellipsis ?? '...';
-      const maxTokens = Math.max(
-        1,
-        Math.min(64, Math.floor(spec.snippet?.maxTokens ?? 16))
-      );
+      const rawMaxTokens = spec.snippet?.maxTokens ?? 16;
+      if (typeof rawMaxTokens !== 'number' || !Number.isFinite(rawMaxTokens)) {
+        throw new TypeError(
+          `Invalid snippet.maxTokens "${String(rawMaxTokens)}": expected finite number`
+        );
+      }
+      const maxTokens = Math.max(1, Math.min(64, Math.floor(rawMaxTokens)));
       const highlightStart = spec.snippet?.highlightStart ?? '';
       const highlightEnd = spec.snippet?.highlightEnd ?? '';
 
-      const snippetParams: SqliteValue[] = [];
-      const snippetExprs = snippetCols.map((colIdx, idx) => {
-        snippetParams.push(startMarker, endMarker, ellipsis, maxTokens);
-        return `snippet(${ftsTable}, ${colIdx}, ?, ?, ?, ?) AS raw_snip_${idx}`;
-      });
+      const explicitOffset = parseOptionalOffset(spec.offset);
+      const offset = explicitOffset ?? parseOffsetCursor(spec.cursor);
+      const limit = parseOptionalLimit(spec.limit);
 
-      const whereParams: SqliteValue[] = [matchQuery];
+      const whereParams: SqliteValue[] = [];
       const whereSql = compileWhereFilter(
         spec.where,
         'd',
         genColByPath,
         whereParams
       );
-      const params: SqliteValue[] = [...snippetParams, ...whereParams];
       const orderSql = buildOrderBySql(
         spec.orderBy,
         'd',
@@ -591,74 +556,81 @@ ON CONFLICT(doc_id) DO UPDATE SET
       const bodyW = sanitizeWeight(spec.weights?.body, 1);
       const tagsW = sanitizeWeight(spec.weights?.tags, 1);
       const aliasesW = sanitizeWeight(spec.weights?.aliases, 1);
-      const bm25Expr = `bm25(${ftsTable}, ${titleW}, ${bodyW}, ${tagsW}, ${aliasesW}, 0)`;
 
-      const offset =
-        spec.offset !== undefined
-          ? Math.floor(spec.offset)
-          : parseOffsetCursor(spec.cursor);
-      const limit =
-        spec.limit !== undefined && Number.isFinite(spec.limit)
-          ? Math.max(0, Math.floor(spec.limit))
-          : undefined;
+      // When clearance or a row-level where filter is active, never evaluate global FTS5 bm25()
+      // in SQL so excluded rows (restricted or other tenants) cannot leak IDF frequencies.
+      const useLocalRescore =
+        clearance !== undefined || spec.where !== undefined;
+      const scoreSelectSql = useLocalRescore
+        ? '0 AS score'
+        : `bm25(${ftsTable}, ${titleW}, ${bodyW}, ${tagsW}, ${aliasesW}) AS score`;
+      const sqlOrderClause = useLocalRescore ? 'd.doc_id ASC' : orderSql;
 
-      const selectPrefix = `SELECT d.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version, ${bm25Expr} AS score, ${snippetExprs.join(', ')} FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql} ORDER BY ${orderSql}`;
+      const selectSql = `SELECT d.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version, ${scoreSelectSql}, snippet(${ftsTable}, ?, ?, ?, ?, ?) AS raw_snippet FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql} ORDER BY ${sqlOrderClause}`;
+      const selectParams: SqliteValue[] = [
+        snippetColIdx,
+        SNIPPET_START,
+        SNIPPET_END,
+        ellipsis,
+        maxTokens,
+        matchQuery,
+        ...whereParams,
+      ];
 
       const rowToHit = (
         row: SqliteRow
       ): {
+        readonly cleared: boolean;
         readonly hit: DocSearchHit;
-        readonly sensitivity: SensitivityLabel | undefined;
       } => {
-        const { sensitivity, summary } = rowToDocSummary(row, effLattice);
-        let pickedSnippet = '';
-        let firstNonEmpty = '';
-        for (let idx = 0; idx < snippetCols.length; idx += 1) {
-          const candidate = row[`raw_snip_${idx}`];
-          if (typeof candidate !== 'string' || candidate.length === 0) continue;
-          if (!firstNonEmpty) firstNonEmpty = candidate;
-          if (candidate.includes(startMarker)) {
-            pickedSnippet = candidate;
-            break;
-          }
-        }
-        const rawSnippet = pickedSnippet || firstNonEmpty || summary.title;
+        const parsed = rowToDocSummary(row, effLattice);
+        const cleared = isRowCleared(parsed, clearance, effLattice);
+        const rawSnippet =
+          typeof row.raw_snippet === 'string' && row.raw_snippet.length > 0
+            ? row.raw_snippet
+            : parsed.summary.title;
         const { plain, segments } = parseSnippetSegments(
           rawSnippet,
           highlightStart,
-          highlightEnd,
-          startMarker,
-          endMarker
+          highlightEnd
         );
         const score = typeof row.score === 'number' ? row.score : 0;
         return {
+          cleared,
           hit: {
-            docId: summary.id,
-            id: summary.id,
-            properties: summary.properties,
+            docId: parsed.summary.id,
+            id: parsed.summary.id,
+            properties: parsed.summary.properties,
             score,
-            ...(sensitivity ? { sensitivity } : {}),
+            ...(parsed.sensitivity ? { sensitivity: parsed.sensitivity } : {}),
             snippet: plain,
             snippetSegments: segments,
-            summary,
-            title: summary.title,
+            summary: parsed.summary,
+            title: parsed.summary.title,
           },
-          sensitivity,
         };
       };
 
       if (limit === 0) {
         let totalCount: number | undefined;
         if (spec.includeTotal) {
-          const allRows = await driver.query(selectPrefix, params);
-          totalCount = clearance
-            ? allRows.filter((row) => {
-                const { sensitivity } = rowToDocSummary(row, effLattice);
-                return (
-                  !sensitivity || effLattice.dominates(clearance, sensitivity)
-                );
-              }).length
-            : allRows.length;
+          if (clearance) {
+            const allRows = await driver.query(selectSql, selectParams);
+            totalCount = allRows.filter((row) =>
+              isRowCleared(
+                rowToDocSummary(row, effLattice),
+                clearance,
+                effLattice
+              )
+            ).length;
+          } else {
+            const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
+              `SELECT COUNT(*) AS cnt FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql}`,
+              [matchQuery, ...whereParams]
+            );
+            totalCount =
+              typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
+          }
         }
         return {
           hits: [],
@@ -669,13 +641,9 @@ ON CONFLICT(doc_id) DO UPDATE SET
         };
       }
 
-      // Rescore locally whenever clearance OR a where filter is active so hidden/other-tenant
-      // documents cannot leak term frequencies via global SQLite FTS5 BM25 IDF.
-      const needsLocalRescore = Boolean(clearance || spec.where);
-
-      if (!needsLocalRescore && limit !== undefined) {
-        const rawRows = await driver.query(`${selectPrefix} LIMIT ? OFFSET ?`, [
-          ...params,
+      if (!useLocalRescore && limit !== undefined) {
+        const rawRows = await driver.query(`${selectSql} LIMIT ? OFFSET ?`, [
+          ...selectParams,
           limit + 1,
           offset,
         ]);
@@ -686,7 +654,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         if (spec.includeTotal) {
           const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
             `SELECT COUNT(*) AS cnt FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql}`,
-            whereParams
+            [matchQuery, ...whereParams]
           );
           totalCount =
             typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
@@ -700,34 +668,22 @@ ON CONFLICT(doc_id) DO UPDATE SET
         };
       }
 
-      const rawRows = await driver.query(selectPrefix, params);
+      const rawRows = await driver.query(selectSql, selectParams);
       let allHits: DocSearchHit[] = [];
       for (const row of rawRows) {
-        const { hit, sensitivity } = rowToHit(row);
-        if (
-          clearance &&
-          sensitivity &&
-          !effLattice.dominates(clearance, sensitivity)
-        ) {
-          continue;
-        }
+        const { cleared, hit } = rowToHit(row);
+        if (!cleared) continue;
         allHits.push(hit);
       }
 
-      if (needsLocalRescore && allHits.length > 0) {
-        allHits = rescoreClearedHitsLocally(allHits, spec.query, spec.weights);
-        const sortsByScore =
-          !spec.orderBy ||
-          spec.orderBy.length === 0 ||
-          spec.orderBy[0]?.field === 'score';
-        if (sortsByScore) {
-          const desc = spec.orderBy?.[0]?.direction === 'desc';
-          allHits.sort((a, b) =>
-            desc
-              ? b.score - a.score || a.id.localeCompare(b.id)
-              : a.score - b.score || a.id.localeCompare(b.id)
-          );
-        }
+      if (useLocalRescore && allHits.length > 0) {
+        allHits = rescoreClearedHitsLocally(
+          allHits,
+          spec.query,
+          spec.fields,
+          spec.weights
+        );
+        sortClearedHits(allHits, spec.orderBy);
       }
 
       const pageLimit = limit ?? allHits.length;
@@ -752,11 +708,29 @@ ON CONFLICT(doc_id) DO UPDATE SET
           state: 'closed',
         };
       }
-      const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
-        `SELECT COUNT(*) AS cnt FROM ${docsTable}`
-      );
-      const docCount =
-        typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
+      let docCount: number;
+      if (options.clearance) {
+        const effClearance = meetClearance(
+          lattice,
+          options.clearance,
+          undefined
+        );
+        const rows = await driver.query<{
+          readonly sensitivity_json: SqliteValue;
+        }>(`SELECT sensitivity_json FROM ${docsTable}`);
+        docCount = rows.filter((row) =>
+          isRowCleared(
+            parseStoredSensitivity(row.sensitivity_json, lattice),
+            effClearance,
+            lattice
+          )
+        ).length;
+      } else {
+        const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
+          `SELECT COUNT(*) AS cnt FROM ${docsTable}`
+        );
+        docCount = typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
+      }
       return {
         docCount,
         fts: ftsEnabled,

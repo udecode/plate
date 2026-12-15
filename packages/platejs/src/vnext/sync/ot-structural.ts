@@ -2,6 +2,7 @@ import {
   applyStepsToValue,
   cloneValue,
   mapPath,
+  mapPoint,
   type Path,
   pathEquals,
   pathIsAncestor,
@@ -192,6 +193,65 @@ export function transformSingleStepOverRemote(
     remote.kind === 'setMeta' ||
     remote.kind === 'recordOp'
   ) {
+    return [step];
+  }
+
+  if (step.kind === 'recordOp') {
+    if (
+      step.collection === 'suggestions' &&
+      step.next &&
+      typeof step.next === 'object' &&
+      !Array.isArray(step.next)
+    ) {
+      const rec = step.next as Record<string, unknown>;
+      if (Array.isArray(rec.path) && typeof rec.offset === 'number') {
+        const curRoot = typeof rec.root === 'string' ? rec.root : undefined;
+        const curPath = rec.path as Path;
+        if (remote.kind === 'rootOp') {
+          if (curRoot === remote.root) {
+            return step.prev === undefined
+              ? []
+              : [{ ...step, next: undefined }];
+          }
+          return [step];
+        }
+        const movedCrossRoot =
+          remote.kind === 'moveNode' &&
+          remote.fromRoot === curRoot &&
+          remote.fromRoot !== remote.toRoot &&
+          (pathEquals(curPath, remote.from) ||
+            pathIsAncestor(remote.from, curPath));
+        const mapped = mapPoint(
+          { offset: rec.offset, path: curPath },
+          remote,
+          curRoot
+        );
+        if (!mapped) {
+          return step.prev === undefined ? [] : [{ ...step, next: undefined }];
+        }
+        const nextRoot =
+          movedCrossRoot && remote.kind === 'moveNode'
+            ? remote.toRoot
+            : curRoot;
+        if (
+          !pathEquals(mapped.path, curPath) ||
+          mapped.offset !== rec.offset ||
+          nextRoot !== curRoot
+        ) {
+          const nextRec: Record<string, unknown> = {
+            ...rec,
+            offset: mapped.offset,
+            path: mapped.path,
+          };
+          if (nextRoot === undefined) {
+            delete nextRec.root;
+          } else {
+            nextRec.root = nextRoot;
+          }
+          return [{ ...step, next: nextRec }];
+        }
+      }
+    }
     return [step];
   }
 

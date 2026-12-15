@@ -224,14 +224,20 @@ export const agentSqliteRoomsTests: SuiteCases = [
         'Large step envelope was not chunked into room_step_parts'
       );
 
-      // Cold restart: reload checkpoint + tail steps via entries() into fresh SyncServerRoom
+      // Cold restart: reload checkpoint + tail steps via loadStepsSince() and verify entries() audit shape
       const s2 = sqliteStorage(roomName, storage, { maxCellBytes: 1024 });
       const cp = await s2.loadCheckpoint(roomName);
       assert(cp !== null, 'Checkpoint missing after restart');
-      const tail = await s2.entries(roomName, cp.version);
+      const tail = await s2.loadStepsSince(roomName, cp.version);
+      const auditEntries = await s2.entries(roomName, cp.version, 1);
       assert(
-        tail.length === 2 && tail[0].revision === 1 && tail[1].revision === 2,
-        'entries() step tail wrong'
+        tail.length === 2 &&
+          tail[0].revision === 1 &&
+          tail[1].revision === 2 &&
+          auditEntries.length === 1 &&
+          auditEntries[0].version === 1 &&
+          auditEntries[0].change.actorId === 'alice',
+        'loadStepsSince / entries() step tail wrong'
       );
 
       const room2 = new SyncServerRoom(cp.document, {
@@ -327,7 +333,7 @@ export const agentSqliteRoomsTests: SuiteCases = [
         `Non-atomic appendSteps left partial rows: ${afterRollback.length}`
       );
 
-      // saveCheckpoint prunes superseded versions
+      // saveCheckpoint prunes superseded versions and ignores out-of-order stale v1 after v2
       await s.saveCheckpoint(roomName, {
         at: 1,
         document: { children: [p('v1')] },
@@ -338,12 +344,48 @@ export const agentSqliteRoomsTests: SuiteCases = [
         document: { children: [p('v2')] },
         version: 2,
       });
+      await s.saveCheckpoint(roomName, {
+        at: 3,
+        document: { children: [p('stale-v1')] },
+        version: 1,
+      });
       const cpCount = (
         db
           .query('SELECT COUNT(*) AS cnt FROM room_checkpoints')
           .all() as Array<{ cnt: number }>
       )[0]?.cnt;
-      assert(cpCount === 1, `Superseded checkpoints not pruned: ${cpCount}`);
+      const latestCp = await s.loadCheckpoint(roomName);
+      assert(
+        cpCount === 1 && latestCp?.version === 2,
+        `Superseded or stale checkpoints corrupted: count=${cpCount}, latest=${latestCp?.version}`
+      );
+
+      // SAVEPOINT recovery keeps storage usable for subsequent writes after rollback
+      await s.appendSteps(roomName, [
+        {
+          actorId: 'a',
+          baseRevision: 0,
+          clientSeq: 1,
+          revision: 1,
+          steps: [],
+          timestamp: 10,
+          version: 4,
+        },
+      ]);
+      const stepsAfterRollback = await s.loadStepsSince(roomName, 0);
+      assert(
+        stepsAfterRollback.length === 1,
+        'Storage wedged after SAVEPOINT rollback'
+      );
+
+      // Invalid maxCellBytes: NaN rejects
+      let badCellRejected = false;
+      try {
+        sqliteStorage(roomName, noTxStorage, { maxCellBytes: Number.NaN });
+      } catch {
+        badCellRejected = true;
+      }
+      assert(badCellRejected, 'sqliteStorage accepted NaN maxCellBytes');
 
       // Invalid sinceRevision rejects with TypeError
       let badRevRejected = false;

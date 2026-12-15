@@ -90,7 +90,6 @@ export interface AuthoredPolicyPortApi {
 /** API surface registered under SyncPolicyPort. */
 export interface SyncPolicyPortApi {
   readonly getRevision: () => number;
-  readonly isApplyingTrustedRemote?: () => boolean;
   readonly isReadOnly: () => boolean;
 }
 
@@ -141,28 +140,29 @@ export const CodecRegistryPort =
 /** Callback invoked with counter name and delta for deterministic work budgets. */
 export type WorkCounterHook = (counter: string, delta?: number) => void;
 
-const workHookStack: WorkCounterHook[] = [];
+interface WorkHookEntry {
+  readonly fn: WorkCounterHook | null;
+}
 
-/** Installs a work counter hook and returns an order-independent uninstall disposer. */
+const workHookStack: WorkHookEntry[] = [];
+
+/** Installs a work counter hook (or scoped mute when null) and returns an order-independent disposer. */
 export function setWorkCounterHook(hook: WorkCounterHook | null): () => void {
-  if (hook === null) {
-    workHookStack.length = 0;
-    return () => {};
-  }
-  workHookStack.push(hook);
+  const entry: WorkHookEntry = { fn: hook };
+  workHookStack.push(entry);
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
-    const idx = workHookStack.lastIndexOf(hook);
+    const idx = workHookStack.indexOf(entry);
     if (idx !== -1) workHookStack.splice(idx, 1);
   };
 }
 
 /** Records a deterministic work increment when a work counter hook is active. */
 export function countWork(counter: string, delta = 1): void {
-  const active = workHookStack.at(-1);
-  if (active !== undefined) {
+  const active = workHookStack.at(-1)?.fn;
+  if (active !== undefined && active !== null) {
     active(counter, delta);
   }
 }

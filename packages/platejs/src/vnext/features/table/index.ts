@@ -29,7 +29,7 @@ export const getRowSpan = (cell: Readonly<Record<string, unknown>>): number => {
     : 1;
 };
 
-function isTableRowNode(node: unknown): node is ElementNode {
+function isTableRowNode(node: unknown): boolean {
   if (!isElementNode(node)) return false;
   const t = node.type;
   return t === 'tr' || t === 'tableRow' || t === 'table-row';
@@ -62,7 +62,7 @@ function getTableRows(table: ElementNode): ElementNode[] {
   const rows: ElementNode[] = [];
   for (const child of table.children) {
     if (!isElementNode(child)) continue;
-    if (child.type === 'tr') {
+    if (isTableRowNode(child)) {
       rows.push(child);
     } else if (
       child.type === 'tbody' ||
@@ -70,7 +70,7 @@ function getTableRows(table: ElementNode): ElementNode[] {
       child.type === 'tfoot'
     ) {
       for (const sub of child.children) {
-        if (isTableRowNode(sub)) rows.push(sub);
+        if (isElementNode(sub) && isTableRowNode(sub)) rows.push(sub);
       }
     }
   }

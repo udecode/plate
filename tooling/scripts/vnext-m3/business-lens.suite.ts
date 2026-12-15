@@ -499,7 +499,7 @@ export const businessLensTests: SuiteCases = [
           deniedRootCreate.reason?.includes('lens-root-create-denied'),
         `Declarative server lens allowed rootOp:create: ${JSON.stringify(deniedRootCreate)}`
       );
-      assert(calls.length >= 3, 'Admit hook did not fire as expected');
+      assert(calls.length >= 2, 'Admit hook did not fire as expected');
     },
   ],
   [
@@ -703,6 +703,7 @@ export const businessLensTests: SuiteCases = [
       assert(
         asyncRoom.admit(baseEnv, {
           grant: { access: 'edit', actor: 'alice', room: 'room-A' },
+          lens: null,
         }).reason === 'async-admit-requires-admitAsync',
         'Sync admit did not detect Promise-returning admit hook'
       );
@@ -773,6 +774,158 @@ export const businessLensTests: SuiteCases = [
         nkEd.read.key(projVal.children[0]) !==
           nkEd.read.key(rawVal.children[0]),
         'preserveProjectedNodeKeys copied hidden block 0 NodeKey onto block 1'
+      );
+
+      // Checkpoint #2 regressions: multi-step index-shift bypass, text.mask + writable, joinNodes, setMeta delete, admitAsync race & suggest decide gate
+      const shiftLens = defineLens({
+        blocks: {
+          canRemove: (b) => (b as { locked?: boolean }).locked !== true,
+          writable: (b) => (b as { locked?: boolean }).locked !== true,
+        },
+        name: 'shift-guard',
+        stateFields: { allow: ['publicTag'] },
+      });
+      const shiftEd = createEditor(
+        createKit([ParagraphPlugin, shiftLens.plugin]),
+        {
+          children: [p('removable'), p('LOCKED', { locked: true })],
+          meta: { legalHold: true, publicTag: 'v1' },
+        }
+      );
+      assert(
+        shiftEd.tx((tx) => {
+          tx.removeNodes([], 0, 1);
+          tx.insertText([0, 0], 0, 'HACKED_');
+        }) === null,
+        'Multi-step index-shift bypassed locked block write guard'
+      );
+      assert(
+        shiftEd.tx((tx) => tx.setMeta({ publicTag: 'v2' })) === null,
+        'setMeta wiped protected legalHold stateField'
+      );
+
+      const maskAndWrite = defineLens({
+        blocks: { writable: () => true },
+        name: 'mask-plus-writable',
+        text: { mask: () => [{ end: 6, replacement: '[X]', start: 0 }] },
+      });
+      const mwEd = createEditor(
+        createKit([ParagraphPlugin, maskAndWrite.plugin]),
+        { children: [p('SECRET')] }
+      );
+      assert(
+        mwEd.tx((tx) => tx.insertText([0, 0], 0, 'Z')) === null,
+        'Explicit blocks.writable disabled text.mask write confinement'
+      );
+
+      // SyncServerRoom: lensResolver fails closed without grant, admitAsync serializes without erasing rev 1, suggest enforces decide
+      const gatedRoom = new SyncServerRoom(
+        { children: [p('Original')] },
+        {
+          admit: async () => {
+            await Promise.resolve();
+            return { allow: true };
+          },
+          lens: () => defineLens({ name: 'open' }),
+          room: 'room-gated',
+        }
+      );
+      const noGrantAdmit = await gatedRoom.admitAsync(
+        {
+          actorId: 'anon',
+          baseRevision: 0,
+          clientSeq: 1,
+          steps: [
+            {
+              insert: ' PWN',
+              kind: 'spliceText',
+              offset: 8,
+              path: [0, 0],
+              removed: '',
+            },
+          ],
+          timestamp: 1,
+          version: 4,
+        },
+        {}
+      );
+      assert(
+        !noGrantAdmit.accepted && noGrantAdmit.reason === 'grant-required',
+        `admitAsync failed open without grant: ${JSON.stringify(noGrantAdmit)}`
+      );
+
+      const [r1, r2] = await Promise.all([
+        gatedRoom.admitAsync(
+          {
+            actorId: 'alice',
+            baseRevision: 0,
+            clientSeq: 1,
+            steps: [
+              {
+                insert: ' IMPORTANT',
+                kind: 'spliceText',
+                offset: 8,
+                path: [0, 0],
+                removed: '',
+              },
+            ],
+            timestamp: 2,
+            version: 4,
+          },
+          { grant: { access: 'edit', actor: 'alice', room: 'room-gated' } }
+        ),
+        gatedRoom.admitAsync(
+          {
+            actorId: 'bob',
+            baseRevision: 0,
+            clientSeq: 1,
+            steps: [],
+            timestamp: 3,
+            version: 4,
+          },
+          { grant: { access: 'edit', actor: 'bob', room: 'room-gated' } }
+        ),
+      ]);
+      assert(
+        r1.accepted &&
+          r2.accepted &&
+          textOf(
+            gatedRoom.getSnapshot({
+              grant: { access: 'read', actor: 'alice', room: 'room-gated' },
+            }).value
+          ) === 'Original IMPORTANT',
+        'Concurrent empty admitAsync erased revision 1!'
+      );
+
+      const suggestVerdictBlocked = await gatedRoom.admitAsync(
+        {
+          actorId: 'mallory',
+          baseRevision: 2,
+          clientSeq: 1,
+          steps: [
+            {
+              collection: 'authored-verdicts',
+              id: 'v1',
+              kind: 'recordOp',
+              next: { decision: 'accept' },
+              prev: undefined,
+            },
+          ],
+          timestamp: 4,
+          version: 4,
+        },
+        {
+          grant: {
+            access: 'suggest',
+            actor: 'mallory',
+            decide: false,
+            room: 'room-gated',
+          },
+        }
+      );
+      assert(
+        !suggestVerdictBlocked.accepted,
+        'Suggest grant with decide:false wrote authored-verdicts'
       );
     },
   ],

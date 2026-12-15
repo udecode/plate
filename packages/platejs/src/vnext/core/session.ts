@@ -9,6 +9,7 @@ import type {
   SessionHost,
 } from './ports';
 import type { NodeLiveTracker } from './steps';
+import { bindHostToSession } from './trusted-remote';
 import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 import { isElementNode } from './types';
 
@@ -356,6 +357,48 @@ export function createDocumentSession(
     if (firstError !== undefined) throw firstError;
   };
 
+  const portOwners = new Map<symbol, symbol>();
+
+  const registerOwnedPort = <T>(
+    ownerId: symbol | null,
+    token: PortToken<T>,
+    impl: T
+  ): void => {
+    if (session.ports.has(token.id)) {
+      throw new Error(
+        `Port "${token.description}" is already registered on session "${id}"`
+      );
+    }
+    session.ports.set(token.id, impl);
+    if (ownerId !== null) {
+      portOwners.set(token.id, ownerId);
+    }
+  };
+
+  const removeOwnedPorts = (ownerId: symbol): void => {
+    for (const [portId, owner] of [...portOwners.entries()]) {
+      if (owner === ownerId) {
+        portOwners.delete(portId);
+        session.ports.delete(portId);
+      }
+    }
+  };
+
+  const createSlotHost = (ownerId: symbol): SessionHost => {
+    const slotHost: SessionHost = {
+      applySteps: (steps, meta) => proxyHost.applySteps(steps, meta),
+      getPort: (token) => proxyHost.getPort(token),
+      getValue: () => proxyHost.getValue(),
+      invalidateRead: () => proxyHost.invalidateRead?.(),
+      registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
+      get userId() {
+        return activeHost?.userId;
+      },
+    };
+    bindHostToSession(slotHost, session);
+    return slotHost;
+  };
+
   const session: InternalSession = {
     [SESSION_BRAND]: true,
     anchors,
@@ -378,6 +421,7 @@ export function createDocumentSession(
         session.capabilityInstances.clear();
         session.pluginStates.clear();
         session.ports.clear();
+        portOwners.clear();
         liveKeyOwners.clear();
         anchors.clear();
       }
@@ -423,20 +467,19 @@ export function createDocumentSession(
         );
       }
       activeHost = host;
-      if (replaceExisting) {
-        session.ports.clear();
-      }
+      bindHostToSession(proxyHost, session);
       for (const slot of slots) {
         if (replaceExisting || !session.capabilityInstances.has(slot.id)) {
           const prev = session.capabilityInstances.get(slot.id);
           if (prev && replaceExisting) {
+            removeOwnedPorts(slot.id);
             try {
               prev.onDestroy?.();
             } catch {
               // ignore cleanup errors during reconfigure
             }
           }
-          const inst = slot.createSessionState(proxyHost);
+          const inst = slot.createSessionState(createSlotHost(slot.id));
           session.capabilityInstances.set(slot.id, inst);
         }
       }
@@ -446,12 +489,7 @@ export function createDocumentSession(
     preserveNodeKey,
     readEpoch: 0,
     registerPort: <T>(token: PortToken<T>, impl: T) => {
-      if (session.ports.has(token.id)) {
-        throw new Error(
-          `Port "${token.description}" is already registered on session "${id}"`
-        );
-      }
-      session.ports.set(token.id, impl);
+      registerOwnedPort(null, token, impl);
     },
     resume: (slots, host) => {
       if (session.destroyed) {

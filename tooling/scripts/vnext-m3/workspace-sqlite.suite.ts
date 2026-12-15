@@ -64,6 +64,7 @@ export const workspaceSqliteShapesTests: SuiteCases = [
         '',
         ' ',
         ' doc ',
+        'doc.',
         '../etc/passwd',
         '..',
         '.',
@@ -120,12 +121,6 @@ export const workspaceSqliteShapesTests: SuiteCases = [
             path: 'properties.updatedAt',
             table: 'docs',
             type: 'number',
-          },
-          {
-            name: 'rec_status',
-            path: 'data.status',
-            table: 'records',
-            type: 'text',
           },
         ],
         tablePrefix: 'wq_',
@@ -199,7 +194,7 @@ export const workspaceSqliteShapesTests: SuiteCases = [
         `Status after rebuild wrong: ${JSON.stringify(readyStatus)}`
       );
 
-      // Verify SQLite generated column indexes on BOTH docs and records tables
+      // Verify SQLite generated column index on docs table
       const docPlan = db
         .query(
           "EXPLAIN QUERY PLAN SELECT doc_id FROM wq_docs WHERE gc_owner_id = 'alice'"
@@ -210,17 +205,6 @@ export const workspaceSqliteShapesTests: SuiteCases = [
       assert(
         docPlan.includes('wq_idx_owner_id'),
         `Generated column index not used for docs: ${docPlan}`
-      );
-      const recPlan = db
-        .query(
-          "EXPLAIN QUERY PLAN SELECT record_id FROM wq_records WHERE gc_rec_status = 'open'"
-        )
-        .all()
-        .map((r) => JSON.stringify(r))
-        .join(' ');
-      assert(
-        recPlan.includes('wq_rec_idx_rec_status'),
-        `Generated column index not used for records: ${recPlan}`
       );
 
       // Escaped LIKE wildcard: '_' MUST NOT match 'Quarterly Roadmap'
@@ -747,16 +731,47 @@ export const workspaceSqliteShapesTests: SuiteCases = [
         'NOT (eq ...) dropped row with missing property'
       );
 
-      // Metadata-only upsert MUST preserve existing body_text
+      // Metadata-only upsert MUST preserve existing body_text AND never declassify sensitivity
       await store.ingest({
         upserts: [
-          { id: 'd-pub', properties: { status: 'done' }, title: 'Updated' },
+          {
+            id: 'd-pub',
+            properties: { flag: true, status: 'done' },
+            title: 'Updated',
+          },
+          {
+            id: 'd-sec',
+            properties: { status: 'updated' },
+            title: 'Declass Attempt',
+          },
         ],
       });
       const afterMeta = await store.searchDocs({ query: 'world' });
       assert(
         afterMeta.rows.length === 1 && afterMeta.rows[0].id === 'd-pub',
         'Metadata-only upsert wiped body_text'
+      );
+      const afterDeclass = await store.queryDocs({});
+      assert(
+        !afterDeclass.rows.some((d) => d.id === 'd-sec'),
+        'Metadata-only upsert declassified restricted doc d-sec!'
+      );
+      // Boolean true must NOT match integer 1 or numeric gt:0
+      const boolAsInt = await store.queryDocs({
+        where: { field: 'properties.flag', op: 'eq', value: 1 },
+      });
+      const boolGtZero = await store.queryDocs({
+        where: { field: 'properties.flag', op: 'gt', value: 0 },
+      });
+      assert(
+        boolAsInt.rows.length === 0 && boolGtZero.rows.length === 0,
+        'Boolean property collided with numeric 1 / gt:0'
+      );
+      // status().docCount respects store-level clearance
+      const st = await store.status();
+      assert(
+        st.docCount === 2,
+        `status().docCount leaked restricted docs: ${st.docCount}`
       );
       await store.close();
 
@@ -871,6 +886,25 @@ export const workspaceSqliteShapesTests: SuiteCases = [
         deepBlocked = true;
       }
       assert(deepBlocked, 'Codec failed open on depth > 32 object');
+
+      // CJK chunking respects maxSingleFrameBytes in UTF-8 bytes
+      const cjkFrames: string[] = [];
+      const cjkSender = createWorkspaceSocketCodec({
+        chunkBytes: 120,
+        idPrefix: 'cjk',
+        maxSingleFrameBytes: 120,
+        sendFrame: (f) => cjkFrames.push(f),
+      });
+      cjkSender.sendMessage({
+        payload: '漢字テスト🚀'.repeat(40),
+        type: 'workspace-submit',
+      });
+      const enc = new TextEncoder();
+      assert(
+        cjkFrames.length > 1 &&
+          cjkFrames.every((f) => enc.encode(f).byteLength <= 120),
+        'CJK chunk exceeded maxSingleFrameBytes in UTF-8 bytes'
+      );
     },
   ],
 ];

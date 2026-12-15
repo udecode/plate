@@ -5,7 +5,7 @@ import {
   chunkedToArray,
   getDocMainChunks,
 } from './chunk-list';
-import { getNodeAt, isSafeObjectKey } from './clone';
+import { getNodeAt, getProjectedNodeOrigin, isSafeObjectKey } from './clone';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -179,22 +179,73 @@ export interface CreateEditorOptions {
   readonly userId?: string;
 }
 
+function getNodeId(node: Descendant): string | null {
+  const { id } = node as { readonly id?: unknown };
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
 function preserveProjectedNodeKeys(
   rawList: readonly Descendant[],
   projList: readonly Descendant[],
   preserve: (prev: object, next: object) => void
 ): void {
-  // Never copy positional NodeKeys when a projection filtered/reordered sibling counts.
-  if (rawList === projList || rawList.length !== projList.length) return;
-  for (let i = 0; i < rawList.length; i += 1) {
-    const r = rawList[i];
+  if (rawList === projList) return;
+  const rawSet = new Set<object>(rawList);
+  const rawById = new Map<string, Descendant>();
+  for (const r of rawList) {
+    const rid = getNodeId(r);
+    if (rid !== null && !rawById.has(rid)) rawById.set(rid, r);
+  }
+  const claimedRaw = new Set<object>();
+  const sameLength = rawList.length === projList.length;
+
+  for (let i = 0; i < projList.length; i += 1) {
     const p = projList[i];
-    if (r === p) continue;
-    if (isElementNode(r) !== isElementNode(p)) continue;
-    if (isElementNode(r) && isElementNode(p) && r.type !== p.type) continue;
-    preserve(r, p);
-    if (isElementNode(r) && isElementNode(p)) {
-      preserveProjectedNodeKeys(r.children, p.children, preserve);
+    if (rawSet.has(p)) {
+      claimedRaw.add(p);
+      continue;
+    }
+
+    let matched: Descendant | undefined;
+    const origin = getProjectedNodeOrigin(p);
+    if (origin && rawSet.has(origin) && !claimedRaw.has(origin)) {
+      matched = origin as Descendant;
+    }
+
+    if (!matched) {
+      const pid = getNodeId(p);
+      if (pid !== null) {
+        const byId = rawById.get(pid);
+        if (
+          byId &&
+          !claimedRaw.has(byId) &&
+          isElementNode(byId) === isElementNode(p) &&
+          (!isElementNode(byId) || !isElementNode(p) || byId.type === p.type)
+        ) {
+          matched = byId;
+        }
+      }
+    }
+
+    if (!matched && sameLength) {
+      const r = rawList[i];
+      const rid = getNodeId(r);
+      const pid = getNodeId(p);
+      if (
+        !claimedRaw.has(r) &&
+        (rid === null || pid === null || rid === pid) &&
+        isElementNode(r) === isElementNode(p) &&
+        (!isElementNode(r) || !isElementNode(p) || r.type === p.type)
+      ) {
+        matched = r;
+      }
+    }
+
+    if (!matched) continue;
+    claimedRaw.add(matched);
+    preserve(matched, p);
+    if (isElementNode(matched) && isElementNode(p)) {
+      preserveProjectedNodeKeys(matched.children, p.children, preserve);
     }
   }
 }
@@ -644,7 +695,7 @@ export function createEditor(
         curSel,
         targetSession.storedMarks,
         steps,
-        meta,
+        meta ?? {},
         () => {
           stagedTracker.commit();
           didCommit = true;

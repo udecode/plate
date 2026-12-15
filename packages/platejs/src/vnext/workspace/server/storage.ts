@@ -1,5 +1,5 @@
 import { cloneValue, type DocumentValue } from '../../core';
-import type { DocId, DocSummary } from '../types';
+import { type DocId, type DocSummary, parseDocId } from '../types';
 
 /** Stored document record held by a `WorkspaceServerStorage` backend. */
 export interface WorkspaceServerStorageEntry {
@@ -49,26 +49,62 @@ export interface WorkspaceServerStorage {
 export function memoryWorkspaceStorage(): WorkspaceServerStorage {
   const entries = new Map<DocId, WorkspaceServerStorageEntry>();
 
+  const validatePut = (
+    first: DocId | WorkspaceServerStorageEntry,
+    second?: WorkspaceServerStorageEntry
+  ): { readonly docId: DocId; readonly entry: WorkspaceServerStorageEntry } => {
+    const rawId = typeof first === 'string' ? first : first?.docId;
+    const entry = typeof first === 'string' ? second : first;
+    const docId = parseDocId(rawId);
+    if (!docId || !entry || typeof entry !== 'object') {
+      throw new TypeError(
+        'memoryWorkspaceStorage.put requires a valid docId and entry'
+      );
+    }
+    return { docId, entry: cloneValue({ ...entry, docId }) };
+  };
+
   const putImpl = (
     first: DocId | WorkspaceServerStorageEntry,
     second?: WorkspaceServerStorageEntry
   ): void => {
-    const docId = typeof first === 'string' ? first : first.docId;
-    const entry = typeof first === 'string' ? second : first;
-    if (!docId || !entry) {
-      throw new TypeError(
-        'memoryWorkspaceStorage.put requires a docId and entry'
-      );
-    }
-    entries.set(docId, cloneValue({ ...entry, docId }));
+    const { docId, entry } = validatePut(first, second);
+    entries.set(docId, entry);
   };
 
   const applyBatch = (ops: readonly WorkspaceServerStorageBatchOp[]): void => {
+    const staged: Array<
+      | {
+          readonly docId: DocId;
+          readonly entry: WorkspaceServerStorageEntry;
+          readonly op: 'put';
+        }
+      | { readonly docId: DocId; readonly op: 'delete' }
+    > = [];
     for (const item of ops) {
+      if (!item || typeof item !== 'object') {
+        throw new TypeError('Invalid workspace storage batch op');
+      }
       if (item.op === 'delete') {
-        entries.delete(item.docId);
+        const docId = parseDocId(item.docId);
+        if (!docId) {
+          throw new TypeError(
+            `Invalid docId "${String(item.docId)}" in batch delete`
+          );
+        }
+        staged.push({ docId, op: 'delete' });
+      } else if (item.op === 'put') {
+        const { docId, entry } = validatePut(item.docId, item.entry);
+        staged.push({ docId, entry, op: 'put' });
       } else {
-        putImpl(item.docId, item.entry);
+        throw new TypeError('Unsupported workspace storage batch op');
+      }
+    }
+    for (const op of staged) {
+      if (op.op === 'delete') {
+        entries.delete(op.docId);
+      } else {
+        entries.set(op.docId, op.entry);
       }
     }
   };

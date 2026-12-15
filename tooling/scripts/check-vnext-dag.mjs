@@ -20,6 +20,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
 import {
+  extractImportsFromAst,
   findBrowserDomGlobalsInCode,
   resolveAstParserStrict,
   resolveEsbuildStrict,
@@ -80,6 +81,8 @@ function isReactAllowedFile(absFile, domain) {
   if (LAYER_2_REACT.has(domain)) return true;
   const rel = relative(vnextRoot, absFile);
   return (
+    rel === 'react.ts' ||
+    rel === 'react.tsx' ||
     rel.includes('/react/') ||
     rel.endsWith('/react.ts') ||
     rel.endsWith('/react.tsx')
@@ -103,30 +106,16 @@ function walkTsFiles(dir, out = []) {
   return out;
 }
 
-const IMPORT_RE =
-  /(?:import|export)\s+(?:type\s+)?(?:[^'"`]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\(\s*['"`]([^'"`]+)['"`]\s*\)/g;
-
-function stripComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-}
-
 const astParser = resolveAstParserStrict(CWD);
 if (!astParser) {
   fail(
-    '[DOM-Free Closure] Could not resolve @babel/parser; refusing to skip AST DOM-global check'
+    '[DOM-Free Closure] Could not resolve @babel/parser; refusing to skip AST checks'
   );
 }
 
-function extractImports(content) {
-  const cleaned = stripComments(content);
-  const specs = [];
-  let match;
-  IMPORT_RE.lastIndex = 0;
-  while ((match = IMPORT_RE.exec(cleaned)) !== null) {
-    const spec = match[1] ?? match[2];
-    if (spec) specs.push(spec);
-  }
-  return specs;
+function extractImports(content, filePath) {
+  if (!astParser) return [];
+  return extractImportsFromAst(astParser, content, filePath);
 }
 
 function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
@@ -238,7 +227,7 @@ for (const file of vnextFiles) {
   const subDomain = getSubDomain(file);
   if (!domain) continue;
   const content = readFileSync(file, 'utf-8');
-  const specs = extractImports(content);
+  const specs = extractImports(content, file);
   const relFile = relative(CWD, file);
 
   for (const spec of specs) {
@@ -279,9 +268,9 @@ for (const file of vnextFiles) {
     if (spec.startsWith('.')) {
       const resolvedTarget = resolve(dirname(file), spec);
       const relToVnext = relative(vnextRoot, resolvedTarget);
-      if (!isFinalLayout && relToVnext.startsWith('..')) {
+      if (relToVnext.startsWith('..')) {
         fail(
-          `[No-Edge] ${relFile} escapes vnext/ into legacy code via "${spec}"`
+          `[No-Edge] ${relFile} escapes vNext root into outside code via "${spec}"`
         );
         continue;
       }
@@ -344,7 +333,7 @@ if (!isFinalLayout) {
       content.includes('platejs/core') ||
       content.includes('platejs/lens')
     ) {
-      const specs = extractImports(content);
+      const specs = extractImports(content, file);
       for (const spec of specs) {
         if (
           spec.includes('vnext') ||
@@ -367,104 +356,49 @@ if (!esbuild) {
     '[Closure] Could not resolve esbuild; refusing to skip DOM/React closure verification'
   );
 } else {
-  const closureTargets = [
-    {
-      entry: resolve(vnextRoot, 'core/index.ts'),
-      forbidDom: true,
+  const discoveredEntries = new Map();
+  for (const file of vnextFiles) {
+    const rel = relative(vnextRoot, file);
+    if (!rel.endsWith('/index.ts') && rel !== 'index.ts') continue;
+    const domain = getDomain(file);
+    if (!domain || isReactAllowedFile(file, domain)) continue;
+    const name = rel.replace(/\/index\.ts$/, '');
+    discoveredEntries.set(name, {
+      entry: file,
+      forbidDom: !LAYER_1.has(domain),
       forbidReact: true,
-      name: 'core',
-    },
-    {
-      entry: resolve(vnextRoot, 'static/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'static',
-    },
-    {
-      entry: resolve(vnextRoot, 'history/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'history',
-    },
-    {
-      entry: resolve(vnextRoot, 'dom/index.ts'),
-      forbidDom: false,
-      forbidReact: true,
-      name: 'dom',
-    },
-    {
-      entry: resolve(vnextRoot, 'sync/server/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'sync/server',
-    },
-    {
-      entry: resolve(vnextRoot, 'sync/cloudflare/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'sync/cloudflare',
-    },
-    {
-      entry: resolve(vnextRoot, 'sync/postgres/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'sync/postgres',
-    },
-    {
-      entry: resolve(vnextRoot, 'workspace/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'workspace',
-    },
-    {
-      entry: resolve(vnextRoot, 'workspace/query/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'workspace/query',
-    },
-    {
-      entry: resolve(vnextRoot, 'workspace/server/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'workspace/server',
-    },
-    {
-      entry: resolve(vnextRoot, 'authored/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'authored',
-    },
-    {
-      entry: resolve(vnextRoot, 'lens/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'lens',
-    },
-    {
-      entry: resolve(vnextRoot, 'markdown/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'markdown',
-    },
-    {
-      entry: resolve(vnextRoot, 'docx/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'docx',
-    },
-    {
-      entry: resolve(vnextRoot, 'html/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'html',
-    },
-    {
-      entry: resolve(vnextRoot, 'html/server/index.ts'),
-      forbidDom: true,
-      forbidReact: true,
-      name: 'html/server',
-    },
+      name,
+    });
+  }
+  const requiredNames = [
+    'core',
+    'static',
+    'history',
+    'dom',
+    'sync/server',
+    'sync/cloudflare',
+    'sync/postgres',
+    'workspace',
+    'workspace/query',
+    'workspace/server',
+    'authored',
+    'lens',
+    'markdown',
+    'docx',
+    'html',
+    'html/server',
   ];
+  for (const name of requiredNames) {
+    if (!discoveredEntries.has(name)) {
+      discoveredEntries.set(name, {
+        entry: resolve(vnextRoot, `${name}/index.ts`),
+        forbidDom: name !== 'dom',
+        forbidReact: true,
+        name,
+      });
+    }
+  }
+  const closureTargets = [...discoveredEntries.values()];
 
   for (const target of closureTargets) {
     if (!existsSync(target.entry)) {

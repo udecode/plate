@@ -90,8 +90,7 @@ export interface CreateWorkspaceSyncServerOptions<TEditor = unknown> {
 }
 
 /** Authoritative multi-document Shape sync server enforcing project-before-filter ACLs. */
-export interface WorkspaceSyncServer<TEditor = unknown> {
-  readonly __editorType?: TEditor;
+export interface WorkspaceSyncServer<_TEditor = unknown> {
   readonly connect: (
     req: {
       readonly actor?: string;

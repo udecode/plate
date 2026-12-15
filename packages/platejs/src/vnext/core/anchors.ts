@@ -129,6 +129,12 @@ export class AnchorRegistry {
           step.fromRoot !== step.toRoot &&
           (pathEquals(entry.focus.path, step.from) ||
             pathIsAncestor(step.from, entry.focus.path));
+        if (anchorMovedCross !== focusMovedCross) {
+          entry.anchor = null;
+          entry.focus = null;
+          this.ranges.delete(id);
+          continue;
+        }
         entry.anchor = mapPoint(entry.anchor, step, entry.root);
         entry.focus = mapPoint(entry.focus, step, entry.root);
         if (!entry.anchor || !entry.focus) {

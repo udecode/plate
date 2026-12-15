@@ -75,13 +75,7 @@ export type SyncAdmitHook = (
 
 export interface SyncServerRoomOptions {
   readonly admit?: SyncAdmitHook;
-  readonly initialLog?: ReadonlyArray<
-    | WireEnvelopeV4
-    | (Omit<WireEnvelopeV4, 'version'> & {
-        readonly version: number;
-        readonly wireVersion: 4;
-      })
-  >;
+  readonly initialLog?: readonly WireEnvelopeV4[];
   readonly initialRevision?: number;
   readonly lens?: (
     grant: SyncGrant,

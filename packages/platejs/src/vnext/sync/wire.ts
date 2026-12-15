@@ -69,8 +69,13 @@ function assertValidWirePath(
 
 function assertValidWireRoot(root: unknown, label: string): void {
   if (root === undefined) return;
-  if (typeof root !== 'string' || root.length === 0 || !isSafeObjectKey(root)) {
-    throw new Error(`Invalid wire ${label}: unsafe or empty root`);
+  if (
+    typeof root !== 'string' ||
+    root.length === 0 ||
+    root === 'main' ||
+    !isSafeObjectKey(root)
+  ) {
+    throw new Error(`Invalid wire ${label}: unsafe, empty, or reserved root`);
   }
 }
 
@@ -299,6 +304,7 @@ export function validateWireSteps(steps: unknown): readonly Step[] {
         if (
           typeof step.root !== 'string' ||
           step.root.length === 0 ||
+          step.root === 'main' ||
           !isSafeObjectKey(step.root)
         ) {
           throw new Error('Invalid wire rootOp.root');
@@ -352,6 +358,11 @@ export function validateWireSteps(steps: unknown): readonly Step[] {
         break;
       }
       case 'setMeta': {
+        if (!isPlainRecord(step.prev) || !isPlainRecord(step.next)) {
+          throw new Error(
+            'Invalid wire setMeta: prev/next must be plain objects'
+          );
+        }
         assertSafeValueGraph(
           step.prev,
           MAX_WIRE_PROP_DEPTH,
@@ -502,17 +513,28 @@ export async function unpackWireV4Async(
   envelope: WireEnvelopeV4,
   cipher: AsyncE2EECipher
 ): Promise<readonly Step[]> {
-  if (!isEncryptedEnvelope(envelope) || !envelope.encryptedPayload) {
-    return cloneValue(validateWireSteps(envelope.steps));
+  if (
+    Object.hasOwn(envelope, 'encryptedPayload') &&
+    envelope.encryptedPayload !== undefined
+  ) {
+    if (
+      typeof envelope.encryptedPayload !== 'string' ||
+      envelope.encryptedPayload.length === 0
+    ) {
+      throw new Error(
+        'Invalid wire encryptedPayload: expected non-empty string'
+      );
+    }
+    const aad = wireAad(
+      envelope.actorId,
+      envelope.clientSeq,
+      envelope.clientBaseRevision ?? envelope.baseRevision
+    );
+    const decrypted = await cipher.decrypt(envelope.encryptedPayload, aad);
+    const parsed: unknown = JSON.parse(decrypted);
+    return cloneValue(validateWireSteps(parsed));
   }
-  const aad = wireAad(
-    envelope.actorId,
-    envelope.clientSeq,
-    envelope.clientBaseRevision ?? envelope.baseRevision
-  );
-  const decrypted = await cipher.decrypt(envelope.encryptedPayload, aad);
-  const parsed: unknown = JSON.parse(decrypted);
-  return cloneValue(validateWireSteps(parsed));
+  return cloneValue(validateWireSteps(envelope.steps));
 }
 
 export function serializeWireEnvelope(envelope: WireEnvelopeV4): string {

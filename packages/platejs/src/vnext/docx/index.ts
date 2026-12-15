@@ -11,13 +11,26 @@ import { TableMap } from '../features/table';
 import { compileHtmlToNodes } from '../html';
 
 const MAX_DOCX_COL_SPAN = 1000;
+const MAX_TABLE_GRID_CELLS = 250_000;
+const MAX_NESTED_TABLE_DEPTH = 16;
 
 function stripIllegalXml10(value: string): string {
   let out = '';
   let last = 0;
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
+    if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc_00 && next <= 0xdf_ff) {
+        i += 1;
+        continue;
+      }
+      if (i > last) out += value.slice(last, i);
+      last = i + 1;
+      continue;
+    }
     const illegal =
+      (code >= 0xdc_00 && code <= 0xdf_ff) ||
       (code <= 0x08 && code >= 0x00) ||
       code === 0x0b ||
       code === 0x0c ||
@@ -59,7 +72,10 @@ function renderDocxRuns(nodes: readonly Descendant[]): string {
   return out;
 }
 
-function renderDocxCellParagraphs(children: readonly Descendant[]): string {
+function renderDocxCellBody(
+  children: readonly Descendant[],
+  depth: number
+): string {
   if (children.length === 0) return '<w:p/>';
   const hasBlockKids = children.some(
     (c) => isElementNode(c) && c.type !== 'link' && c.type !== 'a'
@@ -68,13 +84,23 @@ function renderDocxCellParagraphs(children: readonly Descendant[]): string {
     return `<w:p>${renderDocxRuns(children)}</w:p>`;
   }
   let out = '';
+  let endedWithTable = false;
   for (const child of children) {
-    if (isElementNode(child)) {
+    if (isElementNode(child) && child.type === 'table') {
+      if (depth < MAX_NESTED_TABLE_DEPTH) {
+        out += renderDocxTable(child, depth + 1);
+        endedWithTable = true;
+      }
+    } else if (isElementNode(child)) {
       out += `<w:p>${renderDocxRuns(child.children)}</w:p>`;
+      endedWithTable = false;
     } else {
       out += `<w:p>${renderDocxRuns([child])}</w:p>`;
+      endedWithTable = false;
     }
   }
+  // OOXML requires a trailing <w:p/> after a nested <w:tbl> inside <w:tc>.
+  if (endedWithTable) out += '<w:p/>';
   return out || '<w:p/>';
 }
 
@@ -82,7 +108,7 @@ function isDocxTableRowType(type: string): boolean {
   return type === 'tr' || type === 'tableRow' || type === 'table-row';
 }
 
-function collectDocxTableRows(table: ElementNode): ElementNode[] {
+function collectFlatTableCells(table: ElementNode): ElementNode[] {
   const rows: ElementNode[] = [];
   for (const child of table.children) {
     if (!isElementNode(child)) continue;
@@ -98,91 +124,75 @@ function collectDocxTableRows(table: ElementNode): ElementNode[] {
       }
     }
   }
-  return rows;
+  if (rows.length === 0) return [];
+  const maxColsAllowed = Math.max(
+    1,
+    Math.min(MAX_DOCX_COL_SPAN, Math.floor(MAX_TABLE_GRID_CELLS / rows.length))
+  );
+  const cells: ElementNode[] = [];
+  for (const row of rows) {
+    let added = 0;
+    for (const child of row.children) {
+      if (!isElementNode(child)) continue;
+      if (added >= maxColsAllowed) break;
+      cells.push(child);
+      added += 1;
+    }
+  }
+  return cells;
 }
 
-function renderDocxTable(table: ElementNode): string {
+function renderDocxTable(table: ElementNode, depth = 0): string {
   const map = TableMap.get(table);
+  const flatCells = collectFlatTableCells(table);
+  const gridWidth = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width));
   const gridCols = Array.from(
-    { length: Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width)) },
+    { length: gridWidth },
     () => '<w:gridCol w:w="2400"/>'
   ).join('');
-  const tableRows = collectDocxTableRows(table);
-  const activeVSpans = new Map<
-    number,
-    { readonly colSpan: number; remaining: number }
-  >();
+
+  if (map.height === 0 || map.width === 0) {
+    return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>`;
+  }
+
   let rowsXml = '';
-
-  const emitContinuationAt = (
-    col: number
-  ): { readonly advance: number; readonly xml: string } | null => {
-    const span = activeVSpans.get(col);
-    if (!span) return null;
-    const gridSpanXml =
-      span.colSpan > 1 ? `<w:gridSpan w:val="${span.colSpan}"/>` : '';
-    span.remaining -= 1;
-    if (span.remaining <= 0) activeVSpans.delete(col);
-    return {
-      advance: span.colSpan,
-      xml: `<w:tc><w:tcPr>${gridSpanXml}<w:vMerge/></w:tcPr><w:p/></w:tc>`,
-    };
-  };
-
-  for (const row of tableRows) {
+  for (let r = 0; r < map.height; r += 1) {
     let cellsXml = '';
-    let col = 0;
-
-    for (const cell of row.children) {
-      if (!isElementNode(cell)) continue;
-      let cont = emitContinuationAt(col);
-      while (cont) {
-        cellsXml += cont.xml;
-        col += cont.advance;
-        cont = emitContinuationAt(col);
+    let c = 0;
+    while (c < map.width) {
+      const idx = map.grid[r * map.width + c];
+      if (idx < 0 || idx >= flatCells.length) {
+        cellsXml += '<w:tc><w:p/></w:tc>';
+        c += 1;
+        continue;
       }
-
-      const rawCs =
-        typeof cell.colSpan === 'number' && Number.isFinite(cell.colSpan)
-          ? Math.floor(cell.colSpan)
-          : 1;
-      const cs = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, rawCs));
-      const rawRs =
-        typeof cell.rowSpan === 'number' && Number.isFinite(cell.rowSpan)
-          ? Math.floor(cell.rowSpan)
-          : 1;
-      const rs = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, rawRs));
-
+      let cs = 1;
+      while (c + cs < map.width && map.grid[r * map.width + c + cs] === idx) {
+        cs += 1;
+      }
+      const isOrigin = map.cellRows[idx] === r && map.cellCols[idx] === c;
+      const rs = map.cellRowSpans[idx];
       const prParts: string[] = [];
       if (cs > 1) prParts.push(`<w:gridSpan w:val="${cs}"/>`);
-      if (rs > 1) {
-        prParts.push('<w:vMerge w:val="restart"/>');
-        activeVSpans.set(col, { colSpan: cs, remaining: rs - 1 });
+      if (isOrigin) {
+        if (rs > 1) prParts.push('<w:vMerge w:val="restart"/>');
+        const tcPr =
+          prParts.length > 0 ? `<w:tcPr>${prParts.join('')}</w:tcPr>` : '';
+        cellsXml += `<w:tc>${tcPr}${renderDocxCellBody(flatCells[idx].children, depth)}</w:tc>`;
+      } else {
+        prParts.push('<w:vMerge/>');
+        cellsXml += `<w:tc><w:tcPr>${prParts.join('')}</w:tcPr><w:p/></w:tc>`;
       }
-      const tcPr =
-        prParts.length > 0 ? `<w:tcPr>${prParts.join('')}</w:tcPr>` : '';
-      cellsXml += `<w:tc>${tcPr}${renderDocxCellParagraphs(cell.children)}</w:tc>`;
-      col += cs;
+      c += cs;
     }
-
-    const trailingCols = [...activeVSpans.keys()]
-      .filter((c) => c >= col)
-      .sort((a, b) => a - b);
-    for (const tc of trailingCols) {
-      const cont = emitContinuationAt(tc);
-      if (cont) cellsXml += cont.xml;
-    }
-
     if (cellsXml.length === 0) cellsXml = '<w:tc><w:p/></w:tc>';
     rowsXml += `<w:tr>${cellsXml}</w:tr>`;
   }
-  if (rowsXml.length === 0) {
-    rowsXml = '<w:tr><w:tc><w:p/></w:tc></w:tr>';
-  }
+
   return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
 }
 
-// O(n) linear stripper for Word HTML comments and downlevel-revealed conditionals (<![if ...]>).
+// O(n) linear stripper for Word HTML comments and both downlevel-hidden and downlevel-revealed conditionals.
 function stripWordConditionalsLinear(raw: string): string {
   let out = '';
   let i = 0;
@@ -195,19 +205,28 @@ function stripWordConditionalsLinear(raw: string): string {
     }
     out += raw.slice(i, idx);
     if (raw.startsWith('<!--[if', idx) || raw.startsWith('<!-- [if', idx)) {
-      const endComment = raw.indexOf('-->', idx + 4);
-      const endIf = raw.indexOf('<![endif]-->', idx + 4);
-      // Downlevel-revealed conditional (e.g. <!--[if !mso]><!--><p>...</p><!--<![endif]-->):
-      // strip only the opening comment tag so visible HTML inside is preserved.
-      if (endComment !== -1 && (endIf === -1 || endComment < endIf)) {
-        i = endComment + 3;
+      const gt = raw.indexOf('>', idx + 4);
+      const commentClose = raw.indexOf('-->', idx + 4);
+      // Downlevel-revealed conditional (`<!--[if ...]><!-->`): strip opener only, keep inner HTML.
+      if (gt !== -1) {
+        const afterGt = raw.slice(gt + 1);
+        const trimmedAfterGt = afterGt.trimStart();
+        if (trimmedAfterGt.startsWith('<!-->')) {
+          const leadWs = afterGt.length - trimmedAfterGt.length;
+          i = gt + 1 + leadWs + '<!-->'.length;
+          continue;
+        }
+      }
+      if (commentClose !== -1 && gt !== -1 && commentClose + 2 === gt) {
+        i = commentClose + 3;
         continue;
       }
+      const endIf = raw.indexOf('<![endif]-->', idx + 4);
       if (endIf !== -1) {
         i = endIf + '<![endif]-->'.length;
         continue;
       }
-      i = endComment === -1 ? n : endComment + 3;
+      i = commentClose === -1 ? n : commentClose + 3;
       continue;
     }
     if (raw.startsWith('<!--', idx)) {
@@ -239,7 +258,7 @@ export function exportDocxXml(
   let body = '';
   for (const block of blocks) {
     if (isElementNode(block) && block.type === 'table') {
-      body += renderDocxTable(block);
+      body += renderDocxTable(block, 0);
     } else if (isElementNode(block)) {
       const style = /^h[1-6]$/.test(block.type)
         ? `<w:pPr><w:pStyle w:val="Heading${block.type.slice(1)}"/></w:pPr>`

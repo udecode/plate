@@ -7,8 +7,8 @@ import {
   type Path,
   pathIsAncestor,
   pathStartsWith,
-  SyncPolicyPort,
 } from '../../core';
+import { isTrustedRemoteActive } from '../../core/trusted-remote';
 
 export interface LockRefusalEvent {
   readonly path?: Path;
@@ -126,7 +126,7 @@ export function createLockCapability(options?: {
         beforeCommit: (draft) => {
           if (
             draft.meta.origin === 'sync:remote' &&
-            host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true
+            isTrustedRemoteActive(host)
           ) {
             return { allow: true };
           }
