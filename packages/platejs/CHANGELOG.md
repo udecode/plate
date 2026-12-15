@@ -1,5 +1,16 @@
 # platejs
 
+## 54.0.0-beta.79
+
+### Patch Changes
+
+- [`042d2f5`](https://github.com/udecode/plate/commit/042d2f56ce9d8b4816ce77c836470a87b02680fd) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Allow `NonPrintingPlugin` `Mod+Shift+P` shortcut to toggle non-printing characters in read-only views
+
+- [`d349f6d`](https://github.com/udecode/plate/commit/d349f6d94ef8b1b1902c64592abc0e0150ae70c5) by [@zbeyens](https://github.com/zbeyens) –
+  - Extend `platejs/ai` `createCitationSources` (`finalize` and `sanitizeEdits`) and export `stripCitationMarkers` to strip or remap inline `[n]` citation markers across structured `EditorEditItem` payloads and ungrounded assistant prose markers while preserving code blocks, escaped brackets, and Markdown links.
+
 ## 54.0.0-beta.78
 
 ### Patch Changes
