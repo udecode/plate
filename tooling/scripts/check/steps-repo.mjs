@@ -214,7 +214,7 @@ export const steps = [
     affected: touches(
       'api/',
       'business/',
-      'plate-verify/src/types.ts',
+      'plate-verify/',
       'apps/www/src/app/(app)/account/account-catalog.ts',
       'apps/www/src/app/(app)/account/account-catalog-pro.ts',
       'apps/www/src/app/(app)/account/account-catalog-business.ts',
