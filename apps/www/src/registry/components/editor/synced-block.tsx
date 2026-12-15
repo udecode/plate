@@ -929,11 +929,11 @@ export function SyncedBlockElement(
       className={cn(
         'mt-4 mb-3',
         status === 'ready' && [
-          'group/synced-block relative rounded-md border transition-colors',
+          'group/synced-block relative rounded-md border-2 transition-colors',
           isStructured ? 'p-1.5' : 'px-2.5 py-1',
           hostsOpen || accessOpen
             ? 'border-destructive/65 bg-destructive/[0.02]'
-            : 'border-yellow-800/20 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-200/20',
+            : 'border-amber-700/20 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/25',
         ]
       )}
       data-slot="synced-block"
