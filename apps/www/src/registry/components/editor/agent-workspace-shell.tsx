@@ -370,7 +370,7 @@ export function AgentChatHeader({
           ) : null}
           <span
             className={cn(
-              'inline-flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 text-xs font-medium text-foreground',
+              'inline-flex min-h-9 min-w-0 shrink-0 items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-0.5 text-xs font-medium text-foreground md:min-h-0 md:px-2 pointer-coarse:min-h-9',
               mode === 'sidebar' && 'md:hidden'
             )}
             data-kind={context.kind ?? 'artifact'}

@@ -210,7 +210,7 @@ function LedgerViewsPanel({
               aria-label={label}
               aria-pressed={view === value}
               className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground @[460px]:px-2.5 [&_svg]:size-3.5',
+                'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:h-7 md:min-w-0 md:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 @[460px]:px-2.5 [&_svg]:size-3.5',
                 view === value && 'bg-secondary text-foreground'
               )}
               data-ledger-view-option={value}
@@ -232,7 +232,7 @@ function LedgerViewsPanel({
           {showToolbarMeta && onExportCsv && (
             <Button
               aria-label="Copy formula-safe CSV"
-              className="h-7 gap-1 px-2 text-xs"
+              className="h-9 min-w-9 gap-1 px-2 text-xs md:h-7 md:min-w-0 pointer-coarse:h-9 pointer-coarse:min-w-9"
               data-ledger-export-csv="true"
               size="sm"
               type="button"

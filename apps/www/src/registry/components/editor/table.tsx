@@ -160,10 +160,10 @@ const splitTableChildren = (
 
 const ROW_DRAG_HANDLE_ICON = <GripVertical />;
 const ROW_NO_CONTROLS_CLASS =
-  'group/row [&[style*="--tableRowMinHeight"]]:h-(--tableRowMinHeight) [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
+  'group/row [&[style*="--tableRowMinHeight"]]:h-(--tableRowMinHeight) md:[@media(hover:hover)]:[&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
 const ROW_DRAG_HANDLE_CLASS = cn(
   buttonVariants({ variant: 'outline' }),
-  '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:opacity-100 group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100',
+  '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle pointer-events-none opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto md:[@media(hover:hover)]:pointer-events-auto',
   'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
   'data-[table-row-selected=true]:border-editor-primary! data-[table-row-selected=true]:bg-editor-primary! data-[table-row-selected=true]:text-primary-foreground! data-[table-row-selected=true]:opacity-100 data-[table-row-selected=true]:hover:bg-editor-primary! data-[table-row-selected=true]:hover:text-primary-foreground!',
   'group-data-[table-row-selected=true]/row:border-editor-primary! group-data-[table-row-selected=true]/row:bg-editor-primary! group-data-[table-row-selected=true]/row:text-primary-foreground! group-data-[table-row-selected=true]/row:opacity-100 group-data-[table-row-selected=true]/row:hover:bg-editor-primary! group-data-[table-row-selected=true]/row:hover:text-primary-foreground!'
@@ -196,7 +196,7 @@ const TABLE_PASSIVE_SCROLL_CLASS =
   'w-full max-w-full overflow-x-auto pt-5 pb-7 md:pe-7 [[data-readonly=true]_&]:md:pe-0';
 
 const TABLE_PASSIVE_WRAPPER_CLASS =
-  'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
+  'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 md:[@media(hover:hover)]:[&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
 
 const LOCKED_CELL_ICON_IMAGE =
   "url(\"data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='12'%20height='12'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='%23b45309'%20stroke-opacity='0.68'%20stroke-width='2.2'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='18'%20height='11'%20x='3'%20y='11'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M7%2011V7a5%205%200%200%201%2010%200v4'/%3E%3C/svg%3E\")";
@@ -1993,8 +1993,8 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('column')}
                 aria-label="Insert column"
                 className={cn(
-                  'pointer-events-auto absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-2/3 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
-                  'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100'
+                  'pointer-events-none absolute z-45 hidden size-4 -translate-x-1/2 -translate-y-2/3 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs md:[@media(hover:hover)]:pointer-events-auto',
+                  'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
                 )}
                 title="Insert column"
                 type="button"
@@ -2005,8 +2005,8 @@ function ActiveTableSurfaceView({
                 {...controls.getInsertButtonProps('row')}
                 aria-label="Insert row"
                 className={cn(
-                  'pointer-events-auto absolute z-55 hidden size-4 -translate-x-1/2 -translate-y-1/2 md:-translate-x-full md:rtl:translate-x-0 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs',
-                  'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:opacity-100'
+                  'pointer-events-none absolute z-55 hidden size-4 -translate-x-1/2 -translate-y-1/2 md:-translate-x-full md:rtl:translate-x-0 cursor-pointer rounded-full border border-border bg-background p-0 leading-none text-muted-foreground shadow-xs md:[@media(hover:hover)]:pointer-events-auto',
+                  'opacity-0 transition-[opacity,color,background-color,border-color] duration-100 hover:border-primary hover:bg-primary hover:text-primary-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
                 )}
                 title="Insert row"
                 type="button"
@@ -2025,7 +2025,7 @@ function ActiveTableSurfaceView({
           )}
           <div
             {...controls.columnHandleContainerProps}
-            className="group/col-handle pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-2/3"
+            className="group/col-handle pointer-events-none absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-2/3 md:[@media(hover:hover)]:pointer-events-auto"
           >
             <button
               {...controls.columnHandleProps}
@@ -2039,7 +2039,7 @@ function ActiveTableSurfaceView({
                 buttonVariants({ variant: 'outline' }),
                 'absolute inset-0 h-4 w-6 p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
                 'cursor-grab touch-none active:cursor-grabbing',
-                'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:pointer-events-auto focus-visible:opacity-100 aria-expanded:pointer-events-auto',
                 'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
                 'group-data-[table-column-selected=true]/col-handle:border-editor-primary! group-data-[table-column-selected=true]/col-handle:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:text-primary-foreground! group-data-[table-column-selected=true]/col-handle:opacity-100 group-data-[table-column-selected=true]/col-handle:hover:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:hover:text-primary-foreground!'
               )}
@@ -2207,7 +2207,7 @@ function ActiveTableSurfaceView({
       {activeRowElement && activeRowKey && (
         <div
           {...rowHandleSlotProps}
-          className="pointer-events-auto absolute start-0 z-51 h-6 w-4 -translate-y-1/2"
+          className="pointer-events-none absolute start-0 z-51 h-6 w-4 -translate-y-1/2 md:[@media(hover:hover)]:pointer-events-auto"
           style={{ visibility: 'hidden' }}
         >
           <button
@@ -2216,7 +2216,7 @@ function ActiveTableSurfaceView({
             aria-label="Drag row or open row actions"
             className={
               forceRowHandleVisible
-                ? `${ROW_DRAG_HANDLE_CLASS} opacity-100`
+                ? `${ROW_DRAG_HANDLE_CLASS} md:[@media(hover:hover)]:opacity-100`
                 : ROW_DRAG_HANDLE_CLASS
             }
             data-editor-keep-selection-visible=""
