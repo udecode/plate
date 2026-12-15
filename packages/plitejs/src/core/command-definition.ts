@@ -90,125 +90,12 @@ type CommandRegistrationRuntime<
     | EditorCommandHandler<Input, THandlerEditor>;
 }>;
 
-const COMMAND_RUNTIMES = new WeakMap<
-  object,
-  CommandRuntime<any, BaseEditor<any, any>>
->();
-const COMMAND_REGISTRATION_RUNTIMES = new WeakMap<
-  object,
-  CommandRegistrationRuntime<any, BaseEditor<any, any>>
->();
-const COMMAND_INPUT_NORMALIZERS = new WeakMap<
-  object,
-  (input: unknown) => unknown
->();
 export type ImplicitTargetCrossingPolicy = 'cancel' | 'clamp' | 'refuse';
-
-/** @internal */
-export const registerCommandInputNormalizer = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  normalize: (input: Input) => Input
-) => {
-  COMMAND_INPUT_NORMALIZERS.set(
-    command,
-    normalize as (input: unknown) => unknown
-  );
-};
-
-/** @internal */
-export const normalizeCommandInput = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  input: Input
-): Input => {
-  const normalize = COMMAND_INPUT_NORMALIZERS.get(command);
-
-  return normalize ? (normalize(input) as Input) : input;
-};
-
-const IMPLICIT_TARGET_COMMANDS = new WeakMap<
-  object,
-  Readonly<{
-    crossingPolicy: ImplicitTargetCrossingPolicy;
-    isImplicit: (input: unknown) => boolean;
-  }>
->();
-
-/** @internal */
-export const registerImplicitTargetCommand = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  isImplicit: (input: Input) => boolean = () => true,
-  options?: Readonly<{ crossingPolicy?: ImplicitTargetCrossingPolicy }>
-) => {
-  IMPLICIT_TARGET_COMMANDS.set(command, {
-    crossingPolicy: options?.crossingPolicy ?? 'clamp',
-    isImplicit: isImplicit as (input: unknown) => boolean,
-  });
-};
-
-/** @internal */
-export const isImplicitTargetCommand = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  input: Input
-): boolean => {
-  const entry = IMPLICIT_TARGET_COMMANDS.get(command);
-
-  return entry ? entry.isImplicit(input) : false;
-};
-
-/** @internal */
-export const commandCrossingPolicy = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>
-): ImplicitTargetCrossingPolicy =>
-  IMPLICIT_TARGET_COMMANDS.get(command)?.crossingPolicy ?? 'clamp';
 
 type CommandProbeEligibility<
   Input = unknown,
   TEditor extends BaseEditor<any, any> = Editor,
 > = (context: EditorCommandContext<Input, TEditor>) => boolean;
-
-const COMMAND_PROBE_ELIGIBILITY = new WeakMap<
-  object,
-  CommandProbeEligibility<any, any>
->();
-
-/** @internal */
-export const registerCommandProbeEligibility = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  predicate: CommandProbeEligibility<Input, TEditor>
-) => {
-  COMMAND_PROBE_ELIGIBILITY.set(command, predicate);
-};
-
-/** @internal */
-export const canProbeCommandDefault = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  context: EditorCommandContext<Input, TEditor>
-): boolean => {
-  const predicate = COMMAND_PROBE_ELIGIBILITY.get(command);
-
-  return predicate ? predicate(context) : false;
-};
 
 export type CommandLiveWriter = (
   tx: EditorTransactionSpecBuilder
@@ -228,10 +115,139 @@ type CommandLiveRegistration<
   plan: CommandLivePlanner<Input, TEditor>;
 }>;
 
-const COMMAND_LIVE_PLANNERS = new WeakMap<
+export type CommandFanoutEvaluation = Readonly<{
+  materialHandlers: readonly string[];
+  nativeEquivalent: boolean;
+  result: EditorCommandResult;
+}>;
+
+export type CommandFanoutContext<
+  Input,
+  TEditor extends BaseEditor<any, any>,
+> = Readonly<{
+  editor: TEditor;
+  evaluate: (nextInput: Input) => CommandFanoutEvaluation;
+  input: Input;
+  state: EditorStateView<any, any>;
+}>;
+
+type CommandDescriptorRecord = {
+  fanout?: (
+    context: CommandFanoutContext<any, any>
+  ) => CommandFanoutEvaluation | undefined;
+  implicitTarget?: Readonly<{
+    crossingPolicy: ImplicitTargetCrossingPolicy;
+    isImplicit: (input: unknown) => boolean;
+  }>;
+  livePlanner?: CommandLiveRegistration<any, any>;
+  normalizeInput?: (input: unknown) => unknown;
+  probeEligibility?: CommandProbeEligibility<any, any>;
+  runtime?: CommandRuntime<any, BaseEditor<any, any>>;
+};
+
+const COMMAND_RECORDS = new WeakMap<object, CommandDescriptorRecord>();
+const COMMAND_REGISTRATION_RUNTIMES = new WeakMap<
   object,
-  CommandLiveRegistration<any, any>
+  CommandRegistrationRuntime<any, BaseEditor<any, any>>
 >();
+
+const ensureCommandRecord = (command: object): CommandDescriptorRecord => {
+  let record = COMMAND_RECORDS.get(command);
+
+  if (!record) {
+    record = {};
+    COMMAND_RECORDS.set(command, record);
+  }
+
+  return record;
+};
+
+/** @internal */
+export const registerCommandInputNormalizer = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  normalize: (input: Input) => Input
+) => {
+  ensureCommandRecord(command).normalizeInput = normalize as (
+    input: unknown
+  ) => unknown;
+};
+
+/** @internal */
+export const normalizeCommandInput = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  input: Input
+): Input => {
+  const normalize = COMMAND_RECORDS.get(command)?.normalizeInput;
+
+  return normalize ? (normalize(input) as Input) : input;
+};
+
+/** @internal */
+export const registerImplicitTargetCommand = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  isImplicit: (input: Input) => boolean = () => true,
+  options?: Readonly<{ crossingPolicy?: ImplicitTargetCrossingPolicy }>
+) => {
+  ensureCommandRecord(command).implicitTarget = {
+    crossingPolicy: options?.crossingPolicy ?? 'clamp',
+    isImplicit: isImplicit as (input: unknown) => boolean,
+  };
+};
+
+/** @internal */
+export const isImplicitTargetCommand = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  input: Input
+): boolean => {
+  const entry = COMMAND_RECORDS.get(command)?.implicitTarget;
+
+  return entry ? entry.isImplicit(input) : false;
+};
+
+/** @internal */
+export const commandCrossingPolicy = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>
+): ImplicitTargetCrossingPolicy =>
+  COMMAND_RECORDS.get(command)?.implicitTarget?.crossingPolicy ?? 'clamp';
+
+/** @internal */
+export const registerCommandProbeEligibility = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  predicate: CommandProbeEligibility<Input, TEditor>
+) => {
+  ensureCommandRecord(command).probeEligibility = predicate;
+};
+
+/** @internal */
+export const canProbeCommandDefault = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  context: EditorCommandContext<Input, TEditor>
+): boolean => {
+  const predicate = COMMAND_RECORDS.get(command)?.probeEligibility;
+
+  return predicate ? predicate(context) : false;
+};
 
 /** @internal */
 export const getCommandLivePlanner = <
@@ -240,7 +256,7 @@ export const getCommandLivePlanner = <
 >(
   command: EditorCommand<Input, TEditor>
 ): CommandLiveRegistration<Input, TEditor> | undefined =>
-  COMMAND_LIVE_PLANNERS.get(command);
+  COMMAND_RECORDS.get(command)?.livePlanner;
 
 type LiveCommandSpec<Input> = Readonly<
   {
@@ -284,9 +300,9 @@ export const defineLiveCommand = <Input = void>(
           locate: spec.locate ?? false,
         });
 
-  COMMAND_LIVE_PLANNERS.set(command, {
+  ensureCommandRecord(command).livePlanner = {
     plan,
-  });
+  };
 
   return command;
 };
@@ -364,7 +380,7 @@ export function defineCommand<
     id,
   } as unknown as EditorCommand<Input, TEditor>;
 
-  COMMAND_RUNTIMES.set(command, runtime);
+  ensureCommandRecord(command).runtime = runtime;
 
   Object.freeze(command);
 
@@ -379,7 +395,7 @@ export function defineCommand<
 export const getCommandRuntime = <Input, TEditor extends BaseEditor<any, any>>(
   command: EditorCommand<Input, TEditor>
 ): CommandRuntime<Input, TEditor> => {
-  const runtime = COMMAND_RUNTIMES.get(command);
+  const runtime = COMMAND_RECORDS.get(command)?.runtime;
 
   if (!runtime) {
     throw new Error(
@@ -411,29 +427,6 @@ export const getCommandRegistrationRuntime = <
   return runtime;
 };
 
-export type CommandFanoutEvaluation = Readonly<{
-  materialHandlers: readonly string[];
-  nativeEquivalent: boolean;
-  result: EditorCommandResult;
-}>;
-
-export type CommandFanoutContext<
-  Input,
-  TEditor extends BaseEditor<any, any>,
-> = Readonly<{
-  editor: TEditor;
-  evaluate: (nextInput: Input) => CommandFanoutEvaluation;
-  input: Input;
-  state: EditorStateView<any, any>;
-}>;
-
-const COMMAND_FANOUTS = new WeakMap<
-  EditorCommand<any, any>,
-  (
-    context: CommandFanoutContext<any, any>
-  ) => CommandFanoutEvaluation | undefined
->();
-
 export const registerCommandFanout = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -443,7 +436,7 @@ export const registerCommandFanout = <
     context: CommandFanoutContext<Input, TEditor>
   ) => CommandFanoutEvaluation | undefined
 ) => {
-  COMMAND_FANOUTS.set(command, fanout);
+  ensureCommandRecord(command).fanout = fanout;
 };
 
 export const getCommandFanout = <Input, TEditor extends BaseEditor<any, any>>(
@@ -452,4 +445,4 @@ export const getCommandFanout = <Input, TEditor extends BaseEditor<any, any>>(
   | ((
       context: CommandFanoutContext<Input, TEditor>
     ) => CommandFanoutEvaluation | undefined)
-  | undefined => COMMAND_FANOUTS.get(command);
+  | undefined => COMMAND_RECORDS.get(command)?.fanout;

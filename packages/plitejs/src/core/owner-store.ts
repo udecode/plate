@@ -1477,6 +1477,13 @@ export const stateFieldValuesEqual = <TValue>(
   );
 };
 
+export const hasStagedSharedFieldChange = (entry: StagedSharedField): boolean =>
+  Boolean(
+    entry.hasRawValue ||
+    entry.clearRegister ||
+    !entry.compare(entry.baselineValue, entry.value)
+  );
+
 export const buildStagedSharedFieldSteps = (
   entries: Iterable<StagedSharedField>,
   resolveWriteId: (entry: StagedSharedField) => string,
@@ -1485,11 +1492,7 @@ export const buildStagedSharedFieldSteps = (
   const steps: V4RecordStep[] = [];
 
   for (const entry of entries) {
-    if (
-      !entry.hasRawValue &&
-      !entry.clearRegister &&
-      entry.compare(entry.baselineValue, entry.value)
-    ) {
+    if (!hasStagedSharedFieldChange(entry)) {
       onNoop?.(entry);
       continue;
     }

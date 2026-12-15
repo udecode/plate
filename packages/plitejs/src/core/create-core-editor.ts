@@ -63,7 +63,7 @@ import {
   type DocumentChange,
   documentChangeBetween,
 } from './change/document-change';
-import { createCommandDispatch } from './command-registry';
+import { createCommandDispatch } from './command-dispatch';
 import {
   type AdmittedDocument,
   admitDocument,

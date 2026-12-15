@@ -1,4 +1,4 @@
-import { dispatchCommand } from '../core/command-registry';
+import { dispatchCommand } from '../core/command-dispatch';
 import {
   landTextWrite,
   landTextWriteOutsideStruck,

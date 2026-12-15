@@ -1,5 +1,5 @@
 import { authoredDocumentCapabilityPoint } from '../core/authored-document-capability';
-import { dispatchCommand } from '../core/command-registry';
+import { dispatchCommand } from '../core/command-dispatch';
 import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { editorCommands } from '../core/editor-commands';
 import {

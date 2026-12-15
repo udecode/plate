@@ -22,8 +22,8 @@ import {
 } from '../..';
 import { isAuthoredPreview } from '../../core/authored-runtime';
 import { registerImplicitTargetCommand } from '../../core/command-definition';
+import { dispatchCommand } from '../../core/command-dispatch';
 import {
-  dispatchCommand,
   evaluateCommandWithState,
   getActiveCommandEditor,
 } from '../../core/command-registry';

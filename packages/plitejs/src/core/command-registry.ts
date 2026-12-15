@@ -6,7 +6,6 @@ import type {
   EditorCommandContext,
   EditorCommandInput,
   EditorCommandContinuation,
-  EditorDirectCommandDispatch,
   EditorCommandPlace,
   EditorCommandRegistration,
   EditorCommandResult,
@@ -16,12 +15,10 @@ import type {
 import {
   canProbeCommandDefault,
   type CommandLiveWriter,
-  commandCrossingPolicy,
   getCommandFanout,
   getCommandLivePlanner,
   getCommandRegistrationRuntime,
   getCommandRuntime,
-  isImplicitTargetCommand,
   normalizeCommandInput,
 } from './command-definition';
 import { getEditorCommandDocument } from './command-document';
@@ -30,26 +27,13 @@ import {
   unframedPlace,
   evaluateInEditorCommandFrame,
   probeInEditorCommandFrame,
-  runInEditorCommandFrame,
 } from './command-frame';
 import { withTransactionSpecDraftRead } from './draft-selection';
-import {
-  getEditorRuntimeOwner,
-  getEditorRuntimeRoot,
-  getRuntimeActiveTransaction as getActiveEditorTransaction,
-} from './editor-runtime';
-import {
-  hasCommandTargetRuntime,
-  type ImplicitTargetResolution,
-  resolveCommandImplicitTarget,
-} from './implicit-target';
+import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
+import type { ImplicitTargetResolution } from './implicit-target';
 import { isEditorLensView } from './lens-host';
 import {
-  getActiveDocumentChangeBuilder,
   getActiveEditorUpdateTags,
-  getTransactionSnapshot,
-  getTransactionSpecContext,
-  isEditorDryRun,
   isInTransaction,
   enterEditorRead,
   isBuildingTransactionSpec,
@@ -59,25 +43,15 @@ import {
   type CompiledCommandRegistry,
   getPluginRegistry,
 } from './plugin-registry';
-import { EditorRecordConstraintError } from './record-constraints';
-import {
-  EditorReadOnlyError,
-  EditorRefusalError,
-  publishEditorRefusalOnce,
-} from './refusal';
+import { EditorReadOnlyError } from './refusal';
 import { getTargetRuntime, withEditorTargetRuntime } from './target-runtime';
-import { checkpointDraft, rollbackDraft } from './transaction-draft';
 import {
-  applyTransactionSpec,
   continueTransactionSpec,
   isTransactionSpec,
   isTransactionSpecContinuation,
   registerLazyTransactionSpecResolver,
 } from './transaction-spec';
-import { runWithCoalescedTransactionChange } from './transaction-step';
 import { withViewPlacement } from './view-carets';
-
-export { defineCommand } from './command-definition';
 
 type RegisteredCommand = Readonly<{
   command: Readonly<{ id: string }>;
@@ -563,7 +537,10 @@ const evaluateCommandChainInRead = <
   }
 };
 
-const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
+export const evaluateCommandChain = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
   input: Input,
@@ -594,7 +571,7 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   }
 };
 
-const runWithCommandPlacement = <T>(
+export const runWithCommandPlacement = <T>(
   editor: BaseEditor<any, any>,
   fn: () => T
 ): T =>
@@ -669,7 +646,10 @@ const createLazySpecSentinel = (
   return lazySentinel;
 };
 
-const assertSelectionUnchanged = (commandId: string, changed: boolean) => {
+export const assertSelectionUnchanged = (
+  commandId: string,
+  changed: boolean
+) => {
   if (changed) {
     throw new Error(
       `Command "${commandId}" declares selection: true, so it cannot change content.`
@@ -677,7 +657,7 @@ const assertSelectionUnchanged = (commandId: string, changed: boolean) => {
   }
 };
 
-const assertSelectionCommandUnchanged = <
+export const assertSelectionCommandUnchanged = <
   Input,
   TEditor extends BaseEditor<any, any>,
 >(
@@ -689,311 +669,10 @@ const assertSelectionCommandUnchanged = <
   }
 };
 
-const LIVE_COMMAND_CANCELLED = new Error('cancelled');
-
-const runTopLevelCommandUpdate = <TEditor extends BaseEditor<any, any>>(
-  editor: TEditor,
-  fn: (
-    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>
-  ) => boolean | undefined
-): boolean | undefined => {
-  try {
-    return editor.update((tx) => {
-      if (fn(tx) === false) {
-        throw LIVE_COMMAND_CANCELLED;
-      }
-
-      return true;
-    });
-  } catch (error) {
-    if (error === LIVE_COMMAND_CANCELLED) return false;
-    throw error;
-  }
-};
-
-const runLiveWriterInTransaction = <
+export const assertCommandLocated = <
   Input,
   TEditor extends BaseEditor<any, any>,
 >(
-  editor: TEditor,
-  owner: Editor,
-  command: EditorCommand<Input, TEditor>,
-  writer: CommandLiveWriter,
-  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
-  rollbackOnCancel = false
-): boolean | undefined => {
-  const selectionOnly = getCommandRuntime(command).selection;
-  const runInTx = (
-    tx: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
-    useCheckpoint: boolean
-  ): boolean => {
-    const draft = useCheckpoint ? getTransactionSpecContext(owner) : undefined;
-    const checkpoint = draft ? checkpointDraft(owner, draft) : null;
-    const beforeDoc = selectionOnly
-      ? getActiveDocumentChangeBuilder(owner).value
-      : undefined;
-    const shared = selectionOnly
-      ? getTransactionSnapshot(owner)?.stagedSharedFields
-      : undefined;
-    const beforeShared = shared ? new Map(shared) : undefined;
-
-    return runWithCoalescedTransactionChange(
-      owner,
-      () => {
-        let applied: boolean | void;
-
-        try {
-          applied = writer(tx);
-        } catch (error) {
-          if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
-          throw error;
-        }
-
-        if (applied === false) {
-          if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
-
-          return false;
-        }
-        if (selectionOnly) {
-          const sharedChanged = Boolean(
-            shared &&
-            beforeShared &&
-            ([...beforeShared.keys()].some((k) => !shared.has(k)) ||
-              [...shared].some(([k, entry]) => {
-                const prev = beforeShared.get(k);
-
-                return prev
-                  ? !entry.compare(prev.value, entry.value) ||
-                      Boolean(prev.clearRegister) !==
-                        Boolean(entry.clearRegister)
-                  : !entry.compare(entry.baselineValue, entry.value) ||
-                      (entry.clearRegister === true &&
-                        entry.baselineValue !== undefined);
-              }))
-          );
-
-          try {
-            assertSelectionUnchanged(
-              command.id,
-              getActiveDocumentChangeBuilder(owner).value !== beforeDoc ||
-                sharedChanged
-            );
-          } catch (error) {
-            if (draft && checkpoint) rollbackDraft(owner, draft, checkpoint);
-            throw error;
-          }
-        }
-        tx.tags.add('semantic-command');
-
-        return true;
-      },
-      (applied) => applied,
-      { deferObservers: true }
-    );
-  };
-
-  const currentTx =
-    activeTx ??
-    (isInTransaction(owner) ? getActiveEditorTransaction(owner) : null);
-
-  if (currentTx) {
-    return runInTx(currentTx, rollbackOnCancel);
-  }
-
-  return runTopLevelCommandUpdate(editor, (tx) => runInTx(tx, false));
-};
-
-const applyCommandEvaluationResult = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  editor: TEditor,
-  command: EditorCommand<Input, TEditor>,
-  evaluation: Readonly<{
-    liveWriter?: CommandLiveWriter;
-    result: EditorCommandResult;
-  }>,
-  activeTx?: NonNullable<ReturnType<typeof getActiveEditorTransaction>>,
-  rollbackOnCancel = false
-): boolean | undefined => {
-  const owner = getEditorRuntimeOwner(editor);
-
-  if (evaluation.liveWriter) {
-    return runLiveWriterInTransaction(
-      editor,
-      owner,
-      command,
-      evaluation.liveWriter,
-      activeTx,
-      rollbackOnCancel
-    );
-  }
-
-  const { result } = evaluation;
-
-  if (result === false) return false;
-  assertSelectionCommandUnchanged(command, result);
-
-  if (!isInTransaction(owner)) {
-    return runTopLevelCommandUpdate(editor, (tx) => {
-      tx.tags.add('semantic-command');
-      applyTransactionSpec(owner, result);
-
-      return true;
-    });
-  }
-
-  getActiveEditorTransaction(owner)?.tags.add('semantic-command');
-  applyTransactionSpec(owner, result);
-
-  return true;
-};
-
-const runCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
-  editor: TEditor,
-  command: EditorCommand<Input, TEditor>,
-  input: Input
-): boolean | undefined =>
-  runWithCommandPlacement(editor, () =>
-    runPlacedCommandChain(editor, command, input)
-  );
-
-const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
-  editor: TEditor,
-  command: EditorCommand<Input, TEditor>,
-  input: Input
-): boolean | undefined => {
-  const owner = getEditorRuntimeOwner(editor);
-  const wasInTransaction = isInTransaction(owner);
-  const resolveTargetFor = (nextInput: Input): ImplicitTargetResolution => {
-    if (
-      !isImplicitTargetCommand(command, nextInput) ||
-      !hasCommandTargetRuntime(editor)
-    ) {
-      return null;
-    }
-    if (editor.read((state) => state.view.isReadOnly())) {
-      throw new EditorReadOnlyError('Cannot update a read-only editor view.');
-    }
-
-    return resolveCommandImplicitTarget(editor, {
-      crossingPolicy: commandCrossingPolicy(command),
-    });
-  };
-  const resolvesImplicitTarget =
-    isImplicitTargetCommand(command, input) && hasCommandTargetRuntime(editor);
-  type LiveCommandTransaction = NonNullable<
-    ReturnType<typeof getActiveEditorTransaction>
-  >;
-  const runUnframed = (activeTx?: LiveCommandTransaction) => {
-    const located = locateCommandInput(command, input, unframedPlace(editor));
-    const canRunLive =
-      !wasInTransaction &&
-      !isEditorLensView(editor) &&
-      !isBuildingTransactionSpec(owner);
-
-    return located === null
-      ? false
-      : applyCommandEvaluationResult(
-          editor,
-          command,
-          evaluateCommandChain(
-            editor,
-            command,
-            located,
-            resolveTargetFor,
-            false,
-            canRunLive
-          ),
-          activeTx,
-          wasInTransaction
-        );
-  };
-  const run = (activeTx?: LiveCommandTransaction) => {
-    const resolution = resolveTargetFor(input);
-
-    if (resolution === 'cancel') return false;
-    try {
-      return runUnframed(activeTx);
-    } finally {
-      resolution?.();
-    }
-  };
-
-  if (!hasCommandFrame(editor)) {
-    if (resolvesImplicitTarget && !isInTransaction(owner)) {
-      if (editor.read((state) => state.view.isReadOnly())) {
-        throw new EditorReadOnlyError('Cannot update a read-only editor view.');
-      }
-
-      return runTopLevelCommandUpdate(editor, run);
-    }
-
-    if (!isInTransaction(owner)) {
-      try {
-        return run();
-      } catch (error) {
-        if (error instanceof EditorRefusalError) {
-          if (!isEditorDryRun(editor)) {
-            publishEditorRefusalOnce(editor, error);
-          }
-          if (error instanceof EditorRecordConstraintError) {
-            throw error;
-          }
-
-          return undefined;
-        }
-        throw error;
-      }
-    }
-
-    return run();
-  }
-
-  const { selection } = getCommandRuntime(command);
-
-  if (!selection) assertCommandLocated(command, input);
-
-  const applyWith = (located: Input) => {
-    const { result } = evaluateCommandChain(
-      editor,
-      command,
-      located,
-      resolveTargetFor
-    );
-
-    if (result === false) return false;
-    assertSelectionCommandUnchanged(command, result);
-    getActiveEditorTransaction(owner)?.tags.add('semantic-command');
-    applyTransactionSpec(owner, result);
-
-    return true;
-  };
-  const apply = (activeTx?: LiveCommandTransaction) => {
-    if (selection) return applyWith(input);
-
-    const resolution = resolveTargetFor(input);
-
-    if (resolution === 'cancel') return false;
-    try {
-      return (
-        runInEditorCommandFrame(owner, (place) => {
-          const located = locateCommandInput(command, input, place);
-
-          return () => located !== null && applyWith(located);
-        }) ?? runUnframed(activeTx)
-      );
-    } finally {
-      resolution?.();
-    }
-  };
-
-  if (isInTransaction(owner)) return apply();
-
-  return runTopLevelCommandUpdate(editor, apply);
-};
-
-const assertCommandLocated = <Input, TEditor extends BaseEditor<any, any>>(
   command: EditorCommand<Input, TEditor>,
   input: Input
 ) => {
@@ -1004,7 +683,7 @@ const assertCommandLocated = <Input, TEditor extends BaseEditor<any, any>>(
   }
 };
 
-const locateCommandInput = <Input, TEditor extends BaseEditor<any, any>>(
+export const locateCommandInput = <Input, TEditor extends BaseEditor<any, any>>(
   command: EditorCommand<Input, TEditor>,
   input: Input,
   place: EditorCommandPlace
@@ -1025,7 +704,7 @@ const NOTHING_EVALUATED: EditorCommandEvaluation = Object.freeze({
  * places inputs in the owner's document, so a lens view, whose inputs and
  * state use lens paths, runs its commands unframed.
  */
-const hasCommandFrame = (editor: BaseEditor<any, any>) =>
+export const hasCommandFrame = (editor: BaseEditor<any, any>) =>
   !isEditorLensView(editor) &&
   !!getEditorCommandDocument(getEditorRuntimeOwner(editor));
 
@@ -1151,37 +830,3 @@ export const probeCommandNativeEquivalent = <
           nativeEquivalent: false,
         });
   });
-
-/**
- * Imperatively dispatch a pure command at a host boundary.
- *
- * @internal
- */
-export const dispatchCommand = <TCommand extends EditorCommandDescriptor>(
-  editor: Editor,
-  command: TCommand,
-  ...input: [EditorCommandInput<TCommand>] extends [void]
-    ? [] | [input: EditorCommandInput<TCommand>]
-    : [input: EditorCommandInput<TCommand>]
-): boolean | undefined =>
-  runCommandChain(
-    editor,
-    command as unknown as EditorCommand<unknown, Editor>,
-    input[0]
-  );
-
-/**
- * Bind typed command dispatch to a runtime editor owner.
- *
- * @internal
- */
-export const createCommandDispatch =
-  <TEditor extends Editor>(
-    getEditor: () => TEditor
-  ): EditorDirectCommandDispatch<TEditor> =>
-  (command: EditorCommand<unknown>, input?: unknown) =>
-    runCommandChain(
-      getEditor(),
-      command as unknown as EditorCommand<unknown, TEditor>,
-      input
-    );

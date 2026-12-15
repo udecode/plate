@@ -1,7 +1,7 @@
 import type { Value } from '../..';
 import { getInternalDocumentChangeRootKeys } from '../../core/change/document-change';
+import { dispatchCommand } from '../../core/command-dispatch';
 import {
-  dispatchCommand,
   evaluateCommandWithState,
   probeCommandNativeEquivalent,
 } from '../../core/command-registry';

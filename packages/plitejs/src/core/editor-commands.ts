@@ -812,8 +812,22 @@ export const editorCommands: EditorCommands = Object.freeze({
         path: [...start.path],
       };
 
+      const secondStart = {
+        ...start,
+        offset: start.offset + right.length,
+        path: [...start.path],
+      };
+      const secondEnd = {
+        ...start,
+        offset: start.offset + right.length * 2,
+        path: [...start.path],
+      };
+
       return (tx) => {
-        tx.text.insert(swapped, { at: { anchor: start, focus: end } });
+        // Replace each character as a sub-range so the leaf never empties
+        // (preserving its marks) and pending typedMarks never split the leaf.
+        tx.text.insert(right, { at: { anchor: start, focus: middle } });
+        tx.text.insert(left, { at: { anchor: secondStart, focus: secondEnd } });
         tx.selection.set({ anchor: caret, focus: caret });
       };
     },

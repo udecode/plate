@@ -10,7 +10,7 @@ import {
   hasAuthoredRuntime,
   withAuthoredUpdateView,
 } from './authored-runtime';
-import { createCommandDispatch } from './command-registry';
+import { createCommandDispatch } from './command-dispatch';
 import {
   assertNoDocumentViewRead,
   withDocumentViewRead,

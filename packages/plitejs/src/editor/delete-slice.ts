@@ -1,5 +1,5 @@
 import { createScopedAnchor } from '../core/anchor';
-import { dispatchCommand } from '../core/command-registry';
+import { dispatchCommand } from '../core/command-dispatch';
 import { getSetSite, withEditorUpdateRootScope } from '../core/draft-selection';
 import { editorCommands } from '../core/editor-commands';
 import { getRuntimeActiveTransaction as getActiveEditorTransaction } from '../core/editor-runtime';

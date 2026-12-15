@@ -1,5 +1,5 @@
 import { createScopedAnchor } from '../core/anchor';
-import { dispatchCommand } from '../core/command-registry';
+import { dispatchCommand } from '../core/command-dispatch';
 import { withEditorUpdateRootScope } from '../core/draft-selection';
 import { type DeleteCommand, editorCommands } from '../core/editor-commands';
 import { getEditorSchema } from '../core/editor-runtime';

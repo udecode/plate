@@ -529,6 +529,28 @@ export const steps = [
     ),
   },
   {
+    name: 'commands-invariants',
+    cores: 1,
+    light: 'pnpm check:commands-invariants --light',
+    invariant:
+      'Tri-state command dispatch outcomes (applied/cancelled/refused), live-writer vs TransactionSpec semantic parity and coalescing, unified selection: true content/record/root/shared-field mutation guards, implicit-target crossing policies and speculative caret rollback, editor.can purity/parity, command-frame metadata preservation, lens commands in Suggesting mode, and native probe/continuation contracts.',
+    fix: "Fix packages/plitejs/src/core/{command-definition,command-dispatch,command-document,command-frame,command-frame-place,command-frame-projection,command-registry,editor-commands,editor-can,implicit-target,whole-block-landing}.ts; debug with pnpm check:commands-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/commands-invariants.ts',
+      'packages/plitejs/src/core/command-definition.ts',
+      'packages/plitejs/src/core/command-dispatch.ts',
+      'packages/plitejs/src/core/command-document.ts',
+      'packages/plitejs/src/core/command-frame.ts',
+      'packages/plitejs/src/core/command-frame-place.ts',
+      'packages/plitejs/src/core/command-frame-projection.ts',
+      'packages/plitejs/src/core/command-registry.ts',
+      'packages/plitejs/src/core/editor-can.ts',
+      'packages/plitejs/src/core/editor-commands.ts',
+      'packages/plitejs/src/core/implicit-target.ts',
+      'packages/plitejs/src/core/whole-block-landing.ts'
+    ),
+  },
+  {
     name: 'transactions-invariants',
     cores: 1,
     invariant:
@@ -539,6 +561,8 @@ export const steps = [
       'packages/plitejs/src/core/change/builder.ts',
       'packages/plitejs/src/core/change-events.ts',
       'packages/plitejs/src/core/command-frame.ts',
+      'packages/plitejs/src/core/command-frame-place.ts',
+      'packages/plitejs/src/core/command-frame-projection.ts',
       'packages/plitejs/src/core/lens-write-adapter.ts',
       'packages/plitejs/src/core/owner-store.ts',
       'packages/plitejs/src/core/plugin-registry.ts',

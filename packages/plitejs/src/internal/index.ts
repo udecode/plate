@@ -49,8 +49,8 @@ export {
   subscribeShownViewUse,
 } from '../core/root-target';
 export { sameResult } from '../core/same-result';
+export { dispatchCommand } from '../core/command-dispatch';
 export {
-  dispatchCommand,
   evaluateCommand,
   getActiveCommandEditor,
   probeCommandNativeEquivalent,

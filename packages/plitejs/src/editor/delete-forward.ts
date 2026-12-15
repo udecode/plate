@@ -1,4 +1,4 @@
-import { dispatchCommand } from '../core/command-registry';
+import { dispatchCommand } from '../core/command-dispatch';
 import { editorCommands } from '../core/editor-commands';
 import type { TextUnit } from '../types/types';
 import type { WithEditorFirstArg } from '../utils/types';

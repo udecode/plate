@@ -1,6 +1,6 @@
 export { defineEditorSchema, definePlugin } from './core/public-plugin';
 export { definePluginPoint } from './core/plugin';
-export { defineCommand } from './core/command-registry';
+export { defineCommand } from './core/command-definition';
 export { editorCommands } from './core/editor-commands';
 export { editorReads } from './core/editor-reads';
 export { transfer, transferVeto } from './core/transfer';
