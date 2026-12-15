@@ -40,7 +40,14 @@ const {
   mountEditor,
   renderNodeHtml,
 } = dom;
-const { bindWidget, Plate, PlateView, usePluginState } = react;
+const {
+  bindWidget,
+  getBoundWidget,
+  getBoundWidgetMap,
+  Plate,
+  PlateView,
+  usePluginState,
+} = react;
 const { serializeToHtml } = staticMod;
 const { LockPlugin } = lockMod;
 
@@ -912,6 +919,278 @@ export async function runVnextP0Regressions(): Promise<{
     ed.destroy();
     edWithWidget.destroy();
     edWithout.destroy();
+  });
+
+  test('Plugin API: cycle rejection, duplicate node owner refusal, closed-key validation, and frozen descriptors', () => {
+    // Closed-key runtime validation (hallucinated v53 keys fail loudly)
+    assert.throws(
+      () =>
+        definePlugin({
+          key: 'bad-spec',
+          withComponent: () => null,
+        }),
+      TypeError
+    );
+    const valid = definePlugin({ key: 'valid-plugin', options: { count: 1 } });
+    assert.equal(Object.isFrozen(valid), true);
+    assert.throws(() => valid.extend({ key: 'renamed' }), TypeError);
+    assert.throws(() => valid.extend({ unknownKey: true }), TypeError);
+    assert.throws(() => valid.configure('nope'), TypeError);
+    assert.throws(() => definePlugin(new Date()), TypeError);
+    assert.throws(() => valid.configure(new Map()), TypeError);
+    assert.throws(
+      () =>
+        definePlugin({
+          key: 'bad-shortcut',
+          shortcuts: {
+            'Mod+k': { handler: () => true, readOnly: 'yes' },
+          },
+        }),
+      TypeError
+    );
+    assert.throws(
+      () =>
+        definePlugin({
+          key: 'malformed-shortcut',
+          shortcuts: {
+            'Mod+Mod+k': () => true,
+          },
+        }),
+      TypeError
+    );
+    const configured = valid.configure({ count: 2 });
+    assert.equal(Object.isFrozen(configured), true);
+
+    // Dependency cycle rejection
+    const cycBRef: { handle?: any } = {};
+    const cycA = definePlugin({
+      get dependencies() {
+        return cycBRef.handle ? [cycBRef.handle] : [];
+      },
+      key: 'cycle-a',
+    });
+    const cycB = definePlugin({
+      dependencies: [cycA],
+      key: 'cycle-b',
+    });
+    cycBRef.handle = cycB;
+    assert.throws(
+      () => createKit([cycA]),
+      /Circular plugin dependency: cycle-a -> cycle-b -> cycle-a/
+    );
+
+    // Duplicate node.type owner rejection
+    const ownerOne = definePlugin({
+      key: 'callout-one',
+      node: { type: 'callout' },
+    });
+    const ownerTwo = definePlugin({
+      key: 'callout-two',
+      node: { type: 'callout' },
+    });
+    assert.throws(
+      () => createKit([ownerOne, ownerTwo]),
+      /Duplicate node type "callout"/
+    );
+
+    const frozenKit = createKit([valid]);
+    assert.equal(Object.isFrozen(frozenKit), true);
+  });
+
+  test('Plugin API: bindWidget().extend() preserves React widget and renderStatic override, and readOnly shortcuts stay isolated', () => {
+    const BaseCard = definePlugin({
+      dom: { element: () => ({ tag: 'div', widget: true }) },
+      key: 'card',
+      node: { type: 'card', void: true },
+      options: { badge: 'v1' },
+    });
+    const CardWidget = () =>
+      React.createElement('span', { className: 'card-widget' }, 'CARD');
+    const BoundCard = bindWidget(BaseCard, CardWidget, {
+      renderStatic: () => '<span class="v1">V1</span>',
+    });
+    const ExtendedCard = BoundCard.extend({
+      options: { badge: 'v2' },
+      renderStatic: (_node, _html, opts) =>
+        `<span class="v2">${String(opts.badge)}</span>`,
+    });
+    const extBound = getBoundWidget(ExtendedCard);
+    assert.equal(
+      extBound?.component,
+      CardWidget,
+      'bindWidget().extend() dropped widget binding'
+    );
+    assert.equal(
+      extBound?.renderStatic?.({ children: [{ text: '' }], type: 'card' }, ''),
+      '<span class="v2">v2</span>',
+      'bindWidget().extend({ renderStatic }) rendered stale ancestor HTML'
+    );
+
+    let viewerHits = 0;
+    let chordHits = 0;
+    let mutatingHits = 0;
+    const ShortcutPlugin = definePlugin({
+      key: 'viewer-shortcuts',
+      shortcuts: {
+        'Mod+b': () => {
+          mutatingHits += 1;
+          return true;
+        },
+        'Mod+l': {
+          handler: () => {
+            viewerHits += 1;
+            return true;
+          },
+          readOnly: true,
+        },
+        'Shift+Mod+M': {
+          handler: () => {
+            chordHits += 1;
+            return true;
+          },
+          readOnly: true,
+        },
+      },
+    });
+    const kit = createKit([
+      ExtendedCard.configure({ badge: 'v3' }),
+      ShortcutPlugin,
+    ]);
+    assert.equal(
+      getBoundWidgetMap(kit)
+        .get('card')
+        ?.renderStatic?.({ children: [{ text: '' }], type: 'card' }, ''),
+      '<span class="v2">v3</span>',
+      'getBoundWidgetMap did not bind configured options onto overridden renderStatic'
+    );
+
+    const ed = createEditor(
+      kit,
+      createDocumentSession([
+        { children: [{ text: 'hello' }], type: 'paragraph' },
+      ])
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const handle = mountEditor(host, ed, { readOnly: true });
+
+    const fireMod = (
+      target: EventTarget,
+      key: string,
+      extra: Partial<KeyboardEventInit> = {}
+    ) => {
+      const ev = new window.KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        key,
+        ...extra,
+      });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    const roEv = fireMod(handle.dom, 'l');
+    assert.equal(viewerHits, 1, 'readOnly: true shortcut did not run');
+    assert.equal(roEv.defaultPrevented, true);
+
+    const chordEv = fireMod(handle.dom, 'M', { shiftKey: true });
+    assert.equal(
+      chordHits,
+      1,
+      'reordered uppercase shortcut did not normalize'
+    );
+    assert.equal(chordEv.defaultPrevented, true);
+
+    // Selection-scoped document keydown fires readOnly: true shortcuts on non-focusable read-only roots
+    const textNode = handle.dom.querySelector('p')?.firstChild;
+    assert.ok(textNode, 'expected rendered paragraph text node');
+    const domSel = window.getSelection();
+    domSel?.removeAllRanges();
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 5);
+    domSel?.addRange(range);
+    const docRoEv = fireMod(document.body, 'l');
+    assert.equal(
+      viewerHits,
+      2,
+      'selection-scoped readOnly shortcut did not run'
+    );
+    assert.equal(docRoEv.defaultPrevented, true);
+
+    // External interactive controls and composing events must never be hijacked
+    const externalInput = document.createElement('input');
+    const externalFocusable = document.createElement('div');
+    externalFocusable.setAttribute('tabindex', '0');
+    document.body.appendChild(externalInput);
+    document.body.appendChild(externalFocusable);
+    assert.equal(fireMod(externalInput, 'l').defaultPrevented, false);
+    assert.equal(fireMod(externalFocusable, 'l').defaultPrevented, false);
+    assert.equal(
+      fireMod(document.body, 'l', { isComposing: true }).defaultPrevented,
+      false
+    );
+    assert.equal(
+      viewerHits,
+      2,
+      'external control or composing keydown hijacked'
+    );
+    externalInput.remove();
+    externalFocusable.remove();
+
+    const mutEv = fireMod(handle.dom, 'b');
+    assert.equal(mutatingHits, 0, 'default shortcut ran in readOnly mode');
+    assert.equal(mutEv.defaultPrevented, false);
+
+    // Overriding 'Mod+l' via uppercase 'Mod+L' resets readOnly to false, and sibling [data-editor-root] is isolated
+    let overriddenHits = 0;
+    const Overridden = ShortcutPlugin.extend({
+      shortcuts: {
+        'Mod+L': () => {
+          overriddenHits += 1;
+          return true;
+        },
+      },
+    });
+    const ed2 = createEditor(
+      createKit([Overridden]),
+      createDocumentSession([
+        { children: [{ text: 'hello' }], type: 'paragraph' },
+      ])
+    );
+    const host2 = document.createElement('div');
+    document.body.appendChild(host2);
+    const handle2 = mountEditor(host2, ed2, { readOnly: true });
+    const ev2 = fireMod(handle2.dom, 'l');
+    assert.equal(
+      overriddenHits,
+      0,
+      'overridden bare shortcut leaked readOnly: true'
+    );
+    assert.equal(
+      viewerHits,
+      2,
+      'sibling read-only editor hijacked keydown from second [data-editor-root]'
+    );
+    assert.equal(ev2.defaultPrevented, false);
+
+    // Destroy cleans up document keydown listener
+    handle.destroy();
+    const afterDestroyEv = fireMod(document.body, 'l');
+    assert.equal(
+      viewerHits,
+      2,
+      'destroyed editor still handled document keydown'
+    );
+    assert.equal(afterDestroyEv.defaultPrevented, false);
+
+    domSel?.removeAllRanges();
+    handle2.destroy();
+    ed.destroy();
+    ed2.destroy();
+    host.remove();
+    host2.remove();
   });
 
   let passed = 0;

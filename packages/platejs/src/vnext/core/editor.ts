@@ -891,6 +891,8 @@ export function createEditor(
       }
       const existing = kitToPluginInputs(activeKit);
       const reconfiguredCapIds = new Set<symbol>();
+      const prevKit = activeKit;
+      const nextKit = createKit([...existing, ...lazyPlugins]);
       for (const lp of lazyPlugins) {
         const handle = isConfiguredPlugin(lp) ? lp.handle : lp;
         if (isConfiguredPlugin(lp)) {
@@ -910,8 +912,7 @@ export function createEditor(
           }
         }
       }
-      const prevKit = activeKit;
-      activeKit = createKit([...existing, ...lazyPlugins]);
+      activeKit = nextKit;
       // Invalidate all plugin access handles (including transitive deps) while preserving live session StateStores.
       pluginAccessCache.clear();
       cachedReadView = null;

@@ -410,7 +410,7 @@ only receive `editor`; use an exact typed plugin portal there.
 - `slots.wrapNode` (`RenderNodeWrapperConfig<D>` *(optional)*): Wraps the complete rendered node.
 - `slots.wrapNodeChildren` (`RenderNodeWrapper<D>` *(optional)*): Wraps a rendered node's children inside its primary component.
 - `slots.afterNodeChildren` (`(props: RenderNodeWrapperProps<D>) => React.ReactNode` *(optional)*): Renders after a node's children inside its primary component.
-- `shortcuts` (`Shortcuts`): Defines keyboard shortcuts for the plugin.
+- `shortcuts` (`Shortcuts`): Defines keyboard shortcuts for the plugin. Set `readOnly: true` on a `handler` or `api` shortcut to opt a viewer-safe action into read-only and preview views (defaults to `false`; `update` shortcuts reject `readOnly: true`). See [Plugin Shortcuts](/docs/plugin-shortcuts).
 - `inputRules` (`InputRulesConfig`):
 
   Input rules owned by this plugin. Use the typed rule factories and keep the
@@ -706,6 +706,10 @@ export const MyPlugin = definePlugin("myPlugin", {
 
 type MyDefinition = DefinitionOf<typeof MyPlugin>;
 ```
+
+## Pro and Business
+
+Run [`Plate Verify CI`](/docs/business/verify) in your own CI pipeline to fuzz custom plugins against your compiled editor schema. The default `editor` suite probes installed plugin `api` and `update` methods plus custom `config.editor.pluginProbes` across `readOnly`, `proposeOnly`, and `accepted` views, and checks detached `renderStaticHtml` crash freedom and parity. See [Pricing](/pricing) for Plate Pro and Plate Business plans.
 
 ## Exports
 

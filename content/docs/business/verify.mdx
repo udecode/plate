@@ -9,7 +9,7 @@ description: Run zero-PII formal editor, sync-security, AI-sandbox, and Chromium
 
 | Suite | Mode | What it checks |
 | --- | --- | --- |
-| `editor` | Default | Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, and Markdown round-trips. |
+| `editor` | Default | Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, Markdown round-trips, custom plugin `api`/`update` view confinement (`readOnly`, `proposeOnly`, `accepted`, and `config.editor.pluginProbes`), and detached `renderStaticHtml` parity. |
 | `sync-security` | Default | Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, and configured domain hooks. |
 | `ai-sandbox` | Default | Runs deterministic, zero-LLM-cost confinement checks verifying hidden/locked block isolation, propose-only writes, stale-revision refusal, ink review gates, media URL allowlists, context-chip ACLs, and composer/starter trust boundaries. |
 | `agent-workspace` | Opt-in | Checks Managed Workspace Policy enforcement across context ACLs, secret-taint egress denial, skill and MCP allowlists, child-agent non-escalation, and signed audit receipts. |
@@ -76,7 +76,7 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | `--export <name>` | Select one named plugin tuple export when an entry file exports multiple kits. |
 | `--suite <list>` | Comma-separated suites, or `auto` (defaults plus every configured headless suite; combine as `auto,browser-ime`). Valid suite names: `editor`, `sync-security`, `ai-sandbox`, `agent-workspace`, `agent-memory`, `agent-automations`, `deep-research`, `live-blocks`, `mcp-apps`, `artifact-share`, `workspace-query`, `workspace-schemas`, `doc-share`, `scoped-lens`, and `browser-ime` (default: `editor,sync-security,ai-sandbox`). |
 | `--list-suites` | Print all 15 suites grouped by category and exit. |
-| `--config <path>` | Load a `plate-verify.config.{ts,mts,mjs,js}` file exporting `securityProfile`, `entry`, `exportName`, `schema`, or `suites` from [`@plate-business/security-proof`](/docs/business/security-proof) and [`@plate-business/security-kernel`](/docs/business/security-kernel). Auto-discovered in the working directory when omitted. |
+| `--config <path>` | Load a `plate-verify.config.{ts,mts,mjs,js}` file exporting `securityProfile`, `entry`, `exportName`, `editor`, `schema`, or `suites` from [`@plate-business/security-proof`](/docs/business/security-proof) and [`@plate-business/security-kernel`](/docs/business/security-kernel). Auto-discovered in the working directory when omitted. |
 | `--url <url>`, `--selector <css>` | Target a running preview URL and editable CSS selector in `browser-ime` mode. |
 | `--format <fmt>`, `--out <file>` | Write `text`, `json`, or `sarif` output to stdout or a file; `--summary-out <file>` writes a GitHub Step Summary. |
 | `--artifact-dir <dir>` | Counterexample output directory (default: `.plate-verify`). |

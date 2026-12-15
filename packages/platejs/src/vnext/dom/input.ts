@@ -1704,11 +1704,74 @@ export function attachInputController(
     }
   };
 
+  const isInteractiveExternalTarget = (target: EventTarget | null): boolean => {
+    let cur: Node | null = target instanceof Node ? target : null;
+    while (cur) {
+      if (cur.nodeType === 1) {
+        const el = cur as HTMLElement;
+        const tag = el.tagName;
+        const ce = el.getAttribute('contenteditable')?.toLowerCase();
+        const tabIndexAttr = el.getAttribute('tabindex');
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          tag === 'BUTTON' ||
+          tag === 'A' ||
+          el.isContentEditable ||
+          ce === '' ||
+          ce === 'true' ||
+          ce === 'plaintext-only' ||
+          el.hasAttribute('data-editor-root') ||
+          (tabIndexAttr !== null && Number.parseInt(tabIndexAttr, 10) >= 0)
+        ) {
+          return true;
+        }
+      }
+      const nextParent = cur.parentNode;
+      if (nextParent) {
+        cur = nextParent;
+      } else if (
+        typeof ShadowRoot !== 'undefined' &&
+        cur instanceof ShadowRoot
+      ) {
+        cur = cur.host;
+      } else {
+        cur = null;
+      }
+    }
+    return false;
+  };
+
+  const dispatchShortcutEvent = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented) return;
+    const combo = formatShortcut(event);
+    const bindings = editor.kit.shortcuts.get(combo);
+    if (!bindings || bindings.length === 0) return;
+
+    for (const b of bindings) {
+      if (readOnly && !b.readOnly) continue;
+      const entry = editor.kit.pluginsByKey.get(b.pluginKey);
+      if (!entry) continue;
+      const access = editor.use(entry.handle);
+      const handled = b.handler({
+        editor,
+        options: access.options,
+        state: access.state,
+      });
+      if (handled) {
+        // native-override: plugin shortcut handled the keystroke so suppress browser default action
+        event.preventDefault();
+        break;
+      }
+    }
+  };
+
   const onKeyDown = (rawEvent: Event) => {
-    if (readOnly) return;
     const event = rawEvent as KeyboardEvent;
     if (isComposingKeyEvent(event, compLease.active)) {
       if (
+        !readOnly &&
         isAndroid &&
         (event.key === 'Enter' ||
           event.key === 'Backspace' ||
@@ -1729,25 +1792,26 @@ export function attachInputController(
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
-    const combo = formatShortcut(event);
-    const bindings = editor.kit.shortcuts.get(combo);
-    if (!bindings || bindings.length === 0) return;
+    dispatchShortcutEvent(event);
+  };
 
-    for (const b of bindings) {
-      const entry = editor.kit.pluginsByKey.get(b.pluginKey);
-      if (!entry) continue;
-      const access = editor.use(entry.handle);
-      const handled = b.handler({
-        editor,
-        options: access.options,
-        state: access.state,
-      });
-      if (handled) {
-        // native-override: plugin shortcut handled the keystroke so suppress browser default action
-        event.preventDefault();
-        break;
-      }
+  const onDocumentReadOnlyKeyDown = (rawEvent: Event) => {
+    if (!readOnly || rawEvent.defaultPrevented) return;
+    const event = rawEvent as KeyboardEvent;
+    if (isComposingKeyEvent(event, compLease.active)) return;
+    const originTarget = rawEvent.composedPath?.()[0] ?? rawEvent.target;
+    if (originTarget instanceof Node && editable.contains(originTarget)) {
+      return;
     }
+    if (isInteractiveExternalTarget(originTarget)) return;
+    const domSel = getSelectionForEditable(editable);
+    if (!domSel?.anchorNode || !editable.contains(domSel.anchorNode)) return;
+    if (
+      isForeignOrIsolatedTarget(editable, foreignSurfaces, domSel.anchorNode)
+    ) {
+      return;
+    }
+    dispatchShortcutEvent(event);
   };
 
   const onPaste = (rawEvent: Event) => {
@@ -1905,6 +1969,7 @@ export function attachInputController(
   editable.addEventListener('paste', onPaste);
   editable.addEventListener('dragstart', onDragStart);
   editable.addEventListener('click', onClick);
+  doc.addEventListener('keydown', onDocumentReadOnlyKeyDown);
   doc.addEventListener('selectionchange', onSelectionChange);
 
   return {
@@ -1925,6 +1990,7 @@ export function attachInputController(
       editable.removeEventListener('paste', onPaste);
       editable.removeEventListener('dragstart', onDragStart);
       editable.removeEventListener('click', onClick);
+      doc.removeEventListener('keydown', onDocumentReadOnlyKeyDown);
       doc.removeEventListener('selectionchange', onSelectionChange);
     },
     getCachedSelectionAnchor: () => domSelectionState.anchorNode,

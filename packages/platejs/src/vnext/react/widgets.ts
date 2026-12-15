@@ -1,11 +1,12 @@
 import type { ComponentType } from 'react';
 
-import type {
-  AnyPluginHandle,
-  CompiledKit,
-  Editor,
-  ElementNode,
-  NodeKey,
+import {
+  type AnyPluginHandle,
+  type CompiledKit,
+  type Editor,
+  type ElementNode,
+  getPluginParent,
+  type NodeKey,
 } from '../core';
 
 export interface WidgetComponentProps<TNode extends ElementNode = ElementNode> {
@@ -68,9 +69,28 @@ export function bindWidget<THandle extends AnyPluginHandle>(
 }
 
 export function getBoundWidget(
-  handle: AnyPluginHandle
+  handle: AnyPluginHandle,
+  resolvedOptions?: Record<string, unknown>
 ): BoundWidgetConfig<any> | undefined {
-  return WIDGET_REGISTRY.get(handle);
+  let cur: AnyPluginHandle | undefined = handle;
+  while (cur) {
+    const cfg = WIDGET_REGISTRY.get(cur);
+    if (cfg) {
+      const specRenderStatic = handle.spec.renderStatic;
+      if (specRenderStatic && (cur !== handle || resolvedOptions)) {
+        const opts =
+          resolvedOptions ?? (handle.defaultOptions as Record<string, unknown>);
+        return {
+          ...cfg,
+          renderStatic: (node, childrenHtml) =>
+            specRenderStatic(node, childrenHtml, opts),
+        };
+      }
+      return cfg;
+    }
+    cur = getPluginParent(cur);
+  }
+  return undefined;
 }
 
 /** Compiled O(1) Map<nodeType, BoundWidgetConfig> cached per CompiledKit. */
@@ -81,7 +101,7 @@ export function getBoundWidgetMap(
   if (!compiled) {
     const map = new Map<string, BoundWidgetConfig<any>>();
     for (const entry of kit.pluginsOrdered) {
-      const bound = WIDGET_REGISTRY.get(entry.handle);
+      const bound = getBoundWidget(entry.handle, entry.options);
       if (bound) {
         const type = entry.handle.spec.node?.type ?? entry.handle.key;
         map.set(type, bound);
