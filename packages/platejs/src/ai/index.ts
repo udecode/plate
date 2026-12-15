@@ -75,12 +75,16 @@ export {
   type SyncServerAgentTurnOptions,
 } from './lib/editorAgent';
 export {
+  type CitationEditMode,
   type CitationSourceBlock,
   type CitationSourceEntry,
   type CitationSources,
   createCitationSources,
+  type FinalizeCitationsOptions,
   type GroundedCitation,
   normalizeMatchText,
+  type SanitizeEditorEditsOptions,
+  stripCitationMarkers,
   textMentionsTitleOrId,
   textReflectsBlocks,
 } from './lib/groundedCitations';
