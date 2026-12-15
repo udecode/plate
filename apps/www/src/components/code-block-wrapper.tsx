@@ -12,6 +12,33 @@ import {
 } from './ui/collapsible';
 import { Separator } from './ui/separator';
 
+const COLLAPSED_CODE_OVERLAY_CLASSNAME =
+  'absolute inset-x-0 flex h-20 items-center justify-center bg-gradient-to-b from-code/70 to-code text-sm text-muted-foreground';
+
+const COLLAPSIBLE_BUTTON_CLASSNAME =
+  'h-7 rounded-md px-2 text-muted-foreground';
+
+function useCollapsibleCodeState({
+  onOpenChange,
+  open = false,
+}: {
+  onOpenChange?: (open: boolean) => void;
+  open?: boolean;
+}) {
+  const [internalOpen, setInternalOpen] = React.useState<boolean | null>(null);
+  const isOpened = internalOpen ?? open;
+
+  const setOpen = React.useCallback(
+    (nextOpen: boolean) => {
+      setInternalOpen(nextOpen);
+      onOpenChange?.(nextOpen);
+    },
+    [onOpenChange]
+  );
+
+  return { isOpened, setOpen };
+}
+
 export function CodeBlockWrapper({
   children,
   className,
@@ -26,17 +53,8 @@ export function CodeBlockWrapper({
   onOpenChange?: (open: boolean) => void;
   open?: boolean;
 }) {
-  const [internalOpen, setInternalOpen] = React.useState<boolean | null>(null);
-  const isOpened = internalOpen ?? open;
+  const { isOpened, setOpen } = useCollapsibleCodeState({ onOpenChange, open });
   const triggerTitle = isOpened ? 'Collapse' : expandButtonTitle;
-
-  const handleOpenChange = React.useCallback(
-    (nextOpen: boolean) => {
-      setInternalOpen(nextOpen);
-      onOpenChange?.(nextOpen);
-    },
-    [onOpenChange]
-  );
 
   if (full) {
     return (
@@ -51,7 +69,7 @@ export function CodeBlockWrapper({
   return (
     <Collapsible
       open={isOpened}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setOpen}
       className={cn('group/collapsible md:-mx-1 relative', className)}
       {...props}
     >
@@ -60,7 +78,7 @@ export function CodeBlockWrapper({
           <Button
             size="sm"
             variant="ghost"
-            className="h-7 rounded-md px-2 text-muted-foreground"
+            className={COLLAPSIBLE_BUTTON_CLASSNAME}
           >
             {triggerTitle}
           </Button>
@@ -78,12 +96,57 @@ export function CodeBlockWrapper({
       </CollapsibleContent>
       <CollapsibleTrigger
         className={cn(
-          '-bottom-2 absolute inset-x-0 flex h-20 items-center justify-center rounded-b-lg bg-gradient-to-b from-code/70 to-code text-muted-foreground text-sm',
-          'group-data-[state=open]/collapsible:hidden'
+          '-bottom-2 rounded-b-lg group-data-[state=open]/collapsible:hidden',
+          COLLAPSED_CODE_OVERLAY_CLASSNAME
         )}
       >
         {expandButtonTitle}
       </CollapsibleTrigger>
     </Collapsible>
+  );
+}
+
+export function CodeCollapsiblePre({
+  children,
+  className,
+  ...props
+}: React.ComponentProps<'pre'>) {
+  const id = React.useId();
+  const { isOpened, setOpen } = useCollapsibleCodeState({});
+
+  return (
+    <pre
+      id={id}
+      data-state={isOpened ? 'open' : 'closed'}
+      className={cn(
+        className,
+        'relative data-[state=closed]:max-h-64 data-[state=closed]:overflow-y-hidden'
+      )}
+      {...props}
+    >
+      <span aria-hidden className="float-right h-6 w-20" />
+      {children}
+      <Button
+        aria-controls={id}
+        aria-expanded={isOpened}
+        className={cn('absolute top-3 right-10', COLLAPSIBLE_BUTTON_CLASSNAME)}
+        size="sm"
+        variant="ghost"
+        onClick={() => setOpen(!isOpened)}
+      >
+        {isOpened ? 'Collapse' : 'Expand'}
+      </Button>
+      {!isOpened && (
+        <button
+          aria-hidden
+          className={cn('bottom-0', COLLAPSED_CODE_OVERLAY_CLASSNAME)}
+          tabIndex={-1}
+          type="button"
+          onClick={() => setOpen(true)}
+        >
+          Expand
+        </button>
+      )}
+    </pre>
   );
 }

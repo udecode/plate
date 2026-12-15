@@ -10,7 +10,6 @@ import {
   EditorRoot,
   useCreateEditor,
 } from 'platejs/react';
-import * as React from 'react';
 
 import { BlockquoteElement } from '@/registry/components/editor/blockquote';
 import {
@@ -48,27 +47,7 @@ const initialValue: Value = [
   },
 ];
 
-const storageKey = () =>
-  `nextjs-value-demo-${new Date().toISOString().split('T')[0]}`;
-
-const subscribe = () => () => {};
-const getServerSnapshot = () => undefined;
-
 export default function MyEditorPage() {
-  const savedValue = React.useSyncExternalStore(
-    subscribe,
-    () => localStorage.getItem(storageKey()),
-    getServerSnapshot
-  );
-
-  if (savedValue === undefined) return null;
-
-  return (
-    <ValueEditor value={savedValue ? JSON.parse(savedValue) : initialValue} />
-  );
-}
-
-function ValueEditor({ value }: { value: Value }) {
   const editor = useCreateEditor({
     plugins: [
       BoldPlugin,
@@ -77,16 +56,11 @@ function ValueEditor({ value }: { value: Value }) {
       HeadingPlugin.configure({ component: HeadingElement }),
       BlockquotePlugin.configure({ component: BlockquoteElement }),
     ],
-    initialValue: value,
+    initialValue,
   });
 
   return (
-    <EditorRoot
-      onValueChange={({ value: innerValue }) => {
-        localStorage.setItem(storageKey(), JSON.stringify(innerValue));
-      }}
-      editor={editor}
-    >
+    <EditorRoot editor={editor}>
       <EditorFrame>
         <FixedToolbar className="flex justify-start gap-1 rounded-t-lg">
           <ToolbarButton
@@ -128,17 +102,6 @@ function ValueEditor({ value }: { value: Value }) {
           <MarkToolbarButton plugin={UnderlinePlugin} tooltip="Underline">
             U
           </MarkToolbarButton>
-
-          <div className="flex-1" />
-
-          <ToolbarButton
-            className="px-2"
-            onClick={() => {
-              editor.update.value.replace({ children: initialValue });
-            }}
-          >
-            Reset
-          </ToolbarButton>
         </FixedToolbar>
 
         <EditorContainer>

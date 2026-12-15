@@ -702,3 +702,19 @@
     transform: translateX(195%) scaleX(0.35);
   }
 }
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  [data-slot='site-header'],
+  footer {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+}

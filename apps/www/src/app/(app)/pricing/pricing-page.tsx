@@ -181,6 +181,12 @@ const COPY = {
     ],
     faqHeading: '常见问题',
     faqPrompt: '仍在评估？请发邮件至',
+    trustLinks: [
+      { href: '/security', label: '安全架构与子处理方' },
+      { href: '/docs/license', label: '商业许可' },
+      { href: '/terms', label: '服务条款' },
+      { href: '/privacy', label: '隐私政策' },
+    ],
     foundingAction: '在账户页管理终身访问',
     freeNote: 'MIT 开源',
     hero: {
@@ -238,6 +244,12 @@ const COPY = {
     faq: PRICING_FAQ,
     faqHeading: 'Questions',
     faqPrompt: 'Still deciding? Email',
+    trustLinks: [
+      { href: '/security', label: 'Security & subprocessors' },
+      { href: '/docs/license', label: 'Commercial license' },
+      { href: '/terms', label: 'Terms of Service' },
+      { href: '/privacy', label: 'Privacy Policy' },
+    ],
     foundingAction: 'Manage lifetime access in your account',
     freeNote: 'MIT open source',
     hero: {
@@ -840,6 +852,21 @@ export function PricingPageClient({
                 {PLATE_SALES_EMAIL}
               </a>
             </p>
+            <nav
+              aria-label="Trust and legal documentation"
+              className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground"
+            >
+              {t.trustLinks.map((link) => (
+                <Link
+                  key={link.href}
+                  className="inline-flex items-center gap-1 font-medium text-foreground/85 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                  href={link.href}
+                >
+                  {link.label}
+                  <ArrowRightIcon aria-hidden className="size-3" />
+                </Link>
+              ))}
+            </nav>
           </div>
           <Accordion
             className="rounded-xl border bg-card px-5"

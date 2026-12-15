@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { CodeBlockCommand } from '@/components/code-block-command';
-import { CodeCollapsiblePre } from '@/components/code-collapsible-pre';
+import { CodeCollapsiblePre } from '@/components/code-block-wrapper';
 import type { Event } from '@/lib/events';
 import { getNpmCommands } from '@/lib/npm-command';
 import { cn } from '@/lib/utils';
@@ -18,7 +18,7 @@ export const H1 = ({
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h1
     className={cn(
-      'group mt-2 scroll-m-20 font-bold font-heading text-4xl',
+      'group mt-2 scroll-m-20 font-bold font-heading text-4xl text-balance',
       className
     )}
     {...props}
@@ -34,7 +34,7 @@ export const H2 = ({
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h2
     className={cn(
-      'group mt-12 flex scroll-m-20 items-center font-heading font-semibold text-xl tracking-tight after:ml-3 after:h-px after:flex-1 after:bg-border/70 first:mt-0 sm:text-2xl',
+      'group mt-12 flex scroll-m-20 items-center font-heading font-semibold text-xl tracking-tight text-balance after:ml-3 after:h-px after:flex-1 after:bg-border/70 first:mt-0 sm:text-2xl',
       className
     )}
     {...props}
@@ -50,7 +50,7 @@ export const H3 = ({
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h3
     className={cn(
-      'group mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight',
+      'group mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight text-balance',
       className
     )}
     {...props}
@@ -66,7 +66,7 @@ export const H4 = ({
 }: React.HTMLAttributes<HTMLHeadingElement>) => (
   <h4
     className={cn(
-      'group mt-8 scroll-m-20 font-heading font-semibold text-lg tracking-tight',
+      'group mt-8 scroll-m-20 font-heading font-semibold text-lg tracking-tight text-balance',
       className
     )}
     {...props}
@@ -113,7 +113,7 @@ export const P = ({
 }: React.HTMLAttributes<HTMLParagraphElement>) => (
   <p
     className={cn(
-      'max-w-[75ch] not-first:mt-6 leading-7 [&_code]:text-sm',
+      'max-w-[75ch] not-first:mt-6 leading-7 text-pretty [&_code]:text-sm',
       className
     )}
     {...props}
@@ -160,7 +160,10 @@ export const Blockquote = ({
   ...props
 }: React.HTMLAttributes<HTMLElement>) => (
   <blockquote
-    className={cn('mt-6 max-w-[75ch] border-l-2 pl-6 italic', className)}
+    className={cn(
+      'mt-6 max-w-[75ch] border-l-2 pl-6 text-pretty italic',
+      className
+    )}
     {...props}
   />
 );
@@ -185,7 +188,7 @@ export const Table = ({
   <MdxTableScroll>
     <table
       className={cn(
-        'relative w-full min-w-[40rem] border-collapse border-none text-sm',
+        'relative w-full border-collapse border-none text-sm',
         className
       )}
       {...props}
@@ -254,16 +257,18 @@ export const TD = ({
 }: React.HTMLAttributes<HTMLTableCellElement>) => {
   const isCodeCell = isSingleCodeCell(children);
   const textLength = getNodeTextLength(children);
+  const isShortScalarCell = !isCodeCell && textLength > 0 && textLength <= 16;
   const isLongCodeCell = isCodeCell && textLength >= 18;
-  const isProseCell = !isCodeCell && textLength > 60;
+  const isProseCell = !isCodeCell && textLength > 48;
 
   return (
     <td
       className={cn(
-        'px-3 py-2.5 align-top text-left break-words sm:not-first:not-last:min-w-[16rem] last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap sm:first:[&_code]:whitespace-nowrap',
+        'px-3 py-2.5 align-top text-left break-words last:min-w-[8rem] [&[align=center]]:text-center [&[align=right]]:text-right [&_a[data-external]]:whitespace-nowrap last:[&_a]:whitespace-nowrap [&_code]:text-[0.8125rem] [&_code]:break-normal [&_code]:[overflow-wrap:break-word] max-sm:[&_code]:whitespace-normal sm:[&_code[data-short-code]]:whitespace-nowrap sm:first:[&_code]:whitespace-nowrap',
+        isShortScalarCell && 'sm:whitespace-nowrap',
         isCodeCell && 'max-sm:max-w-[10rem]',
         isLongCodeCell && 'max-sm:min-w-[9.5rem]',
-        isProseCell && 'min-w-[16rem]',
+        isProseCell && 'min-w-[14rem] sm:min-w-[16rem]',
         className
       )}
       {...props}
@@ -380,8 +385,8 @@ export const Step = ({
 }: React.ComponentProps<'h3'>) => (
   <h3
     className={cn(
-      'mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight',
-      'before:-indent-px mt-8 mb-4 font-semibold text-base [counter-increment:step] before:absolute before:mt-[-4px] before:ml-[-50px] before:inline-flex before:h-9 before:w-9 before:items-center before:justify-center before:rounded-full before:border-4 before:border-background before:bg-muted before:text-center before:font-medium before:font-mono before:text-base first-child:mt-0 before:[content:counter(step)]',
+      'mt-8 scroll-m-20 font-heading font-semibold text-xl tracking-tight text-balance',
+      'before:-indent-px mt-8 mb-4 font-semibold text-base [counter-increment:step] before:absolute before:mt-[-4px] before:ml-[-50px] before:inline-flex before:h-9 before:w-9 before:items-center before:justify-center before:rounded-full before:border-4 before:border-background before:bg-muted before:text-center before:font-medium before:font-mono before:text-base before:tabular-nums first-child:mt-0 before:[content:counter(step)]',
       className
     )}
     {...props}
@@ -415,6 +420,7 @@ export const Steps = ({ ...props }) => (
       '*:[h3,h4]:before:font-mono',
       '*:[h3,h4]:before:text-base',
       '*:[h3,h4]:before:font-medium',
+      '*:[h3,h4]:before:tabular-nums',
       '*:[h3,h4]:before:mt-[-4px]',
       '*:[h3,h4]:before:ml-[-50px]',
       '*:[h3,h4]:before:[content:counter(step)]'

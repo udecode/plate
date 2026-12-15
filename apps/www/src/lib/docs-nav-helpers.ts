@@ -1,6 +1,11 @@
 import type { SidebarNavItem } from '@/types/nav';
 
+const ABSOLUTE_HREF_REGEX = /^[a-z][a-z\d+\-.]*:/i;
 const CN_DOCS_PREFIX_REGEX = /^\/cn(?=\/docs)/;
+
+export function isAbsoluteHref(href: string) {
+  return ABSOLUTE_HREF_REGEX.test(href);
+}
 
 export type DocsCategory = 'api' | 'example' | 'guide' | 'plugin';
 

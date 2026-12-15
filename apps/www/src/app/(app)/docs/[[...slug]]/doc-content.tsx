@@ -14,7 +14,8 @@ import { DocsTableOfContents } from '@/components/docs-toc';
 import { ExperimentalBadge } from '@/components/experimental-badge';
 import { OpenInPlus } from '@/components/open-in-plus';
 import { badgeVariants } from '@/components/ui/badge';
-import { setActivePageToc } from '@/lib/docs-active-toc';
+import { Button } from '@/components/ui/button';
+import { setActiveDocMarkdown } from '@/lib/docs-active-markdown';
 import { getDocTitle, getRegistryTitle } from '@/lib/registry-utils';
 import { cn } from '@/lib/utils';
 import { toLinkHref } from '@/lib/withLocale';
@@ -72,12 +73,76 @@ export function DocContent({
     .slice(0, MAX_RELATED_DOCS);
 
   React.useEffect(() => {
-    setActivePageToc(doc?.slug, hasToc ? toc : undefined);
+    setActiveDocMarkdown(doc?.slug, doc?.copyPage?.markdown);
 
     return () => {
-      setActivePageToc(undefined, undefined);
+      setActiveDocMarkdown(undefined, undefined);
     };
-  }, [doc?.slug, hasToc, toc]);
+  }, [doc?.copyPage?.markdown, doc?.slug]);
+
+  const hasHeaderActions = Boolean(
+    (doc?.slug && doc?.copyPage) ||
+      neighbours.previous?.href ||
+      neighbours.next?.href
+  );
+
+  const headerActions = hasHeaderActions ? (
+    <div className="docs-nav flex shrink-0 items-center gap-1.5">
+      {doc?.slug && doc?.copyPage ? (
+        <DocsCopyPage
+          page={doc.copyPage.markdown}
+          product={doc.copyPage.product}
+          sourcePath={doc.sourcePath}
+          url={
+            doc.copyPage.url ??
+            `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
+          }
+        />
+      ) : null}
+      {neighbours.previous?.href ? (
+        <Button
+          asChild
+          className="extend-touch-target size-8 shadow-none md:size-7"
+          size="icon"
+          title={
+            neighbours.previous.title
+              ? `Previous: ${neighbours.previous.title}`
+              : 'Previous page'
+          }
+          variant="secondary"
+        >
+          <Link href={toLinkHref(neighbours.previous.href)}>
+            <IconArrowLeft className="size-4" />
+            <span className="sr-only">
+              {neighbours.previous.title
+                ? `Previous: ${neighbours.previous.title}`
+                : 'Previous page'}
+            </span>
+          </Link>
+        </Button>
+      ) : null}
+      {neighbours.next?.href ? (
+        <Button
+          asChild
+          className="extend-touch-target size-8 shadow-none md:size-7"
+          size="icon"
+          title={
+            neighbours.next.title ? `Next: ${neighbours.next.title}` : 'Next page'
+          }
+          variant="secondary"
+        >
+          <Link href={toLinkHref(neighbours.next.href)}>
+            <IconArrowRight className="size-4" />
+            <span className="sr-only">
+              {neighbours.next.title
+                ? `Next: ${neighbours.next.title}`
+                : 'Next page'}
+            </span>
+          </Link>
+        </Button>
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <div
@@ -88,39 +153,40 @@ export function DocContent({
         <div className="h-(--top-spacing) shrink-0" />
         <article
           className={cn(
-            'mx-auto flex w-full min-w-0 max-w-6xl flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:px-6 lg:py-8 dark:text-foreground',
+            'mx-auto flex w-full min-w-0 max-w-[808px] flex-1 flex-col px-4 py-6 text-foreground sm:px-6 lg:py-8 dark:text-foreground',
             isWideContent ? 'gap-8' : 'gap-6'
           )}
         >
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                   <h1 className="scroll-m-24 font-semibold text-[28px] leading-tight tracking-[-0.02em] text-balance sm:text-3xl">
                     {title}
                   </h1>
                   {doc?.experimental && <ExperimentalBadge />}
                 </div>
-                {doc?.slug && doc?.copyPage ? (
-                  <div className="docs-nav flex shrink-0 items-center gap-2">
-                    <DocsCopyPage
-                      page={doc.copyPage.markdown}
-                      product={doc.copyPage.product}
-                      sourcePath={doc.sourcePath}
-                      url={
-                        doc.copyPage.url ??
-                        `${process.env.NEXT_PUBLIC_SITE_URL || 'https://platejs.org'}${doc.slug}`
-                      }
-                    />
-                  </div>
+                {headerActions ? (
+                  <div className="hidden shrink-0 sm:flex">{headerActions}</div>
                 ) : null}
               </div>
               {doc.description && (
-                <p className="max-w-[75ch] text-[1.05rem] text-muted-foreground sm:text-balance sm:text-base">
+                <p className="max-w-[75ch] text-[1.05rem] text-pretty text-muted-foreground sm:text-base">
                   {doc.description}
                 </p>
               )}
             </div>
+
+            {hasToc || headerActions ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 xl:hidden">
+                {hasToc ? (
+                  <DocsTableOfContents toc={toc ?? []} variant="dropdown" />
+                ) : null}
+                {headerActions ? (
+                  <div className="flex shrink-0 sm:hidden">{headerActions}</div>
+                ) : null}
+              </div>
+            ) : null}
 
             {doc?.links || relatedDocs.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -218,8 +284,8 @@ export function DocContent({
         </article>
       </div>
       {showRightRail && (
-        <aside className="sticky top-[calc(var(--header-height)+1px)] z-30 ml-auto hidden h-[calc(100svh-5rem)] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar 2xl:flex">
-          <DocsTableOfContents slug={doc.slug} toc={hasToc ? (toc ?? []) : []} />
+        <aside className="sticky top-(--header-height) z-30 ml-auto hidden h-[calc(100dvh-var(--header-height))] w-56 shrink-0 flex-col gap-6 overflow-y-auto overscroll-contain border-l border-border/50 px-5 pt-8 pb-8 no-scrollbar xl:flex">
+          <DocsTableOfContents toc={hasToc ? (toc ?? []) : []} />
           <OpenInPlus />
         </aside>
       )}

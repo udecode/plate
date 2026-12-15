@@ -1,7 +1,7 @@
 'use client';
 
 import { IconMenu3 } from '@tabler/icons-react';
-import { ArrowUpIcon, FileTextIcon } from 'lucide-react';
+import { ArrowUpIcon } from 'lucide-react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -13,34 +13,62 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 
+const HEADING_TOP_OFFSET_PX = 128;
+
 function useActiveItem(itemIds: string[]) {
-  const [activeId, setActiveId] = React.useState<string | null>(null);
+  const [activeId, setActiveId] = React.useState<string | null>(
+    itemIds[0] ?? null
+  );
 
   React.useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setActiveId(entry.target.id);
-          }
-        }
-      },
-      { rootMargin: '0% 0% -80% 0%' }
-    );
+    if (itemIds.length === 0) return undefined;
 
-    for (const id of itemIds ?? []) {
-      const element = document.getElementById(id);
-      if (element) {
-        observer.observe(element);
+    let frame = 0;
+
+    const updateActive = () => {
+      frame = 0;
+      const hashId = window.location.hash.replace(/^#/, '');
+      let nextActive: string | null = null;
+
+      for (const id of itemIds) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+
+        if (el.getBoundingClientRect().top <= HEADING_TOP_OFFSET_PX) {
+          nextActive = id;
+        } else {
+          break;
+        }
       }
-    }
+
+      if (!nextActive && hashId && itemIds.includes(hashId)) {
+        nextActive = hashId;
+      }
+
+      setActiveId(nextActive ?? itemIds[0] ?? null);
+    };
+
+    const scheduleUpdate = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(updateActive);
+    };
+
+    scheduleUpdate();
+    window.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    window.addEventListener('hashchange', scheduleUpdate);
 
     return () => {
-      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      window.removeEventListener('hashchange', scheduleUpdate);
     };
   }, [itemIds]);
 
-  return activeId;
+  if (itemIds.length === 0) return null;
+
+  return activeId && itemIds.includes(activeId) ? activeId : itemIds[0];
 }
 
 function scrollToTop() {
@@ -56,7 +84,6 @@ function scrollToTop() {
 
 export function DocsTableOfContents({
   className,
-  slug,
   toc,
   variant = 'list',
 }: {
@@ -66,10 +93,10 @@ export function DocsTableOfContents({
     title?: React.ReactNode;
   }>;
   className?: string;
-  slug?: string;
   variant?: 'dropdown' | 'list';
 }) {
   const [open, setOpen] = React.useState(false);
+  const navRef = React.useRef<HTMLElement>(null);
   const visibleToc = React.useMemo(
     () => toc.filter((item) => item.depth <= 3),
     [toc]
@@ -80,6 +107,26 @@ export function DocsTableOfContents({
   );
   const activeHeading = useActiveItem(itemIds);
 
+  React.useEffect(() => {
+    if (variant !== 'list' || !activeHeading) return;
+
+    const nav = navRef.current;
+    const container = nav?.closest('aside');
+    const activeLink = nav?.querySelector<HTMLElement>('[data-active="true"]');
+
+    if (!container || !activeLink) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const linkRect = activeLink.getBoundingClientRect();
+    const padding = 48;
+
+    if (linkRect.top < containerRect.top + padding) {
+      container.scrollTop -= containerRect.top + padding - linkRect.top;
+    } else if (linkRect.bottom > containerRect.bottom - padding) {
+      container.scrollTop += linkRect.bottom - (containerRect.bottom - padding);
+    }
+  }, [activeHeading, variant]);
+
   if (variant === 'dropdown') {
     if (!visibleToc.length) return null;
 
@@ -89,13 +136,13 @@ export function DocsTableOfContents({
           <Button
             size="sm"
             variant="outline"
-            className={cn('h-8 md:h-7', className)}
+            className={cn('h-8 text-xs shadow-none md:h-7', className)}
           >
-            <IconMenu3 /> On This Page
+            <IconMenu3 className="size-3.5" /> On This Page
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
-          className="no-scrollbar max-h-[70svh]"
+          className="no-scrollbar max-h-[70dvh]"
           align="start"
         >
           {visibleToc.map((item) => (
@@ -116,23 +163,22 @@ export function DocsTableOfContents({
     );
   }
 
-  const markdownHref = slug ? `${slug}.md` : undefined;
-
   return (
     <nav
+      ref={navRef}
       aria-label="On this page"
       className={cn('flex flex-col gap-4 text-sm', className)}
     >
       {visibleToc.length > 0 ? (
         <div className="flex flex-col gap-2">
-          <p className="font-mono text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+          <p className="font-mono text-xs font-medium tracking-[0.06em] text-muted-foreground uppercase">
             On This Page
           </p>
           <div className="flex flex-col border-l border-border/60">
             {visibleToc.map((item) => (
               <a
                 key={item.url}
-                className="-ml-px border-l border-transparent py-1 pl-3 text-[0.8rem] leading-snug text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
+                className="-ml-px border-l-2 border-transparent py-1 pl-3 text-[0.8rem] leading-snug text-muted-foreground no-underline transition-colors hover:border-foreground/30 hover:text-foreground data-[active=true]:border-foreground data-[active=true]:font-medium data-[active=true]:text-foreground data-[depth=3]:pl-6"
                 data-active={item.url === `#${activeHeading}`}
                 data-depth={item.depth}
                 href={item.url}
@@ -145,17 +191,6 @@ export function DocsTableOfContents({
       ) : null}
 
       <div className="flex flex-col gap-2 border-t border-border/60 pt-4 text-[13px] text-muted-foreground">
-        {markdownHref ? (
-          <a
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
-            href={markdownHref}
-            rel="noreferrer"
-            target="_blank"
-          >
-            <FileTextIcon className="size-3.5" />
-            <span>Open as Markdown</span>
-          </a>
-        ) : null}
         <button
           className="inline-flex w-fit cursor-pointer items-center gap-1.5 transition-colors hover:text-foreground"
           type="button"

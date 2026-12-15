@@ -118,6 +118,7 @@ export function CommandMenu({
           isPlateDocsHref={(href) => isMainDocsHref(sidebar, href)}
           navItems={navItems}
           open={open}
+          registryNames={sidebar?.registryNames}
           sidebarNav={sidebarNav}
           onOpenChange={updateOpen}
         />

@@ -20,7 +20,6 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { useLocale } from '@/hooks/useLocale';
-import { useActivePageToc } from '@/lib/docs-active-toc';
 import {
   getLocalizedNavTitle,
   normalizeDocsHref,
@@ -143,7 +142,7 @@ export function DocsNav({ sidebar }: { sidebar: DocsSidebar }) {
       aria-label={locale === 'cn' ? '文档导航' : 'Docs navigation'}
       data-docs-nav=""
       onScrollCapture={saveDocsNavScroll}
-      className="sticky top-[calc(var(--header-height)+0.6rem)] z-30 hidden h-[calc(100svh-5rem)] overscroll-none border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(60)] lg:flex"
+      className="sticky top-(--header-height) z-30 hidden h-[calc(100dvh-var(--header-height))] overscroll-contain border-r border-border/50 bg-transparent [--sidebar-menu-width:--spacing(60)] lg:flex"
       collapsible="none"
     >
       <SidebarHeader className="w-(--sidebar-menu-width) shrink-0 gap-0 border-b border-border/50 pt-6 pr-3 pb-4 pl-6 3xl:fixed:pl-0">
@@ -282,10 +281,6 @@ function DocsNavItems({
               )}
             />
 
-            {current && item.href ? (
-              <ActivePageInlineToc href={item.href} />
-            ) : null}
-
             {expanded && item.items ? (
               <DocsNavItems
                 depth={depth + 1}
@@ -298,29 +293,6 @@ function DocsNavItems({
         );
       })}
     </SidebarMenu>
-  );
-}
-
-function ActivePageInlineToc({ href }: { href: string }) {
-  const locale = useLocale();
-  const localizedSlug = hrefWithLocale(href, locale);
-  const toc = useActivePageToc(localizedSlug);
-
-  if (!toc.length) return null;
-
-  return (
-    <ul className="mt-1 mb-1.5 ml-2.5 flex flex-col gap-0.5 border-l border-border/60 pl-2 2xl:hidden">
-      {toc.map((entry) => (
-        <li key={entry.url}>
-          <a
-            className="block truncate rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
-            href={entry.url}
-          >
-            {entry.title}
-          </a>
-        </li>
-      ))}
-    </ul>
   );
 }
 

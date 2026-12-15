@@ -16,6 +16,7 @@ export type DocsSidebarRoot = {
 export type DocsSidebar = {
   main: DocsSidebarRoot;
   nested: DocsSidebarRoot[];
+  registryNames?: string[];
 };
 
 export type DocsSidebarView = {

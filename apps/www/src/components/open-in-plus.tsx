@@ -39,20 +39,20 @@ export function OpenInPlus({ className }: { className?: string }) {
       )}
     >
       {!commercial && <p className="mb-2">{content.productionReady}</p>}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+      <div className="flex flex-col gap-1.5">
         <Link
-          className="inline-flex items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground"
+          className="inline-flex w-fit items-center gap-1 font-medium text-foreground/85 transition-colors hover:text-foreground"
           href={getLocalizedPath(locale, commercial ? '/account' : '/docs/pro')}
         >
           <span>{commercial ? content.account : content.explore}</span>
-          <ArrowRightIcon className="size-3.5 text-muted-foreground" />
+          <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
         </Link>
-        <span aria-hidden className="h-3 w-px bg-border" />
         <Link
-          className="text-muted-foreground transition-colors hover:text-foreground"
+          className="inline-flex w-fit items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
           href={getLocalizedPath(locale, '/pricing')}
         >
-          {content.pricing}
+          <span>{content.pricing}</span>
+          <ArrowRightIcon className="size-3 shrink-0 opacity-70" />
         </Link>
       </div>
     </div>

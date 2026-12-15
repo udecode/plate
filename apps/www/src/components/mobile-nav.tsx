@@ -15,7 +15,11 @@ import {
 } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
 import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
-import { normalizeDocsHref } from '@/lib/docs-nav-helpers';
+import {
+  getLocalizedNavTitle,
+  isAbsoluteHref,
+  normalizeDocsHref,
+} from '@/lib/docs-nav-helpers';
 import { isDocsNavItemExpanded, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
@@ -23,7 +27,6 @@ import type { SidebarNavItem } from '@/types/nav';
 
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-const ABSOLUTE_HREF_REGEX = /^[a-z][a-z\d+\-.]*:/i;
 const FLATTEN_SECTIONS = new Set<string>();
 
 const i18n = {
@@ -38,14 +41,6 @@ const i18n = {
     toggleMenu: 'Toggle Menu',
   },
 };
-
-function getNavTitle(item: SidebarNavItem, locale: string) {
-  return locale === 'cn' ? item.titleCn || item.title : item.title;
-}
-
-function isExternalHref(href: string) {
-  return ABSOLUTE_HREF_REGEX.test(href);
-}
 
 function NavLabel({ label }: { label: SidebarNavItem['label'] }) {
   if (!label) return null;
@@ -92,7 +87,7 @@ export function MobileNav({
     if (item.disabled || !item.href) return null;
 
     const href = hrefWithLocale(item.href, locale);
-    const external = item.external || isExternalHref(href);
+    const external = item.external || isAbsoluteHref(href);
 
     return (
       <MobileLink
@@ -105,7 +100,7 @@ export function MobileNav({
       >
         {item.href === '/account'
           ? getAccountNavLabel(locale, authenticated)
-          : getNavTitle(item, locale)}
+          : getLocalizedNavTitle(item, locale)}
         <NavLabel label={item.label} />
       </MobileLink>
     );
@@ -217,7 +212,7 @@ export function MobileNav({
             {navTree.map((section, sectionIndex) => (
               <div key={sectionIndex} className="flex flex-col gap-4">
                 <div className="text-sm font-medium text-muted-foreground">
-                  {getNavTitle(section, locale)}
+                  {getLocalizedNavTitle(section, locale)}
                 </div>
                 <div className="flex flex-col gap-3">
                   {section.items?.map((item) => {
@@ -244,7 +239,7 @@ export function MobileNav({
                           renderNavLink(item, item.href)
                         ) : (
                           <div className="text-lg font-medium">
-                            {getNavTitle(item, locale)}
+                            {getLocalizedNavTitle(item, locale)}
                           </div>
                         )}
                         {showChildren && item.items?.length ? (
@@ -289,7 +284,7 @@ function MobileLink({
   target?: string;
 }) {
   const router = useRouter();
-  const external = isExternalHref(href);
+  const external = isAbsoluteHref(href);
 
   return (
     <Link

@@ -1,7 +1,11 @@
-import { ArrowRightIcon, CheckIcon, ScaleIcon } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import {
+  type TrustDocumentSection,
+  TrustDocumentLayout,
+  type TrustSummaryItem,
+} from '@/components/trust-document-layout';
 import { siteConfig } from '@/config/site';
 import { createOgImageUrl } from '@/lib/og-signature';
 
@@ -30,14 +34,24 @@ export const metadata: Metadata = {
   },
 };
 
-const KEY_TERMS = [
-  'Copy-owned source code, modules, skills, and CLI tools (not a hosted service).',
-  'Flat annual license per single legal entity, unlimited internal developers.',
-  'Non-refundable once provisioned; keep installed code on ordinary cancel.',
-  'Governed by Belgian law (Brussels courts); English text controls.',
+const KEY_TERMS: readonly TrustSummaryItem[] = [
+  {
+    text: 'Copy-owned source code, modules, skills, and CLI tools (not a hosted service).',
+  },
+  {
+    text: 'Flat annual license per single legal entity, unlimited internal developers.',
+  },
+  {
+    text: 'Non-refundable once provisioned; keep installed code on ordinary cancel.',
+    tone: 'info',
+  },
+  {
+    text: 'Governed by Belgian law (Brussels courts); English text controls.',
+    tone: 'info',
+  },
 ];
 
-const SECTIONS = [
+const SECTIONS: readonly TrustDocumentSection[] = [
   {
     body: (
       <>
@@ -48,15 +62,13 @@ const SECTIONS = [
           <em>société à responsabilité limitée</em>), Rue du Villageois 69, 1160
           Auderghem, Brussels, Belgium, registered with the Crossroads Bank for
           Enterprises (RPM Bruxelles / RPR Brussel), Enterprise and VAT number{' '}
-          <code>BE0775.660.203</code>.
+          <span className="tabular-nums">BE0775.660.203</span>.
         </p>
         <p>
-          These Terms cover <code>platejs.org</code>,{' '}
-          <code>api.platejs.org</code>, Plate hosted demos (
-          <code>space.platejs.org</code>, <code>paper.platejs.org</code>,{' '}
-          <code>agent.platejs.org</code>), the legacy{' '}
-          <code>pro.platejs.org</code> portal, Plate Pro, Plate Business,
-          Enterprise / OEM, and Founding Plus.
+          These Terms cover platejs.org, api.platejs.org, Plate hosted demos
+          (space.platejs.org, paper.platejs.org, agent.platejs.org), the legacy
+          pro.platejs.org portal, Plate Pro, Plate Business, Enterprise / OEM,
+          and Founding Plus.
         </p>
         <p>
           <strong>Order of precedence and controlling language:</strong> If a
@@ -79,10 +91,10 @@ const SECTIONS = [
         <p>
           Paid Plate plans grant immediate access to copy-owned source code
           templates, TypeScript modules, coding-agent skills, and CLI
-          verification tools delivered via <code>api.platejs.org</code> and the{' '}
-          <code>plate-plus</code> GitHub organization. Plate commercial plans
-          are <strong>not</strong> a hosted SaaS service, managed cloud backend,
-          or drop-in plug-and-play npm package.
+          verification tools delivered via api.platejs.org and the plate-plus
+          GitHub organization. Plate commercial plans are <strong>not</strong> a
+          hosted SaaS service, managed cloud backend, or drop-in plug-and-play
+          npm package.
         </p>
         <p>
           You are responsible for evaluating the open-source MIT core, public
@@ -162,11 +174,11 @@ const SECTIONS = [
           <strong>Founding Plus lifetime scope and legacy portal:</strong> For
           Founding Plus plans, &quot;lifetime&quot; means the commercial
           lifetime of the Plate Pro product line, not perpetual operation of
-          legacy infrastructure. UDECODE SRL may retire the legacy{' '}
-          <code>pro.platejs.org</code> portal with at least 90 days&apos;
-          advance notice via email or <Link href="/account">/account</Link>,
-          provided Founding Plus holders retain access to current Plate Pro
-          deliverables at <Link href="/account">/account</Link>.
+          legacy infrastructure. UDECODE SRL may retire the legacy
+          pro.platejs.org portal with at least 90 days&apos; advance notice via
+          email or <Link href="/account">/account</Link>, provided Founding Plus
+          holders retain access to current Plate Pro deliverables at{' '}
+          <Link href="/account">/account</Link>.
         </p>
       </>
     ),
@@ -190,8 +202,8 @@ const SECTIONS = [
           Contractors may access commercial source only for work on behalf of
           your Organization and must delete local copies of uncompiled Plate
           commercial source when their engagement ends. To prevent abuse,
-          self-serve <code>plate-plus</code> GitHub invitations default to 25
-          active seats (and 50 grants per rolling 30 days); email{' '}
+          self-serve plate-plus GitHub invitations default to 25 active seats
+          (and 50 grants per rolling 30 days); email{' '}
           <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a> and we
           will raise your cap at no extra fee for legitimate internal teams.
         </p>
@@ -199,7 +211,7 @@ const SECTIONS = [
           Upon an ordinary subscription cancellation (without refund,
           chargeback, or breach), you keep perpetual rights to commercial source
           already installed in your repositories. Cancellation stops future
-          updates, new downloads, <code>plate-plus</code> GitHub access, and{' '}
+          updates, new downloads, plate-plus GitHub access, and{' '}
           <code>plate verify</code> CI runs.
         </p>
         <p>You may not:</p>
@@ -218,10 +230,10 @@ const SECTIONS = [
             parties without an Enterprise / OEM agreement.
           </li>
           <li>
-            Share <code>PLATE_API_KEY</code> tokens, downloaded archives, or{' '}
-            <code>plate-plus</code> access outside your Organization. You must
-            immediately rotate any leaked or exposed API key upon discovery or
-            notice from UDECODE SRL.
+            Share <code>PLATE_API_KEY</code> tokens, downloaded archives, or
+            plate-plus access outside your Organization. You must immediately
+            rotate any leaked or exposed API key upon discovery or notice from
+            UDECODE SRL.
           </li>
           <li>
             Use commercial source, modules, or skills to train, fine-tune, or
@@ -279,14 +291,13 @@ const SECTIONS = [
         </p>
         <p>
           <strong>Immediate delivery and non-refundable policy:</strong>{' '}
-          Provisioning occurs immediately upon payment via{' '}
-          <code>api.platejs.org</code> entitlement activation, API key issuance,
-          and <code>plate-plus</code> GitHub invitations. Stripe checkout
-          records (including timestamped Terms acceptance and billing details),
-          API delivery logs, and GitHub invitation and membership records
-          constitute binding proof of delivery. Pro and Business are annual-only
-          licenses (no monthly plan) and are{' '}
-          <strong>non-refundable once provisioned</strong>.
+          Provisioning occurs immediately upon payment via api.platejs.org
+          entitlement activation, API key issuance, and plate-plus GitHub
+          invitations. Stripe checkout records (including timestamped Terms
+          acceptance and billing details), API delivery logs, and GitHub
+          invitation and membership records constitute binding proof of
+          delivery. Pro and Business are annual-only licenses (no monthly plan)
+          and are <strong>non-refundable once provisioned</strong>.
         </p>
         <p>
           <strong>Technical non-delivery remedy:</strong> If a verified
@@ -386,11 +397,11 @@ const SECTIONS = [
           these Terms or the Commercial License.
         </p>
         <p>
-          UDECODE SRL may immediately suspend or terminate access to{' '}
-          <code>api.platejs.org</code> and <code>plate-plus</code> upon material
-          breach, leaked credentials, fraud, refund, or chargeback. Sections
-          governing ownership, disclaimers, liability caps, indemnification,
-          payment obligations, and governing law survive termination.
+          UDECODE SRL may immediately suspend or terminate access to
+          api.platejs.org and plate-plus upon material breach, leaked
+          credentials, fraud, refund, or chargeback. Sections governing
+          ownership, disclaimers, liability caps, indemnification, payment
+          obligations, and governing law survive termination.
         </p>
       </>
     ),
@@ -430,104 +441,26 @@ const SECTIONS = [
   },
 ];
 
+const CROSS_LINKS = [
+  { href: '/privacy', label: 'Privacy Policy' },
+  { href: '/security', label: 'Security' },
+  { href: '/docs/license', label: 'Commercial License' },
+  { href: '/pricing', label: 'Pricing' },
+] as const;
+
 export default function TermsPage() {
   return (
-    <div className="container-wrapper flex-1">
-      <div className="container mx-auto max-w-3xl px-4 py-12 md:px-6 md:py-16">
-        <header>
-          <div className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-            <ScaleIcon className="size-3.5 text-foreground" />
-            <span>Legal</span>
-          </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
-            {title}
-          </h1>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Last updated: December 9, 2026
-          </p>
-        </header>
-
-        <section
-          aria-labelledby="terms-summary-heading"
-          className="mt-8 rounded-xl border bg-muted/30 p-5 md:p-6"
-          data-slot="legal-summary"
-        >
-          <h2
-            className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
-            id="terms-summary-heading"
-          >
-            Key terms
-          </h2>
-          <ul className="mt-3 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
-            {KEY_TERMS.map((item) => (
-              <li key={item} className="flex items-start gap-2">
-                <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
-                <span className="text-foreground/90">{item}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <div className="mt-10 divide-y border-y">
-          {SECTIONS.map((section, index) => (
-            <section
-              key={section.id}
-              aria-labelledby={`${section.id}-heading`}
-              className="scroll-mt-24 py-8"
-              data-slot="legal-section"
-              id={section.id}
-            >
-              <h2
-                className="flex items-baseline gap-3 text-lg font-semibold tracking-tight"
-                id={`${section.id}-heading`}
-              >
-                <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
-                <span>{section.title}</span>
-              </h2>
-              <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground [&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_code]:text-foreground [&_li]:pl-1 [&_strong]:font-medium [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5">
-                {section.body}
-              </div>
-            </section>
-          ))}
-        </div>
-
-        <nav
-          aria-label="Related legal pages"
-          className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-muted/30 px-5 py-4 text-sm"
-          data-slot="legal-cross-links"
-        >
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/privacy"
-          >
-            Privacy Policy
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/security"
-          >
-            Security
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/docs/license"
-          >
-            Commercial License
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/pricing"
-          >
-            Pricing
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-        </nav>
-      </div>
-    </div>
+    <TrustDocumentLayout
+      badgeIcon="scale"
+      badgeLabel="Legal"
+      crossLinks={CROSS_LINKS}
+      crossLinksLabel="Related legal pages"
+      lastUpdated="December 9, 2026"
+      sections={SECTIONS}
+      summaryHeading="Key terms"
+      summaryHeadingId="terms-summary-heading"
+      summaryItems={KEY_TERMS}
+      title={title}
+    />
   );
 }

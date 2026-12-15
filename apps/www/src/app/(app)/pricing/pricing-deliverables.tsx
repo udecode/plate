@@ -118,6 +118,7 @@ const COPY = {
       },
       moduleLink: `在 Business 文档中查看全部 ${BUSINESS_MODULE_COUNT} 个模块与 ${BUSINESS_CANARY_COUNT} 项测试`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} 个安全模块 + plate verify CI`,
+      securityLink: '安全架构与子处理方',
       risks: [
         {
           fix: 'Business 在服务端过滤同步帧，受限内容不会到达浏览器或模型。',
@@ -226,6 +227,7 @@ const COPY = {
       },
       moduleLink: `All ${BUSINESS_MODULE_COUNT} modules & ${BUSINESS_CANARY_COUNT} checks in Business docs`,
       moduleStrip: `${BUSINESS_MODULE_COUNT} security modules + plate verify CI`,
+      securityLink: 'Security & subprocessors',
       risks: [
         {
           fix: 'Business filters sync frames on the server, so restricted text never reaches the browser or the model.',
@@ -630,13 +632,19 @@ export function BusinessDeliverables({ locale }: { locale: PricingLocale }) {
             {BUSINESS_MODULES.map((module) => module.name).join(' · ')}
           </span>
         </p>
-        <Link
-          className={cn(QUIET_LINK, 'shrink-0 text-xs')}
-          href={hrefWithLocale('/docs/business', locale)}
-        >
-          {t.moduleLink}
-          <ArrowRightIcon aria-hidden className="size-3" />
-        </Link>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5">
+          <Link className={cn(QUIET_LINK, 'shrink-0 text-xs')} href="/security">
+            {t.securityLink}
+            <ArrowRightIcon aria-hidden className="size-3" />
+          </Link>
+          <Link
+            className={cn(QUIET_LINK, 'shrink-0 text-xs')}
+            href={hrefWithLocale('/docs/business', locale)}
+          >
+            {t.moduleLink}
+            <ArrowRightIcon aria-hidden className="size-3" />
+          </Link>
+        </div>
       </div>
     </section>
   );

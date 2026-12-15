@@ -13,14 +13,14 @@ export function Code({
   const isShortCode =
     __html__ === undefined &&
     typeof children === 'string' &&
-    children.length <= 36 &&
+    children.length <= 24 &&
     !children.includes('\n');
 
   return (
     <code
       className={cn(
-        'relative rounded-sm border border-border/60 bg-muted/80 px-[0.22rem] py-[0.1rem] font-mono text-[max(87.5%,.875rem)] break-words',
-        isShortCode && 'whitespace-nowrap',
+        'relative rounded-sm border border-border/60 bg-muted/80 px-[0.22rem] py-[0.1rem] font-mono text-[max(87.5%,.875rem)] break-words [box-decoration-break:clone] [overflow-wrap:anywhere]',
+        isShortCode && 'sm:whitespace-nowrap',
         className
       )}
       data-short-code={isShortCode ? '' : undefined}

@@ -1,7 +1,12 @@
-import { ArrowRightIcon, CheckIcon, ScaleIcon } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
+import {
+  type TrustDocumentSection,
+  TrustDocumentLayout,
+  TrustSubprocessorsTable,
+  type TrustSummaryItem,
+} from '@/components/trust-document-layout';
 import { siteConfig } from '@/config/site';
 import { createOgImageUrl } from '@/lib/og-signature';
 
@@ -30,14 +35,23 @@ export const metadata: Metadata = {
   },
 };
 
-const SUMMARY = [
-  'Self-hosted Plate packages, Pro modules, Business security modules, and plate verify CI never send customer documents to Plate.',
-  'Public platejs.org pages use cookieless Cloudflare Web Analytics and zero ad or third-party tracking cookies.',
-  'Account, billing, and delivery-proof logs live strictly on api.platejs.org and Stripe.',
-  'Hosted interactive demos process temporary demo content; do not enter confidential personal data into public demos.',
+const SUMMARY: readonly TrustSummaryItem[] = [
+  {
+    text: 'Self-hosted Plate packages, Pro modules, Business security modules, and plate verify CI never send customer documents to Plate.',
+  },
+  {
+    text: 'Public platejs.org pages use cookieless Cloudflare Web Analytics and zero ad or third-party tracking cookies.',
+  },
+  {
+    text: 'Account, billing, and delivery-proof logs live strictly on api.platejs.org and Stripe.',
+  },
+  {
+    text: 'Hosted interactive demos process temporary demo content; do not enter confidential personal data into public demos.',
+    tone: 'info',
+  },
 ];
 
-const SECTIONS = [
+const SECTIONS: readonly TrustDocumentSection[] = [
   {
     body: (
       <>
@@ -46,17 +60,15 @@ const SECTIONS = [
           (GDPR) is <strong>UDECODE SRL</strong>, a Belgian private limited
           company, Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium (RPM
           Bruxelles / RPR Brussel, Enterprise and VAT number{' '}
-          <code>BE0775.660.203</code>). Privacy contact:{' '}
-          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
+          <span className="tabular-nums">BE0775.660.203</span>). Privacy
+          contact: <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
         </p>
         <p>
           This policy covers three separate layers: (1) self-hosted Plate
-          software, (2) the public <code>platejs.org</code> website and hosted
-          interactive demos (<code>space.platejs.org</code>,{' '}
-          <code>paper.platejs.org</code>, <code>agent.platejs.org</code>), and
-          (3) the account, billing, and artifact-delivery service at{' '}
-          <code>api.platejs.org</code> and the legacy{' '}
-          <code>pro.platejs.org</code> portal.
+          software, (2) the public platejs.org website and hosted interactive
+          demos (space.platejs.org, paper.platejs.org, agent.platejs.org), and
+          (3) the account, billing, and artifact-delivery service at
+          api.platejs.org and the legacy pro.platejs.org portal.
         </p>
       </>
     ),
@@ -79,11 +91,10 @@ const SECTIONS = [
         </p>
         <p>
           <strong>Public website and hosted interactive demos:</strong>{' '}
-          <code>platejs.org</code> is hosted on Vercel with cookieless
-          Cloudflare Web Analytics and requires no account to browse docs or
-          pricing. Interactive editor demos on <code>platejs.org</code> and
-          hosted demos (<code>space.platejs.org</code>,{' '}
-          <code>paper.platejs.org</code>, <code>agent.platejs.org</code>) run on
+          platejs.org is hosted on Vercel with cookieless Cloudflare Web
+          Analytics and requires no account to browse docs or pricing.
+          Interactive editor demos on platejs.org and hosted demos
+          (space.platejs.org, paper.platejs.org, agent.platejs.org) run on
           Vercel and Cloudflare Workers, D1, Durable Objects, and R2, and route
           optional AI demo prompts through Vercel AI Gateway to Google Gemini
           and OpenAI models with Upstash rate limiting. Demo workspaces are
@@ -105,7 +116,7 @@ const SECTIONS = [
         <p>
           We collect personal data when you sign in at{' '}
           <Link href="/account">/account</Link>, purchase a commercial license,
-          or download private artifacts from <code>api.platejs.org</code>:
+          or download private artifacts from api.platejs.org:
         </p>
         <ul>
           <li>
@@ -115,10 +126,10 @@ const SECTIONS = [
           <li>
             <strong>Organization seats (GDPR Art. 14 notice):</strong> GitHub
             usernames and numeric GitHub user IDs invited by a licensed
-            Organization to the <code>plate-plus</code> GitHub organization. We
-            obtain these identifiers from the inviting Organization and GitHub
-            solely to provision and manage repository access; invited teammates
-            may exercise all GDPR rights via{' '}
+            Organization to the plate-plus GitHub organization. We obtain these
+            identifiers from the inviting Organization and GitHub solely to
+            provision and manage repository access; invited teammates may
+            exercise all GDPR rights via{' '}
             <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
           </li>
           <li>
@@ -146,9 +157,9 @@ const SECTIONS = [
       <ul>
         <li>
           <strong>Contract performance (GDPR Art. 6(1)(b)):</strong>{' '}
-          authenticating accounts, provisioning <code>api.platejs.org</code>{' '}
-          keys and <code>plate-plus</code> GitHub seats, delivering paid
-          catalogs, and providing support.
+          authenticating accounts, provisioning api.platejs.org keys and
+          plate-plus GitHub seats, delivering paid catalogs, and providing
+          support.
         </li>
         <li>
           <strong>Legal obligation (GDPR Art. 6(1)(c)):</strong> VAT
@@ -173,50 +184,7 @@ const SECTIONS = [
           We share personal data only with infrastructure subprocessors required
           to operate Plate:
         </p>
-        <ul>
-          <li>
-            <strong>Stripe:</strong> subscription checkout, payment card
-            processing, EU VAT calculation, PDF invoices, and the Billing
-            Portal.
-          </li>
-          <li>
-            <strong>Cloudflare:</strong> Workers, D1, R2, Durable Objects,
-            Turnstile bot protection, CDN, and cookieless Web Analytics for{' '}
-            <code>api.platejs.org</code> and hosted demos.
-          </li>
-          <li>
-            <strong>Vercel:</strong> hosting for <code>platejs.org</code> and AI
-            Gateway routing for hosted interactive demos.
-          </li>
-          <li>
-            <strong>GitHub:</strong> OAuth sign-in and private{' '}
-            <code>plate-plus</code> organization repository delivery.
-          </li>
-          <li>
-            <strong>Google:</strong> optional OAuth sign-in on{' '}
-            <code>api.platejs.org</code>, Gemini model inference, and Google
-            Fonts for hosted interactive demos.
-          </li>
-          <li>
-            <strong>OpenAI:</strong> optional model inference routed through
-            Vercel AI Gateway for hosted interactive demos.
-          </li>
-          <li>
-            <strong>Upstash:</strong> Redis-based rate limiting on hosted
-            interactive demos.
-          </li>
-          <li>
-            <strong>jsDelivr:</strong> static CDN delivery for emoji and editor
-            demo assets on hosted interactive demos.
-          </li>
-        </ul>
-        <p>
-          Optional web-search connectors on <code>agent.platejs.org</code> (such
-          as Tavily, Exa, Brave, or Firecrawl), when enabled on a hosted demo,
-          receive only the search query submitted during that run. We do not
-          sell personal data or share it for cross-context behavioral
-          advertising.
-        </p>
+        <TrustSubprocessorsTable includeNoSellNote />
       </>
     ),
     id: 'subprocessors',
@@ -233,20 +201,16 @@ const SECTIONS = [
         </p>
         <ul>
           <li>
-            <strong>
-              Session cookies (<code>plate-api</code> and hosted demos):
-            </strong>{' '}
-            <code>HttpOnly</code>, <code>Secure</code> cookies set on{' '}
-            <code>api.platejs.org</code> and hosted demo origins (
-            <code>space.platejs.org</code>, <code>paper.platejs.org</code>,{' '}
-            <code>agent.platejs.org</code>) solely to maintain authenticated
-            sessions and OAuth CSRF state (storing session metadata including IP
-            address and user-agent).
+            <strong>Session cookies (api.platejs.org and hosted demos):</strong>{' '}
+            <code>HttpOnly</code>, <code>Secure</code> cookies set on
+            api.platejs.org and hosted demo origins (space.platejs.org,
+            paper.platejs.org, agent.platejs.org) solely to maintain
+            authenticated sessions and OAuth CSRF state (storing session
+            metadata including IP address and user-agent).
           </li>
           <li>
-            <strong>Local preferences:</strong> browser storage on{' '}
-            <code>platejs.org</code> for UI theme, language, and editor demo
-            state.
+            <strong>Local preferences:</strong> browser storage on platejs.org
+            for UI theme, language, and editor demo state.
           </li>
           <li>
             <strong>Analytics:</strong> cookieless Cloudflare Web Analytics
@@ -343,104 +307,26 @@ const SECTIONS = [
   },
 ];
 
+const CROSS_LINKS = [
+  { href: '/terms', label: 'Terms of Service' },
+  { href: '/security', label: 'Security' },
+  { href: '/docs/license', label: 'Commercial License' },
+  { href: '/pricing', label: 'Pricing' },
+] as const;
+
 export default function PrivacyPage() {
   return (
-    <div className="container-wrapper flex-1">
-      <div className="container mx-auto max-w-3xl px-4 py-12 md:px-6 md:py-16">
-        <header>
-          <div className="inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-xs font-medium text-muted-foreground uppercase">
-            <ScaleIcon className="size-3.5 text-foreground" />
-            <span>Legal</span>
-          </div>
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl">
-            {title}
-          </h1>
-          <p className="mt-3 text-sm text-muted-foreground">
-            Last updated: December 9, 2026
-          </p>
-        </header>
-
-        <section
-          aria-labelledby="privacy-summary-heading"
-          className="mt-8 rounded-xl border bg-muted/30 p-5 md:p-6"
-          data-slot="legal-summary"
-        >
-          <h2
-            className="font-mono text-xs font-medium tracking-wider text-muted-foreground uppercase"
-            id="privacy-summary-heading"
-          >
-            At a glance
-          </h2>
-          <ul className="mt-3 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2">
-            {SUMMARY.map((item) => (
-              <li key={item} className="flex items-start gap-2">
-                <CheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />
-                <span className="text-foreground/90">{item}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <div className="mt-10 divide-y border-y">
-          {SECTIONS.map((section, index) => (
-            <section
-              key={section.id}
-              aria-labelledby={`${section.id}-heading`}
-              className="scroll-mt-24 py-8"
-              data-slot="legal-section"
-              id={section.id}
-            >
-              <h2
-                className="flex items-baseline gap-3 text-lg font-semibold tracking-tight"
-                id={`${section.id}-heading`}
-              >
-                <span className="font-mono text-xs font-medium text-muted-foreground tabular-nums">
-                  {String(index + 1).padStart(2, '0')}
-                </span>
-                <span>{section.title}</span>
-              </h2>
-              <div className="mt-3 space-y-3 text-sm leading-relaxed text-muted-foreground [&_a]:font-medium [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_code]:text-foreground [&_li]:pl-1 [&_strong]:font-medium [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5">
-                {section.body}
-              </div>
-            </section>
-          ))}
-        </div>
-
-        <nav
-          aria-label="Related legal pages"
-          className="mt-10 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border bg-muted/30 px-5 py-4 text-sm"
-          data-slot="legal-cross-links"
-        >
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/terms"
-          >
-            Terms of Service
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/security"
-          >
-            Security
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/docs/license"
-          >
-            Commercial License
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-          <Link
-            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
-            href="/pricing"
-          >
-            Pricing
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
-        </nav>
-      </div>
-    </div>
+    <TrustDocumentLayout
+      badgeIcon="scale"
+      badgeLabel="Legal"
+      crossLinks={CROSS_LINKS}
+      crossLinksLabel="Related legal pages"
+      lastUpdated="December 9, 2026"
+      sections={SECTIONS}
+      summaryHeading="At a glance"
+      summaryHeadingId="privacy-summary-heading"
+      summaryItems={SUMMARY}
+      title={title}
+    />
   );
 }

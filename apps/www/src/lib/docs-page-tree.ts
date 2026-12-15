@@ -169,6 +169,10 @@ function toSidebarSections(nodes: PageTreeNode[]) {
     });
 }
 
+const copyableRegistryNames = getRegistryMetadata()
+  .items.filter((item) => item.meta?.registry !== false && !item.meta?.isPro)
+  .map((item) => item.name);
+
 export function getDocsSidebar(locale = 'en'): DocsSidebar {
   const tree = source.getPageTree(locale);
   const nested = getNestedRoots(tree.children).map((folder) => ({
@@ -184,6 +188,7 @@ export function getDocsSidebar(locale = 'en'): DocsSidebar {
       title: 'Plate',
     },
     nested,
+    registryNames: copyableRegistryNames,
   };
 }
 
