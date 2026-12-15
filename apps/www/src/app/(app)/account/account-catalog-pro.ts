@@ -58,6 +58,7 @@ export const PRO_SLICES = [
       '@lib/agent-runtime/agent-memory-worker-types.ts',
       '@lib/agent-runtime/agent-memory-worker.ts',
       '@lib/agent-runtime/agent-workspace-artifacts.ts',
+      '@lib/agent-runtime/agent-workspace-client.ts',
       '@lib/agent-runtime/agent-workspace-shares.ts',
       '@lib/agent-runtime/agent-workspace-store.ts',
       '@lib/agent-runtime/agent-workspace-types.ts',
