@@ -108,6 +108,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { observeResize } from '@/registry/lib/resize-observer';
 import {
   applyLeafFormat,
   isLeafFormatActive,
@@ -632,7 +633,13 @@ const turnIntoLeafItem = ({
     {
       icon,
       isAvailable: (editor) =>
-        isInstalled(editor) && !isLeafFormatActive(editor, format),
+        isInstalled(editor) &&
+        !(
+          isLeafFormatActive(editor, format) &&
+          (format !== 'text' ||
+            !editor.plugin(BaseCodeBlockPlugin).installed ||
+            !editor.read.nodes.some({ type: BaseCodeBlockPlugin }))
+        ),
       keywords: ['convert', ...keywords],
       label: `${TURN_INTO_PREFIX}${target}`,
       onSelect: (editor, tx) =>
@@ -1414,33 +1421,21 @@ const groups: Group[] = [
       turnIntoLeafItem({
         format: 'heading-1',
         icon: <Heading1Icon />,
-        isInstalled: (editor) => {
-          const heading = editor.plugin(BaseHeadingPlugin);
-
-          return heading.installed && heading.store.get().levels.includes(1);
-        },
+        isInstalled: (editor) => hasHeadingLevel(editor, 1),
         keywords: ['turn h1', 'turn title'],
         target: 'Heading 1',
       }),
       turnIntoLeafItem({
         format: 'heading-2',
         icon: <Heading2Icon />,
-        isInstalled: (editor) => {
-          const heading = editor.plugin(BaseHeadingPlugin);
-
-          return heading.installed && heading.store.get().levels.includes(2);
-        },
+        isInstalled: (editor) => hasHeadingLevel(editor, 2),
         keywords: ['turn h2', 'turn subtitle'],
         target: 'Heading 2',
       }),
       turnIntoLeafItem({
         format: 'heading-3',
         icon: <Heading3Icon />,
-        isInstalled: (editor) => {
-          const heading = editor.plugin(BaseHeadingPlugin);
-
-          return heading.installed && heading.store.get().levels.includes(3);
-        },
+        isInstalled: (editor) => hasHeadingLevel(editor, 3),
         keywords: ['turn h3', 'turn subtitle'],
         target: 'Heading 3',
       }),
@@ -1620,27 +1615,6 @@ export const isNotInCode = (editor: Editor) => {
   );
 };
 
-// Formatting marks only: collaboration marks such as `authored`, `comment` or
-// `suggestion` must keep `/` working in Suggesting mode.
-const FORMATTING_MARKS = [
-  'backgroundColor',
-  'bold',
-  'code',
-  'color',
-  'fontFamily',
-  'fontSize',
-  'highlight',
-  'italic',
-  'kbd',
-  'script',
-  'strikethrough',
-  'sub',
-  'subscript',
-  'sup',
-  'superscript',
-  'underline',
-] as const;
-
 const SLASH_BLOCKING_MARKS = [
   'bold',
   'code',
@@ -1656,6 +1630,14 @@ const SLASH_BLOCKING_MARKS = [
   'sup',
   'superscript',
   'underline',
+] as const;
+
+// Formatting marks only: collaboration marks such as `authored`, `comment` or
+// `suggestion` must keep `/` working in Suggesting mode.
+const FORMATTING_MARKS = [
+  ...SLASH_BLOCKING_MARKS,
+  'backgroundColor',
+  'color',
 ] as const;
 
 /**
@@ -1982,15 +1964,14 @@ const getAvailableGroups = (
 
 /**
  * Resolves the available `SlashPlugin` groups for the current editor selection
- * (respecting `isNotInCode`, locks, Suggesting mode, read-only, and `editor.can`
- * dry-runs). Shared by `SlashCombobox` and `EditorCommandBar`.
+ * (respecting locks, Suggesting mode, read-only, schema placement, and
+ * `editor.can` dry-runs). Used by `EditorCommandBar` so `Cmd+Shift+K` stays
+ * available when the caret rests on inline code or inside a code block.
  */
 export function getAvailableSlashGroups(
   editor: Editor,
   appItems: readonly SlashItem[] = []
 ): readonly SlashMenuGroup[] {
-  if (!isNotInCode(editor)) return [];
-
   const allGroups = mergeGroups(appItems);
   const refused = computeRefusedSlashLabels(allGroups, editor);
 
@@ -2403,12 +2384,6 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
   const query = useInlineComboboxQuery();
   const range = match?.range;
   const empty = query === '';
-  const fontCacheRef = React.useRef<{
-    direction: string;
-    editable: HTMLElement;
-    fontFamily: string;
-    fontSize: string;
-  } | null>(null);
   const [hint, setHint] = React.useState<{
     body: HTMLElement;
     empty: boolean;
@@ -2423,23 +2398,39 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
       return undefined;
     }
 
+    let retryFrame: number | undefined;
+    let retried = false;
     const measure = () => {
       const rect = editor.api.dom.resolveRangeRect(range);
 
       if (!rect) {
         setHint(null);
+        // Custom React block components without `domSpec` can commit the new `/`
+        // text after `afterEditable`'s layout effect, so retry once on paint.
+        if (!retried && retryFrame === undefined) {
+          retried = true;
+          retryFrame = view.requestAnimationFrame(() => {
+            retryFrame = undefined;
+            measure();
+          });
+        }
 
         return;
       }
 
-      if (fontCacheRef.current?.editable !== editable) {
-        const { direction, fontFamily, fontSize } =
-          view.getComputedStyle(editable);
-
-        fontCacheRef.current = { direction, editable, fontFamily, fontSize };
+      retried = false;
+      if (retryFrame !== undefined) {
+        view.cancelAnimationFrame(retryFrame);
+        retryFrame = undefined;
       }
 
-      const { direction, fontFamily, fontSize } = fontCacheRef.current;
+      const anchorNode = editor.api.dom.resolveDOMPoint(range.anchor)?.[0];
+      const typographyElement =
+        anchorNode instanceof view.Element
+          ? anchorNode
+          : (anchorNode?.parentElement ?? editable);
+      const { direction, fontFamily, fontSize, fontWeight, letterSpacing } =
+        view.getComputedStyle(typographyElement);
       const rtl = direction === 'rtl';
 
       // One pill wraps `/` (4px each side) and, while the query is empty, the
@@ -2451,7 +2442,9 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
           direction: rtl ? 'rtl' : 'ltr',
           fontFamily,
           fontSize,
+          fontWeight,
           height: rect.height + 4,
+          letterSpacing,
           lineHeight: `${rect.height + 4}px`,
           top: rect.top - 2,
           ...(rtl
@@ -2465,10 +2458,15 @@ function SlashQueryHint({ editableRef }: EditableSiblingProps) {
     };
 
     measure();
+    const stopResize = observeResize(editable, measure);
     view.addEventListener('scroll', measure, true);
     view.addEventListener('resize', measure);
 
     return () => {
+      if (retryFrame !== undefined) {
+        view.cancelAnimationFrame(retryFrame);
+      }
+      stopResize();
       view.removeEventListener('scroll', measure, true);
       view.removeEventListener('resize', measure);
     };
@@ -2711,6 +2709,30 @@ function SlashComboboxContentView({
               ? label.slice(TURN_INTO_PREFIX.length)
               : label;
 
+            const titleRow = (
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">
+                  {isTurnInto ? (
+                    <span className="sr-only">{TURN_INTO_PREFIX}</span>
+                  ) : null}
+                  {displayLabel}
+                </span>
+                {isTurnInto && !group ? (
+                  <span
+                    aria-hidden="true"
+                    className="shrink-0 text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground/80"
+                  >
+                    · Turn into
+                  </span>
+                ) : null}
+                {args && args.length > 0 ? (
+                  <span className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+                    {args.map((arg) => arg.name).join(' · ')}
+                  </span>
+                ) : null}
+              </div>
+            );
+
             return (
               <InlineComboboxItem
                 key={label}
@@ -2754,53 +2776,13 @@ function SlashComboboxContentView({
                 </div>
                 {description ? (
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate">
-                        {isTurnInto ? (
-                          <span className="sr-only">{TURN_INTO_PREFIX}</span>
-                        ) : null}
-                        {displayLabel}
-                      </span>
-                      {isTurnInto && !group ? (
-                        <span
-                          aria-hidden="true"
-                          className="shrink-0 text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground/80"
-                        >
-                          · Turn into
-                        </span>
-                      ) : null}
-                      {args && args.length > 0 ? (
-                        <span className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
-                          {args.map((arg) => arg.name).join(' · ')}
-                        </span>
-                      ) : null}
-                    </div>
+                    {titleRow}
                     <div className="truncate text-xs text-muted-foreground">
                       {description}
                     </div>
                   </div>
                 ) : (
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate">
-                      {isTurnInto ? (
-                        <span className="sr-only">{TURN_INTO_PREFIX}</span>
-                      ) : null}
-                      {displayLabel}
-                    </span>
-                    {isTurnInto && !group ? (
-                      <span
-                        aria-hidden="true"
-                        className="shrink-0 text-xs text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground/80"
-                      >
-                        · Turn into
-                      </span>
-                    ) : null}
-                    {args && args.length > 0 ? (
-                      <span className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
-                        {args.map((arg) => arg.name).join(' · ')}
-                      </span>
-                    ) : null}
-                  </div>
+                  titleRow
                 )}
                 {shortcut ? (
                   <span
