@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.77
+
+### Patch Changes
+
+- [`4694a89`](https://github.com/udecode/plate/commit/4694a893cb1714b914f4d739283b0e2f7e5c2eeb) by [@zbeyens](https://github.com/zbeyens) – Add headless workspace action-menu resolution, filtering, dispatch, and read-only preview export-guard helpers to `platejs/workspace` and `platejs/workspace/react`
+
 ## 54.0.0-beta.76
 
 ### Patch Changes
