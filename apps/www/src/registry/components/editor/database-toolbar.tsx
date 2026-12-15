@@ -177,7 +177,7 @@ const iconButtonClassName = cn(
 );
 
 function ViewMenuPopover({
-  children,
+  anchorEl,
   database,
   edit,
   onOpenChange,
@@ -186,7 +186,7 @@ function ViewMenuPopover({
   view,
   viewIndex,
 }: {
-  children: ReactNode;
+  anchorEl: HTMLElement | null;
   database: DatabaseSnapshot;
   edit: DatabaseEdit;
   onOpenChange: (open: boolean) => void;
@@ -233,7 +233,6 @@ function ViewMenuPopover({
     onOpenChange(false);
   };
 
-  const [anchorEl, setAnchorEl] = useState<HTMLSpanElement | null>(null);
   const activeDate = resolveDateProperty(database.properties, view);
 
   return (
@@ -245,9 +244,6 @@ function ViewMenuPopover({
       open={open}
     >
       <FloatingPopoverAnchor element={anchorEl} />
-      <span className="inline-flex shrink-0" ref={setAnchorEl}>
-        {children}
-      </span>
       <FloatingPopoverContent
         align="start"
         className="max-h-[min(36rem,75vh)] w-72 space-y-2 overflow-y-auto p-2 text-sm"
@@ -442,7 +438,14 @@ export function DatabaseViewTabs({
   saving?: boolean;
 }) {
   const [menuViewId, setMenuViewId] = useState<string | null>(null);
+  const [menuAnchorEl, setMenuAnchorEl] = useState<HTMLButtonElement | null>(
+    null
+  );
   const [addOpen, setAddOpen] = useState(false);
+  const activeViewIndex = Math.max(
+    0,
+    database.views.findIndex((view) => view.id === activeView.id)
+  );
   const {
     attach: attachTablist,
     canScrollRight,
@@ -515,66 +518,52 @@ export function DatabaseViewTabs({
           if (nextIndex === -1) return;
 
           event.preventDefault();
-          tabs[nextIndex].focus();
+          tabs[nextIndex].focus({ preventScroll: true });
+        }}
+        onMouseDown={(event) => {
+          event.stopPropagation();
         }}
         ref={attachTablist}
         role="tablist"
         tabIndex={-1}
       >
-        {database.views.map((view, index) => {
+        {database.views.map((view) => {
           const active = view.id === activeView.id;
           const { icon } = LAYOUTS[view.layout];
 
-          if (active && edit) {
-            return (
-              <ViewMenuPopover
-                database={database}
-                edit={edit}
-                key={view.id}
-                onOpenChange={(open) => setMenuViewId(open ? view.id : null)}
-                onSelectView={onSelectView}
-                open={menuViewId === view.id}
-                view={view}
-                viewIndex={index}
-              >
-                <button
-                  aria-expanded={menuViewId === view.id}
-                  aria-haspopup="dialog"
-                  aria-selected
-                  className={cn(
-                    tabButtonClassName,
-                    'bg-accent/80 font-medium text-foreground'
-                  )}
-                  onClick={() => {
-                    setMenuViewId((current) =>
-                      current === view.id ? null : view.id
-                    );
-                  }}
-                  role="tab"
-                  title="Click for view options"
-                  type="button"
-                >
-                  {icon}
-                  <span className="max-w-36 truncate">
-                    {viewDisplayName(view)}
-                  </span>
-                </button>
-              </ViewMenuPopover>
-            );
-          }
-
           return (
             <button
+              aria-expanded={
+                active && edit ? menuViewId === view.id : undefined
+              }
+              aria-haspopup={active && edit ? 'dialog' : undefined}
               aria-selected={active}
               className={cn(
                 tabButtonClassName,
-                active && 'bg-accent/80 font-medium text-foreground'
+                active && 'bg-accent font-medium text-foreground'
               )}
               key={view.id}
-              onClick={() => {
-                if (!active) onSelectView(view.id);
+              onClick={(event) => {
+                if (active) {
+                  if (edit) {
+                    setMenuAnchorEl(event.currentTarget);
+                    setMenuViewId((current) =>
+                      current === view.id ? null : view.id
+                    );
+                  }
+                  return;
+                }
+
+                const tab = event.currentTarget;
+
+                setMenuViewId(null);
+                if (tab.ownerDocument.activeElement !== tab) {
+                  tab.focus({ preventScroll: true });
+                }
+                onSelectView(view.id);
               }}
               role="tab"
+              title={active && edit ? 'Click for view options' : undefined}
               type="button"
             >
               {icon}
@@ -619,6 +608,18 @@ export function DatabaseViewTabs({
           <span className="ml-1 text-xs text-muted-foreground">Saving…</span>
         )}
       </div>
+      {edit && (
+        <ViewMenuPopover
+          anchorEl={menuAnchorEl}
+          database={database}
+          edit={edit}
+          onOpenChange={(open) => setMenuViewId(open ? activeView.id : null)}
+          onSelectView={onSelectView}
+          open={menuViewId === activeView.id}
+          view={activeView}
+          viewIndex={activeViewIndex}
+        />
+      )}
       {canScrollRight && (
         <div
           aria-hidden="true"

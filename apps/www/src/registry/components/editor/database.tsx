@@ -382,6 +382,11 @@ export function DatabaseElement(
 
           foreignSurface.surfaceProps.onKeyDown(event);
         }}
+        onMouseDown={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) return;
+
+          event.stopPropagation();
+        }}
         onPaste={stopClipboard}
         ref={(node) => {
           boundary.current = node;
