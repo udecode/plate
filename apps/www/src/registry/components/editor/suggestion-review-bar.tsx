@@ -267,6 +267,13 @@ const REVIEW_VIEWS = [
 
 type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
 
+const REVIEW_BAR_ICON_BUTTON =
+  'extend-touch-target h-9 min-w-9 px-0 md:h-6 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-0 pointer-coarse:after:-inset-1';
+const REVIEW_BAR_ACTION_BUTTON =
+  'extend-touch-target h-9 min-w-9 px-1.5 md:h-6 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+const REVIEW_BAR_SECONDARY_BUTTON =
+  'extend-touch-target h-9 min-w-9 px-2.5 md:h-6 md:min-w-0 md:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2.5 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+
 function ReviewViewToggle({
   className,
   fullWidth = false,
@@ -282,7 +289,7 @@ function ReviewViewToggle({
     <div
       aria-label="Review view"
       className={cn(
-        'flex shrink-0 items-center rounded-md border border-border/80 bg-muted/50 p-0.5',
+        'flex shrink-0 items-center rounded-md border border-border/80 bg-muted/50 p-0.5 md:h-6 pointer-coarse:h-auto',
         fullWidth && 'w-full',
         className
       )}
@@ -294,7 +301,7 @@ function ReviewViewToggle({
           key={option.value}
           aria-pressed={value === option.value}
           className={cn(
-            'h-5.5 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs dark:hover:bg-transparent dark:data-[state=active]:bg-background',
+            'extend-touch-target h-9 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs md:h-4.5 dark:hover:bg-transparent dark:data-[state=active]:bg-background pointer-coarse:h-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
             fullWidth && 'flex-auto'
           )}
           data-slot={
@@ -484,7 +491,10 @@ function BulkDecisionButtons({
     <>
       <Button
         aria-label={`Accept all suggestions${filterName ? ` by ${filterName}` : ''}`}
-        className="hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+        className={cn(
+          REVIEW_BAR_SECONDARY_BUTTON,
+          'hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
+        )}
         disabled={disabled}
         onClick={() => onDecideAll('accept')}
         size="xs"
@@ -503,7 +513,10 @@ function BulkDecisionButtons({
       </Button>
       <Button
         aria-label={`Reject all suggestions${filterName ? ` by ${filterName}` : ''}`}
-        className="hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15"
+        className={cn(
+          REVIEW_BAR_SECONDARY_BUTTON,
+          'hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/15'
+        )}
         disabled={disabled}
         onClick={() => onDecideAll('reject')}
         size="xs"
@@ -544,7 +557,7 @@ function AuthorUndoButton({
   return (
     <Button
       aria-label={`Undo last edit by ${authorName}`}
-      className={className}
+      className={cn(REVIEW_BAR_SECONDARY_BUTTON, className)}
       disabled={disabled}
       onClick={undo}
       size="xs"
@@ -1049,9 +1062,7 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-border bg-background px-2 py-1.5 text-xs @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 print:hidden',
-        // Touch targets: 32px controls on coarse pointers, whatever the bar width.
-        'pointer-coarse:py-2 pointer-coarse:[&_[data-slot=button]]:h-8 pointer-coarse:[&_[data-slot=select-trigger]]:h-8',
+        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border bg-background px-1.5 py-1 text-xs md:gap-x-1.5 md:px-2 md:py-1.5 @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 pointer-coarse:py-1.5 print:hidden',
         className
       )}
       data-editor-keep-selection-visible=""
@@ -1065,7 +1076,7 @@ function SuggestionReviewBarContent({
         />
         <Button
           aria-label="Previous suggestion (Shift+F7)"
-          className="px-1 @[34rem]/bar:px-1.5"
+          className={REVIEW_BAR_ICON_BUTTON}
           disabled={stepDisabled}
           onClick={() => step(-1)}
           size="xs"
@@ -1077,11 +1088,11 @@ function SuggestionReviewBarContent({
           type="button"
           variant="outline"
         >
-          <ChevronUpIcon className="size-3.5" />
+          <ChevronUpIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
         </Button>
         <span
           aria-live="polite"
-          className="min-w-7 text-center font-medium text-muted-foreground tabular-nums @[34rem]/bar:min-w-12"
+          className="min-w-7 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
           data-slot="suggestion-review-counter"
         >
           {effectiveIndex >= 0
@@ -1090,7 +1101,7 @@ function SuggestionReviewBarContent({
         </span>
         <Button
           aria-label="Next suggestion (F7)"
-          className="px-1 @[34rem]/bar:px-1.5"
+          className={REVIEW_BAR_ICON_BUTTON}
           disabled={stepDisabled}
           onClick={() => step(1)}
           size="xs"
@@ -1102,7 +1113,7 @@ function SuggestionReviewBarContent({
           type="button"
           variant="outline"
         >
-          <ChevronDownIcon className="size-3.5" />
+          <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
         </Button>
       </div>
 
@@ -1131,7 +1142,7 @@ function SuggestionReviewBarContent({
           authors={authors}
           label={authorFilterLabel}
           onValueChange={handleAuthorFilterChange}
-          triggerClassName="hidden h-7 max-w-full min-w-0 text-xs data-[size=sm]:h-7 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate @[34rem]/bar:inline-flex"
+          triggerClassName="hidden h-9 max-w-full min-w-0 text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:data-[size=sm]:h-7 @[34rem]/bar:inline-flex pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
           value={authorFilterValue}
         />
       )}
@@ -1148,7 +1159,10 @@ function SuggestionReviewBarContent({
       <div className="ml-auto flex shrink-0 items-center gap-1 @[48rem]/bar:ml-0">
         <Button
           aria-label="Accept suggestion (Mod+Shift+Y)"
-          className="px-1.5 hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 @[34rem]/bar:px-2 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300"
+          className={cn(
+            REVIEW_BAR_ACTION_BUTTON,
+            'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
+          )}
           disabled={!canAccept}
           onClick={() => decideGroup('accept')}
           size="xs"
@@ -1161,7 +1175,10 @@ function SuggestionReviewBarContent({
         </Button>
         <Button
           aria-label="Reject suggestion (Mod+Shift+U)"
-          className="px-1.5 hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive @[34rem]/bar:px-2 dark:hover:border-destructive/35 dark:hover:bg-destructive/15"
+          className={cn(
+            REVIEW_BAR_ACTION_BUTTON,
+            'hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15'
+          )}
           disabled={!canReject}
           onClick={() => decideGroup('reject')}
           size="xs"
@@ -1177,7 +1194,8 @@ function SuggestionReviewBarContent({
             <Button
               aria-label="Review options"
               className={cn(
-                'px-1.5 @[34rem]/bar:hidden',
+                REVIEW_BAR_ICON_BUTTON,
+                'md:px-1.5 @[34rem]/bar:hidden',
                 (isPreview || authorFilter) &&
                   'border-foreground/30 bg-muted text-foreground'
               )}
@@ -1187,7 +1205,7 @@ function SuggestionReviewBarContent({
               type="button"
               variant="outline"
             >
-              <MoreHorizontalIcon className="size-3.5" />
+              <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
             </Button>
           </PopoverTrigger>
           <PopoverContent
@@ -1220,7 +1238,7 @@ function SuggestionReviewBarContent({
                 authors={authors}
                 label={authorFilterLabel}
                 onValueChange={handleAuthorFilterChange}
-                triggerClassName="h-8 w-full text-xs *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate"
+                triggerClassName="h-9 w-full text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:data-[size=sm]:h-8 pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
                 value={authorFilterValue}
               />
             )}
@@ -1273,6 +1291,7 @@ function SuggestionReviewBarContent({
           </span>
           {showViewToggle && (
             <Button
+              className={REVIEW_BAR_SECONDARY_BUTTON}
               onClick={() => {
                 setBlockedInView(null);
                 setReviewView('markup');
@@ -1296,6 +1315,7 @@ function SuggestionReviewBarContent({
           <span>{outcomeMessage}</span>
           {outcome?.result.status === 'blocked' && relatedIds.length > 0 && (
             <Button
+              className={REVIEW_BAR_SECONDARY_BUTTON}
               disabled={
                 outcome.scope === 'all'
                   ? !canDecideAll
