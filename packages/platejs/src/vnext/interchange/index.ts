@@ -1,25 +1,95 @@
-import { type DocumentValue, sanitizeUrl } from '../core';
-
-/**
- * Canonical URL safety policy delegating to Layer 0 allowlist sanitizer.
- */
-export function isSafeUrl(url: string): boolean {
-  return sanitizeUrl(url) !== null;
-}
-
-export function sanitizeInterchangeUrl(url: string): string | null {
-  return sanitizeUrl(url);
-}
-
-export interface InterchangeEnvelope {
-  readonly document: DocumentValue;
-  readonly format: 'platejs-vnext';
-  readonly schemaVersion: number;
-}
-
-export function wrapInterchangeEnvelope(
-  document: DocumentValue,
-  schemaVersion = 1
-): InterchangeEnvelope {
-  return { document, format: 'platejs-vnext', schemaVersion };
-}
+export * from './policy';
+export {
+  decodeCssEscapeAt,
+  findLastTopLevelCssBang,
+  findTopLevelCssColon,
+  hasUnbalancedCssDelimiters,
+  isCssWhitespaceChar,
+  isCssWhitespaceCode,
+  isResourceBearingCss,
+  isSafeStyleAttribute,
+  isSafeStyleValue,
+  normalizeCssPropertyName,
+  parseCssDeclaration,
+  parseCssDeclarationPriority,
+  parseInlineCssDeclarations,
+  scanCssTopLevel,
+  skipBalancedCssBlock,
+  skipQuotedCssString,
+  splitCssDeclarations,
+  splitCssTopLevel,
+  stepCssEscape,
+  stripCssComments,
+  type CssLexerWork,
+  type ParsedCssDeclaration,
+} from './css-safety';
+export {
+  parseInterchangeHtml,
+  serializeInterchangeHtml,
+  utf8ByteLength,
+} from './html-codec';
+export { createInterchangePipeline } from './pipeline';
+export { sanitizeInterchangeTree } from './sanitize';
+export { createStandardHtmlConverters } from './standard-html-converters';
+export {
+  decideInterchangeUrl,
+  encodeInterchangeUrlInput,
+  encodeSafeInterchangeUrlInput,
+  isBareAutolinkLiteral,
+  isCanonicalBlobUri,
+  isScriptCapableUrl,
+  isScriptUrl,
+  isStoredInterchangeUrl,
+} from './url-policy';
+export type {
+  InterchangeAnchorRelocationReport,
+  InterchangeAnchorSidecar,
+  InterchangeAuthoredMode,
+  InterchangeAuthoredProjector,
+  InterchangeCommentNode,
+  InterchangeConsumable,
+  InterchangeConverter,
+  InterchangeDiagnostic,
+  InterchangeDiagnosticAction,
+  InterchangeDiagnosticCode,
+  InterchangeDiagnosticImpact,
+  InterchangeDiagnosticKind,
+  InterchangeDiagnosticSeverity,
+  InterchangeDowncastAnchorRequest,
+  InterchangeDowncastContext,
+  InterchangeDowncastHtmlResult,
+  InterchangeDowncastInput,
+  InterchangeDowncastResult,
+  InterchangeDowncastRule,
+  InterchangeElementMatcher,
+  InterchangeElementNode,
+  InterchangeErrorDiagnostic,
+  InterchangeLimits,
+  InterchangeLossPolicy,
+  InterchangeNamespace,
+  InterchangeNode,
+  InterchangePipeline,
+  InterchangePipelineOptions,
+  InterchangePreservedBag,
+  InterchangePriority,
+  InterchangeReviewSidecar,
+  InterchangeSanitizePolicy,
+  InterchangeSanitizeResult,
+  InterchangeSchemaView,
+  InterchangeSensitivityPolicy,
+  InterchangeSerializeHtmlResult,
+  InterchangeSidecars,
+  InterchangeSourceSpan,
+  InterchangeTextNode,
+  InterchangeTree,
+  InterchangeUnknownAttributePolicy,
+  InterchangeUpcastContext,
+  InterchangeUpcastOptions,
+  InterchangeUpcastResult,
+  InterchangeUpcastRule,
+  InterchangeUrlDecision,
+  InterchangeUrlRole,
+  InterchangeWarningDiagnostic,
+  ParseInterchangeHtmlOptions,
+  SerializeInterchangeHtmlOptions,
+} from './types';

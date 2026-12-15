@@ -5,6 +5,9 @@ import {
   type Step,
 } from '../core';
 
+export * from './math';
+export * from './types';
+
 export interface TimelineEntry {
   readonly actorId: string;
   readonly revision: number;

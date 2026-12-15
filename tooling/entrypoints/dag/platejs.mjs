@@ -635,7 +635,7 @@ export const platejsEntrypointDag = {
     'vnext/authored': headless(
       privateDirectory('vnext/authored', ['vnext/core', 'vnext/sync'], [])
     ),
-    'vnext/calc': headless(privateDirectory('vnext/calc', [], [])),
+    'vnext/calc': headless(privateDirectory('vnext/calc', ['vnext/core'], [])),
     'vnext/compiler': headless(
       privateDirectory('vnext/compiler', ['vnext/core'], [])
     ),

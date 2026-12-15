@@ -1,3 +1,65 @@
+export {
+  aabbArea,
+  aabbContains,
+  aabbEquals,
+  aabbExpand,
+  aabbFromRect,
+  aabbIntersects,
+  aabbUnion,
+  distancePointToSegment,
+  isFiniteAabb,
+  isFiniteVec2,
+  nearestPointOnOutline,
+  pointInAabb,
+  pointInPolygon,
+  polygonBounds,
+  polygonContainsAabb,
+  polygonIntersectsAabb,
+  rectFromAabb,
+  segmentIntersectsAabb,
+  segmentIntersectsSegment,
+  type AABB,
+  type CardinalSide,
+  type NearestOutlinePoint,
+  type OutlineShape,
+  type Rect,
+  type Vec2,
+} from './geometry';
+export {
+  routeOrthogonalConnector,
+  type ConnectorEndpoint,
+  type ConnectorObstacle,
+  type ConnectorRoute,
+  type ConnectorRouteInput,
+} from './router';
+export {
+  createSpatialTree,
+  type ReadonlySpatialTree,
+  type SpatialEntry,
+  type SpatialLassoQueryOptions,
+  type SpatialMarqueeQueryOptions,
+  type SpatialPointQueryOptions,
+  type SpatialSegmentQueryOptions,
+  type SpatialTree,
+  type SpatialTreeOptions,
+} from './rtree';
+export {
+  snapBoundsMove,
+  snapBoundsResize,
+  snapPointToOutlines,
+  type SnapAxis,
+  type SnapBoundsMoveInput,
+  type SnapBoundsMoveResult,
+  type SnapBoundsResizeInput,
+  type SnapBoundsResizeResult,
+  type SnapCandidateSource,
+  type SnapGuide,
+  type SnapOutlineTarget,
+  type SnapPointToOutlinesInput,
+  type SnapPointToOutlinesResult,
+  type SnapResizeHandle,
+} from './snapping';
+
 export interface SpatialRect {
   readonly height: number;
   readonly id: string;

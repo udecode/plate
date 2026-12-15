@@ -14,6 +14,9 @@ import {
   type TextNode,
 } from '../core';
 
+export * from '../core/sensitivity';
+export * from '../core/sensitivity-document';
+
 let nextLensUid = 1;
 
 /** Declarative specification of a read-projection and write-confinement lens. */

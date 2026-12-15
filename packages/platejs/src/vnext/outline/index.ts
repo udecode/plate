@@ -5,6 +5,9 @@ import {
   type Path,
 } from '../core';
 
+export * from './folding-regions';
+export * from './providers';
+
 export interface OutlineItem {
   readonly blockIndex: number;
   readonly level: number;
