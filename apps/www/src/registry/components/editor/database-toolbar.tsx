@@ -158,11 +158,18 @@ function LayoutGrid({
   );
 }
 
-const tabButtonClassName =
-  'inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:gap-1 md:px-2 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:px-3 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4';
+const toolbarFocusRingClassName =
+  'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset';
 
-const iconButtonClassName =
-  'inline-flex h-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4';
+const tabButtonClassName = cn(
+  'inline-flex h-10 min-h-10 shrink-0 touch-manipulation items-center gap-1.5 rounded-full px-3 text-sm whitespace-nowrap transition-colors hover:bg-accent active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:gap-1 md:px-2 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:px-3 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+  toolbarFocusRingClassName
+);
+
+const iconButtonClassName = cn(
+  'inline-flex h-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center gap-1 rounded-md px-2 text-sm transition-colors hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:h-7 md:min-h-0 md:min-w-0 md:rounded md:px-1.5 md:text-xs pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:rounded-md pointer-coarse:px-2 pointer-coarse:text-sm [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+  toolbarFocusRingClassName
+);
 
 function ViewMenuPopover({
   children,
@@ -575,7 +582,10 @@ export function DatabaseViewTabs({
             <PopoverTrigger asChild>
               <button
                 aria-label="Add view"
-                className="inline-flex size-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4"
+                className={cn(
+                  'inline-flex size-10 min-h-10 min-w-10 shrink-0 touch-manipulation items-center justify-center rounded-full hover:bg-accent hover:text-foreground active:bg-accent/80 disabled:opacity-50 md:size-7 md:min-h-0 md:min-w-0 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 [&_svg]:size-4 md:[&_svg]:size-3.5 pointer-coarse:[&_svg]:size-4',
+                  toolbarFocusRingClassName
+                )}
                 disabled={!canAdd}
                 title={
                   canAdd ? 'Add view' : `Maximum ${MAX_VIEWS} views reached`
@@ -954,7 +964,7 @@ export function DatabaseQueryToolbar({
         )}
 
         {showSearchInput ? (
-          <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:px-2">
+          <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 rounded-md border border-input bg-background px-2 focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 focus-within:ring-inset md:h-7 md:min-h-0 md:gap-1 md:rounded md:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:gap-1.5 pointer-coarse:rounded-md pointer-coarse:px-2">
             <SearchIcon className="size-4 shrink-0 text-muted-foreground md:size-3.5 pointer-coarse:size-4" />
             <input
               aria-label="Search database"
@@ -976,7 +986,10 @@ export function DatabaseQueryToolbar({
             />
             <button
               aria-label="Clear search"
-              className="extend-touch-target inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-8"
+              className={cn(
+                'extend-touch-target inline-flex size-8 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground md:size-auto md:p-0.5 pointer-coarse:size-8',
+                toolbarFocusRingClassName
+              )}
               onClick={() => {
                 onSearchChange('');
                 handleSearchOpenChange(false);
@@ -1006,7 +1019,10 @@ export function DatabaseQueryToolbar({
         {onAddRow && (
           <div className="ml-1 inline-flex h-10 min-h-10 shrink-0 items-stretch overflow-hidden rounded-md bg-primary text-primary-foreground md:h-7 md:min-h-0 pointer-coarse:h-10 pointer-coarse:min-h-10">
             <button
-              className="inline-flex min-h-10 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm"
+              className={cn(
+                'inline-flex min-h-10 touch-manipulation items-center px-3 text-sm font-medium transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:px-2.5 md:text-xs pointer-coarse:min-h-10 pointer-coarse:px-3 pointer-coarse:text-sm',
+                toolbarFocusRingClassName
+              )}
               data-database-toolbar-new=""
               onClick={() => onAddRow()}
               type="button"
@@ -1021,7 +1037,10 @@ export function DatabaseQueryToolbar({
                 <PopoverTrigger asChild>
                   <button
                     aria-label="New from template"
-                    className="inline-flex min-h-10 w-10 min-w-10 touch-manipulation items-center justify-center border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-10 pointer-coarse:w-10 pointer-coarse:min-w-10"
+                    className={cn(
+                      'inline-flex min-h-10 w-10 min-w-10 touch-manipulation items-center justify-center border-l border-primary-foreground/20 transition-colors hover:bg-primary-foreground/10 active:bg-primary-foreground/15 md:min-h-0 md:w-6 md:min-w-0 pointer-coarse:min-h-10 pointer-coarse:w-10 pointer-coarse:min-w-10',
+                      toolbarFocusRingClassName
+                    )}
                     type="button"
                   >
                     <ChevronDownIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
