@@ -7,9 +7,9 @@ Performance is about whether the editor stays responsive when the document gets
 large. This page reports 10,000-block benchmarks comparing Plite and Plate
 (in both default complete-DOM `EditorContent` mode and virtualized HeightMap
 `<EditorContent virtualized>` mode) against ProseMirror, Lexical, Tiptap, Slate,
-BlockNote, and Quill, along with the commands to reproduce them. For an
-architecture, licensing, and pricing breakdown across editors, see
-[Comparison](/docs/comparison).
+BlockNote, and Quill, along with the commands to benchmark Plite and Plate on
+your checkout. For an architecture, licensing, and pricing breakdown across
+editors, see [Comparison](/docs/comparison).
 
 ## Recorded snapshot
 
@@ -92,13 +92,6 @@ and document shape are distinct performance questions.
 
 ## Run the benchmark
 
-Run the cross-editor benchmark suite directly from the repo root (supports
-`mount`, `editing`, `table`, `multi-editor`, and `extended`):
-
-```bash
-node benchmarks/cross-editor/run.mjs --suite mount --rounds 3 --warmups 1
-```
-
 To run the standalone Next.js `/dev/editor-perf` benchmark, build and start the
 docs app in production mode so React runs without development checks:
 
@@ -157,8 +150,7 @@ census and store fan-out lanes, for debugging Plate internals.
 ## Source
 
 Use the [Huge Document](/blocks/huge-document-demo) and [Hundreds of Editors](/blocks/hundreds-editors-demo) demos for manual
-inspection. The cross-editor runner lives in `benchmarks/cross-editor/run.mjs`.
-The standalone Next.js benchmark route lives at `/dev/editor-perf`
+inspection. The standalone Next.js benchmark route lives at `/dev/editor-perf`
 (`apps/www/src/app/dev/editor-perf/page.tsx`), and its runner lives in
 `apps/www/scripts/run-editor-perf.mts`.
 

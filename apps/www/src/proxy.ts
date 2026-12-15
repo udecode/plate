@@ -120,7 +120,11 @@ export function proxy(request: NextRequest) {
   }
 
   if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
-    if (process.env.NODE_ENV === 'production') {
+    const isPublicBenchmark =
+      requestPathname === '/dev/editor-perf' ||
+      requestPathname.startsWith('/dev/editor-perf/');
+
+    if (process.env.NODE_ENV === 'production' && !isPublicBenchmark) {
       return new NextResponse(null, {
         headers: {
           'Cache-Control': 'public, max-age=300, s-maxage=3600',
