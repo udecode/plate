@@ -59,7 +59,7 @@ function useDesktopRightBleed(hostRef: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const host = hostRef.current;
     const editorRoot = host?.closest<HTMLElement>(
-      '[data-editor-root]:not([data-editor-node])'
+      '[data-editor-root]:not([data-editor-node="element"]):not([data-editor-node="text"])'
     );
 
     if (!host || !editorRoot) return undefined;

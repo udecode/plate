@@ -1072,7 +1072,7 @@ function SuggestionReviewBarContent({
       <div className="flex shrink-0 items-center gap-0.5 @[34rem]/bar:gap-1">
         <span
           aria-hidden="true"
-          className="mr-0.5 size-1.5 shrink-0 rounded-full bg-emerald-500"
+          className="mr-0.5 hidden size-1.5 shrink-0 rounded-full bg-emerald-500 @[26rem]/bar:inline-block"
         />
         <Button
           aria-label="Previous suggestion (Shift+F7)"
@@ -1092,7 +1092,7 @@ function SuggestionReviewBarContent({
         </Button>
         <span
           aria-live="polite"
-          className="min-w-7 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
+          className="min-w-6 px-0.5 text-center font-medium text-muted-foreground tabular-nums md:min-w-7 md:px-0 @[34rem]/bar:min-w-12"
           data-slot="suggestion-review-counter"
         >
           {effectiveIndex >= 0
