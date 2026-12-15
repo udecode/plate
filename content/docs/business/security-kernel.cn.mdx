@@ -5,7 +5,7 @@ description: 运行 Plate Business 核心可组合安全内核，提供线上脱
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` 是 Plate Business 的核心包，安装到 `src/server/plate-security/security-kernel/`。通过 `createPlateSecurity(policy, ...extensions)` 初始化一次，并按需组合扩展包（`@plate-business/agent-security`、`@plate-business/records-security`、`@plate-business/vertical-security`）。**Plate Space** 与 **Paper** 仅引入核心包。
+`@plate-business/security-kernel` 是 Plate Business 的核心包，安装到 `src/server/plate-security/security-kernel/`。通过 `createPlateSecurity(policy, ...extensions)` 初始化一次，并按需组合扩展包（`@plate-business/agent-security`、`@plate-business/records-security`）。**Plate Space** 与 **Paper** 仅引入核心包。
 
 ## 包含的核心模块
 
@@ -48,6 +48,5 @@ export const syncServer = createSyncServer({
 - [Plate Business](/cn/docs/business)
 - [智能体安全包](/cn/docs/business/agent-security)
 - [记录安全包](/cn/docs/business/records-security)
-- [垂直场景安全包](/cn/docs/business/vertical-security)
 - [合规 PDF](/cn/docs/business/compliance-pdf)
 - [安全验证包](/cn/docs/business/security-proof)

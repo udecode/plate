@@ -228,7 +228,7 @@ export const BUSINESS_MODULES = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier across all 3 composable security packs and Compliance PDF, wired into all 15 plate verify CI suites.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier across Core, Agent, Records, and Compliance PDF packs, wired into all 5 plate verify CI suites.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
@@ -237,12 +237,7 @@ export const BUSINESS_MODULES = [
     ],
     infra: 'Local runner or GitHub Actions / CI',
     name: 'security-proof',
-    registryDependencies: [
-      '@plate-business/security-kernel',
-      '@plate-business/agent-security',
-      '@plate-business/records-security',
-      '@plate-business/compliance-pdf',
-    ],
+    registryDependencies: ['@plate-business/security-kernel'],
     title: `Security Proof Pack (${BUSINESS_CANARY_COUNT} Canaries)`,
   },
 ] as const satisfies readonly BusinessModuleItem[];

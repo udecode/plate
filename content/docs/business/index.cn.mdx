@@ -30,7 +30,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 | `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。Plate Agent 引入核心 + Agent。 | [智能体安全包](/cn/docs/business/agent-security) |
 | `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`row-automation-store`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
 | `@plate-business/compliance-pdf` | `security-kernel` | 零网络 `renderCompliancePdf` 导出服务：不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | 全部 3 个安全包 + `compliance-pdf` | 全部 34 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 15 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+| `@plate-business/security-proof` | 仅依赖 `security-kernel`（按需组合扩展） | 全部 34 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 5 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
 
 ### 诚实的线上脱敏适用范围
 
@@ -90,12 +90,12 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 使用你的 Business API 密钥（`PLATE_VERIFY_KEY`）在本地或任意 CI 运行器中执行 `plate verify`。完整套件参数、基线流程与 SARIF 配置见 [Plate Verify CI](/cn/docs/business/verify)。
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
 ```
 
 支持的套件与输出：
 
-- `--suite`：可选 `editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-sync`、`markdown-vault`、`workspace-query`、`workspace-blobs`、`voice-compliance`、`workspace-schemas`、`e2ee-recovery`、`workspace-migration`、`workspace-ai`、`ai-blocks`、`doc-share`、`scoped-lens`、`print-chrome`、`format-transfer`、`doc-audio`、`agent-memory`、`agent-automations`、`deep-research` 或 `browser-ime`（默认运行前三项）。
+- `--suite`：可选 `auto`（默认）、`editor`、`sync-security`、`ai-sandbox`、`records-security` 或 `browser-ime`（默认 `auto` 运行前三项核心套件，并在配置时自动启用 `records-security`）。
 - `--format`：`text`、`json` 或 `sarif`（可直接上传至 GitHub Code Scanning）。
 - `--baseline <path>`、`--init-baseline`、`--update-baseline`：固定已知告警并在每个 PR 上阻断新增回归。
 - `--seed <int>`、`--replay <file>`、`--emit-test <dir>`：确定性重放缩减后的最小反例并生成回归测试。
@@ -124,7 +124,7 @@ jobs:
       - uses: udecode/plate-verify-action@v1
         with:
           entry: src/editor.ts
-          suites: editor,sync-security,ai-sandbox
+          suites: auto
           sarif-file: .plate-verify/results.sarif
           comment-pr: 'true'
         env:

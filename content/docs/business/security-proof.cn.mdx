@@ -5,7 +5,7 @@ description: 在发布变更前于 CI 中运行 34 项确定性必拦安全金�
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它依赖全部 3 个可组合安全包（`@plate-business/security-kernel`、`@plate-business/agent-security`、`@plate-business/records-security`）与 `@plate-business/compliance-pdf`，检查你的实时 `PlateSecurityKernel` 是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 34 项必拦安全金丝雀测试。
+`@plate-business/security-proof` 将自有源码的验证套件安装到 `src/server/plate-security/security-proof/`。它仅依赖 `@plate-business/security-kernel`，并通过结构化能力接口按需组合 `@plate-business/agent-security`、`@plate-business/records-security` 与 `@plate-business/compliance-pdf` 金丝雀，检查你的实时 `PlateSecurityKernel` 是否已开启核心防护，并针对真实策略与 PDF 渲染器运行全部 34 项必拦安全金丝雀测试。
 
 ## 强制保障内容
 
@@ -17,7 +17,7 @@ description: 在发布变更前于 CI 中运行 34 项确定性必拦安全金�
   - **安全导入与导出：** 隔离 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook、Git 合并前门禁与零网络合规 PDF。
 - **成对正负对照校验：** 每项金丝雀都同时验证两件事：启用你的防护配置时未授权行为被拦截，以及移除或遗漏防护时检查失败，防止 CI 出现静默假绿。
 - **面向 CI 日志的单行配置摘要：** `describeSecurityProfile(kernel.profile)` 输出紧凑的键值摘要，清晰展示生效的安全边界，便于构建日志留档与合规取证。
-- **直接接入 `plate verify` CI：** 直接将 `kernel.profile` 导出到 `plate-verify.config.ts`，让 `plate verify --suite sync-security,ai-sandbox` 及全部 15 个套件（3 个默认 + 12 个可选：`agent-workspace`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-query`、`workspace-schemas`、`doc-share`、`scoped-lens` 与 `browser-ime`）在每个拉取请求上探测完全一致的实时策略。
+- **直接接入 `plate verify` CI：** 直接将 `kernel` 与 `kernel.profile` 导出到 `plate-verify.config.ts`，让 `plate verify --suite auto` 及全部 5 个套件（默认核心套件 `editor`、`sync-security`、`ai-sandbox`，配置时自动启用的 `records-security`，以及可选的 `browser-ime`）在每个拉取请求上探测完全一致的实时策略。
 - **诚实的适用范围：** 金丝雀仅验证接入 `SecurityProofTarget` 的策略、脱敏规则、存储与渲染器；如果应用其他外部路由绕过了内核，该套件无法捕获那些外部绕过。
 
 ## 快速开始

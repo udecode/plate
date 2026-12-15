@@ -18,7 +18,7 @@ description: 交付 47 个生成式 UI 与交互解说组件目录、零 JS RSC 
 - 在纯 React Server Components（`live-blocks-static.tsx` 与 `@plate-pro/deck`）中渲染只读规范、协作记录状态与冻结幻灯片快照，零 `'use client'` 指令、零 `@json-render/react` 客户端包体积。
 - 运行符合 Web 标准的 `ES2023+DOM` Cloudflare Worker，支持 RFC 6902 SpecStream 流式推送、草图转规范视觉编译、`If-Match` CAS 服务端操作、确定性 Mermaid 到白板同步规划、精确小数敏感度矩阵以及默认只读的 MCP Apps 上下文桥接。
 - 将 Plate `Records` 表与已解析的智能卡片投影到 Live Block JSON Pointer 路径，并将可写控件的改动差量回写为类型化记录变更（`live-blocks-bindings.ts`）。
-- 配合 `@plate-business/security-kernel` 与 `plate verify --suite live-blocks`，提供默认拒绝的 SVG/Mermaid 准入、防选择输入推断的机密工作簿双世界投影、聚合图表防推断抑制、可写列白名单与交叉绑定操作回执。
+- 配合 `@plate-business/agent-security`（组合到 `@plate-business/security-kernel`）与 `plate verify --suite ai-sandbox`，提供默认拒绝的 SVG/Mermaid 准入、防选择输入推断的机密工作簿双世界投影、聚合图表防推断抑制、可写列白名单与交叉绑定操作回执。
 
 ## 快速开始
 

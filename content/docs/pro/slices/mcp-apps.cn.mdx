@@ -17,7 +17,7 @@ description: 自托管面向 SEP-1865 MCP Apps ui:// 微件的跨源 Cloudflare 
 - 按资源编译严格的 HTTP Content-Security-Policy 响应头，并将每次沙箱加载与短期签名启动令牌绑定，确保服务端策略与已挂载微件保持一致。
 - 将同级微件隔离在独立不透明（opaque）沙箱 iframe 中，防止微件互相窥探 DOM、伪造工具调用或读取父页面会话 Cookie。
 - 以 Web 标准 TypeScript 交付，Worker 端零编辑器产物体积开销，并配套跨浏览器 Playwright 隔离证明套件（`@plate-pro/playwright-suite`）。
-- 直接对接 `@plate-business/security-kernel` 与 `plate verify --suite mcp-apps` CI，支持组织级 CSP 白名单、模板固定、应用可见性与跨服务工具调用防火墙、Spotlit 上下文更新以及签名 WORM 审计回执。
+- 直接对接 `@plate-business/agent-security`（组合到 `@plate-business/security-kernel`）与 `plate verify --suite ai-sandbox` CI，支持组织级 CSP 白名单、模板固定、应用可见性与跨服务工具调用防火墙、Spotlit 上下文更新以及签名 WORM 审计回执。
 
 ## 快速开始
 

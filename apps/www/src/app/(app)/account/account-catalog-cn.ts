@@ -188,7 +188,7 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
     title: '安全内核（核心）',
   },
   'security-proof': {
-    description: `覆盖全部 3 个可组合安全包与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 15 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
+    description: `覆盖 Core、Agent、Records 与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 5 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
     infra: '本地运行器或 GitHub Actions / CI',
     title: `安全验证包（${BUSINESS_CANARY_COUNT} 项金丝雀）`,
   },

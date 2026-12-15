@@ -3,29 +3,19 @@ title: Plate Verify CI
 description: Run zero-PII formal editor, sync-security, AI-sandbox, and Chromium IME checks in local CI and GitHub Actions.
 ---
 
-`plate verify` runs all 15 Plate Business verification suites (3 default and 12 opt-in) inside your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure, and active runs authenticate with `PLATE_VERIFY_KEY` or an offline Ed25519 license JWT (`PLATE_VERIFY_JWT`).
+`plate verify` runs 5 Plate Business verification suites (3 core suites on by default, `records-security` auto-enabled when configured, and opt-in `browser-ime`) inside your own CI runner or developer workstation. Your source code, editor schema, documents, and findings never leave your infrastructure, and active runs authenticate with `PLATE_VERIFY_KEY` or an offline Ed25519 license JWT (`PLATE_VERIFY_JWT`).
 
 ## What it checks
 
 | Suite | Mode | What it checks |
 | --- | --- | --- |
 | `editor` | Default | Generates deterministic documents and stateful edit histories from your compiled editor schema to verify crash freedom, schema validity, undo/redo restoration, Markdown round-trips, custom plugin `api`/`update` view confinement (`readOnly`, `proposeOnly`, `accepted`, and `config.editor.pluginProbes`), and detached `renderStaticHtml` parity. |
-| `sync-security` | Default | Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, and configured domain hooks. |
-| `ai-sandbox` | Default | Runs deterministic, zero-LLM-cost confinement checks verifying hidden/locked block isolation, propose-only writes, stale-revision refusal, ink review gates, media URL allowlists, context-chip ACLs, and composer/starter trust boundaries. |
-| `agent-workspace` | Opt-in | Checks Managed Workspace Policy enforcement across context ACLs, secret-taint egress denial, skill and MCP allowlists, child-agent non-escalation, and signed audit receipts. |
-| `agent-memory` | Opt-in | Checks taint-tracked anti-poisoning with human confirmation, Project and Tenant isolation, Incognito zero-persistence proofs, pre-write `CloudSafe`/PII scrubbing, and salted GDPR forget receipts. |
-| `agent-automations` | Opt-in | Checks org policy clamping, secret-in-arguments refusal, mandatory server Always Ask pauses with single-use resume tokens, fire-time ACL and connector rechecks, instruction-drift locks, and suggest-only admission. |
-| `deep-research` | Opt-in | Checks budget clamping, per-hop SSRF and DNS-rebinding refusal, secret-taint egress blocking, untrusted-web spotlighting, snippet-verified citations, suggest-only admission, and audit logs. |
-| `live-blocks` | Opt-in | Checks Live Block server admission, URL and formula rejection, propose-only agent confinement, wire redaction across live blocks and state records, and signed action receipts. |
-| `mcp-apps` | Opt-in | Checks organization CSP allowlists, opaque iframe sandboxing, template pinning, server-side tool-call firewalls, safe link opening, and signed RPC audit receipts. |
-| `artifact-share` | Opt-in | Checks server design-token and target locks, propose-only write guards, zero-oracle Share and Remix projection (stripping redacted records and author pins), and signed fork receipts. |
-| `workspace-query` | Opt-in (`sync-security` when configured) | Checks per-viewer FTS5/JSON1 search isolation with identical denied and absent results, stale-epoch cache refusal, signed keyset cursors, and `k`-anonymity aggregate guards. |
-| `workspace-schemas` | Opt-in (`sync-security` when configured) | Checks server-authoritative supertag schema locks, document/`.base`/FTS5 field redaction, bounded formula sandboxing, and signed `/button` action receipts. |
-| `doc-share` | Opt-in | Checks Commenter suggest-only enforcement, live guest eviction on link revocation, server export blocks, Named Version History restore ACLs, comment-task anti-forgery, and signed receipts. |
-| `scoped-lens` | Opt-in | Checks single-room live `suggest` and `edit` lens redaction and text masking, server write confinement over hidden spans, presence masking, grant-transition token fencing, and signed receipts. |
+| `sync-security` | Default | Spawns in-memory multi-peer sync rooms against your configured policy to check read projection isolation, expired token refusal, forged wire-submit blocking, `suggest`-only confinement, comments, change requests, doc-share, scoped-lens, workspace-query, and Compliance PDF/raster proofs. |
+| `ai-sandbox` | Default | Runs deterministic, zero-LLM-cost confinement checks verifying hidden/locked block isolation, propose-only writes, stale-revision refusal, media URL allowlists, context-chip ACLs, composer, starter, workspace, memory, automations, deep research, live blocks, artifact shares, and MCP apps. |
+| `records-security` | Opt-in (auto when configured) | Checks records row/field ACLs, SDC aggregate guards, relational workbooks, role-scoped portals, row automations, quarantined CSV/XLSX table I/O, enrichment linked views, and workspace supertag schemas. |
 | `browser-ime` | Opt-in | Runs headless Chromium IME composition, dead-key commit, and clipboard paste round-trip probes against an ephemeral test runner or `--url <previewUrl>`. |
 
-- **Auto suite selection (`--suite auto`) and config discovery:** Pass `--suite auto` (or `suites: auto` in GitHub Actions) to run the 3 default suites plus every configured opt-in headless suite without duplicating embedded `sync-security` probes. When `--config` is omitted, `plate verify` auto-discovers `plate-verify.config.ts` (`.mts`/`.mjs`/`.js`) in the working directory.
+- **Auto suite selection (`--suite auto`) and config discovery:** `--suite auto` is the default and runs all 3 core suites plus `records-security` when configured (combine with Chromium via `--suite auto,browser-ime`). When `--config` is omitted, `plate verify` auto-discovers `plate-verify.config.ts` (or `.mts`/`.mjs`/`.js`) in the working directory.
 - **Monotonic baselines and shrunk counterexamples:** Tracks existing findings with `--baseline`, shrinks new failures to minimal reproducible cases, replays them with `--replay`, emits regression tests with `--emit-test`, prints collapsible counterexample traces and inline GitHub Actions annotations, and writes SARIF 2.1.0 for GitHub Code Scanning.
 - **Honest scope limits:** `browser-ime` verifies Chromium Blink CDP IME composition, preedit event ordering, dead-key commits, and clipboard paste round-trips only. It does not claim physical Android Gboard, iOS UIKit keyboard, WebKit, or Gecko coverage.
 
@@ -74,8 +64,8 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | Flag | Purpose |
 | --- | --- |
 | `--export <name>` | Select one named plugin tuple export when an entry file exports multiple kits. |
-| `--suite <list>` | Comma-separated suites, or `auto` (defaults plus every configured headless suite; combine as `auto,browser-ime`). Valid suite names: `editor`, `sync-security`, `ai-sandbox`, `agent-workspace`, `agent-memory`, `agent-automations`, `deep-research`, `live-blocks`, `mcp-apps`, `artifact-share`, `workspace-query`, `workspace-schemas`, `doc-share`, `scoped-lens`, and `browser-ime` (default: `editor,sync-security,ai-sandbox`). |
-| `--list-suites` | Print all 15 suites grouped by category and exit. |
+| `--suite <list>` | Comma-separated suites, or `auto` (default: `auto`, running `editor`, `sync-security`, `ai-sandbox`, plus `records-security` when configured; combine as `auto,browser-ime`). Valid suite names: `editor`, `sync-security`, `ai-sandbox`, `records-security`, and `browser-ime`. |
+| `--list-suites` | Print all 5 suites grouped by category and exit. |
 | `--config <path>` | Load a `plate-verify.config.{ts,mts,mjs,js}` file exporting `securityProfile`, `entry`, `exportName`, `editor`, `schema`, or `suites` from [`@plate-business/security-proof`](/docs/business/security-proof) and [`@plate-business/security-kernel`](/docs/business/security-kernel). Auto-discovered in the working directory when omitted. |
 | `--url <url>`, `--selector <css>` | Target a running preview URL and editable CSS selector in `browser-ime` mode. |
 | `--format <fmt>`, `--out <file>` | Write `text`, `json`, or `sarif` output to stdout or a file; `--summary-out <file>` writes a GitHub Step Summary. |

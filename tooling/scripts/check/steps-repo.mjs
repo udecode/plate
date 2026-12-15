@@ -141,11 +141,12 @@ export const steps = [
     run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir private-apps/pro-workbench run check',
     fix: 'Fix private-apps/pro-workbench worker, SQLite/D1, Playwright E2E, or plate-verify errors and rerun pnpm check private-pro-workbench',
     invariant:
-      'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 4-pack @plate-business/* security kernel in private-apps/pro-workbench.',
+      'All 12 non-template @plate-pro/* domain packs pass typecheck, SQLite/D1 Worker integration tests, live Chromium E2E, and plate-verify against the composed 3-pack @plate-business/* security kernel in private-apps/pro-workbench.',
     affected: touches(
       'private-apps/pro-workbench/',
       'api/pro/registry/',
-      'business/src/registry/'
+      'business/src/registry/',
+      'plate-verify/'
     ),
     key: [],
     filesOnly: true,
@@ -215,14 +216,14 @@ export const steps = [
       'api/',
       'business/',
       'plate-verify/',
+      'private-apps/pro-workbench/README.md',
       'apps/www/src/app/(app)/account/account-catalog.ts',
       'apps/www/src/app/(app)/account/account-catalog-pro.ts',
       'apps/www/src/app/(app)/account/account-catalog-business.ts',
+      'apps/www/src/app/(app)/account/account-catalog-cn.ts',
       'apps/www/src/lib/pricing.ts',
-      'content/docs/pro/',
-      'content/docs/business/',
-      'skills/plate/references/pricing.md',
-      'skills/plate/references/testing.md'
+      'content/docs/',
+      'skills/plate/references/'
     ),
     key: [],
     filesOnly: true,
@@ -233,10 +234,10 @@ export const steps = [
     cores: 3,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
-    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir business run check:artifacts && pnpm --dir business test',
-    fix: 'Fix business/ security tests or artifacts and rerun pnpm check private-business-tests',
+    run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir business typecheck && pnpm --dir business run check:artifacts && pnpm --dir business test',
+    fix: 'Fix business/ typecheck, security tests, or artifacts and rerun pnpm check private-business-tests',
     invariant:
-      'All business/ security kernel, compliance-pdf, and security-proof canary specs pass against built plitejs and platejs dist.',
+      'All business/ packs and tests typecheck cleanly, pass artifact checks, and pass all security-kernel, compliance-pdf, and security-proof canary specs against built plitejs and platejs dist.',
     affected: (files) =>
       files.some(
         (file) =>
@@ -262,6 +263,7 @@ export const steps = [
         (file) =>
           file.startsWith('plate-verify/') ||
           file.startsWith('business/src/registry/') ||
+          file.startsWith('business/test/') ||
           file === 'packages/cli/package.json' ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/')) &&

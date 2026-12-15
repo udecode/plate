@@ -3,29 +3,19 @@ title: Plate Verify CI
 description: 在本地 CI 与 GitHub Actions 中运行零 PII 的形式化编辑器、同步安全、AI 沙箱与 Chromium IME 检查。
 ---
 
-`plate verify` 在你自己的 CI 运行器或开发者本机上执行全部 15 个 Plate Business 验证套件（3 个默认套件与 12 个可选套件）。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
+`plate verify` 在你自己的 CI 运行器或开发者本机上执行 5 个 Plate Business 验证套件（3 个默认核心套件、配置时自动启用的 `records-security`，以及可选的 `browser-ime`）。你的源码、编辑器 Schema、文档与检出结果绝不离开你的基础设施；在线运行通过 `PLATE_VERIFY_KEY` 鉴权，离线环境则使用 Ed25519 授权 JWT（`PLATE_VERIFY_JWT`）。
 
 ## 检查内容
 
 | 套件 | 模式 | 检查内容 |
 | --- | --- | --- |
 | `editor` | 默认 | 基于编译后的编辑器 Schema 生成确定性文档与带状态的编辑历史，验证无崩溃、Schema 合法性、撤销/重做还原以及 Markdown 往返一致性。 |
-| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制及已配置的域安全钩子。 |
-| `ai-sandbox` | 默认 | 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、手写审阅门禁、媒体 URL 白名单、上下文标签 ACL 以及输入器/入门套件信任边界。 |
-| `agent-workspace` | 可选 | 检查托管工作区策略执行，覆盖上下文 ACL、密钥污点出站拦截、技能与 MCP 白名单、子智能体不可提权以及签名审计回执。 |
-| `agent-memory` | 可选 | 检查带人工确认的污点追踪防投毒、项目与租户隔离、无痕模式零持久化证明、写入前 `CloudSafe`/PII 脱敏以及加盐 GDPR 遗忘回执。 |
-| `agent-automations` | 可选 | 检查组织策略钳制、参数含密钥拒绝、带一次性恢复令牌的服务端强制 Always Ask 暂停、触发时 ACL 与连接器重检、指令漂移锁以及仅建议准入。 |
-| `deep-research` | 可选 | 检查预算钳制、逐跳 SSRF 与 DNS 重绑定拒绝、密钥污点出站拦截、非信任网页 Spotlighting 隔离、片段核验引用、仅建议准入以及审计日志。 |
-| `live-blocks` | 可选 | 检查 Live Block 服务端准入、URL 与公式拦截、仅建议式智能体限制、覆盖 Live Block 与状态记录的线上脱敏以及签名操作回执。 |
-| `mcp-apps` | 可选 | 检查组织级 CSP 白名单、不透明 iframe 沙箱、模板固定、服务端工具调用防火墙、安全外链打开以及签名 RPC 审计回执。 |
-| `artifact-share` | 可选 | 检查服务端设计令牌与目标锁、仅建议写入防线、零存在性泄露的分享与二创投影（剥离脱敏记录与作者图钉）以及签名分叉回执。 |
-| `workspace-query` | 可选（配置时随 `sync-security` 自动运行） | 检查按查看者隔离的 FTS5/JSON1 检索（被拒与不存在结果完全一致）、过期纪元缓存拦截、签名键集游标以及 `k`-匿名聚合防护。 |
-| `workspace-schemas` | 可选（配置时随 `sync-security` 自动运行） | 检查服务端权威超级标签模式锁、文档/`.base`/FTS5 字段脱敏、有界公式沙箱以及签名 `/button` 动作回执。 |
-| `doc-share` | 可选 | 检查批注者仅建议模式强制执行、链接撤销时实时访客踢出、服务端禁止导出门禁、命名版本历史恢复 ACL、评论任务防伪造以及签名回执。 |
-| `scoped-lens` | 可选 | 检查单房间实时 `suggest` 与 `edit` 镜头脱敏和文本遮蔽、隐藏区域的服务端写入限制、在线状态遮蔽、权限切换令牌围栏以及签名回执。 |
+| `sync-security` | 默认 | 针对你配置的策略启动内存多客户端同步房间，检查读取投影隔离、过期令牌拒绝、伪造线上提交拦截、仅 `suggest` 模式限制，以及评论、变更请求、文档分享、作用域镜头、工作区查询与合规 PDF/光栅脱敏验证。 |
+| `ai-sandbox` | 默认 | 运行零 LLM 调用成本的确定性隔离检查，验证隐藏/锁定区块隔离、仅建议写入、过期修订拒绝、媒体 URL 白名单、上下文标签 ACL，以及输入器、入门套件、工作区、记忆、自动化、深度研究、Live Blocks、产物分享与 MCP Apps 边界。 |
+| `records-security` | 可选（配置时自动运行） | 检查记录行/字段级 ACL、统计披露抑制聚合守卫、关联工作簿、按角色隔离门户、行自动化、隔离 CSV/XLSX 表格导入导出、AI 自动填充关联视图与工作区超级标签模式锁。 |
 | `browser-ime` | 可选 | 针对临时测试运行器或 `--url <previewUrl>` 运行无头 Chromium IME 组合输入、死键提交与剪贴板粘贴往返探测。 |
 
-- **自动套件选择（`--suite auto`）与配置自动发现：** 传入 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`）可运行 3 个默认套件以及所有已配置的可选无头套件，且不会重复执行嵌入在 `sync-security` 中的探测。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
+- **自动套件选择（`--suite auto`）与配置自动发现：** 省略 `--suite` 时默认使用 `--suite auto`（或在 GitHub Actions 中设置 `suites: auto`），运行 3 个核心套件（`editor`、`sync-security`、`ai-sandbox`）并在配置时自动启用 `records-security`，各已配置域探测均在其所属套件中执行一次。可通过 `--suite auto,browser-ime` 组合无头 Chromium 检查。省略 `--config` 时，`plate verify` 会在当前工作目录自动发现 `plate-verify.config.ts`（及 `.mts`/`.mjs`/`.js`）。
 - **单调基线与最小化反例：** 通过 `--baseline` 跟踪已知告警，将新失败缩减为最小可复现用例，使用 `--replay` 重放、使用 `--emit-test` 输出回归测试，输出可折叠的反例追踪记录与内联 GitHub Actions PR 批注，并生成面向 GitHub Code Scanning 的 SARIF 2.1.0 报告。
 - **诚实的适用范围：** `browser-ime` 仅验证 Chromium Blink CDP 下的 IME 组合输入、preedit 事件顺序、死键提交与剪贴板粘贴往返，不代表对物理 Android Gboard、iOS UIKit 键盘、WebKit 或 Gecko 的覆盖承诺。
 
@@ -70,8 +60,8 @@ PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify src/editor.ts \
 | 参数 | 用途 |
 | --- | --- |
 | `--export <name>` | 当入口文件导出多个插件套件时，选择指定的命名插件元组导出。 |
-| `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认套件加所有已配置的无头套件；可组合为 `auto,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`agent-workspace`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks`、`mcp-apps`、`artifact-share`、`workspace-query`、`workspace-schemas`、`doc-share`、`scoped-lens` 与 `browser-ime`（默认：`editor,sync-security,ai-sandbox`）。 |
-| `--list-suites` | 按分类打印全部 15 个套件并退出。 |
+| `--suite <list>` | 逗号分隔的套件列表，或 `auto`（默认：`auto`，运行 `editor`、`sync-security`、`ai-sandbox`，并在配置时自动启用 `records-security`；可组合为 `auto,browser-ime`）。合法套件名：`editor`、`sync-security`、`ai-sandbox`、`records-security` 与 `browser-ime`。 |
+| `--list-suites` | 按分类打印全部 5 个套件并退出。 |
 | `--config <path>` | 加载导出了 `securityProfile`、`entry`、`exportName`、`schema` 或 `suites`（来自 [`@plate-business/security-proof`](/cn/docs/business/security-proof) 与 [`@plate-business/security-kernel`](/cn/docs/business/security-kernel)）的 `plate-verify.config.{ts,mts,mjs,js}` 配置文件；省略时会在工作目录自动发现。 |
 | `--url <url>`、`--selector <css>` | 在 `browser-ime` 模式下指定运行中的预览 URL 与可编辑区域 CSS 选择器。 |
 | `--format <fmt>`、`--out <file>` | 将 `text`、`json` 或 `sarif` 结果输出到标准输出或文件；`--summary-out <file>` 输出 GitHub Step Summary。 |

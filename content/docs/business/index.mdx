@@ -17,7 +17,7 @@ Business includes [Plate Pro](/docs/pro). Plate Space and Paper use the core mod
 | [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions and metadata from PDF exports. |
 | [Security Proof](/docs/business/security-proof) | Check that your policy blocks unauthorized actions before you merge. |
 
-Start with Security Kernel (Core). Each extension and Compliance PDF requires Core. Security Proof runs across the Core, Agent, Records, and Compliance PDF modules.
+Start with Security Kernel (Core). Each extension, Compliance PDF, and Security Proof requires Core only, and Security Proof runs per-pack canaries across Core and any installed Agent, Records, and Compliance PDF modules.
 
 [Set up your API key and registry](/docs/pro/installation), then sync the modules you need. This command installs all five in `src/server/plate-security/`.
 
@@ -60,7 +60,7 @@ The 34 must-fail security canaries check that your policy blocks unauthorized ac
 Run `plate verify` locally or inside any CI runner using your Business API key (`PLATE_VERIFY_KEY`). See [Plate Verify CI](/docs/business/verify) for full suite flags, baseline workflows, and SARIF setup.
 
 ```bash
-PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite editor,sync-security,ai-sandbox
+PLATE_VERIFY_KEY=$PLATE_API_KEY npx @platejs/cli@beta verify --suite auto
 ```
 
 ### GitHub Actions (`udecode/plate-verify-action@v1`)
@@ -86,7 +86,7 @@ jobs:
       - uses: udecode/plate-verify-action@v1
         with:
           entry: src/editor.ts
-          suites: editor,sync-security,ai-sandbox
+          suites: auto
           sarif-file: .plate-verify/results.sarif
           comment-pr: 'true'
         env:

@@ -171,11 +171,9 @@ packages/platejs/docs/
 /private-apps/*/src/server/plate-security/security-kernel/
 /private-apps/*/src/server/plate-security/agent-security/
 /private-apps/*/src/server/plate-security/records-security/
-/private-apps/*/src/server/plate-security/vertical-security/
 /private-apps/*/apps/web/src/server/plate-security/security-kernel/
 /private-apps/*/apps/web/src/server/plate-security/agent-security/
 /private-apps/*/apps/web/src/server/plate-security/records-security/
-/private-apps/*/apps/web/src/server/plate-security/vertical-security/
 
 # Materialized on demand in monorepo worktrees from api/pro/registry/doc-share;
 # standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.

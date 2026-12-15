@@ -43,7 +43,7 @@ Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to
 | **`@plate-business/agent-security`** | `withAgentSecurity(policy)` covering agent starter & topology, artifact workspace, composer, context chips, memory & automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent. |
 | **`@plate-business/records-security`** | `withRecordsSecurity(policy)` covering records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas. |
 | **`@plate-business/compliance-pdf`** | Zero-network Compliance PDF worker (irreversible redaction, offline Chromium/Typst PDF/A-2b, forensic watermarks, metadata scrub, signed SHA-256 attestation; depends on Core only). |
-| **`@plate-business/security-proof`** | All 34 deterministic must-fail security canaries across all 3 security packs and Compliance PDF, paired with PR-blocking `plate verify` SARIF suites (15 suites). |
+| **`@plate-business/security-proof`** | All 34 deterministic must-fail security canaries across Core, Agent, Records, and Compliance PDF, paired with PR-blocking `plate verify` SARIF suites (5 suites). |
 
 ### Enterprise / OEM & Founding Plus
 

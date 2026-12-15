@@ -5,14 +5,14 @@ description: Run 34 deterministic must-fail security canaries and validate your 
 
 <BusinessModuleInfo name="security-proof" />
 
-`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It depends on `@plate-business/security-kernel`, `@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/compliance-pdf`, checks that your live `PlateSecurityKernel` has core protections enabled, and executes all 34 must-fail security canaries against your real policy and PDF renderer.
+`@plate-business/security-proof` installs a copy-owned verification suite into `src/server/plate-security/security-proof/`. It depends only on `@plate-business/security-kernel` and composes optional `@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/compliance-pdf` canaries through structural interfaces, checking that your live `PlateSecurityKernel` has core protections enabled and executing up to 34 must-fail security canaries against your real policy and PDF renderer.
 
 ## What it enforces
 
 - **Fail-fast profile readiness gate:** `assertSecurityProfileReady(kernel.profile)` (also exported directly from `@plate-business/security-kernel` for Core-only apps) rejects policies missing a non-empty `policyVersion`, redaction, propose-only agent confinement, audit hash chaining, approval gates, or media allowlists before CI runs deeper suites.
 - **Paired positive and negative controls:** Each of the 34 deterministic must-fail security canaries (`runPlateSecurityCanaries`) verifies both that your configured guard blocks unauthorized behavior and that removing or omitting the guard trips the check, so missing guards cannot produce false-green CI runs.
 - **Single-line profile summary for CI logs:** `describeSecurityProfile(kernel.profile)` (also exported from `@plate-business/security-kernel`) prints a compact key-value summary of active security boundaries for build logs and compliance evidence.
-- **Direct handoff to `plate verify` CI:** Exports `kernel.profile` into `plate-verify.config.ts` so all 15 `plate verify` CLI suites (3 default and 12 opt-in) probe the same live policy on every pull request.
+- **Direct handoff to `plate verify` CI:** Exports `kernel` and `kernel.profile` into `plate-verify.config.ts` so all 5 `plate verify` CLI suites (`editor`, `sync-security`, `ai-sandbox`, auto-enabled `records-security`, and opt-in `browser-ime`) probe the same live policy on every pull request.
 
 | Canary category | Boundaries verified |
 | --- | --- |
@@ -64,13 +64,13 @@ description: Run 34 deterministic must-fail security canaries and validate your 
 
 ## Supported `plate verify` CLI suites
 
-`plate verify --suite <list>` registers 15 suites in total (3 run by default; 12 are opt-in). See [Plate Verify CI](/docs/business/verify) for full probe coverage and CI flags.
+`plate verify --suite <list>` registers 5 suites in total (default `--suite auto` runs the 3 core suites plus `records-security` when configured). See [Plate Verify CI](/docs/business/verify) for full probe coverage and CI flags.
 
 | Mode | `--suite` values |
 | --- | --- |
-| Default (3) | `editor`, `sync-security`, `ai-sandbox` |
-| Opt-in: agents & interactive blocks (7) | `agent-workspace`, `agent-memory`, `agent-automations`, `deep-research`, `live-blocks`, `mcp-apps`, `artifact-share` |
-| Opt-in: workspace, sharing & browser (5) | `workspace-query`, `workspace-schemas`, `doc-share`, `scoped-lens`, `browser-ime` |
+| Core (3, included in `--suite auto`) | `editor`, `sync-security`, `ai-sandbox` |
+| Auto-enabled when configured (1) | `records-security` |
+| Opt-in Chromium (1) | `browser-ime` |
 
 ## Quickstart
 

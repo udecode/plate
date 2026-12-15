@@ -655,7 +655,11 @@ export const templateSharedPathsFor = (name) => {
 };
 
 export const templateOwnedAffected = (name) => (files) => {
-  const prefixes = [`private-apps/${name}/`, ...templateSharedPathsFor(name)];
+  const prefixes = [
+    `private-apps/${name}/`,
+    'plate-verify/',
+    ...templateSharedPathsFor(name),
+  ];
   return files.some((file) =>
     prefixes.some((prefix) => file.startsWith(prefix))
   );

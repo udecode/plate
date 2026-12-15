@@ -294,12 +294,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Wire-level, scoped-lens, section/tab, press, and deck read redaction plus records field ACL extensions',
+          'Wire-level, scoped-lens, section/tab, and Compliance PDF/raster read redaction plus records field ACL extensions',
       },
       {
         availability: 'available',
         label:
-          'Deterministic AI agent sandboxes (propose-only grants, mutation budgets, context-chip & procedure guards)',
+          'Deterministic AI agent sandboxes (propose-only grants, mutation budgets, context-chip, automation, and deep-research egress guards)',
       },
       {
         availability: 'available',
