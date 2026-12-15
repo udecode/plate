@@ -102,7 +102,7 @@ export const testModuleEffects = {
   'packages/plitejs/test/public-surface-contract.ts': {
     reads: [
       'apps/plite/tests/plite-browser/**',
-      'apps/www/src/app/*/examples/plite/**',
+      'apps/plite/src/app/examples/plite/**',
       'content/docs/**',
       'packages/*/package.json',
     ],

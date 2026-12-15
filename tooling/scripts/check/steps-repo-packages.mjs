@@ -144,7 +144,7 @@ export const steps = [
         '.changeset/',
         'AGENTS.md',
         'apps/www/public/',
-        'apps/www/src/app/(app)/examples/plite/',
+        'apps/plite/src/app/examples/plite/',
         'content/docs/',
         'docs/plite/',
         'packages/platejs/type-tests/plite-rebound-contracts.tsx',

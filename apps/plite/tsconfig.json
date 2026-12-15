@@ -11,8 +11,6 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     "../www/src/types/**/*.d.ts",
-    "../www/src/app/(app)/examples/plite/**/*.ts",
-    "../www/src/app/(app)/examples/plite/**/*.tsx",
     "../../packages/*/src/**/*.d.ts"
   ],
   "exclude": ["node_modules", "tests"]

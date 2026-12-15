@@ -179,7 +179,8 @@ export const attachEditableVisualViewportResizeListener = ({
 
     if (!win || !visualViewport) return () => {};
 
-    let previousHeight: number | null = null;
+    let previousHeight: number | null =
+      visualViewport.height > 0 ? visualViewport.height : null;
     let shrinkRevealArmed = false;
     let suppressSelfScrollUntil = 0;
     let measureGeneration = 0;

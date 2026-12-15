@@ -17,9 +17,9 @@ import {
 } from 'plitejs/react';
 import type { PointerEvent } from 'react';
 
+import { failInvariant } from '@/lib/failInvariant';
 import { cn } from '@/utils/cn';
 
-import { failInvariant } from '../../../../../lib/failInvariant';
 import { Button, Icon, Toolbar } from './components';
 import type {
   CustomElement,

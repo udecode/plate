@@ -3,7 +3,7 @@ import { EditorContent, EditorRoot, useCreateEditor } from 'plitejs/react';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { failInvariant } from '../../../../../lib/failInvariant';
+import { failInvariant } from '@/lib/failInvariant';
 
 const ShadowDOM = () => {
   const container = useRef<HTMLDivElement>(null);

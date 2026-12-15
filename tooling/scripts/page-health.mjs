@@ -178,8 +178,7 @@ async function sessionPages(
   );
 }
 
-async function healthRoutes(root) {
-  const registry = await pliteRegistry(root);
+function healthRoutes(root) {
   const { items, pages, previews } = readSources(root);
   const editorPages = new Set(
     [...previews]
@@ -200,9 +199,6 @@ async function healthRoutes(root) {
     if (!routes.has(route)) {
       routes.set(route, routes.get(route.replace(/^\/cn/, '')) ?? false);
     }
-  }
-  for (const [, name] of registry.EXAMPLE_NAMES_AND_PATHS) {
-    routes.set(`/examples/plite/${name}`, true);
   }
   routes.set(PLAYGROUND, true);
 
@@ -271,7 +267,7 @@ async function visit(context, url, editor) {
 async function runHealth({ base, engines, only, root }) {
   const { chromium, firefox, webkit } = await import('@playwright/test');
   const launchers = { chromium, firefox, webkit };
-  const allRoutes = await healthRoutes(root);
+  const allRoutes = healthRoutes(root);
   const routes = allRoutes.filter(({ route }) => route.startsWith(only));
   let failed = 0;
 

@@ -9,7 +9,8 @@ import {
   useEditor,
 } from 'plitejs/react';
 
-import { failInvariant } from '../../../../../lib/failInvariant';
+import { failInvariant } from '@/lib/failInvariant';
+
 import type { CustomValue } from './custom-types.d';
 
 const initialValue: CustomValue = [

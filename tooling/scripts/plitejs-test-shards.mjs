@@ -7,7 +7,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
     extraOwns: [
       '.changeset/',
       'apps/plite/tests/plite-browser/',
-      'apps/www/src/app/(app)/examples/plite/',
+      'apps/plite/src/app/examples/plite/',
       'content/docs/',
     ],
     name: 'plitejs-test-core',

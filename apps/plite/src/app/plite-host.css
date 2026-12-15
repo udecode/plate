@@ -32,11 +32,18 @@
   [data-editor-desktop-nav] {
     display: none;
   }
+
+  .editor-pagination-shell {
+    height: auto;
+    overflow: visible;
+  }
 }
 
-.editor-pagination-shell {
-  position: fixed;
-  inset: 84px 0 0;
-  z-index: 1;
-  height: auto;
+@media (min-width: 768px) {
+  .editor-pagination-shell {
+    position: fixed;
+    inset: 84px 0 0;
+    z-index: 1;
+    height: auto;
+  }
 }

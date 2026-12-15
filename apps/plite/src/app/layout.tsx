@@ -1,4 +1,4 @@
-import '../../../www/src/app/(app)/examples/plite/plite-example-styles.css';
+import './examples/plite/plite-example-styles.css';
 import './plite-host.css';
 import type { ReactNode } from 'react';
 

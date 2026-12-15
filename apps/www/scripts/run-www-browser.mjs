@@ -36,7 +36,7 @@ const REQUIRED_GENERATED_MANIFESTS = [
   'src/generated/docs-search-api-anchors.json',
 ];
 const SPEC_ROUTE_PATTERN =
-  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|examples\/plite)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
+  /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|view(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;
 const WARMUP_FAMILIES = [
   {
     canonical: '/blocks/editor-basic',
@@ -52,11 +52,6 @@ const WARMUP_FAMILIES = [
     canonical: '/cn/docs/components/block-menu',
     family: '/cn/docs',
     pattern: /['"`]\/cn\/docs(?:\/[a-zA-Z0-9/_-]+)?['"`?#]/u,
-  },
-  {
-    canonical: '/examples/plite/linting',
-    family: '/examples/plite',
-    pattern: /['"`]\/examples\/plite\/[a-zA-Z0-9/_-]+/u,
   },
   {
     canonical: '/view/editor-ai',
@@ -81,7 +76,6 @@ const routeFamily = (route) => {
   if (route.startsWith('/docs/releases/')) return '/docs/releases';
   if (route.startsWith('/docs')) return '/docs';
   if (route.startsWith('/cn/docs')) return '/cn/docs';
-  if (route.startsWith('/examples/plite')) return '/examples/plite';
   if (route.startsWith('/blocks')) return '/blocks';
   if (route.startsWith('/view')) return '/view';
   if (route.startsWith('/create')) return '/create';

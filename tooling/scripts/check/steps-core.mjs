@@ -181,9 +181,8 @@ export const steps = [
       run: 'pnpm --filter www exec node scripts/run-www-browser.mjs chromium,firefox --fully-parallel --workers=4 tests/browser/regressions/ui-action-focus-continuity.spec.ts tests/browser/tabbable.spec.ts',
       fix: 'Fix editor/composer/slot/tabbable focus restoration in the failing UI control and rerun pnpm check www-focus-browser',
       invariant:
-        'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel, Plite linting Apply first fix) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
+        'Activating editor-coupled controls (version-history Restore, discussion reply Submit, upload Cancel) and TabbableKit list/void Tab traversal preserves live focus across Chromium and Firefox without dropping to document.body.',
       files: [
-        'apps/www/src/app/(app)/examples/plite/_examples/linting.tsx',
         'apps/www/src/registry/components/editor/comment.tsx',
         'apps/www/src/registry/components/editor/discussion.tsx',
         'apps/www/src/registry/components/editor/tabbable.tsx',

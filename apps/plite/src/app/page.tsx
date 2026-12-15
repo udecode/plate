@@ -1,6 +1,6 @@
 import Link from 'next/link';
 
-import { EXAMPLE_NAMES_AND_PATHS } from '../../../www/src/app/(app)/examples/plite/plite-example-registry';
+import { EXAMPLE_NAMES_AND_PATHS } from './examples/plite/plite-example-registry';
 
 export default function HomePage() {
   return (

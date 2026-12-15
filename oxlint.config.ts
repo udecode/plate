@@ -318,8 +318,8 @@ const config = defineConfig({
         'packages/platejs/test/public-package-import-smoke.spec.ts',
         // Shared JSX fixtures are part of the raw Plite package test harness.
         'config/plite-test-jsx.js',
-        // Shared raw examples feed the dedicated Plite proof app.
-        'apps/www/src/app/(app)/examples/plite/**',
+        // Dedicated Plite proof app raw examples.
+        'apps/plite/src/app/examples/plite/**',
         // The Plite proof app installs the raw Plite browser handle.
         'apps/plite/src/app/providers.tsx',
         // This route proves which raw Plite view the document's editor reaches.
@@ -470,7 +470,7 @@ const config = defineConfig({
       },
     },
     {
-      files: ['apps/www/src/app/(app)/examples/plite/_examples/**/*.{ts,tsx}'],
+      files: ['apps/plite/src/app/examples/plite/_examples/**/*.{ts,tsx}'],
       rules: {
         'plate/plite-example-history': 'error',
       },

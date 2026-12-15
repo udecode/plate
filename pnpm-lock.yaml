@@ -196,15 +196,36 @@ importers:
 
   apps/plite:
     dependencies:
+      '@codemirror/commands':
+        specifier: 6.10.3
+        version: 6.10.3
+      '@codemirror/view':
+        specifier: 6.41.0
+        version: 6.41.0
       '@playwright/test':
         specifier: 1.61.0
         version: 1.61.0
+      class-variance-authority:
+        specifier: 0.7.1
+        version: 0.7.1
+      image-extensions:
+        specifier: ^1.1.0
+        version: 1.1.0
+      is-url:
+        specifier: ^1.2.4
+        version: 1.2.4
+      lucide-react:
+        specifier: 0.514.0
+        version: 0.514.0(react@19.2.8)
       next:
         specifier: 16.4.6
         version: 16.4.6(@babel/core@8.0.1)(@playwright/test@1.61.0)(@types/node@24.12.0)(babel-plugin-react-compiler@1.0.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.89.2)
       nuqs:
         specifier: 2.4.3
         version: 2.4.3(next@16.4.6(@babel/core@8.0.1)(@playwright/test@1.61.0)(@types/node@24.12.0)(babel-plugin-react-compiler@1.0.0)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.89.2))(react@19.2.8)
+      prismjs:
+        specifier: 1.30.0
+        version: 1.30.0
       react:
         specifier: 19.2.8
         version: 19.2.8

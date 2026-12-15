@@ -276,6 +276,26 @@ const nextConfig = (_phase: string) => {
           source: '/cn/demos',
         },
         {
+          destination: '/blocks?tab=demos',
+          permanent: true,
+          source: '/examples/plite',
+        },
+        {
+          destination: '/blocks?tab=demos',
+          permanent: true,
+          source: '/examples/plite/:path*',
+        },
+        {
+          destination: '/cn/blocks?tab=demos',
+          permanent: true,
+          source: '/cn/examples/plite',
+        },
+        {
+          destination: '/cn/blocks?tab=demos',
+          permanent: true,
+          source: '/cn/examples/plite/:path*',
+        },
+        {
           destination: '/create',
           permanent: true,
           source: '/editors',

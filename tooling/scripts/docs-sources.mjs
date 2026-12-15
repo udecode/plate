@@ -14,7 +14,7 @@ const { proseChunks } = await import('../../apps/www/src/lib/docs-markdown.ts');
 const { sourcePathToDocsRoute } =
   await import('../../apps/www/src/lib/docs-routes.ts');
 
-export const PLITE_EXAMPLES_DIR = 'apps/www/src/app/(app)/examples/plite';
+export const PLITE_EXAMPLES_DIR = 'apps/plite/src/app/examples/plite';
 export { proseChunks };
 
 function previewNames(text) {

@@ -396,7 +396,7 @@ export const steps = [
     affected: runsScript(
       'apps/www/scripts/ui-focus-invariants.tsx',
       'apps/www/scripts/styles-toolbar-invariants-dom.ts',
-      'apps/www/src/app/(app)/examples/plite/_examples/linting.tsx',
+      'apps/plite/src/app/examples/plite/_examples/linting.tsx',
       'apps/www/src/registry/components/editor/align-toolbar-button.tsx',
       'apps/www/src/registry/components/editor/clear-formatting-toolbar-button.tsx',
       'apps/www/src/registry/components/editor/comment.tsx',

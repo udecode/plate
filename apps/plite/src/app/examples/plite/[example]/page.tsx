@@ -1,7 +1,7 @@
 import { notFound } from 'next/navigation';
 
-import type { PliteExampleId } from '../../../../../../www/src/app/(app)/examples/plite/plite-example-loaders';
-import { EXAMPLE_NAMES_AND_PATHS } from '../../../../../../www/src/app/(app)/examples/plite/plite-example-registry';
+import type { PliteExampleId } from '../plite-example-loaders';
+import { EXAMPLE_NAMES_AND_PATHS } from '../plite-example-registry';
 import { PliteExampleClient } from './client';
 
 const exampleLabels = new Map(

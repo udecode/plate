@@ -2,13 +2,13 @@
 
 import Link from 'next/link';
 
-import type { PliteExampleId } from '../../../../../../www/src/app/(app)/examples/plite/plite-example-loaders';
-import { pliteExampleComponents } from '../../../../../../www/src/app/(app)/examples/plite/plite-example-loaders';
+import type { PliteExampleId } from '../plite-example-loaders';
+import { pliteExampleComponents } from '../plite-example-loaders';
 import {
   EXAMPLE_NAMES_AND_PATHS,
   getPliteExampleStatus,
   NON_HIDDEN_EXAMPLES,
-} from '../../../../../../www/src/app/(app)/examples/plite/plite-example-registry';
+} from '../plite-example-registry';
 
 const exampleLabels = new Map(
   EXAMPLE_NAMES_AND_PATHS.map(([name, slug]) => [slug, name])
