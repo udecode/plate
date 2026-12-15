@@ -31,6 +31,7 @@ import { cn } from '@/lib/utils';
 
 import {
   ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_MODALITY_PADDING,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
 import {
@@ -554,10 +555,51 @@ export function ArtifactDesignWorkspace({
     { dependsOn: { recordSet: artifactDesignStateSet }, equalityFn: sameRecord }
   );
 
+  const pendingCacheDocRef = React.useRef<EditorDocumentValue | null>(null);
+  const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const flushDesignCache = React.useCallback(() => {
+    if (cacheTimerRef.current !== null) {
+      clearTimeout(cacheTimerRef.current);
+      cacheTimerRef.current = null;
+    }
+    const pending = pendingCacheDocRef.current;
+    pendingCacheDocRef.current = null;
+    if (pending && cacheKey) {
+      writeCachedDesignPreview(cacheKey, schema, pending);
+    }
+  }, [cacheKey, schema]);
+
+  const scheduleDesignCacheWrite = React.useCallback(
+    (value: EditorDocumentValue) => {
+      if (!cacheKey) return;
+      pendingCacheDocRef.current = value;
+      if (cacheTimerRef.current !== null) return;
+      cacheTimerRef.current = setTimeout(flushDesignCache, 200);
+    },
+    [cacheKey, flushDesignCache]
+  );
+
   React.useEffect(() => {
     if (!cacheKey || !isSyncConnected) return;
-    writeCachedDesignPreview(cacheKey, schema, editor.read.value());
-  }, [cacheKey, designRecord, editor, isSyncConnected, schema]);
+    scheduleDesignCacheWrite(editor.read.value());
+  }, [
+    cacheKey,
+    designRecord,
+    editor,
+    isSyncConnected,
+    scheduleDesignCacheWrite,
+  ]);
+
+  React.useEffect(() => {
+    window.addEventListener('pagehide', flushDesignCache);
+    return () => {
+      window.removeEventListener('pagehide', flushDesignCache);
+      flushDesignCache();
+    };
+  }, [flushDesignCache]);
   const canUndo = useEditorSelector(
     editor,
     (current) => current.read.history().undos.length > 0
@@ -642,7 +684,7 @@ export function ArtifactDesignWorkspace({
       editor={editor}
       onValueChange={({ value }) => {
         if (cacheKey && isSyncConnected) {
-          writeCachedDesignPreview(cacheKey, schema, value);
+          scheduleDesignCacheWrite(value);
         }
       }}
     >
@@ -658,7 +700,10 @@ export function ArtifactDesignWorkspace({
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain @4xl:flex-row @4xl:overflow-hidden">
           <SyncCanvasViewport
             ariaLabel="Design canvas"
-            className="min-w-0 shrink-0 px-4 py-5 sm:px-8 sm:py-7 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto"
+            className={cn(
+              'min-w-0 shrink-0 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto',
+              ARTIFACT_MODALITY_PADDING
+            )}
             connectingFallback={<DesignPreviewSkeleton />}
             connectingLabel="Connecting design studio…"
             connectingSlot="design-connecting-state"

@@ -59,6 +59,7 @@
     "check:database-ui-invariants": "bun apps/www/scripts/check-database-ui-invariants.mts",
     "check:ui-overlay-invariants": "bun apps/www/scripts/check-ui-overlay-invariants.mts",
     "check:mobile-layout-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/mobile-layout-invariants.ts",
+    "check:agent-workspace-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/agent-workspace-invariants.ts",
     "check:book-studio-invariants": "bun --preload ./config/plite-source-aliases.ts apps/www/scripts/book-studio-invariants.ts",
     "check:ink-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/ink-invariants.ts",
     "check:link-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/link-invariants.ts",

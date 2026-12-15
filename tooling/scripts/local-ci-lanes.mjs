@@ -51,6 +51,7 @@ const NON_GATING_STEPS = new Set([
 ]);
 
 const WWW_STEPS = new Set([
+  'agent-workspace-invariants',
   'api-reference',
   'autoformat-rules',
   'book-studio-invariants',

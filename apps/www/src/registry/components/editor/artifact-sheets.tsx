@@ -36,6 +36,7 @@ import { cn } from '@/lib/utils';
 
 import {
   ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_MODALITY_PADDING,
   ARTIFACT_TYPOGRAPHY,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
@@ -573,7 +574,8 @@ function SheetsShell({
         connectingSlot: 'sheets-connecting-state',
         contentClassName: cn(
           ARTIFACT_TYPOGRAPHY,
-          'px-4 py-5 sm:px-8 sm:py-7 [&_h2]:mt-0 [&_h2]:text-2xl [&_h3]:mt-6 [&_p]:text-sm [&_p]:text-muted-foreground'
+          ARTIFACT_MODALITY_PADDING,
+          '[&_h2]:mt-0 [&_h2]:text-2xl [&_h3]:mt-6 [&_p]:text-sm [&_p]:text-muted-foreground'
         ),
         hasContent: hasSheetContent,
         messages: SHEET_STOP_MESSAGES,

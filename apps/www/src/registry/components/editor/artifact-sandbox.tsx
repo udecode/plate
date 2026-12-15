@@ -48,6 +48,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/registry/components/editor/tooltip';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { DIFF_PLUGINS } from './artifact-diff-plugins';
 import {
@@ -676,10 +677,9 @@ export function ArtifactSandboxPane({
     };
 
     measure();
-    window.addEventListener('resize', measure);
 
-    return () => window.removeEventListener('resize', measure);
-  }, [overflowOpen, isHosted]);
+    return observeResize(node, measure);
+  }, [isHosted]);
 
   React.useEffect(() => {
     syncHostContext();

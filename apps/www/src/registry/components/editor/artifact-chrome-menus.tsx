@@ -183,9 +183,10 @@ export function ArtifactSharePopover({
 }>) {
   const store = useWorkspaceStore();
   const state = useWorkspaceState();
-  const { activeDoc, liveCheckpoint, liveDoc, tier } = useWorkspaceDerived();
+  const { activeDoc, activeModality, liveCheckpoint, liveDoc, tier } =
+    useWorkspaceDerived();
   const { cap, persist } = useWorkspaceHost();
-  if (!activeDoc || !liveDoc) return null;
+  if (!activeDoc || !liveDoc || (activeModality && !renderShare)) return null;
 
   const version = liveCheckpoint?.version ?? activeDoc.version;
   const designRecord = readArtifactDesignRecord(liveDoc, ARTIFACT_FRAME_ID);

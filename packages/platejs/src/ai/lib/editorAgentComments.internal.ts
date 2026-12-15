@@ -138,7 +138,7 @@ export const runListComments = (
 
     if (
       blockFilterPath !== null &&
-      !doesCommentTouchPath(attachment, blockFilterPath)
+      !doesCommentTouchPath(attachment, blockFilterPath, pinnedRoot)
     ) {
       continue;
     }

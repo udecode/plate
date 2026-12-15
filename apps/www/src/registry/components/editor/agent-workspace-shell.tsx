@@ -26,16 +26,13 @@ import type {
   AgentWorkspaceActiveContext,
   AgentWorkspaceLayout,
 } from './agent-workspace-types';
+import {
+  ARTIFACT_HEADER_ICON_BUTTON,
+  ARTIFACT_MENU_ITEM,
+  ARTIFACT_MENU_LABEL,
+} from './artifact-chrome-tokens';
 
 export type { AgentPanelMode } from './agent-workspace-types';
-
-// Keep menu item classes local so AgentWorkspaceShell never imports
-// artifact-modality-shell -> sync-status-indicator -> platejs/react into light host routes.
-const WORKSPACE_MENU_ITEM =
-  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
-
-const WORKSPACE_MENU_LABEL =
-  'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
 
 const WORKSPACE_PANE_SELECTOR =
   '[data-slot="agent-artifact-chat"], [data-slot="agent-artifact-pane"], [data-slot="agent-artifact-extra-pane"], [data-slot="agent-workspace-stage"]';
@@ -347,7 +344,7 @@ export function AgentChatHeader({
 
   return (
     <header
-      className="flex h-11 shrink-0 items-center border-b bg-background/90 px-3"
+      className="flex h-13 shrink-0 items-center border-b bg-background/90 px-3 md:h-11"
       data-slot="agent-chat-header"
     >
       <div
@@ -392,9 +389,9 @@ export function AgentChatHeader({
           <PopoverTrigger asChild>
             <Button
               aria-label="AI panel options"
-              className="extend-touch-target ms-auto shrink-0"
+              className={cn(ARTIFACT_HEADER_ICON_BUTTON, 'ms-auto shrink-0')}
               data-slot="agent-chat-menu-trigger"
-              size="icon-xs"
+              size="icon-sm"
               type="button"
               variant="ghost"
             >
@@ -407,12 +404,12 @@ export function AgentChatHeader({
             data-slot="agent-chat-menu"
           >
             <div aria-label="AI panel" role="menu">
-              <p className={WORKSPACE_MENU_LABEL}>Layout</p>
+              <p className={ARTIFACT_MENU_LABEL}>Layout</p>
               {PANEL_MODES.map((item) => (
                 <button
                   key={item.mode}
                   aria-checked={mode === item.mode}
-                  className={WORKSPACE_MENU_ITEM}
+                  className={ARTIFACT_MENU_ITEM}
                   data-slot="agent-chat-menu-item"
                   onClick={() => {
                     onModeChange(item.mode);
@@ -432,7 +429,7 @@ export function AgentChatHeader({
                 <>
                   <div aria-hidden className="-mx-1 my-1 h-px bg-border" />
                   <button
-                    className={WORKSPACE_MENU_ITEM}
+                    className={ARTIFACT_MENU_ITEM}
                     data-slot="agent-chat-menu-close"
                     onClick={() => {
                       setOpen(false);

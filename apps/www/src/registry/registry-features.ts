@@ -520,6 +520,19 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Zero-dependency header, menu, and canvas inset tokens shared across workspace shells and artifact modalities.',
+    files: [
+      {
+        path: 'components/editor/artifact-chrome-tokens.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-chrome-tokens',
+    title: 'Artifact Chrome Tokens',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Shared declarative ArtifactHeader and ArtifactModalityShell framing Docs, Sheets, Slides, Whiteboard, Design, and Sandbox over SyncCanvasViewport.',
     files: [
       {

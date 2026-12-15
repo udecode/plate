@@ -37,6 +37,7 @@ import { cn } from '@/lib/utils';
 
 import {
   ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_MODALITY_PADDING,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
 import { BasicNodesKit } from './basic-nodes';
@@ -238,7 +239,8 @@ function WhiteboardShell({
       status={syncStatusSlot}
       syncCanvas={{
         ariaLabel: 'Whiteboard canvas',
-        className: 'px-4 py-5 sm:px-8 sm:py-7',
+        cardClassName: 'm-4 sm:m-5',
+        className: ARTIFACT_MODALITY_PADDING,
         connectingLabel: 'Connecting whiteboard…',
         connectingSlot: 'whiteboard-connecting-state',
         contentClassName:
@@ -337,15 +339,17 @@ export function ArtifactWhiteboardWorkspace({
         <span className="hidden @[520px]:inline">Add note</span>
       </Button>
       <Button
+        aria-label="Ink"
         aria-pressed={inkEnabled}
         className={ARTIFACT_HEADER_BUTTON}
         onClick={toggleInk}
         size="sm"
+        title="Ink"
         type="button"
         variant={inkEnabled ? 'secondary' : 'ghost'}
       >
         <PenLineIcon className="size-3.5" />
-        Ink
+        <span className="hidden @[520px]:inline">Ink</span>
       </Button>
       {onQuoteToChat ? (
         <Button

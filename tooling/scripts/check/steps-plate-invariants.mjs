@@ -155,7 +155,7 @@ export const steps = [
     name: 'agent-invariants',
     cores: 1,
     invariant:
-      'EditorAgent enforces canary-free zero-oracle visibility filtering across hidden blocks/roots/comments and enforces WebMCP suggest/comment ceilings.',
+      'EditorAgent enforces canary-free zero-oracle visibility filtering across hidden blocks/roots/comments, commitBranch confinement, fresh sync-turn lenses, schema-runtime strictness, and WebMCP suggest/comment ceilings.',
     fix: "Fix packages/platejs/src/ai/; debug with pnpm check:agent-invariants --case='<id>'",
     affected: runsScript(
       'packages/platejs/scripts/agent-invariants.ts',
@@ -192,6 +192,8 @@ export const steps = [
       'packages/platejs/src/features/ink/',
       'packages/platejs/src/react/features/ink/',
       'packages/platejs/src/ai/lib/editorAgent.ts',
+      'packages/platejs/src/ai/lib/editorAgentInk.internal.ts',
+      'packages/platejs/src/ai/lib/inkRuntime.internal.ts',
       'packages/plitejs/src/core/record-policy.ts'
     ),
   },
@@ -565,6 +567,36 @@ export const steps = [
       'private-apps/paper/src/components/status-bar/docs-status-bar.tsx',
       'private-apps/paper/src/components/templates/template-editor.tsx',
       'private-apps/paper/src/registry/components/editor/page-chrome.tsx'
+    ),
+  },
+  {
+    name: 'agent-workspace-invariants',
+    cores: 1,
+    private: false,
+    land: false,
+    run: 'pnpm check:agent-workspace-invariants',
+    invariant:
+      'Artifact workspace light chrome entries stay transitively free of platejs/react and platejs/sync/react, ArtifactHydrationState enforces monotonic server-confirmed versions and dirty-doc preservation across fuzz sequences, and createSerializedPersistQueue preserves FIFO ordering across errors.',
+    fix: "Fix apps/www/src/registry/components/editor/{agent-artifact-workspace,agent-workspace-*,artifact-*}.ts(x); debug with pnpm check:agent-workspace-invariants --case='<id>'",
+    affected: runsScript(
+      'apps/www/scripts/agent-workspace-invariants.ts',
+      'apps/www/src/registry/components/editor/agent-artifact-workspace.tsx',
+      'apps/www/src/registry/components/editor/agent-workspace-chat-pane.tsx',
+      'apps/www/src/registry/components/editor/agent-workspace-shell.tsx',
+      'apps/www/src/registry/components/editor/artifact-chrome-menus.tsx',
+      'apps/www/src/registry/components/editor/artifact-chrome-tokens.ts',
+      'apps/www/src/registry/components/editor/artifact-design.tsx',
+      'apps/www/src/registry/components/editor/artifact-doc-pane.tsx',
+      'apps/www/src/registry/components/editor/artifact-hydration.ts',
+      'apps/www/src/registry/components/editor/artifact-modality-shell.tsx',
+      'apps/www/src/registry/components/editor/artifact-sandbox.tsx',
+      'apps/www/src/registry/components/editor/artifact-sheets.tsx',
+      'apps/www/src/registry/components/editor/artifact-slides.tsx',
+      'apps/www/src/registry/components/editor/artifact-status-pill.tsx',
+      'apps/www/src/registry/components/editor/artifact-storage-cache.ts',
+      'apps/www/src/registry/components/editor/artifact-ux.tsx',
+      'apps/www/src/registry/components/editor/artifact-whiteboard.tsx',
+      'apps/www/src/registry/components/editor/artifact-workspace-store.ts'
     ),
   },
   {

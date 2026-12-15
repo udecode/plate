@@ -2,6 +2,7 @@
 
 import React from 'react';
 
+import type { MutationBudget } from '../../core';
 import {
   type Editor,
   type RangeGeometry,
@@ -13,6 +14,7 @@ import {
 } from '../../react/core';
 import { InkPlugin } from '../../react/features/ink';
 import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
+import type { AIContextRecordProvider } from '../lib/aiRecords.internal';
 import {
   createEditorAgent,
   type EditorAgent,
@@ -47,6 +49,7 @@ type AgentHandleConfig = Readonly<{
   access?: EditorAgentAccess;
   authorId: string;
   blockFingerprint: string;
+  budget?: MutationBudget;
   comments?: boolean;
   editorId?: string;
   hasAllow: boolean;
@@ -55,6 +58,7 @@ type AgentHandleConfig = Readonly<{
   ink?: boolean;
   lens?: AIVisibilityLens;
   prefix?: string;
+  recordProviderKinds: string;
 }>;
 
 const BLOCKS_FINGERPRINT_CACHE = new WeakMap<
@@ -166,6 +170,29 @@ const createManagedEditorAgent = (
       }
     }
 
+    let proxyRecordProviders: readonly AIContextRecordProvider[] | undefined;
+
+    if (config.recordProviderKinds) {
+      const kinds = JSON.parse(config.recordProviderKinds) as readonly string[];
+      proxyRecordProviders = Object.freeze(
+        kinds.map((kind, index) => {
+          const provider: AIContextRecordProvider = Object.freeze({
+            extract: (ctx) => {
+              const current = latestOptions?.recordProviders?.[index];
+              return current?.extract ? current.extract(ctx) : null;
+            },
+            kind,
+            resolve: (refs, ctx) => {
+              const current = latestOptions?.recordProviders?.[index];
+              return current?.resolve ? current.resolve(refs, ctx) : [];
+            },
+          });
+
+          return provider;
+        })
+      );
+    }
+
     const innerOptions: EditorAgentOptions = {
       ...(config.access !== undefined ? { access: config.access } : {}),
       ...(config.hasAllow
@@ -185,9 +212,7 @@ const createManagedEditorAgent = (
           : false,
       authorId: config.authorId,
       ...(proxyBlocks !== undefined ? { blocks: proxyBlocks } : {}),
-      ...(latestOptions?.budget !== undefined
-        ? { budget: latestOptions.budget }
-        : {}),
+      ...(config.budget !== undefined ? { budget: config.budget } : {}),
       ...(config.comments !== undefined ? { comments: config.comments } : {}),
       ...(config.editorId !== undefined ? { editorId: config.editorId } : {}),
       ...(config.lens !== undefined ? { lens: config.lens } : {}),
@@ -209,6 +234,9 @@ const createManagedEditorAgent = (
           }
         : {}),
       ...(config.prefix !== undefined ? { prefix: config.prefix } : {}),
+      ...(proxyRecordProviders !== undefined
+        ? { recordProviders: proxyRecordProviders }
+        : {}),
     };
 
     if (config.ink) {
@@ -330,11 +358,25 @@ const areModelContextsEqual = (
  */
 export function useEditorAgent(options: EditorAgentOptions): LocalEditorAgent {
   const editor = useEditor();
-  const { access, authorId, comments, editorId, ink, lens, prefix } = options;
+  const {
+    access,
+    authorId,
+    budget,
+    comments,
+    editorId,
+    ink,
+    lens,
+    prefix,
+    recordProviders,
+  } = options;
   const hasAllow = options.allow !== undefined;
   const hasIdempotencyStore = options.idempotencyStore !== undefined;
   const hasOnTrace = options.onTrace !== undefined;
   const blockFingerprint = fingerprintBlockAdapters(options.blocks).fingerprint;
+  const budgetFingerprint = budget !== undefined ? canonicalJson(budget) : '';
+  const recordProviderKinds = recordProviders?.length
+    ? JSON.stringify(recordProviders.map((provider) => provider.kind))
+    : '';
 
   const handle = React.useMemo(
     () =>
@@ -342,6 +384,9 @@ export function useEditorAgent(options: EditorAgentOptions): LocalEditorAgent {
         access,
         authorId,
         blockFingerprint,
+        ...(budgetFingerprint
+          ? { budget: JSON.parse(budgetFingerprint) as MutationBudget }
+          : {}),
         comments,
         editorId,
         hasAllow,
@@ -350,11 +395,13 @@ export function useEditorAgent(options: EditorAgentOptions): LocalEditorAgent {
         ink,
         lens,
         prefix,
+        recordProviderKinds,
       }),
     [
       access,
       authorId,
       blockFingerprint,
+      budgetFingerprint,
       comments,
       editor,
       editorId,
@@ -364,6 +411,7 @@ export function useEditorAgent(options: EditorAgentOptions): LocalEditorAgent {
       ink,
       lens,
       prefix,
+      recordProviderKinds,
     ]
   );
 

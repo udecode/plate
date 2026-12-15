@@ -53,7 +53,7 @@ import {
   TIERS,
   truncateText,
 } from './agent-workspace-types';
-import { ARTIFACT_MENU_ITEM } from './artifact-modality-shell';
+import { ARTIFACT_MENU_ITEM } from './artifact-chrome-tokens';
 import { ArtifactVersionPills } from './artifact-ux';
 import {
   useWorkspaceDerived,

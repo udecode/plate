@@ -1429,7 +1429,10 @@ const readDocRootChildren = (
     : [];
 };
 
-const collectAddressableBlocks = (children: readonly Descendant[]) => {
+const collectAddressableBlocks = (
+  editor: Editor,
+  children: readonly Descendant[]
+) => {
   const nodes = new Map<string, Element>();
   const cellsByTable = new Map<string, readonly string[]>();
   const topIds: string[] = [];
@@ -1443,12 +1446,11 @@ const collectAddressableBlocks = (children: readonly Descendant[]) => {
     }
     const cellIds: string[] = [];
     for (const row of child.children) {
-      if (!ElementApi.isElement(row) || row.type !== 'tr') continue;
+      if (!ElementApi.isElement(row) || !isTableRowElement(editor, row)) {
+        continue;
+      }
       for (const cell of row.children) {
-        if (
-          !ElementApi.isElement(cell) ||
-          (cell.type !== 'td' && cell.type !== 'th')
-        ) {
+        if (!ElementApi.isElement(cell) || !isTableCellElement(editor, cell)) {
           continue;
         }
         const cellId = (cell as Readonly<{ id?: unknown }>).id;
@@ -1487,11 +1489,12 @@ const sameTableShape = (before: Element, after: Element): boolean => {
 };
 
 const diffAddressableBlockIds = (
+  editor: Editor,
   beforeChildren: readonly Descendant[],
   afterChildren: readonly Descendant[]
 ) => {
-  const before = collectAddressableBlocks(beforeChildren);
-  const after = collectAddressableBlocks(afterChildren);
+  const before = collectAddressableBlocks(editor, beforeChildren);
+  const after = collectAddressableBlocks(editor, afterChildren);
   const changedIds: string[] = [];
   const deletedIds: string[] = [];
   const seen = new Set<string>();
@@ -1542,8 +1545,7 @@ const diffAddressableBlockIds = (
 export const commitEditorBranch = (
   ctx: EditorAgentRuntimeContext,
   branch: EditorBranch,
-  options: EditorCommitBranchOptions = {},
-  internal?: Readonly<{ skipBudgetCheck?: boolean }>
+  options: EditorCommitBranchOptions = {}
 ): EditorWriteReceipt => {
   const {
     access,
@@ -1564,6 +1566,9 @@ export const commitEditorBranch = (
   }
 
   const preRevision = confinedEditor.read.revision();
+  if (editor.read.view.isReadOnly()) {
+    return makeError('locked', 'Editor is read-only.', preRevision);
+  }
   const delivery: EditDelivery =
     options.delivery ?? (access === 'edit' ? 'direct' : 'suggest');
   if (access === 'suggest' && delivery === 'direct') {
@@ -1600,9 +1605,13 @@ export const commitEditorBranch = (
   if (!branchDiff.empty && branchDiff.parentChanged) {
     const baseChildren = readDocRootChildren(branchDiff.base, targetRoot);
     const stagedChildren = readDocRootChildren(branchDiff.head, targetRoot);
-    const baseBlocks = collectAddressableBlocks(baseChildren);
-    const liveBlocks = collectAddressableBlocks(beforeChildren);
-    const touched = diffAddressableBlockIds(baseChildren, stagedChildren);
+    const baseBlocks = collectAddressableBlocks(editor, baseChildren);
+    const liveBlocks = collectAddressableBlocks(editor, beforeChildren);
+    const touched = diffAddressableBlockIds(
+      editor,
+      baseChildren,
+      stagedChildren
+    );
     for (const blockId of [...touched.changedIds, ...touched.deletedIds]) {
       const baseNode = baseBlocks.nodes.get(blockId);
       if (!baseNode) continue;
@@ -1617,7 +1626,7 @@ export const commitEditorBranch = (
     }
   }
 
-  if (budget !== undefined && !internal?.skipBudgetCheck && !branchDiff.empty) {
+  if (budget !== undefined && !branchDiff.empty) {
     const budgetCheck = evaluateMutationBudget(branchDiff.change, budget, {
       after: branch.read.value(),
       before: confinedEditor.read.value(),
@@ -1658,8 +1667,9 @@ export const commitEditorBranch = (
     );
   }
   if (mergeResult.status === 'blocked') {
+    const code = mergeResult.reason === 'read-only' ? 'locked' : 'denied';
     return makeError(
-      'denied',
+      code,
       `Merge blocked by target policy (${mergeResult.reason}).`,
       preRevision
     );
@@ -1672,15 +1682,25 @@ export const commitEditorBranch = (
     );
   }
 
-  const landedChildren = readDocRootChildren(mergeResult.document, targetRoot);
+  // Always read landed children through a lens-confined view so hidden blocks
+  // never appear in `affectedBlockIds` or `blockRevisions`.
+  const rawLandedChildren = readDocRootChildren(
+    mergeResult.document,
+    targetRoot
+  );
   const receiptView =
-    confinedEditor.read.children() === landedChildren
+    confinedEditor.read.children() === rawLandedChildren
       ? confinedEditor
-      : createEditorView(editor, {
+      : createEditorView(confinedEditor, {
           document: mergeResult.document,
           ...(targetRoot && targetRoot !== 'main' ? { root: targetRoot } : {}),
         });
-  const landedDiff = diffAddressableBlockIds(beforeChildren, landedChildren);
+  const landedChildren = receiptView.read.children();
+  const landedDiff = diffAddressableBlockIds(
+    receiptView,
+    beforeChildren,
+    landedChildren
+  );
   const affectedBlockIds = [...landedDiff.changedIds, ...landedDiff.deletedIds];
   const blockRevisions: Record<string, string> = {};
   for (const id of landedDiff.changedIds) {
@@ -1765,7 +1785,12 @@ export const runEdit = (
         }
       );
       if (!prepared.ok) {
-        return makeError(prepared.code, prepared.reason, preRevision);
+        return makeError(
+          prepared.code,
+          prepared.reason,
+          preRevision,
+          prepared.policyCode
+        );
       }
 
       const staged = commitPreparedEdits(
@@ -1775,36 +1800,22 @@ export const runEdit = (
         'direct'
       );
       if (!staged.ok) {
-        return makeError(staged.code, staged.reason, preRevision);
-      }
-
-      const branchDiff = branch.diff();
-      if (!branchDiff.empty) {
-        const budgetCheck = evaluateMutationBudget(branchDiff.change, budget, {
-          after: branch.read.value(),
-          before: confinedEditor.read.value(),
-          schema: confinedEditor.read.schema,
-        });
-        if (!budgetCheck.ok) {
-          return makeError(
-            'denied',
-            `Edit exceeded mutation budget (${budgetCheck.exceeded}: ${budgetCheck.usage[budgetCheck.exceeded]} > ${budgetCheck.limit}).`,
-            preRevision,
-            `budget-${budgetCheck.exceeded}`
-          );
-        }
+        return makeError(
+          staged.code,
+          staged.reason,
+          preRevision,
+          staged.policyCode
+        );
       }
 
       const reason =
         typeof input.reason === 'string' && input.reason.trim().length > 0
           ? input.reason
           : undefined;
-      return commitEditorBranch(
-        ctx,
-        branch,
-        { delivery: effectiveDelivery, ...(reason ? { reason } : {}) },
-        { skipBudgetCheck: true }
-      );
+      return commitEditorBranch(ctx, branch, {
+        delivery: effectiveDelivery,
+        ...(reason ? { reason } : {}),
+      });
     } finally {
       branch.destroy();
     }

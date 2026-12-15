@@ -1,0 +1,37 @@
+/**
+ * Zero-dependency layout, menu, and header tokens shared by `AgentWorkspaceShell`,
+ * `AgentWorkspaceChatPane`, `ArtifactHeader`, and all artifact modality panes.
+ * Kept free of React, `platejs`, and sync imports so light host routes can import
+ * workspace chrome without pulling editor runtimes into their initial bundle.
+ */
+
+/** Touch-safe (>=36px on mobile, compact on desktop) header button classes. */
+export const ARTIFACT_HEADER_BUTTON =
+  'extend-touch-target h-9 gap-1.5 px-2 text-xs md:h-7 md:px-2';
+
+export const ARTIFACT_HEADER_ICON_BUTTON =
+  'extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7';
+
+export const ARTIFACT_SEGMENT =
+  'extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[520px]:w-auto @[520px]:px-2 md:@[520px]:px-2';
+
+export const ARTIFACT_SEGMENT_GROUP =
+  'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';
+
+export const ARTIFACT_MENU_ITEM =
+  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
+
+export const ARTIFACT_MENU_LABEL =
+  'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
+
+export const ARTIFACT_MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
+
+/** Symmetric document canvas padding reserving margin gutters for block comment badges. */
+export const ARTIFACT_CANVAS_PADDING = 'px-4 py-5 sm:px-13 sm:py-7';
+
+/** Shared canvas padding for non-document artifact modalities (Sheets, Slides, Whiteboard, Design). */
+export const ARTIFACT_MODALITY_PADDING = 'px-4 py-5 sm:px-8 sm:py-7';
+
+/** Shared document typography across artifact modalities. */
+export const ARTIFACT_TYPOGRAPHY =
+  'mx-auto min-h-full w-full max-w-5xl min-w-0 text-[15px] leading-7 outline-none [&>:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&_h1]:mb-3 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-base [&_h3]:font-semibold [&_p]:mb-3';

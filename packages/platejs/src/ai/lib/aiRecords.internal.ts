@@ -1,4 +1,6 @@
 import { type Editor, type Element, ElementApi, type Path } from '../../core';
+import { canonicalJson } from './editorAgentDispatcher.internal';
+import { isPlainRecord } from './editorToolSchema.internal';
 
 const DEFAULT_MAX_RECORDS = 50;
 
@@ -61,27 +63,6 @@ export type ResolveAIContextRecordsOptions = Readonly<{
   signal?: AbortSignal;
 }>;
 
-const isPlainRecord = (
-  value: unknown
-): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const canonicalizeValue = (value: unknown): string => {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'undefined';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeValue(item)).join(',')}]`;
-  }
-
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).toSorted();
-
-  return `{${keys
-    .map((key) => `${JSON.stringify(key)}:${canonicalizeValue(record[key])}`)
-    .join(',')}}`;
-};
-
 const normalizeRecordRef = (
   raw: AIContextRecordRef,
   fallbackKind: string,
@@ -119,7 +100,7 @@ const normalizeRecordRef = (
 };
 
 const recordRefKey = (ref: AIContextRecordRef): string =>
-  `${ref.kind}\0${ref.id}\0${canonicalizeValue(ref.metadata ?? null)}`;
+  `${ref.kind}\0${ref.id}\0${canonicalJson(ref.metadata ?? null)}`;
 
 /**
  * Walk one already visibility-pruned, proposed-projected block (and its visible

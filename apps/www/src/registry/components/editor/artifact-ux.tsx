@@ -833,7 +833,7 @@ export function ArtifactVersionPicker({
         aria-busy="true"
         aria-label="Loading versions"
         className={cn(
-          'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground',
+          'extend-touch-target inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground md:h-7',
           className
         )}
         data-slot="artifact-version-picker"
@@ -860,7 +860,7 @@ export function ArtifactVersionPicker({
         aria-busy="true"
         aria-label="Loading versions"
         className={cn(
-          'inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground',
+          'extend-touch-target inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border/60 bg-muted/30 px-2 text-xs font-medium text-muted-foreground md:h-7',
           className
         )}
         data-slot="artifact-version-picker"
@@ -886,7 +886,7 @@ export function ArtifactVersionPicker({
         <Button
           aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${displayed.version}`}
           className={cn(
-            'h-7 shrink-0 gap-1 rounded-md border px-2 text-xs font-medium tabular-nums',
+            'extend-touch-target h-9 shrink-0 gap-1 rounded-md border px-2 text-xs font-medium tabular-nums md:h-7',
             className
           )}
           data-slot="artifact-version-picker"

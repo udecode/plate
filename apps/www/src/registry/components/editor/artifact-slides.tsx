@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 
 import {
   ARTIFACT_HEADER_BUTTON,
+  ARTIFACT_MODALITY_PADDING,
   ArtifactModalityShell,
 } from './artifact-modality-shell';
 import { BasicNodesKit } from './basic-nodes';
@@ -537,14 +538,16 @@ export function ArtifactSlidesWorkspace({
         <span className="hidden @[520px]:inline">Add slide</span>
       </Button>
       <Button
-        className={cn(ARTIFACT_HEADER_BUTTON, 'px-2.5')}
+        aria-label="Present"
+        className={cn(ARTIFACT_HEADER_BUTTON, '@[520px]:px-2.5')}
         onClick={() => setPresenting(true)}
         size="sm"
+        title="Present"
         type="button"
         variant="outline"
       >
         <Maximize2Icon className="size-3.5" />
-        Present
+        <span className="hidden @[520px]:inline">Present</span>
       </Button>
     </>
   );
@@ -565,10 +568,10 @@ export function ArtifactSlidesWorkspace({
       status={syncStatusSlot}
       title={title}
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden @4xl:flex-row">
         <nav
           aria-label="Slides"
-          className="flex shrink-0 gap-1 overflow-x-auto overscroll-contain border-b bg-muted/20 p-2 sm:p-3 lg:w-44 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-e lg:border-b-0"
+          className="flex shrink-0 gap-1 overflow-x-auto overscroll-contain border-b bg-muted/20 p-2 sm:p-3 @4xl:w-44 @4xl:flex-col @4xl:overflow-x-hidden @4xl:overflow-y-auto @4xl:border-e @4xl:border-b-0"
         >
           {slides.map((slide, index) => {
             const selected = slide.id === activeSlide.id;
@@ -578,7 +581,7 @@ export function ArtifactSlidesWorkspace({
                 aria-label={`Slide ${index + 1}: ${
                   slide.title || 'Untitled slide'
                 }`}
-                className="group flex w-32 shrink-0 items-start gap-1.5 rounded-lg p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring lg:w-full"
+                className="group flex w-32 shrink-0 items-start gap-1.5 rounded-lg p-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring @4xl:w-full"
                 key={slide.id}
                 onClick={() => setActiveId(slide.id)}
                 type="button"
@@ -604,7 +607,12 @@ export function ArtifactSlidesWorkspace({
           })}
         </nav>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-5 sm:px-8 sm:py-7">
+        <div
+          className={cn(
+            'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain',
+            ARTIFACT_MODALITY_PADDING
+          )}
+        >
           <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col justify-start gap-3">
             <SlideFrame
               className="shadow-sm"

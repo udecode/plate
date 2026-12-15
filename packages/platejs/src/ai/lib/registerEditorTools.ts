@@ -460,12 +460,37 @@ export const registerEditorTools = (
 
     const webmcpTools =
       readConfinedSuggestAgent(agent)?.tools ??
-      buildEditorToolDefinitions({
-        access: 'suggest',
-        comments: agent.comments,
-        ink: agent.ink,
-        prefix: agent.prefix,
-      });
+      (blocksFingerprint
+        ? registeredTools.map((def) => {
+            if (def.name !== `${agent.prefix}_edit`) return def;
+            const rawProps = def.inputSchema.properties;
+            if (
+              !rawProps ||
+              typeof rawProps !== 'object' ||
+              Array.isArray(rawProps) ||
+              !('delivery' in rawProps)
+            ) {
+              return def;
+            }
+            const { delivery: _delivery, ...suggestProps } = rawProps as Record<
+              string,
+              unknown
+            >;
+            return Object.freeze({
+              ...def,
+              inputSchema: Object.freeze({
+                ...def.inputSchema,
+                properties: Object.freeze(suggestProps),
+              }),
+              title: 'Suggest document edit',
+            });
+          })
+        : buildEditorToolDefinitions({
+            access: 'suggest',
+            comments: agent.comments,
+            ink: agent.ink,
+            prefix: agent.prefix,
+          }));
 
     for (const tool of webmcpTools) {
       if (dispatcher.failed) break;

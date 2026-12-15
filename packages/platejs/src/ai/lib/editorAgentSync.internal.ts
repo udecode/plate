@@ -457,7 +457,7 @@ export const createSyncServerAgentInternal = (
       { ephemeral: true }
     );
 
-    return { runtime, targetEditor };
+    return { runtime, targetEditor, turnLens };
   };
 
   const dispatcher = createAgentDispatcher({
@@ -583,7 +583,7 @@ export const createSyncServerAgentInternal = (
             };
           }
 
-          const { runtime, targetEditor } = createEphemeralRuntime(
+          const { runtime, targetEditor, turnLens } = createEphemeralRuntime(
             roomView,
             effectiveAccess
           );
@@ -610,7 +610,7 @@ export const createSyncServerAgentInternal = (
             if (nextPresenceState !== null && targetBlockId) {
               const confinedTarget = tryResolveAILensView(
                 targetEditor,
-                lens,
+                turnLens,
                 'createSyncServerAgent'
               );
               const visibleInLens =
