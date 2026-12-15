@@ -1,3 +1,4 @@
+import { PlayIcon, UsersIcon } from 'lucide-react';
 import { sanitizeAudioButtonProps } from 'platejs/doc-audio';
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import * as React from 'react';
@@ -14,7 +15,7 @@ export interface AudioButtonElementStaticProps extends EditorElementProps<
 }
 
 const AUDIO_BUTTON_PILL_CLASS =
-  'inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 align-baseline text-xs font-medium text-foreground shadow-2xs';
+  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-background py-1 ps-1 pe-3 align-baseline text-xs leading-5 font-medium text-foreground shadow-2xs sm:text-[13px]';
 
 /**
  * Zero-JS RSC static renderer for inline `audioButton` nodes.
@@ -28,29 +29,20 @@ export function AudioButtonElementStatic(props: AudioButtonElementStaticProps) {
     mode: sanitized.mode,
     targetTabId: sanitized.targetTabId,
   });
-  const modeBadge =
-    sanitized.mode === 'overview'
-      ? 'Overview'
-      : sanitized.mode === 'read-aloud'
-        ? 'Read aloud'
-        : 'Summary';
-
   const content = (
     <>
       <span
         aria-hidden="true"
-        className="inline-flex size-4 items-center justify-center rounded-full bg-primary text-xs text-primary-foreground"
+        className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
       >
-        ▶
+        <PlayIcon className="size-2.5 translate-x-px fill-current" />
       </span>
       <span>{sanitized.label}</span>
-      <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
-        {modeBadge}
-      </span>
-      {sanitized.targetTabId ? (
-        <span className="text-xs text-muted-foreground">
-          @{sanitized.targetTabId}
-        </span>
+      {sanitized.mode === 'overview' ? (
+        <UsersIcon
+          aria-hidden="true"
+          className="size-3.5 text-muted-foreground"
+        />
       ) : null}
     </>
   );

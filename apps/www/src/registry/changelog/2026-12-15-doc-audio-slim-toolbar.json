@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-doc-audio-slim-toolbar",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-doc-audio-slim-toolbar.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Slim doc audio toolbar and stop stale playback",
+  "targets": [
+    {
+      "name": "doc-audio",
+      "files": ["apps/www/src/registry/components/editor/doc-audio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "doc-audio-static",
+      "files": [
+        "apps/www/src/registry/components/editor/doc-audio-plugin.ts",
+        "apps/www/src/registry/components/editor/doc-audio-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-doc-audio-slim-toolbar-stop-stale-b6fb7532",
+      "kind": "behavior",
+      "summary": "Render `DocAudioPlayer` and `VoiceTypingBar` as slim toolbar groups that never change width; errors and dictation status open in their popovers.",
+      "details": [],
+      "migrationNotes": [
+        "`DocAudioPlayer` renders as a borderless toolbar group; mode, speed, voice, tab and cues moved into its popover.",
+        "`VoiceTypingBar` shows status and typed commands in its popover instead of inline text."
+      ],
+      "targets": ["doc-audio"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-doc-audio-slim-toolbar",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-15-doc-audio-stop-stale-playback-4f2a91c0",
+      "kind": "fix",
+      "summary": "Stop playback when `targetTabId` or the new `resetKey` prop changes, and place the caret at the document end before Voice Typing starts.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-audio"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-doc-audio-slim-toolbar",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-15-doc-audio-pill-badge-8c3d1e57",
+      "kind": "behavior",
+      "summary": "Drop the duplicate mode badge from inline audio buttons; a second click on a playing button pauses it.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-audio", "doc-audio-static"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-doc-audio-slim-toolbar",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

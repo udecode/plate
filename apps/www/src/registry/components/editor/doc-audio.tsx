@@ -2,13 +2,14 @@
 
 import { cn } from 'cn';
 import {
-  AudioLinesIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   MicIcon,
   PauseIcon,
   PlayIcon,
   ShieldCheckIcon,
+  SlidersHorizontalIcon,
   SquareIcon,
   UsersIcon,
 } from 'lucide-react';
@@ -127,6 +128,19 @@ const formatDurationShort = (ms: number): string => {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 };
 
+const audioRequestKey = (request: {
+  readonly label: string;
+  readonly mode: DocAudioMode;
+  readonly targetTabId?: string;
+}) => `${request.mode}\u0000${request.targetTabId ?? ''}\u0000${request.label}`;
+
+const playbackScopeKey = (
+  tabId: string | null | undefined,
+  resetKey: string | undefined
+) => `${tabId ?? ''}\u0000${resetKey ?? ''}`;
+
+const NO_CUES: readonly DocAudioVttCue[] = [];
+
 const canDictateAtSelection = (
   editor: Editor
 ): { ok: true } | { ok: false; reason: string } => {
@@ -165,6 +179,25 @@ const canDictateAtSelection = (
   return { ok: true };
 };
 
+/** Places the caret at the end of the document when the view has no selection. */
+export function ensureDictationSelection(editor: Editor) {
+  if (editor.read.selection()) return;
+  const blocks = editor.read.children();
+  const lastIdx = blocks.length - 1;
+  const lastBlock = blocks[lastIdx];
+  if (!ElementApi.isElement(lastBlock) || lastBlock.children.length === 0) {
+    return;
+  }
+  const lastChildIdx = lastBlock.children.length - 1;
+  const lastChild = lastBlock.children[lastChildIdx];
+  if (TextApi.isText(lastChild)) {
+    editor.update.selection.set({
+      offset: lastChild.text.length,
+      path: [lastIdx, lastChildIdx],
+    });
+  }
+}
+
 /**
  * Applies a parsed list of Google Docs-style voice dictation actions once through
  * the originating view's canonical transaction API, honoring locks and suggest mode.
@@ -177,25 +210,7 @@ export function applyVoiceDictationActions(
   readonly control?: 'pause' | 'stop';
   readonly error?: string;
 } {
-  if (!editor.read.selection()) {
-    const blocks = editor.read.children();
-    const lastIdx = blocks.length - 1;
-    const lastBlock = blocks[lastIdx];
-    if (
-      lastIdx >= 0 &&
-      ElementApi.isElement(lastBlock) &&
-      lastBlock.children.length > 0
-    ) {
-      const lastChildIdx = lastBlock.children.length - 1;
-      const lastChild = lastBlock.children[lastChildIdx];
-      if (TextApi.isText(lastChild)) {
-        editor.update.selection.set({
-          offset: lastChild.text.length,
-          path: [lastIdx, lastChildIdx],
-        });
-      }
-    }
-  }
+  ensureDictationSelection(editor);
 
   const guard = canDictateAtSelection(editor);
   if (!guard.ok) {
@@ -302,7 +317,7 @@ export function applyVoiceDictationActions(
       if (!ElementApi.isElement(topNode)) continue;
       if (action.blockType === 'p') {
         editor.update.nodes.set(
-          { listStyleType: undefined, type: PLUGINS.paragraph },
+          { indent: undefined, listType: undefined, type: PLUGINS.paragraph },
           { at: topPath }
         );
       } else if (
@@ -319,7 +334,7 @@ export function applyVoiceDictationActions(
         editor.update.nodes.set(
           {
             indent: 1,
-            listStyleType: action.blockType === 'ul' ? 'disc' : 'decimal',
+            listType: action.blockType === 'ul' ? 'bulleted' : 'numbered',
             type: PLUGINS.paragraph,
           },
           { at: topPath }
@@ -346,17 +361,12 @@ export function AudioButtonElement(
   const sanitized = sanitizeAudioButtonProps(props.element);
   const isPlayingThis =
     playbackStatus === 'playing' &&
-    requestPlay?.mode === sanitized.mode &&
-    (requestPlay?.targetTabId ?? undefined) ===
-      (sanitized.targetTabId ?? undefined) &&
-    requestPlay?.label === sanitized.label;
+    requestPlay !== null &&
+    audioRequestKey(requestPlay) === audioRequestKey(sanitized);
 
-  const modeLabel =
-    sanitized.mode === 'overview'
-      ? '2-Speaker'
-      : sanitized.mode === 'read-aloud'
-        ? 'Read aloud'
-        : 'Summary';
+  const displayLabel = isPlayingThis
+    ? sanitized.label.replace(/^play\s+/iu, '')
+    : sanitized.label;
 
   return (
     <EditorElement
@@ -366,10 +376,15 @@ export function AudioButtonElement(
       data-slot="audio-button"
     >
       <button
+        aria-label={
+          isPlayingThis ? `Pause ${displayLabel}` : `Play ${displayLabel}`
+        }
         className={cn(
-          'inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:bg-accent group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring group-data-[editor-selected=true]/selected:ring-offset-1',
+          'relative inline-flex cursor-pointer select-none items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full border border-border bg-background py-1 ps-1 pe-3 text-xs leading-5 font-medium text-foreground shadow-2xs outline-none sm:text-[13px]',
+          'transition-[transform,background-color,border-color] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100',
+          'group-data-[editor-selected=true]/selected:ring-2 group-data-[editor-selected=true]/selected:ring-ring group-data-[editor-selected=true]/selected:ring-offset-1',
           isPlayingThis &&
-            'border-amber-500/60 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100'
+            'border-amber-500/50 bg-amber-50 hover:bg-amber-100/70 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-amber-500/80 dark:bg-amber-950/40 dark:hover:bg-amber-950/60'
         )}
         contentEditable={false}
         data-mode={sanitized.mode}
@@ -383,17 +398,20 @@ export function AudioButtonElement(
           editor.plugin(BaseDocAudioPlugin).api.requestPlayback(sanitized);
         }}
       >
-        <span className="inline-flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
           {isPlayingThis ? (
-            <PauseIcon className="size-2.5" />
+            <PauseIcon className="size-2.5 fill-current" />
           ) : (
-            <PlayIcon className="size-2.5 fill-current" />
+            <PlayIcon className="size-2.5 translate-x-px fill-current" />
           )}
         </span>
-        <span>{sanitized.label}</span>
-        <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
-          {modeLabel}
-        </span>
+        <span>{displayLabel}</span>
+        {sanitized.mode === 'overview' ? (
+          <UsersIcon
+            aria-hidden="true"
+            className="size-3.5 text-muted-foreground"
+          />
+        ) : null}
       </button>
       {props.children}
     </EditorElement>
@@ -429,14 +447,26 @@ export interface DocAudioPlayerProps {
   }) => Promise<DocAudioSynthesizeResult>;
   /** Optional callback to switch active tab when an AudioButton targets another tab. */
   readonly onSelectTab?: (tabId: string) => void;
+  /**
+   * Stops playback when it changes, like a `targetTabId` change the player did
+   * not start. Pass the audience or document version the cues were built from.
+   */
+  readonly resetKey?: string;
   readonly tabs?: readonly DocAudioPlayerTabOption[];
   readonly targetTabId?: string | null;
 }
 
+const AUDIO_MODE_OPTIONS = [
+  ['read-aloud', 'Read aloud'],
+  ['summary', 'Summary'],
+  ['overview', '2-Speaker'],
+] as const;
+
 /**
  * Tab-aware Document Audio Player (`Listen to this tab`, `Summary`, and
  * `2-Speaker Overview`) with real utterance/VTT paragraph-synced highlighting
- * and CloudSafe `localService` browser voice enforcement.
+ * and CloudSafe `localService` browser voice enforcement. Renders as a slim,
+ * borderless toolbar group; mode, speed, voice and cues live in its popover.
  */
 export function DocAudioPlayer({
   className,
@@ -444,12 +474,16 @@ export function DocAudioPlayer({
   documentSnapshot,
   onSelectTab,
   onSynthesize,
+  resetKey,
   tabs,
   targetTabId,
 }: DocAudioPlayerProps) {
   const editor = useEditor();
   const requestPlay = usePluginStore(DocAudioPlugin, 'requestPlay');
   const requestToken = usePluginStore(DocAudioPlugin, 'requestToken');
+  const status = usePluginStore(DocAudioPlugin, 'status');
+  const activeIndex = usePluginStore(DocAudioPlugin, 'activeCueIndex');
+  const playbackScope = playbackScopeKey(targetTabId, resetKey);
 
   const [mode, setMode] = React.useState<DocAudioMode>('read-aloud');
   const [voiceStyle, setVoiceStyle] =
@@ -469,13 +503,22 @@ export function DocAudioPlayer({
     },
     [targetTabId]
   );
-  const [cues, setCues] = React.useState<readonly DocAudioVttCue[]>([]);
-  const [activeIndex, setActiveIndex] = React.useState<number>(-1);
-  const [status, setStatus] = React.useState<'idle' | 'paused' | 'playing'>(
-    'idle'
-  );
-  const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-  const [lastVtt, setLastVtt] = React.useState<string>('');
+  // Cues and errors belong to the tab and audience they were built for, so a
+  // scope change hides them without a reset effect.
+  const [cueRun, setCueRun] = React.useState<{
+    readonly cues: readonly DocAudioVttCue[];
+    readonly scope: string;
+    readonly vtt: string;
+  }>({ cues: NO_CUES, scope: playbackScope, vtt: '' });
+  const cues = cueRun.scope === playbackScope ? cueRun.cues : NO_CUES;
+  const lastVtt = cueRun.scope === playbackScope ? cueRun.vtt : '';
+  const [playbackError, setPlaybackError] = React.useState<{
+    readonly message: string;
+    readonly scope: string;
+  } | null>(null);
+  const errorMessage =
+    playbackError?.scope === playbackScope ? playbackError.message : null;
+  const [panelOpen, setPanelOpen] = React.useState(false);
 
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
@@ -484,6 +527,13 @@ export function DocAudioPlayer({
   const blobUrlsRef = React.useRef<string[]>([]);
   const lastRequestTokenRef = React.useRef<number>(requestToken);
   const runIdRef = React.useRef<number>(0);
+  const playbackScopeRef = React.useRef<string>(playbackScope);
+  const activeRequestKeyRef = React.useRef<string | null>(null);
+
+  const reportError = React.useCallback((message: string) => {
+    setPlaybackError({ message, scope: playbackScopeRef.current });
+    setPanelOpen(true);
+  }, []);
 
   const cleanupPlayback = React.useCallback(() => {
     runIdRef.current += 1;
@@ -584,8 +634,6 @@ export function DocAudioPlayer({
       index: number,
       nextStatus: 'idle' | 'paused' | 'playing'
     ) => {
-      setActiveIndex(index);
-      setStatus(nextStatus);
       const { api } = editor.plugin(BaseDocAudioPlugin);
       if (!cue || nextStatus === 'idle') {
         api.clearActiveCue();
@@ -627,7 +675,7 @@ export function DocAudioPlayer({
         const voices = window.speechSynthesis.getVoices();
         const localVoices = voices.filter((v) => v.localService);
         if (cloudSafePrivate && localVoices.length === 0) {
-          setErrorMessage(
+          reportError(
             'CloudSafe local-only mode blocked playback: no local browser speech voice is available.'
           );
           highlightCue(null, -1, 'idle');
@@ -803,7 +851,7 @@ export function DocAudioPlayer({
       }
 
       if (cloudSafePrivate && hasSpeechApi) {
-        setErrorMessage(
+        reportError(
           'CloudSafe local-only mode blocked playback: no local browser speech voice is available.'
         );
         highlightCue(null, -1, 'idle');
@@ -818,7 +866,7 @@ export function DocAudioPlayer({
         playCueStep(list, index + 1, nextSpeed, runId);
       }, durationMs);
     },
-    [cloudSafePrivate, highlightCue]
+    [cloudSafePrivate, highlightCue, reportError]
   );
 
   const startPlayback = React.useCallback(
@@ -830,7 +878,7 @@ export function DocAudioPlayer({
       readonly voiceStyle?: DocAudioVoiceStyle;
     }) => {
       cleanupPlayback();
-      setErrorMessage(null);
+      setPlaybackError(null);
 
       const nextMode = overrides?.mode ?? mode;
       const nextSpeed = clampDocAudioSpeed(overrides?.speed ?? speed);
@@ -842,7 +890,14 @@ export function DocAudioPlayer({
       if (nextMode !== mode) setMode(nextMode);
       if (nextSpeed !== speed) setSpeed(nextSpeed);
       if (nextVoice !== voiceStyle) setVoiceStyle(nextVoice);
-      if (nextTabId !== selectedTabId) {
+      const switchesTab = nextTabId !== selectedTabId;
+      const runScope =
+        switchesTab && nextTabId && onSelectTab
+          ? playbackScopeKey(nextTabId, resetKey)
+          : playbackScope;
+      // Claim the scope first so the tab switch this run causes does not stop it.
+      playbackScopeRef.current = runScope;
+      if (switchesTab) {
         setSelectedTabId(nextTabId);
         if (nextTabId && onSelectTab) onSelectTab(nextTabId);
       }
@@ -870,8 +925,7 @@ export function DocAudioPlayer({
             vttText = await vttRes.text();
           }
           const parsedCues = parseDocAudioVtt(vttText);
-          setCues(parsedCues);
-          setLastVtt(vttText);
+          setCueRun({ cues: parsedCues, scope: runScope, vtt: vttText });
 
           const firstSeg =
             result.manifest.segments[startIndex] ?? result.manifest.segments[0];
@@ -914,7 +968,7 @@ export function DocAudioPlayer({
             return;
           }
         } catch (error) {
-          setErrorMessage(
+          reportError(
             error instanceof Error ? error.message : 'Audio synthesis failed.'
           );
           highlightCue(null, -1, 'idle');
@@ -924,12 +978,15 @@ export function DocAudioPlayer({
 
       const localCues = buildLocalCues(nextMode, nextTabId, nextSpeed);
       if (localCues.length === 0) {
-        setErrorMessage('No readable text in the selected tab.');
+        reportError('No readable text in the selected tab.');
         highlightCue(null, -1, 'idle');
         return;
       }
-      setCues(localCues);
-      setLastVtt(buildDocAudioVtt(localCues));
+      setCueRun({
+        cues: localCues,
+        scope: runScope,
+        vtt: buildDocAudioVtt(localCues),
+      });
       playCueAtIndex(localCues, startIndex, nextSpeed, runId);
     },
     [
@@ -941,6 +998,9 @@ export function DocAudioPlayer({
       onSelectTab,
       onSynthesize,
       playCueAtIndex,
+      playbackScope,
+      reportError,
+      resetKey,
       selectedTabId,
       setSelectedTabId,
       speed,
@@ -948,20 +1008,14 @@ export function DocAudioPlayer({
     ]
   );
 
-  // Respond to inline <AudioButtonElement> clicks via BaseDocAudioPlugin viewStore
+  // A tab or audience change this player did not start leaves the cues
+  // pointing at blocks that no longer exist, so playback stops.
   React.useEffect(() => {
-    if (requestToken === lastRequestTokenRef.current || !requestPlay) {
-      return;
-    }
-    lastRequestTokenRef.current = requestToken;
-    void startPlayback({
-      mode: requestPlay.mode,
-      speed: requestPlay.speed ?? 1,
-      startIndex: 0,
-      tabId: requestPlay.targetTabId ?? null,
-      voiceStyle: requestPlay.voiceStyle ?? 'narrator',
-    });
-  }, [requestPlay, requestToken, startPlayback]);
+    if (playbackScopeRef.current === playbackScope) return;
+    playbackScopeRef.current = playbackScope;
+    cleanupPlayback();
+    editor.plugin(BaseDocAudioPlugin).api.clearActiveCue();
+  }, [cleanupPlayback, editor, playbackScope]);
 
   const stopPlayback = React.useCallback(() => {
     cleanupPlayback();
@@ -991,6 +1045,34 @@ export function DocAudioPlayer({
     status,
   ]);
 
+  // Playback started outside an inline button no longer belongs to it.
+  const detachInlineRequest = React.useCallback(() => {
+    activeRequestKeyRef.current = null;
+    editor.plugin(BaseDocAudioPlugin).store.set({ requestPlay: null });
+  }, [editor]);
+
+  // Respond to inline <AudioButtonElement> clicks via BaseDocAudioPlugin viewStore.
+  // A second click on the button that owns the current run pauses or resumes it.
+  React.useEffect(() => {
+    if (requestToken === lastRequestTokenRef.current || !requestPlay) {
+      return;
+    }
+    lastRequestTokenRef.current = requestToken;
+    const key = audioRequestKey(requestPlay);
+    if (status !== 'idle' && activeRequestKeyRef.current === key) {
+      togglePlayPause();
+      return;
+    }
+    activeRequestKeyRef.current = key;
+    void startPlayback({
+      mode: requestPlay.mode,
+      speed: requestPlay.speed ?? 1,
+      startIndex: 0,
+      tabId: requestPlay.targetTabId ?? null,
+      voiceStyle: requestPlay.voiceStyle ?? 'narrator',
+    });
+  }, [requestPlay, requestToken, startPlayback, status, togglePlayPause]);
+
   const stepCue = React.useCallback(
     (delta: -1 | 1) => {
       if (cues.length === 0) return;
@@ -1005,286 +1087,307 @@ export function DocAudioPlayer({
   );
 
   const totalDurationMs = cues.at(-1)?.endMs ?? 0;
-  const activeCue = activeIndex >= 0 ? (cues[activeIndex] ?? null) : null;
+  const isActive = status !== 'idle';
 
   return (
     <div
-      className={cn(
-        'flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background/95 px-2.5 py-1.5 text-xs shadow-2xs',
-        className
-      )}
+      className={cn('flex shrink-0 items-center gap-0.5', className)}
       data-mode={mode}
       data-slot="doc-audio-player"
       data-status={status}
     >
       <Button
         aria-label={status === 'playing' ? 'Pause audio' : 'Listen to this tab'}
-        className="h-7 gap-1.5 px-2.5 text-xs"
+        className={cn(
+          'h-8 gap-1.5 px-2.5 text-[13px] sm:min-w-[82px]',
+          isActive && 'max-sm:w-8 max-sm:px-0'
+        )}
         data-slot="doc-audio-play"
         size="sm"
-        variant={status === 'playing' ? 'default' : 'outline'}
-        onClick={togglePlayPause}
+        variant={isActive ? 'secondary' : 'outline'}
+        onClick={() => {
+          if (!isActive) detachInlineRequest();
+          togglePlayPause();
+        }}
       >
         {status === 'playing' ? (
-          <PauseIcon className="size-3.5" />
+          <PauseIcon className="size-3.5 fill-current" />
         ) : (
-          <AudioLinesIcon className="size-3.5" />
+          <PlayIcon className="size-3.5 fill-current" />
         )}
-        <span>
+        <span className={cn(isActive && 'max-sm:sr-only')}>
           {status === 'playing'
             ? 'Pause'
-            : mode === 'overview'
-              ? 'Play Overview'
-              : mode === 'summary'
-                ? 'Play Summary'
-                : 'Listen'}
+            : status === 'paused'
+              ? 'Resume'
+              : 'Listen'}
         </span>
       </Button>
 
-      {status !== 'idle' ? (
+      {isActive ? (
         <>
           <Button
             aria-label="Previous cue"
-            className="size-7 p-0"
             disabled={activeIndex <= 0}
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={() => stepCue(-1)}
           >
-            <ChevronLeftIcon className="size-3.5" />
+            <ChevronLeftIcon className="size-4" />
           </Button>
           <Button
             aria-label="Next cue"
-            className="size-7 p-0"
             disabled={activeIndex >= cues.length - 1}
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={() => stepCue(1)}
           >
-            <ChevronRightIcon className="size-3.5" />
+            <ChevronRightIcon className="size-4" />
           </Button>
           <Button
             aria-label="Stop audio"
-            className="size-7 p-0"
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             onClick={stopPlayback}
           >
-            <SquareIcon className="size-3" />
+            <SquareIcon className="size-3 fill-current" />
           </Button>
         </>
       ) : null}
 
-      <div
-        className="flex items-center rounded-md border border-border bg-muted/40 p-0.5"
-        role="group"
-        aria-label="Audio mode"
+      <Popover
+        open={panelOpen}
+        onOpenChange={(nextOpen) => setPanelOpen(nextOpen)}
       >
-        {(
-          [
-            ['read-aloud', 'Tab'],
-            ['summary', 'Summary'],
-            ['overview', '2-Speaker'],
-          ] as const
-        ).map(([m, label]) => (
-          <button
-            key={m}
-            className={cn(
-              'cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors',
-              mode === m
-                ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-            data-slot={`doc-audio-mode-${m}`}
-            type="button"
-            onClick={() => {
-              setMode(m);
-              if (status === 'playing') {
-                void startPlayback({ mode: m, startIndex: 0 });
-              }
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {tabs && tabs.length > 0 ? (
-        <Select
-          value={selectedTabId ?? '__all__'}
-          onValueChange={(value) => {
-            if (!value) return;
-            const next = value === '__all__' ? null : value;
-            setSelectedTabId(next);
-            if (next && onSelectTab) onSelectTab(next);
-          }}
-        >
-          <SelectTrigger
-            aria-label="Audio target tab"
-            className="h-7 gap-1 px-2 text-[11px] data-[size=sm]:h-7"
-            size="sm"
-          >
-            <SelectValue>
-              {selectedTabId
-                ? (tabs.find((tab) => tab.id === selectedTabId)?.label ??
-                  'All visible tabs')
-                : 'All visible tabs'}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem className="text-xs" value="__all__">
-              All visible tabs
-            </SelectItem>
-            {tabs.map((tab) => (
-              <SelectItem className="text-xs" key={tab.id} value={tab.id}>
-                {tab.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : null}
-
-      <Select
-        value={String(speed)}
-        onValueChange={(value) => {
-          if (!value) return;
-          setSpeed(clampDocAudioSpeed(Number(value)));
-        }}
-      >
-        <SelectTrigger
-          aria-label="Playback speed"
-          className="h-7 gap-1 px-1.5 font-mono text-[11px] data-[size=sm]:h-7"
-          size="sm"
-        >
-          <SelectValue>{speed}x</SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {SPEED_PRESETS.map((s) => (
-            <SelectItem className="font-mono text-xs" key={s} value={String(s)}>
-              {s}x
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      <Popover>
         <PopoverTrigger asChild>
           <Button
-            className="h-7 gap-1 px-2 text-[11px]"
+            aria-label="Audio options"
+            className={cn(
+              'relative h-8 gap-1 text-xs',
+              isActive && cues.length > 0 ? 'px-2' : 'w-8 px-0'
+            )}
             data-slot="doc-audio-cues-trigger"
             size="sm"
             variant="ghost"
           >
-            {mode === 'overview' ? (
-              <UsersIcon className="size-3.5" />
+            {isActive && cues.length > 0 ? (
+              <span className="font-mono tabular-nums">
+                {activeIndex + 1}/{cues.length} ·{' '}
+                {formatDurationShort(totalDurationMs)}
+              </span>
             ) : (
-              <AudioLinesIcon className="size-3.5" />
+              <SlidersHorizontalIcon className="size-4" />
             )}
-            <span>
-              {activeCue
-                ? `${activeIndex + 1}/${cues.length} · ${formatDurationShort(totalDurationMs)}`
-                : 'Voice & VTT'}
-            </span>
+            {errorMessage ? (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-destructive"
+              />
+            ) : null}
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 space-y-2.5 p-3 text-xs">
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-foreground">Voice Persona</span>
-            <Select
-              value={voiceStyle}
-              onValueChange={(value) => {
-                if (!value) return;
-                setVoiceStyle(value as DocAudioVoiceStyle);
-              }}
+        <PopoverContent align="end" className="w-80 space-y-3 p-3 text-xs">
+          {errorMessage ? (
+            <p
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-destructive"
+              data-slot="doc-audio-error"
+              role="alert"
             >
-              <SelectTrigger
-                aria-label="Voice persona"
-                className="h-7 gap-1 px-2 text-xs capitalize data-[size=sm]:h-7"
-                size="sm"
-              >
-                <SelectValue>{voiceStyle}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {DOC_AUDIO_VOICE_STYLES.map((style) => (
-                  <SelectItem
-                    className="text-xs capitalize"
-                    key={style}
-                    value={style}
-                  >
-                    {style}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {cloudSafePrivate ? (
-            <div className="flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">
-              <ShieldCheckIcon className="size-3.5 shrink-0" />
-              <span>CloudSafe local-only speech enforced</span>
-            </div>
+              {errorMessage}
+            </p>
           ) : null}
 
-          {cues.length > 0 ? (
-            <div className="max-h-52 space-y-1 overflow-y-auto pr-1">
-              {cues.map((cue, idx) => (
+          <div className="space-y-1.5">
+            <span className="font-medium text-muted-foreground">Mode</span>
+            <div
+              aria-label="Audio mode"
+              className="grid grid-cols-3 rounded-md bg-muted p-0.5"
+              role="group"
+            >
+              {AUDIO_MODE_OPTIONS.map(([m, label]) => (
                 <button
-                  key={cue.cueId}
+                  key={m}
+                  aria-pressed={mode === m}
                   className={cn(
-                    'flex w-full cursor-pointer flex-col gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors',
-                    idx === activeIndex
-                      ? 'border-amber-500/60 bg-amber-50/80 text-foreground dark:bg-amber-950/40'
-                      : 'border-transparent hover:bg-muted/60'
+                    'cursor-pointer rounded-sm px-2 py-1 font-medium transition-colors',
+                    mode === m
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
+                  data-slot={`doc-audio-mode-${m}`}
                   type="button"
                   onClick={() => {
-                    cleanupPlayback();
-                    playCueAtIndex(cues, idx, speed, runIdRef.current);
+                    setMode(m);
+                    if (status === 'playing') {
+                      detachInlineRequest();
+                      void startPlayback({ mode: m, startIndex: 0 });
+                    }
                   }}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-                    <span className="font-medium">
-                      {cue.speakerName ? `${cue.speakerName} · ` : ''}
-                      {cue.blockId}
-                    </span>
-                    <span className="font-mono">
-                      {formatDurationShort(cue.startMs)}
-                    </span>
-                  </div>
-                  <span className="line-clamp-2 text-[11px] text-foreground">
-                    {cue.text}
-                  </span>
+                  {label}
                 </button>
               ))}
             </div>
-          ) : (
-            <p className="text-[11px] text-muted-foreground">
-              Press Listen to generate block-synced WebVTT cues.
-            </p>
-          )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1.5">
+              <span className="font-medium text-muted-foreground">Speed</span>
+              <Select
+                value={String(speed)}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setSpeed(clampDocAudioSpeed(Number(value)));
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Playback speed"
+                  className="h-8 w-full font-mono text-xs data-[size=sm]:h-8"
+                  size="sm"
+                >
+                  <SelectValue>{speed}x</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {SPEED_PRESETS.map((s) => (
+                    <SelectItem
+                      className="font-mono text-xs"
+                      key={s}
+                      value={String(s)}
+                    >
+                      {s}x
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <span className="font-medium text-muted-foreground">Voice</span>
+              <Select
+                value={voiceStyle}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  setVoiceStyle(value as DocAudioVoiceStyle);
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Voice persona"
+                  className="h-8 w-full text-xs capitalize data-[size=sm]:h-8"
+                  size="sm"
+                >
+                  <SelectValue>{voiceStyle}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {DOC_AUDIO_VOICE_STYLES.map((style) => (
+                    <SelectItem
+                      className="text-xs capitalize"
+                      key={style}
+                      value={style}
+                    >
+                      {style}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          {tabs && tabs.length > 0 ? (
+            <div className="space-y-1.5">
+              <span className="font-medium text-muted-foreground">Tab</span>
+              <Select
+                value={selectedTabId ?? '__all__'}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  const next = value === '__all__' ? null : value;
+                  setSelectedTabId(next);
+                  if (next && onSelectTab) onSelectTab(next);
+                }}
+              >
+                <SelectTrigger
+                  aria-label="Audio target tab"
+                  className="h-8 w-full text-xs data-[size=sm]:h-8"
+                  size="sm"
+                >
+                  <SelectValue>
+                    {selectedTabId
+                      ? (tabs.find((tab) => tab.id === selectedTabId)?.label ??
+                        'All visible tabs')
+                      : 'All visible tabs'}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem className="text-xs" value="__all__">
+                    All visible tabs
+                  </SelectItem>
+                  {tabs.map((tab) => (
+                    <SelectItem className="text-xs" key={tab.id} value={tab.id}>
+                      {tab.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+
+          {cloudSafePrivate ? (
+            <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-muted-foreground">
+              <ShieldCheckIcon className="size-3.5 shrink-0" />
+              <span>CloudSafe: only local browser voices are used.</span>
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <span className="font-medium text-muted-foreground">Cues</span>
+            {cues.length > 0 ? (
+              <div className="max-h-48 space-y-0.5 overflow-y-auto pe-1">
+                {cues.map((cue, idx) => (
+                  <button
+                    key={cue.cueId}
+                    className={cn(
+                      'flex w-full cursor-pointer flex-col gap-0.5 rounded-md border px-2 py-1.5 text-left transition-colors',
+                      idx === activeIndex && isActive
+                        ? 'border-amber-500/50 bg-amber-50 dark:bg-amber-950/40'
+                        : 'border-transparent hover:bg-muted/60'
+                    )}
+                    type="button"
+                    onClick={() => {
+                      cleanupPlayback();
+                      playCueAtIndex(cues, idx, speed, runIdRef.current);
+                    }}
+                  >
+                    <span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span className="font-medium">
+                        {cue.speakerName ?? `Cue ${idx + 1}`}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {formatDurationShort(cue.startMs)}
+                      </span>
+                    </span>
+                    <span className="line-clamp-2 text-foreground">
+                      {cue.text}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-muted-foreground">
+                Start playback to build cues synced to each paragraph.
+              </p>
+            )}
+          </div>
 
           {lastVtt ? (
-            <details className="rounded border border-border bg-muted/30 p-1.5">
-              <summary className="cursor-pointer font-mono text-[10px] text-muted-foreground">
+            <details className="rounded-md border border-border bg-muted/30 p-1.5">
+              <summary className="cursor-pointer font-mono text-[11px] text-muted-foreground">
                 WebVTT ({cues.length} cues)
               </summary>
-              <pre className="mt-1 max-h-28 overflow-auto font-mono text-[10px] whitespace-pre-wrap text-muted-foreground">
+              <pre className="mt-1 max-h-28 overflow-auto font-mono text-[11px] whitespace-pre-wrap text-muted-foreground">
                 {lastVtt}
               </pre>
             </details>
           ) : null}
         </PopoverContent>
       </Popover>
-
-      {errorMessage ? (
-        <span
-          className="text-[11px] font-medium text-destructive"
-          data-slot="doc-audio-error"
-          role="alert"
-        >
-          {errorMessage}
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -1306,9 +1409,10 @@ const VOICE_QUICK_PHRASES = [
 ] as const;
 
 /**
- * Continuous Voice Typing bar backed by Plite's `openSpeculativeLane` so interim
- * dictation hypotheses paint inline with zero undo or sync churn, then commit once
- * on finalization with lock and AuthoredPlugin guards.
+ * Continuous Voice Typing control backed by Plite's `openSpeculativeLane` so
+ * interim dictation hypotheses paint inline with zero undo or sync churn, then
+ * commit once on finalization with lock and AuthoredPlugin guards. Status and
+ * typed commands live in an anchored popover, so the toolbar never changes width.
  */
 export function VoiceTypingBar({
   className,
@@ -1322,12 +1426,18 @@ export function VoiceTypingBar({
   const [interimText, setInterimText] = React.useState('');
   const [simulatedPhrase, setSimulatedPhrase] = React.useState('');
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
+  const [commandOpen, setCommandOpen] = React.useState(false);
 
   const recognitionRef = React.useRef<SpeechRecognitionLike | null>(null);
   const recognitionAbortRef = React.useRef<AbortController | null>(null);
   const laneRef = React.useRef<SpeculativeLane | null>(null);
   const laneRootRef = React.useRef<string | null>(null);
   const laneCounterRef = React.useRef<number>(0);
+
+  const showStatus = React.useCallback((message: string) => {
+    setStatusMessage(message);
+    setCommandOpen(true);
+  }, []);
 
   const discardLane = React.useCallback(() => {
     if (laneRef.current) {
@@ -1351,10 +1461,11 @@ export function VoiceTypingBar({
         return;
       }
 
+      ensureDictationSelection(editor);
       const guard = canDictateAtSelection(editor);
       if (!guard.ok) {
         discardLane();
-        setStatusMessage(guard.reason);
+        showStatus(guard.reason);
         return;
       }
 
@@ -1398,7 +1509,7 @@ export function VoiceTypingBar({
         }
       }
     },
-    [discardLane, editor]
+    [discardLane, editor, showStatus]
   );
 
   const commitFinalTranscript = React.useCallback(
@@ -1408,19 +1519,17 @@ export function VoiceTypingBar({
       if (actions.length === 0) return;
       const result = applyVoiceDictationActions(editor, actions);
       if (result.error) {
-        setStatusMessage(result.error);
+        showStatus(result.error);
         return;
       }
       if (result.control === 'stop' || result.control === 'pause') {
         recognitionRef.current?.stop();
         setListening(false);
-        setStatusMessage('Dictation paused.');
-      } else {
-        setStatusMessage(null);
       }
+      setStatusMessage(null);
       onTranscriptApplied?.({ applied: result.applied, transcript });
     },
-    [discardLane, editor, onTranscriptApplied]
+    [discardLane, editor, onTranscriptApplied, showStatus]
   );
 
   const stopListening = React.useCallback(() => {
@@ -1432,7 +1541,7 @@ export function VoiceTypingBar({
 
   const toggleListening = React.useCallback(() => {
     if (readOnly) {
-      setStatusMessage('Editor is read-only.');
+      showStatus('Editor is read-only.');
       return;
     }
     if (listening) {
@@ -1440,16 +1549,17 @@ export function VoiceTypingBar({
       return;
     }
 
+    ensureDictationSelection(editor);
     const guard = canDictateAtSelection(editor);
     if (!guard.ok) {
-      setStatusMessage(guard.reason);
+      showStatus(guard.reason);
       return;
     }
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setStatusMessage(
-        'Browser SpeechRecognition is unavailable here. Use Dictate Command below.'
+      showStatus(
+        'Voice input is not available in this browser. Type a phrase or pick a command below.'
       );
       return;
     }
@@ -1486,7 +1596,7 @@ export function VoiceTypingBar({
         typeof (rawEvent as { error?: unknown }).error === 'string'
           ? (rawEvent as { error: string }).error
           : '';
-      setStatusMessage(
+      showStatus(
         errName ? `Voice input error: ${errName}` : 'Voice input error.'
       );
       stopListening();
@@ -1501,6 +1611,7 @@ export function VoiceTypingBar({
     };
     recognitionRef.current = recognition;
     setListening(true);
+    updateInterimLane('Listening…');
     recognition.start();
   }, [
     commitFinalTranscript,
@@ -1509,6 +1620,7 @@ export function VoiceTypingBar({
     lang,
     listening,
     readOnly,
+    showStatus,
     stopListening,
     updateInterimLane,
   ]);
@@ -1523,45 +1635,68 @@ export function VoiceTypingBar({
 
   return (
     <div
-      className={cn(
-        'flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-background/95 px-2.5 py-1.5 text-xs shadow-2xs',
-        className
-      )}
+      className={cn('flex shrink-0 items-center', className)}
       data-listening={listening ? 'true' : 'false'}
       data-slot="voice-typing-bar"
     >
       <Button
         aria-label={listening ? 'Stop voice typing' : 'Start voice typing'}
-        className="h-7 gap-1.5 px-2.5 text-xs"
+        aria-pressed={listening}
+        className="h-8 justify-center gap-1.5 rounded-e-none px-2.5 text-[13px] max-sm:w-8 max-sm:px-0 sm:w-[100px]"
         data-slot="voice-typing-toggle"
         disabled={readOnly}
         size="sm"
-        variant={listening ? 'destructive' : 'outline'}
+        variant={listening ? 'secondary' : 'ghost'}
         onClick={toggleListening}
       >
-        {listening ? (
-          <SquareIcon className="size-3.5" />
-        ) : (
-          <MicIcon className="size-3.5" />
-        )}
-        <span>{listening ? 'Stop Mic' : 'Voice Typing'}</span>
+        <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+          <MicIcon className="size-4" />
+          {listening ? (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 flex size-2"
+            >
+              <span className="absolute inset-0 rounded-full bg-red-500 motion-safe:animate-ping motion-safe:opacity-75" />
+              <span className="relative size-2 rounded-full bg-red-500 ring-1 ring-background" />
+            </span>
+          ) : null}
+        </span>
+        <span className="max-sm:sr-only">
+          {listening ? 'Listening' : 'Voice'}
+        </span>
       </Button>
 
-      <Popover>
+      <Popover
+        open={commandOpen}
+        onOpenChange={(nextOpen) => {
+          setCommandOpen(nextOpen);
+          if (!nextOpen) setStatusMessage(null);
+        }}
+      >
         <PopoverTrigger asChild>
           <Button
-            className="h-7 px-2 text-[11px]"
+            aria-label="Dictation commands"
+            className="h-8 w-6 rounded-s-none px-0"
             data-slot="voice-command-popover-trigger"
             disabled={readOnly}
             size="sm"
-            variant="ghost"
+            variant={listening ? 'secondary' : 'ghost'}
           >
-            Dictate Command
+            <ChevronDownIcon className="size-3.5" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-80 space-y-2 p-3 text-xs">
+        <PopoverContent align="end" className="w-80 space-y-2.5 p-3 text-xs">
+          {statusMessage ? (
+            <p
+              className="rounded-md bg-muted px-2.5 py-2 text-muted-foreground"
+              data-slot="voice-typing-status"
+              role="status"
+            >
+              {statusMessage}
+            </p>
+          ) : null}
           <div className="font-medium text-foreground">
-            Spoken dictation & formatting
+            Type what you would say
           </div>
           <form
             className="flex gap-1.5"
@@ -1574,7 +1709,7 @@ export function VoiceTypingBar({
           >
             <input
               aria-label="Dictation phrase or voice command"
-              className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               data-slot="voice-command-input"
               placeholder='e.g. "Shipped on time period new paragraph"'
               value={simulatedPhrase}
@@ -1585,7 +1720,7 @@ export function VoiceTypingBar({
               }}
             />
             <Button
-              className="h-7 px-2.5 text-xs"
+              className="h-8 px-3 text-xs"
               data-slot="voice-command-submit"
               size="sm"
               type="submit"
@@ -1593,11 +1728,19 @@ export function VoiceTypingBar({
               Speak
             </Button>
           </form>
+          {interimText ? (
+            <p
+              className="truncate text-muted-foreground italic"
+              data-slot="voice-typing-interim"
+            >
+              {interimText}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-1">
             {VOICE_QUICK_PHRASES.map((phrase) => (
               <button
                 key={phrase}
-                className="cursor-pointer rounded border border-border bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 type="button"
                 onClick={() => commitFinalTranscript(phrase)}
               >
@@ -1607,25 +1750,6 @@ export function VoiceTypingBar({
           </div>
         </PopoverContent>
       </Popover>
-
-      {interimText ? (
-        <span
-          className="max-w-44 truncate text-[11px] text-muted-foreground italic"
-          data-slot="voice-typing-interim"
-        >
-          “{interimText}”
-        </span>
-      ) : null}
-
-      {statusMessage ? (
-        <span
-          className="text-[11px] text-muted-foreground"
-          data-slot="voice-typing-status"
-          role="status"
-        >
-          {statusMessage}
-        </span>
-      ) : null}
     </div>
   );
 }
