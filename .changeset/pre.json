@@ -1055,6 +1055,7 @@
     "toc-live-page-numbers",
     "typing-latency-sync-history",
     "wave2a-editor-perf",
+    "workspace-context-panel-and-action-menu",
     "workspace-default-template-bundle-isolation",
     "workspace-home-and-template-gallery-controller",
     "workspace-multibuffer-plate",
