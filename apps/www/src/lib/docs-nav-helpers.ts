@@ -10,6 +10,7 @@ const SECTION_CATEGORY_BY_TITLE: Record<string, DocsCategory> = {
   Blocks: 'plugin',
   'Building Plugins': 'guide',
   'Collaboration & Review': 'plugin',
+  'Core API': 'api',
   'Core Concepts': 'guide',
   'Document API': 'api',
   'Editor Behavior': 'plugin',

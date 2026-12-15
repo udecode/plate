@@ -32,7 +32,6 @@ export default function CNApiPage() {
         category="api"
         groups={getDocsCategoryGroupsWithDescriptions('api', 'cn')}
         roots={getDocsRootLinks('api', 'cn')}
-        showFilter={false}
       />
     </Suspense>
   );

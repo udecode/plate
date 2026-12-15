@@ -32,7 +32,6 @@ export default function ApiPage() {
         category="api"
         groups={getDocsCategoryGroupsWithDescriptions('api')}
         roots={getDocsRootLinks('api')}
-        showFilter={false}
       />
     </Suspense>
   );
