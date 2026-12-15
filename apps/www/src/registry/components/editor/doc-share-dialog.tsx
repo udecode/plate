@@ -73,17 +73,17 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   DOC_SHARE_ROLE_LABELS,
   formatDocShareRelative,
 } from '@/registry/components/editor/doc-share-static';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/registry/components/editor/tooltip';
 import { getUserInitials } from '@/registry/components/editor/user-directory';
 
 const PRESENCE_TONES = [

@@ -12,6 +12,18 @@ export const ARTIFACT_HEADER_BUTTON =
 export const ARTIFACT_HEADER_ICON_BUTTON =
   'extend-touch-target size-9 gap-1.5 px-0 text-xs md:size-7';
 
+/** Touch-safe (>=36px mobile, 32px desktop) primary composer submit/stop button classes. */
+export const AGENT_COMPOSER_SUBMIT_BUTTON =
+  'extend-touch-target size-9 shrink-0 rounded-full md:size-8';
+
+/** Touch-safe (>=36px mobile, 32px desktop) composer stop pill classes. */
+export const AGENT_COMPOSER_STOP_PILL =
+  'extend-touch-target h-9 shrink-0 gap-1 rounded-full px-3 text-xs md:h-8 md:px-2.5';
+
+/** Touch-safe (>=36px mobile, 28px desktop) quick-prompt and starter chip classes. */
+export const AGENT_COMPOSER_CHIP =
+  'h-9 shrink-0 rounded-full px-3 text-xs md:h-7';
+
 export const ARTIFACT_SEGMENT =
   'extend-touch-target inline-flex size-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-0 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs md:h-6.5 md:w-auto md:px-1.5 @[520px]:w-auto @[520px]:px-2 md:@[520px]:px-2';
 

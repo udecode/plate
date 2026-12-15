@@ -182,13 +182,15 @@ export function AgentChatComposerCard({
       {top}
       {children}
       <div
-        className="flex min-w-0 items-center gap-1"
+        className="flex min-w-0 items-center gap-0.5 sm:gap-1"
         data-slot="agent-composer-footer"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 sm:gap-1">
           {footerLeft}
         </div>
-        <div className="flex shrink-0 items-center gap-1">{footerRight}</div>
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+          {footerRight}
+        </div>
       </div>
     </div>
   );

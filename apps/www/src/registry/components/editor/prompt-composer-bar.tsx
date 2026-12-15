@@ -1326,7 +1326,7 @@ export function PromptModelEffortPicker({
             effortOption ? `, ${effortOption.label} effort` : ''
           }`}
           className={cn(
-            'h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
+            'h-7 max-w-[132px] min-w-0 gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
             className
           )}
           data-slot="prompt-model-effort-trigger"

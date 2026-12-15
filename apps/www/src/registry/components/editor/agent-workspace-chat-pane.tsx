@@ -53,7 +53,12 @@ import {
   TIERS,
   truncateText,
 } from './agent-workspace-types';
-import { ARTIFACT_MENU_ITEM } from './artifact-chrome-tokens';
+import {
+  AGENT_COMPOSER_CHIP,
+  AGENT_COMPOSER_STOP_PILL,
+  AGENT_COMPOSER_SUBMIT_BUTTON,
+  ARTIFACT_MENU_ITEM,
+} from './artifact-chrome-tokens';
 import { ArtifactVersionPills } from './artifact-ux';
 import {
   useWorkspaceDerived,
@@ -127,7 +132,10 @@ function AgentChatEmptyState({
           {starterPrompts.map((item) => (
             <Button
               key={item.label}
-              className="h-8 rounded-full bg-background px-3 text-xs shadow-2xs hover:bg-accent sm:h-7"
+              className={cn(
+                AGENT_COMPOSER_CHIP,
+                'bg-background shadow-2xs hover:bg-accent'
+              )}
               disabled={disabled}
               onClick={() => onSelectStarter(item.prompt)}
               size="sm"
@@ -156,7 +164,7 @@ function TierPicker() {
       <PopoverTrigger asChild>
         <Button
           aria-label={`Agent permission: ${TIER_LABEL[tier]}`}
-          className="h-7 min-w-0 gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+          className="h-7 min-w-0 gap-1 rounded-full px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           data-capped={capped || undefined}
           data-slot="artifact-tier-trigger"
           data-tier={tier}
@@ -588,10 +596,10 @@ export function AgentWorkspaceChatPane({
   const sendButton = !streaming ? (
     <Button
       aria-label={submitLabel}
-      className="size-7 shrink-0 rounded-full"
+      className={AGENT_COMPOSER_SUBMIT_BUTTON}
       data-slot="agent-composer-submit"
       disabled={!canSend}
-      size="icon-sm"
+      size="icon"
       title={submitLabel}
       type="submit"
     >
@@ -601,10 +609,10 @@ export function AgentWorkspaceChatPane({
     <>
       <Button
         aria-label="Stop response"
-        className="size-7 shrink-0 rounded-full"
+        className={AGENT_COMPOSER_SUBMIT_BUTTON}
         data-slot="agent-composer-stop"
         onClick={onStopTurn}
-        size="icon-sm"
+        size="icon"
         title="Stop response"
         type="button"
         variant="outline"
@@ -613,9 +621,9 @@ export function AgentWorkspaceChatPane({
       </Button>
       <Button
         aria-label="Queue follow-up"
-        className="size-7 shrink-0 rounded-full"
+        className={AGENT_COMPOSER_SUBMIT_BUTTON}
         data-slot="agent-composer-queue"
-        size="icon-sm"
+        size="icon"
         title="Enter to queue · Cmd+Enter to steer"
         type="submit"
       >
@@ -625,7 +633,7 @@ export function AgentWorkspaceChatPane({
   ) : (
     <Button
       aria-label="Stop response"
-      className="h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs"
+      className={AGENT_COMPOSER_STOP_PILL}
       data-slot="agent-composer-stop"
       onClick={onStopTurn}
       size="sm"
@@ -733,7 +741,7 @@ export function AgentWorkspaceChatPane({
             {starterPrompts.map((item) => (
               <Button
                 key={item.label}
-                className="h-7 shrink-0 rounded-full px-3 text-xs"
+                className={AGENT_COMPOSER_CHIP}
                 disabled={streaming}
                 onClick={() => onSelectStarter(item.prompt)}
                 size="sm"
