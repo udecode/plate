@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-agent-memory-mobile-touch-targets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-agent-memory-mobile-touch-targets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Raise AgentMemory mobile header controls to 36px touch targets and add triggerClassName",
+  "targets": [
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-agent-memory-raise-agentmemory-mobile-header-1590d1b5",
+      "kind": "fix",
+      "summary": "Raise AgentMemory mobile header controls to 36px touch targets and add triggerClassName",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-memory"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-agent-memory-mobile-touch-targets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

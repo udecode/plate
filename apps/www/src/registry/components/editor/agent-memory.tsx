@@ -159,6 +159,9 @@ export type ProjectWorkspaceShellProps = Readonly<{
 
 type SidebarView = 'all' | 'project';
 
+const HEADER_TRIGGER_BUTTON =
+  'extend-touch-target h-9 min-w-9 shrink-0 gap-1.5 px-0 has-[>svg]:px-0 sm:w-auto sm:px-2.5 sm:has-[>svg]:px-2.5 md:h-7 md:min-w-0 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+
 export function ProjectWorkspaceShell({
   activeProjectId,
   activeThreadId,
@@ -218,7 +221,7 @@ export function ProjectWorkspaceShell({
             <SheetTrigger asChild>
               <Button
                 aria-label="Open projects"
-                className="extend-touch-target md:hidden"
+                className="extend-touch-target size-9 md:hidden pointer-coarse:size-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
                 size="icon-sm"
                 variant="ghost"
               >
@@ -257,7 +260,7 @@ export function ProjectWorkspaceShell({
             aria-label="Incognito"
             aria-pressed={incognito}
             className={cn(
-              'extend-touch-target shrink-0 gap-1.5 px-2 sm:px-2.5',
+              HEADER_TRIGGER_BUTTON,
               incognito &&
                 'bg-foreground text-background hover:bg-foreground/90'
             )}
@@ -516,7 +519,7 @@ function ProjectContextPopover({
       <PopoverTrigger asChild>
         <Button
           aria-label="Project instructions and files"
-          className="shrink-0"
+          className="extend-touch-target h-9 min-w-9 shrink-0 px-2 has-[>svg]:px-2 md:h-7 md:min-w-0 md:px-2.5 md:has-[>svg]:px-2.5 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1"
           data-slot="project-context-trigger"
           size="sm"
           variant="ghost"
@@ -1780,6 +1783,7 @@ export type MemoryPanelSheetProps = MemoryPanelProps &
     onOpenChange?: (open: boolean) => void;
     /** Controls the sheet. Omit to let the trigger own it. */
     open?: boolean;
+    triggerClassName?: string;
   }>;
 
 /** The memory panel as a right slide-over, with a header trigger that counts items awaiting review. */
@@ -1788,6 +1792,7 @@ export function MemoryPanelSheet({
   onOpenChange,
   onSelectSource,
   open: openProp,
+  triggerClassName,
   ...props
 }: MemoryPanelSheetProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
@@ -1816,7 +1821,11 @@ export function MemoryPanelSheet({
               ? `Memory, ${pendingCount} awaiting review`
               : 'Memory'
           }
-          className="extend-touch-target shrink-0 gap-1.5 px-2 sm:px-2.5"
+          className={cn(
+            HEADER_TRIGGER_BUTTON,
+            pendingCount > 0 && 'px-2 has-[>svg]:px-2',
+            triggerClassName
+          )}
           data-slot="memory-panel-trigger"
           data-testid="agent-memory-trigger"
           size="sm"
@@ -1847,6 +1856,7 @@ export function MemoryPanelSheet({
               <SheetClose asChild>
                 <Button
                   aria-label="Close memory"
+                  className="extend-touch-target size-9 md:size-6 pointer-coarse:size-9 pointer-coarse:after:-inset-1"
                   size="icon-xs"
                   variant="ghost"
                 >
