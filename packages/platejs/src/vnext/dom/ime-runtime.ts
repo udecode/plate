@@ -1,0 +1,207 @@
+import {
+  type Editor,
+  HistoryReplayPort,
+  isTextNode,
+  type Path,
+  pathEquals,
+  type Point,
+} from '../core';
+import { getSelectionForEditable } from './selection-writes';
+import type { MountedBlockSlotView } from './types';
+
+export interface CompositionLeaseState {
+  active: boolean;
+  blockIndex: number;
+  bufferedData: string;
+  deferredResync: boolean;
+  epoch: number;
+  startPoint: Point | null;
+}
+
+export interface ImeRuntimeContext {
+  readonly editable: HTMLElement;
+  readonly editor: Editor;
+  readonly fromDOMPoint: (node: Node, offset: number) => Point | null;
+  readonly getActiveTextPoint: () => Point | null;
+  readonly resyncBlock: (blockIndex: number) => void;
+  readonly root?: string;
+  readonly slotView: MountedBlockSlotView;
+  readonly syncSelectionToDOM: () => void;
+}
+
+/** Guards against handling keydown shortcuts during IME composition (standard + Safari/Android keyCode 229). */
+export function isComposingKeyEvent(
+  event: Pick<KeyboardEvent, 'isComposing' | 'key'>,
+  composing: boolean
+): boolean {
+  return Boolean(
+    event.isComposing ||
+    event.key === 'Process' ||
+    Reflect.get(event, 'keyCode') === 229 ||
+    composing
+  );
+}
+
+/** CM6-style short-delay flush scheduler for iOS Safari composing deletes. */
+export function scheduleFlushSoon(fn: () => void, delayMs = 20): () => void {
+  const id = setTimeout(fn, delayMs);
+  return () => clearTimeout(id);
+}
+
+/** CM6-style RAF backoff for Android Gboard Enter/Backspace key handling. */
+export function delayAndroidKey(fn: () => void): () => void {
+  const raf = globalThis.requestAnimationFrame;
+  if (typeof raf === 'function') {
+    const id = raf(() => fn());
+    return () => globalThis.cancelAnimationFrame?.(id);
+  }
+  const id = setTimeout(fn, 16);
+  return () => clearTimeout(id);
+}
+
+/** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
+export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
+  const domSel = getSelectionForEditable(editable);
+  if (!domSel || domSel.rangeCount === 0) return null;
+  const range = domSel.getRangeAt(0);
+  if (!editable.contains(range.startContainer)) return null;
+  const rects = range.getClientRects?.();
+  if (rects && rects.length > 0) {
+    const first = rects[0];
+    if (first.height > 0 || first.width > 0) return first;
+  }
+  const rect = range.getBoundingClientRect?.();
+  if (rect && (rect.height > 0 || rect.width > 0)) return rect;
+  const fallbackEl =
+    range.startContainer.nodeType === 1
+      ? (range.startContainer as HTMLElement)
+      : range.startContainer.parentElement;
+  return fallbackEl?.getBoundingClientRect?.() ?? null;
+}
+
+/** Scrolls `scrollContainer` minimally so the active caret stays visible with `marginPx` padding. */
+export function ensureSelectionVisible(
+  editable: HTMLElement,
+  scrollContainer?: HTMLElement | null,
+  marginPx = 24
+): void {
+  const container = scrollContainer ?? editable.parentElement;
+  if (!container) return;
+  const caretRect = getCaretViewportRect(editable);
+  if (!caretRect) return;
+  const box = container.getBoundingClientRect?.();
+  if (!box || box.height <= 0) return;
+  if (caretRect.top < box.top + marginPx) {
+    container.scrollTop -= box.top + marginPx - caretRect.top;
+  } else if (caretRect.bottom > box.bottom - marginPx) {
+    container.scrollTop += caretRect.bottom - (box.bottom - marginPx);
+  }
+}
+
+export function createCompositionLease(): CompositionLeaseState {
+  return {
+    active: false,
+    blockIndex: -1,
+    bufferedData: '',
+    deferredResync: false,
+    epoch: 0,
+    startPoint: null,
+  };
+}
+
+/** Handles Safari autocorrect (`insertReplacementText`), CJK/Android composition, and mobile undo/redo. */
+export function handleBeforeInputIme(
+  event: InputEvent,
+  lease: CompositionLeaseState,
+  ctx: ImeRuntimeContext
+): boolean {
+  const { inputType } = event;
+
+  if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+    // native-override: route mobile browser history beforeinput to document session undo/redo stack
+    event.preventDefault();
+    const history = ctx.editor.getPort(HistoryReplayPort);
+    if (history) {
+      if (inputType === 'historyUndo') history.undo();
+      else history.redo();
+      ctx.syncSelectionToDOM();
+    }
+    return true;
+  }
+
+  if (
+    inputType === 'insertCompositionText' ||
+    inputType === 'deleteCompositionText'
+  ) {
+    if (!lease.active) {
+      lease.active = true;
+      lease.epoch += 1;
+      lease.startPoint = ctx.getActiveTextPoint();
+      lease.blockIndex = lease.startPoint?.path[0] ?? 0;
+      ctx.slotView.pinBlock?.(lease.blockIndex, 'composition');
+    }
+    lease.bufferedData =
+      inputType === 'deleteCompositionText' ? '' : (event.data ?? '');
+    return true;
+  }
+
+  if (inputType === 'insertReplacementText') {
+    const replacement =
+      event.data ?? event.dataTransfer?.getData('text/plain') ?? '';
+    const targetRanges =
+      typeof event.getTargetRanges === 'function'
+        ? event.getTargetRanges()
+        : [];
+    let startPt: Point | null = null;
+    let endPt: Point | null = null;
+    if (targetRanges.length > 0) {
+      const tr = targetRanges[0];
+      startPt = ctx.fromDOMPoint(tr.startContainer, tr.startOffset);
+      endPt = ctx.fromDOMPoint(tr.endContainer, tr.endOffset);
+    }
+    if (!startPt || !endPt) {
+      const pt = ctx.getActiveTextPoint();
+      if (!pt) return false;
+      startPt = pt;
+      endPt = pt;
+    }
+    if (pathEquals(startPt.path, endPt.path)) {
+      // native-override: apply Safari autocorrect replacement through document transaction to preserve model parity
+      event.preventDefault();
+      const fromOff = Math.min(startPt.offset, endPt.offset);
+      const delLen = Math.max(0, Math.abs(endPt.offset - startPt.offset));
+      const leaf = ctx.editor.read.node(startPt.path, ctx.root);
+      if (!leaf || !isTextNode(leaf)) return true;
+      const clampedDel = Math.min(
+        delLen,
+        Math.max(0, leaf.text.length - fromOff)
+      );
+      const nextCaretOff = fromOff + replacement.length;
+      const targetPath: Path = startPt.path;
+      const committed = ctx.editor.tx(
+        (tx) => {
+          if (clampedDel > 0) {
+            tx.deleteText(targetPath, fromOff, clampedDel, ctx.root);
+          }
+          if (replacement.length > 0) {
+            tx.insertText(targetPath, fromOff, replacement, ctx.root);
+          }
+          tx.setSelection({
+            anchor: { offset: nextCaretOff, path: targetPath },
+            focus: { offset: nextCaretOff, path: targetPath },
+            kind: 'text',
+            ...(ctx.root !== undefined ? { root: ctx.root } : {}),
+          });
+        },
+        { merge: false, origin: 'dom:autocorrect' }
+      );
+      if (!committed) {
+        ctx.resyncBlock(targetPath[0] ?? 0);
+      }
+      ctx.syncSelectionToDOM();
+      return true;
+    }
+  }
+
+  return false;
+}

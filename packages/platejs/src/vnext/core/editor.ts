@@ -1,4 +1,10 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
+import {
+  type ChunkedList,
+  chunkedGet,
+  chunkedToArray,
+  getDocMainChunks,
+} from './chunk-list';
 import { getNodeAt, isSafeObjectKey } from './clone';
 import {
   type AnyPlugin,
@@ -7,6 +13,7 @@ import {
   type ConfiguredPlugin,
   createKit,
   createStateStore,
+  getPluginLineage,
   isConfiguredPlugin,
   type PluginContext,
   type PluginHandle,
@@ -31,7 +38,7 @@ import {
   type InternalSession,
   isDocumentSession,
 } from './session';
-import { applyStep, mapSelection } from './steps';
+import { applyStep, getNodeAtDoc, mapSelection } from './steps';
 import { createTransactionHandle, type Transaction } from './transaction';
 import type {
   Commit,
@@ -72,7 +79,10 @@ const DESTROYED_DOC_VALUE: DocumentValue = Object.freeze({
 
 /** Memoized read-only facade over the active projected document session. */
 export interface EditorRead {
+  readonly blockAt: (index: number, root?: string) => Descendant | null;
+  readonly blockCount: (root?: string) => number;
   readonly children: (root?: string) => readonly Descendant[];
+  readonly chunks: (root?: string) => ChunkedList<Descendant> | null;
   readonly docVersion: () => number;
   readonly key: (at: Path | Descendant, root?: string) => NodeKey | null;
   readonly marks: () => Readonly<Record<string, unknown>> | null;
@@ -219,7 +229,6 @@ export function createEditor(
     AnyPluginHandle,
     PluginHandleAccess<any, any, any, any>
   >();
-  const stateStoresByKey = new Map<string, StateStore<any>>();
   const optionOverrides = new Map<string, Record<string, unknown>>();
   if (options?.overrides) {
     for (const ov of options.overrides) {
@@ -234,7 +243,10 @@ export function createEditor(
   let lastCommitRef: Commit | null = null;
   let inCommitLock = false;
   let deliveringCommit = false;
-  const deferredOps: Array<() => void> = [];
+  const pendingDeliveries: Array<{
+    readonly commit: Commit;
+    readonly targetSession: InternalSession;
+  }> = [];
 
   // Memoized ReadView & DocumentValue keyed by session, version, readEpoch, and kit.
   let cachedReadSession: InternalSession | null = null;
@@ -253,21 +265,19 @@ export function createEditor(
     session.capabilityInstances.get(slot.id);
 
   const notifyListeners = (commit: Commit): void => {
+    let firstError: unknown;
+    let hasError = false;
     for (const listener of [...listeners]) {
       try {
         listener(commit);
-      } catch {
-        // Isolate listener failures so remaining observers still run
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
       }
     }
-  };
-
-  const drainDeferredOps = (): void => {
-    while (deferredOps.length > 0) {
-      if (deliveringCommit || destroyed) break;
-      const nextOp = deferredOps.shift();
-      nextOp?.();
-    }
+    if (hasError) throw firstError;
   };
 
   const sessionHost: SessionHost = {
@@ -304,6 +314,24 @@ export function createEditor(
   }
 
   const projectReadView = (rawValue: DocumentValue): ReadView => {
+    if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) {
+      const mainChunks = getDocMainChunks(rawValue);
+      const lazyView = {
+        meta: rawValue.meta ?? EMPTY_META,
+        records: rawValue.records ?? EMPTY_RECORDS,
+        roots: rawValue.roots ?? EMPTY_ROOTS,
+        selection: session.selection,
+        storedMarks: session.storedMarks,
+      } as ReadView;
+      Object.defineProperty(lazyView, 'children', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return chunkedToArray(mainChunks);
+        },
+      });
+      return lazyView;
+    }
     let view: ReadView = {
       children: rawValue.children,
       meta: rawValue.meta ?? EMPTY_META,
@@ -312,33 +340,31 @@ export function createEditor(
       selection: session.selection,
       storedMarks: session.storedMarks,
     };
-    if ((activeKit.hookMask & HOOK_PROJECT_READ) !== 0) {
-      const caps = getOrderedCapabilities();
-      for (const cap of caps) {
-        if ((cap.hookMask & HOOK_PROJECT_READ) === 0) continue;
-        const inst = getCapabilityInstance(cap);
-        if (inst?.projectRead) {
-          view = inst.projectRead(view);
-        }
+    const caps = getOrderedCapabilities();
+    for (const cap of caps) {
+      if ((cap.hookMask & HOOK_PROJECT_READ) === 0) continue;
+      const inst = getCapabilityInstance(cap);
+      if (inst?.projectRead) {
+        view = inst.projectRead(view);
       }
-      preserveProjectedNodeKeys(
-        rawValue.children,
-        view.children,
-        session.preserveNodeKey
-      );
-      if (rawValue.roots && view.roots) {
-        const viewRoots = view.roots;
-        for (const rKey of Object.keys(viewRoots)) {
-          if (
-            Object.hasOwn(rawValue.roots, rKey) &&
-            Object.hasOwn(viewRoots, rKey)
-          ) {
-            preserveProjectedNodeKeys(
-              rawValue.roots[rKey],
-              viewRoots[rKey],
-              session.preserveNodeKey
-            );
-          }
+    }
+    preserveProjectedNodeKeys(
+      rawValue.children,
+      view.children,
+      session.preserveNodeKey
+    );
+    if (rawValue.roots && view.roots) {
+      const viewRoots = view.roots;
+      for (const rKey of Object.keys(viewRoots)) {
+        if (
+          Object.hasOwn(rawValue.roots, rKey) &&
+          Object.hasOwn(viewRoots, rKey)
+        ) {
+          preserveProjectedNodeKeys(
+            rawValue.roots[rKey],
+            viewRoots[rKey],
+            session.preserveNodeKey
+          );
         }
       }
     }
@@ -372,7 +398,10 @@ export function createEditor(
     cachedReadEpoch = session.readEpoch;
     cachedReadKit = activeKit;
     cachedReadView = view;
-    cachedDocValue = viewToDocumentValue(view);
+    cachedDocValue =
+      (activeKit.hookMask & HOOK_PROJECT_READ) === 0
+        ? session.valueRef
+        : viewToDocumentValue(view);
     return view;
   };
 
@@ -386,30 +415,75 @@ export function createEditor(
     }
   };
 
+  const deliverOneCommit = (
+    targetSession: InternalSession,
+    commit: Commit
+  ): void => {
+    let firstError: unknown;
+    let hasError = false;
+    if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
+      const caps = getOrderedCapabilities();
+      for (const cap of caps) {
+        if ((cap.hookMask & HOOK_ON_COMMIT) === 0) continue;
+        const inst = targetSession.capabilityInstances.get(cap.id);
+        if (!inst?.onCommit) continue;
+        try {
+          inst.onCommit(commit);
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
+          }
+        }
+      }
+    }
+    try {
+      notifyListeners(commit);
+    } catch (error) {
+      if (!hasError) {
+        hasError = true;
+        firstError = error;
+      }
+    }
+    if (hasError) throw firstError;
+  };
+
   const deliverCommit = (
     targetSession: InternalSession,
     commit: Commit
   ): void => {
+    if (deliveringCommit) {
+      pendingDeliveries.push({ commit, targetSession });
+      return;
+    }
     deliveringCommit = true;
+    let firstError: unknown;
+    let hasError = false;
     try {
-      if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
-        const caps = getOrderedCapabilities();
-        for (const cap of caps) {
-          if ((cap.hookMask & HOOK_ON_COMMIT) === 0) continue;
-          const inst = targetSession.capabilityInstances.get(cap.id);
-          if (!inst?.onCommit) continue;
-          try {
-            inst.onCommit(commit);
-          } catch {
-            // Isolate capability observer errors after publish
+      try {
+        deliverOneCommit(targetSession, commit);
+      } catch (error) {
+        hasError = true;
+        firstError = error;
+      }
+      while (pendingDeliveries.length > 0) {
+        if (destroyed) break;
+        const next = pendingDeliveries.shift();
+        if (!next) break;
+        try {
+          deliverOneCommit(next.targetSession, next.commit);
+        } catch (error) {
+          if (!hasError) {
+            hasError = true;
+            firstError = error;
           }
         }
       }
-      notifyListeners(commit);
     } finally {
       deliveringCommit = false;
+      pendingDeliveries.length = 0;
     }
-    drainDeferredOps();
+    if (hasError) throw firstError;
   };
 
   const commitSteps = (
@@ -560,7 +634,7 @@ export function createEditor(
         if (step.kind === 'setSelection') {
           curSel = step.next;
         } else {
-          curValue = applyStep(curValue, step, targetSession.preserveNodeKey);
+          curValue = applyStep(curValue, step, targetSession);
           curSel = mapSelection(curSel, step);
         }
       }
@@ -603,7 +677,7 @@ export function createEditor(
       beforeSel,
       beforeStoredMarks: targetSession.storedMarks,
       beforeValue,
-      onReplaceNode: targetSession.preserveNodeKey,
+      onReplaceNode: targetSession,
       projectForRead:
         (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
           ? (val) => viewToDocumentValue(projectReadView(val))
@@ -665,34 +739,64 @@ export function createEditor(
     meta: CommitMeta = {}
   ): Commit | null {
     if (destroyed || session.destroyed || session.detached) return null;
-    if (deliveringCommit && !inCommitLock) {
-      let deferredResult: Commit | null = null;
-      deferredOps.push(() => {
-        deferredResult = runTxNow(fn, meta);
-      });
-      return deferredResult;
-    }
     return runTxNow(fn, meta);
   }
 
   const read: EditorRead = {
+    blockAt: (index, root) => {
+      if (destroyed || session.destroyed) return null;
+      if (
+        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+        root === undefined
+      ) {
+        return chunkedGet(getDocMainChunks(session.valueRef), index) ?? null;
+      }
+      const list = read.children(root);
+      return index >= 0 && index < list.length ? list[index] : null;
+    },
+    blockCount: (root) => {
+      if (destroyed || session.destroyed) return 0;
+      if (
+        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+        root === undefined
+      ) {
+        return getDocMainChunks(session.valueRef).length;
+      }
+      return read.children(root).length;
+    },
     children: (root) => {
       const v = getProjectedRead();
       if (root === undefined) return v.children;
       if (!isSafeObjectKey(root)) return EMPTY_CHILDREN;
       return Object.hasOwn(v.roots, root) ? v.roots[root] : EMPTY_CHILDREN;
     },
+    chunks: (root) => {
+      if (destroyed || session.destroyed) return null;
+      if (
+        (activeKit.hookMask & HOOK_PROJECT_READ) === 0 &&
+        root === undefined
+      ) {
+        return getDocMainChunks(session.valueRef);
+      }
+      return null;
+    },
     docVersion: () => (destroyed ? 0 : session.docVersion),
     key: (at, root) => {
       if (destroyed || session.destroyed) return null;
       const target = Array.isArray(at)
-        ? getNodeAt(read.children(root), at as Path)
+        ? read.node(at as Path, root)
         : (at as Descendant);
       return target ? session.getNodeKey(target) : null;
     },
     marks: () => getProjectedRead().storedMarks,
     meta: () => getProjectedRead().meta,
-    node: (at, root) => getNodeAt(read.children(root), at),
+    node: (at, root) => {
+      if (destroyed || session.destroyed) return null;
+      if ((activeKit.hookMask & HOOK_PROJECT_READ) === 0) {
+        return getNodeAtDoc(session.valueRef, at, root);
+      }
+      return getNodeAt(read.children(root), at);
+    },
     record: (collection, id) => {
       if (!isSafeObjectKey(collection) || !isSafeObjectKey(id)) {
         return undefined;
@@ -718,11 +822,30 @@ export function createEditor(
     version: () => (destroyed ? 0 : session.version),
   };
 
+  const getSessionPluginState = (
+    activeHandle: AnyPluginHandle
+  ): StateStore<any> => {
+    const lineage = getPluginLineage(activeHandle);
+    let store = session.pluginStates.get(lineage);
+    if (!store) {
+      store = createStateStore(
+        activeHandle.spec.stateFields ? activeHandle.spec.stateFields() : {}
+      );
+      session.pluginStates.set(lineage, store);
+    }
+    return store;
+  };
+
   const resolvePlugin = (
     key: string,
     handle: AnyPluginHandle
   ): PluginHandleAccess<any, any, any, any> => {
     const entry = activeKit.pluginsByKey.get(key);
+    if (entry && getPluginLineage(entry.handle) !== getPluginLineage(handle)) {
+      throw new Error(
+        `Plugin handle mismatch for key "${key}": unrelated handle does not match the kit's plugin lineage`
+      );
+    }
     const activeHandle = entry ? entry.handle : handle;
     const cached = pluginAccessCache.get(activeHandle);
     if (cached) return cached;
@@ -732,13 +855,13 @@ export function createEditor(
       ...entry?.options,
       ...optionOverrides.get(key),
     };
-    let state = stateStoresByKey.get(key);
-    if (!state) {
-      state = createStateStore(
-        activeHandle.spec.stateFields ? activeHandle.spec.stateFields() : {}
-      );
-      stateStoresByKey.set(key, state);
-    }
+    const state: StateStore<any> = {
+      get: (k) => getSessionPluginState(activeHandle).get(k),
+      set: (k, v) => getSessionPluginState(activeHandle).set(k, v),
+      snapshot: () => getSessionPluginState(activeHandle).snapshot(),
+      subscribe: (listener) =>
+        getSessionPluginState(activeHandle).subscribe(listener),
+    };
     const ctx: PluginContext<any, any> = {
       editor,
       options: resolvedOptions,
@@ -786,8 +909,9 @@ export function createEditor(
           }
         }
       }
+      const prevKit = activeKit;
       activeKit = createKit([...existing, ...lazyPlugins]);
-      // Invalidate all plugin access handles (including transitive deps) while preserving live StateStores.
+      // Invalidate all plugin access handles (including transitive deps) while preserving live session StateStores.
       pluginAccessCache.clear();
       cachedReadView = null;
       cachedDocValue = null;
@@ -803,16 +927,42 @@ export function createEditor(
       } else {
         session.mountCapabilities(activeKit.capabilities, sessionHost, false);
       }
-      // Notify subscribers so mounted DOM/React views pick up newly attached widgets/schemas
+
+      // Compute exact affected node types for targeted DOM updates (never fake sessionSwapped).
+      const affectedSet = new Set<string>();
+      for (const [type, fn] of activeKit.domElementSpecs) {
+        if (prevKit.domElementSpecs.get(type) !== fn) affectedSet.add(type);
+      }
+      for (const [type, entry] of activeKit.renderStaticByType) {
+        if (prevKit.renderStaticByType.get(type)?.render !== entry.render) {
+          affectedSet.add(type);
+        }
+      }
+      for (const entry of activeKit.pluginsOrdered) {
+        const prevEntry = prevKit.pluginsByKey.get(entry.key);
+        if (
+          entry.handle.spec.node &&
+          (!prevEntry || prevEntry.handle !== entry.handle)
+        ) {
+          affectedSet.add(entry.handle.spec.node.type ?? entry.key);
+        }
+      }
+      const hasNewLeafSpecs =
+        activeKit.domLeafSpecs.length !== prevKit.domLeafSpecs.length ||
+        activeKit.domLeafSpecs.some((fn, i) => prevKit.domLeafSpecs[i] !== fn);
+
       notifyListeners({
         after: session.valueRef,
         before: session.valueRef,
-        docChanged: true,
+        docChanged: false,
+        kitChanged: {
+          affectedNodeTypes: [...affectedSet],
+          ...(hasNewLeafSpecs ? { hasNewLeafSpecs: true } : {}),
+        },
         meta: { origin: 'kit:attach', save: false },
         selectionAfter: session.selection,
         selectionBefore: session.selection,
         selectionChanged: false,
-        sessionSwapped: true,
         steps: [],
         version: session.version,
       });
@@ -827,8 +977,7 @@ export function createEditor(
       cachedDocValue = null;
       listeners.clear();
       pluginAccessCache.clear();
-      stateStoresByKey.clear();
-      deferredOps.length = 0;
+      pendingDeliveries.length = 0;
       session.destroy();
     },
     getPort: (token) => session.getPort(token),
@@ -897,6 +1046,7 @@ export function createEditor(
       }
       session = next;
       session.resume(activeKit.capabilities, sessionHost);
+      pluginAccessCache.clear();
       cachedReadView = null;
       cachedDocValue = null;
       const swapCommit: Commit = {

@@ -1,5 +1,7 @@
 import { AnchorRegistry } from './anchors';
+import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
 import { cloneValue } from './clone';
+import type { StateStore } from './plugins';
 import type {
   CapabilityInstance,
   CapabilitySlot,
@@ -7,6 +9,7 @@ import type {
   SessionHost,
 } from './ports';
 import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
+import { isElementNode } from './types';
 
 let globalSessionCounter = 0;
 
@@ -33,12 +36,16 @@ export interface InternalSession extends DocumentSession {
   readonly getActiveHost: () => SessionHost | null;
   readonly getNodeKey: (node: object) => NodeKey;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
+  readonly hasNodeKey: (node: object) => boolean;
   readonly invalidateRead: () => void;
+  readonly isLiveNode: (node: object) => boolean;
+  readonly markLiveTree: (node: Descendant) => void;
   readonly mountCapabilities: (
     slots: readonly CapabilitySlot[],
     host: SessionHost,
     replaceExisting?: boolean
   ) => void;
+  readonly pluginStates: Map<symbol, StateStore<any>>;
   readonly ports: Map<symbol, unknown>;
   readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
   readEpoch: number;
@@ -50,32 +57,90 @@ export interface InternalSession extends DocumentSession {
   selection: Selection | null;
   selectionVersion: number;
   storedMarks: Readonly<Record<string, unknown>> | null;
+  readonly unmarkLiveTree: (node: Descendant) => void;
   valueRef: DocumentValue;
   version: number;
 }
 
+function cloneDocNodesFast(
+  nodes: readonly Descendant[],
+  liveNodes?: WeakSet<object>
+): Descendant[] {
+  const len = nodes.length;
+  const out = new Array<Descendant>(len);
+  for (let i = 0; i < len; i += 1) {
+    const n = nodes[i] as Record<string, unknown>;
+    let cloned: Descendant;
+    if (typeof n.text === 'string') {
+      const keys = Object.keys(n);
+      if (keys.length === 1) {
+        cloned = { text: n.text };
+      } else {
+        cloned = cloneValue(n) as unknown as Descendant;
+      }
+    } else if (Array.isArray(n.children)) {
+      const kids = cloneDocNodesFast(
+        n.children as readonly Descendant[],
+        liveNodes
+      );
+      const keys = Object.keys(n);
+      if (keys.length === 2 && typeof n.type === 'string') {
+        cloned = { children: kids, type: n.type };
+      } else {
+        const copy: Record<string, unknown> = {};
+        for (const key of keys) {
+          if (key === 'children') continue;
+          const v = n[key];
+          copy[key] = v !== null && typeof v === 'object' ? cloneValue(v) : v;
+        }
+        copy.children = kids;
+        cloned = copy as unknown as Descendant;
+      }
+    } else {
+      cloned = cloneValue(n) as unknown as Descendant;
+    }
+    liveNodes?.add(cloned);
+    out[i] = cloned;
+  }
+  return out;
+}
+
 /** Normalizes an initial block array or DocumentValue into a valid root value. */
 export function normalizeInitialValue(
-  initial: DocumentValue | readonly Descendant[]
+  initial: DocumentValue | readonly Descendant[],
+  liveNodes?: WeakSet<object>
 ): DocumentValue {
   if (Array.isArray(initial)) {
-    return {
-      children:
-        initial.length > 0
-          ? cloneValue(initial)
-          : [{ children: [{ text: '' }], type: 'paragraph' }],
-    };
+    const kids =
+      initial.length > 0
+        ? cloneDocNodesFast(initial, liveNodes)
+        : cloneDocNodesFast(
+            [{ children: [{ text: '' }], type: 'paragraph' }],
+            liveNodes
+          );
+    return createChunkedDocValue(chunkedFromArray(kids));
   }
   const v = initial as DocumentValue;
-  return {
-    children:
-      v.children.length > 0
-        ? cloneValue(v.children)
-        : [{ children: [{ text: '' }], type: 'paragraph' }],
-    ...(v.roots ? { roots: cloneValue(v.roots) } : {}),
-    ...(v.records ? { records: cloneValue(v.records) } : {}),
-    ...(v.meta ? { meta: cloneValue(v.meta) } : {}),
-  };
+  const kids =
+    v.children.length > 0
+      ? cloneDocNodesFast(v.children, liveNodes)
+      : cloneDocNodesFast(
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          liveNodes
+        );
+  let clonedRoots: Record<string, readonly Descendant[]> | undefined;
+  if (v.roots) {
+    clonedRoots = {};
+    for (const [rk, rv] of Object.entries(v.roots)) {
+      clonedRoots[rk] = cloneDocNodesFast(rv, liveNodes);
+    }
+  }
+  return createChunkedDocValue(
+    chunkedFromArray(kids),
+    clonedRoots,
+    v.records ? cloneValue(v.records) : undefined,
+    v.meta ? cloneValue(v.meta) : undefined
+  );
 }
 
 /** Creates a resumable DocumentSession initialized from a document value. */
@@ -87,8 +152,27 @@ export function createDocumentSession(
   const id = options?.id ?? `session_${globalSessionCounter}`;
   const anchors = new AnchorRegistry();
   const nodeToKey = new WeakMap<object, NodeKey>();
+  const liveNodes = new WeakSet<object>();
   let nextKeyId = 1;
   let activeHost: SessionHost | null = null;
+
+  const markLiveTree = (node: Descendant): void => {
+    liveNodes.add(node);
+    if (isElementNode(node)) {
+      for (const child of node.children) {
+        markLiveTree(child);
+      }
+    }
+  };
+
+  const unmarkLiveTree = (node: Descendant): void => {
+    liveNodes.delete(node);
+    if (isElementNode(node)) {
+      for (const child of node.children) {
+        unmarkLiveTree(child);
+      }
+    }
+  };
 
   const getNodeKey = (node: object): NodeKey => {
     let key = nodeToKey.get(node);
@@ -104,7 +188,11 @@ export function createDocumentSession(
     if (prevNode === nextNode) return;
     const key = getNodeKey(prevNode);
     nodeToKey.set(nextNode, key);
+    liveNodes.delete(prevNode);
+    liveNodes.add(nextNode);
   };
+
+  const initialValue = normalizeInitialValue(initial, liveNodes);
 
   // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
   const proxyHost: SessionHost = {
@@ -156,6 +244,7 @@ export function createDocumentSession(
       } finally {
         activeHost = null;
         session.capabilityInstances.clear();
+        session.pluginStates.clear();
         session.ports.clear();
         anchors.clear();
       }
@@ -182,10 +271,13 @@ export function createDocumentSession(
     getNodeKey,
     getPort: <T>(token: PortToken<T>): T | undefined =>
       session.ports.get(token.id) as T | undefined,
+    hasNodeKey: (node) => nodeToKey.has(node),
     id,
     invalidateRead: () => {
       session.readEpoch += 1;
     },
+    isLiveNode: (node) => liveNodes.has(node),
+    markLiveTree,
     mountCapabilities: (slots, host, replaceExisting = false) => {
       if (
         activeHost !== null &&
@@ -213,6 +305,7 @@ export function createDocumentSession(
         }
       }
     },
+    pluginStates: new Map(),
     ports: new Map(),
     preserveNodeKey,
     readEpoch: 0,
@@ -238,8 +331,9 @@ export function createDocumentSession(
     selection: null,
     selectionVersion: 0,
     storedMarks: null,
+    unmarkLiveTree,
     value: () => session.valueRef,
-    valueRef: normalizeInitialValue(initial),
+    valueRef: initialValue,
     version: 0,
   };
 

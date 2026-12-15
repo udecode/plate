@@ -1,4 +1,5 @@
 import type {
+  ChunkedList,
   Descendant,
   DOMElementSpecHint,
   DOMLeafSpecHint,
@@ -40,13 +41,20 @@ export interface WidgetHoleInfo {
   readonly contentDOM: HTMLElement | null;
   readonly key: NodeKey;
   readonly node: ElementNode;
-  readonly path: Path;
 }
 
 export interface WidgetHoleHooks {
   readonly hasWidgets?: () => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
+  readonly onHoleAdded?: (hole: WidgetHoleInfo) => void;
+  readonly onHoleRemoved?: (key: NodeKey) => void;
+  readonly onHoleUpdated?: (hole: WidgetHoleInfo) => void;
   readonly onSyncHoles?: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
+  readonly renderWidgetStatic?: (
+    element: ElementNode,
+    childrenHtml: string
+  ) => string | undefined;
+  readonly widgetTypes?: () => ReadonlySet<string> | undefined;
 }
 
 export type ForeignSurfaceKind =
@@ -72,15 +80,31 @@ export interface HighlightRange {
   readonly anchor: Point;
   readonly focus: Point;
   readonly name: string;
+  readonly priority?: number;
+}
+
+export interface HighlightHitResult {
+  readonly name: string;
+  readonly range: AbstractRange;
 }
 
 export interface DecorationDriver {
   readonly destroy: () => void;
+  readonly highlightsAtPoint?: (
+    x: number,
+    y: number
+  ) => readonly HighlightHitResult[];
   readonly sync: (
     editable: HTMLElement,
     ranges: readonly HighlightRange[],
     toDOMPoint: (point: Point) => readonly [Node, number] | null
   ) => void;
+}
+
+/** Wordgard/CM6 sync track recording whether the active caret DOM node was mutated. */
+export interface DOMSyncTrack {
+  node: Node | null;
+  written: boolean;
 }
 
 export interface EditorDomElement extends HTMLElement {
@@ -91,19 +115,29 @@ export interface EditorDomElement extends HTMLElement {
 }
 
 export interface MountedBlockSlotView {
+  readonly adoptAll?: (
+    children: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey,
+    chunks?: ChunkedList<Descendant> | null
+  ) => void;
   readonly attach?: (
     editable: HTMLElement,
     scrollContainer?: HTMLElement | null
   ) => void;
   readonly clearPins?: (reason: SlotPinReason) => void;
   readonly destroy?: () => void;
+  readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => EditorDomElement | null;
   readonly getMountedCount: () => number;
+  readonly getPrevChildren?: () => readonly Descendant[];
+  readonly getPrevChunks?: () => ChunkedList<Descendant> | null;
   readonly getTotalCount: () => number;
+  readonly isPinned?: (index: number, reason: SlotPinReason) => boolean;
   readonly isVirtualized: boolean;
   readonly mountAll: (
     children: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey
+    resolveKey?: (node: Descendant) => NodeKey,
+    chunks?: ChunkedList<Descendant> | null
   ) => void;
   readonly onViewportChange?: (listener: () => void) => () => void;
   readonly patchBlock: (
@@ -113,9 +147,22 @@ export interface MountedBlockSlotView {
     resolveKey?: (node: Descendant) => NodeKey
   ) => void;
   readonly pinBlock?: (index: number, reason: SlotPinReason) => void;
+  readonly reconcileRange?: (
+    start: number,
+    prevEnd: number,
+    nextEnd: number,
+    nextChildren: readonly Descendant[] | null,
+    nextChunks: ChunkedList<Descendant> | null,
+    resolveKey: (node: Descendant) => NodeKey,
+    track?: DOMSyncTrack
+  ) => boolean;
   readonly scrollTo?: (scrollTop: number) => void;
   readonly setChildrenProvider?: (
     getChildren: () => readonly Descendant[]
+  ) => void;
+  readonly setPrevSnapshot?: (
+    children: readonly Descendant[] | null,
+    chunks: ChunkedList<Descendant> | null
   ) => void;
   readonly spliceBlocks: (
     index: number,
@@ -128,6 +175,7 @@ export interface MountedBlockSlotView {
 }
 
 export interface MountEditorOptions {
+  readonly adopt?: boolean;
   readonly attributes?: Readonly<Record<string, string | undefined>>;
   readonly autoFocus?: boolean;
   readonly className?: string;
@@ -159,6 +207,10 @@ export interface MountedEditorHandle {
   readonly getBlockElement: (index: number) => HTMLElement | null;
   readonly getMountedCount: () => number;
   readonly getSelection: () => Selection | null;
+  readonly highlightsAtPoint?: (
+    x: number,
+    y: number
+  ) => readonly HighlightHitResult[];
   readonly scrollTo: (scrollTop: number) => void;
   readonly syncWidgets: () => void;
   readonly updateOptions?: (

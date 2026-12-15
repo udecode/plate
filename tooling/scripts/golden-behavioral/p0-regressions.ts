@@ -534,7 +534,7 @@ export async function runVnextP0Regressions(): Promise<{
     assert.equal(el.querySelectorAll('br[data-editor-br]').length, 0);
   });
 
-  test('spliceBlocks rewrites shifted data-widget-path and widgets preserve contentDOM + nested widgets', () => {
+  test('NodeKey widget holes preserve contentDOM + nested widgets across splice without path rewrites', () => {
     const host = document.createElement('div');
     const ed = createEditor(createKit([]), [
       {
@@ -554,12 +554,14 @@ export async function runVnextP0Regressions(): Promise<{
     });
     assert.equal(lastHoles.size, 2);
     const cardKey = ed.read.key([0]);
+    const initialContainer = lastHoles.get(cardKey)?.container;
     assert.ok(lastHoles.get(cardKey)?.contentDOM !== null);
 
-    // Insert paragraph above card -> card shifts to [1]
+    // Insert paragraph above card -> card shifts to [1] while keeping exact NodeKey & portal container
     ed.tx((tx) => tx.insertNodes([], 0, [p('above')]));
     const shiftedCard = lastHoles.get(cardKey);
-    assert.deepEqual(shiftedCard?.path, [1]);
+    assert.equal(shiftedCard?.key, cardKey);
+    assert.equal(shiftedCard?.container, initialContainer);
     assert.equal(shiftedCard?.node.type, 'card');
     m.destroy();
     ed.destroy();

@@ -1,11 +1,12 @@
-import {
-  assertSafeObjectKey,
-  cloneValue,
-  getNodeAt,
-  isSafeObjectKey,
-} from './clone';
+import { chunkedGet, getDocMainChunks } from './chunk-list';
+import { assertSafeObjectKey, cloneValue, isSafeObjectKey } from './clone';
 import { countWork } from './ports';
-import { applyStep, mapSelection, type NodeReplaceObserver } from './steps';
+import {
+  applyStep,
+  getNodeAtDoc,
+  mapSelection,
+  type StepNodeObserver,
+} from './steps';
 import type {
   Descendant,
   DocumentValue,
@@ -16,9 +17,31 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
-const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
 const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
 const STRUCTURAL_KEYS = new Set(['children', 'text', 'type']);
+let splitPersistedIdCounter = 0;
+
+function allocateSplitId(prevId: string): string {
+  splitPersistedIdCounter += 1;
+  return `${prevId}_s${splitPersistedIdCounter}`;
+}
+
+function normalizeSelectionInput(
+  selection: Selection | null
+): Selection | null {
+  if (!selection) return null;
+  const cloned = cloneValue(selection) as unknown as Record<string, unknown>;
+  if (
+    typeof cloned.kind !== 'string' &&
+    cloned.anchor &&
+    cloned.focus &&
+    (cloned.type === undefined || cloned.type === 'text')
+  ) {
+    delete cloned.type;
+    cloned.kind = 'text';
+  }
+  return cloned as unknown as Selection;
+}
 
 /** Mutable step-recording handle passed to editor.tx callbacks. */
 export interface Transaction {
@@ -74,6 +97,7 @@ export interface Transaction {
   readonly setStoredMarks: (
     marks: Readonly<Record<string, unknown>> | null
   ) => void;
+  readonly splitLeaf: (path: Path, position: number, root?: string) => void;
   readonly splitNode: (
     path: Path,
     position: number,
@@ -132,7 +156,7 @@ export function createTransactionHandle(params: {
   readonly beforeSel: Selection | null;
   readonly beforeStoredMarks: Readonly<Record<string, unknown>> | null;
   readonly beforeValue: DocumentValue;
-  readonly onReplaceNode: NodeReplaceObserver;
+  readonly onReplaceNode: StepNodeObserver;
   readonly projectForRead?: (value: DocumentValue) => DocumentValue;
 }): TransactionRunnerState {
   let curValue = params.beforeValue;
@@ -147,10 +171,8 @@ export function createTransactionHandle(params: {
     }
   };
 
-  const getList = (root?: string): readonly Descendant[] =>
-    root === undefined
-      ? curValue.children
-      : (readRootSafe(curValue.roots, root) ?? EMPTY_CHILDREN);
+  const getNode = (path: Path, root?: string): Descendant | null =>
+    getNodeAtDoc(curValue, path, root);
 
   const pushStep = (step: Step) => {
     assertOpen();
@@ -202,7 +224,7 @@ export function createTransactionHandle(params: {
     },
     deleteText: (path, offset, length, root) => {
       if (length <= 0) return;
-      const leaf = getNodeAt(getList(root), path);
+      const leaf = getNode(path, root);
       if (!leaf || !isTextNode(leaf)) {
         throw new Error(`deleteText expected text node at [${path.join(',')}]`);
       }
@@ -245,9 +267,8 @@ export function createTransactionHandle(params: {
       const idx = path.at(-1);
       if (idx === undefined || idx <= 0) return;
       const parentPath = path.slice(0, -1);
-      const list = getList(root);
-      const prevNode = getNodeAt(list, [...parentPath, idx - 1]);
-      const curNode = getNodeAt(list, path);
+      const prevNode = getNode([...parentPath, idx - 1], root);
+      const curNode = getNode(path, root);
       if (!prevNode || !curNode) return;
       if (isElementNode(curNode)) {
         const prevProps = copyOwnSafeProps(curNode, 'children');
@@ -261,7 +282,7 @@ export function createTransactionHandle(params: {
         });
         // Merge adjacent text leaves at the join boundary when marks match.
         if (position > 0) {
-          const mergedEl = getNodeAt(getList(root), [...parentPath, idx - 1]);
+          const mergedEl = getNode([...parentPath, idx - 1], root);
           if (mergedEl && isElementNode(mergedEl)) {
             const leftLeaf = mergedEl.children[position - 1];
             const rightLeaf = mergedEl.children[position];
@@ -319,13 +340,23 @@ export function createTransactionHandle(params: {
     pushStep,
     removeNodes: (path, index, count, root) => {
       if (count <= 0) return;
-      const list = getList(root);
-      const parentChildren =
-        path.length === 0
-          ? list
-          : (getNodeAt(list, path) as ElementNode | null)?.children;
-      if (!parentChildren) return;
-      const removed = parentChildren.slice(index, index + count);
+      let removed: Descendant[];
+      if (path.length === 0 && root === undefined) {
+        const chunks = getDocMainChunks(curValue);
+        const end = Math.min(chunks.length, index + count);
+        removed = [];
+        for (let i = Math.max(0, index); i < end; i += 1) {
+          const item = chunkedGet(chunks, i);
+          if (item) removed.push(item);
+        }
+      } else {
+        const parentChildren =
+          path.length === 0 && root !== undefined
+            ? readRootSafe(curValue.roots, root)
+            : (getNode(path, root) as ElementNode | null)?.children;
+        if (!parentChildren) return;
+        removed = parentChildren.slice(index, index + count);
+      }
       if (removed.length === 0) return;
       // Preserve live node refs inside removed so invertStep + applyStep restores NodeKeys on undo.
       pushStep({
@@ -338,7 +369,7 @@ export function createTransactionHandle(params: {
       });
     },
     setLeafMarks: (path, marks, root) => {
-      const leaf = getNodeAt(getList(root), path);
+      const leaf = getNode(path, root);
       if (!leaf || !isTextNode(leaf)) return;
       const prev: Record<string, unknown> = {};
       const next: Record<string, unknown> = {};
@@ -372,7 +403,7 @@ export function createTransactionHandle(params: {
       pushStep({ kind: 'setMeta', next, prev });
     },
     setNodeProps: (path, props, root) => {
-      const node = getNodeAt(getList(root), path);
+      const node = getNode(path, root);
       if (!node) return;
       const prev: Record<string, unknown> = {};
       const next: Record<string, unknown> = {};
@@ -415,15 +446,26 @@ export function createTransactionHandle(params: {
     setSelection: (selection) => {
       assertOpen();
       const prev = curSel;
-      const next = selection ? cloneValue(selection) : null;
+      const next = normalizeSelectionInput(selection);
       pushStep({ kind: 'setSelection', next, prev });
     },
     setStoredMarks: (marks) => {
       assertOpen();
       curStoredMarks = marks ? cloneValue(marks) : null;
     },
+    splitLeaf: (path, position, root) => {
+      const node = getNode(path, root);
+      if (!node || !isTextNode(node)) return;
+      pushStep({
+        kind: 'splitNode',
+        path,
+        position,
+        props: copyOwnSafeProps(node, 'text'),
+        ...(root !== undefined ? { root } : {}),
+      });
+    },
     splitNode: (path, position, props, root) => {
-      const node = getNodeAt(getList(root), path);
+      const node = getNode(path, root);
       if (!node) return;
       if (isTextNode(node)) {
         pushStep({
@@ -436,11 +478,17 @@ export function createTransactionHandle(params: {
         if (path.length >= 2) {
           const blockPath = path.slice(0, -1);
           const childIdx = (path.at(-1) ?? 0) + 1;
-          const blockNode = getNodeAt(getList(root), blockPath);
+          const blockNode = getNode(blockPath, root);
           const blockProps =
             blockNode && isElementNode(blockNode)
               ? copyOwnSafeProps(blockNode, 'children')
               : {};
+          if (
+            typeof blockProps.id === 'string' &&
+            (!props || !Object.hasOwn(props, 'id'))
+          ) {
+            blockProps.id = allocateSplitId(blockProps.id);
+          }
           if (props) Object.assign(blockProps, cloneValue(props));
           pushStep({
             kind: 'splitNode',
@@ -453,6 +501,12 @@ export function createTransactionHandle(params: {
         return;
       }
       const blockProps = copyOwnSafeProps(node, 'children');
+      if (
+        typeof blockProps.id === 'string' &&
+        (!props || !Object.hasOwn(props, 'id'))
+      ) {
+        blockProps.id = allocateSplitId(blockProps.id);
+      }
       if (props) Object.assign(blockProps, cloneValue(props));
       pushStep({
         kind: 'splitNode',

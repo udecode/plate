@@ -179,6 +179,10 @@ export interface Commit {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
   readonly docChanged: boolean;
+  readonly kitChanged?: {
+    readonly affectedNodeTypes: readonly string[];
+    readonly hasNewLeafSpecs?: boolean;
+  };
   readonly meta: CommitMeta;
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;

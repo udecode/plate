@@ -1,15 +1,70 @@
-import type { DecorationDriver } from './types';
+import type { DecorationDriver, HighlightHitResult } from './types';
+
+interface CSSHighlightLike {
+  priority?: number;
+}
 
 interface CSSHighlightRegistryLike {
   delete: (name: string) => void;
+  highlightsFromPoint?: (
+    x: number,
+    y: number
+  ) => ReadonlyArray<{
+    readonly highlight: unknown;
+    readonly ranges: readonly AbstractRange[];
+  }>;
   set: (name: string, highlight: unknown) => void;
+}
+
+interface HighlightOwnerEntry {
+  readonly priority: number;
+  readonly ranges: readonly StaticRange[];
 }
 
 // Multi-instance highlight coordination so destroying one editor never wipes another editor's ranges.
 const GLOBAL_HIGHLIGHT_OWNERS = new Map<
   string,
-  Map<symbol, readonly StaticRange[]>
+  Map<symbol, HighlightOwnerEntry>
 >();
+const REGISTERED_DOCS = new WeakSet<Document>();
+const HIGHLIGHT_NAME_BY_OBJ = new WeakMap<object, string>();
+
+const DEFAULT_HIGHLIGHT_CSS_PROPS = [
+  '--editor-highlight-search-bg',
+  '--editor-highlight-current-bg',
+  '--editor-highlight-selection-bg',
+  '--editor-highlight-comment-bg',
+] as const;
+
+function registerHighlightProperties(doc: Document): void {
+  if (REGISTERED_DOCS.has(doc)) return;
+  REGISTERED_DOCS.add(doc);
+  const css = (
+    doc.defaultView as {
+      CSS?: {
+        registerProperty?: (def: {
+          inherits: boolean;
+          initialValue: string;
+          name: string;
+          syntax: string;
+        }) => void;
+      };
+    } | null
+  )?.CSS;
+  if (typeof css?.registerProperty !== 'function') return;
+  for (const name of DEFAULT_HIGHLIGHT_CSS_PROPS) {
+    try {
+      css.registerProperty({
+        inherits: true,
+        initialValue: 'transparent',
+        name,
+        syntax: '<color>',
+      });
+    } catch {
+      // Already registered in this document
+    }
+  }
+}
 
 function getHighlightRegistry(): CSSHighlightRegistryLike | null {
   const css = (
@@ -19,11 +74,14 @@ function getHighlightRegistry(): CSSHighlightRegistryLike | null {
 }
 
 function getHighlightCtor():
-  | (new (...ranges: StaticRange[]) => unknown)
+  | (new (...ranges: StaticRange[]) => CSSHighlightLike)
   | null {
   return (
-    (globalThis as { Highlight?: new (...ranges: StaticRange[]) => unknown })
-      .Highlight ?? null
+    (
+      globalThis as {
+        Highlight?: new (...ranges: StaticRange[]) => CSSHighlightLike;
+      }
+    ).Highlight ?? null
   );
 }
 
@@ -39,24 +97,34 @@ function flushGlobalHighlightName(name: string): void {
   const HighlightCtor = getHighlightCtor();
   if (!HighlightCtor) return;
   const merged: StaticRange[] = [];
-  for (const ranges of owners.values()) {
-    for (const r of ranges) merged.push(r);
+  let maxPriority = 0;
+  for (const entry of owners.values()) {
+    if (entry.priority > maxPriority) maxPriority = entry.priority;
+    for (const r of entry.ranges) merged.push(r);
   }
   if (merged.length === 0) {
     GLOBAL_HIGHLIGHT_OWNERS.delete(name);
     reg.delete(name);
     return;
   }
-  reg.set(name, new HighlightCtor(...merged));
+  const hl = new HighlightCtor(...merged);
+  if (maxPriority !== 0) {
+    hl.priority = maxPriority;
+  }
+  if (typeof hl === 'object' && hl !== null) {
+    HIGHLIGHT_NAME_BY_OBJ.set(hl, name);
+  }
+  reg.set(name, hl);
 }
 
 /**
- * Lane 1: Paint-only decorations via CSS.highlights (StaticRange) with multi-editor
- * ownership coordination, zero DOM text-node splitting, and safe no-op fallback.
+ * Lane 1: Paint-only decorations via CSS.highlights (StaticRange) with CSS.registerProperty,
+ * Highlight.priority, native highlightsFromPoint hit-testing, and multi-editor isolation.
  */
 export function createHighlightDecorationDriver(): DecorationDriver {
   const ownerId = Symbol('platejs.vnext.highlight-owner');
   const activeNames = new Set<string>();
+  const localRangesByName = new Map<string, readonly StaticRange[]>();
 
   return {
     destroy: () => {
@@ -68,8 +136,61 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         }
       }
       activeNames.clear();
+      localRangesByName.clear();
+    },
+    highlightsAtPoint: (
+      x: number,
+      y: number
+    ): readonly HighlightHitResult[] => {
+      const reg = getHighlightRegistry();
+      if (reg && typeof reg.highlightsFromPoint === 'function') {
+        const hits = reg.highlightsFromPoint(x, y);
+        const out: HighlightHitResult[] = [];
+        for (const hit of hits) {
+          const name =
+            typeof hit.highlight === 'object' && hit.highlight !== null
+              ? HIGHLIGHT_NAME_BY_OBJ.get(hit.highlight)
+              : undefined;
+          if (!name || !activeNames.has(name)) continue;
+          for (const range of hit.ranges) {
+            out.push({ name, range });
+          }
+        }
+        return out;
+      }
+      // Rect fallback for browsers without CSS.highlights.highlightsFromPoint
+      const out: HighlightHitResult[] = [];
+      for (const [name, ranges] of localRangesByName) {
+        for (const sr of ranges) {
+          const doc = sr.startContainer.ownerDocument;
+          if (!doc) continue;
+          const live = doc.createRange();
+          try {
+            live.setStart(sr.startContainer, sr.startOffset);
+            live.setEnd(sr.endContainer, sr.endOffset);
+            const rects = live.getClientRects?.();
+            if (rects) {
+              for (const rc of rects) {
+                if (
+                  x >= rc.left &&
+                  x <= rc.right &&
+                  y >= rc.top &&
+                  y <= rc.bottom
+                ) {
+                  out.push({ name, range: sr });
+                  break;
+                }
+              }
+            }
+          } catch {
+            // Skip disconnected range
+          }
+        }
+      }
+      return out;
     },
     sync: (editable, ranges, toDOMPoint) => {
+      registerHighlightProperties(editable.ownerDocument);
       const reg = getHighlightRegistry();
       const HighlightCtor = getHighlightCtor();
       const StaticRangeCtor = (
@@ -93,7 +214,10 @@ export function createHighlightDecorationDriver(): DecorationDriver {
         return;
       }
 
-      const byName = new Map<string, StaticRange[]>();
+      const byName = new Map<
+        string,
+        { priority: number; ranges: StaticRange[] }
+      >();
       for (const r of ranges) {
         const aDom = toDOMPoint(r.anchor);
         const bDom = toDOMPoint(r.focus);
@@ -118,9 +242,14 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           startContainer: start[0],
           startOffset: start[1],
         });
-        const list = byName.get(r.name) ?? [];
-        list.push(sr);
-        byName.set(r.name, list);
+        let group = byName.get(r.name);
+        if (!group) {
+          group = { priority: r.priority ?? 0, ranges: [] };
+          byName.set(r.name, group);
+        } else if ((r.priority ?? 0) > group.priority) {
+          group.priority = r.priority ?? 0;
+        }
+        group.ranges.push(sr);
       }
 
       for (const prevName of activeNames) {
@@ -129,16 +258,18 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           owners?.delete(ownerId);
           flushGlobalHighlightName(prevName);
           activeNames.delete(prevName);
+          localRangesByName.delete(prevName);
         }
       }
 
-      for (const [name, list] of byName) {
+      for (const [name, group] of byName) {
         let owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
         if (!owners) {
           owners = new Map();
           GLOBAL_HIGHLIGHT_OWNERS.set(name, owners);
         }
-        owners.set(ownerId, list);
+        owners.set(ownerId, group);
+        localRangesByName.set(name, group.ranges);
         flushGlobalHighlightName(name);
         activeNames.add(name);
       }

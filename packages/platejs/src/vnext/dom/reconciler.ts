@@ -1,323 +1,161 @@
 import {
+  type ChunkedList,
+  chunkedGet,
   type Commit,
   type CompiledSchema,
   type Descendant,
+  diffChunkedLists,
   type Editor,
   type ElementNode,
-  getNodeAt,
   isElementNode,
   isTextNode,
   type NodeKey,
   type Path,
-  pathEquals,
   type Point,
-  type Step,
+  renderLeafToHtml,
+  type TextNode,
 } from '../core';
-import { createBlockElementFromHtml, renderNodeHtml } from './html-render';
+import {
+  createBlockElementFromHtml,
+  defaultElementSpec,
+  hydrateNewBlockElement,
+  renderNodesBatchHtml,
+} from './html-render';
 import { getSelectionForEditable } from './selection-writes';
 import {
   type DOMSpec,
+  type DOMSyncTrack,
   type EditorDomElement,
   type MountedBlockSlotView,
   SLOT_DIRTY_ALL,
-  SLOT_DIRTY_TEXT,
+  type SlotPinReason,
   type WidgetHoleHooks,
   type WidgetHoleInfo,
 } from './types';
 
-function rewriteBlockIndexInWidgetPaths(
-  blockEl: HTMLElement,
-  nextBlockIdx: number
-): void {
-  const rewrite = (el: HTMLElement) => {
-    const raw = el.getAttribute('data-widget-path');
-    if (raw) {
-      const parts = raw.split(',');
-      if (parts.length > 0) {
-        parts[0] = String(nextBlockIdx);
-        el.setAttribute('data-widget-path', parts.join(','));
-      }
-    }
-  };
-  rewrite(blockEl);
-  const walk = (el: HTMLElement) => {
-    for (const child of el.children as unknown as Iterable<HTMLElement>) {
-      if (child.hasAttribute('data-widget-portal')) {
-        continue;
-      }
-      rewrite(child);
-      if (child.hasAttribute('data-foreign-surface')) {
-        continue;
-      }
-      walk(child);
-    }
-  };
-  walk(blockEl);
-}
-
-function preserveWidgetPortals(
-  existing: HTMLElement,
-  nextEl: HTMLElement
-): void {
-  const existingPortals = new Map<string, HTMLElement>();
-  const collect = (root: HTMLElement) => {
-    const key = root.getAttribute('data-widget-key');
-    if (key) {
-      for (const sub of root.children as unknown as Iterable<HTMLElement>) {
-        if (sub.getAttribute('data-widget-portal') === 'true') {
-          existingPortals.set(key, sub);
-          break;
-        }
-      }
-    }
-    for (const child of root.children as unknown as Iterable<HTMLElement>) {
-      if (child.getAttribute('data-widget-portal') === 'true') continue;
-      collect(child);
-    }
-  };
-  collect(existing);
-  if (existingPortals.size === 0) return;
-  const restore = (root: HTMLElement) => {
-    const key = root.getAttribute('data-widget-key');
-    if (key) {
-      const saved = existingPortals.get(key);
-      if (saved) {
-        for (const sub of root.children as unknown as Iterable<HTMLElement>) {
-          if (sub.getAttribute('data-widget-portal') === 'true') {
-            sub.replaceWith(saved);
-            break;
-          }
-        }
-      }
-    }
-    for (const child of root.children as unknown as Iterable<HTMLElement>) {
-      if (child.getAttribute('data-widget-portal') === 'true') continue;
-      restore(child);
-    }
-  };
-  restore(nextEl);
-}
-
-export function createLinearSlotView(
-  editable: HTMLElement,
-  domSpec?: DOMSpec,
-  widgetHooks?: WidgetHoleHooks,
-  schema?: CompiledSchema | (() => CompiledSchema)
-): MountedBlockSlotView {
-  const getSchema = (): CompiledSchema | undefined =>
-    typeof schema === 'function' ? schema() : schema;
-  const doc = editable.ownerDocument;
-  let blockEls: EditorDomElement[] | null = null;
-  let mountedCount = 0;
-  let mountedChildren: readonly Descendant[] = [];
-  let mountedResolveKey: ((node: Descendant) => NodeKey) | undefined;
-
-  const hydrateBlockEl = (
-    el: EditorDomElement,
-    index: number
-  ): EditorDomElement => {
-    if (el.__edBlockIdx !== index) {
-      el.__edBlockIdx = index;
-      const node = el.__edNode ?? mountedChildren[index];
-      if (node) {
-        el.__edNode = node;
-        if (mountedResolveKey && el.__edKey === undefined) {
-          el.__edKey = mountedResolveKey(node);
-        }
-        if (
-          el.__edTextNode === undefined &&
-          isElementNode(node) &&
-          node.children.length === 1 &&
-          isTextNode(node.children[0]) &&
-          el.childNodes.length === 1 &&
-          el.firstChild?.nodeType === 3
-        ) {
-          el.__edTextNode = el.firstChild as globalThis.Text;
-        }
-      }
-    }
-    return el;
-  };
-
-  const ensureBlockEls = (): EditorDomElement[] => {
-    if (blockEls !== null) return blockEls;
-    const domKids = editable.children;
-    const next: EditorDomElement[] = new Array(domKids.length);
-    for (let i = 0; i < domKids.length; i += 1) {
-      next[i] = hydrateBlockEl(domKids[i] as EditorDomElement, i);
-    }
-    blockEls = next;
-    return next;
-  };
-
-  const mountAll = (
-    children: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey
-  ) => {
-    const parts: string[] = new Array(children.length);
-    const sharedPath: number[] = [0];
-    const activeWidgetHooks =
-      widgetHooks && (!widgetHooks.hasWidgets || widgetHooks.hasWidgets())
-        ? widgetHooks
-        : undefined;
-    const hasCustom = Boolean(
-      domSpec?.element || domSpec?.leaf || activeWidgetHooks?.isWidgetElement
-    );
-    for (let i = 0; i < children.length; i += 1) {
-      sharedPath[0] = i;
-      parts[i] = renderNodeHtml(
-        children[i],
-        hasCustom ? [i] : sharedPath,
-        domSpec,
-        activeWidgetHooks,
-        resolveKey,
-        getSchema()
-      );
-    }
-    editable.innerHTML = parts.join('');
-    mountedChildren = children;
-    mountedResolveKey = resolveKey;
-    mountedCount = children.length;
-    blockEls = null;
-  };
-
-  const patchBlock = (
-    index: number,
-    node: Descendant,
-    _dirtyFlags = SLOT_DIRTY_ALL,
-    resolveKey?: (node: Descendant) => NodeKey
-  ) => {
-    const existing = blockEls
-      ? blockEls[index]
-      : (editable.children[index] as EditorDomElement | undefined);
-    const nextEl = createBlockElementFromHtml(
-      doc,
-      node,
-      index,
-      domSpec,
-      widgetHooks,
-      resolveKey,
-      getSchema()
-    );
-    if (existing && existing.parentNode === editable) {
-      preserveWidgetPortals(existing, nextEl);
-      existing.replaceWith(nextEl);
-    } else {
-      editable.appendChild(nextEl);
-      mountedCount = editable.children.length;
-    }
-    if (blockEls) {
-      blockEls[index] = nextEl;
-    }
-  };
-
-  const hasActiveWidgets = (): boolean =>
-    Boolean(
-      widgetHooks && (!widgetHooks.hasWidgets || widgetHooks.hasWidgets())
-    );
-
-  const spliceBlocks = (
-    index: number,
-    deleteCount: number,
-    inserted: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey
-  ) => {
-    const needWidgetRewrite = hasActiveWidgets();
-    if (blockEls === null && !needWidgetRewrite) {
-      for (let i = 0; i < deleteCount; i += 1) {
-        const el = editable.children[index];
-        if (el) el.remove();
-      }
-      const refNode = editable.children[index] ?? null;
-      for (let i = 0; i < inserted.length; i += 1) {
-        const el = createBlockElementFromHtml(
-          doc,
-          inserted[i],
-          index + i,
-          domSpec,
-          undefined,
-          resolveKey,
-          getSchema()
-        );
-        if (refNode) {
-          refNode.before(el);
-        } else {
-          editable.appendChild(el);
-        }
-      }
-      mountedCount = editable.children.length;
-      if (deleteCount !== inserted.length) {
-        mountedChildren = [];
-      }
-      return;
-    }
-    const list = ensureBlockEls();
-    for (let i = 0; i < deleteCount; i += 1) {
-      const el = list[index + i];
-      if (el && el.parentNode === editable) {
-        el.remove();
-      }
-    }
-    const refNode = list[index + deleteCount] ?? null;
-    const insertedEls: EditorDomElement[] = [];
-    for (let i = 0; i < inserted.length; i += 1) {
-      const el = createBlockElementFromHtml(
-        doc,
-        inserted[i],
-        index + i,
-        domSpec,
-        needWidgetRewrite ? widgetHooks : undefined,
-        resolveKey,
-        getSchema()
-      );
-      if (refNode) {
-        refNode.before(el);
-      } else {
-        editable.appendChild(el);
-      }
-      insertedEls.push(el);
-    }
-    list.splice(index, deleteCount, ...insertedEls);
-    mountedCount = list.length;
-    if (needWidgetRewrite) {
-      for (let i = index + insertedEls.length; i < list.length; i += 1) {
-        list[i].__edBlockIdx = i;
-        rewriteBlockIndexInWidgetPaths(list[i], i);
-      }
-    } else {
-      for (let i = index + insertedEls.length; i < list.length; i += 1) {
-        list[i].__edBlockIdx = i;
-      }
-    }
-  };
-
-  return {
-    destroy: () => {
-      blockEls = [];
-      mountedChildren = [];
-      mountedCount = 0;
-    },
-    getBlockElement: (index) => {
-      if (blockEls !== null) return blockEls[index] ?? null;
-      const el = editable.children[index] as EditorDomElement | undefined;
-      return el ? hydrateBlockEl(el, index) : null;
-    },
-    getMountedCount: () => (blockEls !== null ? blockEls.length : mountedCount),
-    getTotalCount: () => (blockEls !== null ? blockEls.length : mountedCount),
-    isVirtualized: false,
-    mountAll,
-    patchBlock,
-    spliceBlocks,
-  };
-}
-
 function getContentContainer(el: HTMLElement): HTMLElement {
+  let portalEl: HTMLElement | null = null;
   for (const child of el.children as unknown as Iterable<HTMLElement>) {
     if (child.getAttribute('data-widget-content') === 'true') {
       return child;
     }
+    if (!portalEl && child.getAttribute('data-widget-portal') === 'true') {
+      portalEl = child;
+    }
+  }
+  if (portalEl) {
+    const reparented = findReparentedContent(portalEl);
+    if (reparented) return reparented;
+  }
+  if (el.tagName === 'TABLE') {
+    for (const child of el.children as unknown as Iterable<HTMLElement>) {
+      if (
+        (child.tagName === 'TBODY' ||
+          child.tagName === 'THEAD' ||
+          child.tagName === 'TFOOT') &&
+        !child.hasAttribute('data-editor-node')
+      ) {
+        return child;
+      }
+    }
   }
   return el;
+}
+
+function isPlainTextLeaf(leaf: TextNode): boolean {
+  for (const k in leaf) {
+    if (k !== 'text' && Object.hasOwn(leaf, k)) {
+      const v = leaf[k];
+      if (v !== undefined && v !== false) return false;
+    }
+  }
+  return true;
+}
+
+function sameBlockProps(a: ElementNode, b: ElementNode): boolean {
+  if (a.type !== b.type) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (k === 'children') continue;
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  return true;
+}
+
+function computeTextDiff(
+  prev: string,
+  next: string
+): {
+  readonly insert: string;
+  readonly prefix: number;
+  readonly remLen: number;
+} {
+  let prefix = 0;
+  const minLen = Math.min(prev.length, next.length);
+  while (
+    prefix < minLen &&
+    prev.charCodeAt(prefix) === next.charCodeAt(prefix)
+  ) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  const maxSuffix = minLen - prefix;
+  while (
+    suffix < maxSuffix &&
+    prev.charCodeAt(prev.length - 1 - suffix) ===
+      next.charCodeAt(next.length - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+  return {
+    insert: next.slice(prefix, next.length - suffix),
+    prefix,
+    remLen: prev.length - prefix - suffix,
+  };
+}
+
+function patchTextNodeMinimal(
+  tn: globalThis.Text,
+  nextText: string,
+  domEl: EditorDomElement,
+  track?: DOMSyncTrack
+): void {
+  const cur = tn.data;
+  if (cur === nextText) return;
+  const { insert, prefix, remLen } = computeTextDiff(cur, nextText);
+  // Live-range-preserving prefix insert advances Blink caret in C++ without setBaseAndExtent()
+  if (
+    prefix === 0 &&
+    remLen === 0 &&
+    insert.length > 0 &&
+    tn.parentNode &&
+    tn.previousSibling?.nodeType !== 3 &&
+    tn.nextSibling?.nodeType !== 3
+  ) {
+    const domSel = getSelectionForEditable(domEl);
+    if (
+      domSel &&
+      domSel.isCollapsed &&
+      domSel.anchorNode === tn &&
+      domSel.anchorOffset === 0
+    ) {
+      const parent = tn.parentNode;
+      const prefixNode = domEl.ownerDocument.createTextNode(insert);
+      tn.before(prefixNode);
+      parent.normalize();
+      if (prefixNode.isConnected && prefixNode.data === nextText) {
+        if (parent === domEl && parent.childNodes.length === 1) {
+          domEl.__edTextNode = prefixNode;
+        }
+        return;
+      }
+    }
+  }
+  tn.replaceData(prefix, remLen, insert);
+  if (tn.data !== nextText) tn.data = nextText;
+  if (track && track.node === tn) track.written = true;
 }
 
 function findDirectChildElementAtOrdinal(
@@ -325,31 +163,14 @@ function findDirectChildElementAtOrdinal(
   ordinal: number
 ): HTMLElement | null {
   let seen = 0;
-  const scan = (parent: HTMLElement): HTMLElement | null => {
-    for (const child of parent.children as unknown as Iterable<HTMLElement>) {
-      if (child.hasAttribute('data-widget-portal')) {
-        continue;
-      }
-      // HTML5 auto-wraps <tr> inside implicit <tbody>/<thead>/<tfoot> under <table>
-      if (
-        parent.tagName === 'TABLE' &&
-        (child.tagName === 'TBODY' ||
-          child.tagName === 'THEAD' ||
-          child.tagName === 'TFOOT') &&
-        !child.hasAttribute('data-editor-node')
-      ) {
-        const hit = scan(child);
-        if (hit) return hit;
-        continue;
-      }
-      if (child.getAttribute('data-editor-node') === 'element') {
-        if (seen === ordinal) return child;
-        seen += 1;
-      }
+  for (const child of container.children as unknown as Iterable<HTMLElement>) {
+    if (child.hasAttribute('data-widget-portal')) continue;
+    if (child.getAttribute('data-editor-node') === 'element') {
+      if (seen === ordinal) return child;
+      seen += 1;
     }
-    return null;
-  };
-  return scan(container);
+  }
+  return null;
 }
 
 function collectOwnLeafTextNodes(container: HTMLElement): globalThis.Text[] {
@@ -368,18 +189,14 @@ function collectOwnLeafTextNodes(container: HTMLElement): globalThis.Text[] {
       ) {
         return;
       }
-      for (const child of n.childNodes) {
-        walk(child);
-      }
+      for (const child of n.childNodes) walk(child);
     }
   };
-  for (const child of container.childNodes) {
-    walk(child);
-  }
+  for (const child of container.childNodes) walk(child);
   return out;
 }
 
-// Resolves a leaf DOM Text node structurally along leafPathInBlock (never flat-indexing across nested blocks).
+/** Resolves a leaf DOM Text node structurally along leafPathInBlock. */
 export function resolveLeafTextNode(
   blockEl: EditorDomElement,
   leafPathInBlock: Path,
@@ -397,7 +214,6 @@ export function resolveLeafTextNode(
   let curDom: HTMLElement = blockEl;
   let curModel: Descendant | undefined = blockModel ?? blockEl.__edNode;
 
-  // Descend through nested ElementNode ancestors along leafPathInBlock[0 .. len-2].
   for (let d = 0; d < leafPathInBlock.length - 1; d += 1) {
     const childIdx = leafPathInBlock[d];
     const container = getContentContainer(curDom);
@@ -430,9 +246,7 @@ export function resolveLeafTextNode(
     let textOrdinal = 0;
     for (let i = 0; i < leafIdx && i < curModel.children.length; i += 1) {
       const sibling = curModel.children[i];
-      if (isTextNode(sibling) && sibling.text.length > 0) {
-        textOrdinal += 1;
-      }
+      if (isTextNode(sibling) && sibling.text.length > 0) textOrdinal += 1;
     }
     return ownTextNodes[textOrdinal] ?? null;
   }
@@ -443,19 +257,23 @@ export function resolveLeafTextNode(
 export function toDOMPoint(
   slotView: MountedBlockSlotView,
   point: Point,
-  children?: readonly Descendant[]
+  children?: readonly Descendant[] | null,
+  getBlock?: (index: number) => Descendant | null
 ): readonly [Node, number] | null {
   if (point.path.length === 0) return null;
-  const blockEl = slotView.getBlockElement(point.path[0]);
+  const blockIdx = point.path[0];
+  const blockEl = slotView.getBlockElement(blockIdx);
   if (!blockEl) return null;
   const relPath = point.path.slice(1);
-  const tn = resolveLeafTextNode(blockEl, relPath, children?.[point.path[0]]);
+  const blockModel = getBlock
+    ? (getBlock(blockIdx) ?? undefined)
+    : children?.[blockIdx];
+  const tn = resolveLeafTextNode(blockEl, relPath, blockModel);
   if (tn) {
     return [tn, Math.min(point.offset, tn.data.length)];
   }
-  // Walk down to the deepest enclosing element so empty nested blocks/links don't snap to outer blockEl
   let curDom: HTMLElement = blockEl;
-  let curModel: Descendant | undefined = children?.[point.path[0]];
+  let curModel: Descendant | undefined = blockModel;
   for (let depth = 0; depth < relPath.length - 1; depth += 1) {
     const childIdx = relPath[depth];
     const container = getContentContainer(curDom);
@@ -476,599 +294,1305 @@ export function toDOMPoint(
   return [finalContainer, finalContainer.childNodes.length];
 }
 
-// Scans arbitrary-depth widget holes while stopping at nested [data-widget-portal] and [data-foreign-surface].
-export function collectWidgetHoles(
-  editable: HTMLElement,
-  children: readonly Descendant[]
-): Map<NodeKey, WidgetHoleInfo> {
-  const holes = new Map<NodeKey, WidgetHoleInfo>();
+function findReparentedContent(parent: HTMLElement): HTMLElement | null {
+  for (const sub of parent.children as unknown as Iterable<HTMLElement>) {
+    if (sub.hasAttribute('data-widget-key')) continue;
+    if (sub.getAttribute('data-widget-content') === 'true') return sub;
+    const nested = findReparentedContent(sub);
+    if (nested) return nested;
+  }
+  return null;
+}
 
-  const walk = (rootEl: HTMLElement) => {
-    for (const child of rootEl.children as unknown as Iterable<HTMLElement>) {
-      if (child.hasAttribute('data-widget-portal')) {
-        continue;
-      }
-      const rawKey = child.getAttribute('data-widget-key');
-      const rawPath = child.getAttribute('data-widget-path');
-      if (rawKey && rawPath) {
+function extractWidgetContainers(widgetEl: HTMLElement): {
+  readonly contentDOM: HTMLElement | null;
+  readonly portalEl: HTMLElement;
+} {
+  let portalEl: HTMLElement | null = null;
+  let contentDOM: HTMLElement | null = null;
+  for (const sub of widgetEl.children as unknown as Iterable<HTMLElement>) {
+    if (!portalEl && sub.getAttribute('data-widget-portal') === 'true') {
+      portalEl = sub;
+    } else if (
+      !contentDOM &&
+      sub.getAttribute('data-widget-content') === 'true'
+    ) {
+      contentDOM = sub;
+    }
+  }
+  if (!contentDOM && portalEl) {
+    contentDOM = findReparentedContent(portalEl);
+  }
+  return { contentDOM, portalEl: portalEl ?? widgetEl };
+}
+
+function findElementByKeyInTree(
+  node: Descendant,
+  targetKey: NodeKey,
+  resolveKey: (n: Descendant) => NodeKey
+): ElementNode | null {
+  if (!isElementNode(node)) return null;
+  if (resolveKey(node) === targetKey) return node;
+  for (const child of node.children) {
+    const found = findElementByKeyInTree(child, targetKey, resolveKey);
+    if (found) return found;
+  }
+  return null;
+}
+
+function createLeafDomNode(
+  doc: Document,
+  leaf: TextNode,
+  domSpec?: DOMSpec,
+  emitEmptyBr = false,
+  forceLeafSpan = false
+): Node | null {
+  if (
+    leaf.text.length === 0 &&
+    !emitEmptyBr &&
+    isPlainTextLeaf(leaf) &&
+    !domSpec?.leaf
+  ) {
+    return null;
+  }
+  if (isPlainTextLeaf(leaf) && !domSpec?.leaf && !forceLeafSpan) {
+    if (leaf.text.length === 0) {
+      const br = doc.createElement('br');
+      br.setAttribute('data-editor-br', 'true');
+      return br;
+    }
+    return doc.createTextNode(leaf.text);
+  }
+  const tpl = doc.createElement('span');
+  tpl.innerHTML = renderLeafToHtml(leaf, [], {
+    domSpec,
+    emitEmptyBr,
+    forceLeafSpan,
+    includeEditorAttrs: true,
+  });
+  return tpl.firstChild;
+}
+
+function leafMatchesSimpleDom(
+  domNode: Node,
+  leaf: TextNode,
+  domSpec?: DOMSpec
+): boolean {
+  if (domSpec?.leaf) return false;
+  if (isPlainTextLeaf(leaf)) {
+    return domNode.nodeType === 3 && leaf.text.length > 0;
+  }
+  // Single standard mark tag (bold/italic/underline/strikethrough/code/highlight)
+  if (domNode.nodeType !== 1) return false;
+  const el = domNode as HTMLElement;
+  if (el.childNodes.length !== 1 || el.firstChild?.nodeType !== 3) return false;
+  let markCount = 0;
+  let expectedTag = '';
+  for (const k in leaf) {
+    if (k === 'text' || !Object.hasOwn(leaf, k)) continue;
+    const v = leaf[k];
+    if (v === undefined || v === false) continue;
+    markCount += 1;
+    if (markCount > 1) return false;
+    if (k === 'bold' && v === true) expectedTag = 'STRONG';
+    else if (k === 'italic' && v === true) expectedTag = 'EM';
+    else if (k === 'underline' && v === true) expectedTag = 'U';
+    else if (k === 'strikethrough' && v === true) expectedTag = 'S';
+    else if (k === 'code' && v === true) expectedTag = 'CODE';
+    else if (k === 'highlight' && v === true) expectedTag = 'MARK';
+    else return false;
+  }
+  return markCount === 1 && el.tagName === expectedTag;
+}
+
+function patchInlineLeavesInPlace(
+  doc: Document,
+  container: HTMLElement,
+  leaves: readonly TextNode[],
+  domSpec?: DOMSpec,
+  track?: DOMSyncTrack
+): void {
+  const soleChild = leaves.length === 1;
+  const emitted: Array<{
+    readonly forceSpan: boolean;
+    readonly leaf: TextNode;
+  }> = [];
+  for (const leaf of leaves) {
+    if (
+      leaf.text.length === 0 &&
+      !soleChild &&
+      isPlainTextLeaf(leaf) &&
+      !domSpec?.leaf
+    ) {
+      continue;
+    }
+    const prevEntry = emitted.at(-1);
+    const prevWasPlainText =
+      prevEntry !== undefined &&
+      isPlainTextLeaf(prevEntry.leaf) &&
+      !domSpec?.leaf;
+    emitted.push({
+      forceSpan: prevWasPlainText && isPlainTextLeaf(leaf),
+      leaf,
+    });
+  }
+
+  const domKids = Array.from(container.childNodes);
+  let start = 0;
+  let oldEnd = domKids.length;
+  let newEnd = emitted.length;
+
+  // Match reusable prefix DOM nodes (Reused.DOM)
+  while (
+    start < oldEnd &&
+    start < newEnd &&
+    !emitted[start].forceSpan &&
+    leafMatchesSimpleDom(domKids[start], emitted[start].leaf, domSpec)
+  ) {
+    const domNode = domKids[start];
+    const tn =
+      domNode.nodeType === 3
+        ? (domNode as globalThis.Text)
+        : (domNode.firstChild as globalThis.Text);
+    if (tn.data !== emitted[start].leaf.text) {
+      const { insert, prefix, remLen } = computeTextDiff(
+        tn.data,
+        emitted[start].leaf.text
+      );
+      tn.replaceData(prefix, remLen, insert);
+      if (track && track.node === tn) track.written = true;
+    }
+    start += 1;
+  }
+
+  // Match reusable suffix DOM nodes (Reused.DOM)
+  while (
+    oldEnd > start &&
+    newEnd > start &&
+    !emitted[newEnd - 1].forceSpan &&
+    leafMatchesSimpleDom(domKids[oldEnd - 1], emitted[newEnd - 1].leaf, domSpec)
+  ) {
+    const domNode = domKids[oldEnd - 1];
+    const tn =
+      domNode.nodeType === 3
+        ? (domNode as globalThis.Text)
+        : (domNode.firstChild as globalThis.Text);
+    if (tn.data !== emitted[newEnd - 1].leaf.text) {
+      const { insert, prefix, remLen } = computeTextDiff(
+        tn.data,
+        emitted[newEnd - 1].leaf.text
+      );
+      tn.replaceData(prefix, remLen, insert);
+      if (track && track.node === tn) track.written = true;
+    }
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+
+  // Replace only the unmatched middle slice
+  const refNode = oldEnd < domKids.length ? domKids[oldEnd] : null;
+  for (let i = start; i < oldEnd; i += 1) {
+    if (track && track.node && domKids[i].contains(track.node)) {
+      track.written = true;
+    }
+    domKids[i].remove();
+  }
+  for (let i = start; i < newEnd; i += 1) {
+    const created = createLeafDomNode(
+      doc,
+      emitted[i].leaf,
+      domSpec,
+      soleChild,
+      emitted[i].forceSpan
+    );
+    if (created) {
+      if (refNode) refNode.before(created);
+      else container.append(created);
+      if (track) track.written = true;
+    }
+  }
+}
+
+function subtreeContainsAnyType(
+  node: Descendant,
+  types: ReadonlySet<string>
+): boolean {
+  if (!isElementNode(node)) return false;
+  if (types.has(node.type)) return true;
+  for (const child of node.children) {
+    if (subtreeContainsAnyType(child, types)) return true;
+  }
+  return false;
+}
+
+/**
+ * Unified O(changed-path) NodeKey structural-sharing tree-diff reconciler.
+ * Replaces the 7 fragile step-shape lanes with one deterministic tree diff,
+ * in-place mark/text patching (Reused.DOM), contiguous insertAdjacentHTML batching,
+ * incremental holeAdded/holeRemoved tracking, and zero O(N) block-index rewrites.
+ */
+export function createLinearSlotView(
+  editable: HTMLElement,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  schema?: CompiledSchema | (() => CompiledSchema)
+): MountedBlockSlotView {
+  const getSchema = (): CompiledSchema | undefined =>
+    typeof schema === 'function' ? schema() : schema;
+  const doc = editable.ownerDocument;
+  const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
+  const portalCache = new Map<NodeKey, HTMLElement>();
+  const pinMasks = new Map<number, number>();
+  let mountedCount = 0;
+  let prevChildren: readonly Descendant[] = [];
+  let prevChunks: ChunkedList<Descendant> | null = null;
+  let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
+
+  const hasActiveWidgets = (): boolean => {
+    if (!widgetHooks) return false;
+    if (widgetHooks.hasWidgets) return widgetHooks.hasWidgets();
+    const wt = widgetHooks.widgetTypes?.();
+    if (wt) return wt.size > 0;
+    return Boolean(widgetHooks.isWidgetElement);
+  };
+
+  const getPrevBlock = (idx: number): Descendant | undefined =>
+    prevChunks ? chunkedGet(prevChunks, idx) : prevChildren[idx];
+
+  let holesDirtyInPass = false;
+
+  const markHolesChanged = (changed: boolean): boolean => {
+    if (changed) holesDirtyInPass = true;
+    return changed;
+  };
+
+  const emitHolesSynced = () => {
+    holesDirtyInPass = false;
+    widgetHooks?.onSyncHoles?.(activeHoles);
+  };
+
+  const registerHolesInSubtree = (
+    rootEl: HTMLElement,
+    modelNode: Descendant,
+    resolveKey?: (n: Descendant) => NodeKey
+  ): boolean => {
+    if (!hasActiveWidgets() || !resolveKey) return false;
+    let changed = false;
+    const visit = (el: HTMLElement) => {
+      const rawKey = el.getAttribute('data-widget-key');
+      if (rawKey) {
         const key = Number(rawKey) as NodeKey;
-        const path = rawPath
-          .split(',')
-          .filter((s) => s.length > 0)
-          .map(Number);
-        const node = getNodeAt(children, path);
-        if (node && isElementNode(node)) {
-          let portalEl: HTMLElement | null = null;
-          let contentEl: HTMLElement | null = null;
-          for (const sub of child.children as unknown as Iterable<HTMLElement>) {
-            if (
-              !portalEl &&
-              sub.getAttribute('data-widget-portal') === 'true'
-            ) {
-              portalEl = sub;
-            } else if (
-              !contentEl &&
-              sub.getAttribute('data-widget-content') === 'true'
-            ) {
-              contentEl = sub;
+        const foundNode = findElementByKeyInTree(modelNode, key, resolveKey);
+        if (foundNode) {
+          const { contentDOM, portalEl } = extractWidgetContainers(el);
+          // Reuse preserved portal container across patches/moves when available
+          const cachedPortal = portalCache.get(key);
+          let container = portalEl;
+          if (cachedPortal && cachedPortal !== portalEl && portalEl !== el) {
+            portalEl.replaceWith(cachedPortal);
+            container = cachedPortal;
+          } else {
+            portalCache.set(key, container);
+          }
+          const prev = activeHoles.get(key);
+          const hole: WidgetHoleInfo = {
+            container,
+            contentDOM,
+            key,
+            node: foundNode,
+          };
+          if (!prev) {
+            activeHoles.set(key, hole);
+            widgetHooks?.onHoleAdded?.(hole);
+            changed = true;
+          } else if (
+            prev.container !== hole.container ||
+            prev.contentDOM !== hole.contentDOM ||
+            prev.node !== hole.node
+          ) {
+            activeHoles.set(key, hole);
+            widgetHooks?.onHoleUpdated?.(hole);
+            changed = true;
+          }
+          if (contentDOM && !el.hasAttribute('data-foreign-surface')) {
+            for (const ch of contentDOM.children as unknown as Iterable<HTMLElement>) {
+              visit(ch);
             }
           }
-          if (!contentEl && portalEl) {
-            const findReparentedContent = (
-              parent: HTMLElement
-            ): HTMLElement | null => {
-              for (const sub of parent.children as unknown as Iterable<HTMLElement>) {
-                if (sub.hasAttribute('data-widget-key')) continue;
-                if (sub.getAttribute('data-widget-content') === 'true') {
-                  return sub;
-                }
-                const nested = findReparentedContent(sub);
-                if (nested) return nested;
-              }
-              return null;
-            };
-            contentEl = findReparentedContent(portalEl);
-          }
-          holes.set(key, {
-            container: portalEl ?? child,
-            contentDOM: contentEl,
-            key,
-            node,
-            path,
-          });
-          if (contentEl && !child.hasAttribute('data-foreign-surface')) {
-            walk(contentEl);
-          }
-          continue;
+          return;
         }
       }
-      if (child.hasAttribute('data-foreign-surface')) {
-        continue;
+      if (
+        el.hasAttribute('data-widget-portal') ||
+        el.hasAttribute('data-foreign-surface')
+      ) {
+        return;
       }
-      walk(child);
-    }
+      for (const ch of el.children as unknown as Iterable<HTMLElement>) {
+        visit(ch);
+      }
+    };
+    visit(rootEl);
+    return markHolesChanged(changed);
   };
 
-  walk(editable);
-  return holes;
-}
-
-function sameTrailingChildren(
-  nextNode: ElementNode,
-  prevNode: Descendant | undefined
-): boolean {
-  if (!prevNode || !isElementNode(prevNode)) return false;
-  if (nextNode.children.length !== prevNode.children.length) return false;
-  for (let i = 1; i < nextNode.children.length; i += 1) {
-    if (nextNode.children[i] !== prevNode.children[i]) return false;
-  }
-  return true;
-}
-
-function tryFastTextSplice(
-  slotView: MountedBlockSlotView,
-  step: Extract<Step, { kind: 'spliceText' }>,
-  children: readonly Descendant[],
-  nextSel?: Commit['selectionAfter']
-): boolean {
-  if (step.path.length < 2) return false;
-  const blockIdx = step.path[0];
-  const blockEl = slotView.getBlockElement(blockIdx);
-  if (!blockEl) return false;
-  const modelLeaf = getNodeAt(children, step.path);
-  if (!modelLeaf || !isTextNode(modelLeaf)) return false;
-  if (modelLeaf.text.length === 0) return false;
-
-  // Resolve against the OLD model before updating blockEl.__edNode so empty/non-empty transitions don't misindex.
-  const tn = resolveLeafTextNode(blockEl, step.path.slice(1), blockEl.__edNode);
-  if (!tn) return false;
-
-  if (tn.data === modelLeaf.text) {
-    blockEl.__edNode = children[blockIdx];
-    return true;
-  }
-
-  if (
-    step.offset >= 0 &&
-    step.offset + step.removed.length <= tn.data.length &&
-    tn.data.length - step.removed.length + step.insert.length ===
-      modelLeaf.text.length
-  ) {
-    // Live-range-preserving prefix insert: inserting a prefix Text node and calling
-    // normalize() advances Blink's live caret from (tn, 0) to (prefix, insert.length)
-    // in C++ without calling setBaseAndExtent() (which triggers O(N) layout on 10k blocks).
-    if (
-      step.offset === 0 &&
-      step.removed.length === 0 &&
-      step.insert.length > 0 &&
-      tn.parentNode &&
-      tn.previousSibling?.nodeType !== 3 &&
-      tn.nextSibling?.nodeType !== 3 &&
-      nextSel?.kind === 'text' &&
-      nextSel.anchor.offset === step.insert.length &&
-      nextSel.focus.offset === step.insert.length &&
-      pathEquals(nextSel.anchor.path, step.path) &&
-      pathEquals(nextSel.focus.path, step.path)
-    ) {
-      const domSel = getSelectionForEditable(blockEl);
-      if (
-        domSel &&
-        domSel.isCollapsed &&
-        domSel.anchorNode === tn &&
-        domSel.anchorOffset === 0
-      ) {
-        const parent = tn.parentNode;
-        const prefix = blockEl.ownerDocument.createTextNode(step.insert);
-        tn.before(prefix);
-        parent.normalize();
-        if (prefix.isConnected && prefix.data === modelLeaf.text) {
-          if (parent === blockEl && parent.childNodes.length === 1) {
-            blockEl.__edTextNode = prefix;
+  const unregisterHolesInSubtree = (
+    rootEl: HTMLElement,
+    preservePortals = false
+  ): boolean => {
+    if (activeHoles.size === 0) return false;
+    let changed = false;
+    const visit = (el: HTMLElement) => {
+      const rawKey = el.getAttribute('data-widget-key');
+      if (rawKey) {
+        const key = Number(rawKey) as NodeKey;
+        const hole = activeHoles.get(key);
+        if (hole) {
+          if (preservePortals) {
+            portalCache.set(key, hole.container);
+          } else {
+            activeHoles.delete(key);
+            portalCache.delete(key);
+            widgetHooks?.onHoleRemoved?.(key);
+            changed = true;
           }
-          blockEl.__edNode = children[blockIdx];
-          return true;
         }
+        const contentDOM = hole?.contentDOM ?? null;
+        if (contentDOM) {
+          for (const ch of contentDOM.children as unknown as Iterable<HTMLElement>) {
+            visit(ch);
+          }
+        }
+        return;
       }
-    }
-    tn.replaceData(step.offset, step.removed.length, step.insert);
-    if (tn.data !== modelLeaf.text) {
-      tn.data = modelLeaf.text;
-    }
-    blockEl.__edNode = children[blockIdx];
-    return true;
-  }
+      if (
+        el.hasAttribute('data-widget-portal') ||
+        el.hasAttribute('data-foreign-surface')
+      ) {
+        return;
+      }
+      for (const ch of el.children as unknown as Iterable<HTMLElement>) {
+        visit(ch);
+      }
+    };
+    visit(rootEl);
+    return markHolesChanged(changed);
+  };
 
-  tn.data = modelLeaf.text;
-  blockEl.__edNode = children[blockIdx];
-  return true;
-}
+  const isWidgetElementNode = (el: ElementNode): boolean => {
+    if (!hasActiveWidgets()) return false;
+    const wt = widgetHooks?.widgetTypes?.();
+    if (wt) return wt.has(el.type);
+    return widgetHooks?.isWidgetElement?.(el, []) === true;
+  };
 
-export function reconcileCommitToDOM(
-  slotView: MountedBlockSlotView,
-  editor: Editor,
-  commit: Commit,
-  root: string | undefined,
-  resolveKey: (node: Descendant) => NodeKey
-): boolean {
-  const children = editor.read.children(root);
-
-  if (commit.sessionSwapped) {
-    slotView.mountAll(children, resolveKey);
-    return true;
-  }
-
-  const relevantSteps = commit.steps.filter((s) => {
-    if (
-      s.kind === 'setSelection' ||
-      s.kind === 'recordOp' ||
-      s.kind === 'setMeta'
-    ) {
-      return false;
-    }
-    if (s.kind === 'rootOp') return s.root === root;
-    if (s.kind === 'moveNode') return s.fromRoot === root || s.toRoot === root;
-    return s.root === root;
-  });
-
-  if (relevantSteps.length === 0) return false;
-
-  // Fast lane 1: single or batched spliceText (e.g. typing, merged undo/redo) -> surgical CharacterData updates
-  if (relevantSteps.every((s) => s.kind === 'spliceText')) {
-    if (relevantSteps.length === 1) {
-      const step = relevantSteps[0];
-      const ok = tryFastTextSplice(
-        slotView,
-        step,
-        children,
-        commit.selectionAfter
+  const patchElementInPlace = (
+    domEl: EditorDomElement,
+    oldNode: Descendant | undefined,
+    newNode: Descendant,
+    blockIndex: number,
+    resolveKey: (n: Descendant) => NodeKey,
+    track?: DOMSyncTrack
+  ): EditorDomElement => {
+    if (!isElementNode(newNode)) {
+      const replacement = createBlockElementFromHtml(
+        doc,
+        newNode,
+        blockIndex,
+        domSpec,
+        hasActiveWidgets() ? widgetHooks : undefined,
+        resolveKey,
+        getSchema()
       );
-      if (ok) {
-        const bIdx = step.path[0];
-        if (
-          slotView.isVirtualized &&
-          bIdx !== undefined &&
-          bIdx < children.length
-        ) {
-          slotView.updateBlockHeight?.(bIdx, children[bIdx]);
-        }
-        const editedEl =
-          bIdx !== undefined ? slotView.getBlockElement(bIdx) : null;
-        if (
-          editedEl &&
-          (editedEl.hasAttribute('data-widget-key') ||
-            (editedEl.childElementCount > 0 &&
-              editedEl.querySelector?.('[data-widget-key]') !== null))
-        ) {
-          return true;
-        }
-        return false;
+      domEl.replaceWith(replacement);
+      if (track) track.written = true;
+      return replacement;
+    }
+
+    const oldEl = oldNode && isElementNode(oldNode) ? oldNode : undefined;
+    const activeSchema = getSchema();
+    const isWidget = isWidgetElementNode(newNode);
+    const wasWidget = domEl.hasAttribute('data-widget-key');
+    const isVoid = activeSchema?.isVoid(newNode.type) === true;
+    const wasVoid = domEl.hasAttribute('data-editor-void');
+
+    // Fast path 1: single plain text leaf element with unchanged type/props -> surgical CharacterData patch
+    if (
+      !isWidget &&
+      !wasWidget &&
+      !isVoid &&
+      !domSpec?.element &&
+      !domSpec?.leaf &&
+      oldEl &&
+      sameBlockProps(oldEl, newNode) &&
+      newNode.children.length === 1 &&
+      isTextNode(newNode.children[0]) &&
+      newNode.children[0].text.length > 0 &&
+      isPlainTextLeaf(newNode.children[0]) &&
+      domEl.childNodes.length === 1 &&
+      domEl.firstChild?.nodeType === 3
+    ) {
+      const tn = domEl.firstChild as globalThis.Text;
+      patchTextNodeMinimal(tn, newNode.children[0].text, domEl, track);
+      domEl.__edNode = newNode;
+      domEl.__edBlockIdx = blockIndex;
+      domEl.__edKey = resolveKey(newNode);
+      domEl.__edTextNode = tn;
+      return domEl;
+    }
+
+    // Check if element tag/kind is reusable (Reused.DOM)
+    const nextTag = domSpec?.element
+      ? domSpec.element(newNode, [blockIndex]).tag.toUpperCase()
+      : defaultElementSpec(newNode, { schema: activeSchema }).tag.toUpperCase();
+
+    if (
+      domEl.tagName !== nextTag ||
+      isWidget !== wasWidget ||
+      isVoid !== wasVoid ||
+      (domSpec?.element && (!oldEl || !sameBlockProps(oldEl, newNode))) ||
+      isVoid
+    ) {
+      unregisterHolesInSubtree(domEl, true);
+      const nextEl = createBlockElementFromHtml(
+        doc,
+        newNode,
+        blockIndex,
+        domSpec,
+        hasActiveWidgets() ? widgetHooks : undefined,
+        resolveKey,
+        activeSchema
+      );
+      domEl.replaceWith(nextEl);
+      if (hasActiveWidgets()) {
+        registerHolesInSubtree(nextEl, newNode, resolveKey);
       }
-      const bIdx = step.path[0];
-      if (bIdx !== undefined && bIdx < children.length) {
-        slotView.patchBlock(bIdx, children[bIdx], SLOT_DIRTY_TEXT, resolveKey);
+      if (track) track.written = true;
+      return nextEl;
+    }
+
+    // Reuse DOM element in-place: update standard attrs (data-node-type, data-align, etc.)
+    if (domEl.getAttribute('data-node-type') !== newNode.type) {
+      domEl.setAttribute('data-node-type', newNode.type);
+    }
+    const nextAlign = typeof newNode.align === 'string' ? newNode.align : null;
+    if (nextAlign) {
+      if (domEl.getAttribute('data-align') !== nextAlign) {
+        domEl.setAttribute('data-align', nextAlign);
+      }
+    } else if (domEl.hasAttribute('data-align')) {
+      domEl.removeAttribute('data-align');
+    }
+
+    const container = getContentContainer(domEl);
+    const allNewLeaves = newNode.children.every(isTextNode);
+    const allOldLeaves = !oldEl || oldEl.children.every(isTextNode);
+
+    if (allNewLeaves && allOldLeaves) {
+      // In-place mark & text leaf patching (zero tpl.innerHTML teardown on format-bold / P0-7!)
+      patchInlineLeavesInPlace(
+        doc,
+        container,
+        newNode.children,
+        domSpec,
+        track
+      );
+      domEl.__edNode = newNode;
+      domEl.__edBlockIdx = blockIndex;
+      domEl.__edKey = resolveKey(newNode);
+      domEl.__edTextNode =
+        newNode.children.length === 1 &&
+        isTextNode(newNode.children[0]) &&
+        domEl.childNodes.length === 1 &&
+        domEl.firstChild?.nodeType === 3
+          ? (domEl.firstChild as globalThis.Text)
+          : undefined;
+      if (isWidget && (!oldEl || !sameBlockProps(oldEl, newNode))) {
+        registerHolesInSubtree(domEl, newNode, resolveKey);
+      }
+      return domEl;
+    }
+
+    // Nested element children (tables, blockquotes, lists, containers): O(changed-child) recursion!
+    const allNewElements = newNode.children.every(isElementNode);
+    const allOldElements = oldEl ? oldEl.children.every(isElementNode) : false;
+    if (allNewElements && allOldElements && oldEl) {
+      const oldKids = oldEl.children;
+      const newKids = newNode.children;
+      const domKids: EditorDomElement[] = [];
+      for (const ch of container.children as unknown as Iterable<HTMLElement>) {
+        if (ch.getAttribute('data-editor-node') === 'element') {
+          domKids.push(ch);
+        }
+      }
+      if (domKids.length === oldKids.length) {
+        let cStart = 0;
+        let cOldEnd = oldKids.length;
+        let cNewEnd = newKids.length;
+        while (
+          cStart < cOldEnd &&
+          cStart < cNewEnd &&
+          oldKids[cStart] === newKids[cStart]
+        ) {
+          cStart += 1;
+        }
+        while (
+          cOldEnd > cStart &&
+          cNewEnd > cStart &&
+          oldKids[cOldEnd - 1] === newKids[cNewEnd - 1]
+        ) {
+          cOldEnd -= 1;
+          cNewEnd -= 1;
+        }
+        if (cOldEnd - cStart === 1 && cNewEnd - cStart === 1) {
+          patchElementInPlace(
+            domKids[cStart],
+            oldKids[cStart],
+            newKids[cStart],
+            cStart,
+            resolveKey,
+            track
+          );
+          domEl.__edNode = newNode;
+          domEl.__edKey = resolveKey(newNode);
+          if (isWidget && !sameBlockProps(oldEl, newNode)) {
+            registerHolesInSubtree(domEl, newNode, resolveKey);
+          }
+          return domEl;
+        }
+        // Keyed child splice inside container
+        const refDom = cOldEnd < domKids.length ? domKids[cOldEnd] : null;
+        const oldByKey = new Map<
+          NodeKey,
+          { dom: EditorDomElement; node: Descendant }
+        >();
+        for (let i = cStart; i < cOldEnd; i += 1) {
+          oldByKey.set(resolveKey(oldKids[i]), {
+            dom: domKids[i],
+            node: oldKids[i],
+          });
+        }
+        const nextKeys = new Set<NodeKey>();
+        for (let i = cStart; i < cNewEnd; i += 1) {
+          nextKeys.add(resolveKey(newKids[i]));
+        }
+        for (const [k, entry] of oldByKey) {
+          if (!nextKeys.has(k)) {
+            unregisterHolesInSubtree(entry.dom, false);
+            entry.dom.remove();
+            if (track) track.written = true;
+          }
+        }
+        for (let i = cStart; i < cNewEnd; i += 1) {
+          const nk = resolveKey(newKids[i]);
+          const reused = oldByKey.get(nk);
+          if (reused) {
+            if (reused.dom.nextSibling !== refDom) {
+              if (refDom) refDom.before(reused.dom);
+              else container.append(reused.dom);
+            }
+            if (reused.node !== newKids[i]) {
+              patchElementInPlace(
+                reused.dom,
+                reused.node,
+                newKids[i],
+                i,
+                resolveKey,
+                track
+              );
+            }
+          } else {
+            const created = createBlockElementFromHtml(
+              doc,
+              newKids[i],
+              i,
+              domSpec,
+              hasActiveWidgets() ? widgetHooks : undefined,
+              resolveKey,
+              activeSchema
+            );
+            if (refDom) refDom.before(created);
+            else container.append(created);
+            if (hasActiveWidgets()) {
+              registerHolesInSubtree(created, newKids[i], resolveKey);
+            }
+            if (track) track.written = true;
+          }
+        }
+        domEl.__edNode = newNode;
+        domEl.__edKey = resolveKey(newNode);
+        if (isWidget) registerHolesInSubtree(domEl, newNode, resolveKey);
+        return domEl;
+      }
+    }
+
+    // Mixed inline element fallback (e.g. paragraph containing inline links/mentions):
+    // rebuild only this element's inner children while preserving widget portals & outer DOM element!
+    unregisterHolesInSubtree(domEl, true);
+    const nextEl = createBlockElementFromHtml(
+      doc,
+      newNode,
+      blockIndex,
+      domSpec,
+      hasActiveWidgets() ? widgetHooks : undefined,
+      resolveKey,
+      activeSchema
+    );
+    domEl.replaceWith(nextEl);
+    if (hasActiveWidgets()) registerHolesInSubtree(nextEl, newNode, resolveKey);
+    if (track) track.written = true;
+    return nextEl;
+  };
+
+  const buildBatchHtml = (
+    nodes: readonly Descendant[],
+    startIdx: number,
+    resolveKey?: (n: Descendant) => NodeKey
+  ): string =>
+    renderNodesBatchHtml(
+      nodes,
+      startIdx,
+      domSpec,
+      hasActiveWidgets() ? widgetHooks : undefined,
+      resolveKey,
+      getSchema()
+    );
+
+  const scanMountedWidgetHoles = (
+    children: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey
+  ) => {
+    if (!hasActiveWidgets() || !resolveKey) return;
+    // Fast C++ querySelectorAll('[data-widget-key]') avoids walking 10k non-widget blocks in JS!
+    const widgetEls = editable.querySelectorAll('[data-widget-key]');
+    if (widgetEls.length === 0) return;
+    const touchedRoots = new Set<HTMLElement>();
+    for (const widgetEl of widgetEls) {
+      let cur: HTMLElement | null = widgetEl as HTMLElement;
+      while (cur && cur.parentElement !== editable) {
+        cur = cur.parentElement;
+      }
+      if (cur && !touchedRoots.has(cur)) {
+        touchedRoots.add(cur);
+      }
+    }
+    const domKids = editable.children;
+    for (let i = 0; i < domKids.length && i < children.length; i += 1) {
+      const el = domKids[i] as HTMLElement;
+      if (touchedRoots.has(el)) {
+        registerHolesInSubtree(el, children[i], resolveKey);
+      }
+    }
+    emitHolesSynced();
+  };
+
+  const mountAll = (
+    children: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey,
+    chunks?: ChunkedList<Descendant> | null
+  ) => {
+    // Clear existing holes
+    if (activeHoles.size > 0) {
+      for (const k of activeHoles.keys()) {
+        widgetHooks?.onHoleRemoved?.(k);
+      }
+      activeHoles.clear();
+      portalCache.clear();
+    }
+    editable.innerHTML = buildBatchHtml(children, 0, resolveKey);
+    prevChildren = children;
+    prevChunks = chunks ?? null;
+    lastResolveKey = resolveKey;
+    mountedCount = children.length;
+    scanMountedWidgetHoles(children, resolveKey);
+  };
+
+  const adoptAll = (
+    children: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey,
+    chunks?: ChunkedList<Descendant> | null
+  ) => {
+    if (editable.childElementCount === children.length && children.length > 0) {
+      prevChildren = children;
+      prevChunks = chunks ?? null;
+      lastResolveKey = resolveKey;
+      mountedCount = children.length;
+      scanMountedWidgetHoles(children, resolveKey);
+      return;
+    }
+    mountAll(children, resolveKey, chunks);
+  };
+
+  const reconcileRange = (
+    start: number,
+    prevEnd: number,
+    nextEnd: number,
+    nextChildren: readonly Descendant[] | null,
+    nextChunks: ChunkedList<Descendant> | null,
+    resolveKey: (node: Descendant) => NodeKey,
+    track?: DOMSyncTrack
+  ): boolean => {
+    lastResolveKey = resolveKey;
+    const getNextBlock = (idx: number): Descendant | undefined =>
+      nextChunks ? chunkedGet(nextChunks, idx) : nextChildren?.[idx];
+    const nextTotal = nextChunks
+      ? nextChunks.length
+      : (nextChildren?.length ?? 0);
+    const oldSpan = prevEnd - start;
+    const newSpan = nextEnd - start;
+
+    // Fast path: 1-to-1 single block edit (typing, bold, marks, props, nested table edit, P0-7)
+    if (oldSpan === 1 && newSpan === 1) {
+      const existing = editable.children[start] as EditorDomElement | undefined;
+      const oldNode = getPrevBlock(start);
+      const newNode = getNextBlock(start);
+      if (existing && newNode) {
+        holesDirtyInPass = false;
+        const oldKey = oldNode ? resolveKey(oldNode) : existing.__edKey;
+        const newKey = resolveKey(newNode);
+        if (oldKey === newKey) {
+          patchElementInPlace(
+            existing,
+            oldNode,
+            newNode,
+            start,
+            resolveKey,
+            track
+          );
+        } else {
+          unregisterHolesInSubtree(existing, false);
+          const created = createBlockElementFromHtml(
+            doc,
+            newNode,
+            start,
+            domSpec,
+            hasActiveWidgets() ? widgetHooks : undefined,
+            resolveKey,
+            getSchema()
+          );
+          existing.replaceWith(created);
+          if (hasActiveWidgets()) {
+            registerHolesInSubtree(created, newNode, resolveKey);
+          }
+          if (track) track.written = true;
+        }
+        if (nextChildren) prevChildren = nextChildren;
+        prevChunks = nextChunks;
+        mountedCount = nextTotal;
+        if (holesDirtyInPass) {
+          emitHolesSynced();
+        }
         return true;
       }
-    } else {
-      let allFast = true;
-      let touchedWidget = false;
-      const seenPaths = new Set<string>();
-      for (const step of relevantSteps) {
-        if (step.path.length < 2) {
-          allFast = false;
-          break;
-        }
-        const key = step.path.join(',');
-        if (seenPaths.has(key)) continue;
-        seenPaths.add(key);
-        const blockIdx = step.path[0];
-        const blockEl = slotView.getBlockElement(blockIdx);
-        const modelLeaf = getNodeAt(children, step.path);
-        if (
-          !blockEl ||
-          !modelLeaf ||
-          !isTextNode(modelLeaf) ||
-          modelLeaf.text.length === 0
-        ) {
-          allFast = false;
-          break;
-        }
-        const tn = resolveLeafTextNode(
-          blockEl,
-          step.path.slice(1),
-          blockEl.__edNode
-        );
-        if (!tn) {
-          allFast = false;
-          break;
-        }
-        if (tn.data !== modelLeaf.text) {
-          tn.data = modelLeaf.text;
-        }
-        blockEl.__edNode = children[blockIdx];
-        if (slotView.isVirtualized && blockIdx < children.length) {
-          slotView.updateBlockHeight?.(blockIdx, children[blockIdx]);
-        }
-        if (
-          blockEl.hasAttribute('data-widget-key') ||
-          (blockEl.childElementCount > 0 &&
-            blockEl.querySelector?.('[data-widget-key]') !== null)
-        ) {
-          touchedWidget = true;
+    }
+
+    // Fast path: Live-range-preserving Enter split (1 block -> 2 blocks)
+    if (oldSpan === 1 && newSpan === 2) {
+      const existing = editable.children[start] as EditorDomElement | undefined;
+      const oldNode = getPrevBlock(start);
+      const leftNode = getNextBlock(start);
+      const rightNode = getNextBlock(start + 1);
+      if (
+        existing &&
+        oldNode &&
+        leftNode &&
+        rightNode &&
+        !existing.hasAttribute('data-widget-key') &&
+        existing.firstChild?.nodeType === 3 &&
+        existing.firstChild.nextSibling?.nodeType !== 3 &&
+        isElementNode(oldNode) &&
+        isElementNode(rightNode) &&
+        sameBlockProps(oldNode, rightNode) &&
+        rightNode.children.length === 1 &&
+        isTextNode(rightNode.children[0]) &&
+        rightNode.children[0].text.length > 0 &&
+        isPlainTextLeaf(rightNode.children[0]) &&
+        existing.childNodes.length === 1
+      ) {
+        const tn = existing.firstChild as globalThis.Text;
+        const cur = tn.data;
+        const rightText = rightNode.children[0].text;
+        const splitOff = cur.length - rightText.length;
+        if (splitOff > 0 && cur.endsWith(rightText)) {
+          const domSel = getSelectionForEditable(existing);
+          if (
+            domSel &&
+            domSel.isCollapsed &&
+            domSel.anchorNode === tn &&
+            domSel.anchorOffset === splitOff
+          ) {
+            const leftEl = createBlockElementFromHtml(
+              doc,
+              leftNode,
+              start,
+              domSpec,
+              hasActiveWidgets() ? widgetHooks : undefined,
+              resolveKey,
+              getSchema()
+            );
+            existing.before(leftEl);
+            tn.replaceData(0, splitOff, '');
+            existing.__edNode = rightNode;
+            existing.__edBlockIdx = start + 1;
+            existing.__edKey = resolveKey(rightNode);
+            existing.__edTextNode = tn;
+            if (nextChildren) prevChildren = nextChildren;
+            prevChunks = nextChunks;
+            mountedCount = nextTotal;
+            return true;
+          }
         }
       }
-      if (allFast) return touchedWidget;
     }
-  }
 
-  // Fast lane 2: single top-level spliceChildren -> O(1) spliceBlocks
-  if (
-    relevantSteps.length === 1 &&
-    relevantSteps[0].kind === 'spliceChildren' &&
-    relevantSteps[0].path.length === 0
-  ) {
-    const s = relevantSteps[0];
-    slotView.spliceBlocks(s.index, s.removed.length, s.insert, resolveKey);
-    return true;
-  }
-
-  // Fast lane 3: top-level splitNode (single split or child-leaf-split + block-split pair) -> surgical patch + insert
-  const topSplit =
-    relevantSteps.length === 1 &&
-    relevantSteps[0].kind === 'splitNode' &&
-    relevantSteps[0].path.length === 1
-      ? relevantSteps[0]
-      : relevantSteps.length === 2 &&
-          relevantSteps[0].kind === 'splitNode' &&
-          relevantSteps[0].path.length > 1 &&
-          relevantSteps[1].kind === 'splitNode' &&
-          relevantSteps[1].path.length === 1 &&
-          relevantSteps[0].path[0] === relevantSteps[1].path[0]
-        ? relevantSteps[1]
-        : null;
-  const tryPatchPlainSingleLeaf = (idx: number, node: Descendant): boolean => {
-    if (
-      !isElementNode(node) ||
-      node.children.length !== 1 ||
-      !isTextNode(node.children[0]) ||
-      node.children[0].text.length === 0 ||
-      Object.keys(node.children[0]).length !== 1
-    ) {
-      return false;
-    }
-    const existing = slotView.getBlockElement(idx);
-    if (
-      !existing ||
-      !existing.__edTextNode ||
-      !existing.__edTextNode.isConnected ||
-      existing.getAttribute('data-node-type') !== node.type
-    ) {
-      return false;
-    }
-    if (existing.__edTextNode.data !== node.children[0].text) {
-      existing.__edTextNode.data = node.children[0].text;
-    }
-    existing.__edNode = node;
-    return true;
-  };
-
-  if (topSplit) {
-    const idx = topSplit.path[0];
-    if (idx >= 0 && idx + 1 < children.length) {
-      // Live-range-preserving enter-split: keep the caret-holding block as the right
-      // sibling so replaceData(0, splitOff, '') shifts Blink's live caret to (tn, 0)
-      // in C++ without calling setBaseAndExtent().
-      if (!slotView.isVirtualized) {
-        const existing = slotView.getBlockElement(idx);
-        const rightNode = children[idx + 1];
-        if (
-          existing &&
-          !existing.hasAttribute('data-widget-key') &&
-          existing.firstChild?.nodeType === 3 &&
-          existing.firstChild.nextSibling?.nodeType !== 3 &&
-          isElementNode(rightNode) &&
-          existing.getAttribute('data-node-type') === rightNode.type &&
-          rightNode.children.length >= 1 &&
-          isTextNode(rightNode.children[0]) &&
-          rightNode.children[0].text.length > 0 &&
-          Object.keys(rightNode.children[0]).length === 1 &&
-          (rightNode.children.length === 1
-            ? existing.childNodes.length === 1
-            : sameTrailingChildren(rightNode, existing.__edNode))
-        ) {
-          const tn = existing.firstChild as globalThis.Text;
-          const cur = tn.data;
-          const rightText = rightNode.children[0].text;
-          const splitOff = cur.length - rightText.length;
-          if (splitOff > 0 && cur.endsWith(rightText)) {
-            const domSel = getSelectionForEditable(existing);
-            if (
-              domSel &&
-              domSel.isCollapsed &&
-              domSel.anchorNode === tn &&
-              domSel.anchorOffset === splitOff
-            ) {
-              slotView.spliceBlocks(idx, 0, [children[idx]], resolveKey);
-              tn.replaceData(0, splitOff, '');
-              existing.__edTextNode =
-                rightNode.children.length === 1 ? tn : undefined;
-              existing.__edNode = rightNode;
-              existing.__edBlockIdx = idx + 1;
+    // Fast path: Live-range-preserving Backspace join (2 blocks -> 1 block)
+    if (oldSpan === 2 && newSpan === 1) {
+      const leftEl = editable.children[start] as EditorDomElement | undefined;
+      const rightEl = editable.children[start + 1] as
+        | EditorDomElement
+        | undefined;
+      const oldRight = getPrevBlock(start + 1);
+      const mergedNode = getNextBlock(start);
+      if (
+        leftEl &&
+        rightEl &&
+        oldRight &&
+        mergedNode &&
+        !rightEl.hasAttribute('data-widget-key') &&
+        rightEl.firstChild?.nodeType === 3 &&
+        rightEl.firstChild.nextSibling?.nodeType !== 3 &&
+        isElementNode(oldRight) &&
+        isElementNode(mergedNode) &&
+        sameBlockProps(oldRight, mergedNode) &&
+        mergedNode.children.length === 1 &&
+        isTextNode(mergedNode.children[0]) &&
+        isPlainTextLeaf(mergedNode.children[0]) &&
+        rightEl.childNodes.length === 1
+      ) {
+        const rightTn = rightEl.firstChild as globalThis.Text;
+        const rightText = rightTn.data;
+        const mergedText = mergedNode.children[0].text;
+        const prefixLen = mergedText.length - rightText.length;
+        if (prefixLen > 0 && mergedText.endsWith(rightText)) {
+          const domSel = getSelectionForEditable(rightEl);
+          if (
+            domSel &&
+            domSel.isCollapsed &&
+            domSel.anchorNode === rightTn &&
+            domSel.anchorOffset === 0
+          ) {
+            unregisterHolesInSubtree(leftEl, false);
+            leftEl.remove();
+            const prefix = doc.createTextNode(mergedText.slice(0, prefixLen));
+            rightTn.before(prefix);
+            rightEl.normalize();
+            if (prefix.isConnected && prefix.data === mergedText) {
+              rightEl.__edTextNode = prefix;
+              rightEl.__edNode = mergedNode;
+              rightEl.__edBlockIdx = start;
+              rightEl.__edKey = resolveKey(mergedNode);
+              if (nextChildren) prevChildren = nextChildren;
+              prevChunks = nextChunks;
+              mountedCount = nextTotal;
               return true;
             }
           }
         }
       }
-      if (!tryPatchPlainSingleLeaf(idx, children[idx])) {
-        slotView.patchBlock(idx, children[idx], SLOT_DIRTY_ALL, resolveKey);
-      }
-      slotView.spliceBlocks(idx + 1, 0, [children[idx + 1]], resolveKey);
-      return true;
     }
-  }
 
-  // Fast lane 4: top-level joinNodes (single join or block-join + boundary-child-leaf-join pair) -> surgical patch + remove
-  const topJoin =
-    relevantSteps.length === 1 &&
-    relevantSteps[0].kind === 'joinNodes' &&
-    relevantSteps[0].path.length === 1
-      ? relevantSteps[0]
-      : relevantSteps.length === 2 &&
-          relevantSteps[0].kind === 'joinNodes' &&
-          relevantSteps[0].path.length === 1 &&
-          relevantSteps[1].kind === 'joinNodes' &&
-          relevantSteps[1].path.length > 1 &&
-          relevantSteps[1].path[0] === relevantSteps[0].path[0] - 1
-        ? relevantSteps[0]
-        : null;
-  if (topJoin) {
-    const idx = topJoin.path[0];
-    if (idx > 0 && idx - 1 < children.length) {
-      // Live-range-preserving backspace-merge: keep the caret-holding right block and
-      // merge the left prefix via before() + normalize() so Blink shifts the live caret
-      // from (rightTn, 0) to (prefix, prefixLen) in C++ without setBaseAndExtent().
-      if (!slotView.isVirtualized) {
-        const rightEl = slotView.getBlockElement(idx);
-        const mergedNode = children[idx - 1];
-        if (
-          rightEl &&
-          !rightEl.hasAttribute('data-widget-key') &&
-          rightEl.firstChild?.nodeType === 3 &&
-          rightEl.firstChild.nextSibling?.nodeType !== 3 &&
-          isElementNode(mergedNode) &&
-          rightEl.getAttribute('data-node-type') === mergedNode.type &&
-          mergedNode.children.length >= 1 &&
-          isTextNode(mergedNode.children[0]) &&
-          Object.keys(mergedNode.children[0]).length === 1 &&
-          (mergedNode.children.length === 1
-            ? rightEl.childNodes.length === 1
-            : sameTrailingChildren(mergedNode, rightEl.__edNode))
-        ) {
-          const rightTn = rightEl.firstChild as globalThis.Text;
-          const rightText = rightTn.data;
-          const mergedText = mergedNode.children[0].text;
-          const prefixLen = mergedText.length - rightText.length;
-          if (prefixLen > 0 && mergedText.endsWith(rightText)) {
-            const domSel = getSelectionForEditable(rightEl);
+    // General keyed range diff with contiguous insertAdjacentHTML batching (ZERO O(N) tail loop!)
+    const refAfter =
+      (editable.children[prevEnd] as EditorDomElement | undefined) ?? null;
+    const oldEntries = new Map<
+      NodeKey,
+      { dom: EditorDomElement; node: Descendant }
+    >();
+    for (let i = start; i < prevEnd; i += 1) {
+      const domEl = editable.children[i] as EditorDomElement | undefined;
+      const oldNode = getPrevBlock(i);
+      if (domEl && oldNode) {
+        oldEntries.set(resolveKey(oldNode), { dom: domEl, node: oldNode });
+      }
+    }
+
+    const nextKeys = new Set<NodeKey>();
+    for (let i = start; i < nextEnd; i += 1) {
+      const n = getNextBlock(i);
+      if (n) nextKeys.add(resolveKey(n));
+    }
+
+    let holesChanged = false;
+    for (const [k, entry] of oldEntries) {
+      if (!nextKeys.has(k)) {
+        if (unregisterHolesInSubtree(entry.dom, false)) holesChanged = true;
+        entry.dom.remove();
+        if (track) track.written = true;
+      }
+    }
+
+    let i = start;
+    while (i < nextEnd) {
+      const newNode = getNextBlock(i);
+      if (!newNode) {
+        i += 1;
+        continue;
+      }
+      const key = resolveKey(newNode);
+      const reused = oldEntries.get(key);
+      if (reused) {
+        let liveEl = reused.dom;
+        if (liveEl.nextSibling !== refAfter) {
+          if (refAfter) refAfter.before(liveEl);
+          else editable.append(liveEl);
+          if (track) track.written = true;
+        }
+        if (reused.node !== newNode) {
+          liveEl = patchElementInPlace(
+            liveEl,
+            reused.node,
+            newNode,
+            i,
+            resolveKey,
+            track
+          );
+        } else {
+          liveEl.__edBlockIdx = i;
+        }
+        i += 1;
+        continue;
+      }
+
+      // Collect contiguous run of brand-new blocks for Pierre insertAdjacentHTML batching
+      const runStart = i;
+      const runNodes: Descendant[] = [];
+      while (i < nextEnd) {
+        const cand = getNextBlock(i);
+        if (!cand || oldEntries.has(resolveKey(cand))) break;
+        runNodes.push(cand);
+        i += 1;
+      }
+
+      if (runNodes.length >= 2) {
+        const batchHtml = buildBatchHtml(runNodes, runStart, resolveKey);
+        if (refAfter) {
+          refAfter.insertAdjacentHTML('beforebegin', batchHtml);
+        } else {
+          editable.insertAdjacentHTML('beforeend', batchHtml);
+        }
+        const checkWidgets = hasActiveWidgets();
+        for (let j = 0; j < runNodes.length; j += 1) {
+          const domIdx = runStart + j;
+          const el = editable.children[domIdx] as EditorDomElement | undefined;
+          if (el) {
+            hydrateNewBlockElement(el, runNodes[j], domIdx, resolveKey);
             if (
-              domSel &&
-              domSel.isCollapsed &&
-              domSel.anchorNode === rightTn &&
-              domSel.anchorOffset === 0
+              checkWidgets &&
+              registerHolesInSubtree(el, runNodes[j], resolveKey)
             ) {
-              const prefixText = mergedText.slice(0, prefixLen);
-              slotView.spliceBlocks(idx - 1, 1, [], resolveKey);
-              const prefix = rightEl.ownerDocument.createTextNode(prefixText);
-              rightTn.before(prefix);
-              rightEl.normalize();
-              if (prefix.isConnected && prefix.data === mergedText) {
-                rightEl.__edTextNode =
-                  mergedNode.children.length === 1 ? prefix : undefined;
-                rightEl.__edNode = mergedNode;
-                rightEl.__edBlockIdx = idx - 1;
-                return true;
-              }
+              holesChanged = true;
             }
           }
         }
-      }
-      slotView.spliceBlocks(idx, 1, [], resolveKey);
-      if (!tryPatchPlainSingleLeaf(idx - 1, children[idx - 1])) {
-        slotView.patchBlock(
-          idx - 1,
-          children[idx - 1],
-          SLOT_DIRTY_ALL,
-          resolveKey
+        if (track) track.written = true;
+      } else if (runNodes.length === 1) {
+        const el = createBlockElementFromHtml(
+          doc,
+          runNodes[0],
+          runStart,
+          domSpec,
+          hasActiveWidgets() ? widgetHooks : undefined,
+          resolveKey,
+          getSchema()
         );
+        if (refAfter) refAfter.before(el);
+        else editable.append(el);
+        if (
+          hasActiveWidgets() &&
+          registerHolesInSubtree(el, runNodes[0], resolveKey)
+        ) {
+          holesChanged = true;
+        }
+        if (track) track.written = true;
       }
-      return true;
     }
-  }
 
-  // Fast lane 5: top-level moveNode within same root -> preserve existing DOM/widget portals when non-virtualized
-  if (
-    relevantSteps.length === 1 &&
-    relevantSteps[0].kind === 'moveNode' &&
-    relevantSteps[0].fromRoot === root &&
-    relevantSteps[0].toRoot === root &&
-    relevantSteps[0].from.length === 1 &&
-    relevantSteps[0].to.length === 1
+    if (nextChildren) prevChildren = nextChildren;
+    prevChunks = nextChunks;
+    mountedCount = nextTotal;
+    if (holesChanged || holesDirtyInPass) {
+      emitHolesSynced();
+    }
+    return true;
+  };
+
+  const patchBlock = (
+    index: number,
+    node: Descendant,
+    _dirtyFlags = SLOT_DIRTY_ALL,
+    resolveKey?: (node: Descendant) => NodeKey
+  ) => {
+    const rk = resolveKey ?? lastResolveKey ?? (() => 0 as NodeKey);
+    const existing = editable.children[index] as EditorDomElement | undefined;
+    if (existing) {
+      patchElementInPlace(existing, getPrevBlock(index), node, index, rk);
+      if (hasActiveWidgets()) emitHolesSynced();
+      return;
+    }
+    const created = createBlockElementFromHtml(
+      doc,
+      node,
+      index,
+      domSpec,
+      hasActiveWidgets() ? widgetHooks : undefined,
+      rk,
+      getSchema()
+    );
+    editable.appendChild(created);
+    mountedCount = editable.children.length;
+    if (hasActiveWidgets()) {
+      registerHolesInSubtree(created, node, rk);
+      emitHolesSynced();
+    }
+  };
+
+  const spliceBlocks = (
+    index: number,
+    deleteCount: number,
+    inserted: readonly Descendant[],
+    resolveKey?: (node: Descendant) => NodeKey
+  ) => {
+    const rk = resolveKey ?? lastResolveKey ?? (() => 0 as NodeKey);
+    for (let i = 0; i < deleteCount; i += 1) {
+      const el = editable.children[index] as EditorDomElement | undefined;
+      if (el) {
+        unregisterHolesInSubtree(el, false);
+        el.remove();
+      }
+    }
+    const refNode =
+      (editable.children[index] as EditorDomElement | undefined) ?? null;
+    if (inserted.length >= 2) {
+      const batchHtml = buildBatchHtml(inserted, index, rk);
+      if (refNode) refNode.insertAdjacentHTML('beforebegin', batchHtml);
+      else editable.insertAdjacentHTML('beforeend', batchHtml);
+      for (let i = 0; i < inserted.length; i += 1) {
+        const el = editable.children[index + i] as EditorDomElement | undefined;
+        if (el) {
+          hydrateNewBlockElement(el, inserted[i], index + i, rk);
+          if (hasActiveWidgets()) registerHolesInSubtree(el, inserted[i], rk);
+        }
+      }
+    } else if (inserted.length === 1) {
+      const el = createBlockElementFromHtml(
+        doc,
+        inserted[0],
+        index,
+        domSpec,
+        hasActiveWidgets() ? widgetHooks : undefined,
+        rk,
+        getSchema()
+      );
+      if (refNode) refNode.before(el);
+      else editable.append(el);
+      if (hasActiveWidgets()) registerHolesInSubtree(el, inserted[0], rk);
+    }
+    mountedCount = editable.children.length;
+    if (hasActiveWidgets()) emitHolesSynced();
+  };
+
+  const pinBit = (reason: SlotPinReason): number =>
+    reason === 'selection' ? 1 : reason === 'composition' ? 2 : 4;
+
+  return {
+    adoptAll,
+    clearPins: (reason) => {
+      const bit = pinBit(reason);
+      for (const [idx, mask] of pinMasks) {
+        const next = mask & ~bit;
+        if (next === 0) pinMasks.delete(idx);
+        else pinMasks.set(idx, next);
+      }
+    },
+    destroy: () => {
+      for (const k of activeHoles.keys()) {
+        widgetHooks?.onHoleRemoved?.(k);
+      }
+      activeHoles.clear();
+      portalCache.clear();
+      pinMasks.clear();
+      prevChildren = [];
+      prevChunks = null;
+      mountedCount = 0;
+    },
+    getActiveHoles: () => activeHoles,
+    getBlockElement: (index) => {
+      const el = editable.children[index] as EditorDomElement | undefined;
+      if (!el) return null;
+      if (el.__edBlockIdx !== index) {
+        el.__edBlockIdx = index;
+        const node = el.__edNode ?? getPrevBlock(index);
+        if (node) {
+          el.__edNode = node;
+          if (lastResolveKey && el.__edKey === undefined) {
+            el.__edKey = lastResolveKey(node);
+          }
+        }
+      }
+      return el;
+    },
+    getMountedCount: () => mountedCount,
+    getPrevChildren: () => prevChildren,
+    getPrevChunks: () => prevChunks,
+    getTotalCount: () => mountedCount,
+    isPinned: (index, reason) =>
+      ((pinMasks.get(index) ?? 0) & pinBit(reason)) !== 0,
+    isVirtualized: false,
+    mountAll,
+    patchBlock,
+    pinBlock: (index, reason) => {
+      pinMasks.set(index, (pinMasks.get(index) ?? 0) | pinBit(reason));
+    },
+    reconcileRange,
+    setPrevSnapshot: (children, chunks) => {
+      if (children) prevChildren = children;
+      prevChunks = chunks;
+      mountedCount = chunks
+        ? chunks.length
+        : (children?.length ?? mountedCount);
+    },
+    spliceBlocks,
+    unpinBlock: (index, reason) => {
+      const next = (pinMasks.get(index) ?? 0) & ~pinBit(reason);
+      if (next === 0) pinMasks.delete(index);
+      else pinMasks.set(index, next);
+    },
+  };
+}
+
+function diffArraysRange(
+  prev: readonly Descendant[],
+  next: readonly Descendant[]
+): {
+  readonly nextEnd: number;
+  readonly prevEnd: number;
+  readonly start: number;
+} | null {
+  if (prev === next) return null;
+  let start = 0;
+  let prevEnd = prev.length;
+  let nextEnd = next.length;
+  while (start < prevEnd && start < nextEnd && prev[start] === next[start]) {
+    start += 1;
+  }
+  while (
+    prevEnd > start &&
+    nextEnd > start &&
+    prev[prevEnd - 1] === next[nextEnd - 1]
   ) {
-    const fromIdx = relevantSteps[0].from[0];
-    const toIdx = relevantSteps[0].to[0];
-    if (toIdx >= 0 && toIdx < children.length) {
-      const existingMoved = !slotView.isVirtualized
-        ? slotView.getBlockElement(fromIdx)
-        : null;
-      slotView.spliceBlocks(fromIdx, 1, [], resolveKey);
-      slotView.spliceBlocks(toIdx, 0, [children[toIdx]], resolveKey);
-      if (existingMoved) {
-        const inserted = slotView.getBlockElement(toIdx);
-        if (inserted) preserveWidgetPortals(existingMoved, inserted);
-      }
-      return true;
-    }
+    prevEnd -= 1;
+    nextEnd -= 1;
   }
+  if (start === prevEnd && start === nextEnd) return null;
+  return { nextEnd, prevEnd, start };
+}
 
-  // Fast lane 6: block-local edits (marks / props / nested edits within known blocks)
-  let canPatchBlocks = true;
-  const dirtyBlocks = new Set<number>();
-  for (const s of relevantSteps) {
-    if (
-      (s.kind === 'spliceText' ||
-        s.kind === 'setLeafMarks' ||
-        s.kind === 'setProps' ||
-        s.kind === 'spliceChildren') &&
-      s.path.length >= 1
-    ) {
-      dirtyBlocks.add(s.path[0]);
-    } else if (
-      (s.kind === 'splitNode' || s.kind === 'joinNodes') &&
-      s.path.length > 1
-    ) {
-      dirtyBlocks.add(s.path[0]);
-    } else {
-      canPatchBlocks = false;
-      break;
-    }
-  }
+/**
+ * Single O(changed-path) NodeKey tree-diff reconciler entrypoint.
+ * Diffs structural-sharing ChunkedLists (O(N/64)) or root arrays and delegates to slotView.
+ */
+export function reconcileCommitToDOM(
+  slotView: MountedBlockSlotView,
+  editor: Editor,
+  commit: Commit,
+  root: string | undefined,
+  resolveKey: (node: Descendant) => NodeKey,
+  track?: DOMSyncTrack,
+  deferComposingBlock?: (blockIndex: number) => void
+): boolean {
+  const nextChunks = editor.read.chunks(root);
+  const nextChildren = nextChunks ? null : editor.read.children(root);
 
-  if (canPatchBlocks && dirtyBlocks.size > 0) {
-    for (const idx of dirtyBlocks) {
-      if (idx < children.length) {
-        slotView.patchBlock(idx, children[idx], SLOT_DIRTY_ALL, resolveKey);
-      }
-    }
+  // 1. Session swap -> full mount
+  if (commit.sessionSwapped) {
+    const kids = nextChildren ?? editor.read.children(root);
+    slotView.mountAll(kids, resolveKey, nextChunks);
     return true;
   }
 
-  // Fast lane 7: bounded top-level range splice for multi-step same-root edits (e.g. cross-block replace/paste)
-  if (!slotView.isVirtualized) {
-    const oldTotal = slotView.getTotalCount();
-    const newTotal = children.length;
-    let canRangeSplice = true;
-    let minIdx = Number.POSITIVE_INFINITY;
-    let curMaxEnd = -1;
-    let curDelta = 0;
-    for (const s of relevantSteps) {
-      if (s.kind === 'rootOp' || s.kind === 'moveNode') {
-        canRangeSplice = false;
-        break;
-      }
-      if (s.kind === 'spliceChildren' && s.path.length === 0) {
-        const start = s.index;
-        const oldEnd = start + s.removed.length;
-        const stepDelta = s.insert.length - s.removed.length;
-        if (start < minIdx) minIdx = start;
-        const endAfter = Math.max(
-          curMaxEnd + stepDelta,
-          start + s.insert.length
-        );
-        curMaxEnd = Math.max(endAfter, oldEnd + stepDelta);
-        curDelta += stepDelta;
-      } else if (s.kind === 'joinNodes' && s.path.length === 1) {
-        const start = Math.max(0, s.path[0] - 1);
-        if (start < minIdx) minIdx = start;
-        curMaxEnd = Math.max(curMaxEnd - 1, start + 1);
-        curDelta -= 1;
-      } else if (s.kind === 'splitNode' && s.path.length === 1) {
-        const start = s.path[0];
-        if (start < minIdx) minIdx = start;
-        curMaxEnd = Math.max(curMaxEnd + 1, start + 2);
-        curDelta += 1;
-      } else if ('path' in s && s.path.length >= 1) {
-        const idx = s.path[0];
-        if (idx < minIdx) minIdx = idx;
-        if (idx + 1 > curMaxEnd) curMaxEnd = idx + 1;
-      } else {
-        canRangeSplice = false;
-        break;
+  // 2. Targeted kitChanged (editor.attach) -> touch ONLY affected node types, never mountAll()!
+  if (commit.kitChanged) {
+    const { affectedNodeTypes, hasNewLeafSpecs } = commit.kitChanged;
+    if (affectedNodeTypes.length === 0 && !hasNewLeafSpecs) {
+      return false;
+    }
+    const typeSet = new Set(affectedNodeTypes);
+    const total = nextChunks ? nextChunks.length : (nextChildren?.length ?? 0);
+    let patchedAny = false;
+    for (let i = 0; i < total; i += 1) {
+      const block = nextChunks ? chunkedGet(nextChunks, i) : nextChildren?.[i];
+      if (!block) continue;
+      if (hasNewLeafSpecs || subtreeContainsAnyType(block, typeSet)) {
+        slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
+        patchedAny = true;
       }
     }
-    if (
-      canRangeSplice &&
-      minIdx !== Number.POSITIVE_INFINITY &&
-      curMaxEnd >= minIdx &&
-      oldTotal + curDelta === newTotal
-    ) {
-      const clampedStart = Math.max(0, Math.min(minIdx, oldTotal, newTotal));
-      const clampedNewEnd = Math.max(
-        clampedStart,
-        Math.min(curMaxEnd, newTotal)
-      );
-      const oldSpan = Math.max(0, clampedNewEnd - clampedStart - curDelta);
-      if (clampedStart + oldSpan <= oldTotal) {
-        slotView.spliceBlocks(
-          clampedStart,
-          oldSpan,
-          children.slice(clampedStart, clampedNewEnd),
-          resolveKey
-        );
-        return true;
-      }
-    }
+    return patchedAny;
   }
 
-  // Structural fallback (rootOp, cross-root move, complex multi-block batch)
-  slotView.mountAll(children, resolveKey);
+  // 3. Structural-sharing ChunkedList / array diff
+  const prevChunks = slotView.getPrevChunks?.() ?? null;
+  const diff =
+    prevChunks && nextChunks
+      ? diffChunkedLists(prevChunks, nextChunks)
+      : diffArraysRange(
+          slotView.getPrevChildren?.() ?? [],
+          nextChildren ?? editor.read.children(root)
+        );
+
+  if (!diff) return false;
+
+  // Defer DOM patching on pinned composing block until compositionend
+  if (
+    diff.prevEnd - diff.start === 1 &&
+    diff.nextEnd - diff.start === 1 &&
+    slotView.isPinned?.(diff.start, 'composition')
+  ) {
+    deferComposingBlock?.(diff.start);
+    return false;
+  }
+
+  if (slotView.reconcileRange) {
+    return slotView.reconcileRange(
+      diff.start,
+      diff.prevEnd,
+      diff.nextEnd,
+      nextChildren,
+      nextChunks,
+      resolveKey,
+      track
+    );
+  }
+
+  // Fallback for custom MountedBlockSlotView implementations (e.g. toroidal)
+  const oldSpan = diff.prevEnd - diff.start;
+  const newSpan = diff.nextEnd - diff.start;
+  if (oldSpan === 1 && newSpan === 1) {
+    const block = nextChunks
+      ? chunkedGet(nextChunks, diff.start)
+      : nextChildren?.[diff.start];
+    if (block) {
+      slotView.patchBlock(diff.start, block, SLOT_DIRTY_ALL, resolveKey);
+      slotView.setPrevSnapshot?.(nextChildren, nextChunks);
+      return true;
+    }
+  }
+  const inserted: Descendant[] = [];
+  for (let i = diff.start; i < diff.nextEnd; i += 1) {
+    const b = nextChunks ? chunkedGet(nextChunks, i) : nextChildren?.[i];
+    if (b) inserted.push(b);
+  }
+  slotView.spliceBlocks(diff.start, oldSpan, inserted, resolveKey);
+  slotView.setPrevSnapshot?.(nextChildren, nextChunks);
   return true;
 }

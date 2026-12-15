@@ -6,8 +6,18 @@ import {
   isTextNode,
   type Path,
   pathCompare,
+  pathEquals,
+  type Point,
 } from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
+
+function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
+  const cmp = pathCompare(a.path, b.path);
+  if (cmp !== 0) return cmp;
+  if (a.offset < b.offset) return -1;
+  if (a.offset > b.offset) return 1;
+  return 0;
+}
 
 function collectLeafPathsInRange(
   children: readonly Descendant[],
@@ -35,22 +45,128 @@ function collectLeafPathsInRange(
 function toggleMarkAt(ed: Editor, mark: string): void {
   const sel = ed.read.selection();
   if (!sel || sel.kind !== 'text') return;
-  const cmp = pathCompare(sel.anchor.path, sel.focus.path);
-  const startPath = cmp <= 0 ? sel.anchor.path : sel.focus.path;
-  const endPath = cmp <= 0 ? sel.focus.path : sel.anchor.path;
+
+  const cmp = comparePoints(sel.anchor, sel.focus);
+  const backward = cmp > 0;
+  const start = backward ? sel.focus : sel.anchor;
+  const end = backward ? sel.anchor : sel.focus;
+
+  // Collapsed selection: toggle stored marks for upcoming typing.
+  if (cmp === 0) {
+    const leaf = ed.read.node(start.path, sel.root);
+    const curMarks = ed.read.marks();
+    const active =
+      curMarks !== null && Object.hasOwn(curMarks, mark)
+        ? Boolean(curMarks[mark])
+        : Boolean(leaf && isTextNode(leaf) && leaf[mark]);
+    const nextMarks: Record<string, unknown> = { ...curMarks };
+    if (active) delete nextMarks[mark];
+    else nextMarks[mark] = true;
+    ed.tx((tx) => {
+      tx.setStoredMarks(Object.keys(nextMarks).length > 0 ? nextMarks : null);
+    });
+    return;
+  }
+
+  // Same text leaf partial or full toggle: split leaf only (never block) and keep valid selection.
+  if (pathEquals(start.path, end.path)) {
+    const leaf = ed.read.node(start.path, sel.root);
+    if (!leaf || !isTextNode(leaf)) return;
+    const from = Math.max(0, Math.min(start.offset, leaf.text.length));
+    const to = Math.max(from, Math.min(end.offset, leaf.text.length));
+    const active = Boolean(leaf[mark]);
+    const nextVal = active ? undefined : true;
+    ed.tx((tx) => {
+      const parentPath = start.path.slice(0, -1);
+      const leafIdx = start.path.at(-1) ?? 0;
+      if (to < leaf.text.length) {
+        tx.splitLeaf(start.path, to, sel.root);
+      }
+      if (from > 0) {
+        tx.splitLeaf(start.path, from, sel.root);
+      }
+      const targetPath: Path = [...parentPath, leafIdx + (from > 0 ? 1 : 0)];
+      tx.setLeafMarks(targetPath, { [mark]: nextVal }, sel.root);
+      const nextStart: Point = { offset: 0, path: targetPath };
+      const nextEnd: Point = { offset: to - from, path: targetPath };
+      tx.setSelection({
+        anchor: backward ? nextEnd : nextStart,
+        focus: backward ? nextStart : nextEnd,
+        kind: 'text',
+        ...(sel.root !== undefined ? { root: sel.root } : {}),
+      });
+    });
+    return;
+  }
+
+  // Multi-leaf range: split boundary leaves cleanly, toggle marks, and restore valid range selection.
   const leafPaths = collectLeafPathsInRange(
     ed.read.children(sel.root),
-    startPath,
-    endPath
+    start.path,
+    end.path
   );
   if (leafPaths.length === 0) return;
   const firstLeaf = ed.read.node(leafPaths[0], sel.root);
   if (!firstLeaf || !isTextNode(firstLeaf)) return;
   const active = Boolean(firstLeaf[mark]);
+  const nextVal = active ? undefined : true;
+  const endLeaf = ed.read.node(end.path, sel.root);
+  const splitEnd =
+    endLeaf &&
+    isTextNode(endLeaf) &&
+    end.offset > 0 &&
+    end.offset < endLeaf.text.length;
+  const startLeaf = ed.read.node(start.path, sel.root);
+  const splitStart =
+    startLeaf &&
+    isTextNode(startLeaf) &&
+    start.offset > 0 &&
+    start.offset < startLeaf.text.length;
+
   ed.tx((tx) => {
-    for (const lp of leafPaths) {
-      tx.setLeafMarks(lp, { [mark]: active ? undefined : true }, sel.root);
+    if (splitEnd) {
+      tx.splitLeaf(end.path, end.offset, sel.root);
     }
+    if (splitStart) {
+      tx.splitLeaf(start.path, start.offset, sel.root);
+    }
+    const nextStartPath: Path = splitStart
+      ? [...start.path.slice(0, -1), (start.path.at(-1) ?? 0) + 1]
+      : start.path;
+    const sameParent = pathEquals(
+      start.path.slice(0, -1),
+      end.path.slice(0, -1)
+    );
+    const nextEndPath: Path =
+      splitStart && sameParent
+        ? [...end.path.slice(0, -1), (end.path.at(-1) ?? 0) + 1]
+        : end.path;
+    const val = tx.getValue();
+    const list =
+      sel.root === undefined
+        ? val.children
+        : val.roots && Object.hasOwn(val.roots, sel.root)
+          ? val.roots[sel.root]
+          : [];
+    const updatedLeaves = collectLeafPathsInRange(
+      list,
+      nextStartPath,
+      nextEndPath
+    );
+    for (const lp of updatedLeaves) {
+      tx.setLeafMarks(lp, { [mark]: nextVal }, sel.root);
+    }
+    const nextStartPt: Point = {
+      offset: splitStart ? 0 : start.offset,
+      path: nextStartPath,
+    };
+    const nextEndPt: Point = { offset: end.offset, path: nextEndPath };
+    tx.setSelection({
+      anchor: backward ? nextEndPt : nextStartPt,
+      focus: backward ? nextStartPt : nextEndPt,
+      kind: 'text',
+      ...(sel.root !== undefined ? { root: sel.root } : {}),
+    });
   });
 }
 

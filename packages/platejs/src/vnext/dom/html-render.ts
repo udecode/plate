@@ -1,4 +1,5 @@
 import {
+  type CompiledSchema,
   defaultElementSpec,
   type Descendant,
   escapeHtmlAttr,
@@ -10,6 +11,7 @@ import {
   type Path,
   renderLeafToHtml,
   renderNodeToHtml,
+  sanitizeHtmlFragment,
   sanitizeSrcset,
   sanitizeStyleString,
   sanitizeTag,
@@ -17,7 +19,6 @@ import {
   serializeAttrs,
   serializeStyle,
   type TextNode,
-  type CompiledSchema,
 } from '../core';
 import type { DOMSpec, EditorDomElement, WidgetHoleHooks } from './types';
 
@@ -55,19 +56,83 @@ export function renderNodeHtml(
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema
 ): string {
+  const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
     node,
     path,
     {
       domSpec,
       includeEditorAttrs: true,
-      isWidgetElement: widgetHooks?.isWidgetElement,
+      isWidgetElement:
+        widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+      renderWidgetStatic: widgetHooks?.renderWidgetStatic,
       resolveKey,
+      sanitizeCustomHtml: sanitizeHtmlFragment,
       schema,
+      widgetTypes,
     },
     false,
     false
   );
+}
+
+export function renderNodesBatchHtml(
+  nodes: readonly Descendant[],
+  startIdx: number,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  resolveKey?: (node: Descendant) => NodeKey,
+  schema?: CompiledSchema
+): string {
+  const widgetTypes = widgetHooks?.widgetTypes?.();
+  const renderOpts = {
+    domSpec,
+    includeEditorAttrs: true,
+    isWidgetElement:
+      widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    renderWidgetStatic: widgetHooks?.renderWidgetStatic,
+    resolveKey,
+    sanitizeCustomHtml: sanitizeHtmlFragment,
+    schema,
+    widgetTypes,
+  };
+  const sharedPath: number[] = [0];
+  const hasCustom = Boolean(
+    domSpec?.element || domSpec?.leaf || renderOpts.isWidgetElement
+  );
+  const parts = new Array<string>(nodes.length);
+  for (let i = 0; i < nodes.length; i += 1) {
+    sharedPath[0] = startIdx + i;
+    parts[i] = renderNodeToHtml(
+      nodes[i],
+      hasCustom ? [startIdx + i] : sharedPath,
+      renderOpts,
+      false,
+      false
+    );
+  }
+  return parts.join('');
+}
+
+export function hydrateNewBlockElement(
+  el: EditorDomElement,
+  node: Descendant,
+  blockIndex: number,
+  resolveKey?: (node: Descendant) => NodeKey
+): EditorDomElement {
+  el.__edBlockIdx = blockIndex;
+  el.__edNode = node;
+  if (resolveKey) el.__edKey = resolveKey(node);
+  if (
+    isElementNode(node) &&
+    node.children.length === 1 &&
+    isTextNode(node.children[0]) &&
+    el.childNodes.length === 1 &&
+    el.firstChild?.nodeType === 3
+  ) {
+    el.__edTextNode = el.firstChild as globalThis.Text;
+  }
+  return el;
 }
 
 export function createBlockElementFromHtml(
@@ -90,17 +155,5 @@ export function createBlockElementFromHtml(
   );
   const el = (tpl.firstElementChild ??
     doc.createElement('p')) as EditorDomElement;
-  el.__edBlockIdx = blockIndex;
-  el.__edNode = node;
-  if (resolveKey) el.__edKey = resolveKey(node);
-  if (
-    isElementNode(node) &&
-    node.children.length === 1 &&
-    isTextNode(node.children[0]) &&
-    el.childNodes.length === 1 &&
-    el.firstChild?.nodeType === 3
-  ) {
-    el.__edTextNode = el.firstChild as globalThis.Text;
-  }
-  return el;
+  return hydrateNewBlockElement(el, node, blockIndex, resolveKey);
 }

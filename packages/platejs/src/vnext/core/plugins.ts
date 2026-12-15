@@ -253,6 +253,22 @@ function resolveCapabilities<TOptions>(
   return typeof caps === 'function' ? caps(options) : caps;
 }
 
+const HANDLE_LINEAGE = new WeakMap<AnyPluginHandle, symbol>();
+
+/** Returns the nominal lineage symbol identifying a plugin handle family. */
+export function getPluginLineage(handle: AnyPluginHandle): symbol {
+  let id = HANDLE_LINEAGE.get(handle);
+  if (!id) {
+    id = Symbol(handle.key);
+    HANDLE_LINEAGE.set(handle, id);
+  }
+  return id;
+}
+
+function registerHandleLineage(handle: AnyPluginHandle, lineage: symbol): void {
+  HANDLE_LINEAGE.set(handle, lineage);
+}
+
 /** Defines a nominal PluginHandle with typed options, commands, API, and state. */
 export function definePlugin<
   const TKey extends string,
@@ -266,6 +282,20 @@ export function definePlugin<
   TState extends Record<string, unknown> = Record<string, never>,
 >(
   spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>
+): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
+  return createPluginHandle(spec, Symbol(spec.key));
+}
+
+function createPluginHandle<
+  const TKey extends string,
+  TOptions,
+  TNode extends ElementNode | TextNode,
+  TCommands extends Record<string, (...args: any[]) => any>,
+  TApi extends Record<string, unknown>,
+  TState extends Record<string, unknown>,
+>(
+  spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>,
+  lineage: symbol
 ): PluginHandle<TKey, TOptions, TNode, TCommands, TApi, TState> {
   const defaultOptions = (spec.options ?? {}) as TOptions;
 
@@ -410,7 +440,7 @@ export function definePlugin<
               })
             : undefined,
       };
-      return definePlugin(mergedSpec);
+      return createPluginHandle(mergedSpec, lineage);
     },
     key: spec.key,
     of: (editor) =>
@@ -423,6 +453,7 @@ export function definePlugin<
     spec,
   };
 
+  registerHandleLineage(handle, lineage);
   return handle;
 }
 
@@ -493,6 +524,11 @@ function collectPlugins(
 
     const existing = seen.get(key);
     if (existing) {
+      if (getPluginLineage(handle) !== getPluginLineage(existing.handle)) {
+        throw new Error(
+          `Plugin key collision: unrelated plugin handles share key "${key}"`
+        );
+      }
       if (isDependency) {
         // Dependencies never clobber an already-registered top-level plugin handle or its options.
         continue;

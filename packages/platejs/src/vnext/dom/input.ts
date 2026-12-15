@@ -1,23 +1,31 @@
 import {
   type Descendant,
   type Editor,
-  getNodeAt,
+  getNodeAtDoc,
   HistoryReplayPort,
+  HOOK_BEFORE_COMMIT,
+  HOOK_INTERCEPT_TX,
   isElementNode,
   isTextNode,
+  type Path,
   pathCompare,
   pathEquals,
-  type Path,
   type Point,
   type TextSelection,
   type Transaction,
 } from '../core';
+import {
+  createCompositionLease,
+  handleBeforeInputIme,
+  isComposingKeyEvent,
+} from './ime-runtime';
 import { toDOMPoint } from './reconciler';
 import {
   getSelectionForEditable,
   writeEditableDOMSelection,
 } from './selection-writes';
 import type {
+  DOMSyncTrack,
   EditorDomElement,
   ForeignSurfaceRegistry,
   MountedBlockSlotView,
@@ -174,7 +182,7 @@ function findEnclosingBlockEl(
 
 function fromDOMPoint(
   editable: HTMLElement,
-  children: readonly Descendant[],
+  getBlock: (index: number) => Descendant | null,
   node: Node | null,
   offset: number
 ): Point | null {
@@ -182,7 +190,7 @@ function fromDOMPoint(
   const blockEl = findEnclosingBlockEl(editable, node);
   if (!blockEl || typeof blockEl.__edBlockIdx !== 'number') return null;
   const blockIdx = blockEl.__edBlockIdx;
-  const blockNode = children[blockIdx];
+  const blockNode = getBlock(blockIdx);
   if (!blockNode) return null;
 
   // Fast lane: direct single-leaf block text node
@@ -339,14 +347,7 @@ function deleteSelectedRange(
     return from;
   }
 
-  const getCurList = () => {
-    const doc = tx.getValue();
-    return root === undefined
-      ? doc.children
-      : doc.roots && Object.hasOwn(doc.roots, root)
-        ? doc.roots[root]
-        : [];
-  };
+  const getCurNode = (path: Path) => getNodeAtDoc(tx.getValue(), path, root);
 
   // Compute lowest common ancestor (LCA) depth of from.path and to.path.
   let lcaDepth = 0;
@@ -385,7 +386,7 @@ function deleteSelectedRange(
   // 3. Remove trailing siblings inside ancestors of `from` strictly below LCA, then trim `from` leaf suffix.
   for (let d = from.path.length - 1; d > lcaDepth; d -= 1) {
     const parentPath = from.path.slice(0, d);
-    const parentNode = getNodeAt(getCurList(), parentPath);
+    const parentNode = getCurNode(parentPath);
     if (parentNode && isElementNode(parentNode)) {
       const childIdx = from.path[d];
       const trailing = parentNode.children.length - (childIdx + 1);
@@ -394,7 +395,7 @@ function deleteSelectedRange(
       }
     }
   }
-  const fromLeaf = getNodeAt(getCurList(), from.path);
+  const fromLeaf = getCurNode(from.path);
   if (fromLeaf && isTextNode(fromLeaf)) {
     const tailLen = fromLeaf.text.length - from.offset;
     if (tailLen > 0) {
@@ -405,8 +406,8 @@ function deleteSelectedRange(
   // 4. Join the two remaining adjacent element branches under LCA when both are non-void elements
   //    (never join a text leaf with an inline element or vice versa).
   const nextToBranchIdx = fromBranchIdx + 1;
-  const leftBranch = getNodeAt(getCurList(), [...lcaPath, fromBranchIdx]);
-  const rightBranch = getNodeAt(getCurList(), [...lcaPath, nextToBranchIdx]);
+  const leftBranch = getCurNode([...lcaPath, fromBranchIdx]);
+  const rightBranch = getCurNode([...lcaPath, nextToBranchIdx]);
   if (
     leftBranch &&
     rightBranch &&
@@ -421,7 +422,10 @@ function deleteSelectedRange(
 
 export interface InputControllerHandle {
   readonly destroy: () => void;
-  readonly syncSelectionToDOM: () => void;
+  readonly getCachedSelectionAnchor: () => Node | null;
+  readonly invalidatePendingNativeInsert: () => void;
+  readonly markDeferredCompositionBlock: (blockIndex: number) => void;
+  readonly syncSelectionToDOM: (track?: DOMSyncTrack) => void;
   readonly updateReadOnly: (readOnly: boolean) => void;
   readonly updateSemanticClick: (
     handler: MountEditorOptions['onSemanticClick']
@@ -470,10 +474,30 @@ export function attachInputController(
   const doc = editable.ownerDocument;
   let readOnly = Boolean(options.readOnly);
   let { onSemanticClick } = options;
-  let composing = false;
+  const compLease = createCompositionLease();
   let suppressSelectionSync = false;
+  let committingNativeInsert = false;
+  let dragRuntimeHandle: {
+    destroy: () => void;
+    handleDragStart: (e: DragEvent) => void;
+  } | null = null;
+  let dragRuntimeLoading = false;
+  // Wordgard-inspired DOMSelectionState cache to skip redundant getSelection() / setBaseAndExtent()
+  const domSelectionState: {
+    anchorNode: Node | null;
+    anchorOffset: number;
+    focusNode: Node | null;
+    focusOffset: number;
+  } = {
+    anchorNode: null,
+    anchorOffset: 0,
+    focusNode: null,
+    focusOffset: 0,
+  };
   let pendingNativeInsert: {
     readonly beforeData: string;
+    readonly boundEpoch: number;
+    readonly boundSession: object;
     readonly expectedAfter: string;
     readonly merge: boolean;
     readonly offset: number;
@@ -483,6 +507,9 @@ export function attachInputController(
     readonly text: string;
     readonly textNode: globalThis.Text;
   } | null = null;
+
+  const getBlock = (index: number): Descendant | null =>
+    editor.read.blockAt(index, root);
 
   const getActiveSelection = (): TextSelection | null => {
     const sel = editor.read.selection();
@@ -497,8 +524,7 @@ export function attachInputController(
     if (rawSel && rawSel.kind !== 'text') return null;
     const sel = getActiveSelection();
     if (sel) return sel.anchor;
-    const children = editor.read.children(root);
-    const first = children[0];
+    const first = getBlock(0);
     if (first && isElementNode(first) && first.children.length > 0) {
       const firstPath = findFirstLeafPath(first.children, [0]);
       const leaf = editor.read.node(firstPath, root);
@@ -510,11 +536,30 @@ export function attachInputController(
     return { offset: 0, path: [0, 0] };
   };
 
-  const syncSelectionToDOM = () => {
-    if (composing) return;
+  const syncSelectionToDOM = (track?: DOMSyncTrack) => {
+    if (compLease.active) return;
     const sel = getActiveSelection();
+    if (!sel) return;
+    const anchorDom = toDOMPoint(slotView, sel.anchor, null, getBlock);
+    const focusDom = toDOMPoint(slotView, sel.focus, null, getBlock);
+    if (!anchorDom || !focusDom) return;
+
+    // CM6 tile.sync(track) + Wordgard DOMSelectionState fast skip: avoid getSelection/setBaseAndExtent when untouched
+    if (
+      track &&
+      !track.written &&
+      domSelectionState.anchorNode === anchorDom[0] &&
+      domSelectionState.anchorOffset === anchorDom[1] &&
+      domSelectionState.focusNode === focusDom[0] &&
+      domSelectionState.focusOffset === focusDom[1] &&
+      anchorDom[0].isConnected &&
+      focusDom[0].isConnected
+    ) {
+      return;
+    }
+
     const domSel = getSelectionForEditable(editable);
-    if (!sel || !domSel) return;
+    if (!domSel) return;
     const activeEl = doc.activeElement;
     if (
       domSel.anchorNode &&
@@ -524,13 +569,9 @@ export function attachInputController(
     ) {
       return;
     }
-    const children = editor.read.children(root);
-    const anchorDom = toDOMPoint(slotView, sel.anchor, children);
-    const focusDom = toDOMPoint(slotView, sel.focus, children);
-    if (!anchorDom || !focusDom) return;
     suppressSelectionSync = true;
     try {
-      writeEditableDOMSelection(
+      const wrote = writeEditableDOMSelection(
         editable,
         anchorDom[0],
         anchorDom[1],
@@ -541,13 +582,23 @@ export function attachInputController(
           foreignSurfaces,
         }
       );
+      if (
+        wrote ||
+        (domSel.anchorNode === anchorDom[0] &&
+          domSel.anchorOffset === anchorDom[1])
+      ) {
+        domSelectionState.anchorNode = anchorDom[0];
+        domSelectionState.anchorOffset = anchorDom[1];
+        domSelectionState.focusNode = focusDom[0];
+        domSelectionState.focusOffset = focusDom[1];
+      }
     } finally {
       suppressSelectionSync = false;
     }
   };
 
   const onSelectionChange = () => {
-    if (composing || suppressSelectionSync) return;
+    if (compLease.active || suppressSelectionSync) return;
     const domSel = getSelectionForEditable(editable);
     if (!domSel || !domSel.anchorNode || !domSel.focusNode) return;
     if (!editable.contains(domSel.anchorNode)) return;
@@ -557,16 +608,20 @@ export function attachInputController(
       return;
     }
 
-    const children = editor.read.children(root);
+    domSelectionState.anchorNode = domSel.anchorNode;
+    domSelectionState.anchorOffset = domSel.anchorOffset;
+    domSelectionState.focusNode = domSel.focusNode;
+    domSelectionState.focusOffset = domSel.focusOffset;
+
     const anchor = fromDOMPoint(
       editable,
-      children,
+      getBlock,
       domSel.anchorNode,
       domSel.anchorOffset
     );
     const focus = fromDOMPoint(
       editable,
-      children,
+      getBlock,
       domSel.focusNode,
       domSel.focusOffset
     );
@@ -596,19 +651,53 @@ export function attachInputController(
     );
   };
 
+  const resyncBlock = (blockIdx: number) => {
+    const block = getBlock(blockIdx);
+    if (!block) return;
+    const existing = slotView.getBlockElement(blockIdx);
+    if (
+      existing &&
+      isElementNode(block) &&
+      block.children.length === 1 &&
+      isTextNode(block.children[0]) &&
+      Object.keys(block.children[0]).length === 1
+    ) {
+      const textVal = block.children[0].text;
+      if (existing.__edTextNode && existing.childNodes.length === 1) {
+        existing.__edTextNode.data = textVal;
+        return;
+      }
+      existing.textContent = textVal;
+      existing.__edTextNode =
+        existing.firstChild?.nodeType === 3
+          ? (existing.firstChild as globalThis.Text)
+          : undefined;
+      return;
+    }
+    slotView.patchBlock(blockIdx, block);
+  };
+
   const onCompositionStart = (event: Event) => {
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, event.target)) {
       return;
     }
-    composing = true;
+    pendingNativeInsert = null;
+    compLease.active = true;
+    compLease.epoch += 1;
+    compLease.deferredResync = false;
     const pt = getActiveTextPoint();
-    if (pt) slotView.pinBlock?.(pt.path[0] ?? 0, 'composition');
+    compLease.startPoint = pt;
+    compLease.blockIndex = pt?.path[0] ?? 0;
+    slotView.pinBlock?.(compLease.blockIndex, 'composition');
   };
 
   const onBlur = () => {
-    if (composing) {
-      composing = false;
+    if (compLease.active) {
+      const deferredIdx = compLease.deferredResync ? compLease.blockIndex : -1;
+      compLease.active = false;
+      compLease.deferredResync = false;
       slotView.clearPins?.('composition');
+      if (deferredIdx >= 0) resyncBlock(deferredIdx);
     }
   };
 
@@ -616,42 +705,19 @@ export function attachInputController(
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
-    composing = false;
+    const deferredIdx = compLease.deferredResync ? compLease.blockIndex : -1;
+    compLease.active = false;
+    compLease.deferredResync = false;
     slotView.clearPins?.('composition');
+    if (deferredIdx >= 0) {
+      resyncBlock(deferredIdx);
+    }
     if (readOnly) return;
     const event = rawEvent as CompositionEvent;
     const data = typeof event.data === 'string' ? event.data : '';
     const activeSel = getActiveSelection();
     const curPt = getActiveTextPoint();
     if (!curPt) return;
-
-    const resyncBlock = (blockIdx: number) => {
-      const kids = editor.read.children(root);
-      if (blockIdx >= 0 && blockIdx < kids.length) {
-        const block = kids[blockIdx];
-        const existing = slotView.getBlockElement(blockIdx);
-        if (
-          existing &&
-          isElementNode(block) &&
-          block.children.length === 1 &&
-          isTextNode(block.children[0]) &&
-          Object.keys(block.children[0]).length === 1
-        ) {
-          const textVal = block.children[0].text;
-          if (existing.__edTextNode && existing.childNodes.length === 1) {
-            existing.__edTextNode.data = textVal;
-            return;
-          }
-          existing.textContent = textVal;
-          existing.__edTextNode =
-            existing.firstChild?.nodeType === 3
-              ? (existing.firstChild as globalThis.Text)
-              : undefined;
-          return;
-        }
-        slotView.patchBlock(blockIdx, block);
-      }
-    };
 
     if (data.length === 0) {
       resyncBlock(curPt.path[0] ?? 0);
@@ -703,6 +769,13 @@ export function attachInputController(
     origin = 'input:insertText',
     merge = true
   ): boolean => {
+    // Native-first guard: skip uncontrolled insert when INTERCEPT_TX or BEFORE_COMMIT is active
+    if (
+      (editor.kit.hookMask & (HOOK_INTERCEPT_TX | HOOK_BEFORE_COMMIT)) !==
+      0
+    ) {
+      return false;
+    }
     if (
       !event.isTrusted ||
       text.length === 0 ||
@@ -728,19 +801,17 @@ export function attachInputController(
     if (!parentEl) return false;
     const beforeData = tn.data;
     if (beforeData.length === 0) return false;
-    const pt = fromDOMPoint(
-      editable,
-      editor.read.children(root),
-      tn,
-      domSel.anchorOffset
-    );
+    const pt = fromDOMPoint(editable, getBlock, tn, domSel.anchorOffset);
     if (!pt || pt.path.length < 2) return false;
     const modelLeaf = editor.read.node(pt.path, root);
     if (!modelLeaf || !isTextNode(modelLeaf) || modelLeaf.text !== beforeData) {
       return false;
     }
+    const curSession = editor.getSession();
     pendingNativeInsert = {
       beforeData,
+      boundEpoch: curSession.epoch,
+      boundSession: curSession,
       expectedAfter:
         beforeData.slice(0, pt.offset) + text + beforeData.slice(pt.offset),
       merge,
@@ -769,6 +840,13 @@ export function attachInputController(
     const pending = pendingNativeInsert;
     if (!pending) return;
     pendingNativeInsert = null;
+    const curSession = editor.getSession();
+    if (
+      curSession !== pending.boundSession ||
+      curSession.epoch !== pending.boundEpoch
+    ) {
+      return;
+    }
     const {
       beforeData,
       expectedAfter,
@@ -780,33 +858,91 @@ export function attachInputController(
       text,
       textNode,
     } = pending;
-    if (
+    const parentIntact =
       textNode.isConnected &&
-      textNode.data === expectedAfter &&
-      (textNode.parentNode?.childNodes.length ?? 0) === parentChildCount
-    ) {
+      (textNode.parentNode?.childNodes.length ?? 0) === parentChildCount;
+
+    if (parentIntact && textNode.data === expectedAfter) {
       const caretAfter: Point = { offset: offset + text.length, path };
-      const committed = editor.tx(
-        (tx) => {
-          tx.insertText(path, offset, text, root);
-          commitCollapsedSelection(tx, caretAfter);
-        },
-        { merge, origin }
-      );
+      committingNativeInsert = true;
+      let committed = null;
+      try {
+        committed = editor.tx(
+          (tx) => {
+            tx.insertText(path, offset, text, root);
+            commitCollapsedSelection(tx, caretAfter);
+          },
+          { merge, origin }
+        );
+      } finally {
+        committingNativeInsert = false;
+      }
       if (!committed) {
         textNode.data = beforeData;
         syncSelectionToDOM();
         return;
       }
+      domSelectionState.anchorNode = textNode;
+      domSelectionState.anchorOffset = caretAfter.offset;
+      domSelectionState.focusNode = textNode;
+      domSelectionState.focusOffset = caretAfter.offset;
       if (origin === 'input:insertText') runInputRules(caretAfter);
       return;
     }
-    // Native browser diverged (e.g. autocorrect): reconcile block cleanly from model then apply text
-    const blockIdx = path[0];
-    const kids = editor.read.children(root);
-    if (blockIdx >= 0 && blockIdx < kids.length) {
-      slotView.patchBlock(blockIdx, kids[blockIdx]);
+
+    // Browser autocorrect / spellcheck diverged on intact textNode: reconcile actual text diff instead of wiping it!
+    if (parentIntact) {
+      const actualAfter = textNode.data;
+      const modelLeaf = editor.read.node(path, root);
+      if (modelLeaf && isTextNode(modelLeaf) && modelLeaf.text === beforeData) {
+        let prefix = 0;
+        const minLen = Math.min(beforeData.length, actualAfter.length);
+        while (
+          prefix < minLen &&
+          beforeData.charCodeAt(prefix) === actualAfter.charCodeAt(prefix)
+        ) {
+          prefix += 1;
+        }
+        let suffix = 0;
+        const maxSuffix = minLen - prefix;
+        while (
+          suffix < maxSuffix &&
+          beforeData.charCodeAt(beforeData.length - 1 - suffix) ===
+            actualAfter.charCodeAt(actualAfter.length - 1 - suffix)
+        ) {
+          suffix += 1;
+        }
+        const delLen = beforeData.length - prefix - suffix;
+        const insStr = actualAfter.slice(prefix, actualAfter.length - suffix);
+        const caretAfter: Point = { offset: prefix + insStr.length, path };
+        committingNativeInsert = true;
+        let committed = null;
+        try {
+          committed = editor.tx(
+            (tx) => {
+              if (delLen > 0) tx.deleteText(path, prefix, delLen, root);
+              if (insStr.length > 0) tx.insertText(path, prefix, insStr, root);
+              commitCollapsedSelection(tx, caretAfter);
+            },
+            { merge: false, origin: 'dom:autocorrect' }
+          );
+        } finally {
+          committingNativeInsert = false;
+        }
+        if (!committed) {
+          textNode.data = beforeData;
+          syncSelectionToDOM();
+          return;
+        }
+        if (origin === 'input:insertText') runInputRules(caretAfter);
+        syncSelectionToDOM();
+        return;
+      }
     }
+
+    // Structural fallback when parent child list was altered externally
+    const blockIdx = path[0];
+    resyncBlock(blockIdx);
     const caretAfter: Point = { offset: offset + text.length, path };
     const committed = editor.tx(
       (tx) => {
@@ -832,11 +968,25 @@ export function attachInputController(
       return;
     }
     if (readOnly) {
-      // native-override: block mutating beforeinput events while editor is readOnly
+      // native-override: block DOM text mutation while editor is in read-only mode
       event.preventDefault();
       return;
     }
-    if (composing) return;
+    if (
+      handleBeforeInputIme(event, compLease, {
+        editable,
+        editor,
+        fromDOMPoint: (n, off) => fromDOMPoint(editable, getBlock, n, off),
+        getActiveTextPoint,
+        resyncBlock,
+        root,
+        slotView,
+        syncSelectionToDOM: () => syncSelectionToDOM(),
+      })
+    ) {
+      return;
+    }
+    if (compLease.active) return;
     const { inputType } = event;
     const activeSel = getActiveSelection();
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
@@ -1196,11 +1346,12 @@ export function attachInputController(
   };
 
   const onKeyDown = (rawEvent: Event) => {
-    if (readOnly || composing) return;
+    if (readOnly) return;
+    const event = rawEvent as KeyboardEvent;
+    if (isComposingKeyEvent(event, compLease.active)) return;
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
-    const event = rawEvent as KeyboardEvent;
     const combo = formatShortcut(event);
     const bindings = editor.kit.shortcuts.get(combo);
     if (!bindings || bindings.length === 0) return;
@@ -1215,7 +1366,7 @@ export function attachInputController(
         state: access.state,
       });
       if (handled) {
-        // native-override: plugin keyboard shortcut explicitly handled keydown
+        // native-override: plugin shortcut handled the keystroke so suppress browser default action
         event.preventDefault();
         break;
       }
@@ -1228,22 +1379,65 @@ export function attachInputController(
     }
     const event = rawEvent as ClipboardEvent;
     if (readOnly) {
-      // native-override: block paste mutations while editor is in readOnly mode
+      // native-override: block clipboard paste mutation while editor is in read-only mode
       event.preventDefault();
       return;
     }
-    const text = event.clipboardData?.getData('text/plain');
-    if (!text) return;
+    const html = event.clipboardData?.getData('text/html') ?? '';
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!html && !text) return;
+
+    // Rich HTML paste: lazy-load clipboard-rich and cancel if session/epoch swaps before resolution
+    if (html) {
+      // native-override: parse sanitized rich HTML into structured document nodes instead of raw DOM paste
+      event.preventDefault();
+      const boundSession = editor.getSession();
+      const boundEpoch = boundSession.epoch;
+      const fallbackPoint = getActiveTextPoint() ?? { offset: 0, path: [0, 0] };
+      void import('./clipboard-rich').then((mod) => {
+        const applied = mod.applyRichHtmlPasteInPlace({
+          boundEpoch,
+          boundSession,
+          deleteRange: deleteSelectedRange,
+          doc,
+          editor,
+          fallbackPoint,
+          html,
+          root,
+        });
+        if (!applied && text) {
+          const cur = editor.getSession();
+          if (cur !== boundSession || cur.epoch !== boundEpoch) return;
+          const activeSel = getActiveSelection();
+          const isRange =
+            activeSel !== null && !isCollapsedSelection(activeSel);
+          editor.tx(
+            (tx) => {
+              const pt = isRange
+                ? deleteSelectedRange(tx, activeSel, root)
+                : (getActiveTextPoint() ?? fallbackPoint);
+              tx.insertText(pt.path, pt.offset, text, root);
+              commitCollapsedSelection(tx, {
+                offset: pt.offset + text.length,
+                path: pt.path,
+              });
+            },
+            { merge: false, origin: 'clipboard:paste' }
+          );
+        }
+      });
+      return;
+    }
+
     const activeSel = getActiveSelection();
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
     if (
       !isRange &&
-      !event.clipboardData?.getData('text/html') &&
       tryArmNativeInsertText(event, text, 'clipboard:paste', false)
     ) {
       return;
     }
-    // native-override: canonical clipboard plain-text paste replacing any selected range
+    // native-override: commit plain text paste through transaction when native fast lane cannot run
     event.preventDefault();
     const basePt = getActiveTextPoint();
     if (!isRange && !basePt) return;
@@ -1261,6 +1455,28 @@ export function attachInputController(
       },
       { merge: false, origin: 'clipboard:paste' }
     );
+  };
+
+  const onDragStart = (rawEvent: Event) => {
+    if (readOnly) return;
+    if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
+      return;
+    }
+    const event = rawEvent as DragEvent;
+    if (dragRuntimeHandle) {
+      dragRuntimeHandle.handleDragStart(event);
+      return;
+    }
+    if (dragRuntimeLoading) return;
+    dragRuntimeLoading = true;
+    void import('./drag-runtime').then((mod) => {
+      dragRuntimeHandle = mod.attachDragRuntime(editable, editor, {
+        isReadOnly: () => readOnly,
+        root,
+        syncSelectionToDOM: () => syncSelectionToDOM(),
+      });
+      dragRuntimeHandle.handleDragStart(event);
+    });
   };
 
   // Lane 2 delegated root click handler for DOM-owned semantic spans & links
@@ -1299,11 +1515,14 @@ export function attachInputController(
   editable.addEventListener('input', onInput);
   editable.addEventListener('keydown', onKeyDown);
   editable.addEventListener('paste', onPaste);
+  editable.addEventListener('dragstart', onDragStart);
   editable.addEventListener('click', onClick);
   doc.addEventListener('selectionchange', onSelectionChange);
 
   return {
     destroy: () => {
+      dragRuntimeHandle?.destroy();
+      dragRuntimeHandle = null;
       editable.removeEventListener('blur', onBlur);
       editable.removeEventListener('compositionstart', onCompositionStart);
       editable.removeEventListener('compositionend', onCompositionEnd);
@@ -1311,8 +1530,20 @@ export function attachInputController(
       editable.removeEventListener('input', onInput);
       editable.removeEventListener('keydown', onKeyDown);
       editable.removeEventListener('paste', onPaste);
+      editable.removeEventListener('dragstart', onDragStart);
       editable.removeEventListener('click', onClick);
       doc.removeEventListener('selectionchange', onSelectionChange);
+    },
+    getCachedSelectionAnchor: () => domSelectionState.anchorNode,
+    invalidatePendingNativeInsert: () => {
+      if (!committingNativeInsert) {
+        pendingNativeInsert = null;
+      }
+    },
+    markDeferredCompositionBlock: (blockIndex: number) => {
+      if (compLease.active && compLease.blockIndex === blockIndex) {
+        compLease.deferredResync = true;
+      }
     },
     syncSelectionToDOM,
     updateReadOnly: (next) => {

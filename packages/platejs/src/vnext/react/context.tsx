@@ -90,6 +90,25 @@ export function useSelection(): Selection | null {
   return useEditorSelector((ed) => ed.read.selection());
 }
 
+function subscribePluginStateAcrossSwaps(
+  editor: Editor,
+  stateStore: { readonly subscribe: (listener: () => void) => () => void },
+  onStoreChange: () => void
+): () => void {
+  let unsubState = stateStore.subscribe(onStoreChange);
+  const unsubEditor = editor.subscribe((commit) => {
+    if (commit.sessionSwapped) {
+      unsubState();
+      unsubState = stateStore.subscribe(onStoreChange);
+      onStoreChange();
+    }
+  });
+  return () => {
+    unsubState();
+    unsubEditor();
+  };
+}
+
 export function usePluginState<
   THandle extends PluginHandle<any, any, any, any, any, any>,
   TSelected = ReturnType<ReturnType<THandle['of']>['state']['snapshot']>,
@@ -100,6 +119,7 @@ export function usePluginState<
   ) => TSelected,
   isEqual: (a: TSelected, b: TSelected) => boolean = sameValue
 ): TSelected {
+  const editor = useEditor();
   const plugin = usePlugin(handle);
   const cachedRef = useRef<{ initialized: boolean; value: TSelected }>({
     initialized: false,
@@ -107,8 +127,9 @@ export function usePluginState<
   });
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) => plugin.state.subscribe(onStoreChange),
-    [plugin.state]
+    (onStoreChange: () => void) =>
+      subscribePluginStateAcrossSwaps(editor, plugin.state, onStoreChange),
+    [editor, plugin.state]
   );
 
   const getSnapshot = () => {

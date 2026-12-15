@@ -585,9 +585,14 @@ export interface UnifiedRenderOptions {
   readonly includeEditorAttrs?: boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly kit?: CompiledKit;
+  readonly renderWidgetStatic?: (
+    element: ElementNode,
+    childrenHtml: string
+  ) => string | undefined;
   readonly resolveKey?: (node: Descendant) => NodeKey;
   readonly sanitizeCustomHtml?: (html: string) => string;
   readonly schema?: CompiledSchema;
+  readonly widgetTypes?: ReadonlySet<string>;
 }
 
 /** Renders a text leaf with marks and semantic spans into sanitized HTML. */
@@ -802,27 +807,58 @@ export function renderNodeToHtml(
   const schema = options.schema ?? options.kit?.schema;
   const customElementFn =
     options.domSpec?.element ?? options.kit?.domElementSpecs.get(el.type);
+  const isWidgetByType = options.widgetTypes
+    ? options.widgetTypes.has(el.type)
+    : undefined;
   const needsChildPaths = Boolean(
     options.domSpec?.element ||
     options.domSpec?.leaf ||
-    options.isWidgetElement ||
+    (isWidgetByType === undefined && options.isWidgetElement) ||
     options.kit?.domElementSpecs.size ||
     options.kit?.domLeafSpecs.length
   );
 
-  // Fast path: standard block element with no custom domSpec/widget hooks
+  // Fast path: standard block element with no custom domSpec/widget hooks (O(1) widgetTypes check eliminates one-widget cliff)
   if (
     includeEditorAttrs &&
     !customElementFn &&
-    !options.isWidgetElement &&
+    (isWidgetByType === undefined
+      ? !options.isWidgetElement
+      : !isWidgetByType) &&
     !schema?.isVoid(el.type)
   ) {
     const fastTag = SIMPLE_BLOCK_TAGS[el.type];
     if (fastTag && el.align === undefined && el.indent === undefined) {
-      const childInsideInline =
-        insideInline || INLINE_CONTENT_TAGS.has(fastTag);
       const kids = el.children;
       const len = kids.length;
+      // Ultra-fast single plain-text leaf path (95% of paragraphs in 10k-block mounts: zero recursion/alloc)
+      if (
+        len === 1 &&
+        isTextNode(kids[0]) &&
+        !options.domSpec?.leaf &&
+        !options.kit?.domLeafSpecs.length
+      ) {
+        const leaf = kids[0];
+        let plain = true;
+        for (const k in leaf) {
+          if (k !== 'text' && Object.hasOwn(leaf, k)) {
+            const v = leaf[k];
+            if (v !== undefined && v !== false) {
+              plain = false;
+              break;
+            }
+          }
+        }
+        if (plain) {
+          const inner =
+            leaf.text.length === 0
+              ? '<br data-editor-br="true">'
+              : escapeHtmlText(leaf.text);
+          return `<${fastTag} data-editor-node="element" data-node-type="${el.type}">${inner}</${fastTag}>`;
+        }
+      }
+      const childInsideInline =
+        insideInline || INLINE_CONTENT_TAGS.has(fastTag);
       const soleChild = len === 1;
       let childrenHtml = '';
       for (let i = 0; i < len; i += 1) {
@@ -879,14 +915,27 @@ export function renderNodeToHtml(
 
   const isWidget =
     includeEditorAttrs &&
-    (spec.widget === true || options.isWidgetElement?.(el, path) === true);
+    (spec.widget === true ||
+      (isWidgetByType !== undefined
+        ? isWidgetByType
+        : options.isWidgetElement?.(el, path) === true));
 
   const isVoid = spec.void === true || schema?.isVoid(el.type) === true;
+
+  const alignAttr =
+    typeof el.align === 'string' &&
+    (el.align === 'left' ||
+      el.align === 'center' ||
+      el.align === 'right' ||
+      el.align === 'justify')
+      ? el.align
+      : undefined;
 
   const protectedAttrs: Record<string, string | undefined> = includeEditorAttrs
     ? {
         'data-editor-node': 'element',
         'data-node-type': el.type,
+        ...(alignAttr ? { 'data-align': alignAttr } : {}),
         ...(spec.foreignSurface
           ? { 'data-foreign-surface': spec.foreignSurface }
           : {}),
@@ -895,11 +944,10 @@ export function renderNodeToHtml(
           : {}),
         ...(isWidget
           ? {
-              contenteditable: 'false',
+              ...(isVoid ? { contenteditable: 'false' } : {}),
               ...(options.resolveKey
                 ? {
                     'data-widget-key': String(options.resolveKey(el)),
-                    'data-widget-path': path.join(','),
                   }
                 : {}),
             }
@@ -907,7 +955,7 @@ export function renderNodeToHtml(
       }
     : {};
 
-  // Lane 4: Arbitrary-depth NodeKey widget hole (portal container + optional editable contentDOM)
+  // Lane 4: Arbitrary-depth NodeKey widget hole (isolated portal container + seamless editable contentDOM)
   if (isWidget) {
     const hostTag = VOID_TAGS.has(tag) ? fallbackTag : tag;
     const attrs = serializeAttrs(
@@ -918,9 +966,16 @@ export function renderNodeToHtml(
     );
     const hasEditableChildren = !isVoid && el.children.length > 0;
     const contentHtml = hasEditableChildren
-      ? `<span data-widget-content="true" contenteditable="true">${childrenHtml}</span>`
+      ? `<span data-widget-content="true">${childrenHtml}</span>`
       : '';
-    return `<${hostTag}${attrs}><span data-widget-portal="true"></span>${contentHtml}</${hostTag}>`;
+    const rawWidgetStatic = options.renderWidgetStatic?.(el, childrenHtml);
+    const widgetStaticHtml =
+      rawWidgetStatic !== undefined
+        ? options.sanitizeCustomHtml
+          ? options.sanitizeCustomHtml(rawWidgetStatic)
+          : escapeHtmlText(rawWidgetStatic)
+        : '';
+    return `<${hostTag}${attrs}><span data-widget-portal="true" contenteditable="false">${widgetStaticHtml}</span>${contentHtml}</${hostTag}>`;
   }
 
   const attrs = serializeAttrs(

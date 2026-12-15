@@ -11,8 +11,15 @@ import {
 
 export interface SerializeStaticOptions {
   readonly externalTextFallback?: (element: ElementNode) => string | undefined;
+  readonly includeEditorAttrs?: boolean;
   readonly kit?: CompiledKit;
+  readonly renderWidgetStatic?: (
+    element: ElementNode,
+    childrenHtml: string
+  ) => string | undefined;
+  readonly resolveKey?: (node: Descendant) => import('../core').NodeKey;
   readonly root?: string;
+  readonly widgetTypes?: ReadonlySet<string>;
 }
 
 /**
@@ -25,12 +32,17 @@ export function serializeToHtml(
 ): string {
   let nodes: readonly Descendant[];
   let { kit } = options;
+  let { resolveKey } = options;
   if (Array.isArray(source)) {
     nodes = source;
   } else if ('read' in source && 'kit' in source) {
     const ed = source;
     nodes = ed.read.children(options.root);
     kit ??= ed.kit;
+    if (options.includeEditorAttrs && !resolveKey) {
+      resolveKey = (n) =>
+        ed.read.key(n, options.root) ?? (0 as import('../core').NodeKey);
+    }
   } else {
     const doc = source as DocumentValue;
     nodes =
@@ -51,9 +63,12 @@ export function serializeToHtml(
       [i],
       {
         externalTextFallback: options.externalTextFallback,
-        includeEditorAttrs: false,
+        includeEditorAttrs: options.includeEditorAttrs === true,
         kit,
+        renderWidgetStatic: options.renderWidgetStatic,
+        resolveKey,
         sanitizeCustomHtml: sanitizeHtmlFragment,
+        widgetTypes: options.widgetTypes,
       },
       false,
       false

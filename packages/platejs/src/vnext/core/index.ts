@@ -1,4 +1,5 @@
 export * from './anchors';
+export * from './chunk-list';
 export * from './clone';
 export * from './editor';
 export * from './html';
