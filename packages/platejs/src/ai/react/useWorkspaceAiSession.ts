@@ -59,18 +59,24 @@ import type {
 } from '../workspace/workspace-01';
 
 /** Structural Workspace AI turn request accepted by `useWorkspaceAiSession().respond`. */
-export type WorkspaceAiSessionTurnRequest<TStreamEvent = unknown> = Readonly<{
+export type WorkspaceAiSessionTurnRequest<
+  TStreamEvent = unknown,
+  TTools extends WorkspaceAiToolsBundle = WorkspaceAiToolsBundle,
+> = Readonly<{
   activeConnectorIds?: readonly string[];
-  activeSkills?: readonly unknown[];
+  activeSkills?: TTools['skills'];
   approvalMode?: WorkspaceAiApprovalMode;
   attachments?: readonly WorkspaceAiAttachmentFile[];
   blocks?: readonly EditorReadBlock[];
+  connectors?: TTools['connectors'];
   context: Readonly<{
     attachedPageIds: readonly string[];
+    instructionPageIds?: readonly string[];
+    skillPageIds?: readonly string[];
     systemInstructions?: string;
   }>;
   incognito?: boolean;
-  memories?: readonly unknown[];
+  memories?: TTools['memories'];
   messages?: ReadonlyArray<
     Readonly<{ role: 'assistant' | 'user'; text: string }>
   >;
@@ -80,18 +86,21 @@ export type WorkspaceAiSessionTurnRequest<TStreamEvent = unknown> = Readonly<{
   page: WorkspaceContextPage | null;
   query: string;
   recordRefs?: readonly AIContextRecordRef[];
+  revision?: string;
   signal?: AbortSignal;
+  source?: 'chat' | 'task';
   threadId?: string;
+  toolOverrides?: TTools['toolOverrides'];
   webSearch?: boolean;
 }>;
 
 /** Minimal client transport required by `useWorkspaceAiSession`. */
 export type WorkspaceAiSessionClient<
-  TThread extends WorkspaceAiThreadLike,
-  TTools extends WorkspaceAiToolsBundle,
-  TConnector,
-  TStreamEvent,
-  TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
+  TThread extends WorkspaceAiThreadLike = WorkspaceAiThreadLike,
+  TTools extends WorkspaceAiToolsBundle = WorkspaceAiToolsBundle,
+  TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }> =
+    Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
+  TStreamEvent = unknown,
   TConnectorResult extends Readonly<{ detail: string; ok: boolean }> =
     Readonly<{
       detail: string;
@@ -115,39 +124,58 @@ export type WorkspaceAiSessionClient<
     onEvent: (event: TStreamEvent) => void,
     signal?: AbortSignal
   ) => Promise<WorkspaceAiStreamedReply<TReply>>;
-  testConnector: (connector: TConnector) => Promise<TConnectorResult>;
+  testConnector: (
+    connector: TTools['connectors'][number]
+  ) => Promise<TConnectorResult>;
 }>;
+
+/** Stream event type inferred from a `WorkspaceAiSessionClient`'s `streamChatTurn`. */
+export type WorkspaceAiSessionStreamEvent<
+  TClient extends Readonly<{
+    streamChatTurn: (
+      body: WorkspaceAiChatTurn,
+      onEvent: (event: unknown) => void,
+      signal?: AbortSignal
+    ) => unknown;
+  }>,
+> = TClient['streamChatTurn'] extends (
+  body: WorkspaceAiChatTurn,
+  onEvent: (event: infer TEvent) => void,
+  signal?: AbortSignal
+) => unknown
+  ? TEvent
+  : unknown;
+
+/** Connector test result inferred from a `WorkspaceAiSessionClient`'s `testConnector`. */
+export type WorkspaceAiSessionConnectorResult<
+  TClient extends Readonly<{
+    testConnector: (
+      connector: never
+    ) => Promise<Readonly<{ detail: string; ok: boolean }>>;
+  }>,
+> = Awaited<ReturnType<TClient['testConnector']>>;
 
 /** Options configuring `useWorkspaceAiSession`. */
 export type UseWorkspaceAiSessionOptions<
   TThread extends WorkspaceAiThreadLike,
   TTools extends WorkspaceAiToolsBundle,
-  TConnector,
-  TStreamEvent,
-  TRequest extends WorkspaceAiSessionTurnRequest<TStreamEvent>,
   TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
-  TConnectorResult extends Readonly<{ detail: string; ok: boolean }> =
-    Readonly<{
-      detail: string;
-      ok: boolean;
-    }>,
-  TEditor extends Editor = Editor,
+  TClient extends WorkspaceAiSessionClient<TThread, TTools, TReply> =
+    WorkspaceAiSessionClient<TThread, TTools, TReply>,
 > = Readonly<{
-  activeEditor?: Readonly<{ documentId: string; editor: TEditor }> | null;
+  activeEditor?: Readonly<{ documentId: string; editor: Editor }> | null;
   activePage: WorkspaceAiSessionPageSummary;
   actor: WorkspaceAiActor;
   agentId: string;
   approvalMode: WorkspaceAiApprovalMode;
-  buildSystemInstructions?: (request: TRequest) => string | undefined;
+  buildSystemInstructions?: (
+    request: WorkspaceAiSessionTurnRequest<
+      WorkspaceAiSessionStreamEvent<TClient>,
+      TTools
+    >
+  ) => string | undefined;
   citationJumpMaxFrames?: number;
-  client: WorkspaceAiSessionClient<
-    TThread,
-    TTools,
-    TConnector,
-    TStreamEvent,
-    TReply,
-    TConnectorResult
-  >;
+  client: TClient & WorkspaceAiSessionClient<TThread, TTools, TReply>;
   createInitialThread: () => TThread;
   defaultModelId: string;
   defaultSettingsForPage: (pageId: string) => PageAgentAccessSettings;
@@ -155,7 +183,10 @@ export type UseWorkspaceAiSessionOptions<
   draftThread?: TThread | null;
   editLens: AIVisibilityLens;
   fallbackRespond: (
-    request: TRequest,
+    request: WorkspaceAiSessionTurnRequest<
+      WorkspaceAiSessionStreamEvent<TClient>,
+      TTools
+    >,
     context: Readonly<{
       getBlocks: () => readonly EditorReadBlock[];
       getPages: () => readonly WorkspaceContextPage[];
@@ -165,7 +196,7 @@ export type UseWorkspaceAiSessionOptions<
   isAllowedModel?: (modelId: string) => boolean;
   isPage: boolean;
   jumpToBlockAnchor?: (
-    editor: TEditor,
+    editor: Editor,
     anchor: WorkspaceAiPendingCitationJump
   ) => boolean;
   live: boolean;
@@ -188,7 +219,9 @@ export type UseWorkspaceAiSessionOptions<
   pages: readonly WorkspaceAiSessionPageSummary[];
   pendingCitationJump?: WorkspaceAiPendingCitationJump | null;
   recordProviders?: readonly AIContextRecordProvider[];
-  serializeAttachments?: (attachments: TRequest['attachments']) => Promise<
+  serializeAttachments?: (
+    attachments: readonly WorkspaceAiAttachmentFile[] | undefined
+  ) => Promise<
     Readonly<{
       payloads: readonly WorkspaceAiAttachmentPayload[];
       warnings: readonly string[];
@@ -204,21 +237,15 @@ export type UseWorkspaceAiSessionOptions<
 export type UseWorkspaceAiSessionResult<
   TThread extends WorkspaceAiThreadLike,
   TTools extends WorkspaceAiToolsBundle,
-  TConnector,
-  TRequest,
-  TReply,
-  TConnectorResult extends Readonly<{ detail: string; ok: boolean }> =
-    Readonly<{
-      detail: string;
-      ok: boolean;
-    }>,
-  TEditor extends Editor = Editor,
+  TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
+  TClient extends WorkspaceAiSessionClient<TThread, TTools, TReply> =
+    WorkspaceAiSessionClient<TThread, TTools, TReply>,
 > = Readonly<{
   access: ResolvedWorkspaceAiAccess;
   defaultPages: readonly WorkspaceContextPage[];
   deleteThread: (threadId: string) => void;
-  editor: TEditor | null;
-  readEditableBlocks: (target: TEditor) => readonly EditorReadBlock[];
+  editor: Editor | null;
+  readEditableBlocks: (target: Editor) => readonly EditorReadBlock[];
   resolveToolProposal: (
     proposal: Readonly<{
       args: Readonly<Record<string, unknown>>;
@@ -233,7 +260,12 @@ export type UseWorkspaceAiSessionResult<
       }>
     | undefined
   >;
-  respond: (request: TRequest) => Promise<TReply> | TReply;
+  respond: (
+    request: WorkspaceAiSessionTurnRequest<
+      WorkspaceAiSessionStreamEvent<TClient>,
+      TTools
+    >
+  ) => Promise<TReply> | TReply;
   setThreads: (
     next:
       | ((current: readonly TThread[]) => readonly TThread[])
@@ -241,8 +273,11 @@ export type UseWorkspaceAiSessionResult<
   ) => void;
   shownThreads: readonly TThread[];
   testConnector: (
-    connector: TConnector
-  ) => Promise<TConnectorResult | Readonly<{ detail: string; ok: boolean }>>;
+    connector: TTools['connectors'][number]
+  ) => Promise<
+    | WorkspaceAiSessionConnectorResult<TClient>
+    | Readonly<{ detail: string; ok: boolean }>
+  >;
   threads: readonly TThread[];
   tools: TTools;
   updateTools: <TField extends keyof TTools & WorkspaceAiToolsField>(
@@ -260,36 +295,12 @@ export type UseWorkspaceAiSessionResult<
 export const useWorkspaceAiSession = <
   TThread extends WorkspaceAiThreadLike,
   TTools extends WorkspaceAiToolsBundle,
-  TConnector,
-  TStreamEvent,
-  TRequest extends WorkspaceAiSessionTurnRequest<TStreamEvent>,
   TReply extends Readonly<{ edits?: readonly EditorEditItem[]; text: string }>,
-  TConnectorResult extends Readonly<{ detail: string; ok: boolean }> =
-    Readonly<{
-      detail: string;
-      ok: boolean;
-    }>,
-  TEditor extends Editor = Editor,
+  TClient extends WorkspaceAiSessionClient<TThread, TTools, TReply> =
+    WorkspaceAiSessionClient<TThread, TTools, TReply>,
 >(
-  options: UseWorkspaceAiSessionOptions<
-    TThread,
-    TTools,
-    TConnector,
-    TStreamEvent,
-    TRequest,
-    TReply,
-    TConnectorResult,
-    TEditor
-  >
-): UseWorkspaceAiSessionResult<
-  TThread,
-  TTools,
-  TConnector,
-  TRequest,
-  TReply,
-  TConnectorResult,
-  TEditor
-> => {
+  options: UseWorkspaceAiSessionOptions<TThread, TTools, TReply, TClient>
+): UseWorkspaceAiSessionResult<TThread, TTools, TReply, TClient> => {
   const {
     activeEditor,
     activePage,
@@ -386,7 +397,7 @@ export const useWorkspaceAiSession = <
   }, [runtime, storedTools]);
 
   const attemptCitationJump = useEffectEvent(
-    (target: TEditor, anchor: WorkspaceAiPendingCitationJump) =>
+    (target: Editor, anchor: WorkspaceAiPendingCitationJump) =>
       jumpToBlockAnchor ? jumpToBlockAnchor(target, anchor) : true
   );
   const settleCitationJump = useEffectEvent(() => {
@@ -417,7 +428,7 @@ export const useWorkspaceAiSession = <
   ]);
 
   const readEditableBlocks = useCallback(
-    (target: TEditor) =>
+    (target: Editor) =>
       readWorkspaceAiEditableBlocks(target, {
         authorId: agentId,
         lens: editLens,
@@ -502,11 +513,13 @@ export const useWorkspaceAiSession = <
   );
 
   const testConnector = useCallback(
-    (connector: TConnector) =>
+    (connector: TTools['connectors'][number]) =>
       testWorkspaceAiConnector({
         connector,
         live,
-        testConnector: client.testConnector,
+        testConnector: client.testConnector as (
+          connector: TTools['connectors'][number]
+        ) => Promise<WorkspaceAiSessionConnectorResult<TClient>>,
       }),
     [client.testConnector, live]
   );
@@ -529,8 +542,13 @@ export const useWorkspaceAiSession = <
     [client.executeApprovedTool, live, onWorkspaceMutated]
   );
 
+  type SessionRequest = WorkspaceAiSessionTurnRequest<
+    WorkspaceAiSessionStreamEvent<TClient>,
+    TTools
+  >;
+
   const invokeFallbackRespond = useCallback(
-    (request: TRequest) =>
+    (request: SessionRequest) =>
       fallbackRespond(request, {
         getBlocks: () => (editor ? readEditableBlocks(editor) : []),
         getPages: () => defaultPages,
@@ -539,7 +557,7 @@ export const useWorkspaceAiSession = <
   );
 
   const liveRespond = useCallback(
-    async (request: TRequest): Promise<TReply> => {
+    async (request: SessionRequest): Promise<TReply> => {
       if (runtime.getSnapshot().usingFallback) {
         return invokeFallbackRespond(request);
       }
@@ -610,7 +628,8 @@ export const useWorkspaceAiSession = <
               ? { connectorIds: request.activeConnectorIds }
               : {}),
           },
-          (event) => request.onStream?.(event),
+          (event) =>
+            request.onStream?.(event as WorkspaceAiSessionStreamEvent<TClient>),
           request.signal
         );
 
