@@ -23,9 +23,12 @@ import {
   getViewLensSession,
   isLensRangeVisibleInSnapshot,
   liftLensViewRangeInSnapshot,
+  projectLensSnapshotForView,
+  registerViewProjectionBridge,
 } from './lens-host';
 import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
+import { EMPTY_RECORD_STORE } from './record-store';
 import type { SyncAuthoredCapability } from './sync-runtime';
 
 /**
@@ -127,7 +130,7 @@ type AuthoredRuntime = {
 
 const AUTHORED_RUNTIMES = new WeakMap<Editor, AuthoredRuntime>();
 
-const projectLensSnapshotForView = (
+const resolveViewLensSnapshot = (
   view: Editor,
   lensSession: NonNullable<ReturnType<typeof getViewLensSession>>
 ) => {
@@ -137,7 +140,7 @@ const projectLensSnapshotForView = (
       | undefined;
 
     return doc
-      ? lensSession.projectOver(doc, 'document')
+      ? lensSession.project(doc, EMPTY_RECORD_STORE, 'document')
       : lensSession.projectCurrent('document');
   }
 
@@ -148,6 +151,34 @@ const projectLensSnapshotForView = (
     ? lensSession.projectOver(preview.document, preview.lane)
     : lensSession.projectCurrent('stored');
 };
+
+registerViewProjectionBridge({
+  getDocumentIdentity: (view) =>
+    isDocumentView(view) ? getDocumentViewDocument(view) : undefined,
+  isDocumentView,
+  mapFromAuthoredView: (view, root, value) => {
+    const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+    return installed
+      ? installed.mapFromView(view, root, value, 'inward', 'drop')
+      : value;
+  },
+  mapToAuthoredView: (view, root, value) => {
+    const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+    return installed ? installed.mapToView(view, root, value) : value;
+  },
+  projectAuthoredSelection: (view, root, selection) => {
+    const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+
+    return installed ? installed.toView(view, root, selection) : selection;
+  },
+  projectLensSnapshot: resolveViewLensSnapshot,
+  readPreviewLane: (view) =>
+    isDocumentView(view)
+      ? undefined
+      : AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.view(view).preview,
+});
 
 /**
  * Projects a canonical stored `selection` (in `canonicalRoot` when rootless)

@@ -313,6 +313,16 @@ export const attachEditableVisualViewportResizeListener = ({
       handleSelectionChange
     );
 
+    // If a cold editor woke after the soft keyboard already shrank visualViewport,
+    // arm and schedule reveal immediately so the initial tap is not missed.
+    const initialRoot = rootRef.current;
+
+    if (initialRoot?.isConnected && isVisualViewportShrunk(initialRoot)) {
+      previousHeight = visualViewport.height;
+      shrinkRevealArmed = true;
+      scheduleRevealCheck('resize');
+    }
+
     return () => {
       pendingCancel?.();
       pendingCancel = null;

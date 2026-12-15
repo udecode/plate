@@ -8,15 +8,19 @@ import type {
   Value,
 } from '../interfaces/editor';
 import { withActiveScopeFrame } from './active-scope';
-import { getAuthoredViewCommit } from './authored-runtime';
+import { getAuthoredViewCommit, readShownPreview } from './authored-runtime';
 import { getEditorCommitSnapshot } from './commit';
 import { getEditorDocumentValue } from './document-revisions';
 import { getEditorRuntimeOwner } from './editor-runtime';
 import type { ActiveLensDraftScope } from './lens-runtime';
 import { getEditorSessionRecords, getOwnerStore } from './owner-store';
 import { MAIN_ROOT_KEY } from './public-root';
-import { EMPTY_RECORD_STORE } from './record-store';
-import { getViewScope, type ViewScope, withViewSnapshot } from './view-scope';
+import {
+  getViewScope,
+  projectViewLensSnapshot,
+  type ViewScope,
+  withViewSnapshot,
+} from './view-scope';
 
 type ProjectedViewCommit<V extends Value = Value> = Readonly<{
   commit: EditorCommit<V>;
@@ -33,12 +37,22 @@ const resolveLensCommitStream = <V extends Value>(
   scope: ViewScope,
   viewEditor: Editor<V> | null,
   sourceChange: EditorCommit<V>
-): Readonly<{ commit: EditorCommit<V>; streamKey: object | undefined }> => {
-  const commit = getAuthoredViewCommit(viewEditor ?? editor, sourceChange);
+): Readonly<{
+  baseLane: 'accepted' | 'proposed' | 'stored';
+  commit: EditorCommit<V>;
+  streamKey: object | undefined;
+}> => {
+  const activeView = viewEditor ?? editor;
+  const commit = getAuthoredViewCommit(activeView, sourceChange);
+  const baseLane = readShownPreview(activeView) ?? 'stored';
 
   return {
+    baseLane,
     commit,
-    streamKey: commit === sourceChange ? undefined : scope.presentation,
+    streamKey:
+      commit === sourceChange && baseLane === 'stored'
+        ? undefined
+        : scope.presentation,
   };
 };
 
@@ -54,7 +68,7 @@ export const readLensLastVisibleCommit = <V extends Value>(
     return activeLens.getLastVisibleCommit(null) as EditorCommit<V> | null;
   }
 
-  const { commit, streamKey } = resolveLensCommitStream(
+  const { baseLane, commit, streamKey } = resolveLensCommitStream(
     editor,
     scope,
     viewEditor,
@@ -63,7 +77,8 @@ export const readLensLastVisibleCommit = <V extends Value>(
 
   return activeLens.getLastVisibleCommit(
     commit,
-    streamKey
+    streamKey,
+    baseLane
   ) as EditorCommit<V> | null;
 };
 
@@ -90,7 +105,8 @@ const projectViewCommit = <V extends Value>(
   if (scope.lensSession) {
     const lensProjected = scope.lensSession.projectCommit(
       commit,
-      resolved.streamKey
+      resolved.streamKey,
+      resolved.baseLane
     );
 
     if (!lensProjected) {
@@ -182,7 +198,7 @@ export const projectEditorViewCommit = <V extends Value>(
     let beforeSnapshot: EditorSnapshot<V> | undefined;
     let snapshot: EditorSnapshot<V> | undefined;
     const activeLens = scope.lensSession;
-    const { streamKey } = resolveLensCommitStream(
+    const { baseLane, streamKey } = resolveLensCommitStream(
       owner,
       scope,
       editor,
@@ -193,20 +209,12 @@ export const projectEditorViewCommit = <V extends Value>(
       : undefined;
 
     if (activeLens && !lastVisible) {
-      const snap = activeLens.project(
-        scope.document ??
-          withActiveScopeFrame(
-            owner,
-            { lensProjection: undefined, readProjection: undefined },
-            () => getEditorDocumentValue(owner)
-          ),
-        scope.document ? EMPTY_RECORD_STORE : getEditorSessionRecords(owner),
-        scope.document ? 'document' : 'stored'
-      );
+      const snap = projectViewLensSnapshot(scope);
       const emptyCommit = activeLens.createEmptyProjectedCommit<V>(
         snap,
         sourceChange.tags,
-        streamKey
+        streamKey,
+        scope.document ? 'document' : baseLane
       );
 
       return {
@@ -330,6 +338,7 @@ const cloneLensDraftScope = (
     beforeDoc: source.beforeDoc,
     beforeSessionRecords: source.beforeSessionRecords,
     beforeSnapshot: source.beforeSnapshot,
+    dryRun: true,
     liftedChangeBypass: source.liftedChangeBypass,
     pinnedSubtrees: new Map(source.pinnedSubtrees),
     session: source.session,
@@ -430,6 +439,7 @@ export const withLensDraftScope = <V extends Value, T>(
       beforeDoc,
       beforeSessionRecords,
       beforeSnapshot,
+      dryRun,
       liftedChangeBypass: false,
       pinnedSubtrees: new Map(),
       session: scope.lensSession,

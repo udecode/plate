@@ -11,10 +11,8 @@ import {
   type ProjectDocumentChangeOptions,
 } from '../interfaces/lens';
 import type { Descendant } from '../interfaces/node';
-import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { getDefined } from '../internal/get-defined';
-import { readNamedRootChildren } from '../internal/root-location';
 import { KERNEL_CHANGE_SNAPSHOTS } from '../kernel/editor-kernel';
 import {
   configureAuthoredView,
@@ -50,6 +48,10 @@ import {
   mapViewOffsetToCanonical,
   streamOffsetToChildPoint,
 } from './lens-text-mask';
+import {
+  findElementPathAndNodeInDoc,
+  rootChildrenOfDoc,
+} from './lens-tree-utils';
 import { setBranchAuthor } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
 import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
@@ -76,52 +78,10 @@ const snapshotDocJson = (
   value: EditorDocumentValue | JsonEditorValue
 ): JsonEditorValue => snapshotEditorJsonValue(value, 'lens document');
 
-const findElementPathAndNodeInDoc = (
-  doc: EditorDocumentValue,
-  targetId: string
-): Readonly<{ element: Element; path: Path; root: string }> | null => {
-  const walk = (
-    children: readonly Descendant[],
-    prefix: Path
-  ): Readonly<{ element: Element; path: Path }> | null => {
-    for (let i = 0; i < children.length; i += 1) {
-      const child = getDefined(children[i]);
-
-      if (!ElementApi.isElement(child)) continue;
-      const path = [...prefix, i];
-
-      if ((child as Readonly<{ id?: unknown }>).id === targetId) {
-        return { element: child, path };
-      }
-      const nested = walk(child.children, path);
-
-      if (nested) return nested;
-    }
-
-    return null;
-  };
-
-  const inMain = walk(doc.children, []);
-
-  if (inMain) return { ...inMain, root: MAIN_ROOT_KEY };
-  if (doc.roots) {
-    for (const [root, children] of Object.entries(doc.roots)) {
-      const found = walk(children, []);
-
-      if (found) return { ...found, root };
-    }
-  }
-
-  return null;
-};
-
 const rootChildrenOf = (
   doc: EditorDocumentValue,
   root: string
-): readonly Descendant[] | null =>
-  root === MAIN_ROOT_KEY
-    ? doc.children
-    : (readNamedRootChildren(doc.roots, root) ?? null);
+): readonly Descendant[] | null => rootChildrenOfDoc(doc, root) ?? null;
 
 /**
  * Project a canonical document through `lens` using a detached `LensSession`

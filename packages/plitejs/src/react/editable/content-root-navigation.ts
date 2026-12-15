@@ -2007,6 +2007,7 @@ const selectContentRootTarget = ({
 
   // native-override: cross-root navigation or projected-selection collapse moved the caret across roots so native source-root handling must not run
   event.preventDefault();
+  ANSWERED_KEYS.add(event.nativeEvent);
   writePliteViewSelection(editor, null, {
     place: () => {
       selectContentRoot(targetEditor, rootedRange(target.point, target.root));
@@ -2040,10 +2041,14 @@ const selectContentRootTarget = ({
       if (isFocusRequestedElsewhere(targetEditor, focusScope)) return true;
 
       const active = focusedElementOnPage(focusScope);
+      const activeRuntime = active
+        ? findMountedEditableDOMRuntime(active)
+        : null;
 
       return (
         !!active &&
         active !== targetElement &&
+        activeRuntime?.editor !== targetEditor &&
         !isInactivePageFocus(focusScope, active) &&
         !(targetElement && containsShadowAware(targetElement, active)) &&
         !(sourceElement && containsShadowAware(sourceElement, active))

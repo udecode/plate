@@ -14,11 +14,18 @@ type PrunedTextChildMapping = Readonly<{
   viewChildIndex: number;
 }>;
 
+type PrunedViewTextSegment = Readonly<{
+  offsetEnd: number;
+  offsetStart: number;
+  upstreamChildIndex: number;
+}>;
+
 export type PrunedElementMapping = Readonly<{
   canonicalChildToViewChild: ReadonlyMap<number, number>;
   canonicalTextChildMap: ReadonlyMap<number, PrunedTextChildMapping>;
   hiddenChildIndices: ReadonlySet<number>;
   viewChildToCanonicalChild: readonly number[];
+  viewTextSegments: ReadonlyMap<number, readonly PrunedViewTextSegment[]>;
 }>;
 
 export type PrunedElementMappingStack = readonly PrunedElementMapping[];
@@ -138,6 +145,7 @@ const pruneElementRecursive = (
   const canonicalChildToViewChild = new Map<number, number>();
   const canonicalTextChildMap = new Map<number, PrunedTextChildMapping>();
   const viewChildToCanonicalChild: number[] = [];
+  const viewTextSegmentsMutable = new Map<number, PrunedViewTextSegment[]>();
 
   for (const entry of keptEntries) {
     const prevIdx = nextChildren.length - 1;
@@ -161,6 +169,13 @@ const pruneElementRecursive = (
         entry.upstreamIndex,
         Object.freeze({ offsetDelta, viewChildIndex: prevIdx })
       );
+      viewTextSegmentsMutable.get(prevIdx)?.push(
+        Object.freeze({
+          offsetEnd: offsetDelta + entry.child.text.length,
+          offsetStart: offsetDelta,
+          upstreamChildIndex: entry.upstreamIndex,
+        })
+      );
       continue;
     }
 
@@ -174,7 +189,20 @@ const pruneElementRecursive = (
         entry.upstreamIndex,
         Object.freeze({ offsetDelta: 0, viewChildIndex: viewIdx })
       );
+      viewTextSegmentsMutable.set(viewIdx, [
+        Object.freeze({
+          offsetEnd: entry.child.text.length,
+          offsetStart: 0,
+          upstreamChildIndex: entry.upstreamIndex,
+        }),
+      ]);
     }
+  }
+
+  const viewTextSegments = new Map<number, readonly PrunedViewTextSegment[]>();
+
+  for (const [viewIdx, segments] of viewTextSegmentsMutable) {
+    viewTextSegments.set(viewIdx, Object.freeze(segments));
   }
 
   const projected = Object.freeze({
@@ -190,6 +218,7 @@ const pruneElementRecursive = (
       canonicalTextChildMap,
       hiddenChildIndices,
       viewChildToCanonicalChild: Object.freeze(viewChildToCanonicalChild),
+      viewTextSegments,
     })
   );
 
@@ -223,51 +252,59 @@ export const projectTopLevelBlockWithElementsWhere = (
     mapUpstreamChildToCanonical
   );
 
-export const mapCanonicalChildThroughPrunedStack = (
-  stack: PrunedElementMappingStack,
+export const mapCanonicalChildThroughPrunedMapping = (
+  mapping: PrunedElementMapping,
   canonicalChildIndex: number,
   canonicalOffset?: number
 ): Readonly<{ childIndex: number; offset: number | undefined }> | null => {
-  let childIdx = canonicalChildIndex;
-  let offset = canonicalOffset;
+  if (mapping.hiddenChildIndices.has(canonicalChildIndex)) return null;
+  if (canonicalOffset !== undefined) {
+    const textMap = mapping.canonicalTextChildMap.get(canonicalChildIndex);
 
-  for (const mapping of stack) {
-    if (mapping.hiddenChildIndices.has(childIdx)) return null;
-    if (offset !== undefined) {
-      const textMap = mapping.canonicalTextChildMap.get(childIdx);
-
-      if (textMap) {
-        childIdx = textMap.viewChildIndex;
-        offset += textMap.offsetDelta;
-        continue;
-      }
+    if (textMap) {
+      return {
+        childIndex: textMap.viewChildIndex,
+        offset: canonicalOffset + textMap.offsetDelta,
+      };
     }
-    const nextIdx = mapping.canonicalChildToViewChild.get(childIdx);
-
-    if (nextIdx === undefined) return null;
-    childIdx = nextIdx;
   }
+  const nextIdx = mapping.canonicalChildToViewChild.get(canonicalChildIndex);
 
-  return { childIndex: childIdx, offset };
+  if (nextIdx === undefined) return null;
+
+  return { childIndex: nextIdx, offset: canonicalOffset };
 };
 
-export const mapViewChildThroughPrunedStack = (
-  stack: PrunedElementMappingStack,
+export const mapViewChildThroughPrunedMapping = (
+  mapping: PrunedElementMapping,
   viewChildIndex: number
-): number | null => {
-  let idx = viewChildIndex;
+): number | null => mapping.viewChildToCanonicalChild[viewChildIndex] ?? null;
 
-  for (let s = stack.length - 1; s >= 0; s -= 1) {
-    const mapping = stack[s];
+export const mapViewPointThroughPrunedMapping = (
+  mapping: PrunedElementMapping,
+  viewChildIndex: number,
+  viewOffset: number
+): Readonly<{ childIndex: number; offset: number }> | null => {
+  const segments = mapping.viewTextSegments.get(viewChildIndex);
 
-    if (!mapping) continue;
-    const prevIdx = mapping.viewChildToCanonicalChild[idx];
+  if (segments && segments.length > 0) {
+    for (const seg of segments) {
+      if (viewOffset >= seg.offsetStart && viewOffset <= seg.offsetEnd) {
+        return {
+          childIndex: seg.upstreamChildIndex,
+          offset: viewOffset - seg.offsetStart,
+        };
+      }
+    }
 
-    if (prevIdx === undefined) return null;
-    idx = prevIdx;
+    return null;
   }
 
-  return idx;
+  const prevIdx = mapping.viewChildToCanonicalChild[viewChildIndex];
+
+  if (prevIdx === undefined) return null;
+
+  return { childIndex: prevIdx, offset: viewOffset };
 };
 
 export const isPathHiddenByDescendants = (

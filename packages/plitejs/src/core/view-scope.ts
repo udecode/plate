@@ -17,7 +17,11 @@ import {
   withActiveScopeFrame,
   withEditorViewSelectionRead,
 } from './active-scope';
-import { withAuthoredViewRead } from './authored-runtime';
+import {
+  getAuthoredViewCommit,
+  readShownPreview,
+  withAuthoredViewRead,
+} from './authored-runtime';
 import { copyFields } from './change/lazy-root';
 import type { AdmittedDocument } from './document-admission';
 import { getEditorDocumentValue } from './document-revisions';
@@ -45,6 +49,7 @@ import {
   type ViewMadeFrom,
   type ViewPolicyTarget,
 } from './editor-runtime';
+import { projectLensSnapshotForView } from './lens-host';
 import type { LensProjectionSnapshot, LensSession } from './lens-runtime';
 import {
   getBranchAuthor,
@@ -321,15 +326,18 @@ const projectLiveLensSnapshot = (
   });
 
 export const projectViewLensSnapshot = (
-  scope: Pick<ViewScope, 'document' | 'lensSession'>
-) =>
-  scope.document
-    ? getDefined(scope.lensSession).project(
-        scope.document,
-        EMPTY_RECORD_STORE,
-        'document'
-      )
-    : getDefined(scope.lensSession).projectCurrent('stored');
+  scope: Pick<ViewScope, 'document' | 'editor' | 'lensSession'>
+) => {
+  const session = getDefined(scope.lensSession);
+
+  if (scope.document) {
+    return session.project(scope.document, EMPTY_RECORD_STORE, 'document');
+  }
+
+  return scope.editor
+    ? projectLensSnapshotForView(scope.editor, session)
+    : session.projectCurrent('stored');
+};
 
 export const readLensSnapForScope = (
   owner: Editor,
@@ -348,11 +356,16 @@ export const readLensSnapForScope = (
   const activeLens = getActiveScopeFrame(owner).lensProjection;
   const draftTx = isInTransaction(owner);
   const expectedSession = draftTx ? lensSession.draftSessionKey : lensSession;
+  const expectedBaseLane = draftTx
+    ? 'stored'
+    : (readShownPreview(scope.editor ?? owner) ?? 'stored');
 
   if (
     activeLens &&
     activeLens.session === expectedSession &&
-    activeLens.snapshot
+    activeLens.snapshot &&
+    (activeLens.snapshot as LensProjectionSnapshot).baseLane ===
+      expectedBaseLane
   ) {
     return activeLens.snapshot as LensProjectionSnapshot;
   }
@@ -403,9 +416,20 @@ export const withRootRead = <T>(
 
     const draftTx = isInTransaction(editor);
     const expectedSession = draftTx ? lensSession.draftSessionKey : lensSession;
+    const expectedBaseLane = draftTx
+      ? 'stored'
+      : (readShownPreview(scope.editor ?? editor) ?? 'stored');
+    const activeFrame = getActiveScopeFrame(editor);
+    const activeLens = activeFrame.lensProjection;
 
     if (
-      getActiveScopeFrame(editor).lensProjection?.session === expectedSession
+      activeLens &&
+      activeLens.session === expectedSession &&
+      activeLens.snapshot &&
+      (activeLens.snapshot as LensProjectionSnapshot).baseLane ===
+        expectedBaseLane &&
+      activeFrame.readProjection?.value === activeLens.document &&
+      activeFrame.viewReadRoot === scope.root
     ) {
       return read();
     }
@@ -426,7 +450,9 @@ export const withRootRead = <T>(
         () =>
           withActiveScopeFrame(
             editor,
-            { lensProjection: lensSession.toDraftProjection(snap) },
+            {
+              lensProjection: lensSession.toDraftProjection(snap),
+            },
             read
           ),
         {
@@ -444,67 +470,107 @@ export const withRootRead = <T>(
       );
     }
 
-    return withAuthoredViewRead(editor, scope.editor ?? editor, () => {
-      const { baseLane, snap } = projectLiveLensSnapshot(
-        editor,
-        scope,
-        lensSession
-      );
-
-      const outerReadSelection = getActiveScopeFrame(editor).readSelection;
-      const canonicalSelectionRoot = withActiveScopeFrame(
-        editor,
-        {
-          lensProjection: undefined,
-          readSelection: outerReadSelection,
-        },
-        () => getCurrentSelectionRoot(editor)
-      );
-
-      return withEditorDocumentProjection(
-        editor,
-        snap.document,
-        () =>
-          withActiveScopeFrame(
+    return withActiveScopeFrame(
+      editor,
+      {
+        lensProjection: undefined,
+        readProjection: undefined,
+        readSelection: undefined,
+      },
+      () =>
+        withAuthoredViewRead(editor, scope.editor ?? editor, () => {
+          const { baseLane, snap } = projectLiveLensSnapshot(
             editor,
-            { lensProjection: lensSession.toActiveProjection(snap) },
-            read
-          ),
-        {
-          root: canonicalSelectionRoot,
-          selection: () =>
-            canonicalSelectionRoot === scope.root
-              ? lensSession.mapSelectionToView(
-                  withActiveScopeFrame(
-                    editor,
-                    {
-                      lensProjection: undefined,
-                      readSelection: outerReadSelection,
+            scope,
+            lensSession
+          );
+
+          const outerReadSelection = getActiveScopeFrame(editor).readSelection;
+          const canonicalSelectionRoot = withActiveScopeFrame(
+            editor,
+            {
+              lensProjection: undefined,
+              readSelection: outerReadSelection,
+            },
+            () => getCurrentSelectionRoot(editor)
+          );
+
+          const activeView = scope.editor ?? editor;
+
+          return withEditorDocumentProjection(
+            editor,
+            snap.document,
+            () =>
+              withActiveScopeFrame(
+                editor,
+                {
+                  lensProjection: lensSession.toActiveProjection(snap, {
+                    resolveStream: (commit) => {
+                      const effectiveCommit = getAuthoredViewCommit(
+                        activeView,
+                        commit
+                      );
+                      const liveLane = readShownPreview(activeView) ?? 'stored';
+
+                      return {
+                        baseLane: liveLane,
+                        commit: effectiveCommit,
+                        streamKey:
+                          effectiveCommit === commit && liveLane === 'stored'
+                            ? undefined
+                            : scope.presentation,
+                      };
                     },
-                    () => getCurrentSelection(editor)
-                  ),
-                  canonicalSelectionRoot,
-                  snap
-                )
-              : null,
-        },
-        baseLane
-      );
-    });
+                  }),
+                },
+                read
+              ),
+            {
+              root: canonicalSelectionRoot,
+              selection: () =>
+                canonicalSelectionRoot === scope.root
+                  ? lensSession.mapSelectionToView(
+                      withActiveScopeFrame(
+                        editor,
+                        {
+                          lensProjection: undefined,
+                          readSelection: outerReadSelection,
+                        },
+                        () => getCurrentSelection(editor)
+                      ),
+                      canonicalSelectionRoot,
+                      snap
+                    )
+                  : null,
+            },
+            baseLane
+          );
+        })
+    );
   }
 
-  return scope.document
-    ? withEditorDocumentProjection(
-        editor,
-        scope.document,
-        read,
-        {
-          root: scope.root,
-          selection: () => null,
-        },
-        'document'
-      )
-    : withAuthoredViewRead(editor, scope.editor ?? editor, read);
+  if (scope.document) {
+    return withEditorDocumentProjection(
+      editor,
+      scope.document,
+      () => withActiveScopeFrame(editor, { lensProjection: undefined }, read),
+      {
+        root: scope.root,
+        selection: () => null,
+      },
+      'document'
+    );
+  }
+
+  return withActiveScopeFrame(
+    editor,
+    {
+      lensProjection: undefined,
+      readProjection: undefined,
+      readSelection: undefined,
+    },
+    () => withAuthoredViewRead(editor, scope.editor ?? editor, read)
+  );
 };
 
 const runViewReadStep = <T>(editor: Editor, scope: ViewScope, fn: () => T): T =>
@@ -688,15 +754,7 @@ export const readShownRecords = (editor: Editor): RecordStore => {
   const scope = getViewScope(editor);
 
   if (scope?.lensSession) {
-    const snap = scope.document
-      ? scope.lensSession.project(
-          scope.document,
-          EMPTY_RECORD_STORE,
-          'document'
-        )
-      : scope.lensSession.projectCurrent('stored');
-
-    return getValueRecords(snap.document);
+    return getValueRecords(projectViewLensSnapshot(scope).document);
   }
 
   const document = scope?.document;

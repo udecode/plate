@@ -85,12 +85,16 @@ const React = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const {
+  composeLenses,
   createEditorView,
+  defineIndex,
   defineLens,
   definePlugin,
   defineRecordLens,
   defineRecordSet,
+  defineStateField,
   EditorLensError,
+  isLensRangeVisible,
   property,
   schema,
   SelectionApi,
@@ -102,8 +106,21 @@ const { getFragment } = await import('../src/core/get-fragment');
 const {
   getLensRuntimeHost,
   getViewLensSession,
+  hasSameViewCoordinateSpace,
+  toLensViewSelection,
+  translatePathBetweenViews,
+  translatePointBetweenViews,
+  translateRangeBetweenViews,
   translateSelectionBetweenViews,
 } = await import('../src/core/lens-host');
+const { getActiveScopeFrame } = await import('../src/core/active-scope');
+const { requestAuthoredView } = await import('../src/core/authored-runtime');
+const { getViewScope, readLensSnapForScope, withRootRead } =
+  await import('../src/core/view-scope');
+const { subscribeEditorSelectorCommit } =
+  await import('../src/core/selector-commit-dispatcher');
+const { normalizeSelectorDependencies } =
+  await import('../src/core/selector-dependencies');
 const { verifyLensWritableBlock } =
   await import('../src/sync/server/lens-reservation');
 const { setEditorLifecycleErrorSink } =
@@ -119,6 +136,8 @@ const { EditableDOMRuntime } =
   await import('../src/react/editable/editable-dom-runtime');
 const { getMountedEditableDOMRuntime } =
   await import('../src/react/editable/mounted-dom-runtimes');
+const { getPendingProjectedDrag, setPendingProjectedDrag } =
+  await import('../src/react/editable/projected-drag-session');
 const { attachEditableVisualViewportResizeListener, isVisualViewportShrunk } =
   await import('../src/react/editable/visual-viewport-scroll');
 const { connectEditableRootGlobalLifecycle } =
@@ -660,15 +679,15 @@ await runCase('no-module-global-projected-drag', () => {
     [],
     `Top-level mutable projected drag state found in: ${offenders.join(', ')}`
   );
-  const controller = readFileSync(
-    join(EDITABLE_SRC_DIR, 'root-interaction-controller.ts'),
+  const projectedDragSession = readFileSync(
+    join(EDITABLE_SRC_DIR, 'projected-drag-session.ts'),
     'utf-8'
   );
 
   assert.equal(
-    /new WeakMap<Document,\s*PendingProjectedDrag>/.test(controller),
+    /new WeakMap<Document,\s*PendingProjectedDrag>/.test(projectedDragSession),
     true,
-    'root-interaction-controller.ts must hold projected drag state in WeakMap<Document, PendingProjectedDrag>'
+    'projected-drag-session.ts must hold projected drag state in WeakMap<Document, PendingProjectedDrag>'
   );
   assertReached('per-document-projected-drag-verified', true);
 });
@@ -2155,6 +2174,1417 @@ await runCase('shadow-dom-root-interaction-and-classifier-ownership', () => {
   } finally {
     runtime.setRoot(null);
     disconnect();
+    host.remove();
+    editor.destroy();
+  }
+});
+
+// 15. Authored preview + EditorLens projection parity & per-lane cache isolation
+await runCase('authored-preview-lens-projection-parity', () => {
+  const audiencePlugin = definePlugin('test-authored-preview-lens', {
+    schema: {
+      elements: {
+        p: schema.element.textBlock({
+          properties: { audience: property.string() },
+        }),
+      },
+      root: schema.content.type('p', { default: { type: 'p' }, min: 1 }),
+    },
+  });
+  const publicLens = defineLens({
+    blocks: {
+      where: (block) => (block as { audience?: string }).audience === 'public',
+    },
+  });
+  const owner = createEditor({
+    initialValue: [
+      {
+        audience: 'secret',
+        children: [{ text: 'Secret' }],
+        id: 's0',
+        type: 'p',
+      },
+      {
+        audience: 'public',
+        children: [{ text: 'Alpha' }],
+        id: 'p1',
+        type: 'p',
+      },
+    ],
+    plugins: [audiencePlugin, authored({ authorId: 'alice' })],
+  });
+  const storedLens = createEditorView(owner, { lens: publicLens });
+  const previewLens = createEditorView(owner, {
+    authored: { preview: 'accepted' },
+    lens: publicLens,
+  });
+
+  try {
+    // Propose inserting a new public block before "Alpha" (visible in stored & proposed, absent in accepted).
+    const proposing = createEditorView(owner, {
+      authored: { intent: 'propose' },
+    });
+
+    proposing.update((tx) => {
+      tx.blocks.insert(
+        {
+          audience: 'public',
+          children: [{ text: 'Proposed' }],
+          id: 'p-prop',
+          type: 'p',
+        },
+        { at: [1] }
+      );
+    });
+
+    const session = getViewLensSession(storedLens);
+
+    assert.ok(session, 'expected shared LensSession');
+    // Warm stored cache & record its revision.
+    assert.equal(storedLens.read.children().length, 2);
+    const storedRevBefore = session.getProjectionRevision();
+
+    // Reading accepted previewLens must see only "Alpha" (len 1), have a distinct revision,
+    // and NOT clobber storedLens's projectionRevision!
+    assert.equal(previewLens.read.children().length, 1);
+    assert.notEqual(previewLens.read.revision(), storedLens.read.revision());
+    assert.equal(
+      previewLens.read.nodes.revision('p-prop'),
+      null,
+      'accepted preview lens must not expose pending-inserted block revision'
+    );
+    assert.ok(
+      storedLens.read.nodes.revision('p-prop') !== null,
+      'stored lens must see pending-inserted block revision'
+    );
+    assert.equal(
+      session.getProjectionRevision(),
+      storedRevBefore,
+      'preview lens reads must not clobber or bump stored LensSession projectionRevision'
+    );
+
+    // Cross-view translation from stored owner -> accepted previewLens must map canonical [2, 0] ("Alpha")
+    // to previewLens [0, 0] (not storedLens [1, 0]) and fail closed on pending-inserted [1, 0].
+    const mappedAlpha = translatePointBetweenViews(owner, previewLens, {
+      offset: 2,
+      path: [2, 0],
+    });
+
+    assert.deepEqual(mappedAlpha, { offset: 2, path: [0, 0] });
+    assert.equal(
+      translatePointBetweenViews(owner, previewLens, {
+        offset: 1,
+        path: [1, 0],
+      }),
+      null,
+      'pending-inserted block absent in accepted preview must fail closed'
+    );
+    assert.equal(
+      toLensViewSelection(
+        previewLens,
+        SelectionApi.text({
+          anchor: { offset: 0, path: [1, 0] },
+          focus: { offset: 2, path: [1, 0] },
+        })
+      ),
+      null,
+      'toLensViewSelection on previewLens must project against accepted preview, not stored'
+    );
+    assert.equal(
+      isLensRangeVisible(previewLens, {
+        anchor: { offset: 0, path: [1, 0] },
+        focus: { offset: 4, path: [1, 0] },
+      }),
+      false,
+      'isLensRangeVisible on accepted previewLens must reject pending-inserted canonical block'
+    );
+    assert.equal(
+      isLensRangeVisible(previewLens, {
+        anchor: { offset: 0, path: [2, 0] },
+        focus: { offset: 4, path: [2, 0] },
+      }),
+      true,
+      'isLensRangeVisible on accepted previewLens must accept visible canonical block'
+    );
+
+    // Inside owner.can() transaction, previewLens projection & range/selection checks must stay consistent.
+    owner.can(() => {
+      assert.equal(
+        isLensRangeVisible(previewLens, {
+          anchor: { offset: 0, path: [2, 0] },
+          focus: { offset: 4, path: [2, 0] },
+        }),
+        true,
+        'isLensRangeVisible on previewLens inside owner.can() must stay consistent'
+      );
+      assert.deepEqual(
+        translatePointBetweenViews(owner, previewLens, {
+          offset: 2,
+          path: [2, 0],
+        }),
+        { offset: 2, path: [0, 0] },
+        'translatePointBetweenViews into previewLens inside owner.can() must stay consistent'
+      );
+      return true;
+    });
+
+    // Preserves TextSelection kind/affinity/marks and catches OOB preview paths without throwing.
+    const translatedTextSel = translateSelectionBetweenViews(
+      owner,
+      previewLens,
+      SelectionApi.text(
+        {
+          anchor: { offset: 2, path: [2, 0] },
+          focus: { offset: 2, path: [2, 0] },
+        },
+        { affinity: 'backward', marks: { bold: true } }
+      )
+    );
+
+    assert.ok(
+      translatedTextSel && SelectionApi.isText(translatedTextSel),
+      'translateSelectionBetweenViews must preserve TextSelection kind across preview lanes'
+    );
+    assert.equal(translatedTextSel.affinity, 'backward');
+    assert.deepEqual(translatedTextSel.marks, { bold: true });
+    assert.equal(
+      translatePathBetweenViews(previewLens, owner, [99]),
+      null,
+      'out-of-bounds preview path must return null instead of throwing RangeError'
+    );
+    const acceptedView = createEditorView(owner, {
+      authored: { preview: 'accepted' },
+    });
+
+    assert.equal(
+      translatePathBetweenViews(acceptedView, owner, [99, 0]),
+      null,
+      'multi-segment OOB preview path must return null instead of throwing Error'
+    );
+    assert.equal(
+      translatePointBetweenViews(acceptedView, owner, {
+        offset: 0,
+        path: [99, 0],
+      }),
+      null,
+      'multi-segment OOB preview point must return null instead of throwing Error'
+    );
+    assert.equal(
+      translateRangeBetweenViews(acceptedView, owner, {
+        anchor: { offset: 0, path: [99, 0] },
+        focus: { offset: 1, path: [99, 0] },
+      }),
+      null,
+      'multi-segment OOB preview range must return null instead of throwing Error'
+    );
+    assert.equal(
+      translatePointBetweenViews(previewLens, owner, {
+        offset: 0,
+        path: [0, 99],
+      }),
+      null,
+      'out-of-bounds preview lens leaf point must return null instead of throwing Error'
+    );
+    assert.equal(
+      translatePointBetweenViews(acceptedView, owner, {
+        offset: 0,
+        path: [0],
+      }),
+      null,
+      'element-path point on preview view must fail closed instead of throwing Error'
+    );
+    assert.equal(
+      translatePathBetweenViews(acceptedView, owner, [-1, 0]),
+      null,
+      'negative path segment on preview view must fail closed instead of throwing TypeError'
+    );
+    assert.equal(
+      translatePointBetweenViews(acceptedView, owner, {
+        offset: -1,
+        path: [0, 0],
+      }),
+      null,
+      'negative offset point from preview view must fail closed instead of throwing TypeError'
+    );
+    assert.equal(
+      translatePointBetweenViews(owner, acceptedView, {
+        offset: Number.NaN,
+        path: [0, 0],
+      }),
+      null,
+      'NaN offset point to preview view must fail closed instead of throwing TypeError'
+    );
+    assert.equal(
+      translatePointBetweenViews(acceptedView, owner, {
+        offset: 1.5,
+        path: [0, 0],
+      }),
+      null,
+      'non-integer offset point must fail closed instead of throwing TypeError'
+    );
+    assert.equal(
+      translatePointBetweenViews(owner, acceptedView, {
+        offset: 0,
+        path: [0, 0],
+        root: 'main',
+      }),
+      null,
+      'explicit root: main point must fail closed instead of throwing'
+    );
+    assert.equal(
+      translateRangeBetweenViews(owner, acceptedView, {
+        anchor: { offset: 0, path: [0, 0], root: '' },
+        focus: { offset: 1, path: [0, 0], root: '' },
+      }),
+      null,
+      'invalid empty-root range must fail closed instead of throwing'
+    );
+    assert.equal(
+      translateRangeBetweenViews(previewLens, owner, {
+        anchor: { offset: -1, path: [0, 0] },
+        focus: { offset: -1, path: [0, 0] },
+      }),
+      null,
+      'negative-offset range on lens view must fail closed instead of fabricating a range'
+    );
+    assert.equal(
+      translatePathBetweenViews(previewLens, owner, [Number.NaN, 0]),
+      null,
+      'NaN path segment on lens view must fail closed instead of throwing'
+    );
+
+    // Unrelated editors with distinct owners must never share coordinate space.
+    const unrelatedOwner = createEditor({
+      initialValue: [{ children: [{ text: 'Other' }], type: 'p' }],
+    });
+
+    try {
+      assert.equal(hasSameViewCoordinateSpace(owner, unrelatedOwner), false);
+      assert.equal(translatePathBetweenViews(owner, unrelatedOwner, [0]), null);
+    } finally {
+      unrelatedOwner.destroy();
+    }
+
+    // Nested cross-lane lens reads sharing a LensSession must honor each view's baseLane.
+    const storedScope = getViewScope(storedLens);
+    const previewScope = getViewScope(previewLens);
+
+    assert.ok(storedScope && previewScope);
+    withRootRead(owner, storedScope, () => {
+      const innerSnap = readLensSnapForScope(owner, previewScope);
+
+      assert.equal(innerSnap.baseLane, 'accepted');
+      assert.equal(innerSnap.document.children.length, 1);
+      assert.equal(previewLens.read.children().length, 1);
+    });
+
+    // Detached document lens view never shares coordinate space with live lens view or projects live selection.
+    const docLens = createEditorView(owner, {
+      document: {
+        children: [
+          {
+            audience: 'public',
+            children: [{ text: 'Snapshot' }],
+            id: 'd0',
+            type: 'p',
+          },
+        ],
+      },
+      lens: publicLens,
+    });
+
+    assert.equal(hasSameViewCoordinateSpace(storedLens, docLens), false);
+    assert.equal(
+      toLensViewSelection(
+        docLens,
+        SelectionApi.text({
+          anchor: { offset: 0, path: [2, 0] },
+          focus: { offset: 2, path: [2, 0] },
+        })
+      ),
+      null,
+      'detached document view must never map live owner selection'
+    );
+    assert.equal(translatePathBetweenViews(storedLens, docLens, [0]), null);
+
+    // Per-lane indexRevision: reactive index selector on previewLens fires when an accepted visible block is added.
+    const countPublicIdx = defineIndex('runtimeInv.previewCount', {
+      compute: (ctx) => ctx.nodes.byType('p').length,
+    });
+
+    assert.equal(previewLens.read.index(countPublicIdx), 1);
+    let selectorFires = 0;
+    const selectorHandle = subscribeEditorSelectorCommit(
+      previewLens,
+      normalizeSelectorDependencies([countPublicIdx]),
+      () => {
+        selectorFires += 1;
+      }
+    );
+
+    try {
+      owner.update((tx) => {
+        tx.blocks.insert(
+          {
+            audience: 'public',
+            children: [{ text: 'Beta' }],
+            id: 'p2',
+            type: 'p',
+          },
+          { at: [3] }
+        );
+      });
+    } finally {
+      selectorHandle.unsubscribe();
+    }
+    assert.equal(
+      previewLens.read.index(countPublicIdx),
+      2,
+      'previewLens index must reflect new accepted public block'
+    );
+    assert.equal(
+      selectorFires,
+      1,
+      'reactive index selector on previewLens must fire when accepted lane advances'
+    );
+
+    // Per-lane subscribeDirty: proposed-only visibility flip fires proposed dirty listener, not stored.
+    const okLens = defineLens({
+      blocks: {
+        where: (block) => {
+          const text = (block as { children?: Array<{ text?: string }> })
+            .children?.[0]?.text;
+
+          return typeof text === 'string' && text.startsWith('OK:');
+        },
+      },
+    });
+    const dirtyOwner = createEditor({
+      initialValue: [{ children: [{ text: 'BAD' }], id: 'd0', type: 'p' }],
+      plugins: [authored({ authorId: 'reviewer' })],
+    });
+
+    try {
+      const storedOk = createEditorView(dirtyOwner, { lens: okLens });
+      const proposedOk = createEditorView(dirtyOwner, {
+        authored: { preview: 'proposed' },
+        lens: okLens,
+      });
+      const proposingOk = createEditorView(dirtyOwner, {
+        authored: { intent: 'propose' },
+      });
+      const storedOkScope = getViewScope(storedOk);
+      const proposedOkScope = getViewScope(proposedOk);
+
+      assert.ok(storedOkScope && proposedOkScope);
+      let storedDirtyCalls = 0;
+      let proposedDirtyCalls = 0;
+      let sharedDirtyCalls = 0;
+      const sharedDirtyCallback = () => {
+        sharedDirtyCalls += 1;
+      };
+      const switchableOk = createEditorView(dirtyOwner, { lens: okLens });
+      const switchableScope = getViewScope(switchableOk);
+
+      assert.ok(switchableScope);
+      const unsubStored = withRootRead(dirtyOwner, storedOkScope, () => {
+        const sub =
+          getActiveScopeFrame(dirtyOwner).lensProjection?.subscribeDirty;
+
+        assert.ok(sub);
+
+        return sub(() => {
+          storedDirtyCalls += 1;
+        });
+      });
+      const unsubProposed = withRootRead(dirtyOwner, proposedOkScope, () => {
+        const sub =
+          getActiveScopeFrame(dirtyOwner).lensProjection?.subscribeDirty;
+
+        assert.ok(sub);
+
+        return sub(() => {
+          proposedDirtyCalls += 1;
+        });
+      });
+      const unsubSharedProposed = withRootRead(
+        dirtyOwner,
+        proposedOkScope,
+        () => {
+          const sub =
+            getActiveScopeFrame(dirtyOwner).lensProjection?.subscribeDirty;
+
+          assert.ok(sub);
+
+          return sub(sharedDirtyCallback);
+        }
+      );
+      const unsubSharedStored = withRootRead(dirtyOwner, storedOkScope, () => {
+        const sub =
+          getActiveScopeFrame(dirtyOwner).lensProjection?.subscribeDirty;
+
+        assert.ok(sub);
+
+        return sub(sharedDirtyCallback);
+      });
+      const unsubSwitchable = withRootRead(dirtyOwner, switchableScope, () => {
+        const sub =
+          getActiveScopeFrame(dirtyOwner).lensProjection?.subscribeDirty;
+
+        assert.ok(sub);
+
+        return sub(() => {});
+      });
+
+      requestAuthoredView(switchableOk, { preview: 'proposed' });
+
+      try {
+        proposingOk.update((tx) => {
+          tx.text.delete({
+            at: {
+              anchor: { offset: 0, path: [0, 0] },
+              focus: { offset: 3, path: [0, 0] },
+            },
+          });
+          tx.text.insert('OK:yes', { at: { offset: 0, path: [0, 0] } });
+        });
+      } finally {
+        unsubStored();
+        unsubProposed();
+        unsubSharedProposed();
+        unsubSharedStored();
+        unsubSwitchable();
+      }
+      assert.equal(
+        storedDirtyCalls,
+        0,
+        'stored-lane subscribeDirty must stay quiet on proposed-only visibility change'
+      );
+      assert.equal(
+        proposedDirtyCalls,
+        1,
+        'proposed-lane subscribeDirty must fire when proposed lane gains a visible block'
+      );
+      assert.equal(
+        sharedDirtyCalls,
+        1,
+        'shared subscribeDirty callback across two lanes must not overwrite or drop the first lane'
+      );
+      assert.equal(
+        storedOk.read.lastCommit(),
+        null,
+        'switching a sibling view to proposed must not pollute canonicalStream lastCommit on stored view'
+      );
+
+      // Nested cross-root lens views sharing a LensSession and baseLane must not reuse outer readSelection.
+      const sidebarPlugin = definePlugin('test-nested-cross-root-lens', {
+        schema: {
+          elements: { p: schema.element.textBlock() },
+          root: schema.content.type('p', { default: { type: 'p' }, min: 1 }),
+          roots: {
+            sidebar: schema.content.type('p', {
+              default: { type: 'p' },
+              min: 1,
+            }),
+          },
+        },
+      });
+      const multiRootOwner = createEditor({
+        initialValue: {
+          children: [{ children: [{ text: 'Main' }], id: 'm0', type: 'p' }],
+          roots: {
+            sidebar: [{ children: [{ text: 'Side' }], id: 's0', type: 'p' }],
+          },
+        },
+        plugins: [sidebarPlugin],
+      });
+
+      try {
+        const sharedRootLens = defineLens({
+          roots: { allow: ['main', 'sidebar'] },
+        });
+        const mainRootView = createEditorView(multiRootOwner, {
+          lens: sharedRootLens,
+        });
+        const sideRootView = createEditorView(multiRootOwner, {
+          lens: sharedRootLens,
+          root: 'sidebar',
+        });
+
+        sideRootView.update((tx) => {
+          tx.selection.set({ offset: 1, path: [0, 0] });
+        });
+        const outerSideSel = sideRootView.read.selection();
+
+        assert.ok(
+          outerSideSel && 'anchor' in outerSideSel,
+          `expected text selection on sidebar view, got ${JSON.stringify(outerSideSel)}`
+        );
+        const mainScope = getViewScope(mainRootView);
+        const sideScope = getViewScope(sideRootView);
+
+        assert.ok(mainScope && sideScope);
+        withRootRead(multiRootOwner, mainScope, () => {
+          const sideSel = withRootRead(multiRootOwner, sideScope, () =>
+            sideRootView.read.selection()
+          );
+
+          assert.ok(
+            sideSel && 'anchor' in sideSel,
+            'nested cross-root lens read must not reuse outer root readSelection'
+          );
+          assert.deepEqual(sideSel.anchor, {
+            offset: 1,
+            path: [0, 0],
+            root: 'sidebar',
+          });
+        });
+
+        // Non-lens withRootRead nested inside a lens withRootRead (no authored plugin) must not leak outer readProjection/readSelection.
+        const plainRootView = createEditorView(multiRootOwner);
+        const plainScope = getViewScope(plainRootView);
+
+        assert.ok(plainScope);
+        const hideAllLens = defineLens({
+          blocks: { where: () => false },
+        });
+        const emptyLensView = createEditorView(multiRootOwner, {
+          lens: hideAllLens,
+        });
+        const emptyScope = getViewScope(emptyLensView);
+
+        assert.ok(emptyScope);
+        withRootRead(multiRootOwner, emptyScope, () => {
+          assert.equal(emptyLensView.read.children().length, 0);
+          withRootRead(multiRootOwner, plainScope, () => {
+            assert.equal(
+              getActiveScopeFrame(multiRootOwner).readProjection,
+              undefined,
+              'nested non-lens withRootRead must clear outer lens readProjection'
+            );
+            assert.equal(
+              getActiveScopeFrame(multiRootOwner).readSelection,
+              undefined,
+              'nested non-lens withRootRead must clear outer lens readSelection'
+            );
+            assert.equal(plainRootView.read.children().length, 1);
+          });
+        });
+      } finally {
+        multiRootOwner.destroy();
+      }
+    } finally {
+      dirtyOwner.destroy();
+    }
+    assertReached('authored-preview-lens-projection-parity', true);
+  } finally {
+    owner.destroy();
+  }
+});
+
+// 16. Strict text.mask span & grid pruned-interior confinement
+await runCase('text-mask-and-grid-range-confinement', () => {
+  const maskLens = defineLens({
+    text: {
+      mask: (text) => {
+        const idx = text.indexOf('SECRET');
+
+        return idx === -1
+          ? []
+          : [{ end: idx + 6, replacement: '***', start: idx }];
+      },
+    },
+  });
+  const editor = createEditor({
+    initialValue: [
+      { children: [{ text: 'Hello SECRET world' }], id: 'p0', type: 'p' },
+      { children: [{ text: 'Second SECRET line' }], id: 'p1', type: 'p' },
+    ],
+  });
+  const view = createEditorView(editor, { lens: maskLens });
+
+  try {
+    // Non-overlapping visible range before the mask is visible.
+    assert.equal(
+      isLensRangeVisible(view, {
+        anchor: { offset: 0, path: [0, 0] },
+        focus: { offset: 5, path: [0, 0] },
+      }),
+      true
+    );
+    // Collapsed caret right at mask start boundary (offset 6) stays visible.
+    assert.equal(
+      isLensRangeVisible(view, {
+        anchor: { offset: 6, path: [0, 0] },
+        focus: { offset: 6, path: [0, 0] },
+      }),
+      true
+    );
+    // Range spanning across the masked SECRET span [4..14] MUST fail closed!
+    assert.equal(
+      isLensRangeVisible(view, {
+        anchor: { offset: 4, path: [0, 0] },
+        focus: { offset: 14, path: [0, 0] },
+      }),
+      false,
+      'range spanning a text.mask redaction must fail closed'
+    );
+    // Cross-block range whose tail crosses a masked span MUST fail closed!
+    assert.equal(
+      isLensRangeVisible(view, {
+        anchor: { offset: 2, path: [0, 0] },
+        focus: { offset: 2, path: [1, 0] },
+      }),
+      false,
+      'cross-block range crossing a text.mask redaction must fail closed'
+    );
+
+    // Nested container sibling blocks, adjacent-block descendants, masked inlines, and elements.where + text.mask combined!
+    const nestedPlugin = definePlugin('test-nested-mask-confinement', {
+      schema: {
+        elements: {
+          box: { content: schema.content.openBlocks() },
+          chip: {
+            inline: true,
+            properties: { secret: property.boolean() },
+            void: 'inline',
+          },
+          lnk: { content: schema.content.text(), inline: true },
+          p: schema.element.textBlock(),
+        },
+        root: schema.content.openBlocks({ default: { type: 'p' } }),
+      },
+    });
+    const nestedMaskLens = defineLens({
+      elements: {
+        where: (el) => !(el as { secret?: boolean }).secret,
+      },
+      text: {
+        mask: (text) => {
+          const idx = text.indexOf('SECRET');
+
+          return idx === -1
+            ? []
+            : [{ end: idx + 6, replacement: '***', start: idx }];
+        },
+      },
+    });
+    const nestedEditor = createEditor({
+      initialValue: [
+        {
+          children: [
+            { children: [{ text: 'TopA' }], id: 'na', type: 'p' },
+            { children: [{ text: 'Mid SECRET' }], id: 'nb', type: 'p' },
+            { children: [{ text: 'TopC' }], id: 'nc', type: 'p' },
+          ],
+          id: 'box0',
+          type: 'box',
+        },
+        {
+          children: [
+            { text: 'Before ' },
+            { children: [{ text: 'SECRET' }], id: 'lnk1', type: 'lnk' },
+            { text: ' After' },
+          ],
+          id: 'p-inline',
+          type: 'p',
+        },
+        {
+          children: [
+            { text: '' },
+            { children: [{ text: '' }], id: 'c1', secret: true, type: 'chip' },
+            { text: '' },
+            { children: [{ text: '' }], id: 'c2', secret: true, type: 'chip' },
+            { text: 'SECRETxyz' },
+          ],
+          id: 'p-pruned',
+          type: 'p',
+        },
+      ],
+      plugins: [nestedPlugin],
+    });
+    const nestedView = createEditorView(nestedEditor, { lens: nestedMaskLens });
+
+    try {
+      // Masked sibling block inside container [0,0,0]..[0,2,0] enclosing masked [0,1].
+      assert.equal(
+        isLensRangeVisible(nestedView, {
+          anchor: { offset: 0, path: [0, 0, 0] },
+          focus: { offset: 3, path: [0, 2, 0] },
+        }),
+        false,
+        'range enclosing masked sibling block inside container must fail closed'
+      );
+      // Masked trailing descendant across adjacent top-level blocks [0,0,0]..[1,0].
+      assert.equal(
+        isLensRangeVisible(nestedView, {
+          anchor: { offset: 0, path: [0, 0, 0] },
+          focus: { offset: 4, path: [1, 0] },
+        }),
+        false,
+        'range across adjacent top-level blocks enclosing masked trailing descendant must fail closed'
+      );
+      // Masked inline strictly between unmasked sibling text leaves [1,0]..[1,2].
+      assert.equal(
+        isLensRangeVisible(nestedView, {
+          anchor: { offset: 0, path: [1, 0] },
+          focus: { offset: 5, path: [1, 2] },
+        }),
+        false,
+        'range enclosing masked inline element between unmasked text leaves must fail closed'
+      );
+      // elements.where + text.mask combined: 2 pruned inline voids before "SECRETxyz".
+      assert.equal(
+        isLensRangeVisible(nestedView, {
+          anchor: { offset: 0, path: [2, 4] },
+          focus: { offset: 6, path: [2, 4] },
+        }),
+        false,
+        'elements.where + text.mask must reject masked slice after pruned inline voids'
+      );
+      assert.equal(
+        isLensRangeVisible(nestedView, {
+          anchor: { offset: 6, path: [2, 4] },
+          focus: { offset: 9, path: [2, 4] },
+        }),
+        true,
+        'elements.where + text.mask must allow visible suffix after pruned inline voids'
+      );
+      // Round-trip liftViewPoint under elements.where + text.mask must not drift by pruned inline count.
+      const visibleSuffixViewPt = translatePointBetweenViews(
+        nestedEditor,
+        nestedView,
+        { offset: 8, path: [2, 4] }
+      );
+
+      assert.ok(visibleSuffixViewPt);
+      assert.deepEqual(
+        translatePointBetweenViews(
+          nestedView,
+          nestedEditor,
+          visibleSuffixViewPt
+        ),
+        { offset: 8, path: [2, 4] },
+        'elements.where + text.mask view -> owner lift must round-trip exact offset'
+      );
+
+      // Anonymous inline element path mapping under elements.where + text.mask.
+      const anonEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'SECRET ' },
+              { children: [{ text: '' }], secret: true, type: 'chip' },
+              { text: 'ok ' },
+              { children: [{ text: 'lnk' }], type: 'lnk' },
+              { text: '' },
+            ],
+            id: 'p-anon',
+            type: 'p',
+          },
+        ],
+        plugins: [nestedPlugin],
+      });
+
+      try {
+        const anonView = createEditorView(anonEditor, {
+          lens: nestedMaskLens,
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(anonEditor, anonView, [0, 3]),
+          [0, 1],
+          'anonymous inline under elements.where + text.mask must map to its post-prune/mask view index'
+        );
+      } finally {
+        anonEditor.destroy();
+      }
+
+      // Stage-reversed composition: text.mask stage -> elements.where stage.
+      const revEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'hi SECRET_TOKEN ' },
+              { children: [{ text: '' }], secret: true, type: 'chip' },
+              { text: 'after' },
+            ],
+            id: 'p-rev',
+            type: 'p',
+          },
+        ],
+        plugins: [nestedPlugin],
+      });
+
+      try {
+        const revLens = composeLenses(
+          defineLens({
+            text: {
+              mask: (text) => {
+                const idx = text.indexOf('SECRET_TOKEN');
+
+                return idx === -1
+                  ? []
+                  : [{ end: idx + 12, replacement: '*', start: idx }];
+              },
+            },
+          }),
+          defineLens({
+            elements: {
+              where: (el) => !(el as { secret?: boolean }).secret,
+            },
+          })
+        );
+        const revView = createEditorView(revEditor, { lens: revLens });
+        const mappedAfter = translatePointBetweenViews(revEditor, revView, {
+          offset: 2,
+          path: [0, 2],
+        });
+
+        assert.deepEqual(
+          mappedAfter,
+          { offset: 7, path: [0, 0] },
+          'text.mask -> elements.where must map visible post-void text cleanly'
+        );
+        assert.deepEqual(
+          translatePointBetweenViews(revView, revEditor, mappedAfter),
+          { offset: 2, path: [0, 2] },
+          'text.mask -> elements.where must lift visible merged text back cleanly'
+        );
+        assert.equal(
+          isLensRangeVisible(revView, {
+            anchor: { offset: 0, path: [0, 2] },
+            focus: { offset: 5, path: [0, 2] },
+          }),
+          true,
+          'text.mask -> elements.where must report unmasked post-void text visible'
+        );
+      } finally {
+        revEditor.destroy();
+      }
+
+      // Standalone elements.where (without text.mask) must lift merged-text leaf offsets accurately.
+      const pruneOnlyEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'hello ' },
+              { children: [{ text: '' }], secret: true, type: 'chip' },
+              { text: 'world' },
+            ],
+            id: 'p-prune-only',
+            type: 'p',
+          },
+        ],
+        plugins: [nestedPlugin],
+      });
+
+      try {
+        const pruneOnlyView = createEditorView(pruneOnlyEditor, {
+          lens: defineLens({
+            elements: {
+              where: (el) => !(el as { secret?: boolean }).secret,
+            },
+          }),
+        });
+
+        assert.deepEqual(
+          translatePointBetweenViews(pruneOnlyView, pruneOnlyEditor, {
+            offset: 8,
+            path: [0, 0],
+          }),
+          { offset: 2, path: [0, 2] },
+          'elements.where without text.mask must lift merged text offset into the right canonical leaf'
+        );
+      } finally {
+        pruneOnlyEditor.destroy();
+      }
+
+      // Cloned ancestor in text.mask (when only a descendant is masked) must preserve transform chain across stages.
+      const ancestorChainEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { children: [{ text: 'drop0' }], id: 'd0', type: 'p' },
+              { children: [{ text: 'SECRET here' }], id: 'k1', type: 'p' },
+              { children: [{ text: 'drop2' }], id: 'd2', type: 'p' },
+              { children: [{ text: 'keep' }], id: 'k3', type: 'p' },
+            ],
+            id: 'box-chain',
+            type: 'box',
+          },
+        ],
+        plugins: [nestedPlugin],
+      });
+
+      try {
+        const chainLens = composeLenses(
+          defineLens({
+            elements: {
+              where: (el) => (el as { id?: string }).id !== 'd0',
+            },
+          }),
+          defineLens({
+            text: {
+              mask: (text) => {
+                const idx = text.indexOf('SECRET');
+
+                return idx === -1
+                  ? []
+                  : [{ end: idx + 6, replacement: '*', start: idx }];
+              },
+            },
+          }),
+          defineLens({
+            elements: {
+              where: (el) => (el as { id?: string }).id !== 'd2',
+            },
+          })
+        );
+        const chainView = createEditorView(ancestorChainEditor, {
+          lens: chainLens,
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(ancestorChainEditor, chainView, [0, 3]),
+          [0, 1],
+          'prune -> descendant text.mask -> prune must keep ancestor transform chain intact'
+        );
+        assert.deepEqual(
+          translatePathBetweenViews(chainView, ancestorChainEditor, [0, 1]),
+          [0, 3],
+          'liftViewPath after prune -> descendant text.mask -> prune must resolve canonical [0, 3]'
+        );
+        assert.equal(
+          isLensRangeVisible(chainView, {
+            anchor: { offset: 0, path: [0, 3, 0] },
+            focus: { offset: 4, path: [0, 3, 0] },
+          }),
+          true,
+          'visible block [0, 3] must remain visible across multi-stage prune/mask/prune'
+        );
+      } finally {
+        ancestorChainEditor.destroy();
+      }
+
+      // Zero-width text.mask dropping a leaf must re-index text-leaf paths in both directions.
+      const zeroWidthLeafEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { text: 'SECRET' },
+              { children: [{ text: '' }], id: 'b0', type: 'chip' },
+              { text: ' ok ' },
+              {
+                children: [{ text: '' }],
+                id: 'c0',
+                secret: true,
+                type: 'chip',
+              },
+              { text: ' end' },
+            ],
+            id: 'p-zw',
+            type: 'p',
+          },
+        ],
+        plugins: [nestedPlugin],
+      });
+
+      try {
+        const zwMaskStage = defineLens({
+          text: {
+            mask: (text) => {
+              const idx = text.indexOf('SECRET');
+
+              return idx === -1
+                ? []
+                : [{ end: idx + 6, replacement: '', start: idx }];
+            },
+          },
+        });
+        const zwOnlyView = createEditorView(zeroWidthLeafEditor, {
+          lens: zwMaskStage,
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(zeroWidthLeafEditor, zwOnlyView, [0, 4]),
+          [0, 3],
+          'zero-width text.mask dropping leaf 0 must re-index text path [0, 4] -> [0, 3]'
+        );
+        assert.deepEqual(
+          translatePathBetweenViews(zwOnlyView, zeroWidthLeafEditor, [0, 3]),
+          [0, 4],
+          'zero-width text.mask liftViewPath must re-index text path [0, 3] -> [0, 4]'
+        );
+
+        const zwComposedView = createEditorView(zeroWidthLeafEditor, {
+          lens: composeLenses(
+            zwMaskStage,
+            defineLens({
+              elements: {
+                where: (el) => !(el as { secret?: boolean }).secret,
+              },
+            })
+          ),
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(
+            zeroWidthLeafEditor,
+            zwComposedView,
+            [0, 4]
+          ),
+          [0, 1],
+          'zero-width text.mask -> elements.where must compose text-leaf re-indexing cleanly'
+        );
+      } finally {
+        zeroWidthLeafEditor.destroy();
+      }
+
+      // Adjacent marked text leaves across zero-width and replacement text.mask must not bias to leaf i - 1.
+      const markedLeafEditor = createEditor({
+        initialValue: [
+          {
+            children: [
+              { bold: true, text: 'aa' },
+              { text: 'SECRET' },
+              { italic: true, text: 'bb' },
+            ],
+            id: 'p-adj-zw',
+            type: 'p',
+          },
+          {
+            children: [{ text: 'SECRET' }, { italic: true, text: 'bb' }],
+            id: 'p-adj-rep',
+            type: 'p',
+          },
+        ],
+      });
+
+      try {
+        const adjZwView = createEditorView(markedLeafEditor, {
+          lens: defineLens({
+            text: {
+              mask: (text) => {
+                const idx = text.indexOf('SECRET');
+
+                return idx === -1
+                  ? []
+                  : [{ end: idx + 6, replacement: '', start: idx }];
+              },
+            },
+          }),
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(markedLeafEditor, adjZwView, [0, 2]),
+          [0, 1],
+          'adjacent marked leaf after zero-width mask must map to [0, 1], not [0, 0]'
+        );
+        assert.deepEqual(
+          translatePathBetweenViews(adjZwView, markedLeafEditor, [0, 1]),
+          [0, 2],
+          'adjacent marked leaf after zero-width mask must lift to [0, 2], not hidden [0, 1]'
+        );
+        assert.deepEqual(
+          translatePathBetweenViews(adjZwView, markedLeafEditor, [1, 0]),
+          [1, 1],
+          'sole surviving marked leaf after leading zero-width mask must lift to [1, 1]'
+        );
+
+        const adjRepView = createEditorView(markedLeafEditor, {
+          lens: defineLens({
+            text: {
+              mask: (text) => {
+                const idx = text.indexOf('SECRET');
+
+                return idx === -1
+                  ? []
+                  : [{ end: idx + 6, replacement: '***', start: idx }];
+              },
+            },
+          }),
+        });
+
+        assert.deepEqual(
+          translatePathBetweenViews(markedLeafEditor, adjRepView, [1, 1]),
+          [1, 1],
+          'marked leaf after replacement mask must map to [1, 1], not [1, 0]'
+        );
+        assert.deepEqual(
+          translatePathBetweenViews(adjRepView, markedLeafEditor, [1, 1]),
+          [1, 1],
+          'marked leaf after replacement mask must lift to [1, 1], not [1, 0]'
+        );
+      } finally {
+        markedLeafEditor.destroy();
+      }
+    } finally {
+      nestedEditor.destroy();
+    }
+
+    assertReached('text-mask-range-confinement', true);
+  } finally {
+    editor.destroy();
+  }
+});
+
+// 17. Lens can() dry-run cache isolation & stateFields commit non-suppression
+await runCase('lens-can-dry-run-and-commit-cache-isolation', () => {
+  const counterField = defineStateField<number>({
+    initial: 0,
+    key: 'runtimeInv.counterField',
+    persisted: true,
+  });
+  const fieldPlugin = definePlugin('test-lens-state-field', {
+    schema: {
+      elements: {
+        p: schema.element.textBlock({
+          properties: { audience: property.string() },
+        }),
+      },
+      root: schema.content.type('p', { default: { type: 'p' }, min: 1 }),
+    },
+    stateFields: [counterField],
+  });
+  const publicLens = defineLens({
+    blocks: {
+      where: (block) => (block as { audience?: string }).audience === 'public',
+    },
+    stateFields: 'passthrough',
+  });
+  const editor = createEditor({
+    initialValue: [
+      {
+        audience: 'public',
+        children: [{ text: 'Hello' }],
+        id: 'p0',
+        type: 'p',
+      },
+    ],
+    plugins: [fieldPlugin],
+  });
+  const lensView = createEditorView(editor, { lens: publicLens });
+  const session = getViewLensSession(lensView);
+
+  assert.ok(session);
+  try {
+    // Warm cache.
+    assert.equal(lensView.read.children().length, 1);
+    const revBeforeCan = session.getProjectionRevision();
+    const draftRevBefore = (
+      session as unknown as { draftIndexRevision: number }
+    ).draftIndexRevision;
+
+    // Dry-run can() performing a visible mutation must NOT bump projectionRevision or draftIndexRevision.
+    assert.equal(
+      lensView.can((tx) => {
+        tx.text.insert('!', { at: { offset: 0, path: [0, 0] } });
+      }),
+      true
+    );
+    assert.equal(session.getProjectionRevision(), revBeforeCan);
+    assert.equal(
+      (session as unknown as { draftIndexRevision: number }).draftIndexRevision,
+      draftRevBefore,
+      'lensView.can() dry-run must not mutate LensSession draftIndexRevision'
+    );
+
+    // Committing a pure stateField change on a passthrough lens must NOT be suppressed!
+    let receivedStateFieldCommit = 0;
+    const unsub = lensView.subscribeCommit((commit) => {
+      if (commit.dirtyStateKeys.includes(counterField.key)) {
+        receivedStateFieldCommit += 1;
+      }
+    });
+
+    try {
+      editor.update((tx) => {
+        tx.setField(counterField, 42);
+      });
+    } finally {
+      unsub();
+    }
+    assert.equal(
+      receivedStateFieldCommit,
+      1,
+      'passthrough lens must deliver commits whose only change is a dirty state field'
+    );
+    assert.equal(
+      session.getProjectionRevision(),
+      revBeforeCan,
+      'projectCommit on non-doc stateField change must not spuriously bump projectionRevision'
+    );
+    assertReached('lens-can-dry-run-and-commit-cache-isolation', true);
+  } finally {
+    editor.destroy();
+  }
+});
+
+// 18. Cold visualViewport already-shrunk reveal & projected drag teardown + shared-hub hygiene
+await runCase('cold-visual-viewport-and-projected-drag-teardown', async () => {
+  const docA = domWindow.document;
+  const iframeDom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://iframe-pd.platejs.test/',
+  });
+  const docB = iframeDom.window.document;
+  const editor = createEditor({
+    initialValue: [{ children: [{ text: 'pd' }], type: 'p' }],
+  });
+  const runtime = new EditableDOMRuntime({ editor: editor as never });
+  const disconnect = runtime.connect();
+  const rootA = docA.createElement('div');
+  const rootB = docB.createElement('div');
+  const host = docA.createElement('div');
+
+  docA.body.append(rootA, host);
+  docB.body.append(rootB);
+  const reactRoot = createRoot(host);
+  let cancelCount = 0;
+  let releaseCleanupCount = 0;
+
+  const Harness = () => {
+    React.useEffect(
+      () =>
+        connectEditableRootGlobalLifecycle({
+          getReadOnly: () => false,
+          runtime,
+          scrollSelectionIntoView: () => {},
+        }),
+      []
+    );
+    return null;
+  };
+
+  try {
+    runtime.setRoot(rootA);
+    flushSync(() => {
+      reactRoot.render(React.createElement(Harness));
+    });
+    await flushTimers(15);
+
+    setPendingProjectedDrag(docA, {
+      browserOwned: false,
+      cancel: () => {
+        cancelCount += 1;
+      },
+      clientX: 0,
+      clientY: 0,
+      editableElement: rootA,
+      editor,
+      endpoint: {
+        isDOMCoverageBoundary: false,
+        point: { offset: 0, path: [0, 0] },
+        root: 'main',
+      },
+      finish: () => {},
+      ownerDocument: docA,
+      ownsSettledSelection: false,
+      releaseCleanup: () => {
+        releaseCleanupCount += 1;
+      },
+      runtime,
+      wroteViewSelection: false,
+    });
+    assert.ok(getPendingProjectedDrag(docA));
+
+    // Document swap clears pending projected drag on docA.
+    runtime.setRoot(rootB);
+    await flushTimers(15);
+    assert.equal(
+      getPendingProjectedDrag(docA),
+      null,
+      'document swap must clear pending projected drag on previous document'
+    );
+    assert.equal(cancelCount, 1);
+    assert.equal(releaseCleanupCount, 1);
+
+    // Teardown clears pending projected drag on docB.
+    setPendingProjectedDrag(docB, {
+      browserOwned: false,
+      cancel: () => {
+        cancelCount += 1;
+      },
+      clientX: 0,
+      clientY: 0,
+      editableElement: rootB,
+      editor,
+      endpoint: {
+        isDOMCoverageBoundary: false,
+        point: { offset: 0, path: [0, 0] },
+        root: 'main',
+      },
+      finish: () => {},
+      ownerDocument: docB,
+      ownsSettledSelection: false,
+      releaseCleanup: () => {
+        releaseCleanupCount += 1;
+      },
+      runtime,
+      wroteViewSelection: false,
+    });
+    reactRoot.unmount();
+    await flushTimers(15);
+    assert.equal(
+      getPendingProjectedDrag(docB),
+      null,
+      'unmount teardown must clear pending projected drag'
+    );
+    assert.equal(cancelCount, 2);
+    assert.equal(releaseCleanupCount, 2);
+
+    // Source hygiene: projected-drag-session.ts & root-interaction-controller.ts use subscribeSharedTargetEvent (zero raw addEventListener).
+    const pdSrc = readFileSync(
+      join(EDITABLE_SRC_DIR, 'projected-drag-session.ts'),
+      'utf-8'
+    );
+    const ctrlSrc = readFileSync(
+      join(EDITABLE_SRC_DIR, 'root-interaction-controller.ts'),
+      'utf-8'
+    );
+
+    assert.equal(
+      pdSrc.includes('.addEventListener('),
+      false,
+      'projected-drag-session.ts must route through subscribeSharedTargetEvent'
+    );
+    assert.equal(
+      ctrlSrc.includes('.addEventListener('),
+      false,
+      'root-interaction-controller.ts must route through subscribeSharedTargetEvent'
+    );
+
+    // Tree-shaking hygiene: view-scope.ts must only type-import lens-runtime.
+    const viewScopeSrc = readFileSync(
+      resolve(import.meta.dir, '../src/core/view-scope.ts'),
+      'utf-8'
+    );
+
+    assert.equal(
+      /^import\s+(?!type\b)[^;]*from\s+['"]\.\/lens-runtime['"]/m.test(
+        viewScopeSrc
+      ),
+      false,
+      'view-scope.ts must keep ./lens-runtime strictly type-only for tree-shaking'
+    );
+
+    // Lens runtime decomposition hygiene: dead zero-caller methods remain removed.
+    const lensRuntimeSrc = readFileSync(
+      resolve(import.meta.dir, '../src/core/lens-runtime.ts'),
+      'utf-8'
+    );
+
+    assert.equal(
+      /\b(?:hasVisibleRootChange|getProjectedCommitSnapshot)\b/.test(
+        lensRuntimeSrc
+      ),
+      false,
+      'dead LensSession methods must not return'
+    );
+    assertReached('cold-visual-viewport-and-projected-drag-teardown', true);
+  } finally {
+    disconnect();
+    rootA.remove();
     host.remove();
     editor.destroy();
   }

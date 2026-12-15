@@ -36,6 +36,7 @@ import {
 } from '../../core/editor-static-api';
 import {
   getViewLensSession,
+  hasSameViewCoordinateSpace,
   translatePathBetweenViews,
   translatePointBetweenViews,
   translateRangeBetweenViews,
@@ -3939,7 +3940,7 @@ export const writeViewSelectionPart = (
 ) => {
   const view = reachView(editor);
 
-  if (getViewLensSession(editor) === getViewLensSession(view)) {
+  if (hasSameViewCoordinateSpace(editor, view)) {
     writeDOMSelectionData(view, data, part);
     return;
   }
@@ -4224,10 +4225,7 @@ export const DOMEditor: DOMEditorInterface = {
     writeSelection: (editor, data) => {
       const view = reachView(editor);
 
-      if (
-        view === editor ||
-        getViewLensSession(editor) === getViewLensSession(view)
-      ) {
+      if (view === editor || hasSameViewCoordinateSpace(editor, view)) {
         DOMEditorImpl.clipboard.writeSelection(view, data);
         return;
       }
@@ -4271,10 +4269,7 @@ export const DOMEditor: DOMEditorInterface = {
     const view = reachAt(editor, nodeOrKey);
 
     if (!view) return null;
-    if (
-      view !== editor &&
-      getViewLensSession(editor) !== getViewLensSession(view)
-    ) {
+    if (view !== editor && !hasSameViewCoordinateSpace(editor, view)) {
       if (typeof nodeOrKey === 'string') {
         const visible =
           typeof editor.read === 'function' &&
@@ -4367,7 +4362,7 @@ export const DOMEditor: DOMEditorInterface = {
       !node ||
       !view ||
       view === editor ||
-      getViewLensSession(editor) === getViewLensSession(view)
+      hasSameViewCoordinateSpace(editor, view)
     ) {
       return node;
     }
@@ -4718,7 +4713,7 @@ export const createDOMEditorCapability = <
       ) => {
         const view = reachView(editor);
 
-        if (getViewLensSession(editor) === getViewLensSession(view)) {
+        if (hasSameViewCoordinateSpace(editor, view)) {
           return cutDOMClipboard(view, options);
         }
 
@@ -4795,7 +4790,7 @@ export const createDOMEditorCapability = <
           target &&
           'key' in target &&
           view &&
-          getViewLensSession(editor) !== getViewLensSession(view)
+          !hasSameViewCoordinateSpace(editor, view)
             ? typeof editor.read === 'function' &&
               editor.read((state) => state.nodes.get(target.key))
               ? target
@@ -4831,7 +4826,7 @@ export const createDOMEditorCapability = <
         }
         if (
           'key' in target &&
-          getViewLensSession(editor) !== getViewLensSession(view) &&
+          !hasSameViewCoordinateSpace(editor, view) &&
           (typeof editor.read !== 'function' ||
             !editor.read((state) => state.nodes.get(target.key)))
         ) {
@@ -4847,7 +4842,7 @@ export const createDOMEditorCapability = <
         const view = reachAt(editor, options.node);
 
         if (!view) return null;
-        if (getViewLensSession(editor) !== getViewLensSession(view)) {
+        if (!hasSameViewCoordinateSpace(editor, view)) {
           const entry =
             typeof editor.read === 'function'
               ? editor.read((state) => state.nodes.get(options.node))

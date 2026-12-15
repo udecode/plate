@@ -389,8 +389,14 @@ const getOrCreateDispatcher = (
       fireSet(created.allCommitEntries);
     }
 
-    if (created.dirtyIndexEntries.size > 0) {
-      const pending = [...created.dirtyIndexEntries];
+    if (
+      created.dirtyIndexEntries.size > 0 ||
+      (isEditorLensView(editor) && created.indexEntries.size > 0)
+    ) {
+      const pending =
+        isEditorLensView(editor) && created.indexEntries.size > 0
+          ? new Set([...created.dirtyIndexEntries, ...created.indexEntries])
+          : [...created.dirtyIndexEntries];
 
       created.dirtyIndexEntries.clear();
       for (const entry of pending) {

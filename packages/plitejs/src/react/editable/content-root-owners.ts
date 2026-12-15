@@ -218,7 +218,10 @@ export const findCrossingContentRootOwners = <V extends Value>(
 export const hasContentRootOwner = (editor: ContentRootNavigationEditor) =>
   hasCompiledContentRoots(editor);
 
-const comparePoints = (left: Range['anchor'], right: Range['anchor']) => {
+export const comparePoints = (
+  left: Range['anchor'],
+  right: Range['anchor']
+) => {
   const pathComparison = PathApi.compare(left.path, right.path);
 
   if (pathComparison !== 0) {

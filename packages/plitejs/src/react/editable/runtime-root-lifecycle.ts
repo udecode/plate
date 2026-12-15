@@ -26,6 +26,7 @@ import {
   getEditableInputTimestamp,
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
+import { clearPendingProjectedDragForEditor } from './projected-drag-session';
 import { setEditorFocused } from './runtime-editor-api';
 import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
@@ -45,7 +46,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
   subscribeRootChange?: (
     listener: (node: HTMLElement | null) => void
   ) => () => void;
-  targetDocument?: Document;
 }) => {
   let outsideFocusBoundaryRevision = 0;
   const releaseRootOwnedNativeState = () => {
@@ -257,6 +257,7 @@ export const connectEditableRootGlobalLifecycle = ({
     if (nextDoc) {
       if (lastDocument && lastDocument !== nextDoc) {
         clearDragSession(lastDocument, editor);
+        clearPendingProjectedDragForEditor(lastDocument, editor);
         publishDropIndicator(editor, null);
       }
       lastDocument = nextDoc;
@@ -330,7 +331,10 @@ export const connectEditableRootGlobalLifecycle = ({
       lastDocument ??
       (typeof document === 'undefined' ? null : document);
 
-    if (targetDocument) clearDragSession(targetDocument, editor);
+    if (targetDocument) {
+      clearDragSession(targetDocument, editor);
+      clearPendingProjectedDragForEditor(targetDocument, editor);
+    }
     publishDropIndicator(editor, null);
   };
 };

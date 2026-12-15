@@ -249,9 +249,6 @@
     "packages/platejs/src/utils/plugins/joinSingleRootBlock.internal.ts": [
       "type SingleRootBlockTransaction = Pick<"
     ],
-    "packages/plitejs/src/core/lens-runtime.ts": [
-      "export type LensBaseRecordsTx = Pick<EditorUpdateTransaction, 'records'>;"
-    ],
     "packages/plitejs/src/core/whole-block-landing.ts": [
       "type LandingStateView = Pick<"
     ],

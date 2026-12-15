@@ -373,7 +373,8 @@ export const projectChildrenWithTextMask = (
     canonicalEl: Element,
     projectedEl: Element,
     mask: CompiledElementTextMask
-  ) => void
+  ) => void,
+  onElementCloned?: (upstreamEl: Element, clonedEl: Element) => void
 ): readonly Descendant[] => {
   let changed = false;
   const nextChildren = children.map((child) => {
@@ -385,7 +386,8 @@ export const projectChildrenWithTextMask = (
       ctx,
       owner,
       lane,
-      recordMask
+      recordMask,
+      onElementCloned
     );
     const workingEl: Element =
       projectedSubChildren === child.children
@@ -402,6 +404,7 @@ export const projectChildrenWithTextMask = (
       if (workingEl !== child) {
         changed = true;
         if (owner) inheritNodeKey(workingEl, child, owner, lane);
+        onElementCloned?.(child, workingEl);
       }
 
       return workingEl;
@@ -649,6 +652,47 @@ export const mapCanonicalOffsetToView = (
 };
 
 /**
+ * Return `true` when canonical text interval `[cStart, cEnd]` overlaps or falls
+ * strictly inside any redacted span across the multi-stage text-mask stack.
+ */
+export const doesCanonicalRangeTouchTextMask = (
+  stack: ElementTextMaskStack,
+  cStart: number,
+  cEnd: number
+): boolean => {
+  let start = Math.min(cStart, cEnd);
+  let end = Math.max(cStart, cEnd);
+
+  for (const stageMask of stack) {
+    if (start === end) {
+      const mapped = mapCanonicalOffsetToViewSingle(stageMask, start);
+
+      if (mapped === null) return true;
+      start = mapped;
+      end = mapped;
+      continue;
+    }
+
+    for (const span of stageMask.spans) {
+      if (span.cEnd <= start) continue;
+      if (span.cStart >= end) break;
+      if (start < span.cEnd && end > span.cStart) {
+        return true;
+      }
+    }
+
+    const mappedStart = mapCanonicalOffsetToViewSingle(stageMask, start);
+    const mappedEnd = mapCanonicalOffsetToViewSingle(stageMask, end);
+
+    if (mappedStart === null || mappedEnd === null) return true;
+    start = Math.min(mappedStart, mappedEnd);
+    end = Math.max(mappedStart, mappedEnd);
+  }
+
+  return false;
+};
+
+/**
  * Project a canonical text range `[cStart, cEnd]` onto visible view-space
  * intervals through a multi-stage text-mask stack, clipping out masked spans.
  * Returns an empty array when the range lies entirely inside masked spans.
@@ -767,6 +811,39 @@ export const streamOffsetToChildPoint = (
   }
 
   return null;
+};
+
+/**
+ * Resolve the text child index at `streamOffset`. When `preferRight` is true
+ * (non-empty leaf start), matches `[cursor, end)` so a boundary between adjacent
+ * text leaves picks the right-hand leaf instead of the preceding leaf's end.
+ */
+export const streamOffsetToTextChildIndex = (
+  children: readonly Descendant[],
+  streamOffset: number,
+  preferRight: boolean
+): number | null => {
+  if (preferRight) {
+    let cursor = 0;
+
+    for (let i = 0; i < children.length; i += 1) {
+      const child = getDefined(children[i]);
+
+      if (ElementApi.isElement(child)) {
+        cursor += 1;
+        continue;
+      }
+
+      const end = cursor + child.text.length;
+
+      if (streamOffset >= cursor && streamOffset < end) {
+        return i;
+      }
+      cursor = end;
+    }
+  }
+
+  return streamOffsetToChildPoint(children, streamOffset)?.childIndex ?? null;
 };
 
 /** Locate the inline `Element` child sitting at exact V4 `streamOffset`, if any. */

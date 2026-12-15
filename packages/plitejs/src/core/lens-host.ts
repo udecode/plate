@@ -1,8 +1,8 @@
 import type { AnyEditor as Editor, RootKey } from '../interfaces/editor';
 import { type EditorLens, EditorLensError } from '../interfaces/lens';
-import type { Path } from '../interfaces/path';
-import type { Point } from '../interfaces/point';
-import type { Range } from '../interfaces/range';
+import { type Path, PathApi } from '../interfaces/path';
+import { type Point, PointApi } from '../interfaces/point';
+import { type Range, RangeApi } from '../interfaces/range';
 import {
   type EditorSelection,
   type NodeSelection,
@@ -10,6 +10,7 @@ import {
   SelectionApi,
 } from '../interfaces/selection';
 import { installKernelCapability } from '../kernel/editor-kernel';
+import { getEditorRuntimeOwner } from './editor-runtime';
 import type { LensProjectionSnapshot, LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
 import { filterRecordSelectionIds } from './selection-helpers';
@@ -18,10 +19,63 @@ export type LensRuntimeHost = Readonly<{
   lensSessionOf: (owner: Editor, lens: EditorLens) => LensSession;
 }>;
 
+export type ViewProjectionBridge = Readonly<{
+  getDocumentIdentity: (view: Editor) => unknown;
+  isDocumentView: (view: Editor) => boolean;
+  mapFromAuthoredView: <T extends Path | Point | Range>(
+    view: Editor,
+    root: string,
+    value: T
+  ) => T | null;
+  mapToAuthoredView: <T extends Path | Point | Range>(
+    view: Editor,
+    root: string,
+    value: T
+  ) => T | null;
+  projectAuthoredSelection: (
+    view: Editor,
+    root: string,
+    selection: Selection
+  ) => Selection;
+  projectLensSnapshot: (
+    view: Editor,
+    session: LensSession
+  ) => LensProjectionSnapshot;
+  readPreviewLane: (view: Editor) => 'accepted' | 'proposed' | undefined;
+}>;
+
 const LENS_SESSIONS = new WeakMap<object, LensSession>();
 const VIEW_LENSES = new WeakMap<object, EditorLens>();
 
 let registeredLensRuntimeHost: LensRuntimeHost | null = null;
+let registeredViewProjectionBridge: ViewProjectionBridge | null = null;
+
+/** Register the view-projection bridge (authored preview + document views) without SCC cycles. */
+export const registerViewProjectionBridge = (
+  bridge: ViewProjectionBridge
+): void => {
+  registeredViewProjectionBridge = bridge;
+};
+
+/** Resolve the current lens projection snapshot for `view` (honoring document and authored preview lanes). */
+export const projectLensSnapshotForView = (
+  view: Editor,
+  session: LensSession
+): LensProjectionSnapshot =>
+  registeredViewProjectionBridge
+    ? registeredViewProjectionBridge.projectLensSnapshot(view, session)
+    : session.projectCurrent('stored');
+
+const readViewPreviewLane = (
+  view: Editor
+): 'accepted' | 'proposed' | undefined =>
+  registeredViewProjectionBridge?.readPreviewLane(view);
+
+const isDetachedDocumentView = (view: Editor): boolean =>
+  registeredViewProjectionBridge?.isDocumentView(view) === true;
+
+const readDetachedDocumentIdentity = (view: Editor): unknown =>
+  registeredViewProjectionBridge?.getDocumentIdentity(view);
 
 /** Register the lens runtime implementation without adding SCC cycles into core. */
 export const registerLensRuntimeHost = (host: LensRuntimeHost): void => {
@@ -79,7 +133,7 @@ export const isLensPathPrunedContainer = (
 
   if (!session) return false;
 
-  const snap = session.projectCurrent('stored');
+  const snap = projectLensSnapshotForView(view, session);
   const targetRoot = toInternalRoot(root ?? view.read.view.root());
   const mapping = snap.rootMappings.get(targetRoot);
 
@@ -104,42 +158,13 @@ export const isLensRangeVisibleInSnapshot = (
   snap: LensProjectionSnapshot,
   canonicalRange: Range,
   defaultRoot: RootKey
-): boolean => {
-  const mapped = session.mapSelectionToView(
-    SelectionApi.text(canonicalRange),
-    defaultRoot,
-    snap
-  );
-
-  if (!mapped || mapped.kind !== 'text') return false;
-
-  const targetRoot = canonicalRange.anchor.root ?? defaultRoot;
-  const mapping = snap.rootMappings.get(targetRoot);
-
-  if (mapping && !mapping.missingSubtree) {
-    const baseLen = mapping.basePath.length;
-    const aTop = canonicalRange.anchor.path[baseLen];
-    const fTop = canonicalRange.focus.path[baseLen];
-    const vAnchorTop = mapped.anchor.path[0];
-    const vFocusTop = mapped.focus.path[0];
-
-    if (
-      aTop !== undefined &&
-      fTop !== undefined &&
-      vAnchorTop !== undefined &&
-      vFocusTop !== undefined &&
-      Math.abs(fTop - aTop) !== Math.abs(vFocusTop - vAnchorTop)
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-};
+): boolean =>
+  session.mapCanonicalRangeConfinedToView(canonicalRange, defaultRoot, snap) !==
+  null;
 
 /**
  * Return `true` when a canonical `Range` is visible in `view` without hitting
- * or spanning hidden roots, hidden blocks, or pruned descendants.
+ * or spanning hidden roots, hidden blocks, pruned descendants, or masked text.
  */
 export const isLensRangeVisible = (
   view: Editor,
@@ -150,11 +175,23 @@ export const isLensRangeVisible = (
 
   if (!session) return true;
 
+  const defaultRoot = toInternalRoot(root ?? view.read.view.root());
+  const rangeInBase =
+    readViewPreviewLane(view) !== undefined && registeredViewProjectionBridge
+      ? registeredViewProjectionBridge.mapToAuthoredView(
+          view,
+          defaultRoot,
+          canonicalRange
+        )
+      : canonicalRange;
+
+  if (!rangeInBase) return false;
+
   return isLensRangeVisibleInSnapshot(
     session,
-    session.projectCurrent('stored'),
-    canonicalRange,
-    toInternalRoot(root ?? view.read.view.root())
+    projectLensSnapshotForView(view, session),
+    rangeInBase,
+    defaultRoot
   );
 };
 
@@ -174,6 +211,7 @@ export const toLensViewSelection = (
   selection: Selection,
   selectionRoot?: RootKey
 ): Selection => {
+  if (isDetachedDocumentView(view)) return null;
   const lensSession = getViewLensSession(view);
 
   if (!lensSession || !selection) return selection;
@@ -184,10 +222,21 @@ export const toLensViewSelection = (
 
   if (canonicalRoot !== viewRoot) return null;
 
+  const authoredSelection =
+    readViewPreviewLane(view) !== undefined && registeredViewProjectionBridge
+      ? registeredViewProjectionBridge.projectAuthoredSelection(
+          view,
+          canonicalRoot,
+          selection
+        )
+      : selection;
+
+  if (!authoredSelection) return null;
+
   return lensSession.mapSelectionToView(
-    selection,
+    authoredSelection,
     canonicalRoot,
-    lensSession.projectCurrent('stored')
+    projectLensSnapshotForView(view, lensSession)
   );
 };
 
@@ -206,7 +255,7 @@ const toLensViewPath = (
     ? lensSession.mapCanonicalPathToView(
         path,
         lensDefaultRoot(view, root),
-        lensSession.projectCurrent('stored')
+        projectLensSnapshotForView(view, lensSession)
       )
     : path;
 };
@@ -226,7 +275,7 @@ const fromLensViewPath = (
       path,
       'existing',
       lensDefaultRoot(view, root),
-      lensSession.projectCurrent('stored')
+      projectLensSnapshotForView(view, lensSession)
     );
   } catch (error) {
     if (error instanceof EditorLensError) return null;
@@ -246,7 +295,7 @@ const toLensViewPoint = (
     ? lensSession.mapCanonicalPointToView(
         point,
         lensDefaultRoot(view, defaultRoot),
-        lensSession.projectCurrent('stored')
+        projectLensSnapshotForView(view, lensSession)
       )
     : point;
 };
@@ -265,7 +314,7 @@ const fromLensViewPoint = (
     return lensSession.liftViewPoint(
       point,
       lensDefaultRoot(view, defaultRoot),
-      lensSession.projectCurrent('stored')
+      projectLensSnapshotForView(view, lensSession)
     );
   } catch (error) {
     if (error instanceof EditorLensError) return null;
@@ -273,7 +322,7 @@ const fromLensViewPoint = (
   }
 };
 
-/** Map a canonical range into `view`'s lens coordinates, or null when either end is hidden. */
+/** Map a canonical range into `view`'s lens coordinates, failing closed on hidden endpoints or pruned descendants. */
 const toLensViewRange = (
   view: Editor,
   range: Range,
@@ -283,31 +332,12 @@ const toLensViewRange = (
 
   if (!lensSession) return range;
 
-  const snap = lensSession.projectCurrent('stored');
-  const resolvedDefaultRoot = lensDefaultRoot(view, defaultRoot);
-  const anchorRoot =
-    range.anchor.root === undefined
-      ? resolvedDefaultRoot
-      : toInternalRoot(range.anchor.root);
-  const focusRoot =
-    range.focus.root === undefined
-      ? resolvedDefaultRoot
-      : toInternalRoot(range.focus.root);
-
-  if (anchorRoot !== focusRoot) return null;
-
-  const anchor = lensSession.mapCanonicalPointToView(
-    range.anchor,
-    resolvedDefaultRoot,
-    snap
+  return lensSession.mapCanonicalRangeConfinedToView(
+    range,
+    lensDefaultRoot(view, defaultRoot),
+    projectLensSnapshotForView(view, lensSession),
+    { allowTopLevelGaps: true }
   );
-  const focus = lensSession.mapCanonicalPointToView(
-    range.focus,
-    resolvedDefaultRoot,
-    snap
-  );
-
-  return anchor && focus ? { ...range, anchor, focus } : null;
 };
 
 /** Lift a lens-local range using an explicit projection snapshot, or null if outside. */
@@ -335,8 +365,7 @@ export const liftLensViewRangeInSnapshot = (
 const fromLensViewRange = (
   view: Editor,
   range: Range,
-  defaultRoot?: RootKey,
-  baseLane: 'accepted' | 'proposed' | 'stored' = 'stored'
+  defaultRoot?: RootKey
 ): Range | null => {
   const lensSession = getViewLensSession(view);
 
@@ -344,10 +373,125 @@ const fromLensViewRange = (
 
   return liftLensViewRangeInSnapshot(
     lensSession,
-    lensSession.projectCurrent(baseLane),
+    projectLensSnapshotForView(view, lensSession),
     range,
     lensDefaultRoot(view, defaultRoot)
   );
+};
+
+export const hasSameViewCoordinateSpace = (
+  fromEditor: Editor,
+  toView: Editor
+): boolean => {
+  if (fromEditor === toView) return true;
+  if (getEditorRuntimeOwner(fromEditor) !== getEditorRuntimeOwner(toView)) {
+    return false;
+  }
+  const fromDoc = isDetachedDocumentView(fromEditor);
+  const toDoc = isDetachedDocumentView(toView);
+
+  if (fromDoc !== toDoc) return false;
+  if (
+    fromDoc &&
+    readDetachedDocumentIdentity(fromEditor) !==
+      readDetachedDocumentIdentity(toView)
+  ) {
+    return false;
+  }
+
+  return (
+    getViewLensSession(fromEditor) === getViewLensSession(toView) &&
+    readViewPreviewLane(fromEditor) === readViewPreviewLane(toView)
+  );
+};
+
+const hasSameCoordinateSpace = hasSameViewCoordinateSpace;
+
+const hasIncompatibleDocumentIdentity = (
+  fromEditor: Editor,
+  toView: Editor
+): boolean => {
+  if (getEditorRuntimeOwner(fromEditor) !== getEditorRuntimeOwner(toView)) {
+    return true;
+  }
+  const fromDoc = isDetachedDocumentView(fromEditor);
+  const toDoc = isDetachedDocumentView(toView);
+
+  if (fromDoc !== toDoc) return true;
+
+  return (
+    fromDoc &&
+    readDetachedDocumentIdentity(fromEditor) !==
+      readDetachedDocumentIdentity(toView)
+  );
+};
+
+const isOutOfBoundsLocationError = (error: unknown): boolean =>
+  error instanceof RangeError ||
+  (error instanceof Error &&
+    (error.message.startsWith('Node at [') ||
+      error.message.startsWith('Point path [') ||
+      error.message.startsWith('Cannot resolve token range at [') ||
+      error.message === 'The document root does not have a node entry.'));
+
+const hasValidLocationShape = (value: Path | Point | Range): boolean =>
+  PathApi.isPath(value) || PointApi.isPoint(value) || RangeApi.isRange(value);
+
+const translateAuthoredBetweenViews = <T extends Path | Point | Range>(
+  fromEditor: Editor,
+  toView: Editor,
+  root: string,
+  value: T
+): T | null => {
+  const fromPreview = readViewPreviewLane(fromEditor);
+  const toPreview = readViewPreviewLane(toView);
+
+  if (fromPreview === toPreview || !registeredViewProjectionBridge) {
+    return value;
+  }
+  if (!hasValidLocationShape(value)) {
+    return null;
+  }
+
+  let current: T | null = value;
+
+  try {
+    if (fromPreview !== undefined) {
+      current = registeredViewProjectionBridge.mapFromAuthoredView(
+        fromEditor,
+        root,
+        current
+      );
+      if (current === null) return null;
+    }
+
+    if (toPreview !== undefined) {
+      current = registeredViewProjectionBridge.mapToAuthoredView(
+        toView,
+        root,
+        current
+      );
+    }
+  } catch (error) {
+    if (isOutOfBoundsLocationError(error)) return null;
+    throw error;
+  }
+
+  return current;
+};
+
+const tryResolvePublicRoot = (
+  editor: Editor,
+  root: RootKey | undefined
+): string | null => {
+  if (root === undefined) {
+    return toInternalRoot(editor.read.view.root());
+  }
+  try {
+    return toInternalRoot(root);
+  } catch {
+    return null;
+  }
 };
 
 /** Translate a path from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
@@ -357,14 +501,27 @@ export const translatePathBetweenViews = (
   path: Path,
   root?: RootKey
 ): Path | null => {
-  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+  if (hasSameCoordinateSpace(fromEditor, toView)) {
     return path;
   }
+  if (hasIncompatibleDocumentIdentity(fromEditor, toView)) {
+    return null;
+  }
+  if (!PathApi.isPath(path)) return null;
 
   const sourceRoot = lensDefaultRoot(fromEditor, root);
-  const canonical = fromLensViewPath(fromEditor, path, sourceRoot);
+  const fromBase = fromLensViewPath(fromEditor, path, sourceRoot);
 
-  return canonical ? toLensViewPath(toView, canonical, sourceRoot) : null;
+  if (!fromBase) return null;
+
+  const toBase = translateAuthoredBetweenViews(
+    fromEditor,
+    toView,
+    sourceRoot,
+    fromBase
+  );
+
+  return toBase ? toLensViewPath(toView, toBase, sourceRoot) : null;
 };
 
 /** Translate a point from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
@@ -373,17 +530,30 @@ export const translatePointBetweenViews = (
   toView: Editor,
   point: Point
 ): Point | null => {
-  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+  if (hasSameCoordinateSpace(fromEditor, toView)) {
     return point;
   }
+  if (hasIncompatibleDocumentIdentity(fromEditor, toView)) {
+    return null;
+  }
+  if (!PointApi.isPoint(point)) return null;
 
-  const sourceRoot =
-    point.root === undefined
-      ? toInternalRoot(fromEditor.read.view.root())
-      : toInternalRoot(point.root);
-  const canonical = fromLensViewPoint(fromEditor, point, sourceRoot);
+  const sourceRoot = tryResolvePublicRoot(fromEditor, point.root);
 
-  return canonical ? toLensViewPoint(toView, canonical, sourceRoot) : null;
+  if (sourceRoot === null) return null;
+
+  const fromBase = fromLensViewPoint(fromEditor, point, sourceRoot);
+
+  if (!fromBase) return null;
+
+  const toBase = translateAuthoredBetweenViews(
+    fromEditor,
+    toView,
+    sourceRoot,
+    fromBase
+  );
+
+  return toBase ? toLensViewPoint(toView, toBase, sourceRoot) : null;
 };
 
 /** Translate a range from `fromEditor`'s coordinate space into `toView`'s coordinate space. */
@@ -392,14 +562,34 @@ export const translateRangeBetweenViews = (
   toView: Editor,
   range: Range
 ): Range | null => {
-  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+  if (hasSameCoordinateSpace(fromEditor, toView)) {
     return range;
+  }
+  if (hasIncompatibleDocumentIdentity(fromEditor, toView)) {
+    return null;
+  }
+  if (!RangeApi.isRange(range)) return null;
+
+  const anchorRoot = tryResolvePublicRoot(fromEditor, range.anchor.root);
+  const focusRoot = tryResolvePublicRoot(fromEditor, range.focus.root);
+
+  if (anchorRoot === null || focusRoot === null || anchorRoot !== focusRoot) {
+    return null;
   }
 
   const sourceRoot = toInternalRoot(fromEditor.read.view.root());
-  const canonical = fromLensViewRange(fromEditor, range, sourceRoot);
+  const fromBase = fromLensViewRange(fromEditor, range, sourceRoot);
 
-  return canonical ? toLensViewRange(toView, canonical, sourceRoot) : null;
+  if (!fromBase) return null;
+
+  const toBase = translateAuthoredBetweenViews(
+    fromEditor,
+    toView,
+    anchorRoot,
+    fromBase
+  );
+
+  return toBase ? toLensViewRange(toView, toBase, anchorRoot) : null;
 };
 
 const translateNodeSelectionBetweenViews = (
@@ -454,8 +644,11 @@ export const translateSelectionBetweenViews = (
   toView: Editor,
   selection: EditorSelection | Range
 ): EditorSelection | Range | null => {
-  if (getViewLensSession(fromEditor) === getViewLensSession(toView)) {
+  if (hasSameCoordinateSpace(fromEditor, toView)) {
     return selection;
+  }
+  if (hasIncompatibleDocumentIdentity(fromEditor, toView)) {
+    return null;
   }
 
   if (SelectionApi.isNode(selection)) {
@@ -535,5 +728,16 @@ export const translateSelectionBetweenViews = (
     );
   }
 
-  return translateRangeBetweenViews(fromEditor, toView, selection);
+  const mapped = translateRangeBetweenViews(fromEditor, toView, selection);
+
+  if (!mapped) return null;
+
+  return SelectionApi.isText(selection)
+    ? SelectionApi.text(mapped, {
+        ...(selection.affinity !== undefined
+          ? { affinity: selection.affinity }
+          : {}),
+        ...(selection.marks !== undefined ? { marks: selection.marks } : {}),
+      })
+    : mapped;
 };

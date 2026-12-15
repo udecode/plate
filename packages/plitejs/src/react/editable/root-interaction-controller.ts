@@ -100,8 +100,9 @@ import {
   getEditableRootFromTarget,
 } from './content-root-owner-target';
 import {
-  findCrossingContentRootOwners,
+  comparePoints,
   isKnownContentRootOwner,
+  isRangeAcrossContentRootOwners,
   isSameContentRootOwner,
   readRootNodes,
 } from './content-root-owners';
@@ -124,6 +125,16 @@ import {
   resolvePliteStringPlacementRange,
   type PliteStringPlacementDOMPoint,
 } from './plite-string-coordinate-placement';
+import {
+  attachProjectedDragReleaseListeners,
+  cancelPendingProjectedDrag,
+  finishPendingProjectedDrag,
+  getPendingProjectedDrag,
+  onNextPress,
+  type PendingProjectedDrag as GenericPendingProjectedDrag,
+  type RootInteractionDragEndpoint,
+  setPendingProjectedDrag,
+} from './projected-drag-session';
 import {
   getExpandedDOMSelectionInTarget,
   hasExpandedDOMSelectionInTarget,
@@ -151,6 +162,7 @@ import {
 } from './runtime-editor-api';
 import { canUseNativeViewSelection } from './selection-projected-dom';
 import { settleViewFocus } from './set-root-endpoints';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 import { activateViewCaret } from './view-caret-restore';
 
 type PliteFocusableEditor = Parameters<typeof focusPliteEditable>[0];
@@ -236,34 +248,7 @@ type PendingRootInteraction = {
   startRange: Range | null;
 };
 
-type RootInteractionDragEndpoint = {
-  affinity?: 'backward' | 'forward';
-  isDOMCoverageBoundary: boolean;
-  owner?: PliteViewBoundaryOwner | null;
-  point: Point;
-  root: RootKey;
-};
-
-type PendingProjectedDrag = {
-  browserOwned: boolean;
-  cancel: () => void;
-  clientX: number;
-  clientY: number;
-  editableElement: HTMLElement | null;
-  editor: RootInteractionEditor;
-  endpoint: RootInteractionDragEndpoint;
-  finish: () => void;
-  ownerDocument: Document;
-  /**
-   * Whether the drag holds a model selection the set law settled. WebKit runs
-   * its own drag selection after a cancelled mousemove, so the drag projects
-   * until release and then draws its selection again.
-   */
-  ownsSettledSelection: boolean;
-  runtime: EditableDOMRuntime | undefined;
-  wroteViewSelection: boolean;
-  releaseCleanup: () => void;
-};
+type PendingProjectedDrag = GenericPendingProjectedDrag<RootInteractionEditor>;
 
 type PendingDragAutoScroll = {
   cancelScheduledFrame: (() => void) | null;
@@ -333,24 +318,6 @@ const getShiftSpanFrom = ({
   return { anchor: pivot, focus: pivot };
 };
 
-const PENDING_PROJECTED_DRAGS = new WeakMap<Document, PendingProjectedDrag>();
-
-const getPendingProjectedDrag = (
-  ownerDocument: Document
-): PendingProjectedDrag | null =>
-  PENDING_PROJECTED_DRAGS.get(ownerDocument) ?? null;
-
-const setPendingProjectedDrag = (
-  ownerDocument: Document,
-  projectedDrag: PendingProjectedDrag | null
-) => {
-  if (projectedDrag) {
-    PENDING_PROJECTED_DRAGS.set(ownerDocument, projectedDrag);
-  } else {
-    PENDING_PROJECTED_DRAGS.delete(ownerDocument);
-  }
-};
-
 const setNativeSelectionDragActive = (
   runtime: EditableDOMRuntime | undefined,
   active: boolean
@@ -358,67 +325,6 @@ const setNativeSelectionDragActive = (
   if (runtime) {
     runtime.inputController.state.isNativeSelectionDragActive = active;
   }
-};
-
-const finishPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
-  projectedDrag.releaseCleanup();
-  projectedDrag.finish();
-  if (getPendingProjectedDrag(projectedDrag.ownerDocument) === projectedDrag) {
-    PENDING_PROJECTED_DRAGS.delete(projectedDrag.ownerDocument);
-  }
-};
-
-const cancelPendingProjectedDrag = (projectedDrag: PendingProjectedDrag) => {
-  projectedDrag.releaseCleanup();
-  if (getPendingProjectedDrag(projectedDrag.ownerDocument) !== projectedDrag) {
-    return;
-  }
-  PENDING_PROJECTED_DRAGS.delete(projectedDrag.ownerDocument);
-  projectedDrag.cancel();
-};
-
-const attachProjectedDragReleaseListeners = (
-  projectedDrag: PendingProjectedDrag,
-  rootElement: HTMLElement
-) => {
-  const document = rootElement.ownerDocument;
-  const window = document.defaultView;
-  const release = () => {
-    if (getPendingProjectedDrag(document) === projectedDrag) {
-      finishPendingProjectedDrag(projectedDrag);
-    }
-  };
-  const releaseOnBlur = () => {
-    if (getPendingProjectedDrag(document) === projectedDrag) {
-      finishPendingProjectedDrag(projectedDrag);
-    }
-  };
-
-  document.addEventListener('mouseup', release);
-  window?.addEventListener('blur', releaseOnBlur);
-
-  return () => {
-    document.removeEventListener('mouseup', release);
-    window?.removeEventListener('blur', releaseOnBlur);
-  };
-};
-
-const onNextPress = (rootElement: HTMLElement, run: () => void) => {
-  const document = rootElement.ownerDocument;
-  let active = true;
-  const cancel = () => {
-    if (!active) return;
-    active = false;
-    document.removeEventListener('mousedown', next, true);
-  };
-  const next = () => {
-    cancel();
-    run();
-  };
-
-  document.addEventListener('mousedown', next, true);
-
-  return cancel;
 };
 
 const getComposedMouseEventTarget = (
@@ -489,20 +395,6 @@ const shouldUseViewProjectedDragSelection = ({
   !isSameContentRootOwner(anchor.owner, focus.owner) ||
   hasContentRootOwnerBetweenDragEndpoints({ anchor, editor, focus });
 
-const comparePoints = (left: Point, right: Point) => {
-  const pathComparison = PathApi.compare(left.path, right.path);
-
-  if (pathComparison !== 0) {
-    return pathComparison;
-  }
-
-  if (left.offset === right.offset) {
-    return 0;
-  }
-
-  return left.offset < right.offset ? -1 : 1;
-};
-
 const hasContentRootOwnerBetweenDragEndpoints = ({
   anchor,
   editor,
@@ -511,28 +403,15 @@ const hasContentRootOwnerBetweenDragEndpoints = ({
   anchor: RootInteractionDragEndpoint;
   editor: RootInteractionEditor;
   focus: RootInteractionDragEndpoint;
-}) => {
-  if (
-    anchor.root !== focus.root ||
-    anchor.owner ||
-    focus.owner ||
-    anchor.root !== MAIN_ROOT_KEY
-  ) {
-    return false;
-  }
-
-  const [start, end] =
-    comparePoints(anchor.point, focus.point) <= 0
-      ? [anchor.point, focus.point]
-      : [focus.point, anchor.point];
-
-  return findCrossingContentRootOwners(editor).some(
-    (owner) =>
-      owner.ownerRoot === anchor.root &&
-      PathApi.compare(owner.ownerPath, start.path) >= 0 &&
-      PathApi.compare(owner.ownerPath, end.path) <= 0
-  );
-};
+}) =>
+  anchor.root === focus.root &&
+  !anchor.owner &&
+  !focus.owner &&
+  anchor.root === MAIN_ROOT_KEY &&
+  isRangeAcrossContentRootOwners(editor, {
+    anchor: toRootedPoint(anchor.point, anchor.root),
+    focus: toRootedPoint(focus.point, focus.root),
+  });
 
 const hasContentRootHolderStrictlyBetween = ({
   anchor,
@@ -1494,22 +1373,39 @@ const attachDragAutoScrollReleaseListeners = (
   ref: PendingDragAutoScrollRef,
   rootElement: HTMLElement
 ) => {
-  const document = rootElement.ownerDocument;
-  const window = document.defaultView;
+  const ownerDoc = rootElement.ownerDocument;
+  const ownerWin = ownerDoc.defaultView;
   const stop = () => {
     stopDragAutoScroll(ref);
   };
 
-  document.addEventListener('mouseup', stop, true);
-  document.addEventListener('pointerup', stop, true);
-  document.addEventListener('dragend', stop, true);
-  window?.addEventListener('blur', stop, true);
+  const detachMouseUp = subscribeSharedTargetEvent(
+    ownerDoc,
+    'mouseup',
+    stop,
+    true
+  );
+  const detachPointerUp = subscribeSharedTargetEvent(
+    ownerDoc,
+    'pointerup',
+    stop,
+    true
+  );
+  const detachDragEnd = subscribeSharedTargetEvent(
+    ownerDoc,
+    'dragend',
+    stop,
+    true
+  );
+  const detachBlur = ownerWin
+    ? subscribeSharedTargetEvent(ownerWin, 'blur', stop, true)
+    : undefined;
 
   return () => {
-    document.removeEventListener('mouseup', stop, true);
-    document.removeEventListener('pointerup', stop, true);
-    document.removeEventListener('dragend', stop, true);
-    window?.removeEventListener('blur', stop, true);
+    detachMouseUp();
+    detachPointerUp();
+    detachDragEnd();
+    detachBlur?.();
   };
 };
 
@@ -1702,7 +1598,9 @@ export const createRootInteractionController = (
   const cancelNextPressRef: { current: (() => void) | null } = {
     current: null,
   };
+  let disposed = false;
   const dispose = () => {
+    disposed = true;
     stopDragAutoScroll(pendingDragAutoScrollRef);
     cancelNextPressRef.current?.();
     cancelNextPressRef.current = null;
@@ -2614,7 +2512,7 @@ export const createRootInteractionController = (
       selectionBridge,
     } = getOptions();
     const pendingInteraction = pendingInteractionRef.current;
-    const projectedDrag = getPendingProjectedDrag(
+    const projectedDrag = getPendingProjectedDrag<RootInteractionEditor>(
       event.currentTarget.ownerDocument
     );
 
@@ -2739,7 +2637,8 @@ export const createRootInteractionController = (
     setNativeSelectionDragActive(rootRuntime, false);
     const { action: pendingAction } = pendingInteraction;
     const eventDocument = event.currentTarget.ownerDocument;
-    const projectedDrag = getPendingProjectedDrag(eventDocument);
+    const projectedDrag =
+      getPendingProjectedDrag<RootInteractionEditor>(eventDocument);
     setPendingProjectedDrag(eventDocument, null);
     if (ownedProjectedDragRef.current === projectedDrag) {
       ownedProjectedDragRef.current = null;
@@ -2778,6 +2677,7 @@ export const createRootInteractionController = (
             };
 
         pressFence.awaitCollapse(() => {
+          if (disposed || !currentTarget.isConnected) return;
           if (caret.range) {
             applyInteractionAction(
               { range: caret.range, type: 'set-selection' },
