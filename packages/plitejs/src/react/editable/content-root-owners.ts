@@ -243,9 +243,10 @@ export const isRangeAcrossContentRootOwners = (
     return false;
   }
 
-  const fallbackRoot = toInternalRoot(
-    editor.read((state) => state.view.root())
-  );
+  const fallbackRoot =
+    range.anchor.root !== undefined && range.focus.root !== undefined
+      ? undefined
+      : toInternalRoot(editor.read((state) => state.view.root()));
   const anchorRoot = range.anchor.root ?? fallbackRoot;
   const focusRoot = range.focus.root ?? fallbackRoot;
 

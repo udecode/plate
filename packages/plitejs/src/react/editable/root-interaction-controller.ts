@@ -409,8 +409,8 @@ const hasContentRootOwnerBetweenDragEndpoints = ({
   !focus.owner &&
   anchor.root === MAIN_ROOT_KEY &&
   isRangeAcrossContentRootOwners(editor, {
-    anchor: toRootedPoint(anchor.point, anchor.root),
-    focus: toRootedPoint(focus.point, focus.root),
+    anchor: { ...anchor.point, root: anchor.root },
+    focus: { ...focus.point, root: focus.root },
   });
 
 const hasContentRootHolderStrictlyBetween = ({
