@@ -3,17 +3,10 @@ import {
   type HotkeySpec,
   usesAppleDOMHotkeys,
 } from 'platejs/dom';
-import { useOptionalEditor } from 'platejs/react';
+import { formatShortcutLabel, useOptionalEditor } from 'platejs/react';
 import type * as React from 'react';
 
 import { useMounted } from '@/registry/hooks/use-mounted';
-
-const APPLE_MODIFIER_GLYPHS: Record<string, string> = {
-  Alt: '⌥',
-  Control: '⌃',
-  Meta: '⌘',
-  Shift: '⇧',
-};
 
 /** One spec for every platform, or one per platform, such as redo's. */
 export type ShortcutKeys =
@@ -44,27 +37,16 @@ export function useFormatShortcut() {
 
     if (!ownerDoc) return undefined;
 
-    const apple = usesAppleDOMHotkeys(ownerDoc);
+    const platform = usesAppleDOMHotkeys(ownerDoc) ? 'apple' : 'other';
     const spec =
-      typeof keys === 'object' && 'apple' in keys
-        ? keys[apple ? 'apple' : 'other']
-        : keys;
-    const shortcuts = ariaKeyShortcuts(spec, {
-      platform: apple ? 'apple' : 'other',
-    });
+      typeof keys === 'object' && 'apple' in keys ? keys[platform] : keys;
+    const shortcuts = ariaKeyShortcuts(spec, { platform });
 
     if (!shortcuts) return undefined;
 
-    const [combo] = shortcuts.split(' ');
-
     return {
       ariaKeyShortcuts: shortcuts,
-      label: apple
-        ? combo
-            .split('+')
-            .map((key) => APPLE_MODIFIER_GLYPHS[key] ?? key)
-            .join('')
-        : combo.replace('Control', 'Ctrl'),
+      label: formatShortcutLabel(spec, { platform }),
     };
   };
 }

@@ -498,6 +498,6 @@ export const BaseNonPrintingPlugin = definePlugin('nonPrinting', {
   })
   .extend({
     shortcuts: {
-      toggle: { keys: 'mod+shift+p' },
+      toggle: { keys: 'mod+shift+p', readOnly: true },
     },
   });
