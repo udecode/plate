@@ -855,7 +855,7 @@ function ShareLinksSection({
             </Select>
             <Input
               aria-label="Max uses"
-              className="h-9 w-28"
+              className="w-28"
               inputMode="numeric"
               onChange={(event) => setMaxUses(event.target.value)}
               placeholder="Max uses"
@@ -959,7 +959,7 @@ function ShareLinksSection({
                   {link.maxUses === undefined
                     ? `${link.useCount} uses`
                     : `${link.useCount}/${link.maxUses} uses`}
-                  {link.disableExport && ' · No download'}
+                  {link.disableExport && ' · No\u00A0download'}
                 </div>
               </div>
               {canManage && (
