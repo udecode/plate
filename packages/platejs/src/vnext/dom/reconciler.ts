@@ -42,17 +42,40 @@ import {
 } from './types';
 
 function pinBit(reason: SlotPinReason): number {
-  switch (reason) {
-    case 'composition': {
-      return 1;
-    }
-    case 'selection': {
-      return 2;
-    }
-    default: {
-      return 4;
-    }
-  }
+  return reason === 'composition' ? 1 : reason === 'selection' ? 2 : 4;
+}
+
+export interface SlotPinRegistry {
+  readonly clearPins: (reason: SlotPinReason) => void;
+  readonly isPinned: (index: number, reason: SlotPinReason) => boolean;
+  readonly masks: Map<number, number>;
+  readonly pinBlock: (index: number, reason: SlotPinReason) => void;
+  readonly unpinBlock: (index: number, reason: SlotPinReason) => void;
+}
+
+export function createSlotPinRegistry(): SlotPinRegistry {
+  const masks = new Map<number, number>();
+  return {
+    clearPins: (reason) => {
+      const bit = pinBit(reason);
+      for (const [idx, mask] of masks) {
+        const next = mask & ~bit;
+        if (next === 0) masks.delete(idx);
+        else masks.set(idx, next);
+      }
+    },
+    isPinned: (index, reason) =>
+      ((masks.get(index) ?? 0) & pinBit(reason)) !== 0,
+    masks,
+    pinBlock: (index, reason) => {
+      masks.set(index, (masks.get(index) ?? 0) | pinBit(reason));
+    },
+    unpinBlock: (index, reason) => {
+      const next = (masks.get(index) ?? 0) & ~pinBit(reason);
+      if (next === 0) masks.delete(index);
+      else masks.set(index, next);
+    },
+  };
 }
 
 function isPlainTextLeaf(leaf: TextNode): boolean {
@@ -77,7 +100,7 @@ function sameBlockProps(a: ElementNode, b: ElementNode): boolean {
   return true;
 }
 
-function computeTextDiff(
+export function computeTextDiff(
   prev: string,
   next: string
 ): {
@@ -209,7 +232,9 @@ function findDirectChildElementAtOrdinal(
   return null;
 }
 
-function collectOwnLeafTextNodes(container: HTMLElement): globalThis.Text[] {
+export function collectOwnLeafTextNodes(
+  container: HTMLElement
+): globalThis.Text[] {
   const out: globalThis.Text[] = [];
   const walk = (parent: Node) => {
     for (const child of parent.childNodes as unknown as Iterable<Node>) {
@@ -230,6 +255,38 @@ function collectOwnLeafTextNodes(container: HTMLElement): globalThis.Text[] {
   };
   walk(container);
   return out;
+}
+
+function descendDomPath(
+  blockEl: HTMLElement,
+  blockModel: Descendant | undefined,
+  relPath: Path,
+  stopOnMissing: boolean
+): {
+  readonly dom: HTMLElement;
+  readonly model: Descendant | undefined;
+} | null {
+  let curDom: HTMLElement = blockEl;
+  let curModel: Descendant | undefined = blockModel;
+  for (let depth = 0; depth < relPath.length - 1; depth += 1) {
+    const childIdx = relPath[depth];
+    const container = getContentContainer(curDom);
+    let elemOrdinal = childIdx;
+    if (curModel && isElementNode(curModel)) {
+      elemOrdinal = 0;
+      for (let i = 0; i < childIdx && i < curModel.children.length; i += 1) {
+        if (isElementNode(curModel.children[i])) elemOrdinal += 1;
+      }
+      curModel = curModel.children[childIdx];
+    }
+    const nextDom = findDirectChildElementAtOrdinal(container, elemOrdinal);
+    if (!nextDom) {
+      if (stopOnMissing) return null;
+      break;
+    }
+    curDom = nextDom;
+  }
+  return { dom: curDom, model: curModel };
 }
 
 export function resolveLeafTextNode(
@@ -257,23 +314,9 @@ export function resolveLeafTextNode(
     return tn;
   }
 
-  let curDom: HTMLElement = blockEl;
-  let curModel: Descendant | undefined = blockModel;
-  for (let depth = 0; depth < leafPathInBlock.length - 1; depth += 1) {
-    const childIdx = leafPathInBlock[depth];
-    const container = getContentContainer(curDom);
-    let elemOrdinal = childIdx;
-    if (curModel && isElementNode(curModel)) {
-      elemOrdinal = 0;
-      for (let i = 0; i < childIdx && i < curModel.children.length; i += 1) {
-        if (isElementNode(curModel.children[i])) elemOrdinal += 1;
-      }
-      curModel = curModel.children[childIdx];
-    }
-    const nextDom = findDirectChildElementAtOrdinal(container, elemOrdinal);
-    if (!nextDom) return null;
-    curDom = nextDom;
-  }
+  const descended = descendDomPath(blockEl, blockModel, leafPathInBlock, true);
+  if (!descended) return null;
+  const { dom: curDom, model: curModel } = descended;
 
   const ownTextNodes = collectOwnLeafTextNodes(getContentContainer(curDom));
   const leafIdx = leafPathInBlock.at(-1) ?? 0;
@@ -316,24 +359,10 @@ export function toDOMPoint(
   if (tn) {
     return [tn, Math.min(point.offset, tn.data.length)];
   }
-  let curDom: HTMLElement = blockEl;
-  let curModel: Descendant | undefined = blockModel;
-  for (let depth = 0; depth < relPath.length - 1; depth += 1) {
-    const childIdx = relPath[depth];
-    const container = getContentContainer(curDom);
-    let elementOrdinal = childIdx;
-    if (curModel && isElementNode(curModel)) {
-      elementOrdinal = 0;
-      for (let i = 0; i < childIdx && i < curModel.children.length; i += 1) {
-        if (isElementNode(curModel.children[i])) elementOrdinal += 1;
-      }
-      curModel = curModel.children[childIdx];
-    }
-    const nextDom = findDirectChildElementAtOrdinal(container, elementOrdinal);
-    if (!nextDom) break;
-    curDom = nextDom;
-  }
-  const finalContainer = getContentContainer(curDom);
+  const descended = descendDomPath(blockEl, blockModel, relPath, false);
+  const finalContainer = getContentContainer(
+    descended ? descended.dom : blockEl
+  );
   return [finalContainer, finalContainer.childNodes.length];
 }
 
@@ -909,6 +938,86 @@ export function createDomReconcilerCore(
       }
     }
 
+    // Fast path: 1-to-2 top-level block split (Enter key on 10k-block docs: O(1), zero HTMLCollection.length/Map overhead)
+    if (oldSpan === 1 && newSpan === 2 && isTopLevel) {
+      const domEl = getDomChild(start);
+      const oldNode0 = getOldNode(start) ?? domEl?.__edNode;
+      const newNode0 = getNewNode(start);
+      const newNode1 = getNewNode(start + 1);
+      const oldKey0 =
+        domEl?.__edKey ??
+        (oldNode0 !== undefined ? resolveKey(oldNode0) : undefined);
+      if (
+        domEl &&
+        newNode0 &&
+        newNode1 &&
+        oldKey0 !== undefined &&
+        oldKey0 === resolveKey(newNode0)
+      ) {
+        const patched0 = patchElementInPlace(
+          domEl,
+          oldNode0,
+          newNode0,
+          [start],
+          resolveKey,
+          track,
+          forceSpecRefresh,
+          true
+        );
+        const hasCustom = Boolean(
+          domSpec?.element ||
+          domSpec?.leaf ||
+          kit?.domElementSpecs.size ||
+          kit?.domLeafSpecs.length
+        );
+        let nextEl: EditorDomElement;
+        if (
+          !hasCustom &&
+          !hasActiveWidgets() &&
+          isElementNode(newNode1) &&
+          newNode1.type === 'paragraph' &&
+          newNode1.align === undefined &&
+          newNode1.children.length === 1 &&
+          isTextNode(newNode1.children[0]) &&
+          isPlainTextLeaf(newNode1.children[0])
+        ) {
+          const pEl = doc.createElement('p') as EditorDomElement;
+          pEl.setAttribute('data-editor-node', 'element');
+          pEl.setAttribute('data-node-type', 'paragraph');
+          const txt = newNode1.children[0].text;
+          if (txt.length > 0) {
+            const tn = doc.createTextNode(txt);
+            pEl.appendChild(tn);
+            pEl.__edTextNode = tn;
+          } else {
+            pEl.appendChild(doc.createElement('br'));
+          }
+          pEl.__edNode = newNode1;
+          pEl.__edBlockIdx = start + 1;
+          pEl.__edKey = resolveKey(newNode1);
+          nextEl = pEl;
+        } else {
+          nextEl = createBlockElementFromHtml(
+            doc,
+            newNode1,
+            start + 1,
+            domSpec,
+            hasActiveWidgets() ? widgetHooks : undefined,
+            resolveKey,
+            schema,
+            kit,
+            [start + 1]
+          );
+        }
+        patched0.after(nextEl);
+        if (hasActiveWidgets()) {
+          syncHolesInSubtree(nextEl, newNode1, resolveKey);
+        }
+        if (track) track.structural = true;
+        return;
+      }
+    }
+
     // Capture refAfter BEFORE mutating container (O(1), zero O(N) Array.from)
     let nextSibling: Element | null =
       prevEnd < domCount ? (getDomChild(prevEnd) ?? null) : null;
@@ -1366,8 +1475,9 @@ export function createLinearSlotView(
     patchElementInPlace,
     portalCache,
     reconcileKeyedChildren,
+    syncHolesInSubtree,
   } = core;
-  const pinMasks = new Map<number, number>();
+  const pins = createSlotPinRegistry();
   let mountedCount = 0;
   let prevChildren: readonly Descendant[] = [];
   let prevChunks: ChunkedList<Descendant> | null = null;
@@ -1375,45 +1485,14 @@ export function createLinearSlotView(
 
   const activeKit = (): CompiledKit | undefined => getKit();
 
-  const indexWidgetModelByKey = (
-    node: Descendant,
-    resolveKey: (n: Descendant) => NodeKey,
-    out: Map<NodeKey, ElementNode>
-  ): void => {
-    if (!isElementNode(node)) return;
-    out.set(resolveKey(node), node);
-    for (const child of node.children) {
-      indexWidgetModelByKey(child, resolveKey, out);
-    }
-  };
-
   const scanMountedWidgetHoles = (
     children: readonly Descendant[],
     resolveKey?: (node: Descendant) => NodeKey
   ) => {
     if (!hasActiveWidgets() || !resolveKey) return;
-    const widgetEls = editable.querySelectorAll('[data-widget-key]');
-    if (widgetEls.length === 0) return;
-    const keyToNode = new Map<NodeKey, ElementNode>();
-    for (const block of children) {
-      indexWidgetModelByKey(block, resolveKey, keyToNode);
-    }
-    for (const el of widgetEls) {
-      const htmlEl = el as HTMLElement;
-      const rawKey = htmlEl.getAttribute('data-widget-key');
-      if (!rawKey) continue;
-      const key = Number(rawKey) as NodeKey;
-      const matched = keyToNode.get(key);
-      if (!matched) continue;
-      const { contentDOM, portalEl } = extractWidgetContainers(htmlEl);
-      const hole: WidgetHoleInfo = {
-        container: portalEl,
-        contentDOM,
-        key,
-        node: matched,
-      };
-      activeHoles.set(key, hole);
-      widgetHooks?.onHoleAdded?.(hole);
+    const domKids = editable.children;
+    for (let i = 0; i < children.length && i < domKids.length; i += 1) {
+      syncHolesInSubtree(domKids[i] as HTMLElement, children[i], resolveKey);
     }
   };
 
@@ -1599,7 +1678,7 @@ export function createLinearSlotView(
     reconcileKeyedChildren(
       editable,
       (i) => domChildren[i] as EditorDomElement | undefined,
-      domChildren.length,
+      mountedCount,
       getOld,
       getNew,
       start,
@@ -1643,40 +1722,13 @@ export function createLinearSlotView(
     emitHolesSynced();
   };
 
-  const spliceBlocks = (
-    index: number,
-    deleteCount: number,
-    inserted: readonly Descendant[],
-    resolveKey?: (node: Descendant) => NodeKey
-  ) => {
-    const rk = resolveKey ?? lastResolveKey ?? (() => 0 as NodeKey);
-    const base = prevChunks ? chunkedToArray(prevChunks) : prevChildren.slice();
-    const next = base.slice();
-    next.splice(index, deleteCount, ...inserted);
-    reconcileRange(
-      index,
-      index + deleteCount,
-      index + inserted.length,
-      next,
-      null,
-      rk
-    );
-  };
-
   return {
     adoptAll,
-    clearPins: (reason) => {
-      const bit = pinBit(reason);
-      for (const [idx, mask] of pinMasks) {
-        const next = mask & ~bit;
-        if (next === 0) pinMasks.delete(idx);
-        else pinMasks.set(idx, next);
-      }
-    },
+    clearPins: pins.clearPins,
     destroy: () => {
       activeHoles.clear();
       portalCache.clear();
-      pinMasks.clear();
+      pins.masks.clear();
       prevChildren = [];
       prevChunks = null;
     },
@@ -1704,14 +1756,11 @@ export function createLinearSlotView(
       prevChunks ? chunkedToArray(prevChunks) : prevChildren,
     getPrevChunks: () => prevChunks,
     getTotalCount: () => mountedCount,
-    isPinned: (index, reason) =>
-      ((pinMasks.get(index) ?? 0) & pinBit(reason)) !== 0,
+    isPinned: pins.isPinned,
     isVirtualized: false,
     mountAll,
     patchBlock,
-    pinBlock: (index, reason) => {
-      pinMasks.set(index, (pinMasks.get(index) ?? 0) | pinBit(reason));
-    },
+    pinBlock: pins.pinBlock,
     reconcileRange,
     setPrevSnapshot: (children, chunks) => {
       prevChunks = chunks ?? null;
@@ -1720,12 +1769,7 @@ export function createLinearSlotView(
         ? prevChunks.length
         : (children?.length ?? mountedCount);
     },
-    spliceBlocks,
-    unpinBlock: (index, reason) => {
-      const next = (pinMasks.get(index) ?? 0) & ~pinBit(reason);
-      if (next === 0) pinMasks.delete(index);
-      else pinMasks.set(index, next);
-    },
+    unpinBlock: pins.unpinBlock,
   };
 }
 
@@ -1861,7 +1905,7 @@ export function reconcileCommitToDOM(
     const b = nextChunks ? chunkedGet(nextChunks, i) : nextChildren?.[i];
     if (b) inserted.push(b);
   }
-  slotView.spliceBlocks(diff.start, oldSpan, inserted, resolveKey);
+  slotView.spliceBlocks?.(diff.start, oldSpan, inserted, resolveKey);
   slotView.setPrevSnapshot?.(nextChildren, nextChunks);
   if (track) track.structural = true;
   return true;

@@ -23,7 +23,11 @@ import {
   isComposingKeyEvent,
   scheduleFlushSoon,
 } from './ime-runtime';
-import { toDOMPoint } from './reconciler';
+import {
+  collectOwnLeafTextNodes,
+  computeTextDiff,
+  toDOMPoint,
+} from './reconciler';
 import {
   getSelectionForEditable,
   writeEditableDOMSelection,
@@ -328,25 +332,7 @@ function fromDOMPoint(
   if (node.nodeType === 3) {
     const container = resolveElementChain(node.parentElement);
     if (container && isElementNode(container.model)) {
-      const ownTextNodes: globalThis.Text[] = [];
-      const walkOwnDom = (n: Node) => {
-        if (n.nodeType === 3) {
-          ownTextNodes.push(n as globalThis.Text);
-          return;
-        }
-        if (n.nodeType === 1) {
-          const el = n as HTMLElement;
-          if (
-            el.hasAttribute('data-widget-portal') ||
-            el.hasAttribute('data-foreign-surface') ||
-            el.getAttribute('data-editor-node') === 'element'
-          ) {
-            return;
-          }
-          for (const ch of n.childNodes) walkOwnDom(ch);
-        }
-      };
-      for (const ch of container.domEl.childNodes) walkOwnDom(ch);
+      const ownTextNodes = collectOwnLeafTextNodes(container.domEl);
       const idx = ownTextNodes.indexOf(node as globalThis.Text);
       if (idx !== -1) {
         let leafSeen = 0;
@@ -1094,25 +1080,11 @@ export function attachInputController(
       const actualAfter = textNode.data;
       const modelLeaf = editor.read.node(path, root);
       if (modelLeaf && isTextNode(modelLeaf) && modelLeaf.text === beforeData) {
-        let prefix = 0;
-        const minLen = Math.min(beforeData.length, actualAfter.length);
-        while (
-          prefix < minLen &&
-          beforeData.charCodeAt(prefix) === actualAfter.charCodeAt(prefix)
-        ) {
-          prefix += 1;
-        }
-        let suffix = 0;
-        const maxSuffix = minLen - prefix;
-        while (
-          suffix < maxSuffix &&
-          beforeData.charCodeAt(beforeData.length - 1 - suffix) ===
-            actualAfter.charCodeAt(actualAfter.length - 1 - suffix)
-        ) {
-          suffix += 1;
-        }
-        const delLen = beforeData.length - prefix - suffix;
-        const insStr = actualAfter.slice(prefix, actualAfter.length - suffix);
+        const {
+          insert: insStr,
+          prefix,
+          remLen: delLen,
+        } = computeTextDiff(beforeData, actualAfter);
         const caretAfter: Point = { offset: prefix + insStr.length, path };
         committingNativeInsert = true;
         let committed = null;

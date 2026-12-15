@@ -170,7 +170,7 @@ export interface MountedBlockSlotView {
     children: readonly Descendant[] | null,
     chunks: ChunkedList<Descendant> | null
   ) => void;
-  readonly spliceBlocks: (
+  readonly spliceBlocks?: (
     index: number,
     deleteCount: number,
     inserted: readonly Descendant[],

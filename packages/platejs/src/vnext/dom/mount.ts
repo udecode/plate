@@ -1,6 +1,5 @@
 import type { Descendant, Editor, NodeKey } from '../core';
 import { createForeignSurfaceRegistry } from './foreign-surface';
-import { createHighlightDecorationDriver } from './highlights';
 import { attachInputController } from './input';
 import {
   createLinearSlotView,
@@ -9,6 +8,7 @@ import {
 } from './reconciler';
 import { createToroidalSlotView } from './toroidal';
 import type {
+  DecorationDriver,
   DOMSyncTrack,
   MountedEditorHandle,
   MountEditorOptions,
@@ -67,7 +67,8 @@ export function mountEditor(
   const { domSpec } = options;
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
-  const decorationDriver = createHighlightDecorationDriver();
+  let decorationDriver: DecorationDriver | null = null;
+  let decorationDriverLoading = false;
 
   const resolveKey = (node: Descendant): NodeKey =>
     editor.read.key(node, root) ?? (0 as NodeKey);
@@ -105,7 +106,19 @@ export function mountEditor(
 
   const syncDecorations = () => {
     if (!activeDecorations) {
-      decorationDriver.sync(editable, [], () => null);
+      decorationDriver?.sync(editable, [], () => null);
+      return;
+    }
+    if (!decorationDriver) {
+      if (!decorationDriverLoading) {
+        decorationDriverLoading = true;
+        void import('./highlights').then((mod) => {
+          decorationDriverLoading = false;
+          if (destroyed) return;
+          decorationDriver = mod.createHighlightDecorationDriver();
+          syncDecorations();
+        });
+      }
       return;
     }
     const ranges = activeDecorations(editor);
@@ -241,7 +254,8 @@ export function mountEditor(
       inputController.destroy();
       unsubCommit();
       unsubViewport?.();
-      decorationDriver.destroy();
+      decorationDriver?.destroy();
+      decorationDriver = null;
       for (const dispose of autoForeignDisposers.values()) {
         dispose();
       }
@@ -273,7 +287,7 @@ export function mountEditor(
     getMountedCount: () => slotView.getMountedCount(),
     getSelection: () => editor.read.selection(),
     highlightsAtPoint: (x, y) =>
-      decorationDriver.highlightsAtPoint?.(x, y) ?? [],
+      decorationDriver?.highlightsAtPoint?.(x, y) ?? [],
     scrollTo: (scrollTop) => {
       if (slotView.scrollTo) {
         slotView.scrollTo(scrollTop);

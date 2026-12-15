@@ -13,13 +13,12 @@ import {
   scrollFix,
 } from './height-map';
 import { createBlockElementFromHtml } from './html-render';
-import { createDomReconcilerCore } from './reconciler';
+import { createDomReconcilerCore, createSlotPinRegistry } from './reconciler';
 import {
   type DOMSpec,
   type EditorDomElement,
   type MountedBlockSlotView,
   SLOT_DIRTY_ALL,
-  type SlotPinReason,
   type WidgetHoleHooks,
 } from './types';
 
@@ -30,17 +29,6 @@ interface ToroidalSlot {
   lastY: number;
   readonly wrapper: HTMLDivElement;
 }
-
-const PIN_SELECTION = 1 << 0;
-const PIN_COMPOSITION = 1 << 1;
-const PIN_WIDGET = 1 << 2;
-
-const pinBit = (reason: SlotPinReason): number =>
-  reason === 'selection'
-    ? PIN_SELECTION
-    : reason === 'composition'
-      ? PIN_COMPOSITION
-      : PIN_WIDGET;
 
 /**
  * Zero-detach toroidal translate3d virtualized slot pool backed by CM6-style
@@ -90,7 +78,8 @@ export function createToroidalSlotView(
   const slots: ToroidalSlot[] = [];
   const wrapperToSlot = new Map<Element, ToroidalSlot>();
   const blockToSlot = new Map<number, ToroidalSlot>();
-  const pinMasks = new Map<number, number>();
+  const pins = createSlotPinRegistry();
+  const pinMasks = pins.masks;
   const measuredBlocks = new Set<number>();
   const viewportListeners = new Set<() => void>();
 
@@ -141,8 +130,11 @@ export function createToroidalSlotView(
     }
   };
 
-  const repositionSlotsFrom = (startIndex: number) => {
-    const anchor = getScrollAnchor(scrollEl, editable);
+  const repositionSlotsFrom = (
+    startIndex: number,
+    existingAnchor?: ReturnType<typeof getScrollAnchor>
+  ) => {
+    const anchor = existingAnchor ?? getScrollAnchor(scrollEl, editable);
     for (const s of slots) {
       if (!s.hidden && s.blockIndex >= startIndex) {
         setSlotY(s, heights.offsetOf(s.blockIndex));
@@ -180,18 +172,9 @@ export function createToroidalSlotView(
           }
         }
         if (minChanged < Number.POSITIVE_INFINITY) {
-          for (const s of slots) {
-            if (!s.hidden && s.blockIndex >= minChanged) {
-              setSlotY(s, heights.offsetOf(s.blockIndex));
-            }
-          }
-          setMinHeight(heights.totalHeight());
-          // Restore scroll anchor BEFORE syncViewport() can hide offscreen slots (display: none -> top: 0)
-          scrollFix(scrollEl, anchor);
-          if (shrunk) {
-            syncViewport();
-          }
-        } else if (shrunk) {
+          repositionSlotsFrom(minChanged, anchor);
+        }
+        if (shrunk) {
           syncViewport();
         }
       })
@@ -327,14 +310,7 @@ export function createToroidalSlotView(
       }
       syncViewport(scrollEl?.scrollTop ?? 0);
     },
-    clearPins: (reason) => {
-      const bit = pinBit(reason);
-      for (const [idx, mask] of pinMasks) {
-        const next = mask & ~bit;
-        if (next === 0) pinMasks.delete(idx);
-        else pinMasks.set(idx, next);
-      }
-    },
+    clearPins: pins.clearPins,
     destroy: () => {
       resizeObserver?.disconnect();
       if (scrollEl) {
@@ -366,8 +342,7 @@ export function createToroidalSlotView(
     getPrevChildren: () => prevChildren,
     getPrevChunks: () => prevChunks,
     getTotalCount,
-    isPinned: (index, reason) =>
-      ((pinMasks.get(index) ?? 0) & pinBit(reason)) !== 0,
+    isPinned: pins.isPinned,
     isVirtualized: true,
     mountAll: (children, resolveKey, chunks) => {
       currentChildren = chunks ? [] : children.slice();
@@ -435,9 +410,7 @@ export function createToroidalSlotView(
       }
       emitHolesSynced();
     },
-    pinBlock: (index, reason) => {
-      pinMasks.set(index, (pinMasks.get(index) ?? 0) | pinBit(reason));
-    },
+    pinBlock: pins.pinBlock,
     scrollTo: (scrollTop) => {
       if (scrollEl) scrollEl.scrollTop = scrollTop;
       syncViewport(scrollTop);
@@ -497,11 +470,7 @@ export function createToroidalSlotView(
       }
       syncViewport(scrollEl?.scrollTop ?? 0);
     },
-    unpinBlock: (index, reason) => {
-      const next = (pinMasks.get(index) ?? 0) & ~pinBit(reason);
-      if (next === 0) pinMasks.delete(index);
-      else pinMasks.set(index, next);
-    },
+    unpinBlock: pins.unpinBlock,
     updateBlockHeight: (index, node) => {
       if (measuredBlocks.has(index)) return;
       heights.setHeight(index, estimateBlockHeight(node));

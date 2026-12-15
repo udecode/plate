@@ -399,21 +399,19 @@ function prepareSpliceInsert(
   return prepared;
 }
 
-function spliceList(
-  list: readonly Descendant[],
+function collectValidatedRemovals(
+  length: number,
+  getAt: (i: number) => Descendant | undefined,
   index: number,
   deleteCount: number,
-  insert: readonly Descendant[],
-  expectedRemoved?: readonly Descendant[],
-  observer?: StepNodeObserver,
-  dedupRefs = false
+  expectedRemoved?: readonly Descendant[]
 ): Descendant[] {
-  assertValidIndex(index, 0, list.length, 'splice index');
-  assertValidIndex(deleteCount, 0, list.length - index, 'splice deleteCount');
+  assertValidIndex(index, 0, length, 'splice index');
+  assertValidIndex(deleteCount, 0, length - index, 'splice deleteCount');
   const actualRemoved: Descendant[] = [];
   for (let i = 0; i < deleteCount; i += 1) {
-    const cur = list[index + i];
-    actualRemoved.push(cur);
+    const cur = getAt(index + i);
+    if (cur) actualRemoved.push(cur);
     if (
       expectedRemoved &&
       i < expectedRemoved.length &&
@@ -424,6 +422,25 @@ function spliceList(
       );
     }
   }
+  return actualRemoved;
+}
+
+function spliceList(
+  list: readonly Descendant[],
+  index: number,
+  deleteCount: number,
+  insert: readonly Descendant[],
+  expectedRemoved?: readonly Descendant[],
+  observer?: StepNodeObserver,
+  dedupRefs = false
+): Descendant[] {
+  const actualRemoved = collectValidatedRemovals(
+    list.length,
+    (i) => list[i],
+    index,
+    deleteCount,
+    expectedRemoved
+  );
   const preparedInsert = prepareSpliceInsert(
     insert,
     actualRemoved,
@@ -431,23 +448,37 @@ function spliceList(
     dedupRefs,
     list
   );
-  const next = new Array<Descendant>(
-    list.length - deleteCount + preparedInsert.length
-  );
-  let w = 0;
-  for (let i = 0; i < index; i += 1) {
-    next[w] = list[i];
-    w += 1;
-  }
-  for (const item of preparedInsert) {
-    next[w] = item;
-    w += 1;
-  }
-  for (let i = index + deleteCount; i < list.length; i += 1) {
-    next[w] = list[i];
-    w += 1;
-  }
+  const next = list.slice(0, index);
+  next.push(...preparedInsert, ...list.slice(index + deleteCount));
   return next;
+}
+
+function makeNestedSpliceUpdater(
+  path: Path,
+  index: number,
+  deleteCount: number,
+  insert: readonly Descendant[],
+  observer?: StepNodeObserver,
+  expectedRemoved?: readonly Descendant[],
+  dedupRefs = false
+): (node: Descendant) => Descendant {
+  return (node) => {
+    if (!isElementNode(node)) {
+      throw new Error(`Expected element at [${path.join(',')}]`);
+    }
+    return {
+      ...node,
+      children: spliceList(
+        node.children,
+        index,
+        deleteCount,
+        insert,
+        expectedRemoved,
+        observer,
+        dedupRefs
+      ),
+    };
+  };
 }
 
 function spliceAtPathArray(
@@ -475,23 +506,15 @@ function spliceAtPathArray(
   return replaceAtPathArray(
     children,
     path,
-    (node) => {
-      if (!isElementNode(node)) {
-        throw new Error(`Expected element at [${path.join(',')}]`);
-      }
-      return {
-        ...node,
-        children: spliceList(
-          node.children,
-          index,
-          deleteCount,
-          insert,
-          expectedRemoved,
-          observer,
-          dedupRefs
-        ),
-      };
-    },
+    makeNestedSpliceUpdater(
+      path,
+      index,
+      deleteCount,
+      insert,
+      observer,
+      expectedRemoved,
+      dedupRefs
+    ),
     getReplaceFn(observer)
   );
 }
@@ -508,27 +531,13 @@ function spliceAtPathChunked(
 ): ChunkedList<Descendant> {
   assertValidPath(path, true);
   if (path.length === 0) {
-    assertValidIndex(index, 0, chunks.length, 'splice index');
-    assertValidIndex(
+    const actualRemoved = collectValidatedRemovals(
+      chunks.length,
+      (i) => chunkedGet(chunks, i),
+      index,
       deleteCount,
-      0,
-      chunks.length - index,
-      'splice deleteCount'
+      expectedRemoved
     );
-    const actualRemoved: Descendant[] = [];
-    for (let i = 0; i < deleteCount; i += 1) {
-      const cur = chunkedGet(chunks, index + i);
-      if (cur) actualRemoved.push(cur);
-      if (
-        expectedRemoved &&
-        i < expectedRemoved.length &&
-        !sameValue(cur, expectedRemoved[i])
-      ) {
-        throw new Error(
-          `Stale spliceChildren removed node mismatch at index ${index + i}`
-        );
-      }
-    }
     const preparedInsert = prepareSpliceInsert(
       insert,
       actualRemoved,
@@ -541,23 +550,15 @@ function spliceAtPathChunked(
   return replaceAtPathChunked(
     chunks,
     path,
-    (node) => {
-      if (!isElementNode(node)) {
-        throw new Error(`Expected element at [${path.join(',')}]`);
-      }
-      return {
-        ...node,
-        children: spliceList(
-          node.children,
-          index,
-          deleteCount,
-          insert,
-          expectedRemoved,
-          observer,
-          dedupRefs
-        ),
-      };
-    },
+    makeNestedSpliceUpdater(
+      path,
+      index,
+      deleteCount,
+      insert,
+      observer,
+      expectedRemoved,
+      dedupRefs
+    ),
     getReplaceFn(observer)
   );
 }
