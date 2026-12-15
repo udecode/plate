@@ -77,6 +77,7 @@
       ],
       "platejs/compiler": ["../../packages/platejs/src/compiler/index.tsx"],
       "platejs/context": ["../../packages/platejs/src/context/index.ts"],
+      "platejs/core": ["../../packages/platejs/src/vnext/core/index.ts"],
       "platejs/database": [
         "../../packages/platejs/src/features/database/index.ts"
       ],
@@ -160,6 +161,7 @@
       "platejs/interchange": [
         "../../packages/platejs/src/interchange/index.ts"
       ],
+      "platejs/lens": ["../../packages/platejs/src/vnext/lens/index.ts"],
       "platejs/lint": ["../../packages/platejs/src/features/lint/index.ts"],
       "platejs/lock": ["../../packages/platejs/src/features/lock/index.ts"],
       "platejs/lock/react": [

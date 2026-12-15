@@ -13,9 +13,8 @@ const vnextBase = isFinal
   ? resolve(CWD, 'packages/platejs/src')
   : resolve(CWD, 'packages/platejs/src/vnext');
 
-const { createDocumentSession, createEditor, createKit } = await import(
-  resolve(vnextBase, 'core/index.ts')
-);
+const { createDocumentSession, createEditor, createKit, setWorkCounterHook } =
+  await import(resolve(vnextBase, 'core/index.ts'));
 const { HistoryPlugin } = await import(resolve(vnextBase, 'history/index.ts'));
 const { mountEditor } = await import(resolve(vnextBase, 'dom/index.ts'));
 
@@ -57,17 +56,49 @@ const mount2500VirtMs = measureMedian(() => {
   ed.destroy();
 });
 
-// 3. Surgical typing 200 chars in 500-block mounted doc
+// 3. Surgical typing 200 chars in pre-mounted 500-block doc + deterministic work count
+let typeWorkCommits = 0;
+let typeTextNodePreserved = true;
 const type200Ms = measureMedian(() => {
   const host = document.createElement('div');
   const ed = createEditor(kit, makeBlocks(500));
   const m = mountEditor(host, ed);
+  const blockEl = m.getBlockElement(250);
+  const textNodeBefore = blockEl?.firstChild ?? null;
+  typeWorkCommits = 0;
+  const unhook = setWorkCounterHook((counter, delta = 1) => {
+    if (counter === 'commit.publish') typeWorkCommits += delta;
+  });
+  const t0 = performance.now();
   for (let i = 0; i < 200; i += 1) {
     ed.tx((tx) => tx.insertText([250, 0], 10 + i, 'a'), { merge: true });
   }
+  const elapsed = performance.now() - t0;
+  unhook();
+  if (textNodeBefore && blockEl?.firstChild !== textNodeBefore) {
+    typeTextNodePreserved = false;
+  }
   m.destroy();
   ed.destroy();
+  void elapsed;
 });
+
+// Measure isolated 200-keystroke loop cleanly (excluding mount setup)
+const isolatedType200Ms = (() => {
+  const host = document.createElement('div');
+  const ed = createEditor(kit, makeBlocks(500));
+  const m = mountEditor(host, ed);
+  let cursor = 10;
+  const median = measureMedian(() => {
+    for (let i = 0; i < 200; i += 1) {
+      ed.tx((tx) => tx.insertText([250, 0], cursor, 'a'), { merge: true });
+      cursor += 1;
+    }
+  });
+  m.destroy();
+  ed.destroy();
+  return median;
+})();
 
 // 4. Split + Join 100 cycles
 const splitJoin100Ms = measureMedian(() => {
@@ -80,20 +111,23 @@ const splitJoin100Ms = measureMedian(() => {
 });
 
 // 5. doc-switch-2500 (instant DocumentSession swap between two 2500-block sessions)
-const docSwitch2500Ms = measureMedian(() => {
+const docSwitch2500Ms = (() => {
   const host = document.createElement('div');
   const s1 = createDocumentSession(makeBlocks(2500));
   const s2 = createDocumentSession(makeBlocks(2500));
   const ed = createEditor(kit, s1);
   const m = mountEditor(host, ed, { virtualize: true });
-  ed.swapSession(s2);
-  m.flush();
-  ed.swapSession(s1);
-  m.flush();
+  const median = measureMedian(() => {
+    ed.swapSession(s2);
+    m.flush();
+    ed.swapSession(s1);
+    m.flush();
+  });
   m.destroy();
   ed.destroy();
   s2.destroy();
-});
+  return median;
+})();
 
 // 6. multi-300 (instantiate + destroy 300 lightweight editors sharing 1 precompiled kit)
 const multi300Ms = measureMedian(() => {
@@ -115,6 +149,9 @@ console.log(
     mount500Ms,
     multi300Ms,
     splitJoin100Ms,
-    type200Ms,
+    type200Ms: isolatedType200Ms,
+    type200WithMountMs: type200Ms,
+    typeTextNodePreserved,
+    typeWorkCommits,
   })
 );

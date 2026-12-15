@@ -140,6 +140,8 @@ export const plateAdditionalEntries = [
   'src/workspace/synced-block/index.ts',
   'src/workspace/transclusion/index.ts',
   'src/workspace/react/index.ts',
+  'src/vnext/core/index.ts',
+  'src/vnext/lens/index.ts',
 ] as const;
 
 export default createPlatePackageConfig({

@@ -34,7 +34,7 @@ export default {
         ...entriesFor('platejs', 'packages/platejs'),
         'src/facade.ts!',
         'src/lib/plugins/html/htmlBrowserBackend.internal.ts!',
-        'src/vnext/*/index.ts!',
+        'src/vnext/**/index.ts!',
       ],
       ignore: ['dist/**', 'scripts/**', 'test/**', 'type-tests/**'],
       // Emitted dist/*.d.ts imports Properties from csstype via plitejs types;

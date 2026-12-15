@@ -1,6 +1,7 @@
 export * from './anchors';
 export * from './clone';
 export * from './editor';
+export * from './html';
 export * from './plugins';
 export * from './ports';
 export * from './schema';

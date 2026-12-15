@@ -19,26 +19,24 @@ const hasVnextDir = existsSync(resolve(CWD, 'packages/platejs/src/vnext/core'));
 const hasFinalLayout =
   !hasPlite && !existsSync(resolve(CWD, 'packages/platejs/src/vnext'));
 
+// Default to BOTH engines while legacy plitejs exists so parity regressions are caught continuously.
+const effectiveTarget =
+  targetArg === 'auto'
+    ? hasPlite && hasVnextDir
+      ? 'both'
+      : hasVnextDir || hasFinalLayout
+        ? 'vnext'
+        : 'legacy'
+    : targetArg;
+
 const drivers: GoldenDriver[] = [];
 
-if (
-  targetArg === 'legacy' ||
-  (targetArg === 'auto' && !hasVnextDir && !hasFinalLayout)
-) {
-  const { createLegacyDriver } = await import('./legacy-driver');
-  drivers.push(createLegacyDriver());
-}
-
-if (
-  targetArg === 'vnext' ||
-  targetArg === 'both' ||
-  (targetArg === 'auto' && (hasVnextDir || hasFinalLayout))
-) {
+if (effectiveTarget === 'vnext' || effectiveTarget === 'both') {
   const { createVnextDriver } = await import('./vnext-driver');
   drivers.push(createVnextDriver());
 }
 
-if (targetArg === 'both' && hasPlite) {
+if ((effectiveTarget === 'legacy' || effectiveTarget === 'both') && hasPlite) {
   const { createLegacyDriver } = await import('./legacy-driver');
   drivers.push(createLegacyDriver());
 }
@@ -69,6 +67,18 @@ for (const driver of drivers) {
 
   console.log(
     `[golden-behavioral] driver=${driver.name} passed=${driverPassed}/${suite.length} failed=${driverFailed}`
+  );
+}
+
+// Run dedicated vNext P0 security/core/DOM/React regression suite (all 23 third-eye audit invariants)
+if (effectiveTarget === 'vnext' || effectiveTarget === 'both') {
+  const { runVnextP0Regressions } = await import('./p0-regressions');
+  const p0 = await runVnextP0Regressions();
+  totalPassed += p0.passed;
+  totalFailed += p0.failed.length;
+  for (const f of p0.failed) failures.push(f);
+  console.log(
+    `[golden-behavioral] p0-regressions passed=${p0.passed}/${p0.passed + p0.failed.length} failed=${p0.failed.length}`
   );
 }
 

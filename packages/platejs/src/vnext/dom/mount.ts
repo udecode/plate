@@ -18,7 +18,7 @@ function buildMergedDOMSpec(editor: Editor, override?: DOMSpec): DOMSpec {
       if (override?.element) return override.element(el, path);
       const fromKit = editor.kit.domElementSpecs.get(el.type);
       if (fromKit) return fromKit(el, path);
-      return defaultElementSpec(el);
+      return defaultElementSpec(el, { schema: editor.kit.schema });
     },
     leaf: (marks, text, path) => {
       if (override?.leaf) return override.leaf(marks, text, path);
@@ -44,6 +44,27 @@ export function mountEditor(
   const doc = host.ownerDocument;
   const editable = doc.createElement('div');
   const { root } = options;
+  let activeDecorations = options.decorations;
+  const appliedAttrKeys = new Set<string>();
+
+  const applyEditableAttrs = (
+    attrs: Readonly<Record<string, string | undefined>> | undefined
+  ) => {
+    for (const prevKey of appliedAttrKeys) {
+      if (!attrs || attrs[prevKey] === undefined) {
+        editable.removeAttribute(prevKey);
+        appliedAttrKeys.delete(prevKey);
+      }
+    }
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v !== undefined && !k.toLowerCase().startsWith('on')) {
+          editable.setAttribute(k, v);
+          appliedAttrKeys.add(k);
+        }
+      }
+    }
+  };
 
   editable.setAttribute('contenteditable', options.readOnly ? 'false' : 'true');
   editable.setAttribute('role', 'textbox');
@@ -57,13 +78,7 @@ export function mountEditor(
   if (options.placeholder) {
     editable.setAttribute('data-placeholder', options.placeholder);
   }
-  if (options.attributes) {
-    for (const [k, v] of Object.entries(options.attributes)) {
-      if (v !== undefined && !k.toLowerCase().startsWith('on')) {
-        editable.setAttribute(k, v);
-      }
-    }
-  }
+  applyEditableAttrs(options.attributes);
 
   const domSpec = buildMergedDOMSpec(editor, options.domSpec);
   const foreignSurfaces =
@@ -74,8 +89,16 @@ export function mountEditor(
     editor.read.key(node, root) ?? (0 as NodeKey);
 
   const slotView = options.virtualize
-    ? createToroidalSlotView(editable, domSpec, options.widgetHooks)
-    : createLinearSlotView(editable, domSpec, options.widgetHooks);
+    ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
+        schema: editor.kit.schema,
+        viewportHeightPx: options.viewportHeightPx,
+      })
+    : createLinearSlotView(
+        editable,
+        domSpec,
+        options.widgetHooks,
+        editor.kit.schema
+      );
 
   if (slotView.isVirtualized) {
     editable.setAttribute('data-editor-virtualized', 'true');
@@ -89,16 +112,30 @@ export function mountEditor(
   };
 
   const syncDecorations = () => {
-    if (!options.decorations) return;
-    const ranges = options.decorations(editor);
-    decorationDriver.sync(editable, ranges, (pt) => toDOMPoint(slotView, pt));
+    if (!activeDecorations) {
+      decorationDriver.sync(editable, [], () => null);
+      return;
+    }
+    const children = editor.read.children(root);
+    const ranges = activeDecorations(editor);
+    decorationDriver.sync(editable, ranges, (pt) =>
+      toDOMPoint(slotView, pt, children)
+    );
   };
 
   slotView.mountAll(editor.read.children(root), resolveKey);
   host.appendChild(editable);
-  slotView.attach?.(editable, options.scrollContainer);
+  slotView.attach?.(editable, options.scrollContainer ?? host);
   syncWidgets();
   syncDecorations();
+
+  const inputController = attachInputController(
+    editable,
+    editor,
+    slotView,
+    foreignSurfaces,
+    options
+  );
 
   const unsubViewport = slotView.onViewportChange?.(() => {
     syncWidgets();
@@ -116,18 +153,13 @@ export function mountEditor(
     if (structureChanged) {
       syncWidgets();
     }
-    if (options.decorations) {
+    if (activeDecorations) {
       syncDecorations();
     }
+    if (commit.selectionChanged && commit.meta.origin !== 'dom:selection') {
+      inputController.syncSelectionToDOM();
+    }
   });
-
-  const detachInput = attachInputController(
-    editable,
-    editor,
-    slotView,
-    foreignSurfaces,
-    options
-  );
 
   if (options.autoFocus) {
     editable.focus();
@@ -139,7 +171,7 @@ export function mountEditor(
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
-      detachInput();
+      inputController.destroy();
       unsubCommit();
       unsubViewport?.();
       decorationDriver.destroy();
@@ -171,5 +203,41 @@ export function mountEditor(
       }
     },
     syncWidgets,
+    updateOptions: (patch) => {
+      if (destroyed) return;
+      if ('readOnly' in patch) {
+        const ro = Boolean(patch.readOnly);
+        editable.setAttribute('contenteditable', ro ? 'false' : 'true');
+        inputController.updateReadOnly(ro);
+      }
+      if ('className' in patch) {
+        editable.className = patch.className ?? '';
+      }
+      if ('placeholder' in patch) {
+        if (patch.placeholder) {
+          editable.setAttribute('data-placeholder', patch.placeholder);
+        } else {
+          editable.removeAttribute('data-placeholder');
+        }
+      }
+      if ('spellCheck' in patch) {
+        if (patch.spellCheck !== undefined) {
+          editable.spellcheck = patch.spellCheck;
+          editable.setAttribute('spellcheck', String(patch.spellCheck));
+        } else {
+          editable.removeAttribute('spellcheck');
+        }
+      }
+      if ('attributes' in patch) {
+        applyEditableAttrs(patch.attributes);
+      }
+      if ('onSemanticClick' in patch) {
+        inputController.updateSemanticClick(patch.onSemanticClick);
+      }
+      if ('decorations' in patch) {
+        activeDecorations = patch.decorations;
+        syncDecorations();
+      }
+    },
   };
 }

@@ -2,6 +2,7 @@ import { cloneValue } from './clone';
 import { mapPoint } from './steps';
 import type { Point, Step } from './types';
 
+/** Live document point anchor that tracks edits across commits. */
 export interface AnchorHandle {
   readonly destroy: () => void;
   readonly id: number;
@@ -9,6 +10,7 @@ export interface AnchorHandle {
   readonly root?: string;
 }
 
+/** Live document range anchor tracking anchor and focus points across edits. */
 export interface RangeAnchorHandle {
   readonly destroy: () => void;
   readonly id: number;
@@ -29,6 +31,7 @@ interface RangeAnchorEntry {
   readonly root?: string;
 }
 
+/** Session-owned registry updating point and range anchors on commit. */
 export class AnchorRegistry {
   private nextId = 1;
   private readonly points = new Map<number, AnchorEntry>();
@@ -41,6 +44,7 @@ export class AnchorRegistry {
     this.points.set(id, entry);
     return {
       destroy: () => {
+        entry.point = null;
         this.points.delete(id);
       },
       id,
@@ -61,6 +65,8 @@ export class AnchorRegistry {
     this.ranges.set(id, entry);
     return {
       destroy: () => {
+        entry.anchor = null;
+        entry.focus = null;
         this.ranges.delete(id);
       },
       id,
@@ -95,6 +101,13 @@ export class AnchorRegistry {
   }
 
   clear(): void {
+    for (const entry of this.points.values()) {
+      entry.point = null;
+    }
+    for (const entry of this.ranges.values()) {
+      entry.anchor = null;
+      entry.focus = null;
+    }
     this.points.clear();
     this.ranges.clear();
   }

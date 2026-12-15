@@ -11,10 +11,8 @@ import type {
   GoldenDriver,
   GoldenEditorHandle,
   GoldenElementNode,
-  GoldenPath,
   GoldenSelection,
   GoldenTableMapHandle,
-  GoldenTextNode,
 } from './types';
 
 const CWD = process.cwd();
@@ -30,21 +28,18 @@ const historyMod = await import(resolve(vnextBase, 'history/index.ts'));
 const domMod = await import(resolve(vnextBase, 'dom/index.ts'));
 const reactMod = await import(resolve(vnextBase, 'react/index.ts'));
 const staticMod = await import(resolve(vnextBase, 'static/index.ts'));
+const tableMod = await import(resolve(vnextBase, 'features/table/index.ts'));
+const lockMod = await import(resolve(vnextBase, 'features/lock/index.ts'));
+const authoredMod = await import(resolve(vnextBase, 'authored/index.ts'));
+const lensMod = await import(resolve(vnextBase, 'lens/index.ts'));
 
 const {
   applyStepsToValue,
   cloneValue,
   createEditor,
   createKit,
-  definePlugin,
-  HOOK_BEFORE_COMMIT,
-  HOOK_INTERCEPT_TX,
-  HOOK_PROJECT_READ,
   HistoryReplayPort,
   invertSteps,
-  isElementNode,
-  isTextNode,
-  pathStartsWith,
   sameValue,
   transformTextSplice,
 } = coreMod;
@@ -53,72 +48,25 @@ const { HistoryPlugin } = historyMod;
 const { mountEditor, sanitizeUrl } = domMod;
 const { Plate, PlateView } = reactMod;
 const { serializeToHtml } = staticMod;
+const { TableMap } = tableMod;
+const { LockPlugin } = lockMod;
+const { AuthoredPlugin } = authoredMod;
+const { createSensitivityLens } = lensMod;
 
-function buildTableMapVnext(table: GoldenElementNode): GoldenTableMapHandle {
-  const MAX_SPAN = 1000;
-  const rows = table.children.filter(isElementNode);
-  const height = rows.length;
-  let width = 0;
-  const grid: number[][] = Array.from({ length: height }, () => []);
-  const rects: Array<{
-    endCol: number;
-    endRow: number;
-    startCol: number;
-    startRow: number;
-  }> = [];
-  let ordinal = 0;
-
-  for (let r = 0; r < height; r += 1) {
-    let col = 0;
-    for (const cell of rows[r].children) {
-      if (!isElementNode(cell)) continue;
-      while (grid[r][col] !== undefined) col += 1;
-      const cs = Math.min(
-        MAX_SPAN,
-        typeof cell.colSpan === 'number' && cell.colSpan > 1
-          ? Math.floor(cell.colSpan)
-          : 1
-      );
-      const rs = Math.min(
-        height - r,
-        MAX_SPAN,
-        typeof cell.rowSpan === 'number' && cell.rowSpan > 1
-          ? Math.floor(cell.rowSpan)
-          : 1
-      );
-      const endCol = Math.min(MAX_SPAN, col + cs);
-      const endRow = r + rs;
-      for (let rr = r; rr < endRow; rr += 1) {
-        for (let cc = col; cc < endCol; cc += 1) {
-          grid[rr][cc] = ordinal;
-        }
-      }
-      rects.push({ endCol, endRow, startCol: col, startRow: r });
-      if (endCol > width) width = endCol;
-      col = endCol;
-      ordinal += 1;
-    }
-  }
-
+function buildTableMapReal(table: GoldenElementNode): GoldenTableMapHandle {
+  const map = TableMap.get(table);
   return {
-    cellCount: ordinal,
-    cellRectAt: (row, col) => {
-      if (row < 0 || col < 0 || row >= height || col >= width) return null;
-      const ord = grid[row]?.[col];
-      return ord === undefined ? null : (rects[ord] ?? null);
-    },
-    height,
-    ordinalAt: (row, col) => {
-      if (row < 0 || col < 0 || row >= height || col >= width) return -1;
-      return grid[row]?.[col] ?? -1;
-    },
-    width,
+    cellCount: map.cellCount,
+    cellRectAt: (row, col) => map.cellRectAt(row, col),
+    height: map.height,
+    ordinalAt: (row, col) => map.ordinalAt(row, col),
+    width: map.width,
   };
 }
 
 export function createVnextDriver(): GoldenDriver {
   return {
-    buildTableMap: buildTableMapVnext,
+    buildTableMap: buildTableMapReal,
     createEditor: (initial, options = {}) => {
       const lockPaths = options.lockPaths ?? [];
       const authoredMode = options.authoredMode ?? 'editing';
@@ -128,123 +76,14 @@ export function createVnextDriver(): GoldenDriver {
         plugins.push(HistoryPlugin);
       }
 
-      // Real vNext beforeCommit Lock capability testing atomic veto + rollback
+      // Real vNext LockPlugin (no driver-side fake capability)
       if (lockPaths.length > 0) {
-        const LockCap = {
-          createSessionState: () => ({
-            beforeCommit: (draft: any) => {
-              for (const step of draft.steps) {
-                if (step.root !== undefined) continue;
-                const touchedPaths: GoldenPath[] = [];
-                if (step.path) touchedPaths.push(step.path);
-                if (step.from) touchedPaths.push(step.from);
-                if (step.to) touchedPaths.push(step.to);
-                if (step.kind === 'spliceChildren') {
-                  for (let i = 0; i < (step.removed?.length ?? 0); i += 1) {
-                    touchedPaths.push([...step.path, step.index + i]);
-                  }
-                }
-                for (const tp of touchedPaths) {
-                  if (lockPaths.some((lp) => pathStartsWith(tp, lp))) {
-                    return { allow: false, reason: 'locked-path' };
-                  }
-                }
-              }
-              return { allow: true };
-            },
-            state: {},
-          }),
-          hookMask: HOOK_BEFORE_COMMIT,
-          id: Symbol('golden.lock'),
-          priority: 10,
-        };
-        plugins.push(
-          definePlugin({ capabilities: [LockCap], key: 'golden-lock' })
-        );
+        plugins.push(LockPlugin.configure({ initialLockedPaths: lockPaths }));
       }
 
-      // Real vNext Authored suggesting capability using interceptTx + projectRead
-      interface SugEntry {
-        readonly kind: 'delete' | 'insert';
-        readonly offset: number;
-        readonly path: GoldenPath;
-        readonly text: string;
-      }
-      const suggestionLog: SugEntry[] = [];
-      let readProjectionMode: 'accepted' | 'proposed' | null = null;
-
+      // Real vNext AuthoredPlugin (no driver-side fake capability)
       if (authoredMode === 'suggesting') {
-        const AuthoredCap = {
-          createSessionState: () => ({
-            interceptTx: (tx: any, next: () => void) => {
-              const origInsert = tx.insertText;
-              const origDelete = tx.deleteText;
-              tx.insertText = (
-                path: GoldenPath,
-                offset: number,
-                text: string,
-                root?: string
-              ) => {
-                if (root) {
-                  origInsert(path, offset, text, root);
-                  return;
-                }
-                suggestionLog.push({ kind: 'insert', offset, path, text });
-              };
-              tx.deleteText = (
-                path: GoldenPath,
-                offset: number,
-                length: number,
-                root?: string
-              ) => {
-                if (root) {
-                  origDelete(path, offset, length, root);
-                  return;
-                }
-                const block = tx.getValue().children[path[0]] as
-                  | GoldenElementNode
-                  | undefined;
-                const leaf = block?.children?.[path[1] ?? 0] as
-                  | GoldenTextNode
-                  | undefined;
-                const text = leaf?.text.slice(offset, offset + length) ?? '';
-                suggestionLog.push({ kind: 'delete', offset, path, text });
-              };
-              next();
-            },
-            projectRead: (view: any) => {
-              if (readProjectionMode !== 'proposed') return view;
-              const nextChildren = cloneValue(view.children);
-              for (const s of suggestionLog) {
-                const block = nextChildren[s.path[0]] as
-                  | GoldenElementNode
-                  | undefined;
-                const leaf = block?.children?.[s.path[1] ?? 0] as
-                  | { text: string }
-                  | undefined;
-                if (!leaf) continue;
-                if (s.kind === 'insert') {
-                  leaf.text =
-                    leaf.text.slice(0, s.offset) +
-                    s.text +
-                    leaf.text.slice(s.offset);
-                } else {
-                  leaf.text =
-                    leaf.text.slice(0, s.offset) +
-                    leaf.text.slice(s.offset + s.text.length);
-                }
-              }
-              return { ...view, children: nextChildren };
-            },
-            state: {},
-          }),
-          hookMask: HOOK_INTERCEPT_TX | HOOK_PROJECT_READ,
-          id: Symbol('golden.authored'),
-          priority: 20,
-        };
-        plugins.push(
-          definePlugin({ capabilities: [AuthoredCap], key: 'golden-authored' })
-        );
+        plugins.push(AuthoredPlugin.configure({ mode: 'suggesting' }));
       }
 
       const kit = createKit(plugins);
@@ -393,31 +232,20 @@ export function createVnextDriver(): GoldenDriver {
       };
 
       (handle as any).__editor = editor;
-      (handle as any).__setProjection = (m: 'accepted' | 'proposed' | null) => {
-        readProjectionMode = m;
-      };
       return handle;
     },
     name: isFinal ? 'platejs-final' : 'platejs-vnext',
     projectAuthored: (editorHandle, mode) => {
-      const setProj = (editorHandle as any).__setProjection;
-      setProj?.(mode);
-      try {
-        return cloneValue(editorHandle.getValue().children);
-      } finally {
-        setProj?.(null);
-      }
+      const ed = (editorHandle as any).__editor;
+      const authored = ed.use(AuthoredPlugin);
+      const projected = authored.api.project(mode);
+      return cloneValue(projected.children) as GoldenDescendant[];
     },
     projectLens: (editorHandle, redactPattern) => {
-      const redact = (nodes: readonly GoldenDescendant[]): GoldenDescendant[] =>
-        nodes.map((n) => {
-          if (isTextNode(n)) {
-            return { ...n, text: n.text.replace(redactPattern, '[REDACTED]') };
-          }
-          const el = n as GoldenElementNode;
-          return { ...el, children: redact(el.children) };
-        });
-      return redact(editorHandle.getValue().children);
+      const lens = createSensitivityLens({ pattern: redactPattern });
+      return lens.project(
+        editorHandle.getValue().children
+      ) as GoldenDescendant[];
     },
     renderReactPortals: async (editorHandle, host) => {
       const editor = (editorHandle as any).__editor;
@@ -474,7 +302,6 @@ export function createVnextDriver(): GoldenDriver {
           )
         );
       });
-      // Drain React passive effect -> setHoles portal commit deterministically
       for (let attempt = 0; attempt < 20; attempt += 1) {
         if (
           host.querySelector('[data-vnext-void="true"]') &&

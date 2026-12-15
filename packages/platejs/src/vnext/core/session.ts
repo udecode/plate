@@ -10,6 +10,7 @@ import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 
 let globalSessionCounter = 0;
 
+/** Opaque resumable document session owning value, anchors, and capabilities. */
 export interface DocumentSession {
   readonly detach: () => void;
   readonly destroy: () => void;
@@ -18,6 +19,7 @@ export interface DocumentSession {
   readonly value: () => DocumentValue;
 }
 
+/** Internal session state backing live editor mutations and NodeKey tracking. */
 export interface InternalSession extends DocumentSession {
   readonly anchors: AnchorRegistry;
   readonly capabilityInstances: Map<symbol, CapabilityInstance<unknown>>;
@@ -27,11 +29,14 @@ export interface InternalSession extends DocumentSession {
   epochValue: number;
   readonly getNodeKey: (node: object) => NodeKey;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
+  readonly invalidateRead: () => void;
   readonly mountCapabilities: (
     slots: readonly CapabilitySlot[],
     host: SessionHost
   ) => void;
   readonly ports: Map<symbol, unknown>;
+  readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
+  readEpoch: number;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
   readonly resume: (
     slots: readonly CapabilitySlot[],
@@ -44,6 +49,7 @@ export interface InternalSession extends DocumentSession {
   version: number;
 }
 
+/** Normalizes an initial block array or DocumentValue into a valid root value. */
 export function normalizeInitialValue(
   initial: DocumentValue | readonly Descendant[]
 ): DocumentValue {
@@ -67,6 +73,7 @@ export function normalizeInitialValue(
   };
 }
 
+/** Creates a resumable DocumentSession initialized from a document value. */
 export function createDocumentSession(
   initial: DocumentValue | readonly Descendant[],
   options?: { readonly id?: string }
@@ -76,6 +83,7 @@ export function createDocumentSession(
   const anchors = new AnchorRegistry();
   const nodeToKey = new WeakMap<object, NodeKey>();
   let nextKeyId = 1;
+  let activeHost: SessionHost | null = null;
 
   const getNodeKey = (node: object): NodeKey => {
     let key = nodeToKey.get(node);
@@ -87,16 +95,42 @@ export function createDocumentSession(
     return key;
   };
 
+  const preserveNodeKey = (prevNode: object, nextNode: object): void => {
+    if (prevNode === nextNode) return;
+    const key = getNodeKey(prevNode);
+    nodeToKey.set(nextNode, key);
+  };
+
+  // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
+  const proxyHost: SessionHost = {
+    applySteps: (steps, meta) => {
+      if (!activeHost || session.destroyed || session.detached) return null;
+      return activeHost.applySteps(steps, meta);
+    },
+    getPort: (token) => session.getPort(token),
+    getValue: () => session.valueRef,
+    invalidateRead: () => {
+      session.invalidateRead();
+    },
+    registerPort: (token, impl) => session.registerPort(token, impl),
+    get userId() {
+      return activeHost?.userId;
+    },
+  };
+
   const session: InternalSession = {
     anchors,
     capabilityInstances: new Map(),
     destroy: () => {
       if (session.destroyed) return;
       session.destroyed = true;
+      session.detached = true;
       session.epochValue += 1;
+      session.readEpoch += 1;
       for (const inst of session.capabilityInstances.values()) {
         inst.onDestroy?.();
       }
+      activeHost = null;
       session.capabilityInstances.clear();
       session.ports.clear();
       anchors.clear();
@@ -106,9 +140,11 @@ export function createDocumentSession(
       if (session.detached || session.destroyed) return;
       session.detached = true;
       session.epochValue += 1;
+      session.readEpoch += 1;
       for (const inst of session.capabilityInstances.values()) {
         inst.onDetach?.();
       }
+      activeHost = null;
     },
     detached: false,
     docVersion: 0,
@@ -120,15 +156,21 @@ export function createDocumentSession(
     getPort: <T>(token: PortToken<T>): T | undefined =>
       session.ports.get(token.id) as T | undefined,
     id,
+    invalidateRead: () => {
+      session.readEpoch += 1;
+    },
     mountCapabilities: (slots, host) => {
+      activeHost = host;
       for (const slot of slots) {
         if (!session.capabilityInstances.has(slot.id)) {
-          const inst = slot.createSessionState(host);
+          const inst = slot.createSessionState(proxyHost);
           session.capabilityInstances.set(slot.id, inst);
         }
       }
     },
     ports: new Map(),
+    preserveNodeKey,
+    readEpoch: 0,
     registerPort: <T>(token: PortToken<T>, impl: T) => {
       session.ports.set(token.id, impl);
     },
@@ -136,8 +178,10 @@ export function createDocumentSession(
       if (session.destroyed) {
         throw new Error(`Cannot resume destroyed DocumentSession "${id}"`);
       }
+      activeHost = host;
       session.detached = false;
       session.epochValue += 1;
+      session.readEpoch += 1;
       session.mountCapabilities(slots, host);
       for (const inst of session.capabilityInstances.values()) {
         inst.onResume?.();
@@ -154,6 +198,7 @@ export function createDocumentSession(
   return session;
 }
 
+/** Type guard identifying a DocumentSession instance. */
 export function isDocumentSession(value: unknown): value is InternalSession {
   return (
     typeof value === 'object' &&

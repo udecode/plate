@@ -13,6 +13,7 @@ import type {
   RootScope,
   Selection,
 } from '../core';
+import { sameValue } from '../core';
 
 const EditorContext = createContext<Editor | null>(null);
 
@@ -94,15 +95,31 @@ export function usePluginState<
   handle: THandle,
   selector?: (
     state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
-  ) => TSelected
+  ) => TSelected,
+  isEqual: (a: TSelected, b: TSelected) => boolean = sameValue
 ): TSelected {
   const plugin = usePlugin(handle);
+  const cachedRef = useRef<{ initialized: boolean; value: TSelected }>({
+    initialized: false,
+    value: undefined as TSelected,
+  });
+
   const getSnapshot = () => {
     const snap = plugin.state.snapshot() as ReturnType<
       ReturnType<THandle['of']>['state']['snapshot']
     >;
-    return selector ? selector(snap) : (snap as unknown as TSelected);
+    const next = selector ? selector(snap) : (snap as unknown as TSelected);
+    if (
+      cachedRef.current.initialized &&
+      isEqual(cachedRef.current.value, next)
+    ) {
+      return cachedRef.current.value;
+    }
+    cachedRef.current.initialized = true;
+    cachedRef.current.value = next;
+    return next;
   };
+
   return useSyncExternalStore(
     (onStoreChange) => plugin.state.subscribe(onStoreChange),
     getSnapshot,

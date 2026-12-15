@@ -179,6 +179,11 @@
       "import": "./dist/context/index.js",
       "default": "./dist/context/index.js"
     },
+    "./core": {
+      "types": "./dist/vnext/core/index.d.ts",
+      "import": "./dist/vnext/core/index.js",
+      "default": "./dist/vnext/core/index.js"
+    },
     "./database": {
       "types": "./dist/features/database/index.d.ts",
       "import": "./dist/features/database/index.js",
@@ -413,6 +418,11 @@
       "types": "./dist/react/features/column/index.d.ts",
       "import": "./dist/react/features/column/index.js",
       "default": "./dist/react/features/column/index.js"
+    },
+    "./lens": {
+      "types": "./dist/vnext/lens/index.d.ts",
+      "import": "./dist/vnext/lens/index.js",
+      "default": "./dist/vnext/lens/index.js"
     },
     "./lint": {
       "types": "./dist/features/lint/index.d.ts",

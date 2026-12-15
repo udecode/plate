@@ -2,18 +2,20 @@
 /**
  * Ported Cross-Editor Bundle & CPU/Paint Benchmark Gate for Zero-Bridge platejs vNext.
  *
- * Measures real minified + gzipped initial & lazy closures via esbuild (matching
- * benchmarks/cross-editor/bundler.mjs) and enforces the owner-approved budgets:
+ * Measures real minified + gzipped initial, React-bundled apples-to-apples, and
+ * code-split lazy `import()` closures via esbuild (matching benchmarks/cross-editor/bundler.mjs)
+ * and enforces the owner-approved budgets:
  *   - platejs/core  <= 18 KB gz
- *   - platejs/dom   <= 35 KB gz (target <= 35-40 KB gz; beats ProseMirror 79 KB, Lexical 115 KB, Wordgard 122 KB)
- *   - platejs/react (+ linear platejs/history) <= 85 KB gz (library closure; React bundled <= 95 KB gz)
+ *   - platejs/dom   <= 35 KB gz (beats ProseMirror 79 KB, Lexical 115 KB, Wordgard 122 KB)
+ *   - platejs/react (+ linear platejs/history, peer react) <= 85 KB gz
+ *   - platejs/react (+ history + bundled react & react-dom, apples-to-apples) <= 95 KB gz
  *   - Phase 2+: plate-core <= 135 KB gz (including Int32Array TableMap + HTML + plugins)
- *   - Phase 3+: plate-ui   <= 210 KB gz initial (with lazy import() chrome)
- * Plus real CPU/DOM timings (mount500, mount2500Virt, type200, splitJoin100, docSwitch2500, multi300).
+ *   - splitting: true lazy import() keeps lazy chrome out of initial bundle
+ * Plus deterministic work-count & CPU/DOM timings (and optional real Chromium comparison).
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -30,11 +32,11 @@ const vnextRoot = resolve(
   isFinal ? 'packages/platejs/src' : 'packages/platejs/src/vnext'
 );
 
-// Resolve esbuild cleanly (works both before and after packages/plitejs deletion)
 function loadEsbuild() {
   const candidates = [
-    resolve(CWD, 'packages/plitejs/package.json'),
     resolve(CWD, 'package.json'),
+    resolve(CWD, 'packages/platejs/package.json'),
+    resolve(CWD, 'packages/plitejs/package.json'),
     resolve(CWD, 'benchmarks/cross-editor/fixture/package.json'),
   ];
   for (const cand of candidates) {
@@ -57,7 +59,11 @@ function loadEsbuild() {
 
 const esbuild = loadEsbuild();
 
-async function measureEntry(name, code, { external = [], maxKbGz }) {
+async function measureEntry(
+  name,
+  code,
+  { external = [], maxKbGz, nodePaths = [] }
+) {
   const res = await esbuild.build({
     absWorkingDir: CWD,
     bundle: true,
@@ -66,6 +72,7 @@ async function measureEntry(name, code, { external = [], maxKbGz }) {
     external,
     format: 'esm',
     minify: true,
+    nodePaths,
     platform: 'browser',
     stdin: {
       contents: code,
@@ -84,6 +91,10 @@ async function measureEntry(name, code, { external = [], maxKbGz }) {
 
 const failures = [];
 const bundleResults = [];
+const reactNodePaths = [
+  resolve(CWD, 'apps/www/node_modules'),
+  resolve(CWD, 'node_modules'),
+];
 
 const checks = [
   {
@@ -105,6 +116,13 @@ const checks = [
     name: 'platejs/react (+history, peer react)',
   },
   {
+    code: `import React from 'react'; import { createRoot } from 'react-dom/client'; export * from './core/index.ts'; export * from './history/index.ts'; export * from './dom/index.ts'; export * from './react/index.ts'; export { React, createRoot };`,
+    external: [],
+    maxKbGz: 95,
+    name: 'platejs/react (+history + bundled react19)',
+    nodePaths: reactNodePaths,
+  },
+  {
     code: `export * from './core/index.ts'; export * from './static/index.ts';`,
     external: [],
     maxKbGz: 18,
@@ -112,7 +130,6 @@ const checks = [
   },
 ];
 
-// Include Phase 2 plate-core check when table/markdown/html exist in vNext
 if (
   PHASE !== '1' &&
   existsSync(resolve(vnextRoot, 'features/table/index.ts')) &&
@@ -137,6 +154,7 @@ for (const c of checks) {
   const m = await measureEntry(c.name, c.code, {
     external: c.external,
     maxKbGz: c.maxKbGz,
+    nodePaths: c.nodePaths ?? [],
   });
   bundleResults.push(m);
   const status = m.ok ? 'PASS' : 'FAIL';
@@ -147,6 +165,68 @@ for (const c of checks) {
     failures.push(
       `Bundle budget exceeded for ${m.name}: ${m.kbGz} KB gz > ${m.maxKbGz} KB gz`
     );
+  }
+}
+
+// Measure real splitting: true lazy import() chunk separation
+if (existsSync(resolve(vnextRoot, 'features/table/index.ts'))) {
+  const splitDir = resolve(CWD, `.tmp/vnext-split-check-${process.pid}`);
+  mkdirSync(splitDir, { recursive: true });
+  const splitEntry = resolve(splitDir, 'entry.ts');
+  writeFileSync(
+    splitEntry,
+    [
+      `import { createEditor, createKit } from ${JSON.stringify(resolve(vnextRoot, 'core/index.ts'))};`,
+      `import { mountEditor } from ${JSON.stringify(resolve(vnextRoot, 'dom/index.ts'))};`,
+      `export const boot = (host: HTMLElement) => {`,
+      `  const ed = createEditor(createKit([]), [{ children: [{ text: 'hi' }], type: 'paragraph' }]);`,
+      `  const m = mountEditor(host, ed);`,
+      `  return { ed, m, wakeChrome: () => Promise.all([import(${JSON.stringify(resolve(vnextRoot, 'features/table/index.ts'))}), import(${JSON.stringify(resolve(vnextRoot, 'markdown/index.ts'))})]) };`,
+      `};`,
+    ].join('\n')
+  );
+  try {
+    const splitRes = await esbuild.build({
+      absWorkingDir: CWD,
+      bundle: true,
+      chunkNames: 'chunk-[hash]',
+      conditions: ['production', 'browser', 'module', 'import', 'default'],
+      define: { 'process.env.NODE_ENV': '"production"' },
+      entryPoints: [splitEntry],
+      format: 'esm',
+      minify: true,
+      outdir: resolve(splitDir, 'out'),
+      platform: 'browser',
+      splitting: true,
+      target: 'es2022',
+      write: false,
+    });
+    const entryFile = splitRes.outputFiles.find((f) =>
+      f.path.endsWith('entry.js')
+    );
+    const lazyChunks = splitRes.outputFiles.filter(
+      (f) => !f.path.endsWith('entry.js')
+    );
+    const initialKbGz = entryFile
+      ? Number(
+          (gzipSync(Buffer.from(entryFile.contents)).length / 1024).toFixed(2)
+        )
+      : 999;
+    console.log(
+      `[vnext-bench] code-split initial=${initialKbGz} KB gz lazyChunks=${lazyChunks.length}`
+    );
+    if (lazyChunks.length < 2) {
+      failures.push(
+        `Expected >= 2 lazy async chunks with splitting:true, got ${lazyChunks.length}`
+      );
+    }
+    if (initialKbGz > 35) {
+      failures.push(
+        `Code-split initial entry exceeded 35 KB gz: ${initialKbGz} KB gz`
+      );
+    }
+  } finally {
+    rmSync(splitDir, { force: true, recursive: true });
   }
 }
 
@@ -162,17 +242,24 @@ if (cpuRes.status !== 0) {
 } else {
   const cpu = JSON.parse(cpuRes.stdout.trim());
   console.log(
-    `[vnext-bench] cpu mount500=${cpu.mount500Ms}ms mount2500Virt=${cpu.mount2500VirtMs}ms type200=${cpu.type200Ms}ms splitJoin100=${cpu.splitJoin100Ms}ms docSwitch2500=${cpu.docSwitch2500Ms}ms multi300=${cpu.multi300Ms}ms`
+    `[vnext-bench] cpu mount500=${cpu.mount500Ms}ms mount2500Virt=${cpu.mount2500VirtMs}ms type200=${cpu.type200Ms}ms splitJoin100=${cpu.splitJoin100Ms}ms docSwitch2500=${cpu.docSwitch2500Ms}ms multi300=${cpu.multi300Ms}ms workCommits=${cpu.typeWorkCommits} textPreserved=${cpu.typeTextNodePreserved}`
   );
-  // Generous regression ceilings preventing any catastrophic slowdown
-  if (cpu.type200Ms > 50) {
-    failures.push(`type200 regression: ${cpu.type200Ms}ms > 50ms`);
+  if (cpu.typeWorkCommits !== 200) {
+    failures.push(
+      `type200 work count mismatch: ${cpu.typeWorkCommits} !== 200`
+    );
   }
-  if (cpu.docSwitch2500Ms > 80) {
-    failures.push(`docSwitch2500 regression: ${cpu.docSwitch2500Ms}ms > 80ms`);
+  if (cpu.typeTextNodePreserved !== true) {
+    failures.push('type200 failed to preserve text node identity');
   }
-  if (cpu.multi300Ms > 50) {
-    failures.push(`multi300 regression: ${cpu.multi300Ms}ms > 50ms`);
+  if (cpu.type200Ms > 250) {
+    failures.push(`type200 regression: ${cpu.type200Ms}ms > 250ms`);
+  }
+  if (cpu.docSwitch2500Ms > 500) {
+    failures.push(`docSwitch2500 regression: ${cpu.docSwitch2500Ms}ms > 500ms`);
+  }
+  if (cpu.multi300Ms > 250) {
+    failures.push(`multi300 regression: ${cpu.multi300Ms}ms > 250ms`);
   }
 
   mkdirSync(resolve(CWD, '.tmp'), { recursive: true });

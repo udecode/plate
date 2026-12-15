@@ -1,5 +1,10 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
-import { cloneValue, getNodeAt } from './clone';
+import {
+  assertSafeObjectKey,
+  cloneValue,
+  getNodeAt,
+  isSafeObjectKey,
+} from './clone';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -48,6 +53,15 @@ import type {
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
+const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
+const EMPTY_RECORDS: Readonly<
+  Record<string, Readonly<Record<string, unknown>>>
+> = Object.freeze({});
+const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
+  Object.freeze({});
+
+/** Mutable step-recording handle passed to editor.tx callbacks. */
 export interface Transaction {
   readonly createRoot: (name: string, children?: readonly Descendant[]) => void;
   readonly deleteRecord: (collection: string, id: string) => void;
@@ -110,6 +124,7 @@ export interface Transaction {
   readonly steps: readonly Step[];
 }
 
+/** Memoized read-only facade over the active projected document session. */
 export interface EditorRead {
   readonly children: (root?: string) => readonly Descendant[];
   readonly docVersion: () => number;
@@ -128,6 +143,7 @@ export interface EditorRead {
   readonly version: () => number;
 }
 
+/** Scoped reader and transaction builder bound to a named document root. */
 export interface RootScope {
   readonly children: () => readonly Descendant[];
   readonly name: string;
@@ -138,6 +154,7 @@ export interface RootScope {
   ) => Commit | null;
 }
 
+/** Transaction methods scoped to a single named document root. */
 export interface RootTransaction {
   readonly deleteText: (path: Path, offset: number, length: number) => void;
   readonly insertNodes: (
@@ -164,6 +181,7 @@ export interface RootTransaction {
   ) => void;
 }
 
+/** Unified headless editor instance managing transactions, sessions, plugins, and reads. */
 export interface Editor {
   readonly _resolvePlugin: (
     key: string,
@@ -199,11 +217,13 @@ export interface Editor {
   readonly userId?: string;
 }
 
+/** Optional editor creation settings including userId and plugin overrides. */
 export interface CreateEditorOptions {
   readonly overrides?: ReadonlyArray<ConfiguredPlugin<any>>;
   readonly userId?: string;
 }
 
+/** Creates an editor bound to a compiled kit and document session or value. */
 export function createEditor(
   kit: CompiledKit,
   initial: DocumentSession | DocumentValue | readonly Descendant[],
@@ -215,6 +235,10 @@ export function createEditor(
     : (createDocumentSession(
         initial as DocumentValue | readonly Descendant[]
       ) as InternalSession);
+
+  if (session.destroyed) {
+    throw new Error(`Cannot attach destroyed DocumentSession "${session.id}"`);
+  }
 
   const listeners = new Set<(commit: Commit) => void>();
   const pluginAccessCache = new Map<
@@ -233,7 +257,14 @@ export function createEditor(
 
   let destroyed = false;
   let lastCommitRef: Commit | null = null;
-  let inTransaction = false;
+  let inCommitLock = false;
+
+  // Memoized ReadView keyed by session, version, readEpoch, and kit to keep useSyncExternalStore stable.
+  let cachedReadSession: InternalSession | null = null;
+  let cachedReadVersion = -1;
+  let cachedReadEpoch = -1;
+  let cachedReadKit: CompiledKit | null = null;
+  let cachedReadView: ReadView | null = null;
 
   const getOrderedCapabilities = (): ReadonlyArray<CapabilitySlot<any, any>> =>
     activeKit.capabilities;
@@ -247,6 +278,10 @@ export function createEditor(
     applySteps: (steps, meta) => applySteps(steps, meta),
     getPort: (token) => session.getPort(token),
     getValue: () => session.valueRef,
+    invalidateRead: () => {
+      session.invalidateRead();
+      cachedReadView = null;
+    },
     registerPort: (token, impl) => session.registerPort(token, impl),
     userId: options?.userId,
   };
@@ -254,11 +289,21 @@ export function createEditor(
   session.mountCapabilities(activeKit.capabilities, sessionHost);
 
   const getProjectedRead = (): ReadView => {
+    if (
+      cachedReadView !== null &&
+      cachedReadSession === session &&
+      cachedReadVersion === session.version &&
+      cachedReadEpoch === session.readEpoch &&
+      cachedReadKit === activeKit
+    ) {
+      return cachedReadView;
+    }
+
     let view: ReadView = {
       children: session.valueRef.children,
-      meta: session.valueRef.meta ?? {},
-      records: session.valueRef.records ?? {},
-      roots: session.valueRef.roots ?? {},
+      meta: session.valueRef.meta ?? EMPTY_META,
+      records: session.valueRef.records ?? EMPTY_RECORDS,
+      roots: session.valueRef.roots ?? EMPTY_ROOTS,
       selection: session.selection,
       storedMarks: session.storedMarks,
     };
@@ -272,7 +317,19 @@ export function createEditor(
         }
       }
     }
+
+    cachedReadSession = session;
+    cachedReadVersion = session.version;
+    cachedReadEpoch = session.readEpoch;
+    cachedReadKit = activeKit;
+    cachedReadView = view;
     return view;
+  };
+
+  const abortCapabilities = (): void => {
+    for (const inst of session.capabilityInstances.values()) {
+      inst.onAbort?.();
+    }
   };
 
   const commitSteps = (
@@ -282,9 +339,10 @@ export function createEditor(
     afterSel: Selection | null,
     afterStoredMarks: Readonly<Record<string, unknown>> | null,
     steps: readonly Step[],
-    meta: CommitMeta
+    meta: CommitMeta,
+    onPublish?: () => void
   ): Commit | null => {
-    if (destroyed) return null;
+    if (destroyed || session.destroyed || session.detached) return null;
     const docChanged =
       steps.some((s) => s.kind !== 'setSelection') &&
       afterValue !== beforeValue;
@@ -318,16 +376,14 @@ export function createEditor(
           const admission = inst.beforeCommit(draft);
           if (!admission.allow) {
             countWork('commit.veto');
+            abortCapabilities();
             return null;
           }
         }
       }
     }
 
-    // Phase 2: prepareCommit (sync / anchors mapping before publish)
-    if (docChanged) {
-      session.anchors.mapSteps(steps);
-    }
+    // Phase 2: prepareCommit runs BEFORE mutating anchors so a throw rolls back cleanly.
     if ((activeKit.hookMask & HOOK_PREPARE_COMMIT) !== 0) {
       const caps = getOrderedCapabilities();
       for (const cap of caps) {
@@ -337,6 +393,10 @@ export function createEditor(
       }
     }
 
+    if (docChanged) {
+      session.anchors.mapSteps(steps);
+    }
+
     // Publish atomically onto live session
     session.valueRef = afterValue;
     session.selection = afterSel;
@@ -344,6 +404,7 @@ export function createEditor(
     session.version += 1;
     if (docChanged) session.docVersion += 1;
     if (selectionChanged) session.selectionVersion += 1;
+    cachedReadView = null;
     countWork('commit.publish');
 
     const commit: Commit = {
@@ -358,6 +419,9 @@ export function createEditor(
       version: session.version,
     };
     lastCommitRef = commit;
+
+    // Release commit lock right after publish so onCommit/subscribers may schedule follow-up edits.
+    onPublish?.();
 
     // Phase 3: onCommit (history / DOM / observers)
     if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
@@ -377,41 +441,59 @@ export function createEditor(
   };
 
   function applySteps(steps: readonly Step[], meta: ReplayMeta): Commit | null {
-    if (destroyed || steps.length === 0) return null;
-    const beforeValue = session.valueRef;
-    const beforeSel = session.selection;
-    let curValue = beforeValue;
-    let curSel = beforeSel;
-
-    for (const step of steps) {
-      if (step.kind === 'setSelection') {
-        curSel = step.next;
-      } else {
-        curValue = applyStep(curValue, step);
-        curSel = mapSelection(curSel, step);
-      }
+    if (
+      destroyed ||
+      session.destroyed ||
+      session.detached ||
+      steps.length === 0
+    ) {
+      return null;
     }
+    if (inCommitLock) {
+      throw new Error('Nested editor.applySteps() calls are not allowed');
+    }
+    inCommitLock = true;
+    try {
+      const beforeValue = session.valueRef;
+      const beforeSel = session.selection;
+      let curValue = beforeValue;
+      let curSel = beforeSel;
 
-    return commitSteps(
-      beforeValue,
-      curValue,
-      beforeSel,
-      curSel,
-      session.storedMarks,
-      steps,
-      meta
-    );
+      for (const step of steps) {
+        if (step.kind === 'setSelection') {
+          curSel = step.next;
+        } else {
+          curValue = applyStep(curValue, step, session.preserveNodeKey);
+          curSel = mapSelection(curSel, step);
+        }
+      }
+
+      return commitSteps(
+        beforeValue,
+        curValue,
+        beforeSel,
+        curSel,
+        session.storedMarks,
+        steps,
+        meta,
+        () => {
+          inCommitLock = false;
+        }
+      );
+    } finally {
+      inCommitLock = false;
+    }
   }
 
   function tx(
     fn: (t: Transaction) => void,
     meta: CommitMeta = {}
   ): Commit | null {
-    if (destroyed) return null;
-    if (inTransaction) {
+    if (destroyed || session.destroyed || session.detached) return null;
+    if (inCommitLock) {
       throw new Error('Nested editor.tx() calls are not allowed');
     }
-    inTransaction = true;
+    inCommitLock = true;
     const beforeValue = session.valueRef;
     const beforeSel = session.selection;
     let curValue = beforeValue;
@@ -429,20 +511,36 @@ export function createEditor(
     const readRootSafe = (
       roots: Readonly<Record<string, readonly Descendant[]>> | undefined,
       name: string
-    ): readonly Descendant[] | undefined =>
-      roots && Object.hasOwn(roots, name) ? roots[name] : undefined;
+    ): readonly Descendant[] | undefined => {
+      assertSafeObjectKey(name, 'root name');
+      return roots && Object.hasOwn(roots, name) ? roots[name] : undefined;
+    };
+
+    const readRecordSafe = (
+      records:
+        | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+        | undefined,
+      collection: string,
+      id: string
+    ): unknown => {
+      assertSafeObjectKey(collection, 'record collection');
+      assertSafeObjectKey(id, 'record id');
+      if (!records || !Object.hasOwn(records, collection)) return undefined;
+      const col = records[collection];
+      return col && Object.hasOwn(col, id) ? col[id] : undefined;
+    };
 
     const getList = (root?: string): readonly Descendant[] =>
       root === undefined
         ? curValue.children
-        : (readRootSafe(curValue.roots, root) ?? []);
+        : (readRootSafe(curValue.roots, root) ?? EMPTY_CHILDREN);
 
     const pushStep = (step: Step) => {
       assertOpen();
       if (step.kind === 'setSelection') {
         curSel = step.next;
       } else {
-        curValue = applyStep(curValue, step);
+        curValue = applyStep(curValue, step, session.preserveNodeKey);
         curSel = mapSelection(curSel, step);
       }
       recordedSteps.push(step);
@@ -454,6 +552,7 @@ export function createEditor(
         name,
         children = [{ children: [{ text: '' }], type: 'paragraph' }]
       ) => {
+        assertSafeObjectKey(name, 'root name');
         pushStep({
           kind: 'rootOp',
           next: cloneValue(children),
@@ -463,7 +562,7 @@ export function createEditor(
         });
       },
       deleteRecord: (collection, id) => {
-        const prev = curValue.records?.[collection]?.[id];
+        const prev = readRecordSafe(curValue.records, collection, id);
         if (prev === undefined) return;
         pushStep({
           collection,
@@ -536,7 +635,9 @@ export function createEditor(
         const prevProps: Record<string, unknown> = {};
         if (isElementNode(curNode)) {
           for (const k of Object.keys(curNode)) {
-            if (k !== 'children') prevProps[k] = cloneValue(curNode[k]);
+            if (k !== 'children' && isSafeObjectKey(k)) {
+              prevProps[k] = cloneValue(curNode[k]);
+            }
           }
           const position = isElementNode(prevNode)
             ? prevNode.children.length
@@ -573,11 +674,17 @@ export function createEditor(
                       k === rightKeys[i] && Object.is(leftLeaf[k], rightLeaf[k])
                   );
                 if (sameMarks) {
+                  const leafPrevProps: Record<string, unknown> = {};
+                  for (const k of rightKeys) {
+                    if (isSafeObjectKey(k)) {
+                      leafPrevProps[k] = cloneValue(rightLeaf[k]);
+                    }
+                  }
                   pushStep({
                     kind: 'joinNodes',
                     path: [...parentPath, idx - 1, position],
                     position: leftLeaf.text.length,
-                    prevProps: {},
+                    prevProps: leafPrevProps,
                     ...(root !== undefined ? { root } : {}),
                   });
                 }
@@ -588,7 +695,9 @@ export function createEditor(
         }
         if (isTextNode(prevNode) && isTextNode(curNode)) {
           for (const k of Object.keys(curNode)) {
-            if (k !== 'text') prevProps[k] = cloneValue(curNode[k]);
+            if (k !== 'text' && isSafeObjectKey(k)) {
+              prevProps[k] = cloneValue(curNode[k]);
+            }
           }
           pushStep({
             kind: 'joinNodes',
@@ -635,6 +744,7 @@ export function createEditor(
         const next: Record<string, unknown> = {};
         for (const k of Object.keys(marks)) {
           if (k === 'text') continue;
+          assertSafeObjectKey(k, 'mark key');
           prev[k] = Object.hasOwn(leaf, k) ? cloneValue(leaf[k]) : undefined;
           next[k] = marks[k] === undefined ? undefined : cloneValue(marks[k]);
         }
@@ -647,10 +757,11 @@ export function createEditor(
         });
       },
       setMeta: (patch) => {
-        const curMeta = curValue.meta ?? {};
+        const curMeta = curValue.meta ?? EMPTY_META;
         const prev: Record<string, unknown> = {};
         const next: Record<string, unknown> = {};
         for (const k of Object.keys(patch)) {
+          assertSafeObjectKey(k, 'meta key');
           prev[k] = Object.hasOwn(curMeta, k)
             ? cloneValue(curMeta[k])
             : undefined;
@@ -665,6 +776,7 @@ export function createEditor(
         const next: Record<string, unknown> = {};
         for (const k of Object.keys(props)) {
           if (k === 'children' || k === 'text') continue;
+          assertSafeObjectKey(k, 'node prop key');
           prev[k] = Object.hasOwn(node, k)
             ? cloneValue((node as Record<string, unknown>)[k])
             : undefined;
@@ -679,7 +791,7 @@ export function createEditor(
         });
       },
       setRecord: (collection, id, value) => {
-        const prev = curValue.records?.[collection]?.[id];
+        const prev = readRecordSafe(curValue.records, collection, id);
         pushStep({
           collection,
           id,
@@ -702,10 +814,11 @@ export function createEditor(
         const node = getNodeAt(getList(root), path);
         if (!node) return;
         if (isTextNode(node)) {
-          // Splitting at a leaf path splits the leaf AND its enclosing block so callers get 2 blocks.
           const leafProps: Record<string, unknown> = {};
           for (const k of Object.keys(node)) {
-            if (k !== 'text') leafProps[k] = cloneValue(node[k]);
+            if (k !== 'text' && isSafeObjectKey(k)) {
+              leafProps[k] = cloneValue(node[k]);
+            }
           }
           pushStep({
             kind: 'splitNode',
@@ -721,7 +834,9 @@ export function createEditor(
             const blockProps: Record<string, unknown> = {};
             if (blockNode && isElementNode(blockNode)) {
               for (const k of Object.keys(blockNode)) {
-                if (k !== 'children') blockProps[k] = cloneValue(blockNode[k]);
+                if (k !== 'children' && isSafeObjectKey(k)) {
+                  blockProps[k] = cloneValue(blockNode[k]);
+                }
               }
             }
             if (props) Object.assign(blockProps, cloneValue(props));
@@ -737,7 +852,9 @@ export function createEditor(
         }
         const blockProps: Record<string, unknown> = {};
         for (const k of Object.keys(node)) {
-          if (k !== 'children') blockProps[k] = cloneValue(node[k]);
+          if (k !== 'children' && isSafeObjectKey(k)) {
+            blockProps[k] = cloneValue(node[k]);
+          }
         }
         if (props) Object.assign(blockProps, cloneValue(props));
         pushStep({
@@ -754,7 +871,6 @@ export function createEditor(
     };
 
     try {
-      // Ordered interceptTx middleware chain (zero overhead when HOOK_INTERCEPT_TX bit is 0)
       if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
         const caps = getOrderedCapabilities();
         const interceptors: Array<(t: Transaction, next: () => void) => void> =
@@ -781,27 +897,34 @@ export function createEditor(
         fn(txHandle);
       }
       sealed = true;
+
+      return commitSteps(
+        beforeValue,
+        curValue,
+        beforeSel,
+        curSel,
+        curStoredMarks,
+        recordedSteps,
+        meta,
+        () => {
+          inCommitLock = false;
+        }
+      );
+    } catch (error) {
+      abortCapabilities();
+      throw error;
     } finally {
       sealed = true;
-      inTransaction = false;
+      inCommitLock = false;
     }
-
-    return commitSteps(
-      beforeValue,
-      curValue,
-      beforeSel,
-      curSel,
-      curStoredMarks,
-      recordedSteps,
-      meta
-    );
   }
 
   const read: EditorRead = {
     children: (root) => {
       const v = getProjectedRead();
       if (root === undefined) return v.children;
-      return Object.hasOwn(v.roots, root) ? v.roots[root] : [];
+      if (!isSafeObjectKey(root)) return EMPTY_CHILDREN;
+      return Object.hasOwn(v.roots, root) ? v.roots[root] : EMPTY_CHILDREN;
     },
     docVersion: () => session.docVersion,
     key: (at, root) => {
@@ -813,9 +936,18 @@ export function createEditor(
     marks: () => getProjectedRead().storedMarks,
     meta: () => getProjectedRead().meta,
     node: (at, root) => getNodeAt(read.children(root), at),
-    record: (collection, id) => getProjectedRead().records[collection]?.[id],
+    record: (collection, id) => {
+      if (!isSafeObjectKey(collection) || !isSafeObjectKey(id)) {
+        return undefined;
+      }
+      const recs = getProjectedRead().records;
+      if (!Object.hasOwn(recs, collection)) return undefined;
+      const col = recs[collection];
+      return col && Object.hasOwn(col, id) ? col[id] : undefined;
+    },
     records: () => getProjectedRead().records,
     root: (name) => {
+      if (!isSafeObjectKey(name)) return undefined;
       const { roots } = getProjectedRead();
       return Object.hasOwn(roots, name) ? roots[name] : undefined;
     },
@@ -875,16 +1007,23 @@ export function createEditor(
           : e.handle
       );
       const nextPlugins: AnyPlugin[] = [...existing];
+      const invalidatedKeys = new Set<string>();
       for (const lp of lazyPlugins) {
+        const handle = isConfiguredPlugin(lp) ? lp.handle : lp;
+        invalidatedKeys.add(handle.key);
         if (isConfiguredPlugin(lp)) {
-          optionOverrides.set(lp.handle.key, {
-            ...optionOverrides.get(lp.handle.key),
+          optionOverrides.set(handle.key, {
+            ...optionOverrides.get(handle.key),
             ...(lp.options as Record<string, unknown>),
           });
         }
         nextPlugins.push(lp);
       }
       activeKit = createKit(nextPlugins);
+      for (const key of invalidatedKeys) {
+        pluginAccessCache.delete(key);
+      }
+      cachedReadView = null;
       session.mountCapabilities(activeKit.capabilities, sessionHost);
     },
     createAnchor: (point, root) => session.anchors.createPoint(point, root),
@@ -893,6 +1032,7 @@ export function createEditor(
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      cachedReadView = null;
       listeners.clear();
       pluginAccessCache.clear();
       session.destroy();
@@ -905,7 +1045,7 @@ export function createEditor(
     lastCommit: () => lastCommitRef,
     read,
     root: (name: string): RootScope => ({
-      children: () => read.root(name) ?? [],
+      children: () => read.root(name) ?? EMPTY_CHILDREN,
       name,
       node: (path) => read.node(path, name),
       tx: (fn, meta) =>
@@ -931,11 +1071,39 @@ export function createEditor(
       };
     },
     swapSession: (next) => {
+      if (destroyed) return session;
+      if (!isDocumentSession(next)) {
+        throw new Error('swapSession requires a valid DocumentSession');
+      }
+      if (next.destroyed) {
+        throw new Error(
+          `Cannot swap to destroyed DocumentSession "${next.id}"`
+        );
+      }
+      if (next === session) return session;
       const prev = session;
+      const beforeValue = prev.valueRef;
+      const beforeSel = prev.selection;
       prev.detach();
-      session = next as InternalSession;
+      session = next;
       session.resume(activeKit.capabilities, sessionHost);
-      lastCommitRef = null;
+      cachedReadView = null;
+      const swapCommit: Commit = {
+        after: session.valueRef,
+        before: beforeValue,
+        docChanged: true,
+        meta: { origin: 'session:swap', save: false },
+        selectionAfter: session.selection,
+        selectionBefore: beforeSel,
+        selectionChanged: true,
+        sessionSwapped: true,
+        steps: [],
+        version: session.version,
+      };
+      lastCommitRef = swapCommit;
+      for (const listener of listeners) {
+        listener(swapCommit);
+      }
       return prev;
     },
     tx,

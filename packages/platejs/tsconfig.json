@@ -37,6 +37,7 @@
       "platejs/comments/react": ["./src/react/features/comments/index.ts"],
       "platejs/compiler": ["./src/compiler/index.tsx"],
       "platejs/context": ["./src/context/index.ts"],
+      "platejs/core": ["./src/vnext/core/index.ts"],
       "platejs/database": ["./src/features/database/index.ts"],
       "platejs/database/automations": [
         "./src/features/database/automations/index.ts"
@@ -80,6 +81,7 @@
       "platejs/ink": ["./src/features/ink/index.ts"],
       "platejs/ink/react": ["./src/react/features/ink/index.ts"],
       "platejs/interchange": ["./src/interchange/index.ts"],
+      "platejs/lens": ["./src/vnext/lens/index.ts"],
       "platejs/lint": ["./src/features/lint/index.ts"],
       "platejs/lock": ["./src/features/lock/index.ts"],
       "platejs/lock/react": ["./src/react/features/lock/index.ts"],

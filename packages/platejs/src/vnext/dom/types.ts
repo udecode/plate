@@ -123,6 +123,7 @@ export interface MountedBlockSlotView {
     resolveKey?: (node: Descendant) => NodeKey
   ) => void;
   readonly unpinBlock?: (index: number, reason: SlotPinReason) => void;
+  readonly updateBlockHeight?: (index: number, node: Descendant) => void;
 }
 
 export interface MountEditorOptions {
@@ -143,6 +144,7 @@ export interface MountEditorOptions {
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
   readonly spellCheck?: boolean;
+  readonly viewportHeightPx?: number;
   readonly virtualize?: boolean;
   readonly widgetHooks?: WidgetHoleHooks;
 }
@@ -158,4 +160,18 @@ export interface MountedEditorHandle {
   readonly getSelection: () => Selection | null;
   readonly scrollTo: (scrollTop: number) => void;
   readonly syncWidgets: () => void;
+  readonly updateOptions?: (
+    patch: Partial<
+      Pick<
+        MountEditorOptions,
+        | 'attributes'
+        | 'className'
+        | 'decorations'
+        | 'onSemanticClick'
+        | 'placeholder'
+        | 'readOnly'
+        | 'spellCheck'
+      >
+    >
+  ) => void;
 }

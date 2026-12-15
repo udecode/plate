@@ -632,18 +632,117 @@ export const platejsEntrypointDag = {
         peerDependencies: ['react', 'tabbable'],
       })
     ),
+    'vnext/authored': headless(
+      privateDirectory('vnext/authored', ['vnext/core', 'vnext/sync'], [])
+    ),
+    'vnext/calc': headless(privateDirectory('vnext/calc', [], [])),
+    'vnext/compiler': headless(
+      privateDirectory('vnext/compiler', ['vnext/core'], [])
+    ),
     'vnext/core': headless(privateDirectory('vnext/core', [], [])),
+    'vnext/diagnostics': headless(
+      privateDirectory('vnext/diagnostics', ['vnext/core'], [])
+    ),
+    'vnext/diff': headless(privateDirectory('vnext/diff', ['vnext/core'], [])),
+    'vnext/docx': headless(
+      privateDirectory(
+        'vnext/docx',
+        ['vnext/core', 'vnext/features/table', 'vnext/html'],
+        []
+      )
+    ),
     'vnext/dom': headless(privateDirectory('vnext/dom', ['vnext/core'], [])),
+    'vnext/features/ai': headless(
+      privateDirectory(
+        'vnext/features/ai',
+        ['vnext/core', 'vnext/features/table', 'vnext/markdown'],
+        []
+      )
+    ),
+    'vnext/features/basic': headless(
+      privateDirectory(
+        'vnext/features/basic',
+        ['vnext/core', 'vnext/interchange'],
+        []
+      )
+    ),
+    'vnext/features/board': headless(
+      privateDirectory(
+        'vnext/features/board',
+        ['vnext/core', 'vnext/spatial'],
+        []
+      )
+    ),
+    'vnext/features/comments': headless(
+      privateDirectory('vnext/features/comments', ['vnext/core'], [])
+    ),
+    'vnext/features/database': headless(
+      privateDirectory('vnext/features/database', ['vnext/core'], [])
+    ),
+    'vnext/features/dnd': headless(
+      privateDirectory('vnext/features/dnd', ['vnext/core'], [])
+    ),
+    'vnext/features/ink': headless(
+      privateDirectory('vnext/features/ink', ['vnext/core'], [])
+    ),
+    'vnext/features/lock': headless(
+      privateDirectory('vnext/features/lock', ['vnext/core'], [])
+    ),
+    'vnext/features/math': headless(
+      privateDirectory('vnext/features/math', ['vnext/core'], [])
+    ),
+    'vnext/features/table': headless(
+      privateDirectory('vnext/features/table', ['vnext/core'], [])
+    ),
     'vnext/history': headless(
       privateDirectory('vnext/history', ['vnext/core'], [])
+    ),
+    'vnext/html': headless(
+      privateDirectory('vnext/html', ['vnext/core', 'vnext/interchange'], [])
+    ),
+    'vnext/interchange': headless(
+      privateDirectory('vnext/interchange', ['vnext/core'], [])
+    ),
+    'vnext/lens': headless(privateDirectory('vnext/lens', ['vnext/core'], [])),
+    'vnext/markdown': headless(
+      privateDirectory(
+        'vnext/markdown',
+        ['vnext/core', 'vnext/interchange'],
+        []
+      )
+    ),
+    'vnext/migrations': headless(
+      privateDirectory('vnext/migrations', ['vnext/core'], [])
+    ),
+    'vnext/outline': headless(
+      privateDirectory('vnext/outline', ['vnext/core'], [])
+    ),
+    'vnext/pagination': headless(
+      privateDirectory('vnext/pagination', ['vnext/core'], [])
     ),
     'vnext/react': client(
       privateDirectory('vnext/react', ['vnext/core', 'vnext/dom'], [], {
         peerDependencies: ['react', 'react-dom'],
       })
     ),
+    'vnext/search': headless(
+      privateDirectory('vnext/search', ['vnext/core'], [])
+    ),
+    'vnext/spatial': headless(privateDirectory('vnext/spatial', [], [])),
     'vnext/static': headless(
       privateDirectory('vnext/static', ['vnext/core'], [])
+    ),
+    'vnext/sync': headless(
+      privateDirectory('vnext/sync', ['vnext/core', 'vnext/history'], [])
+    ),
+    'vnext/template': headless(
+      privateDirectory('vnext/template', ['vnext/core'], [])
+    ),
+    'vnext/timeline': headless(
+      privateDirectory('vnext/timeline', ['vnext/core'], [])
+    ),
+    'vnext/workspace': headless(
+      privateDirectory('vnext/workspace', ['vnext/authored', 'vnext/core'], [])
     ),
   },
   fallbackEntrypoint: 'core',
@@ -685,11 +784,40 @@ export const platejsEntrypointDag = {
     root: ['root', 'root-shared'],
     static: ['static'],
     vnext: [
+      'vnext/authored',
+      'vnext/calc',
+      'vnext/compiler',
       'vnext/core',
+      'vnext/diagnostics',
+      'vnext/diff',
+      'vnext/docx',
       'vnext/dom',
+      'vnext/features/ai',
+      'vnext/features/basic',
+      'vnext/features/board',
+      'vnext/features/comments',
+      'vnext/features/database',
+      'vnext/features/dnd',
+      'vnext/features/ink',
+      'vnext/features/lock',
+      'vnext/features/math',
+      'vnext/features/table',
       'vnext/history',
+      'vnext/html',
+      'vnext/interchange',
+      'vnext/lens',
+      'vnext/markdown',
+      'vnext/migrations',
+      'vnext/outline',
+      'vnext/pagination',
       'vnext/react',
+      'vnext/search',
+      'vnext/spatial',
       'vnext/static',
+      'vnext/sync',
+      'vnext/template',
+      'vnext/timeline',
+      'vnext/workspace',
     ],
     ...singletonPartitions([
       ...Object.keys(rootFeatureDependencies).map((name) => `standard/${name}`),

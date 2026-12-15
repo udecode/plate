@@ -3,17 +3,17 @@
  * Import-DAG, No-Edge Bridge Guard & Closure Verifier for Zero-Bridge platejs vNext.
  *
  * Enforces:
- * 1. packages/platejs/package.json sets "sideEffects": false.
+ * 1. packages/platejs/package.json sets "sideEffects": false and preserves imports["#html-parser"].
  * 2. Unidirectional Layer 0 -> Layer 4 import DAG inside vNext (and final layout):
  *    - Layer 0 (core): zero DOM, zero React, zero higher-layer imports.
  *    - Layer 1 (dom): imports Layer 0 only; zero React.
  *    - Layer 2 (react, static): react imports Layers 0-1 only; static imports Layer 0 only (DOM-free & React-free).
- *    - Layer 3 (ordered capabilities): history -> sync -> authored -> workspace (+ sibling opt-in capabilities).
- *    - Layer 4 (features & codecs): imports Layers 0-3 + explicit acyclic peer public subpaths.
+ *    - Layer 3 (ordered capabilities): history -> sync -> authored -> workspace (+ sibling opt-in capabilities; no Layer 4, no React).
+ *    - Layer 4 (features & codecs): headless files cannot import React; client UI lives only in react/ or react subpaths.
  * 3. Zero-edge law during additive rollout (while packages/platejs/src/vnext exists):
- *    - NO import from vnext/* to legacy plitejs or legacy platejs outside src/vnext/*.
+ *    - NO import from vnext/* to legacy plitejs, bare platejs/platejs/*, or legacy platejs outside src/vnext/*.
  *    - NO import from legacy packages/plitejs or legacy packages/platejs/src/* into src/vnext/*.
- * 4. Real esbuild closure proof confirming zero DOM/React leakage in server/core/static/history closures.
+ * 4. Real esbuild closure proof (fails loud if esbuild cannot resolve) confirming zero DOM/React leakage.
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -34,9 +34,12 @@ const vnextRoot = resolve(
 const errors = [];
 const fail = (msg) => errors.push(msg);
 
-// 1. sideEffects: false
+// 1. sideEffects: false + #html-parser preservation
 if (pkg.sideEffects !== false) {
   fail('packages/platejs/package.json must set "sideEffects": false');
+}
+if (!pkg.imports || !pkg.imports['#html-parser']) {
+  fail('packages/platejs/package.json must preserve imports["#html-parser"]');
 }
 
 // Layer classification
@@ -66,6 +69,16 @@ function getDomain(absFile) {
   if (rel.startsWith('..')) return null;
   const first = rel.split('/')[0];
   return first ?? null;
+}
+
+function isReactAllowedFile(absFile, domain) {
+  if (LAYER_2_REACT.has(domain)) return true;
+  const rel = relative(vnextRoot, absFile);
+  return (
+    rel.includes('/react/') ||
+    rel.endsWith('/react.ts') ||
+    rel.endsWith('/react.tsx')
+  );
 }
 
 function walkTsFiles(dir, out = []) {
@@ -131,6 +144,7 @@ function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
     }
     return;
   }
+
   const fromOrderIdx = LAYER_3_ORDERED.indexOf(fromDomain);
   if (fromOrderIdx !== -1) {
     const toOrderIdx = LAYER_3_ORDERED.indexOf(toDomain);
@@ -150,6 +164,20 @@ function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
         `[DAG Layer 3] ${relative(CWD, fromFile)} cannot import Layer 4 feature "${toDomain}" ("${spec}")`
       );
     }
+    return;
+  }
+
+  if (LAYER_3_SIBLINGS.has(fromDomain)) {
+    const allowed =
+      LAYER_0.has(toDomain) ||
+      LAYER_1.has(toDomain) ||
+      LAYER_3_ORDERED.includes(toDomain) ||
+      LAYER_3_SIBLINGS.has(toDomain);
+    if (!allowed) {
+      fail(
+        `[DAG Layer 3 sibling] ${relative(CWD, fromFile)} ("${fromDomain}") cannot import "${toDomain}" ("${spec}")`
+      );
+    }
   }
 }
 
@@ -166,17 +194,21 @@ for (const file of vnextFiles) {
   const relFile = relative(CWD, file);
 
   for (const spec of specs) {
-    // Hard no-edge rule: NEVER import plitejs from vNext!
+    // Hard no-edge rule: NEVER import plitejs or bare platejs/* from vNext!
     if (spec === 'plitejs' || spec.startsWith('plitejs/')) {
       fail(`[No-Edge] ${relFile} imports forbidden legacy package "${spec}"`);
       continue;
     }
+    if (spec === 'platejs' || spec.startsWith('platejs/')) {
+      fail(
+        `[No-Edge] ${relFile} imports bare package specifier "${spec}" instead of local layer DAG`
+      );
+      continue;
+    }
 
-    // Layer 0 / Layer 1 / Layer 2 static React prohibition
+    // Headless React prohibition across Layers 0, 1, 2 static, 3, and headless Layer 4
     if (
-      (LAYER_0.has(domain) ||
-        LAYER_1.has(domain) ||
-        LAYER_2_STATIC.has(domain)) &&
+      !isReactAllowedFile(file, domain) &&
       /^(?:react|react-dom)(?:\/|$)/.test(spec)
     ) {
       fail(`[DAG React Ban] ${relFile} cannot import "${spec}"`);
@@ -186,7 +218,8 @@ for (const file of vnextFiles) {
     // Server/edge subpaths must never import react or dom
     if (
       (relFile.includes('/server/') || relFile.includes('/cloudflare/')) &&
-      (/^(?:react|react-dom)(?:\/|$)/.test(spec) || spec.includes('/dom'))
+      (/^(?:react|react-dom)(?:\/|$)/.test(spec) ||
+        /(?:^|\/)dom(?:\/|$)/.test(spec))
     ) {
       fail(`[Server Closure] ${relFile} cannot import DOM/React "${spec}"`);
       continue;
@@ -241,26 +274,38 @@ if (!isFinalLayout) {
   }
 }
 
-// 4. Real esbuild closure proof (core, static, history are 100% DOM-free and React-free)
-let esbuild = null;
-try {
-  const reqRoot = createRequire(resolve(CWD, 'package.json'));
-  const vitestReq = createRequire(
-    createRequire(resolve(CWD, 'packages/plitejs/package.json')).resolve(
-      'vitest/package.json'
-    )
-  );
-  const viteReq = createRequire(vitestReq.resolve('vite/package.json'));
-  esbuild = reqRoot(viteReq.resolve('esbuild'));
-} catch {
-  try {
-    esbuild = createRequire(resolve(CWD, 'package.json'))('esbuild');
-  } catch {
-    esbuild = null;
+// 4. Real esbuild closure proof (MUST resolve esbuild; never silently skip!)
+function resolveEsbuildStrict() {
+  const candidates = [
+    resolve(CWD, 'package.json'),
+    resolve(CWD, 'packages/platejs/package.json'),
+    resolve(CWD, 'packages/plitejs/package.json'),
+    resolve(CWD, 'benchmarks/cross-editor/fixture/package.json'),
+  ];
+  for (const cand of candidates) {
+    if (!existsSync(cand)) continue;
+    const req = createRequire(cand);
+    try {
+      return req('esbuild');
+    } catch {
+      try {
+        const vitestReq = createRequire(req.resolve('vitest/package.json'));
+        const viteReq = createRequire(vitestReq.resolve('vite/package.json'));
+        return req(viteReq.resolve('esbuild'));
+      } catch {
+        // try next
+      }
+    }
   }
+  return null;
 }
 
-if (esbuild) {
+const esbuild = resolveEsbuildStrict();
+if (!esbuild) {
+  fail(
+    '[Closure] Could not resolve esbuild; refusing to skip DOM/React closure verification'
+  );
+} else {
   const closureTargets = [
     {
       entry: resolve(vnextRoot, 'core/index.ts'),
@@ -285,6 +330,36 @@ if (esbuild) {
       forbidDom: false,
       forbidReact: true,
       name: 'dom',
+    },
+    {
+      entry: resolve(vnextRoot, 'sync/server/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'sync/server',
+    },
+    {
+      entry: resolve(vnextRoot, 'sync/cloudflare/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'sync/cloudflare',
+    },
+    {
+      entry: resolve(vnextRoot, 'sync/postgres/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'sync/postgres',
+    },
+    {
+      entry: resolve(vnextRoot, 'workspace/server/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'workspace/server',
+    },
+    {
+      entry: resolve(vnextRoot, 'html/server/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'html/server',
     },
   ];
 

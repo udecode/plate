@@ -5,33 +5,73 @@ interface CSSHighlightRegistryLike {
   set: (name: string, highlight: unknown) => void;
 }
 
+// Multi-instance highlight coordination so destroying one editor never wipes another editor's ranges.
+const GLOBAL_HIGHLIGHT_OWNERS = new Map<
+  string,
+  Map<symbol, readonly StaticRange[]>
+>();
+
+function getHighlightRegistry(): CSSHighlightRegistryLike | null {
+  const css = (
+    globalThis as { CSS?: { highlights?: CSSHighlightRegistryLike } }
+  ).CSS;
+  return css?.highlights ?? null;
+}
+
+function getHighlightCtor():
+  | (new (...ranges: StaticRange[]) => unknown)
+  | null {
+  return (
+    (globalThis as { Highlight?: new (...ranges: StaticRange[]) => unknown })
+      .Highlight ?? null
+  );
+}
+
+function flushGlobalHighlightName(name: string): void {
+  const reg = getHighlightRegistry();
+  if (!reg) return;
+  const owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+  if (!owners || owners.size === 0) {
+    GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+    reg.delete(name);
+    return;
+  }
+  const HighlightCtor = getHighlightCtor();
+  if (!HighlightCtor) return;
+  const merged: StaticRange[] = [];
+  for (const ranges of owners.values()) {
+    for (const r of ranges) merged.push(r);
+  }
+  if (merged.length === 0) {
+    GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+    reg.delete(name);
+    return;
+  }
+  reg.set(name, new HighlightCtor(...merged));
+}
+
 /**
- * Lane 1: Paint-only decorations via CSS.highlights (StaticRange) with zero
- * DOM text-node splitting and safe no-op fallback when CSS.highlights is absent.
+ * Lane 1: Paint-only decorations via CSS.highlights (StaticRange) with multi-editor
+ * ownership coordination, zero DOM text-node splitting, and safe no-op fallback.
  */
 export function createHighlightDecorationDriver(): DecorationDriver {
+  const ownerId = Symbol('platejs.vnext.highlight-owner');
   const activeNames = new Set<string>();
-
-  const getRegistry = (): CSSHighlightRegistryLike | null => {
-    const css = (
-      globalThis as { CSS?: { highlights?: CSSHighlightRegistryLike } }
-    ).CSS;
-    return css?.highlights ?? null;
-  };
 
   return {
     destroy: () => {
-      const reg = getRegistry();
-      if (reg) {
-        for (const name of activeNames) reg.delete(name);
+      for (const name of activeNames) {
+        const owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+        if (owners) {
+          owners.delete(ownerId);
+          flushGlobalHighlightName(name);
+        }
       }
       activeNames.clear();
     },
     sync: (editable, ranges, toDOMPoint) => {
-      const reg = getRegistry();
-      const HighlightCtor = (
-        globalThis as { Highlight?: new (...ranges: StaticRange[]) => unknown }
-      ).Highlight;
+      const reg = getHighlightRegistry();
+      const HighlightCtor = getHighlightCtor();
       const StaticRangeCtor = (
         globalThis as {
           StaticRange?: new (init: {
@@ -45,7 +85,6 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       ).StaticRange;
 
       if (!reg || !HighlightCtor || !StaticRangeCtor) {
-        // Fallback: keep highlight range count on attribute without splitting text nodes
         if (ranges.length > 0) {
           editable.setAttribute('data-highlight-count', String(ranges.length));
         } else {
@@ -72,12 +111,21 @@ export function createHighlightDecorationDriver(): DecorationDriver {
 
       for (const prevName of activeNames) {
         if (!byName.has(prevName)) {
-          reg.delete(prevName);
+          const owners = GLOBAL_HIGHLIGHT_OWNERS.get(prevName);
+          owners?.delete(ownerId);
+          flushGlobalHighlightName(prevName);
           activeNames.delete(prevName);
         }
       }
+
       for (const [name, list] of byName) {
-        reg.set(name, new HighlightCtor(...list));
+        let owners = GLOBAL_HIGHLIGHT_OWNERS.get(name);
+        if (!owners) {
+          owners = new Map();
+          GLOBAL_HIGHLIGHT_OWNERS.set(name, owners);
+        }
+        owners.set(ownerId, list);
+        flushGlobalHighlightName(name);
         activeNames.add(name);
       }
     },

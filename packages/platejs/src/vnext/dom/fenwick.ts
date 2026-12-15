@@ -129,14 +129,20 @@ export function estimateBlockHeight(
   lineHeightPx = 24
 ): number {
   let textLen = 0;
+  let explicitLines = 1;
   const walk = (n: Descendant) => {
-    if (isTextNode(n)) textLen += n.text.length;
-    else if (isElementNode(n)) {
+    if (isTextNode(n)) {
+      textLen += n.text.length;
+      for (let i = 0; i < n.text.length; i += 1) {
+        if (n.text.charCodeAt(i) === 10) explicitLines += 1;
+      }
+    } else if (isElementNode(n)) {
       for (const child of n.children) walk(child);
     }
   };
   walk(node);
-  const lines = Math.max(1, Math.ceil(textLen / Math.max(20, charsPerLine)));
+  const wrappedLines = Math.ceil(textLen / Math.max(20, charsPerLine));
+  const lines = Math.max(1, explicitLines, wrappedLines);
   const extra = isElementNode(node) && node.type.startsWith('h') ? 16 : 8;
   return lines * lineHeightPx + extra;
 }

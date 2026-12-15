@@ -1,27 +1,34 @@
 // Branded process-monotonic integer live identity vs persisted string NodeId.
+/** Branded process-monotonic integer identity preserved across node edits. */
 export type NodeKey = number & { readonly __nodeKey: unique symbol };
 
+/** Read-only integer index path locating a node inside a root tree. */
 export type Path = readonly number[];
 
+/** Caret location defined by a text leaf Path and UTF-16 character offset. */
 export interface Point {
   readonly offset: number;
   readonly path: Path;
 }
 
+/** Leaf node storing plain text and arbitrary mark properties. */
 export interface TextNode {
   readonly text: string;
   readonly [mark: string]: unknown;
 }
 
+/** Container node with a semantic type string and child descendants. */
 export interface ElementNode {
   readonly children: readonly Descendant[];
   readonly type: string;
   readonly [prop: string]: unknown;
 }
 
+/** Union of ElementNode and TextNode representing any document tree node. */
 export type Descendant = ElementNode | TextNode;
 
 // Persisted document value (immutable data).
+/** Immutable persisted document snapshot with children, named roots, records, and meta. */
 export interface DocumentValue {
   readonly children: readonly Descendant[];
   readonly meta?: Readonly<Record<string, unknown>>;
@@ -32,6 +39,7 @@ export interface DocumentValue {
 }
 
 // Structured selections preserved across core, DOM, React, history, and sync.
+/** Structured anchor/focus text selection optionally scoped to a named root. */
 export interface TextSelection {
   readonly anchor: Point;
   readonly focus: Point;
@@ -39,6 +47,7 @@ export interface TextSelection {
   readonly root?: string;
 }
 
+/** Structured selection containing multiple text ranges in one root. */
 export interface MultiRangeSelection {
   readonly kind: 'multi-range';
   readonly ranges: ReadonlyArray<{
@@ -48,6 +57,7 @@ export interface MultiRangeSelection {
   readonly root?: string;
 }
 
+/** Structured selection spanning a cell rectangle inside a table. */
 export interface GridSelection {
   readonly anchorCell: readonly [number, number];
   readonly focusCell: readonly [number, number];
@@ -56,12 +66,14 @@ export interface GridSelection {
   readonly tablePath: Path;
 }
 
+/** Structured selection referencing record ids within a named collection. */
 export interface RecordSelection {
   readonly collection: string;
   readonly ids: readonly string[];
   readonly kind: 'record';
 }
 
+/** Discriminated union of text, multi-range, grid, and record selections. */
 export type Selection =
   | GridSelection
   | MultiRangeSelection
@@ -69,6 +81,7 @@ export type Selection =
   | TextSelection;
 
 // Canonical invertible, multi-root, structural-intent + record Step union.
+/** Canonical invertible edit step covering text, marks, structure, roots, and records. */
 export type Step =
   | {
       readonly insert: string;
@@ -146,6 +159,7 @@ export type Step =
       readonly prev: Selection | null;
     };
 
+/** Metadata tags, origin, history save/merge flags, and author info for a commit. */
 export interface CommitMeta {
   readonly merge?: boolean;
   readonly origin?: string;
@@ -155,10 +169,12 @@ export interface CommitMeta {
   readonly [key: string]: unknown;
 }
 
+/** Commit metadata requiring an explicit origin for step replay. */
 export interface ReplayMeta extends CommitMeta {
   readonly origin: string;
 }
 
+/** Published transaction record containing before/after values, steps, and metadata. */
 export interface Commit {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
@@ -167,10 +183,12 @@ export interface Commit {
   readonly selectionAfter: Selection | null;
   readonly selectionBefore: Selection | null;
   readonly selectionChanged: boolean;
+  readonly sessionSwapped?: boolean;
   readonly steps: readonly Step[];
   readonly version: number;
 }
 
+/** Projected immutable snapshot returned by read pipelines. */
 export interface ReadView {
   readonly children: readonly Descendant[];
   readonly meta: Readonly<Record<string, unknown>>;
@@ -180,10 +198,12 @@ export interface ReadView {
   readonly storedMarks: Readonly<Record<string, unknown>> | null;
 }
 
+/** Result returned by beforeCommit hooks allowing or vetoing a commit. */
 export type CommitAdmission =
   | { readonly allow: true }
   | { readonly allow: false; readonly reason: string };
 
+/** Pending transaction payload inspected by beforeCommit and prepareCommit hooks. */
 export interface CommitDraft {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
@@ -193,11 +213,13 @@ export interface CommitDraft {
   readonly steps: readonly Step[];
 }
 
+/** Type guard returning true when a value is a TextNode. */
 export const isTextNode = (node: unknown): node is TextNode =>
   typeof node === 'object' &&
   node !== null &&
   typeof (node as TextNode).text === 'string';
 
+/** Type guard returning true when a value is an ElementNode. */
 export const isElementNode = (node: unknown): node is ElementNode =>
   typeof node === 'object' &&
   node !== null &&

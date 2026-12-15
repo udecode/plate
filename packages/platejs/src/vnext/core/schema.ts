@@ -1,7 +1,8 @@
-import { cloneValue, getNodeAt } from './clone';
-import type { Descendant, Path, Point, TextNode } from './types';
+import { cloneValue, getNodeAt, pathCompare, pathEquals } from './clone';
+import type { Descendant, Path, Point } from './types';
 import { isElementNode, isTextNode } from './types';
 
+/** Schema descriptor declaring content rules, inline, void, and allowed marks. */
 export interface NodeSchema {
   readonly content?: string;
   readonly contentRoots?: readonly string[];
@@ -12,12 +13,14 @@ export interface NodeSchema {
   readonly void?: boolean;
 }
 
+/** Compiled lookup table for inline and void node classifications. */
 export interface CompiledSchema {
   readonly isInline: (type: string) => boolean;
   readonly isVoid: (type: string) => boolean;
   readonly nodes: ReadonlyMap<string, NodeSchema>;
 }
 
+/** Compiles node schema definitions into an O(1) CompiledSchema lookup. */
 export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
   const map = new Map<string, NodeSchema>();
   for (const def of defs) {
@@ -30,65 +33,125 @@ export function compileSchema(defs: readonly NodeSchema[]): CompiledSchema {
   };
 }
 
+/** Extracted document fragment with open start and end depths for clipboard ops. */
 export interface Slice {
   readonly fragment: readonly Descendant[];
   readonly openEnd: number;
   readonly openStart: number;
 }
 
+function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
+  const cmp = pathCompare(a.path, b.path);
+  if (cmp !== 0) return cmp;
+  if (a.offset < b.offset) return -1;
+  if (a.offset > b.offset) return 1;
+  return 0;
+}
+
+function sliceNodesRange(
+  nodes: readonly Descendant[],
+  prefix: Path,
+  from: Point,
+  to: Point
+): Descendant[] {
+  const depth = prefix.length;
+  const startIdx = from.path[depth];
+  const endIdx = to.path[depth];
+  if (startIdx === undefined || endIdx === undefined) return [];
+
+  const out: Descendant[] = [];
+  const lo = Math.max(0, startIdx);
+  const hi = Math.min(nodes.length - 1, endIdx);
+
+  for (let i = lo; i <= hi; i += 1) {
+    const node = nodes[i];
+    const curPath = [...prefix, i];
+    const isStart = i === startIdx;
+    const isEnd = i === endIdx;
+
+    if (isTextNode(node)) {
+      const startOff =
+        isStart && pathEquals(curPath, from.path) ? from.offset : 0;
+      const endOff =
+        isEnd && pathEquals(curPath, to.path) ? to.offset : node.text.length;
+      out.push({
+        ...cloneValue(node),
+        text: node.text.slice(startOff, endOff),
+      });
+      continue;
+    }
+
+    if (!isStart && !isEnd) {
+      out.push(cloneValue(node));
+      continue;
+    }
+
+    // Recursively slice start/end boundary elements
+    const subFrom: Point = isStart
+      ? from
+      : { offset: 0, path: [...curPath, 0] };
+    const lastChildIdx = Math.max(0, node.children.length - 1);
+    const lastChild = node.children[lastChildIdx];
+    const subTo: Point = isEnd
+      ? to
+      : {
+          offset:
+            lastChild && isTextNode(lastChild) ? lastChild.text.length : 0,
+          path: [...curPath, lastChildIdx],
+        };
+
+    const slicedChildren = sliceNodesRange(
+      node.children,
+      curPath,
+      subFrom,
+      subTo
+    );
+    out.push({
+      ...cloneValue(node),
+      children: slicedChildren.length > 0 ? slicedChildren : [{ text: '' }],
+    });
+  }
+
+  return out;
+}
+
+/** Extracts a normalized document Slice between two document points. */
 export function extractSlice(
   children: readonly Descendant[],
   start: Point,
   end: Point
 ): Slice {
-  const startBlock = start.path[0] ?? 0;
-  const endBlock = end.path[0] ?? startBlock;
-  if (startBlock === endBlock) {
-    const leaf = getNodeAt(children, start.path);
+  const [from, to] =
+    comparePoints(start, end) <= 0 ? [start, end] : [end, start];
+
+  // Single-leaf fast lane
+  if (pathEquals(from.path, to.path)) {
+    const leaf = getNodeAt(children, from.path);
     if (leaf && isTextNode(leaf)) {
-      const from = Math.min(start.offset, end.offset);
-      const to = Math.max(start.offset, end.offset);
       return {
-        fragment: [{ ...leaf, text: leaf.text.slice(from, to) }],
+        fragment: [
+          {
+            ...cloneValue(leaf),
+            text: leaf.text.slice(from.offset, to.offset),
+          },
+        ],
         openEnd: 0,
         openStart: 0,
       };
     }
   }
-  const blocks: Descendant[] = [];
-  for (let i = startBlock; i <= endBlock && i < children.length; i += 1) {
-    const block = cloneValue(children[i]);
-    if (isElementNode(block) && block.children.length > 0) {
-      if (i === startBlock) {
-        const first = block.children[0];
-        if (isTextNode(first)) {
-          (block.children as TextNode[])[0] = {
-            ...first,
-            text: first.text.slice(start.offset),
-          };
-        }
-      }
-      if (i === endBlock) {
-        const lastIdx = block.children.length - 1;
-        const last = block.children[lastIdx];
-        if (isTextNode(last)) {
-          (block.children as TextNode[])[lastIdx] = {
-            ...last,
-            text: last.text.slice(0, end.offset),
-          };
-        }
-      }
-    }
-    blocks.push(block);
-  }
+
+  const fragment = sliceNodesRange(children, [], from, to);
+  const crossBlock = from.path[0] !== to.path[0];
   return {
-    fragment: blocks,
-    openEnd: blocks.length > 1 ? 1 : 0,
-    openStart: blocks.length > 1 ? 1 : 0,
+    fragment,
+    openEnd: crossBlock ? 1 : 0,
+    openStart: crossBlock ? 1 : 0,
   };
 }
 
 // Ensures every element has at least one child leaf and inline/void invariants hold.
+/** Ensures elements maintain non-empty leaves and inline boundary text nodes. */
 export function normalizeChildren(
   children: readonly Descendant[],
   schema?: CompiledSchema
@@ -137,6 +200,7 @@ export function normalizeChildren(
   return out;
 }
 
+/** Clamps a descendant path to the first child leaf of an enclosing void node. */
 export function clampPathToVoid(
   children: readonly Descendant[],
   path: Path,

@@ -4,6 +4,7 @@ import type { CapabilitySlot, CodecEntry } from './ports';
 import { compileSchema, type CompiledSchema, type NodeSchema } from './schema';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
 
+/** Reactive key-value store backing per-plugin client state. */
 export interface StateStore<TState extends Record<string, unknown>> {
   readonly get: <K extends keyof TState>(key: K) => TState[K];
   readonly set: <K extends keyof TState>(key: K, value: TState[K]) => void;
@@ -11,6 +12,7 @@ export interface StateStore<TState extends Record<string, unknown>> {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
+/** Creates an observable reactive state store initialized from a value. */
 export function createStateStore<TState extends Record<string, unknown>>(
   initial: TState
 ): StateStore<TState> {
@@ -33,6 +35,7 @@ export function createStateStore<TState extends Record<string, unknown>>(
   };
 }
 
+/** HTML tag, attribute, void, and widget metadata returned by element specs. */
 export interface DOMElementSpecHint {
   readonly attrs?: Readonly<Record<string, string | undefined>>;
   readonly className?: string;
@@ -42,6 +45,7 @@ export interface DOMElementSpecHint {
   readonly widget?: boolean;
 }
 
+/** Tag wrapper and attribute hints returned by custom leaf specs. */
 export interface DOMLeafSpecHint {
   readonly attrs?: Readonly<Record<string, string | undefined>>;
   readonly className?: string;
@@ -57,6 +61,7 @@ export interface DOMLeafSpecHint {
   >;
 }
 
+/** DOM rendering and click hooks declared on a plugin. */
 export interface PluginDOMConfig {
   readonly element?: (element: ElementNode, path: Path) => DOMElementSpecHint;
   readonly leaf?: (
@@ -67,19 +72,21 @@ export interface PluginDOMConfig {
   readonly onClick?: (
     event: unknown,
     element: ElementNode,
-    editor: unknown
+    editor: Editor
   ) => void;
 }
 
+/** Regex-triggered text input rule executed after text insertion. */
 export interface PluginInputRule {
   readonly match: RegExp;
   readonly run: (
-    editor: unknown,
+    editor: Editor,
     match: RegExpMatchArray,
     point: Point
   ) => boolean | void;
 }
 
+/** Highlight or semantic-span decoration range produced by a plugin. */
 export interface PluginDecorationRange {
   readonly anchor: Point;
   readonly attrs?: Readonly<Record<string, string>>;
@@ -89,15 +96,22 @@ export interface PluginDecorationRange {
   readonly kind: 'highlight' | 'semantic-span';
 }
 
+/** Typed runtime context passed to plugin commands, APIs, and shortcuts. */
 export interface PluginContext<
   TOptions,
   TState extends Record<string, unknown>,
 > {
-  readonly editor: unknown;
+  readonly editor: Editor;
   readonly options: TOptions;
   readonly state: StateStore<TState>;
 }
 
+/** Static capability list or options-derived capability factory on a plugin. */
+export type PluginCapabilitiesInput<TOptions> =
+  | ((options: TOptions) => ReadonlyArray<CapabilitySlot<any, any>>)
+  | ReadonlyArray<CapabilitySlot<any, any>>;
+
+/** Declarative plugin specification passed to definePlugin. */
 export interface PluginSpec<
   TKey extends string,
   TOptions = Record<string, never>,
@@ -111,7 +125,7 @@ export interface PluginSpec<
 > {
   readonly __nodeType?: TNode;
   readonly api?: (ctx: PluginContext<TOptions, TState>) => TApi;
-  readonly capabilities?: ReadonlyArray<CapabilitySlot<any, any>>;
+  readonly capabilities?: PluginCapabilitiesInput<TOptions>;
   readonly commands?: (ctx: PluginContext<TOptions, TState>) => TCommands;
   readonly decorate?: (
     node: Descendant,
@@ -137,6 +151,7 @@ export interface PluginSpec<
   readonly stateFields?: () => TState;
 }
 
+/** Resolved per-editor options, commands, API, and state store for a plugin. */
 export interface PluginHandleAccess<
   TOptions,
   TCommands extends Record<string, (...args: any[]) => any>,
@@ -149,6 +164,7 @@ export interface PluginHandleAccess<
   readonly state: StateStore<TState>;
 }
 
+/** Plugin handle paired with explicit option overrides from handle.configure. */
 export interface ConfiguredPlugin<THandle extends AnyPluginHandle> {
   readonly __configured: true;
   readonly handle: THandle;
@@ -156,6 +172,7 @@ export interface ConfiguredPlugin<THandle extends AnyPluginHandle> {
 }
 
 // Nominal O(1) PluginHandle: carries its own generic types without intersecting across a kit.
+/** O(1) nominal handle carrying a plugin key, options, commands, API, and state. */
 export interface PluginHandle<
   TKey extends string,
   TOptions,
@@ -172,15 +189,35 @@ export interface PluginHandle<
   >;
   readonly defaultOptions: TOptions;
   readonly extend: <
-    TExtOptions = TOptions,
-    TExtCommands extends Record<string, (...args: any[]) => any> = TCommands,
-    TExtApi extends Record<string, unknown> = TApi,
-    TExtState extends Record<string, unknown> = TState,
+    TExtOptions = Record<string, never>,
+    TExtCommands extends Record<string, (...args: any[]) => any> = Record<
+      string,
+      never
+    >,
+    TExtApi extends Record<string, unknown> = Record<string, never>,
+    TExtState extends Record<string, unknown> = Record<string, never>,
   >(
     ext: Partial<
-      PluginSpec<TKey, TExtOptions, TNode, TExtCommands, TExtApi, TExtState>
+      Omit<
+        PluginSpec<
+          TKey,
+          TOptions & TExtOptions,
+          TNode,
+          TExtCommands,
+          TExtApi,
+          TState & TExtState
+        >,
+        'key'
+      >
     >
-  ) => PluginHandle<TKey, TExtOptions, TNode, TExtCommands, TExtApi, TExtState>;
+  ) => PluginHandle<
+    TKey,
+    TOptions & TExtOptions,
+    TNode,
+    TCommands & TExtCommands,
+    TApi & TExtApi,
+    TState & TExtState
+  >;
   readonly key: TKey;
   readonly of: (
     editor: Editor
@@ -188,9 +225,12 @@ export interface PluginHandle<
   readonly spec: PluginSpec<TKey, TOptions, TNode, TCommands, TApi, TState>;
 }
 
+/** Erased nominal PluginHandle type for heterogeneous plugin arrays. */
 export type AnyPluginHandle = PluginHandle<any, any, any, any, any, any>;
+/** Union of a plugin handle or a configured plugin entry accepted by createKit. */
 export type AnyPlugin = AnyPluginHandle | ConfiguredPlugin<any>;
 
+/** Type guard checking whether a plugin entry was created via .configure. */
 export function isConfiguredPlugin(
   plugin: AnyPlugin
 ): plugin is ConfiguredPlugin<any> {
@@ -201,6 +241,15 @@ export function isConfiguredPlugin(
   );
 }
 
+function resolveCapabilities<TOptions>(
+  caps: PluginCapabilitiesInput<TOptions> | undefined,
+  options: TOptions
+): ReadonlyArray<CapabilitySlot<any, any>> {
+  if (!caps) return [];
+  return typeof caps === 'function' ? caps(options) : caps;
+}
+
+/** Defines a nominal PluginHandle with typed options, commands, API, and state. */
 export function definePlugin<
   const TKey extends string,
   TOptions = Record<string, never>,
@@ -223,16 +272,133 @@ export function definePlugin<
       options,
     }),
     defaultOptions,
-    extend: (ext) =>
-      definePlugin<TKey, any, TNode, any, any, any>({
+    extend: <
+      TExtOptions = Record<string, never>,
+      TExtCommands extends Record<string, (...args: any[]) => any> = Record<
+        string,
+        never
+      >,
+      TExtApi extends Record<string, unknown> = Record<string, never>,
+      TExtState extends Record<string, unknown> = Record<string, never>,
+    >(
+      ext: Partial<
+        Omit<
+          PluginSpec<
+            TKey,
+            TOptions & TExtOptions,
+            TNode,
+            TExtCommands,
+            TExtApi,
+            TState & TExtState
+          >,
+          'key'
+        >
+      >
+    ) => {
+      type MergedOpts = TOptions & TExtOptions;
+      type MergedCmds = TCommands & TExtCommands;
+      type MergedApi = TApi & TExtApi;
+      type MergedState = TState & TExtState;
+
+      const baseCaps = spec.capabilities;
+      const extCaps = ext.capabilities;
+      const mergedCapabilities:
+        | PluginCapabilitiesInput<MergedOpts>
+        | undefined =
+        baseCaps || extCaps
+          ? (opts: MergedOpts) => [
+              ...resolveCapabilities(baseCaps, opts),
+              ...resolveCapabilities(extCaps, opts),
+            ]
+          : undefined;
+
+      const baseDecorate = spec.decorate;
+      const baseRenderStatic = spec.renderStatic;
+      const mergedSpec: PluginSpec<
+        TKey,
+        MergedOpts,
+        TNode,
+        MergedCmds,
+        MergedApi,
+        MergedState
+      > = {
         ...spec,
         ...ext,
+        api:
+          spec.api || ext.api
+            ? (ctx) => ({
+                ...(spec.api
+                  ? spec.api(ctx as unknown as PluginContext<TOptions, TState>)
+                  : ({} as TApi)),
+                ...(ext.api ? ext.api(ctx) : ({} as TExtApi)),
+              })
+            : undefined,
+        capabilities: mergedCapabilities,
+        commands:
+          spec.commands || ext.commands
+            ? (ctx) => ({
+                ...(spec.commands
+                  ? spec.commands(
+                      ctx as unknown as PluginContext<TOptions, TState>
+                    )
+                  : ({} as TCommands)),
+                ...(ext.commands ? ext.commands(ctx) : ({} as TExtCommands)),
+              })
+            : undefined,
+        decorate:
+          ext.decorate ??
+          (baseDecorate
+            ? (node, path, ctx) =>
+                baseDecorate(
+                  node,
+                  path,
+                  ctx as unknown as PluginContext<TOptions, TState>
+                )
+            : undefined),
+        dependencies:
+          spec.dependencies || ext.dependencies
+            ? [...(spec.dependencies ?? []), ...(ext.dependencies ?? [])]
+            : undefined,
+        dom: spec.dom || ext.dom ? { ...spec.dom, ...ext.dom } : undefined,
+        formats:
+          spec.formats || ext.formats
+            ? { ...spec.formats, ...ext.formats }
+            : undefined,
+        inputRules:
+          spec.inputRules || ext.inputRules
+            ? [...(spec.inputRules ?? []), ...(ext.inputRules ?? [])]
+            : undefined,
         key: spec.key,
         options: {
           ...(defaultOptions as Record<string, unknown>),
           ...((ext.options ?? {}) as Record<string, unknown>),
-        },
-      } as any),
+        } as MergedOpts,
+        renderStatic:
+          ext.renderStatic ??
+          (baseRenderStatic
+            ? (node, childrenHtml, opts) =>
+                baseRenderStatic(node, childrenHtml, opts)
+            : undefined),
+        shortcuts:
+          spec.shortcuts || ext.shortcuts
+            ? ({
+                ...spec.shortcuts,
+                ...ext.shortcuts,
+              } as Record<
+                string,
+                (ctx: PluginContext<MergedOpts, MergedState>) => boolean | void
+              >)
+            : undefined,
+        stateFields:
+          spec.stateFields || ext.stateFields
+            ? () => ({
+                ...(spec.stateFields ? spec.stateFields() : ({} as TState)),
+                ...(ext.stateFields ? ext.stateFields() : ({} as TExtState)),
+              })
+            : undefined,
+      };
+      return definePlugin(mergedSpec);
+    },
     key: spec.key,
     of: (editor) =>
       editor._resolvePlugin(spec.key, handle) as PluginHandleAccess<
@@ -247,12 +413,14 @@ export function definePlugin<
   return handle;
 }
 
+/** Resolved plugin handle and merged options stored inside a CompiledKit. */
 export interface CompiledPluginEntry {
   readonly handle: AnyPluginHandle;
   readonly key: string;
   readonly options: Record<string, unknown>;
 }
 
+/** Pre-compiled immutable plugin registry shared across editor instances. */
 export interface CompiledKit {
   readonly capabilities: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly codecs: ReadonlyMap<string, ReadonlyMap<string, CodecEntry>>;
@@ -291,19 +459,17 @@ function collectPlugins(
   for (const raw of inputs) {
     const handle = isConfiguredPlugin(raw) ? raw.handle : raw;
     const { key } = handle;
-    const mergedOptions = isConfiguredPlugin(raw)
-      ? {
-          ...(handle.defaultOptions as Record<string, unknown>),
-          ...(raw.options as Record<string, unknown>),
-        }
-      : { ...(handle.defaultOptions as Record<string, unknown>) };
+    const overrideOptions = isConfiguredPlugin(raw)
+      ? (raw.options as Record<string, unknown>)
+      : null;
 
     const existing = seen.get(key);
     if (existing) {
-      if (isConfiguredPlugin(raw)) {
+      if (overrideOptions) {
+        // Merge only explicit override options so earlier .configure() keys are never clobbered by defaults.
         seen.set(key, {
           ...existing,
-          options: { ...existing.options, ...mergedOptions },
+          options: { ...existing.options, ...overrideOptions },
         });
       }
       continue;
@@ -314,6 +480,11 @@ function collectPlugins(
     if (handle.spec.dependencies?.length) {
       collectPlugins(handle.spec.dependencies, seen, visiting, ordered);
     }
+
+    const mergedOptions = {
+      ...(handle.defaultOptions as Record<string, unknown>),
+      ...overrideOptions,
+    };
 
     const entry: CompiledPluginEntry = {
       handle,
@@ -327,12 +498,12 @@ function collectPlugins(
 }
 
 // Compiled ONCE at module scope; O(P) flat compilation with zero per-editor work.
+/** Compiles a plugin list into a flat, reusable CompiledKit. */
 export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
   const seen = new Map<string, CompiledPluginEntry>();
   const ordered: CompiledPluginEntry[] = [];
   collectPlugins(plugins, seen, new Set(), ordered);
 
-  // Sync updated option overrides back into ordered array
   const pluginsOrdered = ordered.map((e) => seen.get(e.key) ?? e);
 
   const schemaDefs: NodeSchema[] = [];
@@ -370,7 +541,8 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
       schemaDefs.push({ ...spec.node, type: nodeType });
     }
     if (spec.capabilities) {
-      for (const cap of spec.capabilities) {
+      const caps = resolveCapabilities(spec.capabilities, entry.options);
+      for (const cap of caps) {
         if (!seenCaps.has(cap.id)) {
           seenCaps.add(cap.id);
           capabilities.push(cap);

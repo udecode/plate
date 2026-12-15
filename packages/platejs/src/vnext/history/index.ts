@@ -2,11 +2,11 @@ import {
   type CapabilitySlot,
   type Commit,
   definePlugin,
-  type Editor,
   HistoryReplayPort,
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   invertSteps,
+  pathEquals,
   type Selection,
   type Step,
 } from '../core';
@@ -31,11 +31,11 @@ interface HistoryEntry {
 }
 
 export interface HistoryState {
-  readonly mergeWindowMs: number;
   readonly maxDepth: number;
+  readonly mergeWindowMs: number;
+  pendingEffects: RecordedEffect[];
   readonly redoStack: HistoryEntry[];
   readonly undoStack: HistoryEntry[];
-  pendingEffects: RecordedEffect[];
 }
 
 export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
@@ -99,18 +99,28 @@ export function createHistoryCapability(
         redo: () => {
           const entry = state.redoStack.pop();
           if (!entry) return false;
-          const ok = replay(entry, false);
-          if (ok) state.undoStack.push(entry);
-          else state.redoStack.push(entry);
-          return ok;
+          try {
+            const ok = replay(entry, false);
+            if (ok) state.undoStack.push(entry);
+            else state.redoStack.push(entry);
+            return ok;
+          } catch {
+            state.redoStack.push(entry);
+            return false;
+          }
         },
         undo: () => {
           const entry = state.undoStack.pop();
           if (!entry) return false;
-          const ok = replay(entry, true);
-          if (ok) state.redoStack.push(entry);
-          else state.undoStack.push(entry);
-          return ok;
+          try {
+            const ok = replay(entry, true);
+            if (ok) state.redoStack.push(entry);
+            else state.undoStack.push(entry);
+            return ok;
+          } catch {
+            state.undoStack.push(entry);
+            return false;
+          }
         },
       };
 
@@ -118,31 +128,47 @@ export function createHistoryCapability(
 
       return {
         api,
+        onAbort: () => {
+          state.pendingEffects.length = 0;
+        },
         onCommit: (commit: Commit) => {
-          if (commit.meta.save === false) return;
           if (
+            commit.meta.save === false ||
             commit.meta.origin === 'history:undo' ||
-            commit.meta.origin === 'history:redo'
+            commit.meta.origin === 'history:redo' ||
+            commit.meta.origin === 'sync:remote' ||
+            commit.meta.origin === 'session:swap'
           ) {
+            state.pendingEffects.length = 0;
             return;
           }
           const docSteps = commit.steps.filter(
             (s) => s.kind !== 'setSelection'
           );
-          if (docSteps.length === 0) return;
+          if (docSteps.length === 0) {
+            state.pendingEffects.length = 0;
+            return;
+          }
 
           const now = Date.now();
           const effects = state.pendingEffects.splice(0);
           const prev = state.undoStack.at(-1);
+          const curStep = docSteps[0];
+          const prevLast = prev?.steps.at(-1);
           const canMerge =
             commit.meta.merge === true &&
             prev !== undefined &&
             now - prev.timestamp <= state.mergeWindowMs &&
             docSteps.length === 1 &&
-            docSteps[0].kind === 'spliceText';
+            curStep.kind === 'spliceText' &&
+            prev.steps.length > 0 &&
+            prev.steps.every((s) => s.kind === 'spliceText') &&
+            prevLast?.kind === 'spliceText' &&
+            prevLast.root === curStep.root &&
+            pathEquals(prevLast.path, curStep.path);
 
           if (canMerge && prev) {
-            prev.steps.push(...docSteps);
+            prev.steps.push(curStep);
             prev.effects.push(...effects);
             (prev as { selectionAfter: Selection | null }).selectionAfter =
               commit.selectionAfter;
@@ -177,8 +203,7 @@ export function createHistoryCapability(
 
 export const HistoryPlugin = definePlugin({
   api: ({ editor }) => {
-    const ed = editor as Editor;
-    const getPort = () => ed.getPort(HistoryReplayPort);
+    const getPort = () => editor.getPort(HistoryReplayPort);
     return {
       canRedo: () => getPort()?.canRedo() ?? false,
       canUndo: () => getPort()?.canUndo() ?? false,
@@ -190,14 +215,11 @@ export const HistoryPlugin = definePlugin({
       },
     };
   },
-  capabilities: [createHistoryCapability()],
-  commands: ({ editor }) => {
-    const ed = editor as Editor;
-    return {
-      redo: () => ed.getPort(HistoryReplayPort)?.redo() ?? false,
-      undo: () => ed.getPort(HistoryReplayPort)?.undo() ?? false,
-    };
-  },
+  capabilities: (options) => [createHistoryCapability(options)],
+  commands: ({ editor }) => ({
+    redo: () => editor.getPort(HistoryReplayPort)?.redo() ?? false,
+    undo: () => editor.getPort(HistoryReplayPort)?.undo() ?? false,
+  }),
   key: 'history',
   options: {
     maxDepth: 200,
@@ -205,10 +227,8 @@ export const HistoryPlugin = definePlugin({
   },
   shortcuts: {
     'Mod+Shift+z': ({ editor }) =>
-      (editor as Editor).getPort(HistoryReplayPort)?.redo() ?? false,
-    'Mod+y': ({ editor }) =>
-      (editor as Editor).getPort(HistoryReplayPort)?.redo() ?? false,
-    'Mod+z': ({ editor }) =>
-      (editor as Editor).getPort(HistoryReplayPort)?.undo() ?? false,
+      editor.getPort(HistoryReplayPort)?.redo() ?? false,
+    'Mod+y': ({ editor }) => editor.getPort(HistoryReplayPort)?.redo() ?? false,
+    'Mod+z': ({ editor }) => editor.getPort(HistoryReplayPort)?.undo() ?? false,
   },
 });

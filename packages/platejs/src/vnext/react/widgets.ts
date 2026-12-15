@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 
 import type {
   AnyPluginHandle,
+  CompiledKit,
   Editor,
   ElementNode,
   NodeKey,
@@ -22,11 +23,11 @@ export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
 }
 
 const WIDGET_REGISTRY = new WeakMap<AnyPluginHandle, BoundWidgetConfig<any>>();
-const WIDGET_BY_TYPE = new Map<string, BoundWidgetConfig<any>>();
 
 /**
  * Binds a React.memo widget component onto a headless PluginHandle (Layer 4 `/react`).
- * Keeps headless plugin descriptors 100% React-free.
+ * Scoped strictly per PluginHandle (never leaks across independent editors/kits)
+ * and wires optional `renderStatic` onto the returned plugin handle for `platejs/static`.
  */
 export function bindWidget<THandle extends AnyPluginHandle>(
   handle: THandle,
@@ -39,10 +40,20 @@ export function bindWidget<THandle extends AnyPluginHandle>(
     component,
     renderStatic: options?.renderStatic,
   };
-  WIDGET_REGISTRY.set(handle, cfg);
-  const nodeType = handle.spec.node?.type ?? handle.key;
-  WIDGET_BY_TYPE.set(nodeType, cfg);
-  return handle;
+  const staticRenderer = options?.renderStatic;
+  const boundHandle = (
+    staticRenderer
+      ? handle.extend({
+          renderStatic: (node, childrenHtml) =>
+            staticRenderer(node as ElementNode, childrenHtml),
+        })
+      : handle
+  ) as THandle;
+  WIDGET_REGISTRY.set(boundHandle, cfg);
+  if (boundHandle !== handle) {
+    WIDGET_REGISTRY.set(handle, cfg);
+  }
+  return boundHandle;
 }
 
 export function getBoundWidget(
@@ -51,8 +62,15 @@ export function getBoundWidget(
   return WIDGET_REGISTRY.get(handle);
 }
 
-export function getBoundWidgetByType(
+export function resolveBoundWidgetInKit(
+  kit: CompiledKit,
   nodeType: string
 ): BoundWidgetConfig<any> | undefined {
-  return WIDGET_BY_TYPE.get(nodeType);
+  for (const entry of kit.pluginsOrdered) {
+    const type = entry.handle.spec.node?.type ?? entry.handle.key;
+    if (type !== nodeType) continue;
+    const bound = WIDGET_REGISTRY.get(entry.handle);
+    if (bound) return bound;
+  }
+  return undefined;
 }
