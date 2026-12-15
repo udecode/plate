@@ -599,7 +599,7 @@ export function AccountOrgSeatsSection({
     <section
       className={cn(
         'rounded-xl border bg-card p-5',
-        !githubUsername && entitlement.unlimitedOrgDevs && 'max-lg:order-first'
+        !githubUsername && entitlement.unlimitedOrgDevs && 'order-first'
       )}
       id="seats"
     >

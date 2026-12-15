@@ -244,12 +244,12 @@ export function CommandBar({
       )}
     >
       <code
-        className="min-w-0 flex-1 overflow-x-auto px-3 py-1.5 font-mono text-xs whitespace-pre [scrollbar-width:none]"
+        className="min-w-0 flex-1 overflow-x-auto px-3 py-1.5 font-mono text-xs break-all whitespace-normal [scrollbar-width:none] sm:break-normal sm:whitespace-pre"
         title={command}
       >
         {command}
       </code>
-      <div className="shrink-0 border-l px-1">
+      <div className="flex shrink-0 items-center self-stretch border-l px-1">
         <CopyButton
           className="text-muted-foreground"
           copiedLabel={copiedLabel}
@@ -306,7 +306,7 @@ function CatalogRow({
               )}
             />
           )}
-          <code className="truncate font-mono text-[13px] sm:w-[248px] sm:shrink-0">
+          <code className="truncate font-mono text-[13px] sm:w-72 sm:shrink-0">
             {item.label}
           </code>
           <span className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground sm:block">

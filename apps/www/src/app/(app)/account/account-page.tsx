@@ -645,7 +645,7 @@ function AccountPageContent({
 
             {entitlement.hasProBlueprints ? (
               <>
-                <div className="grid grid-cols-1 items-start gap-3.5 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+                <div className="flex flex-col gap-4">
                   <AccountApiKeysSection
                     account={account}
                     isCreatingKey={isCreatingKey}
