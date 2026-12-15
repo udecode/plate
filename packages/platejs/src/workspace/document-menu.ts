@@ -23,7 +23,7 @@ export type WorkspaceMenuActionSpec<
   checked?: WorkspaceMenuCondition<TContext>;
   destructive?: boolean;
   disabled?: WorkspaceMenuCondition<TContext>;
-  icon?: ((context: TContext) => TIcon | undefined) | TIcon;
+  icon?: TIcon;
   id: string;
   keywords?: readonly string[];
   label: ((context: TContext) => string) | string;
@@ -170,10 +170,6 @@ export const resolveWorkspaceMenuActions = <
       spec.switchChecked,
       context
     );
-    const icon =
-      typeof spec.icon === 'function'
-        ? (spec.icon as (ctx: TContext) => TIcon | undefined)(context)
-        : spec.icon;
     const label =
       typeof spec.label === 'function' ? spec.label(context) : spec.label;
     const shortcut =
@@ -189,7 +185,7 @@ export const resolveWorkspaceMenuActions = <
       ...(checked !== undefined ? { checked } : {}),
       ...(spec.destructive ? { destructive: true } : {}),
       ...(disabled ? { disabled: true } : {}),
-      ...(icon !== undefined ? { icon } : {}),
+      ...(spec.icon !== undefined ? { icon: spec.icon } : {}),
       ...(spec.keywords ? { keywords: spec.keywords } : {}),
       ...(spec.leavesEditor ? { leavesEditor: true } : {}),
       ...(spec.mobileOnly ? { mobileOnly: true } : {}),
