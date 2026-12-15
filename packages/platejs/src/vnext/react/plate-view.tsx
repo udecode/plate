@@ -16,7 +16,6 @@ import {
   type ElementNode,
   isElementNode,
   type NodeKey,
-  renderNodeToHtml,
   sanitizeHtmlFragment,
 } from '../core';
 import {
@@ -25,6 +24,7 @@ import {
   mountEditor,
   type MountedEditorHandle,
   type MountEditorOptions,
+  renderNodesBatchHtml,
   type WidgetHoleInfo,
 } from '../dom';
 import { useEditor } from './context';
@@ -151,6 +151,21 @@ function compileWidgetMap(
   return merged;
 }
 
+function shallowEqualWidgets(
+  a: PlateViewProps['widgets'],
+  b: PlateViewProps['widgets']
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
 function renderInitialEditableHtml(
   editor: Editor,
   root: string | undefined,
@@ -164,44 +179,29 @@ function renderInitialEditableHtml(
     widgetMap.size > 0 ? new Set(widgetMap.keys()) : undefined;
   const resolveKey = (n: Descendant) =>
     editor.read.key(n, root) ?? (0 as NodeKey);
-  const renderWidgetStatic =
+  const widgetHooks =
     widgetMap.size > 0
-      ? (el: ElementNode, childrenHtml: string) => {
-          const cfg = widgetMap.get(el.type);
-          if (!cfg || cfg.eager || !cfg.renderStatic) return undefined;
-          return cfg.renderStatic(el, childrenHtml);
+      ? {
+          hasWidgets: () => true,
+          renderWidgetStatic: (el: ElementNode, childrenHtml: string) => {
+            const cfg = widgetMap.get(el.type);
+            if (!cfg || cfg.eager || !cfg.renderStatic) return undefined;
+            return cfg.renderStatic(el, childrenHtml);
+          },
+          widgetTypes: () => widgetTypes,
         }
       : undefined;
-
-  const parts = new Array<string>(children.length);
-  const sharedPath: number[] = [0];
-  const hasCustom = Boolean(
-    domSpec?.element ||
-    domSpec?.leaf ||
-    editor.kit.domElementSpecs.size > 0 ||
-    editor.kit.domLeafSpecs.length > 0
-  );
-  const renderOpts = {
-    domSpec,
-    includeEditorAttrs: true,
-    kit: editor.kit,
-    renderWidgetStatic,
-    resolveKey,
-    sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema: editor.kit.schema,
-    widgetTypes,
+  return {
+    __html: renderNodesBatchHtml(
+      children,
+      0,
+      domSpec,
+      widgetHooks,
+      resolveKey,
+      editor.kit.schema,
+      editor.kit
+    ),
   };
-  for (let i = 0; i < children.length; i += 1) {
-    sharedPath[0] = i;
-    parts[i] = renderNodeToHtml(
-      children[i],
-      hasCustom ? [i] : sharedPath,
-      renderOpts,
-      false,
-      false
-    );
-  }
-  return { __html: parts.join('') };
 }
 
 /**
@@ -236,14 +236,19 @@ function restoreEvictedStaticHole(
   cfg: BoundWidgetConfig<any>,
   evictedKey: NodeKey,
   containerToKey: WeakMap<Element, NodeKey>,
+  observedContainers: Set<Element>,
   observer: IntersectionObserver | null
 ): void {
   if (!hole.container.isConnected || cfg.eager || !cfg.renderStatic) return;
+  if (hole.contentDOM && hole.container.contains(hole.contentDOM)) return;
   hole.container.innerHTML = sanitizeHtmlFragment(
     cfg.renderStatic(hole.node, '')
   );
   containerToKey.set(hole.container, evictedKey);
-  observer?.observe(hole.container);
+  if (observer) {
+    observedContainers.add(hole.container);
+    observer.observe(hole.container);
+  }
 }
 
 function subscribeEditorChanges(
@@ -252,6 +257,7 @@ function subscribeEditorChanges(
     readonly docChanged: boolean;
     readonly kitChanged?: unknown;
     readonly selectionChanged: boolean;
+    readonly sessionSwapped?: boolean;
   }) => void
 ): () => void {
   return editor.subscribe(listener);
@@ -279,11 +285,14 @@ export function PlateView({
   const handleRef = useRef<MountedEditorHandle | null>(null);
   const onMountedRef = useRef(onMounted);
   const observerRef = useRef<IntersectionObserver | null>(null);
+  const observedContainersRef = useRef<Set<Element>>(new Set());
   const containerToKeyRef = useRef<WeakMap<Element, NodeKey>>(new WeakMap());
   const activatedKeysRef = useRef<Set<NodeKey>>(new Set());
+  const clearedPendingRef = useRef<Map<NodeKey, HTMLElement>>(new Map());
   const prevActivatedRef =
     useRef<ReadonlyMap<NodeKey, HTMLElement>>(EMPTY_ACTIVATED);
   const widgetsPropRef = useRef(widgets);
+  const maxActivePortalsRef = useRef(maxActivePortals);
 
   const [kitVersion, setKitVersion] = useState(0);
   const [portalState, setPortalState] = useState<{
@@ -316,6 +325,7 @@ export function PlateView({
     onMountedRef.current = onMounted;
     widgetsPropRef.current = widgets;
     widgetMapRef.current = widgetMap;
+    maxActivePortalsRef.current = maxActivePortals;
     mountOptsRef.current = {
       attributes,
       autoFocus,
@@ -372,15 +382,18 @@ export function PlateView({
     (key: NodeKey, container: HTMLElement) => {
       // Unobserve once active so a future eviction + re-observe fires IntersectionObserver again
       observerRef.current?.unobserve?.(container);
+      observedContainersRef.current.delete(container);
       // Clear static fallback HTML outside React state updater so concurrent/StrictMode renders stay pure
       if (
         !activatedKeysRef.current.has(key) &&
         container.childNodes.length > 0
       ) {
         container.textContent = '';
+        clearedPendingRef.current.set(key, container);
       }
       activatedKeysRef.current.add(key);
       setPortalState((prevState) => {
+        const cap = Math.max(1, maxActivePortalsRef.current);
         const prev = prevState.activatedLru;
         if (prev.get(key) === container) {
           // Promote to MRU end unless already the most recently used key
@@ -392,7 +405,7 @@ export function PlateView({
         next.delete(key);
         next.set(key, container);
         // Evict oldest inactive lazy portals when exceeding LRU cap
-        while (next.size > maxActivePortals) {
+        while (next.size > cap) {
           const oldest = next.keys().next().value;
           if (oldest === undefined || oldest === key) break;
           next.delete(oldest);
@@ -400,30 +413,50 @@ export function PlateView({
         return { ...prevState, activatedLru: next };
       });
     },
-    [maxActivePortals]
+    []
   );
 
-  // Restore sanitized renderStatic fallback HTML whenever a lazy portal is evicted from the LRU
+  // Restore sanitized renderStatic fallback HTML whenever a lazy portal is evicted from the LRU (or batch-evicted before commit)
   useLayoutEffect(() => {
     const prev = prevActivatedRef.current;
     const cur = portalState.activatedLru;
+    const clearedPending = clearedPendingRef.current;
     activatedKeysRef.current = new Set(cur.keys());
-    if (prev !== cur && prev.size > 0) {
-      for (const [evictedKey] of prev) {
-        if (cur.has(evictedKey)) continue;
-        const hole = portalState.map.get(evictedKey);
-        if (!hole || !hole.container.isConnected) continue;
-        const cfg = widgetMap.get(hole.node.type);
-        if (cfg) {
-          restoreEvictedStaticHole(
-            hole,
-            cfg,
-            evictedKey,
-            containerToKeyRef.current,
-            observerRef.current
-          );
-        }
+
+    const maybeRestore = (evictedKey: NodeKey, prevContainer: HTMLElement) => {
+      if (cur.has(evictedKey)) return;
+      const hole = portalState.map.get(evictedKey);
+      // Verify exact container identity so swapSession NodeKey reuse never overwrites the new session's static fallback
+      if (
+        !hole ||
+        hole.container !== prevContainer ||
+        !hole.container.isConnected
+      ) {
+        return;
       }
+      const cfg = widgetMap.get(hole.node.type);
+      if (cfg) {
+        restoreEvictedStaticHole(
+          hole,
+          cfg,
+          evictedKey,
+          containerToKeyRef.current,
+          observedContainersRef.current,
+          observerRef.current
+        );
+      }
+    };
+
+    if (prev !== cur && prev.size > 0) {
+      for (const [evictedKey, prevContainer] of prev) {
+        maybeRestore(evictedKey, prevContainer);
+      }
+    }
+    if (clearedPending.size > 0) {
+      for (const [evictedKey, prevContainer] of clearedPending) {
+        maybeRestore(evictedKey, prevContainer);
+      }
+      clearedPending.clear();
     }
     prevActivatedRef.current = cur;
   }, [portalState.activatedLru, portalState.map, widgetMap]);
@@ -433,8 +466,28 @@ export function PlateView({
     (el: HTMLDivElement | null) => {
       if (!el) return undefined;
 
-      const getLiveWidgetMap = () =>
-        compileWidgetMap(editor.kit, widgetsPropRef.current);
+      let cachedLiveKit: CompiledKit | null = null;
+      let cachedLiveWidgets: PlateViewProps['widgets'] = undefined;
+      let cachedLiveMap: ReadonlyMap<
+        string,
+        BoundWidgetConfig<any>
+      > = new Map();
+      let cachedLiveTypes: ReadonlySet<string> | undefined;
+
+      const getLiveWidgetMap = () => {
+        if (
+          cachedLiveKit === editor.kit &&
+          cachedLiveWidgets === widgetsPropRef.current
+        ) {
+          return cachedLiveMap;
+        }
+        cachedLiveKit = editor.kit;
+        cachedLiveWidgets = widgetsPropRef.current;
+        cachedLiveMap = compileWidgetMap(cachedLiveKit, cachedLiveWidgets);
+        cachedLiveTypes =
+          cachedLiveMap.size > 0 ? new Set(cachedLiveMap.keys()) : undefined;
+        return cachedLiveMap;
+      };
 
       const IOCtor = (
         globalThis as { IntersectionObserver?: typeof IntersectionObserver }
@@ -456,6 +509,16 @@ export function PlateView({
           : null;
       observerRef.current = io;
 
+      const clearObservedContainers = () => {
+        if (io) {
+          for (const observed of observedContainersRef.current) {
+            io.unobserve?.(observed);
+            containerToKeyRef.current.delete(observed);
+          }
+        }
+        observedContainersRef.current.clear();
+      };
+
       const handleHole = (hole: WidgetHoleInfo) => {
         const cfg = getLiveWidgetMap().get(hole.node.type);
         const isLazy = Boolean(cfg && !cfg.eager && cfg.renderStatic);
@@ -465,6 +528,7 @@ export function PlateView({
           activateLazyKey(hole.key, hole.container);
         } else {
           containerToKeyRef.current.set(hole.container, hole.key);
+          observedContainersRef.current.add(hole.container);
           io.observe(hole.container);
         }
       };
@@ -512,10 +576,14 @@ export function PlateView({
           },
           onHoleRemoved: (key) => {
             activatedKeysRef.current.delete(key);
+            clearedPendingRef.current.delete(key);
             setPortalState((prevState) => {
-              const prevContainer = prevState.activatedLru.get(key);
+              const prevHole = prevState.map.get(key);
+              const prevContainer =
+                prevState.activatedLru.get(key) ?? prevHole?.container;
               if (prevContainer) {
                 observerRef.current?.unobserve?.(prevContainer);
+                observedContainersRef.current.delete(prevContainer);
                 containerToKeyRef.current.delete(prevContainer);
               }
               if (!prevState.activatedLru.has(key)) return prevState;
@@ -570,8 +638,8 @@ export function PlateView({
             return cfg.renderStatic(node, childrenHtml);
           },
           widgetTypes: () => {
-            const live = getLiveWidgetMap();
-            return live.size > 0 ? new Set(live.keys()) : undefined;
+            getLiveWidgetMap();
+            return cachedLiveTypes;
           },
         },
       });
@@ -601,6 +669,10 @@ export function PlateView({
 
       activateLazyWidgetsAtSelection();
       const unsubEditor = subscribeEditorChanges(editor, (commit) => {
+        if (commit.sessionSwapped) {
+          clearObservedContainers();
+          clearedPendingRef.current.clear();
+        }
         if (commit.kitChanged) {
           setKitVersion((v) => v + 1);
         }
@@ -615,10 +687,12 @@ export function PlateView({
       return () => {
         unsubEditor();
         detachInteract();
+        clearObservedContainers();
         io?.disconnect();
         observerRef.current = null;
         handleRef.current = null;
         activatedKeysRef.current.clear();
+        clearedPendingRef.current.clear();
         prevActivatedRef.current = EMPTY_ACTIVATED;
         onMountedRef.current?.(null);
         handle.destroy();
@@ -659,7 +733,7 @@ export function PlateView({
 
   const prevWidgetsRef = useRef(widgets);
   useLayoutEffect(() => {
-    if (prevWidgetsRef.current !== widgets) {
+    if (!shallowEqualWidgets(prevWidgetsRef.current, widgets)) {
       prevWidgetsRef.current = widgets;
       handleRef.current?.flush?.();
     }

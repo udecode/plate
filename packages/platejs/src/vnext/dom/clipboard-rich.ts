@@ -5,85 +5,16 @@ import {
   type ElementNode,
   getNodeAtDoc,
   isElementNode,
-  isSafeObjectKey,
   isTextNode,
   type Path,
   pathEquals,
   type Point,
-  sanitizeUrl,
   type TextNode,
   type TextSelection,
   type Transaction,
 } from '../core';
 
-const FRAGMENT_ATTR_RE = /data-editor-fragment="([^"]+)"/i;
 const WORD_FRAGMENT_RE = /<!--StartFragment-->([\s\S]*?)<!--EndFragment-->/i;
-
-function validateFragmentNodes(
-  raw: readonly unknown[],
-  depth = 0
-): Descendant[] {
-  if (depth > 32) return [];
-  const out: Descendant[] = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    if (typeof rec.text === 'string') {
-      const leaf: Record<string, unknown> = { text: rec.text };
-      for (const [k, v] of Object.entries(rec)) {
-        if (k === 'text' || !isSafeObjectKey(k)) continue;
-        if (
-          typeof v === 'boolean' ||
-          typeof v === 'string' ||
-          typeof v === 'number'
-        ) {
-          leaf[k] = v;
-        }
-      }
-      out.push(leaf as unknown as TextNode);
-    } else if (typeof rec.type === 'string' && Array.isArray(rec.children)) {
-      const kids = validateFragmentNodes(rec.children, depth + 1);
-      const el: Record<string, unknown> = {
-        children: kids.length > 0 ? kids : [{ text: '' }],
-        type: rec.type,
-      };
-      for (const [k, v] of Object.entries(rec)) {
-        if (k === 'type' || k === 'children' || !isSafeObjectKey(k)) continue;
-        if (k === 'url' || k === 'href') {
-          const safe = typeof v === 'string' ? sanitizeUrl(v) : null;
-          if (safe) el[k] = safe;
-        } else if (
-          typeof v === 'boolean' ||
-          typeof v === 'string' ||
-          typeof v === 'number'
-        ) {
-          el[k] = v;
-        }
-      }
-      out.push(el as unknown as ElementNode);
-    }
-  }
-  return out;
-}
-
-function decodeFragmentJson(encoded: string): Descendant[] | null {
-  try {
-    let json: string;
-    if (typeof atob === 'function') {
-      const bin = atob(encoded);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-      json = new TextDecoder().decode(bytes);
-    } else {
-      json = decodeURIComponent(encoded);
-    }
-    const parsed: unknown = JSON.parse(json);
-    if (!Array.isArray(parsed)) return null;
-    return validateFragmentNodes(parsed);
-  } catch {
-    return null;
-  }
-}
 
 function isPlainSameMarks(a: TextNode, b: TextNode): boolean {
   const aKeys = Object.keys(a).filter((k) => k !== 'text' && a[k] !== false);
@@ -106,18 +37,8 @@ function findLastTextEnd(node: Descendant, prefix: Path): Point {
   return findLastTextEnd(node.children[lastIdx], [...prefix, lastIdx]);
 }
 
-/** Parses pasted HTML (including internal editor fragments, Word/Docs wrappers, tables, lists, and marks) via the shared core HTML parser. */
-function parseRichHtmlToBlocks(html: string, _doc?: Document): ElementNode[] {
-  const fragMatch = FRAGMENT_ATTR_RE.exec(html);
-  if (fragMatch) {
-    const decoded = decodeFragmentJson(fragMatch[1]);
-    if (decoded && decoded.length > 0) {
-      return decoded.map((n) =>
-        isElementNode(n) ? n : { children: [n], type: 'paragraph' }
-      );
-    }
-  }
-
+/** Parses pasted HTML (Word/Docs fragments, tables, lists, and marks) via the shared core HTML parser. */
+function parseRichHtmlToBlocks(html: string): ElementNode[] {
   const wordMatch = WORD_FRAGMENT_RE.exec(html);
   const cleanedHtml = wordMatch ? wordMatch[1] : html;
   const compiled = compileHtmlToNodes(cleanedHtml);
@@ -127,47 +48,67 @@ function parseRichHtmlToBlocks(html: string, _doc?: Document): ElementNode[] {
   );
 }
 
+export interface RichHtmlPasteResult {
+  readonly applied: boolean;
+  readonly cancelled: boolean;
+  readonly vetoed: boolean;
+}
+
 /**
- * Applies rich HTML paste into `editor`, replacing any selected range in-place
- * and aborting safely if the active session or epoch changed while lazy loading.
+ * Applies rich HTML paste into `editor` at the captured paste-time selection,
+ * aborting safely if the view is destroyed, readOnly, or session/epoch/doc changed.
  */
 export function applyRichHtmlPasteInPlace(params: {
+  readonly boundDocVersion: number;
   readonly boundEpoch: number;
+  readonly boundSelection: TextSelection | null;
   readonly boundSession: object;
   readonly deleteRange: (
     tx: Transaction,
     sel: TextSelection,
     root?: string
   ) => Point;
-  readonly doc: Document;
   readonly editor: Editor;
   readonly fallbackPoint: Point;
   readonly html: string;
+  readonly isCancelled: () => boolean;
   readonly root?: string;
-}): boolean {
+}): RichHtmlPasteResult {
   const {
+    boundDocVersion,
     boundEpoch,
+    boundSelection,
     boundSession,
     deleteRange,
-    doc,
     editor,
     fallbackPoint,
     html,
+    isCancelled,
     root,
   } = params;
+  if (isCancelled()) {
+    return { applied: false, cancelled: true, vetoed: false };
+  }
   const curSession = editor.getSession();
-  if (curSession !== boundSession || curSession.epoch !== boundEpoch) {
-    return false;
+  if (
+    curSession !== boundSession ||
+    curSession.epoch !== boundEpoch ||
+    editor.read.docVersion() !== boundDocVersion
+  ) {
+    return { applied: false, cancelled: true, vetoed: false };
   }
 
-  const blocks = parseRichHtmlToBlocks(html, doc);
-  if (blocks.length === 0) return false;
+  const blocks = parseRichHtmlToBlocks(html);
+  if (blocks.length === 0) {
+    return { applied: false, cancelled: false, vetoed: false };
+  }
 
+  let attempted = false;
   const committed = editor.tx(
     (tx) => {
-      const sel = editor.read.selection();
+      attempted = true;
       const textSel =
-        sel && sel.kind === 'text' && sel.root === root ? sel : null;
+        boundSelection && boundSelection.root === root ? boundSelection : null;
       const isExpanded =
         textSel !== null &&
         (textSel.anchor.offset !== textSel.focus.offset ||
@@ -232,8 +173,41 @@ export function applyRichHtmlPasteInPlace(params: {
         return;
       }
 
-      const blockIdx = pt.path[0] ?? 0;
-      const curBlock = getNodeAtDoc(tx.getValue(), [blockIdx], root);
+      // Resolve enclosing block path (stepping out of inline elements like `link` cleanly)
+      let blockPath = pt.path.slice(0, -1);
+      const parentNode = getNodeAtDoc(tx.getValue(), blockPath, root);
+      const isInsideInline =
+        parentNode &&
+        isElementNode(parentNode) &&
+        (editor.kit.schema.isInline(parentNode.type) ||
+          parentNode.type === 'link' ||
+          parentNode.type === 'a');
+
+      if (isInsideInline && blockPath.length >= 2) {
+        const splitChildIdx = (blockPath.at(-1) ?? 0) + 1;
+        blockPath = blockPath.slice(0, -1);
+        const containerPath = blockPath.slice(0, -1);
+        const blockIdx = blockPath.at(-1) ?? 0;
+        tx.splitNode(blockPath, splitChildIdx, undefined, root);
+        tx.insertNodes(containerPath, blockIdx + 1, blocks, root);
+        const lastBlock = blocks.at(-1);
+        if (!lastBlock) return;
+        const endPt = findLastTextEnd(lastBlock, [
+          ...containerPath,
+          blockIdx + blocks.length,
+        ]);
+        tx.setSelection({
+          anchor: endPt,
+          focus: endPt,
+          kind: 'text',
+          ...(root !== undefined ? { root } : {}),
+        });
+        return;
+      }
+
+      const containerPath = blockPath.slice(0, -1);
+      const blockIdx = blockPath.at(-1) ?? 0;
+      const curBlock = getNodeAtDoc(tx.getValue(), blockPath, root);
       const isEmptyBlock =
         curBlock &&
         isElementNode(curBlock) &&
@@ -241,12 +215,14 @@ export function applyRichHtmlPasteInPlace(params: {
         isTextNode(curBlock.children[0]) &&
         curBlock.children[0].text.length === 0;
       if (isEmptyBlock) {
-        tx.removeNodes([], blockIdx, 1, root);
-        tx.insertNodes([], blockIdx, blocks, root);
+        tx.removeNodes(containerPath, blockIdx, 1, root);
+        tx.insertNodes(containerPath, blockIdx, blocks, root);
         const lastBlock = blocks.at(-1);
         if (!lastBlock) return;
-        const endBlockIdx = blockIdx + blocks.length - 1;
-        const endPt = findLastTextEnd(lastBlock, [endBlockIdx]);
+        const endPt = findLastTextEnd(lastBlock, [
+          ...containerPath,
+          blockIdx + blocks.length - 1,
+        ]);
         tx.setSelection({
           anchor: endPt,
           focus: endPt,
@@ -257,11 +233,13 @@ export function applyRichHtmlPasteInPlace(params: {
       }
 
       tx.splitNode(pt.path, pt.offset, undefined, root);
-      tx.insertNodes([], blockIdx + 1, blocks, root);
+      tx.insertNodes(containerPath, blockIdx + 1, blocks, root);
       const lastBlock = blocks.at(-1);
       if (!lastBlock) return;
-      const endBlockIdx = blockIdx + blocks.length;
-      const endPt = findLastTextEnd(lastBlock, [endBlockIdx]);
+      const endPt = findLastTextEnd(lastBlock, [
+        ...containerPath,
+        blockIdx + blocks.length,
+      ]);
       tx.setSelection({
         anchor: endPt,
         focus: endPt,
@@ -271,5 +249,9 @@ export function applyRichHtmlPasteInPlace(params: {
     },
     { merge: false, origin: 'dom:paste-html' }
   );
-  return committed !== null;
+  return {
+    applied: committed !== null,
+    cancelled: false,
+    vetoed: attempted && committed === null,
+  };
 }

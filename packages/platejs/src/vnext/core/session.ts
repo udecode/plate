@@ -166,11 +166,14 @@ export function createDocumentSession(
   const anchors = new AnchorRegistry();
   const nodeToKey = new WeakMap<object, NodeKey>();
   const liveNodes = new WeakSet<object>();
+  const liveKeyOwners = new Map<NodeKey, object>();
   let nextKeyId = 1;
   let activeHost: SessionHost | null = null;
 
   const markLiveTree = (node: Descendant): void => {
     liveNodes.add(node);
+    const k = nodeToKey.get(node);
+    if (k !== undefined) liveKeyOwners.set(k, node);
     if (isElementNode(node)) {
       for (const child of node.children) {
         markLiveTree(child);
@@ -180,6 +183,10 @@ export function createDocumentSession(
 
   const unmarkLiveTree = (node: Descendant): void => {
     liveNodes.delete(node);
+    const k = nodeToKey.get(node);
+    if (k !== undefined && liveKeyOwners.get(k) === node) {
+      liveKeyOwners.delete(k);
+    }
     if (isElementNode(node)) {
       for (const child of node.children) {
         unmarkLiveTree(child);
@@ -194,6 +201,9 @@ export function createDocumentSession(
       nextKeyId += 1;
       nodeToKey.set(node, key);
     }
+    if (liveNodes.has(node) && !liveKeyOwners.has(key)) {
+      liveKeyOwners.set(key, node);
+    }
     return key;
   };
 
@@ -203,6 +213,7 @@ export function createDocumentSession(
     nodeToKey.set(nextNode, key);
     liveNodes.delete(prevNode);
     liveNodes.add(nextNode);
+    liveKeyOwners.set(key, nextNode);
   };
 
   const copyNodeKey = (prevNode: object, nextNode: object): void => {
@@ -214,18 +225,46 @@ export function createDocumentSession(
     const stagedKeys = new Map<object, NodeKey>();
     const stagedAdded = new Set<object>();
     const stagedRemoved = new Set<object>();
+    const stagedKeyOwners = new Map<NodeKey, object>();
+    const stagedFreedKeys = new Set<NodeKey>();
 
-    const stageMarkTree = (node: Descendant): void => {
+    const resolveKey = (node: object): NodeKey | undefined =>
+      stagedKeys.get(node) ?? nodeToKey.get(node);
+
+    const stageMarkNode = (node: object): void => {
       stagedRemoved.delete(node);
       stagedAdded.add(node);
+      const k = resolveKey(node);
+      if (k !== undefined) {
+        stagedFreedKeys.delete(k);
+        stagedKeyOwners.set(k, node);
+      }
+    };
+
+    const stageUnmarkNode = (node: object): void => {
+      stagedAdded.delete(node);
+      stagedRemoved.add(node);
+      const k = resolveKey(node);
+      if (k !== undefined) {
+        const curOwner = stagedKeyOwners.has(k)
+          ? stagedKeyOwners.get(k)
+          : liveKeyOwners.get(k);
+        if (curOwner === node) {
+          stagedKeyOwners.delete(k);
+          stagedFreedKeys.add(k);
+        }
+      }
+    };
+
+    const stageMarkTree = (node: Descendant): void => {
+      stageMarkNode(node);
       if (isElementNode(node)) {
         for (const child of node.children) stageMarkTree(child);
       }
     };
 
     const stageUnmarkTree = (node: Descendant): void => {
-      stagedAdded.delete(node);
-      stagedRemoved.add(node);
+      stageUnmarkNode(node);
       if (isElementNode(node)) {
         for (const child of node.children) stageUnmarkTree(child);
       }
@@ -242,11 +281,27 @@ export function createDocumentSession(
         for (const node of stagedAdded) {
           liveNodes.add(node);
         }
+        for (const key of stagedFreedKeys) {
+          liveKeyOwners.delete(key);
+        }
+        for (const [key, owner] of stagedKeyOwners) {
+          liveKeyOwners.set(key, owner);
+        }
       },
       hasNodeKey: (node) => stagedKeys.has(node) || nodeToKey.has(node),
-      isLiveNode: (node) =>
-        stagedAdded.has(node) ||
-        (!stagedRemoved.has(node) && liveNodes.has(node)),
+      isLiveNode: (node) => {
+        if (
+          stagedAdded.has(node) ||
+          (!stagedRemoved.has(node) && liveNodes.has(node))
+        ) {
+          return true;
+        }
+        const key = resolveKey(node);
+        if (key === undefined) return false;
+        if (stagedKeyOwners.has(key)) return true;
+        if (stagedFreedKeys.has(key)) return false;
+        return liveKeyOwners.has(key);
+      },
       markLiveTree: stageMarkTree,
       preserveNodeKey: (prevNode, nextNode) => {
         if (prevNode === nextNode) return;
@@ -256,12 +311,11 @@ export function createDocumentSession(
         stagedRemoved.add(prevNode);
         stagedRemoved.delete(nextNode);
         stagedAdded.add(nextNode);
+        stagedFreedKeys.delete(key);
+        stagedKeyOwners.set(key, nextNode);
       },
       unmarkLiveTree: stageUnmarkTree,
-      unmarkNode: (node) => {
-        stagedAdded.delete(node);
-        stagedRemoved.add(node);
-      },
+      unmarkNode: stageUnmarkNode,
     };
   };
 
@@ -324,6 +378,7 @@ export function createDocumentSession(
         session.capabilityInstances.clear();
         session.pluginStates.clear();
         session.ports.clear();
+        liveKeyOwners.clear();
         anchors.clear();
       }
     },
@@ -399,12 +454,22 @@ export function createDocumentSession(
           `DocumentSession "${id}" is already attached to another editor; detach() it first`
         );
       }
+      const prevHost = activeHost;
+      const prevDetached = session.detached;
       activeHost = host;
       session.detached = false;
       session.epochValue += 1;
       session.readEpoch += 1;
-      session.mountCapabilities(slots, host);
-      runLifecycleHook('onResume');
+      try {
+        session.mountCapabilities(slots, host);
+        runLifecycleHook('onResume');
+      } catch (error) {
+        activeHost = prevHost;
+        session.detached = prevDetached;
+        session.epochValue += 1;
+        session.readEpoch += 1;
+        throw error;
+      }
     },
     selection: null,
     selectionVersion: 0,
@@ -412,6 +477,10 @@ export function createDocumentSession(
     unmarkLiveTree,
     unmarkNode: (node: object) => {
       liveNodes.delete(node);
+      const k = nodeToKey.get(node);
+      if (k !== undefined && liveKeyOwners.get(k) === node) {
+        liveKeyOwners.delete(k);
+      }
     },
     value: () => session.valueRef,
     valueRef: initialValue,

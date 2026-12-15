@@ -88,6 +88,10 @@ export function mountEditor(
 
   if (slotView.isVirtualized) {
     editable.setAttribute('data-editor-virtualized', 'true');
+    slotView.setBlockAccess?.(
+      (idx) => editor.read.blockAt(idx, root),
+      () => editor.read.blockCount(root)
+    );
   }
   slotView.setChildrenProvider?.(() => editor.read.children(root));
 
@@ -150,17 +154,26 @@ export function mountEditor(
   };
 
   const initialChunks = editor.read.chunks(root);
-  const initialChildren = editor.read.children(root);
+  const initialChildren =
+    slotView.isVirtualized && initialChunks ? [] : editor.read.children(root);
+  if (!adopt) host.appendChild(editable);
+  if (slotView.isVirtualized) {
+    slotView.attach?.(
+      editable,
+      options.scrollContainer ?? (adopt ? editable.parentElement : host)
+    );
+  }
   if (adopt && !slotView.isVirtualized && slotView.adoptAll) {
     slotView.adoptAll(initialChildren, resolveKey, initialChunks);
   } else {
     slotView.mountAll(initialChildren, resolveKey, initialChunks);
   }
-  if (!adopt) host.appendChild(editable);
-  slotView.attach?.(
-    editable,
-    options.scrollContainer ?? (adopt ? editable.parentElement : host)
-  );
+  if (!slotView.isVirtualized) {
+    slotView.attach?.(
+      editable,
+      options.scrollContainer ?? (adopt ? editable.parentElement : host)
+    );
+  }
   syncForeignSurfaces();
   syncDecorations();
 
@@ -178,6 +191,9 @@ export function mountEditor(
   });
 
   const unsubCommit = editor.subscribe((commit) => {
+    if (commit.sessionSwapped) {
+      inputController.onSessionSwapped();
+    }
     // Invalidate any armed native insert on concurrent remote/programmatic commits
     inputController.invalidatePendingNativeInsert();
     const track: DOMSyncTrack = {

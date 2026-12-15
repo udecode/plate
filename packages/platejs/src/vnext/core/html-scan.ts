@@ -1,0 +1,223 @@
+import { decodeHtmlEntities } from './html';
+
+/** Tags whose inner content is raw text or non-document markup skipped during scanning. */
+export const RAW_SKIP_HTML_TAGS: ReadonlySet<string> = new Set([
+  'iframe',
+  'math',
+  'noembed',
+  'noframes',
+  'noscript',
+  'object',
+  'plaintext',
+  'script',
+  'style',
+  'svg',
+  'template',
+  'textarea',
+  'title',
+  'xmp',
+]);
+
+/** HTML void tags that never take a closing tag. */
+export const VOID_HTML_TAGS: ReadonlySet<string> = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
+
+function isWsChar(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
+}
+
+function isTagNameChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 48 && code <= 57) ||
+    code === 45
+  );
+}
+
+/** Parses an HTML tag attribute slice into a lowercase-keyed map with decoded entity values. */
+export function parseHtmlAttrs(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    while (i < n && (isWsChar(raw.charCodeAt(i)) || raw.charCodeAt(i) === 47)) {
+      i += 1;
+    }
+    const kStart = i;
+    while (i < n) {
+      const c = raw.charCodeAt(i);
+      if (isWsChar(c) || c === 61 || c === 47 || c === 62) break;
+      i += 1;
+    }
+    if (i === kStart) break;
+    const key = raw.slice(kStart, i).toLowerCase();
+    while (i < n && isWsChar(raw.charCodeAt(i))) i += 1;
+    let val = '';
+    if (i < n && raw.charCodeAt(i) === 61) {
+      i += 1;
+      while (i < n && isWsChar(raw.charCodeAt(i))) i += 1;
+      if (i < n && (raw.charCodeAt(i) === 34 || raw.charCodeAt(i) === 39)) {
+        const q = raw.charCodeAt(i);
+        i += 1;
+        const vStart = i;
+        while (i < n && raw.charCodeAt(i) !== q) i += 1;
+        val = raw.slice(vStart, i);
+        if (i < n && raw.charCodeAt(i) === q) i += 1;
+      } else {
+        const vStart = i;
+        while (
+          i < n &&
+          !isWsChar(raw.charCodeAt(i)) &&
+          raw.charCodeAt(i) !== 62
+        ) {
+          i += 1;
+        }
+        val = raw.slice(vStart, i);
+      }
+    }
+    attrs[key] = decodeHtmlEntities(val);
+  }
+  return attrs;
+}
+
+export interface HtmlScanHandlers {
+  readonly onTag: (
+    tag: string,
+    rawAttrs: string,
+    isClose: boolean,
+    isSelfClose: boolean
+  ) => void;
+  readonly onText: (rawText: string) => void;
+  readonly skipRawTags?: ReadonlySet<string>;
+  readonly voidTags?: ReadonlySet<string>;
+}
+
+/**
+ * Finds the index immediately after `</tag ...>` while inside a raw-text tag.
+ * Ignores comments, quotes, and arbitrary `<` sequences inside raw tags so
+ * string literals like `"<!--"` inside `<script>` never truncate subsequent HTML.
+ */
+function findRawClosingTagEnd(html: string, from: number, tag: string): number {
+  const n = html.length;
+  const tagLen = tag.length;
+  let pos = from;
+  while (pos < n) {
+    const idx = html.indexOf('</', pos);
+    if (idx === -1) return n;
+    const nameStart = idx + 2;
+    if (nameStart + tagLen <= n) {
+      const candidate = html.slice(nameStart, nameStart + tagLen).toLowerCase();
+      if (candidate === tag) {
+        const afterName = nameStart + tagLen;
+        const nextCh = afterName < n ? html.charCodeAt(afterName) : 62;
+        if (nextCh === 62 || nextCh === 47 || isWsChar(nextCh)) {
+          const gt = html.indexOf('>', afterName);
+          return gt === -1 ? n : gt + 1;
+        }
+      }
+    }
+    pos = idx + 2;
+  }
+  return n;
+}
+
+/** Single-pass linear O(n) HTML token scanner shared by import parsing and fragment sanitization. */
+export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
+  const skipRawTags = handlers.skipRawTags ?? RAW_SKIP_HTML_TAGS;
+  const voidTags = handlers.voidTags ?? VOID_HTML_TAGS;
+  let i = 0;
+  const n = html.length;
+
+  while (i < n) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) {
+      handlers.onText(html.slice(i));
+      break;
+    }
+    if (lt > i) {
+      handlers.onText(html.slice(i, lt));
+    }
+
+    if (html.startsWith('<!--', lt)) {
+      const end = html.indexOf('-->', lt + 4);
+      i = end === -1 ? n : end + 3;
+      continue;
+    }
+
+    if (html.startsWith('<!', lt) || html.startsWith('<?', lt)) {
+      const end = html.indexOf('>', lt + 2);
+      i = end === -1 ? n : end + 1;
+      continue;
+    }
+
+    let pos = lt + 1;
+    const isClose = pos < n && html.charCodeAt(pos) === 47;
+    if (isClose) pos += 1;
+
+    const nameStart = pos;
+    if (pos < n) {
+      const first = html.charCodeAt(pos);
+      if ((first >= 97 && first <= 122) || (first >= 65 && first <= 90)) {
+        pos += 1;
+        while (pos < n && isTagNameChar(html.charCodeAt(pos))) pos += 1;
+      }
+    }
+
+    if (pos === nameStart) {
+      handlers.onText('<');
+      i = lt + 1;
+      continue;
+    }
+
+    const tag = html.slice(nameStart, pos).toLowerCase();
+    const attrStart = pos;
+    let quote: number | null = null;
+    let gt = -1;
+    while (pos < n) {
+      const c = html.charCodeAt(pos);
+      if (quote !== null) {
+        if (c === quote) quote = null;
+      } else if (c === 34 || c === 39) {
+        quote = c;
+      } else if (c === 62) {
+        gt = pos;
+        break;
+      }
+      pos += 1;
+    }
+
+    if (gt === -1) {
+      handlers.onText(html.slice(lt));
+      break;
+    }
+
+    const rawAttrs = html.slice(attrStart, gt);
+    const isSelfClose =
+      !isClose && (rawAttrs.trimEnd().endsWith('/') || voidTags.has(tag));
+    i = gt + 1;
+
+    if (skipRawTags.has(tag)) {
+      if (!isClose && !isSelfClose) {
+        i = findRawClosingTagEnd(html, i, tag);
+      }
+      continue;
+    }
+
+    handlers.onTag(tag, rawAttrs, isClose, isSelfClose);
+  }
+}

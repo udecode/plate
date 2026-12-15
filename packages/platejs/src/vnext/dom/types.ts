@@ -129,6 +129,7 @@ export interface MountedBlockSlotView {
   readonly destroy?: () => void;
   readonly getActiveHoles?: () => ReadonlyMap<NodeKey, WidgetHoleInfo>;
   readonly getBlockElement: (index: number) => EditorDomElement | null;
+  readonly getMountedBlockIndices?: () => Iterable<number>;
   readonly getMountedCount: () => number;
   readonly getPrevChildren?: () => readonly Descendant[];
   readonly getPrevChunks?: () => ChunkedList<Descendant> | null;
@@ -158,6 +159,10 @@ export interface MountedBlockSlotView {
     track?: DOMSyncTrack
   ) => boolean;
   readonly scrollTo?: (scrollTop: number) => void;
+  readonly setBlockAccess?: (
+    getBlock: (index: number) => Descendant | null,
+    getCount: () => number
+  ) => void;
   readonly setChildrenProvider?: (
     getChildren: () => readonly Descendant[]
   ) => void;

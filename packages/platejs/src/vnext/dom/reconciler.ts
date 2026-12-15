@@ -592,11 +592,22 @@ function subtreeContainsAnyType(
   return false;
 }
 
-function collectWidgetKeysInSubtree(rootEl: HTMLElement): NodeKey[] {
+export function collectWidgetKeysInSubtree(rootEl: HTMLElement): NodeKey[] {
   const keys: NodeKey[] = [];
   const visit = (el: HTMLElement) => {
     const rawKey = el.getAttribute('data-widget-key');
-    if (rawKey) keys.push(Number(rawKey) as NodeKey);
+    if (rawKey) {
+      keys.push(Number(rawKey) as NodeKey);
+      if (!el.hasAttribute('data-foreign-surface')) {
+        const { contentDOM } = extractWidgetContainers(el);
+        if (contentDOM) {
+          for (const ch of contentDOM.children as unknown as Iterable<HTMLElement>) {
+            visit(ch);
+          }
+        }
+      }
+      return;
+    }
     if (
       el.hasAttribute('data-widget-portal') ||
       el.hasAttribute('data-foreign-surface')
@@ -611,26 +622,61 @@ function collectWidgetKeysInSubtree(rootEl: HTMLElement): NodeKey[] {
   return keys;
 }
 
-/**
- * Unified O(changed-path) NodeKey structural-sharing tree-diff reconciler.
- * Reuses live DOM nodes in place, batches contiguous inserts with a backwards
- * nextSibling cursor, and tracks widget holes without full-tree scans.
- */
-export function createLinearSlotView(
+export interface DomReconcilerCore {
+  readonly activeHoles: Map<NodeKey, WidgetHoleInfo>;
+  readonly clearHoles: () => boolean;
+  readonly emitHolesSynced: (force?: boolean) => void;
+  readonly hasActiveWidgets: () => boolean;
+  readonly isWidgetElementNode: (el: ElementNode) => boolean;
+  readonly markHolesDirty: () => void;
+  readonly patchElementInPlace: (
+    domEl: EditorDomElement,
+    oldNode: Descendant | undefined,
+    newNode: Descendant,
+    path: Path,
+    resolveKey: (n: Descendant) => NodeKey,
+    track?: DOMSyncTrack,
+    forceSpecRefresh?: boolean,
+    isTopLevel?: boolean
+  ) => EditorDomElement;
+  readonly portalCache: Map<NodeKey, HTMLElement>;
+  readonly reconcileKeyedChildren: (
+    container: HTMLElement,
+    getDomChild: (i: number) => EditorDomElement | undefined,
+    domCount: number,
+    getOldNode: (i: number) => Descendant | undefined,
+    getNewNode: (i: number) => Descendant | undefined,
+    start: number,
+    prevEnd: number,
+    nextEnd: number,
+    parentPath: Path,
+    resolveKey: (n: Descendant) => NodeKey,
+    track: DOMSyncTrack | undefined,
+    isTopLevel: boolean,
+    forceSpecRefresh?: boolean
+  ) => void;
+  readonly removeHolesInSubtree: (
+    rootEl: HTMLElement,
+    preservePortals?: boolean
+  ) => boolean;
+  readonly syncHolesInSubtree: (
+    rootEl: HTMLElement,
+    modelNode: Descendant,
+    resolveKey: (n: Descendant) => NodeKey
+  ) => boolean;
+}
+
+/** Shared DOM patching and widget-hole reconciliation core used by both linear and toroidal slot views. */
+export function createDomReconcilerCore(
   editable: HTMLElement,
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   getSchema: () => CompiledSchema | undefined = () => undefined,
   getKit: () => CompiledKit | undefined = () => undefined
-): MountedBlockSlotView {
+): DomReconcilerCore {
   const doc = editable.ownerDocument;
   const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
   const portalCache = new Map<NodeKey, HTMLElement>();
-  const pinMasks = new Map<number, number>();
-  let mountedCount = 0;
-  let prevChildren: readonly Descendant[] = [];
-  let prevChunks: ChunkedList<Descendant> | null = null;
-  let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
   let holesDirtyInPass = false;
 
   const activeKit = (): CompiledKit | undefined => getKit();
@@ -645,6 +691,16 @@ export function createLinearSlotView(
     if (!force && !holesDirtyInPass) return;
     holesDirtyInPass = false;
     widgetHooks?.onSyncHoles?.(activeHoles);
+  };
+
+  const clearHoles = (): boolean => {
+    const hadHoles = activeHoles.size > 0;
+    if (hadHoles) {
+      for (const k of activeHoles.keys()) widgetHooks?.onHoleRemoved?.(k);
+    }
+    activeHoles.clear();
+    portalCache.clear();
+    return hadHoles;
   };
 
   const indexWidgetModelByKey = (
@@ -826,7 +882,8 @@ export function createLinearSlotView(
     parentPath: Path,
     resolveKey: (n: Descendant) => NodeKey,
     track: DOMSyncTrack | undefined,
-    isTopLevel: boolean
+    isTopLevel: boolean,
+    forceSpecRefresh = false
   ): void => {
     const kit = activeKit();
     const schema = getSchema();
@@ -845,7 +902,7 @@ export function createLinearSlotView(
           [...parentPath, start],
           resolveKey,
           track,
-          false,
+          forceSpecRefresh,
           isTopLevel
         );
         return;
@@ -916,7 +973,7 @@ export function createLinearSlotView(
           [...parentPath, cursor],
           resolveKey,
           track,
-          false,
+          forceSpecRefresh,
           isTopLevel
         );
         nextSibling = finalEl;
@@ -948,27 +1005,77 @@ export function createLinearSlotView(
           schema,
           kit
         );
+        const anchorBeforeEl = nextSibling
+          ? nextSibling.previousElementSibling
+          : container.lastElementChild;
+        const anchorBeforeNode = nextSibling
+          ? nextSibling.previousSibling
+          : container.lastChild;
         if (nextSibling) {
           nextSibling.insertAdjacentHTML('beforebegin', batchHtml);
         } else {
           container.insertAdjacentHTML('beforeend', batchHtml);
         }
-        let walkEl: Element | null = nextSibling
+        // O(runNodes.length) count check avoids O(N) live HTMLCollection.length walk on 10k-block docs
+        let insertedCount = 0;
+        let scanEl: Element | null = nextSibling
           ? nextSibling.previousElementSibling
           : container.lastElementChild;
-        for (let j = runNodes.length - 1; j >= 0 && walkEl; j -= 1) {
-          const insertedEl = walkEl as EditorDomElement;
-          hydrateNewBlockElement(
-            insertedEl,
-            runNodes[j],
-            runStart + j,
-            resolveKey
-          );
-          if (hasActiveWidgets()) {
-            syncHolesInSubtree(insertedEl, runNodes[j], resolveKey);
+        while (
+          scanEl &&
+          scanEl !== anchorBeforeEl &&
+          insertedCount <= runNodes.length
+        ) {
+          insertedCount += 1;
+          scanEl = scanEl.previousElementSibling;
+        }
+        if (insertedCount === runNodes.length && scanEl === anchorBeforeEl) {
+          let walkEl: Element | null = nextSibling
+            ? nextSibling.previousElementSibling
+            : container.lastElementChild;
+          for (let j = runNodes.length - 1; j >= 0 && walkEl; j -= 1) {
+            const insertedEl = walkEl as EditorDomElement;
+            hydrateNewBlockElement(
+              insertedEl,
+              runNodes[j],
+              runStart + j,
+              resolveKey
+            );
+            if (hasActiveWidgets()) {
+              syncHolesInSubtree(insertedEl, runNodes[j], resolveKey);
+            }
+            nextSibling = insertedEl;
+            walkEl = insertedEl.previousElementSibling;
           }
-          nextSibling = insertedEl;
-          walkEl = insertedEl.previousElementSibling;
+        } else {
+          // Context-sensitive tag fallback: remove partial HTML nodes and mount each block via <template>
+          let rem = nextSibling
+            ? nextSibling.previousSibling
+            : container.lastChild;
+          while (rem && rem !== anchorBeforeNode) {
+            const prevRem = rem.previousSibling;
+            rem.remove();
+            rem = prevRem;
+          }
+          for (let j = runNodes.length - 1; j >= 0; j -= 1) {
+            const created = createBlockElementFromHtml(
+              doc,
+              runNodes[j],
+              runStart + j,
+              domSpec,
+              hasActiveWidgets() ? widgetHooks : undefined,
+              resolveKey,
+              schema,
+              kit,
+              [runStart + j]
+            );
+            if (nextSibling) nextSibling.before(created);
+            else container.append(created);
+            if (hasActiveWidgets()) {
+              syncHolesInSubtree(created, runNodes[j], resolveKey);
+            }
+            nextSibling = created;
+          }
         }
       } else {
         const parts: string[] = [];
@@ -1018,6 +1125,11 @@ export function createLinearSlotView(
     forceSpecRefresh = false,
     isTopLevel = false
   ): EditorDomElement => {
+    if (oldNode === newNode && !forceSpecRefresh) {
+      if (isTopLevel) domEl.__edBlockIdx = path[0];
+      return domEl;
+    }
+
     const kit = activeKit();
     if (!isElementNode(newNode)) {
       return replaceElementPreservingSurvivors(
@@ -1037,6 +1149,7 @@ export function createLinearSlotView(
     const isVoid = activeSchema?.isVoid(newNode.type) === true;
     const wasVoid = domEl.hasAttribute('data-editor-void');
     const hasCustomLeaf = Boolean(domSpec?.leaf || kit?.domLeafSpecs.length);
+    const nextKey = resolveKey(newNode);
 
     // Fast path 1: single plain text leaf with unchanged block props -> surgical CharacterData patch
     if (
@@ -1058,8 +1171,11 @@ export function createLinearSlotView(
       patchTextNodeMinimal(tn, newNode.children[0].text, domEl, track);
       domEl.__edNode = newNode;
       if (isTopLevel) domEl.__edBlockIdx = path[0];
-      domEl.__edKey = resolveKey(newNode);
-      domEl.__edTextNode = tn;
+      domEl.__edKey = nextKey;
+      domEl.__edTextNode =
+        domEl.firstChild?.nodeType === 3
+          ? (domEl.firstChild as globalThis.Text)
+          : undefined;
       return domEl;
     }
 
@@ -1070,10 +1186,14 @@ export function createLinearSlotView(
         ? kitElFn(newNode, path)
         : defaultElementSpec(newNode, { schema: activeSchema });
     const nextTag = sanitizeTag(nextSpec.tag, 'div').toUpperCase();
+    const domWidgetKey = wasWidget
+      ? Number(domEl.getAttribute('data-widget-key'))
+      : -1;
 
     if (
       domEl.tagName !== nextTag ||
       isWidget !== wasWidget ||
+      (isWidget && domWidgetKey !== nextKey) ||
       isVoid !== wasVoid ||
       isVoid
     ) {
@@ -1118,7 +1238,7 @@ export function createLinearSlotView(
       );
       domEl.__edNode = newNode;
       if (isTopLevel) domEl.__edBlockIdx = path[0];
-      domEl.__edKey = resolveKey(newNode);
+      domEl.__edKey = nextKey;
       domEl.__edTextNode =
         !hasCustomLeaf &&
         newNode.children.length === 1 &&
@@ -1127,10 +1247,7 @@ export function createLinearSlotView(
         domEl.firstChild?.nodeType === 3
           ? (domEl.firstChild as globalThis.Text)
           : undefined;
-      if (
-        isWidget &&
-        (forceSpecRefresh || !oldEl || !sameBlockProps(oldEl, newNode))
-      ) {
+      if (isWidget && (forceSpecRefresh || oldEl !== newNode)) {
         syncHolesInSubtree(domEl, newNode, resolveKey);
       }
       return domEl;
@@ -1149,7 +1266,7 @@ export function createLinearSlotView(
         }
       }
       if (domKids.length === oldKids.length) {
-        if (forceSpecRefresh) {
+        if (forceSpecRefresh && newKids.length === domKids.length) {
           for (let i = 0; i < newKids.length; i += 1) {
             patchElementInPlace(
               domKids[i],
@@ -1163,7 +1280,9 @@ export function createLinearSlotView(
             );
           }
         } else {
-          const diff = diffArraysRange(oldKids, newKids);
+          const diff = forceSpecRefresh
+            ? { nextEnd: newKids.length, prevEnd: oldKids.length, start: 0 }
+            : diffArraysRange(oldKids, newKids);
           if (diff) {
             reconcileKeyedChildren(
               container,
@@ -1177,14 +1296,15 @@ export function createLinearSlotView(
               path,
               resolveKey,
               track,
-              false
+              false,
+              forceSpecRefresh
             );
           }
         }
         domEl.__edNode = newNode;
         if (isTopLevel) domEl.__edBlockIdx = path[0];
-        domEl.__edKey = resolveKey(newNode);
-        if (isWidget && (forceSpecRefresh || !sameBlockProps(oldEl, newNode))) {
+        domEl.__edKey = nextKey;
+        if (isWidget && (forceSpecRefresh || oldEl !== newNode)) {
           syncHolesInSubtree(domEl, newNode, resolveKey);
         }
         return domEl;
@@ -1199,6 +1319,72 @@ export function createLinearSlotView(
       track,
       isTopLevel
     );
+  };
+
+  return {
+    activeHoles,
+    clearHoles,
+    emitHolesSynced,
+    hasActiveWidgets,
+    isWidgetElementNode,
+    markHolesDirty: () => {
+      holesDirtyInPass = true;
+    },
+    patchElementInPlace,
+    portalCache,
+    reconcileKeyedChildren,
+    removeHolesInSubtree,
+    syncHolesInSubtree,
+  };
+}
+
+/**
+ * Unified O(changed-path) NodeKey structural-sharing tree-diff reconciler.
+ * Reuses live DOM nodes in place, batches contiguous inserts with a backwards
+ * nextSibling cursor, and tracks widget holes without full-tree scans.
+ */
+export function createLinearSlotView(
+  editable: HTMLElement,
+  domSpec?: DOMSpec,
+  widgetHooks?: WidgetHoleHooks,
+  getSchema: () => CompiledSchema | undefined = () => undefined,
+  getKit: () => CompiledKit | undefined = () => undefined
+): MountedBlockSlotView {
+  const core = createDomReconcilerCore(
+    editable,
+    domSpec,
+    widgetHooks,
+    getSchema,
+    getKit
+  );
+  const {
+    activeHoles,
+    clearHoles,
+    emitHolesSynced,
+    hasActiveWidgets,
+    isWidgetElementNode,
+    patchElementInPlace,
+    portalCache,
+    reconcileKeyedChildren,
+  } = core;
+  const pinMasks = new Map<number, number>();
+  let mountedCount = 0;
+  let prevChildren: readonly Descendant[] = [];
+  let prevChunks: ChunkedList<Descendant> | null = null;
+  let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
+
+  const activeKit = (): CompiledKit | undefined => getKit();
+
+  const indexWidgetModelByKey = (
+    node: Descendant,
+    resolveKey: (n: Descendant) => NodeKey,
+    out: Map<NodeKey, ElementNode>
+  ): void => {
+    if (!isElementNode(node)) return;
+    out.set(resolveKey(node), node);
+    for (const child of node.children) {
+      indexWidgetModelByKey(child, resolveKey, out);
+    }
   };
 
   const scanMountedWidgetHoles = (
@@ -1231,17 +1417,80 @@ export function createLinearSlotView(
     }
   };
 
+  /**
+   * Rebinds SSR-adopted widget DOM elements deterministically by verified model tree position
+   * instead of trusting server-allocated numeric `data-widget-key` IDs.
+   */
+  const collectAdoptedWidgetsByModelOrder = (
+    domKids: HTMLCollection,
+    children: readonly Descendant[],
+    resolveKey: (node: Descendant) => NodeKey
+  ): Array<{
+    readonly domEl: EditorDomElement;
+    readonly hole: WidgetHoleInfo;
+  }> | null => {
+    const collected: Array<{
+      readonly domEl: EditorDomElement;
+      readonly hole: WidgetHoleInfo;
+    }> = [];
+    const visitPair = (
+      domEl: EditorDomElement,
+      modelNode: Descendant
+    ): boolean => {
+      if (!isElementNode(modelNode)) return true;
+      if (
+        domEl.getAttribute('data-editor-node') !== 'element' ||
+        domEl.getAttribute('data-node-type') !== modelNode.type
+      ) {
+        return false;
+      }
+      const isWidget = isWidgetElementNode(modelNode);
+      const hasWidgetAttr = domEl.hasAttribute('data-widget-key');
+      if (isWidget !== hasWidgetAttr) return false;
+
+      if (isWidget) {
+        const clientKey = resolveKey(modelNode);
+        const { contentDOM, portalEl } = extractWidgetContainers(domEl);
+        collected.push({
+          domEl,
+          hole: {
+            container: portalEl,
+            contentDOM,
+            key: clientKey,
+            node: modelNode,
+          },
+        });
+      }
+
+      const modelElKids = modelNode.children.filter(isElementNode);
+      if (modelElKids.length === 0) return true;
+      const container = getContentContainer(domEl);
+      const domElKids: EditorDomElement[] = [];
+      for (const ch of container.children as unknown as Iterable<HTMLElement>) {
+        if (ch.getAttribute('data-editor-node') === 'element') {
+          domElKids.push(ch);
+        }
+      }
+      if (domElKids.length !== modelElKids.length) return false;
+      for (let i = 0; i < modelElKids.length; i += 1) {
+        if (!visitPair(domElKids[i], modelElKids[i])) return false;
+      }
+      return true;
+    };
+
+    for (let i = 0; i < children.length; i += 1) {
+      const domEl = domKids[i] as EditorDomElement | undefined;
+      if (!domEl || !visitPair(domEl, children[i])) return null;
+    }
+    return collected;
+  };
+
   const mountAll = (
     children: readonly Descendant[],
     resolveKey?: (node: Descendant) => NodeKey,
     chunks?: ChunkedList<Descendant> | null
   ) => {
-    const hadHoles = activeHoles.size > 0;
-    if (hadHoles) {
-      for (const k of activeHoles.keys()) widgetHooks?.onHoleRemoved?.(k);
-    }
-    activeHoles.clear();
-    portalCache.clear();
+    const hadHoles = clearHoles();
     lastResolveKey = resolveKey;
     prevChunks = chunks ?? null;
     prevChildren = prevChunks ? [] : children;
@@ -1281,12 +1530,30 @@ export function createLinearSlotView(
       mountAll(children, resolveKey, chunks);
       return;
     }
-    const hadHoles = activeHoles.size > 0;
-    if (hadHoles) {
-      for (const k of activeHoles.keys()) widgetHooks?.onHoleRemoved?.(k);
+    const adoptedWidgets =
+      hasActiveWidgets() && resolveKey
+        ? collectAdoptedWidgetsByModelOrder(domKids, children, resolveKey)
+        : null;
+    if (hasActiveWidgets() && resolveKey && adoptedWidgets === null) {
+      mountAll(children, resolveKey, chunks);
+      return;
     }
-    activeHoles.clear();
-    portalCache.clear();
+    if (!hasActiveWidgets()) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        const domEl = domKids[i] as HTMLElement | undefined;
+        if (
+          !domEl ||
+          (isElementNode(child) &&
+            (domEl.getAttribute('data-editor-node') !== 'element' ||
+              domEl.getAttribute('data-node-type') !== child.type))
+        ) {
+          mountAll(children, resolveKey, chunks);
+          return;
+        }
+      }
+    }
+    const hadHoles = clearHoles();
     lastResolveKey = resolveKey;
     prevChunks = chunks ?? null;
     prevChildren = prevChunks ? [] : children;
@@ -1301,7 +1568,15 @@ export function createLinearSlotView(
         );
       }
     }
-    scanMountedWidgetHoles(children, resolveKey);
+    if (adoptedWidgets) {
+      for (const { domEl, hole } of adoptedWidgets) {
+        domEl.setAttribute('data-widget-key', String(hole.key));
+        domEl.__edKey = hole.key;
+        domEl.__edNode = hole.node;
+        activeHoles.set(hole.key, hole);
+        widgetHooks?.onHoleAdded?.(hole);
+      }
+    }
     emitHolesSynced(hadHoles || activeHoles.size > 0);
   };
 
@@ -1509,8 +1784,21 @@ export function reconcileCommitToDOM(
       return false;
     }
     const typeSet = new Set(affectedNodeTypes);
-    const total = nextChunks ? nextChunks.length : (nextChildren?.length ?? 0);
     let patchedAny = false;
+    if (slotView.isVirtualized && slotView.getMountedBlockIndices) {
+      for (const i of [...slotView.getMountedBlockIndices()]) {
+        const block = nextChunks
+          ? chunkedGet(nextChunks, i)
+          : nextChildren?.[i];
+        if (!block) continue;
+        if (hasNewLeafSpecs || subtreeContainsAnyType(block, typeSet)) {
+          slotView.patchBlock(i, block, SLOT_DIRTY_ALL, resolveKey);
+          patchedAny = true;
+        }
+      }
+      return patchedAny;
+    }
+    const total = nextChunks ? nextChunks.length : (nextChildren?.length ?? 0);
     for (let i = 0; i < total; i += 1) {
       const block = nextChunks ? chunkedGet(nextChunks, i) : nextChildren?.[i];
       if (!block) continue;
@@ -1563,7 +1851,7 @@ export function reconcileCommitToDOM(
       ? chunkedGet(nextChunks, diff.start)
       : nextChildren?.[diff.start];
     if (block) {
-      slotView.patchBlock(diff.start, block, SLOT_DIRTY_ALL, resolveKey);
+      slotView.patchBlock(diff.start, block, 0, resolveKey);
       slotView.setPrevSnapshot?.(nextChildren, nextChunks);
       return true;
     }

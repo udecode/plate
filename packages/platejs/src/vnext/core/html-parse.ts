@@ -1,5 +1,11 @@
 import { decodeHtmlEntities, sanitizeUrl } from './html';
 import {
+  parseHtmlAttrs,
+  RAW_SKIP_HTML_TAGS,
+  scanHtmlTokens,
+  VOID_HTML_TAGS,
+} from './html-scan';
+import {
   type Descendant,
   type ElementNode,
   isElementNode,
@@ -40,99 +46,20 @@ const BLOCK_TAG_TO_TYPE: Readonly<Record<string, string>> = {
   ul: 'bulleted-list',
 };
 
-const RAW_SKIP_TAGS = new Set([
-  'iframe',
-  'math',
-  'noembed',
-  'noframes',
-  'noscript',
-  'object',
-  'plaintext',
-  'script',
-  'style',
-  'template',
-  'textarea',
-  'title',
-  'xmp',
+const STRUCTURAL_CONTAINER_TAGS = new Set([
+  'ol',
+  'table',
+  'tbody',
+  'tfoot',
+  'thead',
+  'tr',
+  'ul',
 ]);
 
-const VOID_HTML_TAGS = new Set([
-  'area',
-  'base',
-  'br',
-  'col',
-  'embed',
-  'hr',
-  'img',
-  'input',
-  'link',
-  'meta',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
+const INLINE_ELEMENT_TYPES = new Set(['link']);
 
 const MAX_NESTING_DEPTH = 256;
 const MAX_TABLE_SPAN = 1000;
-
-function isWsChar(code: number): boolean {
-  return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
-}
-
-function isTagNameChar(code: number): boolean {
-  return (
-    (code >= 97 && code <= 122) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 48 && code <= 57) ||
-    code === 45
-  );
-}
-
-function parseAttrsLinear(raw: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  let i = 0;
-  const n = raw.length;
-  while (i < n) {
-    while (i < n && (isWsChar(raw.charCodeAt(i)) || raw.charCodeAt(i) === 47)) {
-      i += 1;
-    }
-    const kStart = i;
-    while (i < n) {
-      const c = raw.charCodeAt(i);
-      if (isWsChar(c) || c === 61 || c === 47 || c === 62) break;
-      i += 1;
-    }
-    if (i === kStart) break;
-    const key = raw.slice(kStart, i).toLowerCase();
-    while (i < n && isWsChar(raw.charCodeAt(i))) i += 1;
-    let val = '';
-    if (i < n && raw.charCodeAt(i) === 61) {
-      i += 1;
-      while (i < n && isWsChar(raw.charCodeAt(i))) i += 1;
-      if (i < n && (raw.charCodeAt(i) === 34 || raw.charCodeAt(i) === 39)) {
-        const q = raw.charCodeAt(i);
-        i += 1;
-        const vStart = i;
-        while (i < n && raw.charCodeAt(i) !== q) i += 1;
-        val = raw.slice(vStart, i);
-        if (i < n && raw.charCodeAt(i) === q) i += 1;
-      } else {
-        const vStart = i;
-        while (
-          i < n &&
-          !isWsChar(raw.charCodeAt(i)) &&
-          raw.charCodeAt(i) !== 62
-        ) {
-          i += 1;
-        }
-        val = raw.slice(vStart, i);
-      }
-    }
-    attrs[key] = decodeHtmlEntities(val);
-  }
-  return attrs;
-}
 
 function extractInlineStyleMarks(style: string): string[] {
   const marks: string[] = [];
@@ -145,6 +72,133 @@ function extractInlineStyleMarks(style: string): string[] {
   return marks;
 }
 
+function isInlineContentNode(node: Descendant): boolean {
+  return isTextNode(node) || INLINE_ELEMENT_TYPES.has(node.type);
+}
+
+function isWhitespaceOnlyText(node: Descendant): boolean {
+  return isTextNode(node) && /^\s+$/.test(node.text);
+}
+
+/**
+ * Unwraps `paragraph` wrappers created from `<div>` when they contain block children,
+ * so `<div><p>A</p><p>B</p></div>` produces sibling paragraphs instead of nested `<p>`.
+ */
+function flattenWrapperParagraphs(nodes: Descendant[]): Descendant[] {
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    if (!isElementNode(node)) {
+      out.push(node);
+      continue;
+    }
+    const normalizedChildren = flattenWrapperParagraphs(
+      node.children as Descendant[]
+    );
+    const hasBlockChild = normalizedChildren.some(
+      (c) => !isInlineContentNode(c)
+    );
+    if (node.type === 'paragraph' && hasBlockChild) {
+      let inlineRun: Descendant[] = [];
+      const flushInlineRun = () => {
+        if (inlineRun.length === 0) return;
+        if (!inlineRun.every(isWhitespaceOnlyText)) {
+          out.push({ children: inlineRun, type: 'paragraph' });
+        }
+        inlineRun = [];
+      };
+      for (const child of normalizedChildren) {
+        if (isInlineContentNode(child)) {
+          inlineRun.push(child);
+        } else {
+          flushInlineRun();
+          out.push(child);
+        }
+      }
+      flushInlineRun();
+    } else {
+      out.push({ ...node, children: normalizedChildren });
+    }
+  }
+  return out;
+}
+
+/**
+ * Guarantees valid top-level block elements: wraps orphan `td`/`th` in `tr`,
+ * orphan `tr` in `table`, orphan `li` in `bulleted-list`, and inline/text runs
+ * in `paragraph` so DOM insertion into `<div contenteditable>` never drops tags.
+ */
+function normalizeTopLevelBlocks(nodes: Descendant[]): Descendant[] {
+  const out: Descendant[] = [];
+  let inlineRun: Descendant[] = [];
+  let cellRun: ElementNode[] = [];
+  let rowRun: ElementNode[] = [];
+  let liRun: ElementNode[] = [];
+
+  const flushInline = () => {
+    if (inlineRun.length === 0) return;
+    if (!inlineRun.every(isWhitespaceOnlyText)) {
+      out.push({ children: inlineRun, type: 'paragraph' });
+    }
+    inlineRun = [];
+  };
+
+  const flushCells = () => {
+    if (cellRun.length === 0) return;
+    rowRun.push({ children: cellRun, type: 'tr' });
+    cellRun = [];
+  };
+
+  const flushRows = () => {
+    flushCells();
+    if (rowRun.length === 0) return;
+    out.push({ children: rowRun, type: 'table' });
+    rowRun = [];
+  };
+
+  const flushLis = () => {
+    if (liRun.length === 0) return;
+    out.push({ children: liRun, type: 'bulleted-list' });
+    liRun = [];
+  };
+
+  for (const node of nodes) {
+    if (!isElementNode(node) || isInlineContentNode(node)) {
+      if (
+        (rowRun.length > 0 || cellRun.length > 0 || liRun.length > 0) &&
+        isWhitespaceOnlyText(node)
+      ) {
+        continue;
+      }
+      flushRows();
+      flushLis();
+      inlineRun.push(node);
+      continue;
+    }
+
+    flushInline();
+    if (node.type === 'td' || node.type === 'th') {
+      flushLis();
+      cellRun.push(node);
+    } else if (node.type === 'tr') {
+      flushLis();
+      flushCells();
+      rowRun.push(node);
+    } else if (node.type === 'li') {
+      flushRows();
+      liRun.push(node);
+    } else {
+      flushRows();
+      flushLis();
+      out.push(node);
+    }
+  }
+
+  flushInline();
+  flushRows();
+  flushLis();
+  return out;
+}
+
 /** Parses an arbitrary HTML string into sanitized vNext document nodes in linear O(n) time without DOM. */
 export function compileHtmlToNodes(html: string): Descendant[] {
   const root: ElementNode = { children: [], type: '__root__' };
@@ -155,230 +209,179 @@ export function compileHtmlToNodes(html: string): Descendant[] {
 
   const activeMarks: Record<string, unknown> = {};
   const markStack: string[] = [];
+  const markTagAppliedStack: Array<string | null> = [];
   const spanStyleMarksStack: string[][] = [];
-
-  let skipRawTag: string | null = null;
-  let i = 0;
-  const n = html.length;
 
   const pushText = (raw: string) => {
     const text = decodeHtmlEntities(raw);
     if (text.length === 0) return;
     const top = stack.at(-1);
     if (!top) return;
-    if (top.tag === '__root__' && /^\s+$/.test(text)) return;
+    if (/^\s+$/.test(text)) {
+      if (STRUCTURAL_CONTAINER_TAGS.has(top.tag)) return;
+      if (top.tag === '__root__') {
+        const prev = top.node.children.at(-1);
+        if (!prev || !isInlineContentNode(prev)) return;
+      }
+    }
     const leaf: TextNode = { ...activeMarks, text };
     (top.node.children as Descendant[]).push(leaf);
   };
 
-  while (i < n) {
-    const lt = html.indexOf('<', i);
-    if (lt === -1) {
-      if (skipRawTag === null) pushText(html.slice(i));
-      break;
-    }
-    if (lt > i && skipRawTag === null) {
-      pushText(html.slice(i, lt));
-    }
-
-    if (html.startsWith('<!--', lt)) {
-      const end = html.indexOf('-->', lt + 4);
-      i = end === -1 ? n : end + 3;
-      continue;
-    }
-
-    if (html.startsWith('<!', lt) || html.startsWith('<?', lt)) {
-      const end = html.indexOf('>', lt + 2);
-      i = end === -1 ? n : end + 1;
-      continue;
-    }
-
-    let pos = lt + 1;
-    const isClose = pos < n && html.charCodeAt(pos) === 47;
-    if (isClose) pos += 1;
-
-    const nameStart = pos;
-    if (pos < n) {
-      const first = html.charCodeAt(pos);
-      if ((first >= 97 && first <= 122) || (first >= 65 && first <= 90)) {
-        pos += 1;
-        while (pos < n && isTagNameChar(html.charCodeAt(pos))) pos += 1;
-      }
-    }
-
-    if (pos === nameStart) {
-      if (skipRawTag === null) pushText('<');
-      i = lt + 1;
-      continue;
-    }
-
-    const tag = html.slice(nameStart, pos).toLowerCase();
-
-    const attrStart = pos;
-    let quote: number | null = null;
-    let gt = -1;
-    while (pos < n) {
-      const c = html.charCodeAt(pos);
-      if (quote !== null) {
-        if (c === quote) quote = null;
-      } else if (c === 34 || c === 39) {
-        quote = c;
-      } else if (c === 62) {
-        gt = pos;
-        break;
-      }
-      pos += 1;
-    }
-
-    if (gt === -1) {
-      if (skipRawTag === null) pushText(html.slice(lt));
-      break;
-    }
-
-    const rawAttrs = html.slice(attrStart, gt);
-    const isSelfClose =
-      !isClose && (rawAttrs.trimEnd().endsWith('/') || VOID_HTML_TAGS.has(tag));
-    i = gt + 1;
-
-    if (skipRawTag !== null) {
-      if (isClose && tag === skipRawTag) {
-        skipRawTag = null;
-      }
-      continue;
-    }
-    if (RAW_SKIP_TAGS.has(tag)) {
-      if (!isClose) skipRawTag = tag;
-      continue;
-    }
-
-    if (Object.hasOwn(MARK_TAGS, tag)) {
-      if (isSelfClose) continue;
-      const markName = MARK_TAGS[tag];
-      if (isClose) {
-        const lastIdx = markStack.lastIndexOf(markName);
-        if (lastIdx !== -1) markStack.splice(lastIdx, 1);
-        if (!markStack.includes(markName)) delete activeMarks[markName];
-      } else {
-        markStack.push(markName);
-        activeMarks[markName] = true;
-      }
-      continue;
-    }
-
-    if (tag === 'span') {
-      if (isClose) {
-        const popped = spanStyleMarksStack.pop();
-        if (popped) {
-          for (const markName of popped) {
-            const lastIdx = markStack.lastIndexOf(markName);
+  scanHtmlTokens(html, {
+    onTag: (tag, rawAttrs, isClose, isSelfClose) => {
+      if (Object.hasOwn(MARK_TAGS, tag)) {
+        if (isSelfClose) return;
+        const markName = MARK_TAGS[tag];
+        if (isClose) {
+          const applied = markTagAppliedStack.pop();
+          const targetMark = applied === undefined ? markName : applied;
+          if (targetMark !== null) {
+            const lastIdx = markStack.lastIndexOf(targetMark);
             if (lastIdx !== -1) markStack.splice(lastIdx, 1);
-            if (!markStack.includes(markName)) delete activeMarks[markName];
+            if (!markStack.includes(targetMark)) delete activeMarks[targetMark];
           }
-        }
-      } else if (!isSelfClose) {
-        const spanAttrs = parseAttrsLinear(rawAttrs);
-        const styleMarks = spanAttrs.style
-          ? extractInlineStyleMarks(spanAttrs.style)
-          : [];
-        spanStyleMarksStack.push(styleMarks);
-        for (const markName of styleMarks) {
+        } else {
+          // Ignore Google Docs `<b style="font-weight:normal">` document wrapper
+          if (tag === 'b' && rawAttrs.length > 0) {
+            const bAttrs = parseHtmlAttrs(rawAttrs);
+            if (
+              bAttrs.style &&
+              /font-weight\s*:\s*(?:normal|[1-4]\d\d)\b/i.test(bAttrs.style)
+            ) {
+              markTagAppliedStack.push(null);
+              return;
+            }
+          }
+          markTagAppliedStack.push(markName);
           markStack.push(markName);
           activeMarks[markName] = true;
         }
+        return;
       }
-      continue;
-    }
 
-    if (isClose) {
-      for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
-        if (stack[idx].tag === tag) {
-          stack.length = idx;
-          break;
+      if (tag === 'span') {
+        if (isClose) {
+          const popped = spanStyleMarksStack.pop();
+          if (popped) {
+            for (const markName of popped) {
+              const lastIdx = markStack.lastIndexOf(markName);
+              if (lastIdx !== -1) markStack.splice(lastIdx, 1);
+              if (!markStack.includes(markName)) delete activeMarks[markName];
+            }
+          }
+        } else if (!isSelfClose) {
+          const spanAttrs = parseHtmlAttrs(rawAttrs);
+          const styleMarks = spanAttrs.style
+            ? extractInlineStyleMarks(spanAttrs.style)
+            : [];
+          spanStyleMarksStack.push(styleMarks);
+          for (const markName of styleMarks) {
+            markStack.push(markName);
+            activeMarks[markName] = true;
+          }
         }
+        return;
       }
-      continue;
-    }
 
-    if (tag === 'br') {
-      pushText('\n');
-      continue;
-    }
+      if (isClose) {
+        for (let idx = stack.length - 1; idx >= 1; idx -= 1) {
+          if (stack[idx].tag === tag) {
+            stack.length = idx;
+            break;
+          }
+        }
+        return;
+      }
 
-    const attrs = parseAttrsLinear(rawAttrs);
+      if (tag === 'br') {
+        pushText('\n');
+        return;
+      }
 
-    if (tag === 'img') {
-      const safeSrc = attrs.src ? sanitizeUrl(attrs.src) : null;
-      if (safeSrc) {
+      const attrs = parseHtmlAttrs(rawAttrs);
+
+      if (tag === 'img') {
+        const safeSrc = attrs.src ? sanitizeUrl(attrs.src) : null;
+        if (safeSrc) {
+          const parentFrame = stack.at(-1);
+          if (parentFrame) {
+            (parentFrame.node.children as Descendant[]).push({
+              ...(typeof attrs.alt === 'string' && attrs.alt.length > 0
+                ? { alt: attrs.alt }
+                : {}),
+              children: [{ text: '' }],
+              type: 'img',
+              url: safeSrc,
+            });
+          }
+        }
+        return;
+      }
+
+      if (tag === 'a') {
+        const safeHref = attrs.href ? sanitizeUrl(attrs.href) : null;
+        const linkEl: ElementNode = {
+          children: [],
+          type: 'link',
+          ...(safeHref ? { url: safeHref } : {}),
+        };
         const parentFrame = stack.at(-1);
-        if (parentFrame) {
-          (parentFrame.node.children as Descendant[]).push({
-            ...(typeof attrs.alt === 'string' && attrs.alt.length > 0
-              ? { alt: attrs.alt }
-              : {}),
-            children: [{ text: '' }],
-            type: 'img',
-            url: safeSrc,
-          });
+        if (!parentFrame) return;
+        (parentFrame.node.children as Descendant[]).push(linkEl);
+        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+          stack.push({ node: linkEl, tag });
+        }
+        return;
+      }
+
+      if (tag === 'hr') {
+        const parentFrame = stack.at(-1);
+        if (!parentFrame) return;
+        (parentFrame.node.children as Descendant[]).push({
+          children: [{ text: '' }],
+          type: 'hr',
+        });
+        return;
+      }
+
+      if (Object.hasOwn(BLOCK_TAG_TO_TYPE, tag)) {
+        if (tag === 'p' && stack.at(-1)?.tag === 'p') {
+          stack.pop();
+        }
+        const parentFrame = stack.at(-1);
+        if (!parentFrame) return;
+        const type = BLOCK_TAG_TO_TYPE[tag];
+        const extra: Record<string, unknown> = {};
+        if (tag === 'td' || tag === 'th') {
+          const cs = Number(attrs.colspan);
+          const rs = Number(attrs.rowspan);
+          if (Number.isInteger(cs) && cs > 1) {
+            extra.colSpan = Math.min(MAX_TABLE_SPAN, cs);
+          }
+          if (Number.isInteger(rs) && rs > 1) {
+            extra.rowSpan = Math.min(MAX_TABLE_SPAN, rs);
+          }
+        }
+        const el: ElementNode = { children: [], type, ...extra };
+        (parentFrame.node.children as Descendant[]).push(el);
+        if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
+          stack.push({ node: el, tag });
         }
       }
-      continue;
-    }
+    },
+    onText: pushText,
+    skipRawTags: RAW_SKIP_HTML_TAGS,
+    voidTags: VOID_HTML_TAGS,
+  });
 
-    if (tag === 'a') {
-      const safeHref = attrs.href ? sanitizeUrl(attrs.href) : null;
-      const linkEl: ElementNode = {
-        children: [],
-        type: 'link',
-        ...(safeHref ? { url: safeHref } : {}),
-      };
-      const parentFrame = stack.at(-1);
-      if (!parentFrame) continue;
-      (parentFrame.node.children as Descendant[]).push(linkEl);
-      if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-        stack.push({ node: linkEl, tag });
-      }
-      continue;
-    }
+  const flattened = flattenWrapperParagraphs(root.children as Descendant[]);
+  const normalized = normalizeTopLevelBlocks(flattened);
 
-    if (tag === 'hr') {
-      const parentFrame = stack.at(-1);
-      if (!parentFrame) continue;
-      (parentFrame.node.children as Descendant[]).push({
-        children: [{ text: '' }],
-        type: 'hr',
-      });
-      continue;
-    }
-
-    if (Object.hasOwn(BLOCK_TAG_TO_TYPE, tag)) {
-      if (tag === 'p' && stack.at(-1)?.tag === 'p') {
-        stack.pop();
-      }
-      const parentFrame = stack.at(-1);
-      if (!parentFrame) continue;
-      const type = BLOCK_TAG_TO_TYPE[tag];
-      const extra: Record<string, unknown> = {};
-      if (tag === 'td' || tag === 'th') {
-        const cs = Number(attrs.colspan);
-        const rs = Number(attrs.rowspan);
-        if (Number.isInteger(cs) && cs > 1) {
-          extra.colSpan = Math.min(MAX_TABLE_SPAN, cs);
-        }
-        if (Number.isInteger(rs) && rs > 1) {
-          extra.rowSpan = Math.min(MAX_TABLE_SPAN, rs);
-        }
-      }
-      const el: ElementNode = { children: [], type, ...extra };
-      (parentFrame.node.children as Descendant[]).push(el);
-      if (!isSelfClose && stack.length < MAX_NESTING_DEPTH) {
-        stack.push({ node: el, tag });
-      }
-    }
+  const workStack: Array<{ node: ElementNode; visited: boolean }> = [];
+  for (const top of normalized) {
+    if (isElementNode(top)) workStack.push({ node: top, visited: false });
   }
-
-  const workStack: Array<{ node: ElementNode; visited: boolean }> = [
-    { node: root, visited: false },
-  ];
   while (workStack.length > 0) {
     const item = workStack.pop();
     if (!item) break;
@@ -389,17 +392,13 @@ export function compileHtmlToNodes(html: string): Descendant[] {
           workStack.push({ node: child, visited: false });
         }
       }
-    } else if (item.node !== root && item.node.children.length === 0) {
+    } else if (item.node.children.length === 0) {
       (item.node.children as Descendant[]).push({ text: '' });
     }
   }
 
-  const result = root.children as Descendant[];
-  if (result.length === 0) {
+  if (normalized.length === 0) {
     return [{ children: [{ text: '' }], type: 'paragraph' }];
   }
-  if (result.every(isTextNode)) {
-    return [{ children: result, type: 'paragraph' }];
-  }
-  return result;
+  return normalized;
 }

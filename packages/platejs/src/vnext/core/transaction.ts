@@ -451,6 +451,7 @@ export function createTransactionHandle(params: {
       assertOpen();
       const prev = curSel;
       const next = normalizeSelectionInput(selection);
+      curStoredMarks = null;
       pushStep({ kind: 'setSelection', next, prev });
     },
     setStoredMarks: (marks) => {

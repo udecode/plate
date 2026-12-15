@@ -493,6 +493,12 @@ export function createEditor(
     if (hasError) throw firstError;
   };
 
+  const isSessionOwned = (target: InternalSession): boolean =>
+    !destroyed &&
+    !target.destroyed &&
+    !target.detached &&
+    target.getActiveHost() === sessionHost;
+
   const commitSteps = (
     targetSession: InternalSession,
     beforeValue: DocumentValue,
@@ -504,12 +510,7 @@ export function createEditor(
     meta: CommitMeta,
     onPublish?: () => void
   ): Commit | null => {
-    if (
-      destroyed ||
-      targetSession.destroyed ||
-      targetSession.detached ||
-      session !== targetSession
-    ) {
+    if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
       return null;
     }
@@ -552,12 +553,7 @@ export function createEditor(
       }
     }
 
-    if (
-      destroyed ||
-      targetSession.destroyed ||
-      targetSession.detached ||
-      session !== targetSession
-    ) {
+    if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
       return null;
     }
@@ -572,12 +568,7 @@ export function createEditor(
       }
     }
 
-    if (
-      destroyed ||
-      targetSession.destroyed ||
-      targetSession.detached ||
-      session !== targetSession
-    ) {
+    if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
       return null;
     }
@@ -618,12 +609,7 @@ export function createEditor(
   };
 
   function applySteps(steps: readonly Step[], meta: ReplayMeta): Commit | null {
-    if (
-      destroyed ||
-      session.destroyed ||
-      session.detached ||
-      steps.length === 0
-    ) {
+    if (!isSessionOwned(session) || steps.length === 0) {
       return null;
     }
     if (inCommitLock) {
@@ -675,7 +661,7 @@ export function createEditor(
     fn: (t: Transaction) => void,
     meta: CommitMeta
   ): Commit | null {
-    if (destroyed || session.destroyed || session.detached) return null;
+    if (!isSessionOwned(session)) return null;
     if (inCommitLock) {
       throw new Error('Nested editor.tx() calls are not allowed');
     }
@@ -753,7 +739,7 @@ export function createEditor(
     fn: (t: Transaction) => void,
     meta: CommitMeta = {}
   ): Commit | null {
-    if (destroyed || session.destroyed || session.detached) return null;
+    if (!isSessionOwned(session)) return null;
     return runTxNow(fn, meta);
   }
 
@@ -899,7 +885,7 @@ export function createEditor(
     _resolvePlugin: resolvePlugin,
     applySteps,
     attach: (lazyPlugins) => {
-      if (destroyed || lazyPlugins.length === 0) return;
+      if (!isSessionOwned(session) || lazyPlugins.length === 0) return;
       if (inCommitLock) {
         throw new Error('Cannot call editor.attach() inside a transaction');
       }
@@ -1059,14 +1045,21 @@ export function createEditor(
       const prev = session;
       const beforeValue = prev.valueRef;
       const beforeSel = prev.selection;
+      // Resume the next session first so a throwing onResume leaves prev active and intact.
+      next.resume(activeKit.capabilities, sessionHost);
       let detachErr: Error | undefined;
-      try {
-        prev.detach();
-      } catch (error) {
-        detachErr = error instanceof Error ? error : new Error(String(error));
+      if (
+        !prev.detached &&
+        !prev.destroyed &&
+        prev.getActiveHost() === sessionHost
+      ) {
+        try {
+          prev.detach();
+        } catch (error) {
+          detachErr = error instanceof Error ? error : new Error(String(error));
+        }
       }
       session = next;
-      session.resume(activeKit.capabilities, sessionHost);
       pluginAccessCache.clear();
       cachedReadView = null;
       cachedDocValue = null;

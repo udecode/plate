@@ -344,16 +344,34 @@ export function getScrollAnchor(
   const scrollBox = scrollEl.getBoundingClientRect?.();
   if (!scrollBox || scrollBox.height <= 0) return null;
   const dpr = scrollEl.ownerDocument.defaultView?.devicePixelRatio || 1;
+  let bestEl: HTMLElement | null = null;
+  let bestOrder = Number.POSITIVE_INFINITY;
+  let bestTop = 0;
   for (const child of editable.children) {
     const el = child as HTMLElement;
-    if (el.style.display === 'none') continue;
+    if (
+      el.style.display === 'none' ||
+      el.getAttribute('data-virtual-spacer') === 'true'
+    ) {
+      continue;
+    }
     const rect = el.getBoundingClientRect?.();
     if (!rect || rect.height <= 0) continue;
     if (rect.bottom > scrollBox.top + 1) {
-      return { dpr, element: el, viewportTop: rect.top };
+      const inner =
+        el.getAttribute('data-virtual-slot') === 'true'
+          ? (el.firstElementChild as { __edBlockIdx?: number } | null)
+          : (el as { __edBlockIdx?: number });
+      const order =
+        typeof inner?.__edBlockIdx === 'number' ? inner.__edBlockIdx : rect.top;
+      if (order < bestOrder) {
+        bestOrder = order;
+        bestEl = el;
+        bestTop = rect.top;
+      }
     }
   }
-  return null;
+  return bestEl ? { dpr, element: bestEl, viewportTop: bestTop } : null;
 }
 
 /** Restores the anchored element's exact viewport offset with device-pixel rounding. */
