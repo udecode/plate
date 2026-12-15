@@ -285,14 +285,14 @@ function ComparisonMatrixTable({
           <thead>
             <tr>
               <th
-                className="sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-b bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground"
+                className="sticky left-0 z-20 w-(--cap-w) min-w-(--cap-w) border-r border-b border-r-border/60 bg-card px-3 py-2.5 text-xs font-medium text-muted-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none"
                 scope="col"
               >
                 {t.capability}
               </th>
               <th
                 className={cn(
-                  'sticky left-(--cap-w) z-20 min-w-[96px] border-x border-b border-x-emerald-500/30 px-2 py-2.5 text-center shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                  'min-w-[96px] border-r border-b border-r-emerald-500/30 px-2 py-2.5 text-center md:sticky md:left-(--cap-w) md:z-20 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
                   PLATE_TINT
                 )}
                 scope="col"
@@ -334,7 +334,7 @@ function ComparisonMatrixTable({
                   <tr key={row.id}>
                     <th
                       className={cn(
-                        'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground',
+                        'sticky left-0 z-10 w-(--cap-w) min-w-(--cap-w) border-r border-r-border/60 bg-card px-3 py-2 text-[13px] leading-snug font-medium text-foreground shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)] md:border-r-0 md:shadow-none',
                         !last && 'border-b border-border/60'
                       )}
                       scope="row"
@@ -343,7 +343,7 @@ function ComparisonMatrixTable({
                     </th>
                     <td
                       className={cn(
-                        'sticky left-(--cap-w) z-10 border-x border-x-emerald-500/30 px-2 py-2 text-center shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
+                        'border-r border-r-emerald-500/30 px-2 py-2 text-center md:sticky md:left-(--cap-w) md:z-10 md:border-x md:border-x-emerald-500/30 md:shadow-[6px_0_8px_-6px_rgb(0_0_0/0.12)]',
                         PLATE_TINT,
                         !last && 'border-b border-b-emerald-500/15'
                       )}
