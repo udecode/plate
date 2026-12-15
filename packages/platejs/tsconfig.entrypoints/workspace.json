@@ -49,6 +49,9 @@
       "path": "./edge-csv.json"
     },
     {
+      "path": "./proxies.json"
+    },
+    {
       "path": "./reference.json"
     }
   ]

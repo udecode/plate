@@ -927,13 +927,13 @@ export function SyncedBlockElement(
         'data-synced-block-status': status,
       }}
       className={cn(
-        'my-3',
+        'mt-4 mb-3',
         status === 'ready' && [
-          'group/synced-block relative rounded-lg border transition-colors',
-          isStructured ? 'p-1.5' : 'px-3.5 py-2.5',
+          'group/synced-block relative rounded-md border transition-colors',
+          isStructured ? 'p-1.5' : 'px-3 py-1.5',
           hostsOpen || accessOpen
             ? 'border-destructive/65 bg-destructive/[0.02]'
-            : 'border-border/80 focus-within:border-destructive/65 hover:border-destructive/45 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02]',
+            : 'border-destructive/30 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02]',
         ]
       )}
       data-slot="synced-block"
@@ -977,194 +977,196 @@ export function SyncedBlockElement(
             ref={attachChromeSurface}
             aria-label="Synced block actions"
             className={cn(
-              'mb-1.5 flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-muted-foreground transition-opacity select-none',
+              'absolute right-0 bottom-full left-0 z-20 pb-1 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none motion-reduce:transition-none',
               showToolbar
-                ? 'opacity-100'
-                : 'opacity-70 group-focus-within/synced-block:opacity-100 group-hover/synced-block:opacity-100 group-data-[editor-selected=true]/synced-block:opacity-100'
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/synced-block:pointer-events-auto group-hover/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:opacity-100'
             )}
             role="toolbar"
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <RefreshCwIcon
-                aria-hidden="true"
-                className="mr-0.5 size-3 shrink-0 text-destructive"
-              />
-              {transclusionScope && (
-                <span
-                  className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground"
-                  data-slot="synced-scope-badge"
-                >
-                  {TRANSCLUSION_SCOPE_LABELS[transclusionScope]}
-                </span>
-              )}
-              {effectiveRole === 'source' ? (
-                <span
-                  className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
-                  data-slot="synced-role-badge"
-                >
-                  Source
-                </span>
-              ) : originDocId ? (
-                <button
-                  className="extend-touch-target inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
-                  data-slot="synced-transclusion-origin"
-                  onClick={() => workspace?.onNavigateHost?.(originDocId)}
-                  onPointerDown={(event) => event.preventDefault()}
-                  title={`Open source document (${docUrl})`}
-                  type="button"
-                >
-                  <span className="truncate">From {sourceDocTitle}</span>
-                  <ExternalLinkIcon
-                    aria-hidden="true"
-                    className="size-2.5 shrink-0"
-                  />
-                </button>
-              ) : null}
-              {hosts.length > 0 && (
-                <div className="relative">
-                  <Button
-                    className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                    onClick={() => {
-                      setHostsOpen((prev) => !prev);
-                      setAccessOpen(false);
-                    }}
-                    onPointerDown={(event) => event.preventDefault()}
-                    size="xs"
-                    type="button"
-                    variant="ghost"
+            <div className="flex flex-wrap items-center justify-between gap-1 rounded-md border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs text-muted-foreground shadow-xs backdrop-blur-xs">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <RefreshCwIcon
+                  aria-hidden="true"
+                  className="mr-0.5 size-3 shrink-0 text-destructive"
+                />
+                {transclusionScope && (
+                  <span
+                    className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/70 px-1.5 py-0.5 text-xs font-medium text-foreground"
+                    data-slot="synced-scope-badge"
                   >
-                    <Link2Icon className="size-3" />
-                    <span className="tabular-nums">
-                      {otherHostCount > 0
-                        ? `Editing in ${otherHostCount} other ${otherHostCount === 1 ? 'page' : 'pages'}`
-                        : 'Synced block'}
-                    </span>
-                  </Button>
-                  {hostsOpen && (
-                    <div
-                      className="absolute top-7 left-0 z-30 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md"
-                      data-slot="synced-hosts-popover"
+                    {TRANSCLUSION_SCOPE_LABELS[transclusionScope]}
+                  </span>
+                )}
+                {effectiveRole === 'source' ? (
+                  <span
+                    className="inline-flex shrink-0 items-center rounded-full bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive"
+                    data-slot="synced-role-badge"
+                  >
+                    Source
+                  </span>
+                ) : originDocId ? (
+                  <button
+                    className="extend-touch-target inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
+                    data-slot="synced-transclusion-origin"
+                    onClick={() => workspace?.onNavigateHost?.(originDocId)}
+                    onPointerDown={(event) => event.preventDefault()}
+                    title={`Open source document (${docUrl})`}
+                    type="button"
+                  >
+                    <span className="truncate">From {sourceDocTitle}</span>
+                    <ExternalLinkIcon
+                      aria-hidden="true"
+                      className="size-2.5 shrink-0"
+                    />
+                  </button>
+                ) : null}
+                {hosts.length > 0 && (
+                  <div className="relative">
+                    <Button
+                      className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                      onClick={() => {
+                        setHostsOpen((prev) => !prev);
+                        setAccessOpen(false);
+                      }}
+                      onPointerDown={(event) => event.preventDefault()}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
                     >
-                      <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
-                        Active hosts ({hosts.length})
-                      </div>
-                      <ul className="space-y-1">
-                        {hosts.map((host) => (
-                          <li
-                            className="flex min-w-0 items-center justify-between gap-2 rounded-sm px-1.5 py-1 hover:bg-muted"
-                            key={host.documentId}
-                          >
-                            <button
-                              className="min-w-0 truncate text-left font-medium text-foreground"
-                              onClick={() => {
-                                workspace?.onNavigateHost?.(host.documentId);
-                                setHostsOpen(false);
-                              }}
-                              type="button"
+                      <Link2Icon className="size-3" />
+                      <span className="tabular-nums">
+                        {otherHostCount > 0
+                          ? `Editing in ${otherHostCount} other ${otherHostCount === 1 ? 'page' : 'pages'}`
+                          : 'Synced block'}
+                      </span>
+                    </Button>
+                    {hostsOpen && (
+                      <div
+                        className="absolute top-full left-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md"
+                        data-slot="synced-hosts-popover"
+                      >
+                        <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
+                          Active hosts ({hosts.length})
+                        </div>
+                        <ul className="space-y-1">
+                          {hosts.map((host) => (
+                            <li
+                              className="flex min-w-0 items-center justify-between gap-2 rounded-sm px-1.5 py-1 hover:bg-muted"
+                              key={host.documentId}
                             >
-                              {host.title}
-                            </button>
-                            {host.isOriginal && (
-                              <span className="shrink-0 rounded-sm bg-destructive/10 px-1 py-0.5 text-xs font-medium tracking-wide text-destructive">
-                                ORIGINAL
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              )}
+                              <button
+                                className="min-w-0 truncate text-left font-medium text-foreground"
+                                onClick={() => {
+                                  workspace?.onNavigateHost?.(host.documentId);
+                                  setHostsOpen(false);
+                                }}
+                                type="button"
+                              >
+                                {host.title}
+                              </button>
+                              {host.isOriginal && (
+                                <span className="shrink-0 rounded-sm bg-destructive/10 px-1 py-0.5 text-xs font-medium tracking-wide text-destructive">
+                                  ORIGINAL
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
 
-              {entry?.allowedActors && (
-                <div className="relative">
-                  <Button
-                    className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                    onClick={() => {
-                      setAccessOpen((prev) => !prev);
-                      setHostsOpen(false);
-                    }}
-                    onPointerDown={(event) => event.preventDefault()}
-                    size="xs"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <UsersIcon className="size-3" />
-                    <span className="tabular-nums">
-                      Access ({entry.allowedActors.length})
-                    </span>
-                  </Button>
-                  {accessOpen && (
-                    <div
-                      className="absolute top-7 left-0 z-30 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md"
-                      data-slot="synced-access-popover"
+                {entry?.allowedActors && (
+                  <div className="relative">
+                    <Button
+                      className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                      onClick={() => {
+                        setAccessOpen((prev) => !prev);
+                        setHostsOpen(false);
+                      }}
+                      onPointerDown={(event) => event.preventDefault()}
+                      size="xs"
+                      type="button"
+                      variant="ghost"
                     >
-                      <div className="mb-1 font-medium text-muted-foreground">
-                        Authorized viewers
+                      <UsersIcon className="size-3" />
+                      <span className="tabular-nums">
+                        Access ({entry.allowedActors.length})
+                      </span>
+                    </Button>
+                    {accessOpen && (
+                      <div
+                        className="absolute top-full left-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md"
+                        data-slot="synced-access-popover"
+                      >
+                        <div className="mb-1 font-medium text-muted-foreground">
+                          Authorized viewers
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {entry.allowedActors.map((actor) => (
+                            <span
+                              className="rounded-full border border-border bg-muted px-2 py-1 text-xs text-foreground"
+                              key={actor}
+                            >
+                              {actor}
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                      <div className="flex flex-wrap gap-1">
-                        {entry.allowedActors.map((actor) => (
-                          <span
-                            className="rounded-full border border-border bg-muted px-2 py-1 text-xs text-foreground"
-                            key={actor}
-                          >
-                            {actor}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Button
-                aria-busy={copying || undefined}
-                className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                disabled={copying}
-                onClick={handleCopyAndSync}
-                onPointerDown={(event) => event.preventDefault()}
-                size="xs"
-                type="button"
-                variant="ghost"
-              >
-                <CopyIcon className="size-3" />
-                Copy
-              </Button>
-
-              <Button
-                className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
-                disabled={proposing}
-                onClick={handleUnsync}
-                onPointerDown={(event) => event.preventDefault()}
-                size="xs"
-                title={
-                  proposing
-                    ? 'Unsync is unavailable in suggesting mode'
-                    : 'Convert this portal into local editable blocks'
-                }
-                type="button"
-                variant="ghost"
-              >
-                <UnlinkIcon className="size-3" />
-                Unsync
-              </Button>
-
-              {workspace && syncedId && (
+              <div className="flex shrink-0 items-center gap-0.5">
                 <Button
-                  className="extend-touch-target h-6 px-1.5 py-0 text-xs whitespace-nowrap text-destructive hover:text-destructive"
-                  disabled={proposing}
-                  onClick={handleUnsyncAll}
+                  aria-busy={copying || undefined}
+                  className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                  disabled={copying}
+                  onClick={handleCopyAndSync}
                   onPointerDown={(event) => event.preventDefault()}
                   size="xs"
                   type="button"
                   variant="ghost"
                 >
-                  Unsync all
+                  <CopyIcon className="size-3" />
+                  Copy
                 </Button>
-              )}
+
+                <Button
+                  className="extend-touch-target h-6 gap-1 px-1.5 py-0 text-xs whitespace-nowrap"
+                  disabled={proposing}
+                  onClick={handleUnsync}
+                  onPointerDown={(event) => event.preventDefault()}
+                  size="xs"
+                  title={
+                    proposing
+                      ? 'Unsync is unavailable in suggesting mode'
+                      : 'Convert this portal into local editable blocks'
+                  }
+                  type="button"
+                  variant="ghost"
+                >
+                  <UnlinkIcon className="size-3" />
+                  Unsync
+                </Button>
+
+                {workspace && syncedId && (
+                  <Button
+                    className="extend-touch-target h-6 px-1.5 py-0 text-xs whitespace-nowrap text-destructive hover:text-destructive"
+                    disabled={proposing}
+                    onClick={handleUnsyncAll}
+                    onPointerDown={(event) => event.preventDefault()}
+                    size="xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    Unsync all
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
 

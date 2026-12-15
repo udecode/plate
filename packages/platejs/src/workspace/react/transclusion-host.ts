@@ -6,227 +6,116 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { PersistedDocument, Value } from '../../core';
-import type { Editor } from '../../react/core';
+import type { Editor, PersistedDocument, Value } from '../../core';
 import {
   createWorkspaceTransclusionHost,
+  isTransclusionEditorMutable,
+  stripTransclusionRoots,
   type SyncedRootCache,
-  type SyncedRootSnapshot,
   type TransclusionNodeConfig,
-  type WorkspaceTransclusionHostController,
+  type WorkspaceTransclusionContextPatch,
   type WorkspaceTransclusionHostEntry,
   type WorkspaceTransclusionPeerCoordinator,
-  type WorkspaceTransclusionReadResult,
 } from '../transclusion-host';
 
 const useIsomorphicLayoutEffect =
   typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-/** Options configuring `useWorkspaceTransclusionHost`. */
-export type UseWorkspaceTransclusionHostOptions = Readonly<{
-  activeTitle: string;
-  cache: SyncedRootCache;
-  config?: TransclusionNodeConfig;
-  createCoordinator?: (scope: string) => WorkspaceTransclusionPeerCoordinator;
-  defaultTitle?: string;
-  documentId?: string;
-  documentLastWriteId?: string | null;
-  editor: Editor;
-  normalizeContent?: (value: Value) => Value;
-  onRootReconciled?: (snapshot: SyncedRootSnapshot, rootValue: Value) => void;
-  /** Invoked on unmount while connected and editable with the stripped persisted document for instant SPA return hydration. */
-  onUnmountSnapshot?: (persisted: PersistedDocument) => void;
-  paragraphType?: string;
-  readSyncedRoot?: (
-    input: Readonly<{ hostDocumentId: string; id: string }>
-  ) => Promise<WorkspaceTransclusionReadResult | null>;
-  scope: string | null | undefined;
-  syncConnected?: boolean;
-  valueVersion?: number;
-}>;
+/** Options for `useWorkspaceTransclusionHost`. */
+export type UseWorkspaceTransclusionHostOptions =
+  WorkspaceTransclusionContextPatch &
+    Readonly<{
+      activeTitle: string;
+      cache?: SyncedRootCache;
+      config?: TransclusionNodeConfig;
+      createCoordinator?: (
+        scope: string
+      ) => WorkspaceTransclusionPeerCoordinator;
+      documentId?: string;
+      editor: Editor;
+      onUnmountSnapshot?: (persisted: PersistedDocument) => void;
+      scope: string | null;
+    }>;
 
-/** Return value of `useWorkspaceTransclusionHost`. */
+/** Reactive synced-root host state and actions returned by `useWorkspaceTransclusionHost`. */
 export type UseWorkspaceTransclusionHostResult = Readonly<{
   entries: ReadonlyMap<string, WorkspaceTransclusionHostEntry>;
   publishRoot: (syncedId: string, content: Value, sourceDocId?: string) => void;
-  reconcile: () => void;
+  reconcile: () => Promise<void>;
   registerPortalAttached: (syncedId: string, content: Value) => void;
   unsyncAll: (syncedId: string) => void;
 }>;
 
-/**
- * Binds `createWorkspaceTransclusionHost` to a mounted React editor eagerly in
- * layout phase so immediate post-paste edits and single-tab SPA return
- * rehydration never race lazy effects or server round-trips.
- */
-export const useWorkspaceTransclusionHost = ({
-  activeTitle,
-  cache,
-  config,
-  createCoordinator,
-  defaultTitle,
-  documentId,
-  documentLastWriteId,
-  editor,
-  normalizeContent,
-  onRootReconciled,
-  onUnmountSnapshot,
-  paragraphType,
-  readSyncedRoot,
-  scope,
-  syncConnected = false,
-  valueVersion = 0,
-}: UseWorkspaceTransclusionHostOptions): UseWorkspaceTransclusionHostResult => {
-  const createCoordinatorRef = useRef(createCoordinator);
-  const normalizeContentRef = useRef(normalizeContent);
-  const onRootReconciledRef = useRef(onRootReconciled);
-  const onUnmountSnapshotRef = useRef(onUnmountSnapshot);
-  const readSyncedRootRef = useRef(readSyncedRoot);
-  const latestContextRef = useRef({
-    activeTitle,
-    documentLastWriteId,
-    syncConnected,
-  });
+/** Binds an active editor to `createWorkspaceTransclusionHost` with eager layout hydration. */
+export function useWorkspaceTransclusionHost(
+  options: UseWorkspaceTransclusionHostOptions
+): UseWorkspaceTransclusionHostResult {
+  const { cache, config, documentId, editor, scope } = options;
+  const { elementType, paragraphType, rootPrefix, rootSlot } = config ?? {};
+  const hasCoordinator = Boolean(options.createCoordinator);
+  const refs = useRef(options);
 
-  useIsomorphicLayoutEffect(() => {
-    createCoordinatorRef.current = createCoordinator;
-    normalizeContentRef.current = normalizeContent;
-    onRootReconciledRef.current = onRootReconciled;
-    onUnmountSnapshotRef.current = onUnmountSnapshot;
-    readSyncedRootRef.current = readSyncedRoot;
-    latestContextRef.current = {
-      activeTitle,
-      documentLastWriteId,
-      syncConnected,
-    };
-  }, [
-    activeTitle,
-    createCoordinator,
-    documentLastWriteId,
-    normalizeContent,
-    onRootReconciled,
-    onUnmountSnapshot,
-    readSyncedRoot,
-    syncConnected,
-  ]);
-
-  const host: WorkspaceTransclusionHostController = useMemo(
+  const stableConfig = useMemo<TransclusionNodeConfig | undefined>(
     () =>
-      createWorkspaceTransclusionHost({
-        cache,
-        config,
-        defaultTitle,
-        paragraphType,
-        scope,
-      }),
-    [cache, config, defaultTitle, paragraphType, scope]
+      elementType || paragraphType || rootPrefix || rootSlot
+        ? { elementType, paragraphType, rootPrefix, rootSlot }
+        : undefined,
+    [elementType, paragraphType, rootPrefix, rootSlot]
   );
 
-  useEffect(() => {
-    if (!scope || !createCoordinatorRef.current) return undefined;
-
-    return host.attachCoordinator(createCoordinatorRef.current(scope));
-  }, [host, scope]);
+  const host = useMemo(
+    () => createWorkspaceTransclusionHost({ cache, config: stableConfig }),
+    [cache, stableConfig]
+  );
 
   const snapshot = useSyncExternalStore(
     host.subscribe,
-    host.snapshot,
-    host.snapshot
+    host.getSnapshot,
+    host.getSnapshot
   );
 
   useIsomorphicLayoutEffect(() => {
+    refs.current = options;
+    host.updateContext(options);
+  });
+
+  useEffect(() => {
+    const create = refs.current.createCoordinator;
+    if (!scope || !hasCoordinator || !create) return undefined;
+    const coord = create(scope);
+    const detach = host.attachCoordinator(coord);
+    return () => {
+      detach();
+      void Promise.resolve(coord.close()).catch(() => {});
+    };
+  }, [hasCoordinator, host, scope]);
+
+  useEffect(() => () => host.destroy(), [host]);
+
+  useIsomorphicLayoutEffect(() => {
     if (!documentId) return undefined;
-
-    return host.bindEditor({
-      activeTitle: latestContextRef.current.activeTitle,
-      documentId,
-      documentLastWriteId: latestContextRef.current.documentLastWriteId,
-      editor,
-      normalizeContent: (value) =>
-        normalizeContentRef.current
-          ? normalizeContentRef.current(value)
-          : value,
-      onRootReconciled: (snap, rootValue) =>
-        onRootReconciledRef.current?.(snap, rootValue),
-      readSyncedRoot: readSyncedRootRef.current
-        ? (input) => readSyncedRootRef.current?.(input) ?? Promise.resolve(null)
-        : undefined,
-      syncConnected: latestContextRef.current.syncConnected,
-    });
-  }, [documentId, editor, host]);
-
-  const hasReadSyncedRoot = Boolean(readSyncedRoot);
-
-  useEffect(() => {
-    host.updateContext({
-      activeTitle,
-      documentLastWriteId,
-      normalizeContent: (value) =>
-        normalizeContentRef.current
-          ? normalizeContentRef.current(value)
-          : value,
-      onRootReconciled: (snap, rootValue) =>
-        onRootReconciledRef.current?.(snap, rootValue),
-      readSyncedRoot: hasReadSyncedRoot
-        ? (input) => readSyncedRootRef.current?.(input) ?? Promise.resolve(null)
-        : undefined,
-      syncConnected,
-    });
-  }, [
-    activeTitle,
-    documentLastWriteId,
-    hasReadSyncedRoot,
-    host,
-    syncConnected,
-  ]);
-
-  useEffect(
-    () => () => {
-      const callback = onUnmountSnapshotRef.current;
-
+    const unbind = host.bindEditor({ ...refs.current, documentId, editor });
+    return () => {
+      const { current } = refs;
       if (
-        !callback ||
-        !documentId ||
-        !scope ||
-        !latestContextRef.current.syncConnected ||
-        editor.read.view.isReadOnly()
+        current.onUnmountSnapshot &&
+        current.scope &&
+        current.syncConnected &&
+        isTransclusionEditorMutable(editor)
       ) {
-        return;
+        current.onUnmountSnapshot(
+          stripTransclusionRoots(editor.read.persisted(), stableConfig)
+        );
       }
-
-      const rawValue = editor.read.value();
-      const filteredRoots: Record<string, Value> = {};
-      const prefix = config?.rootPrefix ?? 'synced:';
-      let hasRemainingRoots = false;
-
-      if (rawValue.roots) {
-        for (const [key, rootNodes] of Object.entries(rawValue.roots)) {
-          if (key.startsWith(prefix)) continue;
-          filteredRoots[key] = rootNodes;
-          hasRemainingRoots = true;
-        }
-      }
-
-      callback({
-        document: hasRemainingRoots
-          ? { children: rawValue.children, roots: filteredRoots }
-          : { children: rawValue.children },
-        schema: editor.read.schema.identity(),
-      });
-    },
-    [config?.rootPrefix, documentId, editor, scope]
-  );
-
-  useEffect(() => {
-    if (!documentId || valueVersion === 0) return;
-    host.rebuildEntries();
-  }, [documentId, host, valueVersion]);
+      unbind();
+    };
+  }, [documentId, editor, host, stableConfig]);
 
   return {
     entries: snapshot.entries,
-    publishRoot: (syncedId, content) => host.publishRoot(syncedId, content),
+    publishRoot: host.publishRoot,
     reconcile: host.reconcile,
     registerPortalAttached: host.registerPortalAttached,
     unsyncAll: host.unsyncAll,
   };
-};
+}
