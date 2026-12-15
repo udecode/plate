@@ -268,11 +268,11 @@ const REVIEW_VIEWS = [
 type ReviewView = (typeof REVIEW_VIEWS)[number]['value'];
 
 const REVIEW_BAR_ICON_BUTTON =
-  'extend-touch-target h-9 min-w-9 px-0 md:h-6 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-0 pointer-coarse:after:-inset-1';
+  'extend-touch-target h-10 min-h-10 min-w-10 px-0 md:h-6 md:min-h-0 md:min-w-0 md:px-1 md:@[34rem]/bar:px-1.5 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0 pointer-coarse:after:-inset-1';
 const REVIEW_BAR_ACTION_BUTTON =
-  'extend-touch-target h-9 min-w-9 px-1.5 md:h-6 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+  'extend-touch-target h-10 min-h-10 min-w-10 px-1.5 md:h-6 md:min-h-0 md:min-w-0 md:px-1.5 md:@[34rem]/bar:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 const REVIEW_BAR_SECONDARY_BUTTON =
-  'extend-touch-target h-9 min-w-9 px-2.5 md:h-6 md:min-w-0 md:px-2 pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2.5 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
+  'extend-touch-target h-10 min-h-10 min-w-10 px-2.5 md:h-6 md:min-h-0 md:min-w-0 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2.5 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1';
 
 function ReviewViewToggle({
   className,
@@ -301,7 +301,7 @@ function ReviewViewToggle({
           key={option.value}
           aria-pressed={value === option.value}
           className={cn(
-            'extend-touch-target h-9 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs md:h-4.5 dark:hover:bg-transparent dark:data-[state=active]:bg-background pointer-coarse:h-9 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
+            'extend-touch-target h-10 min-h-10 px-2 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-2xs md:h-4.5 md:min-h-0 dark:hover:bg-transparent dark:data-[state=active]:bg-background pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-1',
             fullWidth && 'flex-auto'
           )}
           data-slot={
@@ -1143,7 +1143,7 @@ function SuggestionReviewBarContent({
             authors={authors}
             label={authorFilterLabel}
             onValueChange={handleAuthorFilterChange}
-            triggerClassName="hidden h-9 max-w-full min-w-0 text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:data-[size=sm]:h-7 @[52rem]/bar:inline-flex pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
+            triggerClassName="hidden h-10 min-h-10 max-w-full min-w-0 text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:min-h-0 md:data-[size=sm]:h-7 @[52rem]/bar:inline-flex pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:data-[size=sm]:h-10"
             value={authorFilterValue}
           />
         )}
@@ -1244,7 +1244,7 @@ function SuggestionReviewBarContent({
                   authors={authors}
                   label={authorFilterLabel}
                   onValueChange={handleAuthorFilterChange}
-                  triggerClassName="h-9 w-full text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:data-[size=sm]:h-8 pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
+                  triggerClassName="h-10 min-h-10 w-full text-xs data-[size=sm]:h-10 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:min-h-0 md:data-[size=sm]:h-8 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:data-[size=sm]:h-10"
                   value={authorFilterValue}
                 />
               )}

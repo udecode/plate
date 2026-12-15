@@ -12,6 +12,7 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
   useEffect,
   useMemo,
   useRef,
@@ -20,6 +21,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import {
   resolveBoardAfterRowId,
@@ -49,6 +51,53 @@ const CARD_TYPES = new Set<string>([
   'status',
 ]);
 const JUST_DROPPED_MS = 500;
+const DESKTOP_BLEED_MARGIN_PX = 24;
+
+function useDesktopRightBleed(hostRef: RefObject<HTMLDivElement | null>) {
+  const [rightBleed, setRightBleed] = useState(0);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    const editorRoot = host?.closest<HTMLElement>(
+      '[data-editor-root]:not([data-editor-node])'
+    );
+
+    if (!host || !editorRoot) return undefined;
+
+    const update = () => {
+      const style = window.getComputedStyle(editorRoot);
+
+      if (style.direction === 'rtl') {
+        setRightBleed(0);
+
+        return;
+      }
+
+      const paddingRight = Number.parseFloat(style.paddingRight) || 0;
+      const editorRect = editorRoot.getBoundingClientRect();
+      const hostRect = host.getBoundingClientRect();
+      const flushWithEditor =
+        Math.abs(editorRect.right - paddingRight - hostRect.right) < 8;
+      const next = flushWithEditor
+        ? Math.max(0, Math.floor(paddingRight - DESKTOP_BLEED_MARGIN_PX))
+        : 0;
+
+      setRightBleed((current) => (current === next ? current : next));
+    };
+
+    const frame = window.requestAnimationFrame(update);
+    const stopResize = observeResize([editorRoot, host], update);
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      stopResize();
+      window.removeEventListener('resize', update);
+    };
+  }, [hostRef]);
+
+  return rightBleed;
+}
 
 const OPTION_COLUMN_CLASSES: Record<OptionColor, string> = {
   blue: 'bg-blue-50/75 dark:bg-blue-950/30',
@@ -263,12 +312,16 @@ export function DatabaseBoard({
     [view.config.hiddenProperties]
   );
   const columns = useMemo(() => groupRows(rows, groupBy), [rows, groupBy]);
+  const boardHostRef = useRef<HTMLDivElement>(null);
+  const desktopRightBleed = useDesktopRightBleed(boardHostRef);
   const {
     attach: attachBoardScroll,
     canScrollRight,
     scrollElement,
     scrollRef: root,
-  } = useHorizontalScrollFade<HTMLDivElement>(String(columns.length));
+  } = useHorizontalScrollFade<HTMLDivElement>(
+    `${columns.length}:${desktopRightBleed}`
+  );
 
   useEffect(
     () => () => {
@@ -538,14 +591,21 @@ export function DatabaseBoard({
   const isDragging = drag !== null;
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" ref={boardHostRef}>
       {rows.length === 0 && hasActiveQuery && (
         <EmptyRows
           hasActiveQuery={hasActiveQuery}
           onClearQuery={onClearQuery}
         />
       )}
-      <div className={cn('relative', MOBILE_BLEED_CLASS)}>
+      <div
+        className={cn('relative', MOBILE_BLEED_CLASS)}
+        style={
+          desktopRightBleed > 0
+            ? { marginRight: -desktopRightBleed }
+            : undefined
+        }
+      >
         <div
           className="flex items-start gap-3 overflow-x-auto pb-2 max-sm:pr-4"
           data-dragging={isDragging ? '' : undefined}
@@ -683,7 +743,7 @@ export function DatabaseBoard({
         {scrollElement && canScrollRight && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-12 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-8 bg-linear-to-l from-background via-background/65 to-transparent"
             data-database-scroll-fade="right"
           />
         )}
