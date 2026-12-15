@@ -58,6 +58,12 @@ export const EXCEPTIONS = [
     reason:
       'Zero-core mounted-editor DOM selection clear gate avoiding shadow-dom/readback overhead.',
   },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'writeEditableDOMSelection',
+    reason:
+      'Editable-scoped DOM selection write gate for Zero-Bridge platejs vNext.',
+  },
 ];
 
 export const RAW_WRITERS = new Set(['changeDOMSelection']);

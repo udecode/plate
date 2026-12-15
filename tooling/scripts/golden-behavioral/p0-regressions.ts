@@ -631,6 +631,69 @@ export async function runVnextP0Regressions(): Promise<{
     ed.destroy();
   });
 
+  test('Editable-scoped selection write gate syncs inside editable and refuses focus steal from external input or foreign surface', () => {
+    const host = document.createElement('div');
+    const outsideInput = document.createElement('input');
+    document.body.appendChild(host);
+    document.body.appendChild(outsideInput);
+
+    const ed = createEditor(createKit([]), [p('Hello world')]);
+    const m = mountEditor(host, ed);
+    try {
+      const textNode = m.dom.querySelector('p')?.firstChild ?? null;
+      assert.ok(textNode);
+
+      // Selection sync writes into DOM when focus is not held elsewhere
+      ed.tx((tx) =>
+        tx.setSelection({
+          anchor: { offset: 1, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+          kind: 'text',
+        })
+      );
+      const sel = document.defaultView?.getSelection?.();
+      assert.equal(sel?.anchorNode, textNode);
+      assert.equal(sel?.anchorOffset, 1);
+      assert.equal(sel?.focusOffset, 5);
+
+      // Focus an external input -> model selection update must not steal DOM selection
+      outsideInput.focus();
+      ed.tx((tx) =>
+        tx.setSelection({
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 2, path: [0, 0] },
+          kind: 'text',
+        })
+      );
+      assert.equal(sel?.anchorOffset, 1);
+      assert.equal(sel?.focusOffset, 5);
+
+      // Focus a registered foreign surface inside editable -> must not overwrite DOM selection
+      const foreign = document.createElement('input');
+      m.dom.appendChild(foreign);
+      const unregister = m.foreignSurfaces.register({
+        element: foreign,
+        kind: 'external-text',
+      });
+      foreign.focus();
+      ed.tx((tx) =>
+        tx.setSelection({
+          anchor: { offset: 2, path: [0, 0] },
+          focus: { offset: 4, path: [0, 0] },
+          kind: 'text',
+        })
+      );
+      assert.equal(sel?.anchorOffset, 1);
+      assert.equal(sel?.focusOffset, 5);
+      unregister();
+    } finally {
+      m.destroy();
+      ed.destroy();
+      host.remove();
+      outsideInput.remove();
+    }
+  });
+
   test('Toroidal hideSlot clears stale widgets and patchBlock shifts lower slots down', () => {
     const host = document.createElement('div');
     const blocks = Array.from({ length: 60 }, (_, i) =>

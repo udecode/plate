@@ -12,6 +12,7 @@ import {
   type Transaction,
 } from '../core';
 import { toDOMPoint } from './reconciler';
+import { writeEditableDOMSelection } from './selection-writes';
 import type {
   EditorDomElement,
   ForeignSurfaceRegistry,
@@ -350,40 +351,24 @@ export function attachInputController(
   const syncSelectionToDOM = () => {
     if (composing) return;
     const sel = getActiveSelection();
-    const domSel = doc.defaultView?.getSelection?.();
-    if (!sel || !domSel) return;
+    if (!sel) return;
     const children = editor.read.children(root);
     const anchorDom = toDOMPoint(slotView, sel.anchor, children);
     const focusDom = toDOMPoint(slotView, sel.focus, children);
     if (!anchorDom || !focusDom) return;
-    if (
-      domSel.anchorNode === anchorDom[0] &&
-      domSel.anchorOffset === anchorDom[1] &&
-      domSel.focusNode === focusDom[0] &&
-      domSel.focusOffset === focusDom[1]
-    ) {
-      return;
-    }
     suppressSelectionSync = true;
     try {
-      if (typeof domSel.setBaseAndExtent === 'function') {
-        domSel.setBaseAndExtent(
-          anchorDom[0],
-          anchorDom[1],
-          focusDom[0],
-          focusDom[1]
-        );
-      } else {
-        const range = doc.createRange();
-        const forward = comparePoints(sel.anchor, sel.focus) <= 0;
-        const [startDom, endDom] = forward
-          ? [anchorDom, focusDom]
-          : [focusDom, anchorDom];
-        range.setStart(startDom[0], startDom[1]);
-        range.setEnd(endDom[0], endDom[1]);
-        domSel.removeAllRanges();
-        domSel.addRange(range);
-      }
+      writeEditableDOMSelection(
+        editable,
+        anchorDom[0],
+        anchorDom[1],
+        focusDom[0],
+        focusDom[1],
+        {
+          backward: comparePoints(sel.anchor, sel.focus) > 0,
+          foreignSurfaces,
+        }
+      );
     } finally {
       suppressSelectionSync = false;
     }
