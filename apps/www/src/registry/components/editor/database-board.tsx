@@ -32,6 +32,7 @@ import {
   EmptyRows,
   MOBILE_BLEED_CLASS,
   NewRowButton,
+  useHorizontalScrollFade,
   usePendingTitleEdit,
 } from './database-views';
 
@@ -251,7 +252,6 @@ export function DatabaseBoard({
   onAddRow?: AddRow;
   pendingNewRowId?: string | null;
 }) {
-  const root = useRef<HTMLDivElement>(null);
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [pinned, setPinned] = useState<readonly string[]>([]);
   const [editingId, setEditingId] = usePendingTitleEdit(pendingNewRowId, rows);
@@ -263,6 +263,12 @@ export function DatabaseBoard({
     [view.config.hiddenProperties]
   );
   const columns = useMemo(() => groupRows(rows, groupBy), [rows, groupBy]);
+  const {
+    attach: attachBoardScroll,
+    canScrollRight,
+    scrollElement,
+    scrollRef: root,
+  } = useHorizontalScrollFade<HTMLDivElement>(String(columns.length));
 
   useEffect(
     () => () => {
@@ -539,138 +545,148 @@ export function DatabaseBoard({
           onClearQuery={onClearQuery}
         />
       )}
-      <div
-        className={cn(
-          'flex items-start gap-3 overflow-x-auto pb-2 max-sm:pr-4',
-          MOBILE_BLEED_CLASS
-        )}
-        data-dragging={isDragging ? '' : undefined}
-        ref={root}
-      >
-        {columns.map(({ option, rows: columnRows }, columnIndex) => {
-          const key = option?.id ?? '';
-          const limit = limits[key] ?? BOARD_PAGE_SIZE;
-          const shown = shownByColumn.get(key) ?? [];
-          const isTargetColumn = drag?.target?.columnKey === key;
-          const dropIndex =
-            canReorder && isTargetColumn ? (drag?.target?.index ?? null) : null;
+      <div className={cn('relative', MOBILE_BLEED_CLASS)}>
+        <div
+          className="flex items-start gap-3 overflow-x-auto pb-2 max-sm:pr-4"
+          data-dragging={isDragging ? '' : undefined}
+          ref={attachBoardScroll}
+        >
+          {columns.map(({ option, rows: columnRows }, columnIndex) => {
+            const key = option?.id ?? '';
+            const limit = limits[key] ?? BOARD_PAGE_SIZE;
+            const shown = shownByColumn.get(key) ?? [];
+            const isTargetColumn = drag?.target?.columnKey === key;
+            const dropIndex =
+              canReorder && isTargetColumn
+                ? (drag?.target?.index ?? null)
+                : null;
 
-          return (
-            <section
-              aria-label={option?.name ?? 'No value'}
-              className={cn(
-                'flex w-64 shrink-0 flex-col gap-2 rounded-xl p-2',
-                option ? OPTION_COLUMN_CLASSES[option.color] : 'bg-muted/50',
-                !canReorder && isTargetColumn && 'ring-2 ring-editor-primary/40'
-              )}
-              data-board-column={key}
-              key={key}
-            >
-              <header className="relative flex items-center gap-2 px-1 text-sm text-muted-foreground">
-                {option ? (
-                  <OptionTag
-                    option={option}
-                    status={groupBy.type === 'status'}
-                  />
-                ) : (
-                  <span>No {groupBy.name}</span>
+            return (
+              <section
+                aria-label={option?.name ?? 'No value'}
+                className={cn(
+                  'flex w-64 shrink-0 flex-col gap-2 rounded-xl p-2',
+                  option ? OPTION_COLUMN_CLASSES[option.color] : 'bg-muted/50',
+                  !canReorder &&
+                    isTargetColumn &&
+                    'ring-2 ring-editor-primary/40'
                 )}
-                <span className="tabular-nums">{columnRows.length}</span>
-                {shown.length === 0 && dropIndex === 0 && (
-                  <DropLine
-                    className="-bottom-[5.5px]"
-                    columnKey={key}
-                    index={0}
-                  />
-                )}
-              </header>
-              {shown.length > 0 && (
-                <div
-                  className="relative flex flex-col gap-2"
-                  data-board-cards=""
-                >
-                  {shown.map((row, cardIndex) => (
-                    <div className="relative" key={row.id}>
-                      {dropIndex === cardIndex && (
-                        <DropLine
-                          className="-top-[5.5px]"
-                          columnKey={key}
-                          index={cardIndex}
-                        />
-                      )}
-                      <BoardCard
-                        boardDragging={isDragging}
-                        dragging={drag?.rowId === row.id}
-                        edit={edit}
-                        editing={row.id === editingId}
-                        groupById={groupBy.id}
-                        hiddenProperties={hiddenProperties}
-                        justDropped={justDroppedId === row.id}
-                        onDone={() => setEditingId(null)}
-                        onKeyDown={(event) =>
-                          handleCardKeyDown(
-                            event,
-                            columnIndex,
-                            cardIndex,
-                            row,
-                            shown
-                          )
-                        }
-                        onPointerDown={
-                          edit
-                            ? (event) => start(event, row.id, key)
-                            : undefined
-                        }
-                        openPage={openPage}
-                        people={database.people}
-                        properties={database.properties}
-                        row={row}
-                      />
-                      {cardIndex === shown.length - 1 &&
-                        dropIndex === shown.length && (
+                data-board-column={key}
+                key={key}
+              >
+                <header className="relative flex items-center gap-2 px-1 text-sm text-muted-foreground">
+                  {option ? (
+                    <OptionTag
+                      option={option}
+                      status={groupBy.type === 'status'}
+                    />
+                  ) : (
+                    <span>No {groupBy.name}</span>
+                  )}
+                  <span className="tabular-nums">{columnRows.length}</span>
+                  {shown.length === 0 && dropIndex === 0 && (
+                    <DropLine
+                      className="-bottom-[5.5px]"
+                      columnKey={key}
+                      index={0}
+                    />
+                  )}
+                </header>
+                {shown.length > 0 && (
+                  <div
+                    className="relative flex flex-col gap-2"
+                    data-board-cards=""
+                  >
+                    {shown.map((row, cardIndex) => (
+                      <div className="relative" key={row.id}>
+                        {dropIndex === cardIndex && (
                           <DropLine
-                            className="-bottom-[5.5px]"
+                            className="-top-[5.5px]"
                             columnKey={key}
-                            index={shown.length}
+                            index={cardIndex}
                           />
                         )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {columnRows.length > shown.length && (
-                <button
-                  className={cn(
-                    'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground md:min-h-0 pointer-coarse:min-h-10',
-                    !isDragging && 'hover:bg-muted/80'
-                  )}
-                  onClick={() =>
-                    setLimits((current) => ({
-                      ...current,
-                      [key]: limit + BOARD_PAGE_SIZE,
-                    }))
-                  }
-                  type="button"
-                >
-                  Show more ({columnRows.length - shown.length})
-                </button>
-              )}
-              {edit && onAddRow && (
-                <NewRowButton
-                  className={cn(
-                    'gap-1 px-1.5 py-1',
-                    isDragging ? 'hover:bg-transparent' : 'hover:bg-muted/80'
-                  )}
-                  onClick={() =>
-                    onAddRow({
-                      cells: { [groupBy.id]: option ? [option.id] : null },
-                    })
-                  }
-                />
-              )}
-            </section>
-          );
-        })}
+                        <BoardCard
+                          boardDragging={isDragging}
+                          dragging={drag?.rowId === row.id}
+                          edit={edit}
+                          editing={row.id === editingId}
+                          groupById={groupBy.id}
+                          hiddenProperties={hiddenProperties}
+                          justDropped={justDroppedId === row.id}
+                          onDone={() => setEditingId(null)}
+                          onKeyDown={(event) =>
+                            handleCardKeyDown(
+                              event,
+                              columnIndex,
+                              cardIndex,
+                              row,
+                              shown
+                            )
+                          }
+                          onPointerDown={
+                            edit
+                              ? (event) => start(event, row.id, key)
+                              : undefined
+                          }
+                          openPage={openPage}
+                          people={database.people}
+                          properties={database.properties}
+                          row={row}
+                        />
+                        {cardIndex === shown.length - 1 &&
+                          dropIndex === shown.length && (
+                            <DropLine
+                              className="-bottom-[5.5px]"
+                              columnKey={key}
+                              index={shown.length}
+                            />
+                          )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {columnRows.length > shown.length && (
+                  <button
+                    className={cn(
+                      'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground md:min-h-0 pointer-coarse:min-h-10',
+                      !isDragging && 'hover:bg-muted/80'
+                    )}
+                    onClick={() =>
+                      setLimits((current) => ({
+                        ...current,
+                        [key]: limit + BOARD_PAGE_SIZE,
+                      }))
+                    }
+                    type="button"
+                  >
+                    Show more ({columnRows.length - shown.length})
+                  </button>
+                )}
+                {edit && onAddRow && (
+                  <NewRowButton
+                    className={cn(
+                      'gap-1 px-1.5 py-1',
+                      isDragging ? 'hover:bg-transparent' : 'hover:bg-muted/80'
+                    )}
+                    onClick={() =>
+                      onAddRow({
+                        cells: { [groupBy.id]: option ? [option.id] : null },
+                      })
+                    }
+                  />
+                )}
+              </section>
+            );
+          })}
+        </div>
+        {scrollElement && canScrollRight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-30 w-12 bg-linear-to-l from-background from-25% via-background/85 via-60% to-transparent"
+            data-database-scroll-fade="right"
+          />
+        )}
       </div>
       {drag &&
         draggedRow &&
