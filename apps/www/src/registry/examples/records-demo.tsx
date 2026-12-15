@@ -17,13 +17,13 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+import { LedgerTableKit } from '@/registry/components/editor/records';
+import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
 import {
-  LedgerTableKit,
   RecordsQueryKit,
   RecordsQueryPlugin,
   RelationalWorkspaceView,
-} from '@/registry/components/editor/records';
-import { createRecordsQueryNode } from '@/registry/components/editor/records-plugin';
+} from '@/registry/components/editor/records-query';
 
 import { SectorPresetPicker, useSectorPreset } from './sector-preset-picker';
 import {

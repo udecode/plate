@@ -79,11 +79,11 @@ pnpm dlx shadcn@latest add @plate/records
 ```tsx
 import { createEditor } from 'platejs/react';
 
+import { LedgerTableKit } from '@/components/editor/records';
 import {
-  LedgerTableKit,
   RecordsQueryKit,
   RelationalWorkspaceView,
-} from '@/components/editor/records';
+} from '@/components/editor/records-query';
 
 const editor = createEditor({
   plugins: [...LedgerTableKit, ...RecordsQueryKit],

@@ -1,0 +1,14 @@
+---
+id: 2026-12-15-split-records-decouple-slash
+date: 2026-12-15
+status: draft
+kind: wiring
+summary: 'Split records query views and workbook helpers, and decouple slash from unmounted optional plugins'
+change: { 'type': 'source', 'date': '2026-12-15', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-15-records-split-query-views-workbook-f87668bb","kind":"wiring","migrationNotes":[]} -->
+
+- **`records`**, **`live-block`**, **`slash`**: Move `RecordsQueryElement`, `RecordsQueryKit`, and `RelationalWorkspaceView` to `records-query.tsx`, extract pure workbook helpers into `records-workbook.ts` so `live-block` no longer pulls `records.tsx` and `records-dataviz.tsx`, and decouple `slash.tsx` from unmounted `inline-tabs-plugin`, `web-bookmark-plugin`, and `breadcrumb-plugin` modules.

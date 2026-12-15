@@ -116,12 +116,12 @@ import {
   type SanitizeLiveBlockOptions,
   sanitizeLiveBlockSpec,
 } from './live-block-schema';
+import { RecordsChartSvg } from './records-static';
 import {
   type DocumentWorkbook,
   documentWorkbookIndex,
   writeLedgerTableCell,
-} from './records';
-import { RecordsChartSvg } from './records-static';
+} from './records-workbook';
 
 /**
  * Remote image hosts this app trusts. Relative URLs and raster `data:` images

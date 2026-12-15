@@ -1661,7 +1661,15 @@ export const registryFeatures: Registry['items'] = [
         type: 'registry:lib',
       },
       {
+        path: 'components/editor/records-workbook.ts',
+        type: 'registry:lib',
+      },
+      {
         path: 'components/editor/records.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/records-query.tsx',
         type: 'registry:component',
       },
       {

@@ -42,7 +42,8 @@
       "files": [
         "apps/www/src/registry/components/editor/live-block-schema.ts",
         "apps/www/src/registry/components/editor/live-block-static.tsx",
-        "apps/www/src/registry/components/editor/live-block.tsx"
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
@@ -52,7 +53,9 @@
       "files": [
         "apps/www/src/registry/components/editor/records-dataviz.tsx",
         "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
         "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
         "apps/www/src/registry/components/editor/records.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

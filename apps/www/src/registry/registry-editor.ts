@@ -724,6 +724,10 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
       {
+        path: 'components/editor/records-workbook.ts',
+        type: 'registry:lib',
+      },
+      {
         path: 'components/editor/live-block.tsx',
         type: 'registry:component',
       },
@@ -732,6 +736,7 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
     ],
+    registryDependencies: ['@plate/records-static'],
     meta: {
       docs: [
         { route: '/docs/live-block', title: 'Live Blocks' },

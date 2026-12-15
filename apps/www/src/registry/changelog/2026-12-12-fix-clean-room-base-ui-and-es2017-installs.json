@@ -67,7 +67,9 @@
       "files": [
         "apps/www/src/registry/components/editor/records-dataviz.tsx",
         "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-query.tsx",
         "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts",
         "apps/www/src/registry/components/editor/records.tsx"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-features.ts"],

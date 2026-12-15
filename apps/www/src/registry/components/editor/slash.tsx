@@ -107,7 +107,6 @@ import {
 } from '@/registry/lib/turn-into-block';
 
 import { BaseAiBlockPlugin } from './ai-block-plugin';
-import { BaseBreadcrumbBlockPlugin } from './breadcrumb-plugin';
 import { CommandArgumentPopover } from './command-argument-popover';
 import {
   type CommandArgument,
@@ -125,12 +124,12 @@ import {
   useInlineComboboxMatch,
   useInlineComboboxQuery,
 } from './inline-combobox';
-import {
-  BaseInlineTabGroupPlugin,
-  INLINE_TAB_ITEM_TYPE,
-} from './inline-tabs-plugin';
 import { MediaUrlPlugin, type MediaUrlTarget } from './media-url-dialog';
-import { BaseWebBookmarkPlugin } from './web-bookmark-plugin';
+
+const WEB_BOOKMARK_TYPE = 'web_bookmark';
+const BREADCRUMB_BLOCK_TYPE = 'breadcrumb';
+const INLINE_TAB_GROUP_TYPE = 'inline_tab_group';
+const INLINE_TAB_ITEM_TYPE = 'inline_tab_item';
 
 type CanTransaction = Omit<PluginTransaction, 'dom' | 'history' | 'plugins'>;
 
@@ -910,15 +909,25 @@ const groups: Group[] = [
           focusEditor: false,
           icon: <BookmarkIcon />,
           isAvailable: (editor) =>
-            editor.plugin(BaseWebBookmarkPlugin).installed,
+            Boolean(editor.read.schema.element(WEB_BOOKMARK_TYPE)),
           keywords: ['bookmark', 'web', 'link', 'card', 'preview', 'url'],
           label: 'Web bookmark',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseWebBookmarkPlugin).insert({}, { select: true }),
+          onSelect: (_editor, tx) => {
+            const block = tx.nodes.block();
+
+            if (!block) return false;
+
+            return (
+              tx.blocks.insert(
+                { children: [{ text: '' }], type: WEB_BOOKMARK_TYPE },
+                { after: block[1], replaceEmpty: true, select: true }
+              ) !== undefined
+            );
+          },
         },
         {
           kind: 'insert',
-          type: (editor) => editor.plugin(BaseWebBookmarkPlugin).schema.type,
+          type: () => WEB_BOOKMARK_TYPE,
         }
       ),
     ],
@@ -944,7 +953,7 @@ const groups: Group[] = [
         {
           icon: <ChevronsRightIcon />,
           isAvailable: (editor) =>
-            editor.plugin(BaseBreadcrumbBlockPlugin).installed,
+            Boolean(editor.read.schema.element(BREADCRUMB_BLOCK_TYPE)),
           keywords: [
             'breadcrumb',
             'path',
@@ -955,13 +964,28 @@ const groups: Group[] = [
           label: 'Breadcrumb',
           // A page keeps one breadcrumb; choosing it again just closes the menu.
           onSelect: (_editor, tx) => {
-            tx.plugin(BaseBreadcrumbBlockPlugin).upsert({ select: true });
+            if (
+              tx.nodes.some({
+                at: [],
+                match: (node) =>
+                  ElementApi.isElementType(node, BREADCRUMB_BLOCK_TYPE),
+              })
+            ) {
+              return;
+            }
+            const block = tx.nodes.block();
+
+            if (!block) return;
+
+            tx.blocks.insert(
+              { children: [{ text: '' }], type: BREADCRUMB_BLOCK_TYPE },
+              { after: block[1], replaceEmpty: true, select: true }
+            );
           },
         },
         {
           kind: 'insert',
-          type: (editor) =>
-            editor.plugin(BaseBreadcrumbBlockPlugin).schema.type,
+          type: () => BREADCRUMB_BLOCK_TYPE,
         }
       ),
       columnsItem(2),
@@ -971,18 +995,52 @@ const groups: Group[] = [
           icon: <Columns2Icon />,
           // Tab groups never nest, even through a details or a callout.
           isAvailable: (editor) =>
-            editor.plugin(BaseInlineTabGroupPlugin).installed &&
+            Boolean(editor.read.schema.element(INLINE_TAB_GROUP_TYPE)) &&
             !editor.read.nodes.above({ type: INLINE_TAB_ITEM_TYPE }),
           keywords: ['tabs', 'tabbed', 'segmented'],
           label: 'Inline tabs',
-          onSelect: (_editor, tx) =>
-            tx.plugin(BaseInlineTabGroupPlugin).insert(undefined, {
-              select: true,
-            }),
+          onSelect: (editor, tx) => {
+            const block = tx.nodes.block();
+
+            if (
+              !block ||
+              tx.nodes.above({ at: block[1], type: INLINE_TAB_ITEM_TYPE })
+            ) {
+              return false;
+            }
+
+            const paragraphType =
+              editor.plugin(BaseParagraphPlugin).schema.type;
+
+            return (
+              tx.blocks.insert(
+                {
+                  children: [
+                    {
+                      children: [
+                        { children: [{ text: '' }], type: paragraphType },
+                      ],
+                      title: 'Tab 1',
+                      type: INLINE_TAB_ITEM_TYPE,
+                    },
+                    {
+                      children: [
+                        { children: [{ text: '' }], type: paragraphType },
+                      ],
+                      title: 'Tab 2',
+                      type: INLINE_TAB_ITEM_TYPE,
+                    },
+                  ],
+                  type: INLINE_TAB_GROUP_TYPE,
+                },
+                { after: block[1], replaceEmpty: true, select: true }
+              ) !== undefined
+            );
+          },
         },
         {
           kind: 'insert',
-          type: (editor) => editor.plugin(BaseInlineTabGroupPlugin).schema.type,
+          type: () => INLINE_TAB_GROUP_TYPE,
         }
       ),
       withProbe(

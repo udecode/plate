@@ -28,7 +28,8 @@
       "files": [
         "apps/www/src/registry/components/editor/live-block-schema.ts",
         "apps/www/src/registry/components/editor/live-block-static.tsx",
-        "apps/www/src/registry/components/editor/live-block.tsx"
+        "apps/www/src/registry/components/editor/live-block.tsx",
+        "apps/www/src/registry/components/editor/records-workbook.ts"
       ],
       "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
       "diagnostics": []
