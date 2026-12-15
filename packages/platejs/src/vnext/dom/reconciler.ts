@@ -3,15 +3,18 @@ import {
   type CompiledSchema,
   type Descendant,
   type Editor,
+  type ElementNode,
   getNodeAt,
   isElementNode,
   isTextNode,
   type NodeKey,
   type Path,
+  pathEquals,
   type Point,
   type Step,
 } from '../core';
 import { createBlockElementFromHtml, renderNodeHtml } from './html-render';
+import { getSelectionForEditable } from './selection-writes';
 import {
   type DOMSpec,
   type EditorDomElement,
@@ -115,7 +118,7 @@ export function createLinearSlotView(
   ): EditorDomElement => {
     if (el.__edBlockIdx !== index) {
       el.__edBlockIdx = index;
-      const node = mountedChildren[index];
+      const node = el.__edNode ?? mountedChildren[index];
       if (node) {
         el.__edNode = node;
         if (mountedResolveKey && el.__edKey === undefined) {
@@ -243,6 +246,9 @@ export function createLinearSlotView(
         }
       }
       mountedCount = editable.children.length;
+      if (deleteCount !== inserted.length) {
+        mountedChildren = [];
+      }
       return;
     }
     const list = ensureBlockEls();
@@ -547,10 +553,23 @@ export function collectWidgetHoles(
   return holes;
 }
 
+function sameTrailingChildren(
+  nextNode: ElementNode,
+  prevNode: Descendant | undefined
+): boolean {
+  if (!prevNode || !isElementNode(prevNode)) return false;
+  if (nextNode.children.length !== prevNode.children.length) return false;
+  for (let i = 1; i < nextNode.children.length; i += 1) {
+    if (nextNode.children[i] !== prevNode.children[i]) return false;
+  }
+  return true;
+}
+
 function tryFastTextSplice(
   slotView: MountedBlockSlotView,
   step: Extract<Step, { kind: 'spliceText' }>,
-  children: readonly Descendant[]
+  children: readonly Descendant[],
+  nextSel?: Commit['selectionAfter']
 ): boolean {
   if (step.path.length < 2) return false;
   const blockIdx = step.path[0];
@@ -575,6 +594,42 @@ function tryFastTextSplice(
     tn.data.length - step.removed.length + step.insert.length ===
       modelLeaf.text.length
   ) {
+    // Live-range-preserving prefix insert: inserting a prefix Text node and calling
+    // normalize() advances Blink's live caret from (tn, 0) to (prefix, insert.length)
+    // in C++ without calling setBaseAndExtent() (which triggers O(N) layout on 10k blocks).
+    if (
+      step.offset === 0 &&
+      step.removed.length === 0 &&
+      step.insert.length > 0 &&
+      tn.parentNode &&
+      tn.previousSibling?.nodeType !== 3 &&
+      tn.nextSibling?.nodeType !== 3 &&
+      nextSel?.kind === 'text' &&
+      nextSel.anchor.offset === step.insert.length &&
+      nextSel.focus.offset === step.insert.length &&
+      pathEquals(nextSel.anchor.path, step.path) &&
+      pathEquals(nextSel.focus.path, step.path)
+    ) {
+      const domSel = getSelectionForEditable(blockEl);
+      if (
+        domSel &&
+        domSel.isCollapsed &&
+        domSel.anchorNode === tn &&
+        domSel.anchorOffset === 0
+      ) {
+        const parent = tn.parentNode;
+        const prefix = blockEl.ownerDocument.createTextNode(step.insert);
+        tn.before(prefix);
+        parent.normalize();
+        if (prefix.isConnected && prefix.data === modelLeaf.text) {
+          if (parent === blockEl && parent.childNodes.length === 1) {
+            blockEl.__edTextNode = prefix;
+          }
+          blockEl.__edNode = children[blockIdx];
+          return true;
+        }
+      }
+    }
     tn.replaceData(step.offset, step.removed.length, step.insert);
     if (tn.data !== modelLeaf.text) {
       tn.data = modelLeaf.text;
@@ -617,34 +672,91 @@ export function reconcileCommitToDOM(
 
   if (relevantSteps.length === 0) return false;
 
-  // Fast lane 1: single spliceText -> surgical CharacterData.replaceData()
-  if (relevantSteps.length === 1 && relevantSteps[0].kind === 'spliceText') {
-    const ok = tryFastTextSplice(slotView, relevantSteps[0], children);
-    if (ok) {
-      const bIdx = relevantSteps[0].path[0];
-      if (
-        slotView.isVirtualized &&
-        bIdx !== undefined &&
-        bIdx < children.length
-      ) {
-        slotView.updateBlockHeight?.(bIdx, children[bIdx]);
+  // Fast lane 1: single or batched spliceText (e.g. typing, merged undo/redo) -> surgical CharacterData updates
+  if (relevantSteps.every((s) => s.kind === 'spliceText')) {
+    if (relevantSteps.length === 1) {
+      const step = relevantSteps[0];
+      const ok = tryFastTextSplice(
+        slotView,
+        step,
+        children,
+        commit.selectionAfter
+      );
+      if (ok) {
+        const bIdx = step.path[0];
+        if (
+          slotView.isVirtualized &&
+          bIdx !== undefined &&
+          bIdx < children.length
+        ) {
+          slotView.updateBlockHeight?.(bIdx, children[bIdx]);
+        }
+        const editedEl =
+          bIdx !== undefined ? slotView.getBlockElement(bIdx) : null;
+        if (
+          editedEl &&
+          (editedEl.hasAttribute('data-widget-key') ||
+            (editedEl.childElementCount > 0 &&
+              editedEl.querySelector?.('[data-widget-key]') !== null))
+        ) {
+          return true;
+        }
+        return false;
       }
-      // If the edited block contains a widget hole, notify so React portals receive the fresh node prop.
-      const editedEl =
-        bIdx !== undefined ? slotView.getBlockElement(bIdx) : null;
-      if (
-        editedEl &&
-        (editedEl.hasAttribute('data-widget-key') ||
-          editedEl.querySelector?.('[data-widget-key]') !== null)
-      ) {
+      const bIdx = step.path[0];
+      if (bIdx !== undefined && bIdx < children.length) {
+        slotView.patchBlock(bIdx, children[bIdx], SLOT_DIRTY_TEXT, resolveKey);
         return true;
       }
-      return false;
-    }
-    const bIdx = relevantSteps[0].path[0];
-    if (bIdx !== undefined && bIdx < children.length) {
-      slotView.patchBlock(bIdx, children[bIdx], SLOT_DIRTY_TEXT, resolveKey);
-      return true;
+    } else {
+      let allFast = true;
+      let touchedWidget = false;
+      const seenPaths = new Set<string>();
+      for (const step of relevantSteps) {
+        if (step.path.length < 2) {
+          allFast = false;
+          break;
+        }
+        const key = step.path.join(',');
+        if (seenPaths.has(key)) continue;
+        seenPaths.add(key);
+        const blockIdx = step.path[0];
+        const blockEl = slotView.getBlockElement(blockIdx);
+        const modelLeaf = getNodeAt(children, step.path);
+        if (
+          !blockEl ||
+          !modelLeaf ||
+          !isTextNode(modelLeaf) ||
+          modelLeaf.text.length === 0
+        ) {
+          allFast = false;
+          break;
+        }
+        const tn = resolveLeafTextNode(
+          blockEl,
+          step.path.slice(1),
+          blockEl.__edNode
+        );
+        if (!tn) {
+          allFast = false;
+          break;
+        }
+        if (tn.data !== modelLeaf.text) {
+          tn.data = modelLeaf.text;
+        }
+        blockEl.__edNode = children[blockIdx];
+        if (slotView.isVirtualized && blockIdx < children.length) {
+          slotView.updateBlockHeight?.(blockIdx, children[blockIdx]);
+        }
+        if (
+          blockEl.hasAttribute('data-widget-key') ||
+          (blockEl.childElementCount > 0 &&
+            blockEl.querySelector?.('[data-widget-key]') !== null)
+        ) {
+          touchedWidget = true;
+        }
+      }
+      if (allFast) return touchedWidget;
     }
   }
 
@@ -673,10 +785,82 @@ export function reconcileCommitToDOM(
           relevantSteps[0].path[0] === relevantSteps[1].path[0]
         ? relevantSteps[1]
         : null;
+  const tryPatchPlainSingleLeaf = (idx: number, node: Descendant): boolean => {
+    if (
+      !isElementNode(node) ||
+      node.children.length !== 1 ||
+      !isTextNode(node.children[0]) ||
+      node.children[0].text.length === 0 ||
+      Object.keys(node.children[0]).length !== 1
+    ) {
+      return false;
+    }
+    const existing = slotView.getBlockElement(idx);
+    if (
+      !existing ||
+      !existing.__edTextNode ||
+      !existing.__edTextNode.isConnected ||
+      existing.getAttribute('data-node-type') !== node.type
+    ) {
+      return false;
+    }
+    if (existing.__edTextNode.data !== node.children[0].text) {
+      existing.__edTextNode.data = node.children[0].text;
+    }
+    existing.__edNode = node;
+    return true;
+  };
+
   if (topSplit) {
     const idx = topSplit.path[0];
     if (idx >= 0 && idx + 1 < children.length) {
-      slotView.patchBlock(idx, children[idx], SLOT_DIRTY_ALL, resolveKey);
+      // Live-range-preserving enter-split: keep the caret-holding block as the right
+      // sibling so replaceData(0, splitOff, '') shifts Blink's live caret to (tn, 0)
+      // in C++ without calling setBaseAndExtent().
+      if (!slotView.isVirtualized) {
+        const existing = slotView.getBlockElement(idx);
+        const rightNode = children[idx + 1];
+        if (
+          existing &&
+          !existing.hasAttribute('data-widget-key') &&
+          existing.firstChild?.nodeType === 3 &&
+          existing.firstChild.nextSibling?.nodeType !== 3 &&
+          isElementNode(rightNode) &&
+          existing.getAttribute('data-node-type') === rightNode.type &&
+          rightNode.children.length >= 1 &&
+          isTextNode(rightNode.children[0]) &&
+          rightNode.children[0].text.length > 0 &&
+          Object.keys(rightNode.children[0]).length === 1 &&
+          (rightNode.children.length === 1
+            ? existing.childNodes.length === 1
+            : sameTrailingChildren(rightNode, existing.__edNode))
+        ) {
+          const tn = existing.firstChild as globalThis.Text;
+          const cur = tn.data;
+          const rightText = rightNode.children[0].text;
+          const splitOff = cur.length - rightText.length;
+          if (splitOff > 0 && cur.endsWith(rightText)) {
+            const domSel = getSelectionForEditable(existing);
+            if (
+              domSel &&
+              domSel.isCollapsed &&
+              domSel.anchorNode === tn &&
+              domSel.anchorOffset === splitOff
+            ) {
+              slotView.spliceBlocks(idx, 0, [children[idx]], resolveKey);
+              tn.replaceData(0, splitOff, '');
+              existing.__edTextNode =
+                rightNode.children.length === 1 ? tn : undefined;
+              existing.__edNode = rightNode;
+              existing.__edBlockIdx = idx + 1;
+              return true;
+            }
+          }
+        }
+      }
+      if (!tryPatchPlainSingleLeaf(idx, children[idx])) {
+        slotView.patchBlock(idx, children[idx], SLOT_DIRTY_ALL, resolveKey);
+      }
       slotView.spliceBlocks(idx + 1, 0, [children[idx + 1]], resolveKey);
       return true;
     }
@@ -699,13 +883,63 @@ export function reconcileCommitToDOM(
   if (topJoin) {
     const idx = topJoin.path[0];
     if (idx > 0 && idx - 1 < children.length) {
+      // Live-range-preserving backspace-merge: keep the caret-holding right block and
+      // merge the left prefix via before() + normalize() so Blink shifts the live caret
+      // from (rightTn, 0) to (prefix, prefixLen) in C++ without setBaseAndExtent().
+      if (!slotView.isVirtualized) {
+        const rightEl = slotView.getBlockElement(idx);
+        const mergedNode = children[idx - 1];
+        if (
+          rightEl &&
+          !rightEl.hasAttribute('data-widget-key') &&
+          rightEl.firstChild?.nodeType === 3 &&
+          rightEl.firstChild.nextSibling?.nodeType !== 3 &&
+          isElementNode(mergedNode) &&
+          rightEl.getAttribute('data-node-type') === mergedNode.type &&
+          mergedNode.children.length >= 1 &&
+          isTextNode(mergedNode.children[0]) &&
+          Object.keys(mergedNode.children[0]).length === 1 &&
+          (mergedNode.children.length === 1
+            ? rightEl.childNodes.length === 1
+            : sameTrailingChildren(mergedNode, rightEl.__edNode))
+        ) {
+          const rightTn = rightEl.firstChild as globalThis.Text;
+          const rightText = rightTn.data;
+          const mergedText = mergedNode.children[0].text;
+          const prefixLen = mergedText.length - rightText.length;
+          if (prefixLen > 0 && mergedText.endsWith(rightText)) {
+            const domSel = getSelectionForEditable(rightEl);
+            if (
+              domSel &&
+              domSel.isCollapsed &&
+              domSel.anchorNode === rightTn &&
+              domSel.anchorOffset === 0
+            ) {
+              const prefixText = mergedText.slice(0, prefixLen);
+              slotView.spliceBlocks(idx - 1, 1, [], resolveKey);
+              const prefix = rightEl.ownerDocument.createTextNode(prefixText);
+              rightTn.before(prefix);
+              rightEl.normalize();
+              if (prefix.isConnected && prefix.data === mergedText) {
+                rightEl.__edTextNode =
+                  mergedNode.children.length === 1 ? prefix : undefined;
+                rightEl.__edNode = mergedNode;
+                rightEl.__edBlockIdx = idx - 1;
+                return true;
+              }
+            }
+          }
+        }
+      }
       slotView.spliceBlocks(idx, 1, [], resolveKey);
-      slotView.patchBlock(
-        idx - 1,
-        children[idx - 1],
-        SLOT_DIRTY_ALL,
-        resolveKey
-      );
+      if (!tryPatchPlainSingleLeaf(idx - 1, children[idx - 1])) {
+        slotView.patchBlock(
+          idx - 1,
+          children[idx - 1],
+          SLOT_DIRTY_ALL,
+          resolveKey
+        );
+      }
       return true;
     }
   }

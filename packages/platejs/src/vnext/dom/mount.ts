@@ -192,12 +192,20 @@ export function mountEditor(
 
   const autoForeignDisposers = new Map<HTMLElement, () => void>();
   const syncForeignSurfaces = () => {
+    if (
+      !domSpec?.element &&
+      autoForeignDisposers.size === 0 &&
+      foreignSurfaces.entries().length === 0
+    ) {
+      return;
+    }
     for (const [el, dispose] of autoForeignDisposers) {
       if (!el.isConnected || !editable.contains(el)) {
         dispose();
         autoForeignDisposers.delete(el);
       }
     }
+    if (!domSpec?.element) return;
     const existingEls = new Set<HTMLElement>(
       foreignSurfaces.entries().map((e) => e.element)
     );

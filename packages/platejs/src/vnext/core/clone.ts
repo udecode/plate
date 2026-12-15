@@ -67,6 +67,24 @@ function getViewSliceInfo(view: ArrayBufferView): {
   };
 }
 
+const VIEW_CTORS: Record<
+  string,
+  new (buf: ArrayBufferLike) => ArrayBufferView
+> = {
+  '[object BigInt64Array]': BigInt64Array,
+  '[object BigUint64Array]': BigUint64Array,
+  '[object DataView]': DataView,
+  '[object Float32Array]': Float32Array,
+  '[object Float64Array]': Float64Array,
+  '[object Int16Array]': Int16Array,
+  '[object Int32Array]': Int32Array,
+  '[object Int8Array]': Int8Array,
+  '[object Uint16Array]': Uint16Array,
+  '[object Uint32Array]': Uint32Array,
+  '[object Uint8Array]': Uint8Array,
+  '[object Uint8ClampedArray]': Uint8ClampedArray,
+};
+
 function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
   const { buffer, byteLength, byteOffset } = getViewSliceInfo(view);
   const sliced = buffer.slice(byteOffset, byteOffset + byteLength);
@@ -81,48 +99,8 @@ function cloneArrayBufferView(view: ArrayBufferView): ArrayBufferView {
   if (NodeBuffer && NodeBuffer.isBuffer(view)) {
     return NodeBuffer.from(sliced);
   }
-  const tag = Object.prototype.toString.call(view);
-  switch (tag) {
-    case '[object DataView]': {
-      return new DataView(sliced);
-    }
-    case '[object Int8Array]': {
-      return new Int8Array(sliced);
-    }
-    case '[object Uint8Array]': {
-      return new Uint8Array(sliced);
-    }
-    case '[object Uint8ClampedArray]': {
-      return new Uint8ClampedArray(sliced);
-    }
-    case '[object Int16Array]': {
-      return new Int16Array(sliced);
-    }
-    case '[object Uint16Array]': {
-      return new Uint16Array(sliced);
-    }
-    case '[object Int32Array]': {
-      return new Int32Array(sliced);
-    }
-    case '[object Uint32Array]': {
-      return new Uint32Array(sliced);
-    }
-    case '[object Float32Array]': {
-      return new Float32Array(sliced);
-    }
-    case '[object Float64Array]': {
-      return new Float64Array(sliced);
-    }
-    case '[object BigInt64Array]': {
-      return new BigInt64Array(sliced);
-    }
-    case '[object BigUint64Array]': {
-      return new BigUint64Array(sliced);
-    }
-    default: {
-      return new Uint8Array(sliced);
-    }
-  }
+  const Ctor = VIEW_CTORS[Object.prototype.toString.call(view)] ?? Uint8Array;
+  return new Ctor(sliced);
 }
 
 function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {

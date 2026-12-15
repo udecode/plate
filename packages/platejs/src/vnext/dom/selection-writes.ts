@@ -1,6 +1,8 @@
 import type { ForeignSurfaceRegistry } from './types';
 
-function getSelectionForEditable(editable: HTMLElement): Selection | null {
+export function getSelectionForEditable(
+  editable: HTMLElement
+): Selection | null {
   const rootNode = editable.getRootNode();
   if (rootNode.nodeType === 11) {
     const shadowGetSelection = (

@@ -6,5 +6,6 @@ export * from './plugins';
 export * from './ports';
 export * from './schema';
 export * from './session';
+export * from './static-html';
 export * from './steps';
 export * from './types';

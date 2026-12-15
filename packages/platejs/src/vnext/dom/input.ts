@@ -13,7 +13,10 @@ import {
   type Transaction,
 } from '../core';
 import { toDOMPoint } from './reconciler';
-import { writeEditableDOMSelection } from './selection-writes';
+import {
+  getSelectionForEditable,
+  writeEditableDOMSelection,
+} from './selection-writes';
 import type {
   EditorDomElement,
   ForeignSurfaceRegistry,
@@ -456,20 +459,6 @@ function isForeignOrIsolatedTarget(
   return false;
 }
 
-function getRootSelection(
-  editable: HTMLElement,
-  doc: Document
-): globalThis.Selection | null {
-  const rootNode = editable.getRootNode?.() as
-    | (Node & { getSelection?: () => globalThis.Selection | null })
-    | undefined;
-  if (rootNode && typeof rootNode.getSelection === 'function') {
-    const shadowSel = rootNode.getSelection();
-    if (shadowSel) return shadowSel;
-  }
-  return doc.defaultView?.getSelection?.() ?? null;
-}
-
 export function attachInputController(
   editable: HTMLElement,
   editor: Editor,
@@ -483,6 +472,17 @@ export function attachInputController(
   let { onSemanticClick } = options;
   let composing = false;
   let suppressSelectionSync = false;
+  let pendingNativeInsert: {
+    readonly beforeData: string;
+    readonly expectedAfter: string;
+    readonly merge: boolean;
+    readonly offset: number;
+    readonly origin: string;
+    readonly parentChildCount: number;
+    readonly path: Path;
+    readonly text: string;
+    readonly textNode: globalThis.Text;
+  } | null = null;
 
   const getActiveSelection = (): TextSelection | null => {
     const sel = editor.read.selection();
@@ -513,18 +513,9 @@ export function attachInputController(
   const syncSelectionToDOM = () => {
     if (composing) return;
     const sel = getActiveSelection();
-    const domSel = getRootSelection(editable, doc);
+    const domSel = getSelectionForEditable(editable);
     if (!sel || !domSel) return;
-    // Never steal DOM selection when focus is in an unrelated external element
     const activeEl = doc.activeElement;
-    if (
-      activeEl &&
-      activeEl !== doc.body &&
-      activeEl !== doc.documentElement &&
-      !editable.contains(activeEl)
-    ) {
-      return;
-    }
     if (
       domSel.anchorNode &&
       domSel.anchorNode.isConnected &&
@@ -557,7 +548,7 @@ export function attachInputController(
 
   const onSelectionChange = () => {
     if (composing || suppressSelectionSync) return;
-    const domSel = getRootSelection(editable, doc);
+    const domSel = getSelectionForEditable(editable);
     if (!domSel || !domSel.anchorNode || !domSel.focusNode) return;
     if (!editable.contains(domSel.anchorNode)) return;
     if (
@@ -706,11 +697,140 @@ export function attachInputController(
     });
   };
 
+  const tryArmNativeInsertText = (
+    event: Event,
+    text: string,
+    origin = 'input:insertText',
+    merge = true
+  ): boolean => {
+    if (
+      !event.isTrusted ||
+      text.length === 0 ||
+      text.length > 65_536 ||
+      text.includes('\n') ||
+      text.includes('\r') ||
+      editor.read.marks() !== null
+    ) {
+      return false;
+    }
+    const domSel = getSelectionForEditable(editable);
+    if (
+      !domSel ||
+      !domSel.isCollapsed ||
+      !domSel.anchorNode ||
+      domSel.anchorNode.nodeType !== 3 ||
+      !editable.contains(domSel.anchorNode)
+    ) {
+      return false;
+    }
+    const tn = domSel.anchorNode as globalThis.Text;
+    const parentEl = tn.parentElement;
+    if (!parentEl) return false;
+    const beforeData = tn.data;
+    if (beforeData.length === 0) return false;
+    const pt = fromDOMPoint(
+      editable,
+      editor.read.children(root),
+      tn,
+      domSel.anchorOffset
+    );
+    if (!pt || pt.path.length < 2) return false;
+    const modelLeaf = editor.read.node(pt.path, root);
+    if (!modelLeaf || !isTextNode(modelLeaf) || modelLeaf.text !== beforeData) {
+      return false;
+    }
+    pendingNativeInsert = {
+      beforeData,
+      expectedAfter:
+        beforeData.slice(0, pt.offset) + text + beforeData.slice(pt.offset),
+      merge,
+      offset: pt.offset,
+      origin,
+      parentChildCount: parentEl.childNodes.length,
+      path: pt.path,
+      text,
+      textNode: tn,
+    };
+    return true;
+  };
+
+  const runInputRules = (caretAfter: Point) => {
+    if (editor.kit.inputRules.length === 0) return;
+    const leaf = editor.read.node(caretAfter.path, root);
+    if (!leaf || !isTextNode(leaf)) return;
+    const beforeCursor = leaf.text.slice(0, caretAfter.offset);
+    for (const rule of editor.kit.inputRules) {
+      const match = beforeCursor.match(rule.match);
+      if (match && rule.run(editor, match, caretAfter)) break;
+    }
+  };
+
+  const onInput = () => {
+    const pending = pendingNativeInsert;
+    if (!pending) return;
+    pendingNativeInsert = null;
+    const {
+      beforeData,
+      expectedAfter,
+      merge,
+      offset,
+      origin,
+      parentChildCount,
+      path,
+      text,
+      textNode,
+    } = pending;
+    if (
+      textNode.isConnected &&
+      textNode.data === expectedAfter &&
+      (textNode.parentNode?.childNodes.length ?? 0) === parentChildCount
+    ) {
+      const caretAfter: Point = { offset: offset + text.length, path };
+      const committed = editor.tx(
+        (tx) => {
+          tx.insertText(path, offset, text, root);
+          commitCollapsedSelection(tx, caretAfter);
+        },
+        { merge, origin }
+      );
+      if (!committed) {
+        textNode.data = beforeData;
+        syncSelectionToDOM();
+        return;
+      }
+      if (origin === 'input:insertText') runInputRules(caretAfter);
+      return;
+    }
+    // Native browser diverged (e.g. autocorrect): reconcile block cleanly from model then apply text
+    const blockIdx = path[0];
+    const kids = editor.read.children(root);
+    if (blockIdx >= 0 && blockIdx < kids.length) {
+      slotView.patchBlock(blockIdx, kids[blockIdx]);
+    }
+    const caretAfter: Point = { offset: offset + text.length, path };
+    const committed = editor.tx(
+      (tx) => {
+        tx.insertText(path, offset, text, root);
+        commitCollapsedSelection(tx, caretAfter);
+      },
+      { merge, origin }
+    );
+    if (committed && origin === 'input:insertText') runInputRules(caretAfter);
+    syncSelectionToDOM();
+  };
+
   const onBeforeInput = (rawEvent: Event) => {
+    const event = rawEvent as InputEvent;
+    if (
+      event.inputType === 'insertFromPaste' &&
+      pendingNativeInsert?.origin === 'clipboard:paste'
+    ) {
+      return;
+    }
+    pendingNativeInsert = null;
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
-    const event = rawEvent as InputEvent;
     if (readOnly) {
       // native-override: block mutating beforeinput events while editor is readOnly
       event.preventDefault();
@@ -722,6 +842,9 @@ export function attachInputController(
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
 
     if (inputType === 'insertText' && typeof event.data === 'string') {
+      if (!isRange && tryArmNativeInsertText(event, event.data)) {
+        return;
+      }
       // native-override: vNext DOM controller routes beforeinput text inserts through canonical steps
       event.preventDefault();
       const basePt = getActiveTextPoint();
@@ -740,17 +863,7 @@ export function attachInputController(
         { merge: !isRange, origin: 'input:insertText' }
       );
       if (!committed) return;
-      const leaf = editor.read.node(caretAfter.path, root);
-      if (leaf && isTextNode(leaf) && editor.kit.inputRules.length > 0) {
-        const beforeCursor = leaf.text.slice(0, caretAfter.offset);
-        for (const rule of editor.kit.inputRules) {
-          const match = beforeCursor.match(rule.match);
-          if (match) {
-            const handled = rule.run(editor, match, caretAfter);
-            if (handled) break;
-          }
-        }
-      }
+      runInputRules(caretAfter);
       return;
     }
 
@@ -1121,10 +1234,17 @@ export function attachInputController(
     }
     const text = event.clipboardData?.getData('text/plain');
     if (!text) return;
-    // native-override: canonical clipboard plain-text paste replacing any selected range
-    event.preventDefault();
     const activeSel = getActiveSelection();
     const isRange = activeSel !== null && !isCollapsedSelection(activeSel);
+    if (
+      !isRange &&
+      !event.clipboardData?.getData('text/html') &&
+      tryArmNativeInsertText(event, text, 'clipboard:paste', false)
+    ) {
+      return;
+    }
+    // native-override: canonical clipboard plain-text paste replacing any selected range
+    event.preventDefault();
     const basePt = getActiveTextPoint();
     if (!isRange && !basePt) return;
     editor.tx(
@@ -1176,6 +1296,7 @@ export function attachInputController(
   editable.addEventListener('compositionstart', onCompositionStart);
   editable.addEventListener('compositionend', onCompositionEnd);
   editable.addEventListener('beforeinput', onBeforeInput);
+  editable.addEventListener('input', onInput);
   editable.addEventListener('keydown', onKeyDown);
   editable.addEventListener('paste', onPaste);
   editable.addEventListener('click', onClick);
@@ -1187,6 +1308,7 @@ export function attachInputController(
       editable.removeEventListener('compositionstart', onCompositionStart);
       editable.removeEventListener('compositionend', onCompositionEnd);
       editable.removeEventListener('beforeinput', onBeforeInput);
+      editable.removeEventListener('input', onInput);
       editable.removeEventListener('keydown', onKeyDown);
       editable.removeEventListener('paste', onPaste);
       editable.removeEventListener('click', onClick);

@@ -16,150 +16,26 @@ const ALLOWED_URL_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 const UNSAFE_CSS_VALUE_RE =
   /(?:[;{}\\]|\/\*|\*\/|!\s*important\b|(?:^|[^a-zA-Z0-9_-])(?:url|-webkit-image-set|image-set|image|src|cross-fade|attr|var|expression)\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i;
 
-const SAFE_CSS_PROPERTIES = new Set([
-  'background',
-  'background-color',
-  'border',
-  'border-bottom',
-  'border-collapse',
-  'border-color',
-  'border-left',
-  'border-radius',
-  'border-right',
-  'border-style',
-  'border-top',
-  'border-width',
-  'color',
-  'direction',
-  'display',
-  'font-family',
-  'font-size',
-  'font-style',
-  'font-weight',
-  'height',
-  'letter-spacing',
-  'line-height',
-  'list-style-type',
-  'margin',
-  'margin-bottom',
-  'margin-left',
-  'margin-right',
-  'margin-top',
-  'max-height',
-  'max-width',
-  'min-height',
-  'min-width',
-  'opacity',
-  'padding',
-  'padding-bottom',
-  'padding-left',
-  'padding-right',
-  'padding-top',
-  'text-align',
-  'text-decoration',
-  'text-indent',
-  'text-transform',
-  'vertical-align',
-  'white-space',
-  'width',
-  'word-break',
-]);
+const SAFE_CSS_PROPERTIES = new Set(
+  'background background-color border border-bottom border-collapse border-color border-left border-radius border-right border-style border-top border-width color direction display font-family font-size font-style font-weight height letter-spacing line-height list-style-type margin margin-bottom margin-left margin-right margin-top max-height max-width min-height min-width opacity padding padding-bottom padding-left padding-right padding-top text-align text-decoration text-indent text-transform vertical-align white-space width word-break'.split(
+    ' '
+  )
+);
 
-const SAFE_HTML_TAGS = new Set([
-  'a',
-  'abbr',
-  'article',
-  'aside',
-  'b',
-  'bdi',
-  'bdo',
-  'blockquote',
-  'br',
-  'caption',
-  'cite',
-  'code',
-  'col',
-  'colgroup',
-  'data',
-  'dd',
-  'del',
-  'details',
-  'div',
-  'dl',
-  'dt',
-  'em',
-  'figcaption',
-  'figure',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'hr',
-  'i',
-  'img',
-  'ins',
-  'kbd',
-  'li',
-  'mark',
-  'ol',
-  'p',
-  'pre',
-  'q',
-  's',
-  'section',
-  'small',
-  'span',
-  'strong',
-  'sub',
-  'summary',
-  'sup',
-  'table',
-  'tbody',
-  'td',
-  'tfoot',
-  'th',
-  'thead',
-  'time',
-  'tr',
-  'u',
-  'ul',
-  'wbr',
-]);
+/** Safe allowlisted HTML element tag names. */
+export const SAFE_HTML_TAGS = new Set(
+  'a abbr article aside b bdi bdo blockquote br caption cite code col colgroup data dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s section small span strong sub summary sup table tbody td tfoot th thead time tr u ul wbr'.split(
+    ' '
+  )
+);
 
-const VOID_TAGS = new Set(['br', 'col', 'hr', 'img', 'wbr']);
-const INLINE_CONTENT_TAGS = new Set([
-  'a',
-  'abbr',
-  'b',
-  'bdi',
-  'bdo',
-  'cite',
-  'code',
-  'del',
-  'em',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'i',
-  'ins',
-  'kbd',
-  'mark',
-  'p',
-  'q',
-  's',
-  'small',
-  'span',
-  'strong',
-  'sub',
-  'sup',
-  'time',
-  'u',
-]);
+/** Void HTML element tags that never emit a closing tag. */
+export const VOID_TAGS = new Set('br col hr img wbr'.split(' '));
+const INLINE_CONTENT_TAGS = new Set(
+  'a abbr b bdi bdo cite code del em h1 h2 h3 h4 h5 h6 i ins kbd mark p q s small span strong sub sup time u'.split(
+    ' '
+  )
+);
 
 const URL_ATTRS = new Set([
   'action',
@@ -560,150 +436,6 @@ export function serializeAttrs(
   return out;
 }
 
-const SKIP_RAW_HTML_TAGS = new Set([
-  'iframe',
-  'noscript',
-  'object',
-  'script',
-  'style',
-  'svg',
-  'template',
-  'textarea',
-  'title',
-  'xmp',
-]);
-
-/** Sanitizes an arbitrary HTML fragment string through the safe tag and attr allowlist in O(n). */
-export function sanitizeHtmlFragment(html: string): string {
-  if (!html) return '';
-  let out = '';
-  let i = 0;
-  const n = html.length;
-  let skipRawTag: string | null = null;
-
-  while (i < n) {
-    const lt = html.indexOf('<', i);
-    if (lt === -1) {
-      if (skipRawTag === null) {
-        out += escapeHtmlText(decodeHtmlEntities(html.slice(i)));
-      }
-      break;
-    }
-    if (lt > i && skipRawTag === null) {
-      out += escapeHtmlText(decodeHtmlEntities(html.slice(i, lt)));
-    }
-    if (html.startsWith('<!--', lt)) {
-      const endComment = html.indexOf('-->', lt + 4);
-      i = endComment === -1 ? n : endComment + 3;
-      continue;
-    }
-    if (html.startsWith('<!', lt) || html.startsWith('<?', lt)) {
-      const gt = html.indexOf('>', lt + 2);
-      i = gt === -1 ? n : gt + 1;
-      continue;
-    }
-    let pos = lt + 1;
-    const isClose = pos < n && html.charCodeAt(pos) === 47;
-    if (isClose) pos += 1;
-    const nameStart = pos;
-    while (pos < n) {
-      const ch = html.charCodeAt(pos);
-      const isNameChar =
-        (ch >= 97 && ch <= 122) ||
-        (ch >= 65 && ch <= 90) ||
-        (ch >= 48 && ch <= 57) ||
-        ch === 45;
-      if (!isNameChar) break;
-      pos += 1;
-    }
-    if (pos === nameStart) {
-      if (skipRawTag === null) out += '&lt;';
-      i = lt + 1;
-      continue;
-    }
-    const tag = html.slice(nameStart, pos).toLowerCase();
-    // Scan attributes respecting quotes
-    const attrs: Record<string, string> = {};
-    let quote: number | null = null;
-    const attrStart = pos;
-    let endTag = -1;
-    while (pos < n) {
-      const ch = html.charCodeAt(pos);
-      if (quote !== null) {
-        if (ch === quote) quote = null;
-      } else if (ch === 34 || ch === 39) {
-        quote = ch;
-      } else if (ch === 62) {
-        endTag = pos;
-        break;
-      }
-      pos += 1;
-    }
-    if (endTag === -1) {
-      if (skipRawTag === null) out += '&lt;';
-      i = lt + 1;
-      continue;
-    }
-    const rawAttrSlice = html.slice(attrStart, endTag);
-    const isSelfClose = rawAttrSlice.trimEnd().endsWith('/');
-    i = endTag + 1;
-
-    if (SKIP_RAW_HTML_TAGS.has(tag)) {
-      if (isClose) {
-        if (skipRawTag === tag) skipRawTag = null;
-      } else if (!isSelfClose) {
-        skipRawTag = tag;
-      }
-      continue;
-    }
-    if (skipRawTag !== null) continue;
-    if (!SAFE_HTML_TAGS.has(tag)) continue;
-    if (isClose) {
-      if (!VOID_TAGS.has(tag)) out += `</${tag}>`;
-      continue;
-    }
-    // Parse attrs linearly
-    let aPos = 0;
-    const aLen = rawAttrSlice.length;
-    while (aPos < aLen) {
-      while (aPos < aLen && /[\s/]/.test(rawAttrSlice[aPos])) aPos += 1;
-      const kStart = aPos;
-      while (aPos < aLen && !/[\s=/>]/.test(rawAttrSlice[aPos])) aPos += 1;
-      if (aPos === kStart) break;
-      const k = rawAttrSlice.slice(kStart, aPos);
-      while (aPos < aLen && /\s/.test(rawAttrSlice[aPos])) aPos += 1;
-      let val = '';
-      if (aPos < aLen && rawAttrSlice[aPos] === '=') {
-        aPos += 1;
-        while (aPos < aLen && /\s/.test(rawAttrSlice[aPos])) aPos += 1;
-        if (
-          aPos < aLen &&
-          (rawAttrSlice[aPos] === '"' || rawAttrSlice[aPos] === "'")
-        ) {
-          const q = rawAttrSlice[aPos];
-          aPos += 1;
-          const vStart = aPos;
-          const vEnd = rawAttrSlice.indexOf(q, aPos);
-          if (vEnd === -1) {
-            val = rawAttrSlice.slice(vStart);
-            aPos = aLen;
-          } else {
-            val = rawAttrSlice.slice(vStart, vEnd);
-            aPos = vEnd + 1;
-          }
-        } else {
-          const vStart = aPos;
-          while (aPos < aLen && !/[\s>]/.test(rawAttrSlice[aPos])) aPos += 1;
-          val = rawAttrSlice.slice(vStart, aPos);
-        }
-      }
-      attrs[k] = decodeHtmlEntities(val);
-    }
-    out += `<${tag}${serializeAttrs(attrs)}>`;
-  }
-  return out;
-}
-
 /** Resolves the default safe HTML tag and attributes for a document element. */
 export function defaultElementSpec(
   el: ElementNode,
@@ -854,6 +586,7 @@ export interface UnifiedRenderOptions {
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly kit?: CompiledKit;
   readonly resolveKey?: (node: Descendant) => NodeKey;
+  readonly sanitizeCustomHtml?: (html: string) => string;
   readonly schema?: CompiledSchema;
 }
 
@@ -1133,9 +866,14 @@ export function renderNodeToHtml(
   if (!includeEditorAttrs) {
     const customStatic = options.kit?.renderStaticByType.get(el.type);
     if (customStatic) {
-      return sanitizeHtmlFragment(
-        customStatic.render(el, childrenHtml, customStatic.options)
+      const rendered = customStatic.render(
+        el,
+        childrenHtml,
+        customStatic.options
       );
+      return options.sanitizeCustomHtml
+        ? options.sanitizeCustomHtml(rendered)
+        : escapeHtmlText(rendered);
     }
   }
 

@@ -6,6 +6,7 @@ import {
   type ElementNode,
   isSafeObjectKey,
   renderNodeToHtml,
+  sanitizeHtmlFragment,
 } from '../core';
 
 export interface SerializeStaticOptions {
@@ -52,6 +53,7 @@ export function serializeToHtml(
         externalTextFallback: options.externalTextFallback,
         includeEditorAttrs: false,
         kit,
+        sanitizeCustomHtml: sanitizeHtmlFragment,
       },
       false,
       false

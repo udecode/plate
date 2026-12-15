@@ -282,7 +282,17 @@ function spliceList(
   let preparedInsert: readonly Descendant[] = insert;
   if (dedupRefs && insert.length > 0) {
     const seen = new Set<object>();
-    collectObjectRefs(list, seen);
+    if (list.length <= 256) {
+      collectObjectRefs(list, seen);
+    } else {
+      const winStart = Math.max(0, index - 4);
+      const winEnd = Math.min(list.length, index + deleteCount + 4);
+      for (let i = winStart; i < winEnd; i += 1) {
+        const n = list[i];
+        seen.add(n);
+        if (isElementNode(n)) collectObjectRefs(n.children, seen);
+      }
+    }
     preparedInsert = insert.map((item) =>
       cloneTreePreservingKeys(item, onReplaceNode, seen)
     );

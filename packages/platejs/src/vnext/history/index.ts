@@ -295,8 +295,43 @@ export function createHistoryCapability(
             prevLast?.kind === 'spliceText' &&
             canMergeSpliceText(prevLast, curStep);
 
-          if (canMerge && prev) {
-            prev.steps.push(curStep);
+          if (canMerge && prev && prevLast?.kind === 'spliceText') {
+            // Coalesce contiguous spliceText into a single canonical step so undo/redo replays O(1)
+            const prevIsInsert =
+              prevLast.insert.length > 0 && prevLast.removed.length === 0;
+            const curIsInsert =
+              curStep.insert.length > 0 && curStep.removed.length === 0;
+            if (
+              prevIsInsert &&
+              curIsInsert &&
+              prevLast.offset + prevLast.insert.length === curStep.offset
+            ) {
+              prev.steps[prev.steps.length - 1] = {
+                ...prevLast,
+                insert: prevLast.insert + curStep.insert,
+              };
+            } else if (
+              !prevIsInsert &&
+              !curIsInsert &&
+              curStep.offset + curStep.removed.length === prevLast.offset
+            ) {
+              prev.steps[prev.steps.length - 1] = {
+                ...prevLast,
+                offset: curStep.offset,
+                removed: curStep.removed + prevLast.removed,
+              };
+            } else if (
+              !prevIsInsert &&
+              !curIsInsert &&
+              curStep.offset === prevLast.offset
+            ) {
+              prev.steps[prev.steps.length - 1] = {
+                ...prevLast,
+                removed: prevLast.removed + curStep.removed,
+              };
+            } else {
+              prev.steps.push(curStep);
+            }
             prev.effects.push(...effects);
             prev.selectionAfter = commit.selectionAfter;
             prev.timestamp = now;
