@@ -36,6 +36,113 @@ export type NavigateWorkspaceTreeDomOptions = {
   onCollapse?: () => void;
   onContextMenu?: () => void;
   onExpand?: () => void;
+  rovingTabIndex?: boolean;
+};
+
+/** One flattened visible row projected from a hierarchical workspace sidebar tree. */
+export type WorkspaceTreeFlatRow<T extends { id: string }> = {
+  ancestorIds: readonly string[];
+  canExpand: boolean;
+  expanded: boolean;
+  id: string;
+  index: number;
+  isActive: boolean;
+  item: T;
+  level: number;
+  parentId: string | undefined;
+  posInSet: number;
+  setSize: number;
+};
+
+/** Inputs for projecting a hierarchical workspace tree into a flat renderable row list. */
+export type ProjectWorkspaceTreeRowsOptions<T extends { id: string }> = {
+  activeAncestorIds?: readonly string[];
+  activeId?: string | null;
+  canExpand?: (item: T) => boolean;
+  expandedIds: readonly string[];
+  getChildren: (id: string) => readonly T[] | undefined;
+  rootCollapseLimit?: number;
+  roots: readonly T[];
+  showAllRoot?: boolean;
+};
+
+/** Projected flat row list plus root fold/truncation metadata for a workspace sidebar tree. */
+export type WorkspaceTreeProjection<T extends { id: string }> = {
+  activeBeyondLimit: boolean;
+  canCollapseRoot: boolean;
+  hiddenRootCount: number;
+  rows: ReadonlyArray<WorkspaceTreeFlatRow<T>>;
+};
+
+/** Keyboard command resolved against flat projected workspace tree rows (`null` when unhandled). */
+export type WorkspaceTreeFlatKeyAction =
+  | { id: string; kind: 'collapse' }
+  | { id: string; kind: 'context-menu' }
+  | { id: string; kind: 'expand' }
+  | { id: string; index: number; kind: 'focus' }
+  | null;
+
+/** Inputs for toggling a single tree node or recursively expanding/collapsing its subtree. */
+export type ToggleWorkspaceTreeNodeExpansionOptions = {
+  expanded: boolean;
+  fetchChildren?: (
+    id: string
+  ) => Promise<ReadonlyArray<{ canExpand?: boolean; id: string }>>;
+  getLoadedChildIds?: (id: string) => readonly string[] | undefined;
+  id: string;
+  limit?: number;
+  onEnsureExpanded: (ids: readonly string[]) => void;
+  onRemoveExpanded: (ids: readonly string[]) => void;
+  onToggleSingle: (id: string) => void;
+  recursive?: boolean;
+};
+
+/** Persisted sidebar section collapse and visibility flags keyed by app-defined section IDs. */
+export type WorkspaceSidebarPrefs<
+  TSectionId extends string = string,
+  TVisibleSectionId extends string = string,
+> = {
+  collapsed: Record<TSectionId, boolean>;
+  visible: Record<TVisibleSectionId, boolean>;
+};
+
+/** Options for ordering and folding a sidebar Favorites section. */
+export type ProjectWorkspaceSidebarFavoritesOptions = {
+  activeId?: string | null;
+  expanded: boolean;
+  limit: number;
+  savedOrder: readonly string[];
+};
+
+/** Ordered and folded Favorites section projection. */
+export type WorkspaceSidebarFavoritesProjection<T> =
+  CollapsedWorkspaceListResult<T> & {
+    orderedItems: readonly T[];
+  };
+
+/** Options for deduplicating and folding a sidebar Recents section. */
+export type ProjectWorkspaceSidebarRecentsOptions = {
+  activeId?: string | null;
+  expanded: boolean;
+  limit: number;
+  rootCollapsed?: boolean;
+  rootCollapseLimit?: number;
+  rootIds: readonly string[];
+};
+
+/** Deduplicated and folded Recents section projection. */
+export type WorkspaceSidebarRecentsProjection<T> =
+  CollapsedWorkspaceListResult<T> & {
+    items: readonly T[];
+  };
+
+/** Visual options for rendering an off-screen HTML5 drag ghost pill for a dragged workspace row. */
+export type WorkspaceTreeDragGhostOptions = {
+  className?: string;
+  icon?: string | null;
+  label: string;
+  offsetX?: number;
+  offsetY?: number;
 };
 
 /** Pointer drop intent distinguishing between inserting at a sibling gap (`slot`) and reparenting into a row (`nest`). */
@@ -490,6 +597,7 @@ export const navigateWorkspaceTreeDom = (
     onCollapse,
     onContextMenu,
     onExpand,
+    rovingTabIndex = false,
   } = options;
 
   const elements = getVisibleWorkspaceTreeItems(current, {
@@ -547,10 +655,39 @@ export const navigateWorkspaceTreeDom = (
   // native-override: move WAI-ARIA tree focus across rows without native page scrolling
   event.preventDefault();
   const target = elements[action.index];
+
+  if (rovingTabIndex && target) {
+    syncWorkspaceTreeRovingTabIndex(target);
+  }
+
   target?.focus();
   target?.scrollIntoView({ block: 'nearest' });
 
   return true;
+};
+
+/**
+ * Updates `tabIndex` across visible tree rows so only `activeElement` participates
+ * in the document tab sequence (`0`), keeping sibling rows reachable via arrow keys (`-1`).
+ */
+export const syncWorkspaceTreeRovingTabIndex = (
+  activeElement: HTMLElement,
+  {
+    containerSelector = '[role="tree"]',
+    itemSelector = '[role="treeitem"]',
+  }: { containerSelector?: string; itemSelector?: string } = {}
+): void => {
+  const container = activeElement.closest(containerSelector);
+
+  if (!container) return;
+
+  const items = Array.from(
+    container.querySelectorAll<HTMLElement>(itemSelector)
+  ).filter((item) => item.offsetParent !== null);
+
+  for (const item of items) {
+    item.tabIndex = item === activeElement ? 0 : -1;
+  }
 };
 
 /**
@@ -772,4 +909,375 @@ export const buildWorkspaceTrashQuery = <
     parentFilter,
     q: trimmedQuery || undefined,
   };
+};
+
+/**
+ * Projects a hierarchical workspace tree into a flat pre-order row list with
+ * WAI-ARIA depth/set metadata, root fold/truncation, and cycle protection.
+ */
+export const projectWorkspaceTreeRows = <T extends { id: string }>({
+  activeAncestorIds,
+  activeId,
+  canExpand,
+  expandedIds,
+  getChildren,
+  rootCollapseLimit,
+  roots,
+  showAllRoot = true,
+}: ProjectWorkspaceTreeRowsOptions<T>): WorkspaceTreeProjection<T> => {
+  const rootSlice =
+    rootCollapseLimit !== undefined
+      ? resolveCollapsedWorkspaceList(roots, {
+          activeAncestorIds,
+          activeId,
+          expanded: showAllRoot,
+          limit: rootCollapseLimit,
+        })
+      : {
+          activeBeyondLimit: false,
+          canCollapse: false,
+          hiddenCount: 0,
+          visibleItems: roots,
+        };
+
+  const expandedSet = new Set(expandedIds);
+  const rows: Array<WorkspaceTreeFlatRow<T>> = [];
+
+  const visit = (
+    items: readonly T[],
+    level: number,
+    parentId: string | undefined,
+    ancestorIds: readonly string[],
+    branchPath: Set<string>
+  ) => {
+    const setSize = items.length;
+
+    for (const [siblingIndex, item] of items.entries()) {
+      if (branchPath.has(item.id)) continue;
+
+      const expandable = canExpand ? canExpand(item) : true;
+      const expanded = expandable && expandedSet.has(item.id);
+
+      rows.push({
+        ancestorIds,
+        canExpand: expandable,
+        expanded,
+        id: item.id,
+        index: rows.length,
+        isActive:
+          activeId !== undefined && activeId !== null && item.id === activeId,
+        item,
+        level,
+        parentId,
+        posInSet: siblingIndex + 1,
+        setSize,
+      });
+
+      if (!expanded) continue;
+
+      const children = getChildren(item.id);
+
+      if (!children || children.length === 0) continue;
+
+      branchPath.add(item.id);
+      visit(
+        children,
+        level + 1,
+        item.id,
+        [...ancestorIds, item.id],
+        branchPath
+      );
+      branchPath.delete(item.id);
+    }
+  };
+
+  visit(rootSlice.visibleItems, 0, undefined, [], new Set());
+
+  return {
+    activeBeyondLimit: rootSlice.activeBeyondLimit,
+    canCollapseRoot: rootSlice.canCollapse,
+    hiddenRootCount: rootSlice.hiddenCount,
+    rows,
+  };
+};
+
+/**
+ * Resolves the roving keyboard focus target ID for a flat tree row list,
+ * preferring `focusedId`, then `activeId`, then the first visible row.
+ */
+export const resolveWorkspaceTreeRovingFocusId = (
+  rows: ReadonlyArray<{ id: string }>,
+  focusedId: string | null | undefined,
+  activeId?: string | null
+): string | null => {
+  if (rows.length === 0) return null;
+  if (focusedId && rows.some((row) => row.id === focusedId)) return focusedId;
+  if (activeId && rows.some((row) => row.id === activeId)) return activeId;
+
+  return rows[0]?.id ?? null;
+};
+
+/** Resolves WAI-ARIA tree keyboard commands directly against flat projected rows. */
+export const resolveWorkspaceTreeFlatKeyAction = (
+  rows: ReadonlyArray<WorkspaceTreeKeyItem & { id: string }>,
+  focusedId: string,
+  event: WorkspaceTreeKeyEvent
+): WorkspaceTreeFlatKeyAction => {
+  const currentIndex = rows.findIndex((row) => row.id === focusedId);
+
+  if (currentIndex === -1) return null;
+
+  const action = resolveWorkspaceTreeKeyAction(rows, currentIndex, event);
+
+  if (!action) return null;
+
+  if (action.kind === 'focus') {
+    const target = rows[action.index];
+
+    return target
+      ? { id: target.id, index: action.index, kind: 'focus' }
+      : null;
+  }
+
+  return { id: focusedId, kind: action.kind };
+};
+
+/**
+ * Toggles a single tree node, or recursively collapses its loaded subtree or
+ * BFS-expands its children when `recursive` is requested (for example `Alt+Click`).
+ */
+export const toggleWorkspaceTreeNodeExpansion = async ({
+  expanded,
+  fetchChildren,
+  getLoadedChildIds,
+  id,
+  limit,
+  onEnsureExpanded,
+  onRemoveExpanded,
+  onToggleSingle,
+  recursive = false,
+}: ToggleWorkspaceTreeNodeExpansionOptions): Promise<void> => {
+  if (!recursive) {
+    onToggleSingle(id);
+
+    return;
+  }
+
+  if (expanded) {
+    const ids = getLoadedChildIds
+      ? collectLoadedWorkspaceTreeSubtreeIds(id, getLoadedChildIds)
+      : [id];
+
+    onRemoveExpanded(ids);
+
+    return;
+  }
+
+  if (!fetchChildren) {
+    onEnsureExpanded([id]);
+
+    return;
+  }
+
+  await expandWorkspaceTreeSubtree({
+    fetchChildren,
+    limit,
+    onExpand: onEnsureExpanded,
+    rootId: id,
+  });
+};
+
+const EMPTY_IDS: readonly string[] = Object.freeze([]);
+
+/** Parses a JSON-serialized array of sidebar string IDs, returning an empty list on invalid input. */
+export const parseWorkspaceSidebarIds = (
+  raw: string | null
+): readonly string[] => {
+  if (!raw) return EMPTY_IDS;
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!Array.isArray(parsed)) return EMPTY_IDS;
+
+    const ids = parsed.filter(
+      (item): item is string => typeof item === 'string'
+    );
+
+    return ids.length > 0 ? ids : EMPTY_IDS;
+  } catch {
+    return EMPTY_IDS;
+  }
+};
+
+const mergeBooleanRecord = <T extends Record<string, boolean>>(
+  raw: Record<string, unknown>,
+  defaults: T
+): T => {
+  const result = { ...defaults };
+
+  for (const key of Object.keys(defaults) as Array<keyof T & string>) {
+    if (typeof raw[key] === 'boolean') {
+      result[key] = raw[key] as T[typeof key];
+    }
+  }
+
+  return result;
+};
+
+/** Parses persisted sidebar section collapse/visibility preferences with strict boolean fallback to `defaults`. */
+export const parseWorkspaceSidebarPrefs = <
+  TSectionId extends string,
+  TVisibleSectionId extends string,
+>(
+  raw: string | null,
+  defaults: WorkspaceSidebarPrefs<TSectionId, TVisibleSectionId>
+): WorkspaceSidebarPrefs<TSectionId, TVisibleSectionId> => {
+  if (!raw) return defaults;
+
+  try {
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!isRecord(parsed)) return defaults;
+
+    return {
+      collapsed: mergeBooleanRecord(
+        isRecord(parsed.collapsed) ? parsed.collapsed : {},
+        defaults.collapsed
+      ),
+      visible: mergeBooleanRecord(
+        isRecord(parsed.visible) ? parsed.visible : {},
+        defaults.visible
+      ),
+    };
+  } catch {
+    return defaults;
+  }
+};
+
+/** Orders favorite items by saved drag order and resolves collapse/fold state in one pass. */
+export const projectWorkspaceSidebarFavorites = <T extends { id: string }>(
+  items: readonly T[],
+  {
+    activeId,
+    expanded,
+    limit,
+    savedOrder,
+  }: ProjectWorkspaceSidebarFavoritesOptions
+): WorkspaceSidebarFavoritesProjection<T> => {
+  const orderedItems = orderWorkspaceSidebarItems(items, savedOrder);
+
+  return {
+    ...resolveCollapsedWorkspaceList(orderedItems, {
+      activeId,
+      expanded,
+      limit,
+    }),
+    orderedItems,
+  };
+};
+
+/** Deduplicates recent items against visible root tree items and resolves collapse/fold state. */
+export const projectWorkspaceSidebarRecents = <T extends { id: string }>(
+  recents: readonly T[],
+  {
+    activeId,
+    expanded,
+    limit,
+    rootCollapsed = false,
+    rootCollapseLimit = 10,
+    rootIds,
+  }: ProjectWorkspaceSidebarRecentsOptions
+): WorkspaceSidebarRecentsProjection<T> => {
+  const items = dedupeWorkspaceRecentItems(recents, rootIds, {
+    rootCollapsed,
+    rootCollapseLimit,
+  });
+
+  return {
+    ...resolveCollapsedWorkspaceList(items, {
+      activeId,
+      expanded,
+      limit,
+    }),
+    items,
+  };
+};
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const DEFAULT_DRAG_GHOST_CLASS =
+  'inline-flex max-w-[220px] items-center gap-2 rounded-lg border border-border/80 bg-popover px-2.5 py-1.5 font-medium text-popover-foreground text-sm shadow-md';
+
+/** Renders a transient off-screen drag preview pill for a workspace sidebar row and cleans it up next frame. */
+export const attachWorkspaceTreeDragGhost = (
+  event: {
+    currentTarget?: EventTarget | null;
+    dataTransfer: Pick<DataTransfer, 'setDragImage'> | null;
+  },
+  {
+    className = DEFAULT_DRAG_GHOST_CLASS,
+    icon,
+    label,
+    offsetX = 14,
+    offsetY = 14,
+  }: WorkspaceTreeDragGhostOptions
+): void => {
+  const { dataTransfer } = event;
+  const target =
+    event.currentTarget instanceof Element ? event.currentTarget : null;
+  const doc =
+    target?.ownerDocument ??
+    (typeof document !== 'undefined' ? document : null);
+
+  if (!dataTransfer?.setDragImage || !doc?.body) return;
+
+  const ghost = doc.createElement('div');
+
+  ghost.className = className;
+  ghost.style.cssText =
+    'position:fixed;top:-1000px;left:-1000px;pointer-events:none;';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+
+  const glyph = icon?.trim();
+
+  if (glyph) {
+    const emoji = doc.createElement('span');
+
+    emoji.className = 'shrink-0 leading-none';
+    emoji.textContent = glyph;
+    ghost.append(emoji);
+  } else {
+    const svg = doc.createElementNS(SVG_NS, 'svg');
+
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('class', 'size-4 shrink-0 text-muted-foreground');
+
+    for (const d of [
+      'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z',
+      'M14 2v6h6M8 13h8M8 17h5',
+    ]) {
+      const path = doc.createElementNS(SVG_NS, 'path');
+
+      path.setAttribute('d', d);
+      svg.append(path);
+    }
+
+    ghost.append(svg);
+  }
+
+  const text = doc.createElement('span');
+
+  text.className = 'min-w-0 truncate';
+  text.textContent = label;
+  ghost.append(text);
+
+  doc.body.append(ghost);
+  dataTransfer.setDragImage(ghost, offsetX, offsetY);
+  globalThis.requestAnimationFrame?.(() => ghost.remove());
 };
