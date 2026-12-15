@@ -31,7 +31,7 @@ export const ARTIFACT_SEGMENT_GROUP =
   'inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-muted p-0.5';
 
 export const ARTIFACT_MENU_ITEM =
-  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
+  'flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50 md:min-h-0 pointer-coarse:min-h-9';
 
 export const ARTIFACT_MENU_LABEL =
   'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
