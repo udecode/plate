@@ -193,6 +193,7 @@ export const steps = [
         'apps/www/src/lib/plate-create.ts',
         'apps/www/src/lib/plate-registry-config.ts',
         'apps/www/src/lib/plate-registry-styles.ts',
+        'apps/www/src/lib/pricing.ts',
         'apps/www/src/lib/registry-icon-placeholder.ts',
         'apps/www/src/lib/registry-metadata.ts',
         'apps/www/src/lib/registry-payload.ts',
