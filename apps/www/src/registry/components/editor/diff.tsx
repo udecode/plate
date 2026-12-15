@@ -8,10 +8,13 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {
+  type CodeHighlightLowlight,
+  type CodeHighlightPluginState,
   createEditorView,
   type Decoration,
   definePlugin,
   type EditorDocumentValue,
+  type Element as EditorElementNode,
   type InitialValue,
   NodeApi,
   type PluginReference,
@@ -26,11 +29,14 @@ import {
 } from 'platejs/diff';
 import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
+  CodeHighlightPlugin,
   type CreateEditorOptions,
   createEditor,
   type Editor,
   EditorContent,
   EditorRoot,
+  type RenderNodeWrapper,
+  toReactPlugin,
   useEditorSelector,
 } from 'platejs/react';
 import * as React from 'react';
@@ -211,6 +217,24 @@ const splitDiffClassName = [
   '[&_[data-diff-side=before][data-diff-block-kind=delete]:not([data-editor-void=true])]:bg-editor-delete/10',
   '[&_[data-diff-side=after][data-diff-block-kind]]:outline-editor-insert/50',
   '[&_[data-diff-side=after][data-diff-block-kind=insert]:not([data-editor-void=true])]:bg-editor-insert/10',
+  // Paired code blocks render one fixed-height row per line, so wrapping
+  // would break row alignment: both panes scroll horizontally instead.
+  '[&_[data-diff-code-split]_pre]:overflow-x-auto!',
+  '[&_[data-diff-code-split]:not([data-diff-code-split-wrap=true])_pre]:whitespace-pre!',
+  '[&_[data-diff-code-split][data-diff-code-split-wrap=true]_pre]:whitespace-pre-wrap!',
+  '[&_[data-diff-code-split][data-diff-code-split-wrap=true]_pre]:wrap-break-word!',
+  '[&_[data-diff-code-split]_pre]:px-0!',
+  '[&_[data-diff-code-split]_pre]:pt-9!',
+  '[&_[data-diff-code-split]_pre]:pb-3!',
+  '[&_[data-diff-code-split]_pre]:text-xs!',
+  '[&_[data-diff-code-split]_pre]:leading-5!',
+  '[&_[data-diff-code-split]_[data-code-block-header]_pre]:py-3!',
+  '[&_[data-diff-code-split]_pre_code]:block!',
+  '[&_[data-diff-code-split]:not([data-diff-code-split-wrap=true])_pre_code]:w-max!',
+  '[&_[data-diff-code-split]_pre_code]:min-w-full!',
+  '[&_[data-diff-code-split]_pre_code>[data-editor-dom-coverage-boundary]]:block',
+  '[&_[data-diff-code-split]_[aria-label="Disable_line_wrap"]]:hidden!',
+  '[&_[data-diff-code-split]_[aria-label="Wrap_lines"]]:hidden!',
 ].join(' ');
 
 const splitDiffVoidClassName = [
@@ -406,12 +430,44 @@ const scrollHunkGroups = (
     const scrollParent = findScrollParent(target);
 
     if (scrollParent) {
-      if (scrolledContainers.has(scrollParent)) continue;
-      scrolledContainers.add(scrollParent);
-      if (onlyIfHidden && isVisibleWithin(target, scrollParent)) continue;
-      scrollElementInContainer(target, scrollParent, behavior);
+      if (!scrolledContainers.has(scrollParent)) {
+        scrolledContainers.add(scrollParent);
+        if (!onlyIfHidden || !isVisibleWithin(target, scrollParent)) {
+          scrollElementInContainer(target, scrollParent, behavior);
+        }
+      }
     } else if (!containOnly) {
       scrollToElement(target, behavior);
+    }
+
+    const codePre = target.closest<HTMLElement>(
+      '[data-diff-code-split]:not([data-diff-code-split-wrap=true]) pre'
+    );
+
+    if (
+      codePre &&
+      !scrolledContainers.has(codePre) &&
+      codePre.scrollWidth > codePre.clientWidth + 1
+    ) {
+      scrolledContainers.add(codePre);
+      const preRect = codePre.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+
+      if (
+        targetRect.width > 0 &&
+        (targetRect.right > preRect.right - 12 ||
+          targetRect.left < preRect.left + 56)
+      ) {
+        const relativeLeft =
+          targetRect.left - preRect.left + codePre.scrollLeft;
+        const maxLeft = Math.max(0, codePre.scrollWidth - codePre.clientWidth);
+        const nextLeft = Math.min(maxLeft, Math.max(0, relativeLeft - 68));
+
+        if (Math.abs(nextLeft - codePre.scrollLeft) > 1) {
+          codePre.scrollLeft = nextLeft;
+          codePre.dispatchEvent(new Event('scroll'));
+        }
+      }
     }
   }
 };
@@ -1298,12 +1354,14 @@ type PaintedNode = Readonly<{
   text?: unknown;
 }>;
 
+type SplitTextDecoration = Extract<Decoration, Readonly<{ kind?: 'mark' }>>;
+
 type SplitPaint = Readonly<{
   blocks: ReadonlyMap<
     string,
     Readonly<{ effectId: string; hunkId: string; kind: DiffKind }>
   >;
-  texts: ReadonlyMap<string, readonly Decoration[]>;
+  texts: ReadonlyMap<string, readonly SplitTextDecoration[]>;
   topLevel: ReadonlyArray<Readonly<{ id: string | null; span: number[] }>>;
 }>;
 
@@ -1361,7 +1419,7 @@ const paintSplitSide = (
     string,
     { effectId: string; hunkId: string; kind: DiffKind }
   >();
-  const texts = new Map<string, Decoration[]>();
+  const texts = new Map<string, SplitTextDecoration[]>();
   let position = 0;
 
   const visit = (
@@ -1825,11 +1883,811 @@ const summarizeEffect = (effect: ComparisonEffect): string | null => {
   return null;
 };
 
+const isCodeBlockType = (type: unknown) =>
+  type === 'codeBlock' || type === 'code_block';
+
+export type SplitCodeLine = Readonly<{
+  end: number;
+  lineNumber: number;
+  start: number;
+  text: string;
+}>;
+
+export type SplitCodeRow = Readonly<{
+  after: SplitCodeLine | null;
+  before: SplitCodeLine | null;
+  kind: 'delete' | 'insert' | 'modify' | 'unchanged';
+}>;
+
+type LineEdit = 'delete' | 'equal' | 'insert';
+
+const codeLinesOf = (text: string) => {
+  const lines: SplitCodeLine[] = [];
+  let start = 0;
+
+  for (const [index, line] of text.split('\n').entries()) {
+    lines.push({
+      end: start + line.length,
+      lineNumber: index + 1,
+      start,
+      text: line,
+    });
+    start += line.length + 1;
+  }
+
+  return lines;
+};
+
+const MAX_LINE_EDITS = 1000;
+
+// Myers' O(ND) shortest edit script over whole lines. Each round keeps only
+// its own diagonals, so memory stays O(D²); `null` past `MAX_LINE_EDITS`.
+const shortestLineEdits = (
+  before: readonly string[],
+  after: readonly string[]
+): LineEdit[] | null => {
+  const max = Math.min(before.length + after.length, MAX_LINE_EDITS);
+  const offset = max + 1;
+  const frontier = new Int32Array(2 * max + 3);
+  const rounds: Int32Array[] = [];
+
+  for (let d = 0; d <= max; d += 1) {
+    for (let k = -d; k <= d; k += 2) {
+      let x =
+        k === -d ||
+        (k !== d && frontier[offset + k - 1] < frontier[offset + k + 1])
+          ? frontier[offset + k + 1]
+          : frontier[offset + k - 1] + 1;
+      let y = x - k;
+
+      while (x < before.length && y < after.length && before[x] === after[y]) {
+        x += 1;
+        y += 1;
+      }
+      frontier[offset + k] = x;
+
+      if (x >= before.length && y >= after.length) {
+        rounds.push(frontier.slice(offset - d, offset + d + 1));
+
+        return backtrackLineEdits(rounds, before.length, after.length);
+      }
+    }
+    rounds.push(frontier.slice(offset - d, offset + d + 1));
+  }
+
+  return null;
+};
+
+const backtrackLineEdits = (
+  rounds: readonly Int32Array[],
+  beforeLength: number,
+  afterLength: number
+) => {
+  const edits: LineEdit[] = [];
+  let x = beforeLength;
+  let y = afterLength;
+
+  for (let d = rounds.length - 1; d > 0; d -= 1) {
+    const previous = rounds[d - 1];
+    const k = x - y;
+    const down =
+      k === -d ||
+      (k !== d && previous[k - 1 + d - 1] < previous[k + 1 + d - 1]);
+    const previousK = down ? k + 1 : k - 1;
+    const previousX = previous[previousK + d - 1];
+    const moveX = down ? previousX : previousX + 1;
+
+    while (x > moveX) {
+      edits.push('equal');
+      x -= 1;
+      y -= 1;
+    }
+    edits.push(down ? 'insert' : 'delete');
+    x = previousX;
+    y = previousX - previousK;
+  }
+
+  for (; x > 0; x -= 1) edits.push('equal');
+
+  return edits.reverse();
+};
+
+const lineTokensOf = (text: string) => new Set(text.match(/[A-Za-z0-9_]+/gu));
+
+const lineTokenSimilarity = (left: string, right: string) => {
+  const leftTokens = lineTokensOf(left);
+  const rightTokens = lineTokensOf(right);
+
+  if (leftTokens.size === 0 || rightTokens.size === 0) return 0;
+
+  let shared = 0;
+
+  for (const token of leftTokens) {
+    if (rightTokens.has(token)) shared += 1;
+  }
+
+  return Math.round((shared * 200) / (leftTokens.size + rightTokens.size));
+};
+
+const lineDiffIdsOf = (
+  line: SplitCodeLine,
+  ranges: readonly CodeDiffRange[]
+) => {
+  const effects = new Set<string>();
+  const hunks = new Set<string>();
+
+  for (const { attributes, end, start } of ranges) {
+    if (start < line.end && end > line.start) {
+      const effectId = attributes['data-diff-effect-id'];
+      const hunkId = attributes['data-diff-hunk-id'];
+
+      if (typeof effectId === 'string') effects.add(effectId);
+      if (typeof hunkId === 'string') hunks.add(hunkId);
+    }
+  }
+
+  return { effects, hunks };
+};
+
+const sharedIdCount = (
+  left: ReadonlySet<string>,
+  right: ReadonlySet<string>
+) => {
+  let count = 0;
+
+  for (const id of left) {
+    if (right.has(id)) count += 1;
+  }
+
+  return count;
+};
+
+// Monotone maximum-weight pairing for one deleted/inserted line run. When
+// comparison diff ranges are provided, lines sharing a comparison effect/hunk
+// id always pair together so Split matches Unified's word-diff pairs.
+const pairChangedLineRun = (
+  deleted: readonly SplitCodeLine[],
+  inserted: readonly SplitCodeLine[],
+  pairHints?: Readonly<{
+    after: readonly CodeDiffRange[];
+    before: readonly CodeDiffRange[];
+  }>
+): Array<readonly [number, number]> => {
+  const m = deleted.length;
+  const n = inserted.length;
+
+  if (m === 0 || n === 0) return [];
+  if (m === 1 && n === 1) return [[0, 0]];
+  if (m * n > 400) {
+    return Array.from({ length: Math.min(m, n) }, (_, index) => [index, index]);
+  }
+
+  const deletedIds = pairHints
+    ? deleted.map((line) => lineDiffIdsOf(line, pairHints.before))
+    : null;
+  const insertedIds = pairHints
+    ? inserted.map((line) => lineDiffIdsOf(line, pairHints.after))
+    : null;
+  const weights: number[][] = Array.from({ length: m }, (_del, d) =>
+    Array.from({ length: n }, (_ins, i) => {
+      const similarity = lineTokenSimilarity(deleted[d].text, inserted[i].text);
+
+      if (deletedIds && insertedIds) {
+        const sharedEffects = sharedIdCount(
+          deletedIds[d].effects,
+          insertedIds[i].effects
+        );
+        const sharedHunks = sharedIdCount(
+          deletedIds[d].hunks,
+          insertedIds[i].hunks
+        );
+
+        if (sharedEffects > 0 || sharedHunks > 0) {
+          return sharedEffects * 10_000 + sharedHunks * 1000 + similarity + 1;
+        }
+        // When the deleted line shares an effect/hunk with some other inserted
+        // line in this run, never let a pure insertion steal its slot.
+        if (
+          insertedIds.some(
+            (ids) =>
+              sharedIdCount(deletedIds[d].effects, ids.effects) > 0 ||
+              sharedIdCount(deletedIds[d].hunks, ids.hunks) > 0
+          )
+        ) {
+          return 0;
+        }
+      }
+
+      return similarity >= 20 ? similarity : 0;
+    })
+  );
+
+  // If no pair met the similarity/hint threshold, preserve 1-to-1 zip order.
+  if (weights.every((row) => row.every((weight) => weight === 0))) {
+    return Array.from({ length: Math.min(m, n) }, (_, index) => [index, index]);
+  }
+
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array.from({ length: n + 1 }, () => 0)
+  );
+
+  for (let d = m - 1; d >= 0; d -= 1) {
+    for (let i = n - 1; i >= 0; i -= 1) {
+      let best = Math.max(dp[d + 1][i], dp[d][i + 1]);
+      const match = weights[d][i];
+
+      if (match > 0) {
+        best = Math.max(best, match + dp[d + 1][i + 1]);
+      }
+      dp[d][i] = best;
+    }
+  }
+
+  const pairs: Array<readonly [number, number]> = [];
+  let d = 0;
+  let i = 0;
+
+  while (d < m && i < n) {
+    if (weights[d][i] > 0 && dp[d][i] === weights[d][i] + dp[d + 1][i + 1]) {
+      pairs.push([d, i]);
+      d += 1;
+      i += 1;
+    } else if (dp[d + 1][i] >= dp[d][i + 1]) {
+      d += 1;
+    } else {
+      i += 1;
+    }
+  }
+
+  return pairs;
+};
+
+/**
+ * Aligns two code texts line by line for the split view: equal lines share a
+ * row, deleted and inserted lines in a run pair by comparison diff identity
+ * (or token similarity) as `modify` rows, and unmatched lines face a `null`
+ * spacer.
+ */
+export const pairSplitCodeLines = (
+  beforeText: string,
+  afterText: string,
+  pairHints?: Readonly<{
+    after: readonly CodeDiffRange[];
+    before: readonly CodeDiffRange[];
+  }>
+): SplitCodeRow[] => {
+  const before = codeLinesOf(beforeText);
+  const after = codeLinesOf(afterText);
+  let prefix = 0;
+
+  while (
+    prefix < before.length &&
+    prefix < after.length &&
+    before[prefix].text === after[prefix].text
+  ) {
+    prefix += 1;
+  }
+
+  let suffix = 0;
+
+  while (
+    suffix < before.length - prefix &&
+    suffix < after.length - prefix &&
+    before[before.length - 1 - suffix].text ===
+      after[after.length - 1 - suffix].text
+  ) {
+    suffix += 1;
+  }
+
+  const middleBefore = before.slice(prefix, before.length - suffix);
+  const middleAfter = after.slice(prefix, after.length - suffix);
+  const edits = shortestLineEdits(
+    middleBefore.map(({ text }) => text),
+    middleAfter.map(({ text }) => text)
+  ) ?? [
+    ...middleBefore.map((): LineEdit => 'delete'),
+    ...middleAfter.map((): LineEdit => 'insert'),
+  ];
+  const rows: SplitCodeRow[] = before.slice(0, prefix).map((line, index) => ({
+    after: after[index],
+    before: line,
+    kind: 'unchanged',
+  }));
+  const deleted: SplitCodeLine[] = [];
+  const inserted: SplitCodeLine[] = [];
+
+  const flush = () => {
+    const matched = pairChangedLineRun(deleted, inserted, pairHints);
+    let nextD = 0;
+    let nextI = 0;
+
+    for (const [matchD, matchI] of [
+      ...matched,
+      [deleted.length, inserted.length] as const,
+    ]) {
+      while (nextD < matchD) {
+        rows.push({
+          after: null,
+          before: deleted[nextD],
+          kind: 'delete',
+        });
+        nextD += 1;
+      }
+      while (nextI < matchI) {
+        rows.push({
+          after: inserted[nextI],
+          before: null,
+          kind: 'insert',
+        });
+        nextI += 1;
+      }
+      if (matchD < deleted.length && matchI < inserted.length) {
+        rows.push({
+          after: inserted[matchI],
+          before: deleted[matchD],
+          kind: 'modify',
+        });
+        nextD += 1;
+        nextI += 1;
+      }
+    }
+    deleted.length = 0;
+    inserted.length = 0;
+  };
+
+  let beforeIndex = 0;
+  let afterIndex = 0;
+
+  for (const edit of edits) {
+    if (edit === 'delete') {
+      deleted.push(middleBefore[beforeIndex]);
+      beforeIndex += 1;
+    } else if (edit === 'insert') {
+      inserted.push(middleAfter[afterIndex]);
+      afterIndex += 1;
+    } else {
+      flush();
+      rows.push({
+        after: middleAfter[afterIndex],
+        before: middleBefore[beforeIndex],
+        kind: 'unchanged',
+      });
+      beforeIndex += 1;
+      afterIndex += 1;
+    }
+  }
+  flush();
+
+  for (let index = suffix; index > 0; index -= 1) {
+    rows.push({
+      after: after[after.length - index],
+      before: before[before.length - index],
+      kind: 'unchanged',
+    });
+  }
+
+  return rows;
+};
+
+type SplitCodeLayout = Readonly<{
+  pairIndex: number;
+  rows: readonly SplitCodeRow[];
+  /** This pane's code, so a block whose rendered text differs stays unpaired. */
+  text: string;
+  /** True for minified single-line code where wrapping cannot cause row drift. */
+  wrap: boolean;
+}>;
+
+type SplitCodeLayouts = Readonly<
+  Record<DiffPane, ReadonlyMap<number, SplitCodeLayout>>
+>;
+
+const noSplitCodeLayouts: SplitCodeLayouts = {
+  after: new Map(),
+  before: new Map(),
+};
+
+type TextRange = Readonly<{ end: number; start: number }>;
+type SyntaxToken = TextRange & Readonly<{ className: string }>;
+type CodeDiffRange = TextRange &
+  Readonly<{ attributes: SplitTextDecoration['attributes'] }>;
+type HighlightNodes = ReturnType<
+  CodeHighlightLowlight['highlight']
+>['children'];
+
+const syntaxTokensOf = (
+  lowlight: CodeHighlightLowlight | null,
+  language: string | null,
+  text: string
+) => {
+  const tokens: SyntaxToken[] = [];
+
+  if (
+    !lowlight ||
+    !language ||
+    language === 'plaintext' ||
+    !lowlight.registered(language)
+  ) {
+    return tokens;
+  }
+
+  let nodes: HighlightNodes;
+
+  try {
+    nodes = lowlight.highlight(language, text).children;
+  } catch {
+    return tokens;
+  }
+
+  let position = 0;
+
+  const visit = (children: HighlightNodes, classes: readonly string[]) => {
+    for (const node of children) {
+      if (node.type === 'element') {
+        const className = node.properties?.className;
+
+        visit(node.children ?? [], [
+          ...classes,
+          ...(Array.isArray(className)
+            ? className.map(String)
+            : typeof className === 'string'
+              ? [className]
+              : []),
+        ]);
+      } else if (node.type === 'text' && typeof node.value === 'string') {
+        const end = position + node.value.length;
+
+        if (classes.length > 0 && end > position) {
+          tokens.push({ className: classes.join(' '), end, start: position });
+        }
+        position = end;
+      }
+    }
+  };
+
+  visit(nodes, []);
+
+  return tokens;
+};
+
+const subscribeNothing = () => () => {};
+
+const useCodeHighlightState = (
+  editor: Editor
+): CodeHighlightPluginState | null => {
+  const subscribe = React.useCallback(
+    (onChange: () => void) => {
+      const highlight = editor.plugin(CodeHighlightPlugin);
+
+      return highlight.installed
+        ? highlight.store.subscribe(onChange)
+        : subscribeNothing();
+    },
+    [editor]
+  );
+  const read = () => {
+    const highlight = editor.plugin(CodeHighlightPlugin);
+
+    return highlight.installed ? highlight.store.get() : null;
+  };
+
+  return React.useSyncExternalStore(subscribe, read, read);
+};
+
+const codeRowTint = {
+  after: { modify: 'bg-editor-insert/8', whole: 'bg-editor-insert/12' },
+  before: { modify: 'bg-editor-delete/8', whole: 'bg-editor-delete/12' },
+} as const;
+
+// Solid opaque backgrounds so horizontally scrolled code never bleeds behind
+// the sticky line-number and +/- gutter.
+const codeGutterBg = {
+  after: {
+    modify:
+      'bg-[color-mix(in_oklab,var(--editor-insert)_10%,var(--background))]',
+    unchanged: 'bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]',
+    whole:
+      'bg-[color-mix(in_oklab,var(--editor-insert)_14%,var(--background))]',
+  },
+  before: {
+    modify:
+      'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,var(--background))]',
+    unchanged: 'bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]',
+    whole:
+      'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_14%,var(--background))]',
+  },
+} as const;
+
+const codeChangeMark = {
+  after: 'bg-editor-insert/24!',
+  before: 'bg-editor-delete/24!',
+} as const;
+
+const codeDiffRangesOf = (
+  block: PaintedNode,
+  blockIndex: number,
+  texts: SplitPaint['texts']
+): CodeDiffRange[] => {
+  const ranges: CodeDiffRange[] = [];
+  let leafStart = 0;
+
+  childrenOf(block).forEach((child, index) => {
+    for (const { attributes, range } of texts.get(`${blockIndex},${index}`) ??
+      []) {
+      ranges.push({
+        attributes,
+        end: leafStart + Math.max(range.anchor.offset, range.focus.offset),
+        start: leafStart + Math.min(range.anchor.offset, range.focus.offset),
+      });
+    }
+    leafStart += typeof child.text === 'string' ? child.text.length : 0;
+  });
+
+  return ranges;
+};
+
+// Clips block-wide diff ranges on a paired `modify` row against the pair's
+// shared prefix and suffix so identical text at the start or end of both lines
+// never paints as changed.
+const clipModifyRowRanges = (
+  row: SplitCodeRow,
+  pane: DiffPane,
+  ranges: readonly CodeDiffRange[]
+): readonly CodeDiffRange[] => {
+  if (row.kind !== 'modify' || !row.before || !row.after) return ranges;
+
+  const left = row.before.text;
+  const right = row.after.text;
+  let prefix = 0;
+
+  while (
+    prefix < left.length &&
+    prefix < right.length &&
+    left[prefix] === right[prefix]
+  ) {
+    prefix += 1;
+  }
+
+  let suffix = 0;
+
+  while (
+    suffix < left.length - prefix &&
+    suffix < right.length - prefix &&
+    left[left.length - 1 - suffix] === right[right.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  if (prefix === 0 && suffix === 0) return ranges;
+
+  const line = row[pane];
+
+  if (!line) return ranges;
+
+  const diffStart = line.start + prefix;
+  const diffEnd = line.end - suffix;
+
+  return ranges.flatMap((range) => {
+    if (range.end <= line.start || range.start >= line.end) return [range];
+
+    const start = Math.max(range.start, diffStart);
+    const end = Math.min(range.end, diffEnd);
+
+    return end > start ? [{ ...range, end, start }] : [];
+  });
+};
+
+// Splits one line at every syntax-token and diff-range boundary, so each
+// segment carries one syntax class list and at most one diff paint.
+const codeSegmentsOf = (
+  line: SplitCodeLine,
+  tokens: readonly SyntaxToken[],
+  ranges: readonly CodeDiffRange[]
+) => {
+  const overlaps = ({ end, start }: TextRange) =>
+    start < line.end && end > line.start;
+  const lineTokens = tokens.filter(overlaps);
+  const lineRanges = ranges.filter(overlaps);
+  const cuts = new Set([line.start, line.end]);
+
+  for (const { end, start } of [...lineTokens, ...lineRanges]) {
+    cuts.add(Math.max(start, line.start));
+    cuts.add(Math.min(end, line.end));
+  }
+
+  const points = [...cuts].sort((left, right) => left - right);
+
+  return points.slice(1).map((end, index) => {
+    const start = points[index];
+    const covers = (range: TextRange) =>
+      range.start <= start && range.end >= end;
+
+    return {
+      className: lineTokens
+        .filter(covers)
+        .map(({ className }) => className)
+        .join(' '),
+      diff: lineRanges.findLast(covers)?.attributes,
+      start,
+      text: line.text.slice(start - line.start, end - line.start),
+    };
+  });
+};
+
+// A changed empty line holds no characters to paint, so it borrows the diff
+// range of the newline next to it to stay a hunk stop.
+const emptyLineDiffOf = (
+  line: SplitCodeLine,
+  ranges: readonly CodeDiffRange[]
+) =>
+  [line.end, line.start - 1].flatMap(
+    (position) =>
+      ranges.find(({ end, start }) => start <= position && position < end) ?? []
+  )[0]?.attributes;
+
+/**
+ * Renders a paired code block as aligned rows inside its `<pre><code>`: line
+ * number and sign gutters drawn from attributes (never copied), syntax tokens
+ * merged with this pane's diff paint, and hatched rows facing the other pane's
+ * unmatched lines.
+ */
+function SplitCodeBlockLines({
+  blockIndex,
+  comparison,
+  editor,
+  element,
+  layout,
+  pane,
+}: {
+  blockIndex: number;
+  comparison: Comparison;
+  editor: Editor;
+  element: EditorElementNode;
+  layout: SplitCodeLayout;
+  pane: DiffPane;
+}) {
+  const highlight = useCodeHighlightState(editor);
+  const language =
+    (typeof element.language === 'string' && element.language) ||
+    highlight?.defaultLanguage ||
+    null;
+  const lowlight = highlight?.lowlight ?? null;
+  const tokens = React.useMemo(
+    () => syntaxTokensOf(lowlight, language, layout.text),
+    [language, layout.text, lowlight]
+  );
+  const children = useEditorSelector(editor, (view) => view.read.children(), {
+    dependsOn: ['document', 'authored'],
+  });
+  const { texts } = splitPaintOf(children, comparison, pane);
+  const ranges = codeDiffRangesOf(element, blockIndex, texts);
+
+  return layout.rows.map((row) => {
+    const key = `${row.before?.lineNumber ?? ''}:${row.after?.lineNumber ?? ''}`;
+    const line = row[pane];
+
+    if (!line) {
+      return (
+        <span
+          key={key}
+          aria-hidden="true"
+          className="flex h-5 w-full min-w-full select-none"
+          data-diff-code-spacer="true"
+          data-slot="diff-code-row"
+        >
+          <span
+            className={cn(
+              'inline-flex shrink-0 items-start self-stretch border-e border-border/50',
+              !layout.wrap && 'sticky start-0 z-10',
+              codeGutterBg[pane].unchanged
+            )}
+            data-slot="diff-code-gutter"
+          >
+            <span className="w-8 shrink-0 pe-1.5" />
+            <span className="w-3.5 shrink-0" />
+          </span>
+          <span className="block min-w-0 flex-1 bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] opacity-60" />
+        </span>
+      );
+    }
+
+    const changed = row.kind !== 'unchanged';
+    const sign = changed ? (pane === 'before' ? '-' : '+') : '';
+    const emptyDiff =
+      changed && line.text.length === 0
+        ? emptyLineDiffOf(line, ranges)
+        : undefined;
+
+    const gutterVariant = !changed
+      ? 'unchanged'
+      : row.kind === 'modify'
+        ? 'modify'
+        : 'whole';
+
+    return (
+      <span
+        key={key}
+        className={cn(
+          'flex min-w-full',
+          layout.wrap ? 'min-h-5 w-full items-start' : 'h-5 w-max items-center',
+          changed &&
+            codeRowTint[pane][row.kind === 'modify' ? 'modify' : 'whole']
+        )}
+        data-diff-code-row-kind={row.kind}
+        data-slot="diff-code-row"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'inline-flex shrink-0 items-start self-stretch border-e border-border/50 select-none',
+            !layout.wrap && 'sticky start-0 z-10',
+            codeGutterBg[pane][gutterVariant]
+          )}
+          data-slot="diff-code-gutter"
+        >
+          <span
+            className="w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 text-muted-foreground tabular-nums before:content-[attr(data-line-number)]"
+            data-line-number={line.lineNumber}
+          />
+          <span
+            className={cn(
+              'w-3.5 shrink-0 text-center text-xs leading-5 before:content-[attr(data-line-sign)]',
+              sign === '+' && 'text-emerald-700 dark:text-emerald-400',
+              sign === '-' && 'text-rose-700 dark:text-rose-400'
+            )}
+            data-line-sign={sign}
+          />
+        </span>
+        <span
+          className={cn(
+            'ps-2 pe-3',
+            layout.wrap
+              ? 'min-w-0 flex-1 whitespace-pre-wrap wrap-break-word'
+              : 'whitespace-pre'
+          )}
+        >
+          {emptyDiff && <span {...emptyDiff} />}
+          {codeSegmentsOf(
+            line,
+            tokens,
+            clipModifyRowRanges(row, pane, ranges)
+          ).map(({ className, diff, start, text }) => (
+            <span
+              key={start}
+              {...diff}
+              className={
+                cn(
+                  className,
+                  diff &&
+                    (row.kind === 'modify'
+                      ? (diff['data-diff-kind'] === 'delete' ||
+                          diff['data-diff-kind'] === 'insert') &&
+                        codeChangeMark[pane]
+                      : changed && 'bg-transparent!')
+                ) || undefined
+              }
+              data-code-block-syntax={className ? '' : undefined}
+            >
+              {text}
+            </span>
+          ))}
+        </span>
+      </span>
+    );
+  });
+}
+
 // One instance per preview editor, told its comparison once it exists.
 // Paints Split panes from `comparison` and attaches semantic void/block change
 // kind and concise property summaries in both Unified and Split views.
+const paneOfPreview = (
+  preview: 'accepted' | 'proposed' | undefined
+): DiffPane | null =>
+  preview === 'accepted' ? 'before' : preview === 'proposed' ? 'after' : null;
+
 const createSplitDiffHighlight = () => {
   let comparison: Comparison | null = null;
+  let codeLayouts = noSplitCodeLayouts;
   let effectSummaries = new Map<string, string>();
   let nodeSummaries = new Map<string, string>();
 
@@ -1837,132 +2695,209 @@ const createSplitDiffHighlight = () => {
     preview: 'accepted' | 'proposed' | undefined,
     children: readonly PaintedNode[]
   ) => {
-    const pane =
-      preview === 'accepted'
-        ? 'before'
-        : preview === 'proposed'
-          ? 'after'
-          : null;
+    const pane = paneOfPreview(preview);
 
     return comparison && pane
       ? { paint: splitPaintOf(children, comparison, pane), pane }
       : null;
   };
 
+  const codeLayoutOf = (
+    pane: DiffPane | null,
+    path: readonly number[] | undefined,
+    element: EditorElementNode
+  ) => {
+    if (!pane || path?.length !== 1 || !isCodeBlockType(element.type)) {
+      return undefined;
+    }
+
+    const layout = codeLayouts[pane].get(path[0]);
+
+    return layout?.text === NodeApi.string(element) ? layout : undefined;
+  };
+
+  // Unified view and unpaired blocks return `undefined`, keeping Plite's own
+  // code rendering.
+  const wrapSplitCode: RenderNodeWrapper = ({
+    editor,
+    element,
+    renderPath,
+  }) => {
+    const authored = editor.plugin(AuthoredPlugin);
+
+    if (!comparison || !authored.installed) return undefined;
+
+    const pane = paneOfPreview(authored.read.view().preview);
+    const layout = codeLayoutOf(pane, renderPath, element);
+
+    if (!pane || !layout) return undefined;
+
+    const activeComparison = comparison;
+
+    // The rows replace Plite's text leaves, so a coverage boundary declares
+    // the code text as intentionally unmounted; copying reads the model.
+    return (props) =>
+      props.slots.contentBoundary({
+        copyPolicy: 'model',
+        mounted: false,
+        reason: 'app-hidden',
+        renderPlaceholder: () => (
+          <SplitCodeBlockLines
+            blockIndex={renderPath[0]}
+            comparison={activeComparison}
+            editor={props.editor}
+            element={props.element}
+            layout={layout}
+            pane={pane}
+          />
+        ),
+        scope: { type: 'self' },
+        selectionPolicy: 'skip',
+      });
+  };
+
+  // Only code blocks need the React wrapper; every other block keeps the
+  // native render path.
+  wrapSplitCode.domSpec = ({ element }) =>
+    isCodeBlockType(element.type) ? null : [];
+
   return {
-    plugin: definePlugin('splitDiffHighlight', {
-      decorate: {
-        static: false,
-        read: ({ editor, entry: [node, path] }) => {
-          const authored = editor.plugin(AuthoredPlugin);
-
-          return 'text' in node && authored.installed
-            ? (paintOf(
-                authored.read.view().preview,
-                editor.read.children()
-              )?.paint.texts.get(path.join(',')) ?? [])
-            : [];
-        },
-      },
-      inject: {
-        isElement: true,
-        nodeProps: {
-          transformProps: ({ editor, element, path, props }) => {
+    plugin: toReactPlugin(
+      definePlugin('splitDiffHighlight', {
+        decorate: {
+          static: false,
+          read: ({ editor, entry: [node, path] }) => {
             const authored = editor.plugin(AuthoredPlugin);
-            if (!element || !authored.installed) return props;
 
-            const baseDiffProps = {
-              ...props,
-              'data-diff-view': 'true',
-            };
-            const { preview } = authored.read.view();
-            const painted = paintOf(preview, editor.read.children());
+            return 'text' in node && authored.installed
+              ? (paintOf(
+                  authored.read.view().preview,
+                  editor.read.children()
+                )?.paint.texts.get(path.join(',')) ?? [])
+              : [];
+          },
+        },
+        inject: {
+          isElement: true,
+          nodeProps: {
+            transformProps: ({ editor, element, path, props }) => {
+              const authored = editor.plugin(AuthoredPlugin);
+              if (!element || !authored.installed) return props;
 
-            if (painted) {
-              const block = painted.paint.blocks.get(path?.join(',') ?? '');
-              if (!block) return baseDiffProps;
+              const { preview } = authored.read.view();
+              const painted = paintOf(preview, editor.read.children());
+              const codeLayout = codeLayoutOf(
+                painted?.pane ?? null,
+                path,
+                element
+              );
+              const baseDiffProps = {
+                ...props,
+                ...(codeLayout
+                  ? {
+                      'data-diff-code-split': String(codeLayout.pairIndex),
+                      ...(codeLayout.wrap
+                        ? { 'data-diff-code-split-wrap': 'true' }
+                        : {}),
+                    }
+                  : {}),
+                'data-diff-view': 'true',
+              };
 
-              const changeKind: DiffChangeKind =
-                block.kind === 'insert'
-                  ? 'insert'
-                  : block.kind === 'delete'
-                    ? 'delete'
-                    : 'edit';
-              const summary =
-                changeKind === 'edit'
-                  ? (effectSummaries.get(block.effectId) ?? null)
-                  : null;
+              if (painted) {
+                const block = painted.paint.blocks.get(path?.join(',') ?? '');
+                if (!block) return baseDiffProps;
+
+                const changeKind: DiffChangeKind =
+                  block.kind === 'insert'
+                    ? 'insert'
+                    : block.kind === 'delete'
+                      ? 'delete'
+                      : 'edit';
+                const summary =
+                  changeKind === 'edit'
+                    ? (effectSummaries.get(block.effectId) ?? null)
+                    : null;
+
+                return {
+                  ...baseDiffProps,
+                  'data-diff-block-kind': block.kind,
+                  'data-diff-change-badge': formatChangeBadge(
+                    changeKind,
+                    summary
+                  ),
+                  'data-diff-change-kind': changeKind,
+                  ...(summary ? { 'data-diff-change-summary': summary } : {}),
+                  'data-diff-effect-id': block.effectId,
+                  'data-diff-hunk-id': block.hunkId,
+                  'data-diff-side': painted.pane,
+                };
+              }
+
+              if (preview !== undefined) return baseDiffProps;
+
+              const review = authored.read.reviewOf(element);
+              if (review.marks.length === 0) return baseDiffProps;
+
+              const changeKind: DiffChangeKind = review.marks.some(
+                (mark) => mark.kind === 'insert'
+              )
+                ? 'insert'
+                : review.marks.some((mark) => mark.kind === 'delete')
+                  ? 'delete'
+                  : 'edit';
+              let summary: string | null = null;
+
+              if (changeKind === 'edit') {
+                const keys = new Set<string>(Object.keys(review.accepted));
+                for (const mark of review.marks) {
+                  if (
+                    mark.kind === 'format' &&
+                    'key' in mark &&
+                    typeof mark.key === 'string'
+                  ) {
+                    keys.add(mark.key);
+                  }
+                }
+
+                if (keys.size > 0) {
+                  const beforeRecord: Record<string, unknown> = {};
+                  const afterRecord: Record<string, unknown> = {};
+                  const elementRecord = element as Record<string, unknown>;
+
+                  for (const key of keys) {
+                    beforeRecord[key] = review.accepted[key];
+                    afterRecord[key] = elementRecord[key];
+                  }
+                  summary = summarizeBlockPropertyDiff(
+                    beforeRecord,
+                    afterRecord
+                  );
+                }
+
+                if (!summary && typeof element.id === 'string') {
+                  summary = nodeSummaries.get(element.id) ?? null;
+                }
+              }
 
               return {
                 ...baseDiffProps,
-                'data-diff-block-kind': block.kind,
                 'data-diff-change-badge': formatChangeBadge(
                   changeKind,
                   summary
                 ),
                 'data-diff-change-kind': changeKind,
                 ...(summary ? { 'data-diff-change-summary': summary } : {}),
-                'data-diff-effect-id': block.effectId,
-                'data-diff-hunk-id': block.hunkId,
-                'data-diff-side': painted.pane,
               };
-            }
-
-            if (preview !== undefined) return baseDiffProps;
-
-            const review = authored.read.reviewOf(element);
-            if (review.marks.length === 0) return baseDiffProps;
-
-            const changeKind: DiffChangeKind = review.marks.some(
-              (mark) => mark.kind === 'insert'
-            )
-              ? 'insert'
-              : review.marks.some((mark) => mark.kind === 'delete')
-                ? 'delete'
-                : 'edit';
-            let summary: string | null = null;
-
-            if (changeKind === 'edit') {
-              const keys = new Set<string>(Object.keys(review.accepted));
-              for (const mark of review.marks) {
-                if (
-                  mark.kind === 'format' &&
-                  'key' in mark &&
-                  typeof mark.key === 'string'
-                ) {
-                  keys.add(mark.key);
-                }
-              }
-
-              if (keys.size > 0) {
-                const beforeRecord: Record<string, unknown> = {};
-                const afterRecord: Record<string, unknown> = {};
-                const elementRecord = element as Record<string, unknown>;
-
-                for (const key of keys) {
-                  beforeRecord[key] = review.accepted[key];
-                  afterRecord[key] = elementRecord[key];
-                }
-                summary = summarizeBlockPropertyDiff(beforeRecord, afterRecord);
-              }
-
-              if (!summary && typeof element.id === 'string') {
-                summary = nodeSummaries.get(element.id) ?? null;
-              }
-            }
-
-            return {
-              ...baseDiffProps,
-              'data-diff-change-badge': formatChangeBadge(changeKind, summary),
-              'data-diff-change-kind': changeKind,
-              ...(summary ? { 'data-diff-change-summary': summary } : {}),
-            };
+            },
           },
         },
-      },
-    }),
+      }),
+      { slots: { wrapNodeChildren: wrapSplitCode } }
+    ),
     setComparison: (next: Comparison) => {
       comparison = next;
+      codeLayouts = splitCodeLayoutsOf(next);
       effectSummaries = new Map();
       nodeSummaries = new Map();
 
@@ -2106,6 +3041,56 @@ const pairSplitBlocks = (
   return { anchors, spacers };
 };
 
+// Lays out every anchor row whose blocks are code on both sides, numbering
+// pairs so both panes' blocks share one `data-diff-code-split` value.
+const splitCodeLayoutsOf = (comparison: Comparison): SplitCodeLayouts => {
+  const before = comparison.before.document.children;
+  const after = comparison.after.document.children;
+  const layouts = {
+    after: new Map<number, SplitCodeLayout>(),
+    before: new Map<number, SplitCodeLayout>(),
+  };
+  const beforePaint = splitPaintOf(before, comparison, 'before');
+  const afterPaint = splitPaintOf(after, comparison, 'after');
+  const { anchors } = pairSplitBlocks(
+    beforePaint.topLevel,
+    afterPaint.topLevel,
+    comparison
+  );
+
+  for (const [beforeIndex, afterIndex] of anchors) {
+    const beforeBlock = before[beforeIndex];
+    const afterBlock = after[afterIndex];
+
+    if (
+      !isCodeBlockType(beforeBlock?.type) ||
+      !isCodeBlockType(afterBlock?.type)
+    ) {
+      continue;
+    }
+
+    const beforeText = NodeApi.string(beforeBlock);
+    const afterText = NodeApi.string(afterBlock);
+    const rows = pairSplitCodeLines(beforeText, afterText, {
+      after: codeDiffRangesOf(afterBlock, afterIndex, afterPaint.texts),
+      before: codeDiffRangesOf(beforeBlock, beforeIndex, beforePaint.texts),
+    });
+    const wrap =
+      rows.length === 1 && Math.max(beforeText.length, afterText.length) > 120;
+    const pairIndex = layouts.before.size;
+
+    layouts.before.set(beforeIndex, {
+      pairIndex,
+      rows,
+      text: beforeText,
+      wrap,
+    });
+    layouts.after.set(afterIndex, { pairIndex, rows, text: afterText, wrap });
+  }
+
+  return layouts;
+};
+
 type SpacerRect = Readonly<{ height: number; top: number }>;
 
 const foldAttribute = 'data-diff-collapsed';
@@ -2149,7 +3134,54 @@ const alignSplitBlocks = (
 ) => {
   const blocks = contents.map(topLevelBlocksOf);
 
-  for (const block of blocks.flat()) block.style.marginTop = '';
+  for (const block of blocks.flat()) {
+    block.style.marginTop = '';
+    if (block.getAttribute('data-diff-code-split-wrap') === 'true') {
+      for (const row of block.querySelectorAll<HTMLElement>(
+        '[data-slot="diff-code-row"]'
+      )) {
+        row.style.minHeight = '';
+      }
+    }
+  }
+
+  // Equalize paired wrapped code rows (such as single-line minified HTML)
+  // before measuring top-level blocks so both panes end at identical heights.
+  for (const [beforeIndex, afterIndex] of layout.anchors) {
+    const beforeBlock = blocks[0]?.[beforeIndex];
+    const afterBlock = blocks[1]?.[afterIndex];
+
+    if (
+      beforeBlock?.getAttribute('data-diff-code-split-wrap') !== 'true' ||
+      afterBlock?.getAttribute('data-diff-code-split-wrap') !== 'true'
+    ) {
+      continue;
+    }
+
+    const beforeRows = beforeBlock.querySelectorAll<HTMLElement>(
+      '[data-slot="diff-code-row"]'
+    );
+    const afterRows = afterBlock.querySelectorAll<HTMLElement>(
+      '[data-slot="diff-code-row"]'
+    );
+    const rowCount = Math.min(beforeRows.length, afterRows.length);
+    const heights = Array.from({ length: rowCount }, (_, rowIndex) => [
+      beforeRows[rowIndex].getBoundingClientRect().height,
+      afterRows[rowIndex].getBoundingClientRect().height,
+    ]);
+
+    heights.forEach(([leftHeight, rightHeight], rowIndex) => {
+      const tallest = Math.max(leftHeight, rightHeight);
+
+      if (tallest <= 0) return;
+      if (leftHeight < tallest - 0.5) {
+        beforeRows[rowIndex].style.minHeight = `${Math.ceil(tallest)}px`;
+      }
+      if (rightHeight < tallest - 0.5) {
+        afterRows[rowIndex].style.minHeight = `${Math.ceil(tallest)}px`;
+      }
+    });
+  }
 
   const measured = blocks.map((paneBlocks, side) => {
     const origin = contents[side].getBoundingClientRect().top;
@@ -2236,6 +3268,13 @@ const resetBlocks = (contents: readonly HTMLElement[]) => {
   for (const block of contents.flatMap(topLevelBlocksOf)) {
     block.style.marginTop = '';
     block.removeAttribute(foldAttribute);
+    if (block.getAttribute('data-diff-code-split-wrap') === 'true') {
+      for (const row of block.querySelectorAll<HTMLElement>(
+        '[data-slot="diff-code-row"]'
+      )) {
+        row.style.minHeight = '';
+      }
+    }
   }
 };
 
@@ -2457,6 +3496,9 @@ const useFoldLayout = (
 
   React.useEffect(() => {
     layoutRef.current?.();
+    const frame = requestAnimationFrame(() => layoutRef.current?.());
+
+    return () => cancelAnimationFrame(frame);
   }, [contextBlocks, expanded, layoutKey]);
 
   return rects;
@@ -2602,6 +3644,31 @@ const hasUnchangedCodeOnLogicalLine = (
   const lastActive = activeTextNodes.at(-1);
 
   if (!firstActive || !lastActive) return false;
+
+  const firstRow = firstActive.parentElement?.closest<HTMLElement>(
+    '[data-slot="diff-code-row"]'
+  );
+  const lastRow = lastActive.parentElement?.closest<HTMLElement>(
+    '[data-slot="diff-code-row"]'
+  );
+
+  // Split code rows hold one logical line each, without newline characters.
+  if (firstRow && lastRow) {
+    const hasCode = (text: string) => /[^\s\u200B\uFEFF]/.test(text);
+    const firstRowNodes = collectTextNodes([firstRow]);
+    const lastRowNodes = collectTextNodes([lastRow]);
+
+    return (
+      hasCode(firstActive.data.slice(0, firstOffset)) ||
+      firstRowNodes
+        .slice(0, Math.max(0, firstRowNodes.indexOf(firstActive)))
+        .some(({ data }) => hasCode(data)) ||
+      hasCode(lastActive.data.slice(lastOffset)) ||
+      lastRowNodes
+        .slice(lastRowNodes.indexOf(lastActive) + 1)
+        .some(({ data }) => hasCode(data))
+    );
+  }
 
   const allNodes = collectTextNodes([codePre]);
   const firstIndex = allNodes.indexOf(firstActive);
@@ -3137,6 +4204,7 @@ const destroyEditor = (editor: Editor | null | undefined) => {
 };
 
 const emptyPlugins: readonly PluginReference[] = [];
+const SPLIT_MIN_WIDTH = 560;
 const noFoldKeys: ReadonlySet<string> = new Set();
 
 function SplitDiffView({
@@ -3215,6 +4283,53 @@ function SplitDiffView({
     },
     [onContainerRef]
   );
+
+  // Paired code blocks scroll horizontally together. A scroll this handler
+  // caused reports the offset it was given (read back after clamping) and is
+  // skipped, so the panes never echo each other.
+  React.useEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return undefined;
+
+    const echoes = new WeakMap<Element, number>();
+    const handleScroll = (event: Event) => {
+      const source = event.target;
+
+      if (
+        !(source instanceof HTMLElement) ||
+        !source.matches('[data-diff-code-split] pre')
+      ) {
+        return;
+      }
+
+      const echo = echoes.get(source);
+
+      echoes.delete(source);
+      if (echo === source.scrollLeft) return;
+
+      const pairId = source
+        .closest('[data-diff-code-split]')
+        ?.getAttribute('data-diff-code-split');
+
+      for (const peer of container.querySelectorAll<HTMLElement>(
+        `[data-diff-code-split="${pairId}"] pre`
+      )) {
+        if (peer === source || peer.scrollLeft === source.scrollLeft) continue;
+        peer.scrollLeft = source.scrollLeft;
+        echoes.set(peer, peer.scrollLeft);
+      }
+    };
+
+    container.addEventListener('scroll', handleScroll, {
+      capture: true,
+      passive: true,
+    });
+
+    return () => {
+      container.removeEventListener('scroll', handleScroll, true);
+    };
+  }, []);
 
   const foldRects = useFoldLayout({
     align: (contents) => {
@@ -3429,9 +4544,33 @@ export function DocumentDiff({
 }: DocumentDiffProps) {
   const [uncontrolledView, setUncontrolledView] = React.useState(defaultView);
   const diffView = controlledView ?? uncontrolledView;
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [isNarrow, setIsNarrow] = React.useState(false);
+
+  // An unmeasured width (0 before layout, during SSR or in test DOMs) keeps
+  // the requested view.
+  useIsomorphicLayoutEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return undefined;
+
+    const measure = () => {
+      const { width } = container.getBoundingClientRect();
+
+      setIsNarrow(width > 0 && width < SPLIT_MIN_WIDTH);
+    };
+
+    measure();
+
+    return observeResize(container, measure);
+  }, []);
+
+  // A narrow pane shows Unified without dropping the Split preference, so
+  // widening the pane restores it.
+  const effectiveView = isNarrow ? 'unified' : diffView;
 
   const changeView = (next: 'split' | 'unified') => {
-    if (next === diffView) return;
+    if (next === effectiveView) return;
     if (controlledView === undefined) setUncontrolledView(next);
     onViewChange?.(next);
   };
@@ -3711,7 +4850,7 @@ export function DocumentDiff({
   );
 
   const comparison = result?.comparison ?? null;
-  const isSplit = diffView === 'split';
+  const isSplit = effectiveView === 'split';
 
   // Each hunk holds one element list per pane, so a split hunk highlights and
   // scrolls on both sides at once.
@@ -3832,16 +4971,29 @@ export function DocumentDiff({
   // when only the view mode changed.
   React.useEffect(() => {
     const container = hunkRoot;
-    const collected = collectHunks(container);
-
-    hunksRef.current = collected.map(({ panes }) => panes);
-
     let cancelled = false;
+    let frame = 0;
 
-    queueMicrotask(() => {
-      if (cancelled) return;
+    const commitHunks = (
+      collected: ReturnType<typeof collectHunks>,
+      allowRetry: boolean
+    ) => {
+      hunksRef.current = collected.map(({ panes }) => panes);
+
       if (container && importedIds) {
         const count = hunksRef.current.length;
+
+        if (
+          count === 0 &&
+          allowRetry &&
+          (comparison?.changes.length ?? 0) > 0
+        ) {
+          frame = requestAnimationFrame(() => {
+            if (cancelled) return;
+            commitHunks(collectHunks(container), false);
+          });
+          return;
+        }
 
         setHunks((current) =>
           count > 0
@@ -3860,12 +5012,21 @@ export function DocumentDiff({
       } else if (container) {
         setHunks(null);
       }
+    };
+
+    const initial = collectHunks(container);
+
+    hunksRef.current = initial.map(({ panes }) => panes);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      commitHunks(initial.length > 0 ? initial : collectHunks(container), true);
     });
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(frame);
     };
-  }, [collectHunks, hunkRoot, importedIds]);
+  }, [collectHunks, comparison, hunkRoot, importedIds]);
 
   const [activeOutlineRects, setActiveOutlineRects] = React.useState<
     ReadonlyArray<readonly ActiveOutlineRect[]>
@@ -4085,7 +5246,7 @@ export function DocumentDiff({
     activateHunk(index);
   };
 
-  const foldScope = `${comparison?.id ?? ''}:${diffView}:${collapsed}`;
+  const foldScope = `${comparison?.id ?? ''}:${effectiveView}:${collapsed}`;
   const [expandedDraft, setExpandedDraft] = React.useState<
     Readonly<{ keys: ReadonlySet<string>; scope: string }>
   >(() => ({ keys: noFoldKeys, scope: foldScope }));
@@ -4126,7 +5287,6 @@ export function DocumentDiff({
     rowsOf: unifiedRowsOf,
   });
 
-  const containerRef = React.useRef<HTMLDivElement>(null);
   const keyStateRef = React.useRef({ hunks, navigateHunk });
 
   React.useEffect(() => {
@@ -4185,6 +5345,7 @@ export function DocumentDiff({
         isFrameless ? 'min-h-0 flex-1' : 'gap-2',
         className
       )}
+      data-diff-narrow={isNarrow ? 'true' : undefined}
       data-slot="document-diff"
       data-variant={variant}
       ref={containerRef}
@@ -4217,10 +5378,16 @@ export function DocumentDiff({
               {(['unified', 'split'] as const).map((mode) => (
                 <button
                   key={mode}
-                  aria-pressed={diffView === mode}
-                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
-                  data-state={diffView === mode ? 'on' : 'off'}
+                  aria-pressed={effectiveView === mode}
+                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-foreground/75 transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
+                  data-state={effectiveView === mode ? 'on' : 'off'}
+                  disabled={mode === 'split' && isNarrow}
                   onClick={() => changeView(mode)}
+                  title={
+                    mode === 'split' && isNarrow
+                      ? 'Widen pane to use Split view'
+                      : undefined
+                  }
                   type="button"
                 >
                   {mode === 'unified' ? 'Unified' : 'Split'}

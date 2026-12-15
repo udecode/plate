@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-split-diff-codeblock-line-pairing",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-split-diff-codeblock-line-pairing.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align split code-block diff lines with blank spacer rows, horizontal scroll, and narrow Unified fallback",
+  "targets": [
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-diff-align-split-code-block-59ca252e",
+      "kind": "fix",
+      "summary": "Align split code-block diff lines with blank spacer rows, horizontal scroll, and narrow Unified fallback",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-split-diff-codeblock-line-pairing",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
