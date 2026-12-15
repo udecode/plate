@@ -174,7 +174,7 @@ function* readEntriesStep(
   limit?: number
 ): SqlStep<readonly StoredEntry[]> {
   const q = makeQ(d);
-  let sql = `SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth FROM ${d.table('entries')} WHERE ${q.roomAnd(name)}version > ${q.add(afterVersion)}`;
+  let sql = `SELECT version, at, writer, seq, change, principal, entry_meta, origin, hop_depth, split_right_bias_at FROM ${d.table('entries')} WHERE ${q.roomAnd(name)}version > ${q.add(afterVersion)}`;
 
   if (throughVersion !== undefined) {
     sql += ` AND version <= ${q.add(throughVersion)}`;
@@ -809,7 +809,7 @@ export const createSqlSyncStorage = (driver: SqlStorageDriver): SyncStorage => {
           const eq = makeQ(d);
           const entryRows = yield* qQuery(
             d,
-            `SELECT version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth FROM ${d.table('entries')} WHERE ${eq.roomAnd(name)}version > ${eq.add(checkpoint.version)} AND version <= ${eq.add(target)} ORDER BY version ASC`,
+            `SELECT version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth, split_right_bias_at FROM ${d.table('entries')} WHERE ${eq.roomAnd(name)}version > ${eq.add(checkpoint.version)} AND version <= ${eq.add(target)} ORDER BY version ASC`,
             eq.params
           );
           let logged = 0;

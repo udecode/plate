@@ -6,6 +6,7 @@ import type {
   JsonEditorValue,
   JsonElementNode,
 } from '../../core/change/tokens';
+import type { SyncSplitRightBias } from '../wire/split-right-bias';
 
 type DelegatedWriterHead = Readonly<{
   nextSeq: number;
@@ -100,6 +101,7 @@ export type SavedBatch = Readonly<{
     | Readonly<{
         change: DocumentChangeJson;
         origin?: BatchOrigin;
+        splitRightBiasAt?: SyncSplitRightBias;
         state: 'saved';
         takesBackSeq?: number;
       }>
@@ -107,6 +109,7 @@ export type SavedBatch = Readonly<{
         change: DocumentChangeJson;
         frame: string;
         origin?: BatchOrigin;
+        splitRightBiasAt?: SyncSplitRightBias;
         state: 'sent';
         takesBackSeq?: number;
       }>

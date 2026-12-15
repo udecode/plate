@@ -111,6 +111,7 @@ export const isPlainCoalescableBatch = (batch: UnsentBatch): boolean =>
   batch.decision === null &&
   batch.historyStep === undefined &&
   batch.mergedInto === undefined &&
+  batch.splitRightBiasAt === undefined &&
   batch.takesBackSeq === undefined &&
   batch.submitActor === undefined &&
   batch.submitWriter === undefined &&

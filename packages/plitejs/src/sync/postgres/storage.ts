@@ -134,12 +134,14 @@ const schemaStatements = (schema: string): readonly string[] => {
   entry_meta TEXT,
   origin TEXT,
   hop_depth INTEGER,
+  split_right_bias_at TEXT,
   PRIMARY KEY (room, version)
 )`,
     `ALTER TABLE ${t('sync_entries')} ADD COLUMN IF NOT EXISTS principal TEXT`,
     `ALTER TABLE ${t('sync_entries')} ADD COLUMN IF NOT EXISTS entry_meta TEXT`,
     `ALTER TABLE ${t('sync_entries')} ADD COLUMN IF NOT EXISTS origin TEXT`,
     `ALTER TABLE ${t('sync_entries')} ADD COLUMN IF NOT EXISTS hop_depth INTEGER`,
+    `ALTER TABLE ${t('sync_entries')} ADD COLUMN IF NOT EXISTS split_right_bias_at TEXT`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_checkpoints')} (
   room TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -465,8 +467,8 @@ export const postgresStorage = ({
       initRoomRow: insertInitialRoom,
       insertEntry: async (name, entry) => {
         await tx.query(
-          `INSERT INTO ${t('sync_entries')} (room, version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          `INSERT INTO ${t('sync_entries')} (room, version, at, writer, seq, bytes, change, principal, entry_meta, origin, hop_depth, split_right_bias_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
           [
             name,
             entry.version,
@@ -481,6 +483,9 @@ export const postgresStorage = ({
               : JSON.stringify(entry.entryMeta),
             entry.origin ?? null,
             entry.hopDepth ?? null,
+            entry.splitRightBiasAt === undefined
+              ? null
+              : JSON.stringify(entry.splitRightBiasAt),
           ]
         );
       },

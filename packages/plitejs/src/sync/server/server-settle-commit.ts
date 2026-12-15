@@ -1,6 +1,7 @@
 import {
   type DocumentChange,
   type DocumentChangeJson,
+  getDocumentChangeSplitRightBiasAt,
   getV4Steps,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
@@ -41,6 +42,7 @@ import {
   type SyncSubmit,
   type SyncSubmitRefusal,
 } from '../wire/protocol';
+import { splitRightBiasToWire } from '../wire/split-right-bias';
 import { isValidPolicyCode, readEntryMeta, type SyncGrant } from './grant';
 import type {
   ServerSettleDeps,
@@ -622,6 +624,9 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
       });
     }
 
+    const splitRightBiasAt = splitRightBiasToWire(
+      getDocumentChangeSplitRightBiasAt(admittedCommit)
+    );
     const settleResult = await settleStorage({
       ...(due
         ? {
@@ -643,6 +648,7 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
         origin: commitOriginValue,
         principal: member.grant.actor,
         seq,
+        ...(splitRightBiasAt ? { splitRightBiasAt } : {}),
         version,
         writer,
       },
@@ -746,7 +752,13 @@ export const commitAdmittedSettle = async <TEditor extends AnyEditor>(
     room.floor = settled.floor;
     room.revision = settled.revision;
     room.head = version;
-    room.headEntry = { change: published, seq, version, writer };
+    room.headEntry = {
+      change: published,
+      seq,
+      ...(splitRightBiasAt ? { splitRightBiasAt } : {}),
+      version,
+      writer,
+    };
     room.value = headValue;
     room.estimatedDocBytes = admission.nextEstimatedDocBytes;
     room.checkpointed = due ? version : room.checkpointed;

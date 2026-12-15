@@ -8,6 +8,7 @@ import {
   type SyncClientMessage,
 } from '../wire/protocol';
 import type { DocumentBlockQuery } from '../wire/skeleton';
+import { isOptionalSplitRightBias } from '../wire/split-right-bias';
 
 export type MalformedSubmit = Readonly<{
   seq: number;
@@ -229,6 +230,7 @@ export const readClientMessage = (
       expectedEpoch,
       projectionToken,
       seq,
+      splitRightBiasAt,
       txId,
       writer,
     } = message;
@@ -249,6 +251,7 @@ export const readClientMessage = (
       projectionToken === undefined ||
       (typeof projectionToken === 'string' &&
         /^[\u0021-\u007E]{1,128}$/.test(projectionToken));
+    const validSplitRightBias = isOptionalSplitRightBias(splitRightBiasAt);
     const validTxId =
       txId === undefined ||
       (typeof txId === 'string' && /^[\u0021-\u007E]{1,128}$/.test(txId));
@@ -266,6 +269,7 @@ export const readClientMessage = (
       validExactHead &&
       validExpectedEpoch &&
       validProjectionToken &&
+      validSplitRightBias &&
       validTxId
       ? {
           ...(actor === undefined ? {} : { actor }),
@@ -276,6 +280,7 @@ export const readClientMessage = (
           ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
           ...(projectionToken === undefined ? {} : { projectionToken }),
           seq,
+          ...(splitRightBiasAt === undefined ? {} : { splitRightBiasAt }),
           ...(txId === undefined ? {} : { txId }),
           type,
           writer,

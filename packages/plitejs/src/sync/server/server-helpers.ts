@@ -276,11 +276,13 @@ export const refusal = (
 export const entryOf = ({
   change,
   seq,
+  splitRightBiasAt,
   version,
   writer,
 }: StoredEntry): SyncEntry => ({
   change,
   seq,
+  ...(splitRightBiasAt ? { splitRightBiasAt } : {}),
   version,
   writer,
 });

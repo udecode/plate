@@ -3,6 +3,7 @@ import {
   DocumentChange,
   type DocumentChangeJson,
   documentChangeBetween,
+  withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
@@ -36,6 +37,7 @@ import {
 } from '../wire/delegated';
 import { readRoomEventPayload } from '../wire/json';
 import type { SyncPresenceServerFrame } from '../wire/presence';
+import { splitRightBiasFromWire } from '../wire/split-right-bias';
 import {
   batchToTakeBack,
   type CrossAs,
@@ -1616,7 +1618,11 @@ export const createWriter = ({
       }
 
       const beforeDoc = record.confirmed.document;
-      const change = DocumentChange.fromJSON(entry.change);
+      const rawChange = DocumentChange.fromJSON(entry.change);
+      const entrySplitBias = splitRightBiasFromWire(entry.splitRightBiasAt);
+      const change = entrySplitBias
+        ? withDocumentChangeSplitRightBiasAt(rawChange, entrySplitBias)
+        : rawChange;
 
       if (pendingConditional) {
         if (
@@ -2127,6 +2133,9 @@ export const createWriter = ({
           ...provenanceOf(sent),
           change: sent.change,
           ...(sent.origin ? { origin: sent.origin } : {}),
+          ...(sent.splitRightBiasAt
+            ? { splitRightBiasAt: sent.splitRightBiasAt }
+            : {}),
           state: 'saved',
           ...(sent.takesBackSeq === undefined
             ? {}
@@ -2278,6 +2287,7 @@ export const createWriter = ({
           continue;
         }
 
+        const splitRightBiasAt = coalesced ? undefined : front.splitRightBiasAt;
         const submit: SyncSubmit = {
           ...(submitActor === undefined ? {} : { actor: submitActor }),
           base,
@@ -2287,6 +2297,7 @@ export const createWriter = ({
             ? {}
             : { projectionToken: submitProjectionToken }),
           seq: submitSeq,
+          ...(splitRightBiasAt ? { splitRightBiasAt } : {}),
           ...(submitTxId === undefined ? {} : { txId: submitTxId }),
           type: 'submit',
           writer: submitWriter,
@@ -2296,6 +2307,7 @@ export const createWriter = ({
           change: changeToSend,
           frame: JSON.stringify(submit),
           ...(origin ? { origin } : {}),
+          ...(splitRightBiasAt ? { splitRightBiasAt } : {}),
           state: 'sent',
           ...(front.takesBackSeq === undefined
             ? {}

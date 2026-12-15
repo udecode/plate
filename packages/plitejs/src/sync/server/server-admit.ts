@@ -1,6 +1,8 @@
-import type {
-  DocumentChange,
-  getV4Steps,
+import {
+  type DocumentChange,
+  getDocumentChangeSplitRightBiasAt,
+  type getV4Steps,
+  withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
@@ -199,7 +201,11 @@ export const createServerAdmitHelpers = <TEditor extends AnyEditor>(
     if (cover.kind === 'refused' || cover.kind === 'takes-back') return 'grant';
 
     const before = head ?? step.before;
-    const logged = cover.change;
+    const stepBias = getDocumentChangeSplitRightBiasAt(step.change);
+    const logged =
+      cover.change && stepBias
+        ? withDocumentChangeSplitRightBiasAt(cover.change, stepBias)
+        : cover.change;
     const own = logged
       ? attempt(() => ({
           after: logged.apply(before),

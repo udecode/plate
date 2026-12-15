@@ -1,8 +1,10 @@
 import {
   type DocumentChange,
   type DocumentChangeJson,
+  getDocumentChangeSplitRightBiasAt,
   getV4Steps,
   rebaseDocumentChange,
+  withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import { hasRootNames } from '../../core/change/lazy-root';
@@ -32,6 +34,12 @@ import type {
   DocumentBlockQuery,
   DocumentSkeleton,
 } from './skeleton';
+import {
+  hasAuthoredRecordOps,
+  seedSplitRightBiasSpots,
+  type SyncSplitRightBias,
+  updateSplitRightBiasSpots,
+} from './split-right-bias';
 
 export { SYNC_RULES };
 export const SYNC_PROTOCOL = 5;
@@ -159,6 +167,7 @@ export const SYNC_LENS_WRITER = 'server:lens';
 export type SyncEntry = Readonly<{
   change: DocumentChangeJson;
   seq: number;
+  splitRightBiasAt?: SyncSplitRightBias;
   txId?: string;
   version: number;
   writer: string;
@@ -197,6 +206,7 @@ export type SyncSubmit = Readonly<{
   expectedEpoch?: string;
   projectionToken?: string;
   seq: number;
+  splitRightBiasAt?: SyncSplitRightBias;
   txId?: string;
   type: 'submit';
   writer: string;
@@ -692,6 +702,9 @@ export const rebaseOver = (
   let at = base;
   let moved = change;
   let satisfied = false;
+  const splitRightBiasSpots = seedSplitRightBiasSpots(
+    getDocumentChangeSplitRightBiasAt(change)
+  );
   const rebaseOptions = options ? { ...SYNC_REBASE, ...options } : SYNC_REBASE;
 
   for (const entry of accepted) {
@@ -702,9 +715,21 @@ export const rebaseOver = (
     if (rebase.bOutcomes?.some((outcome) => outcome === 'satisfied')) {
       satisfied = true;
     }
+    updateSplitRightBiasSpots({
+      allowNewJoin: !hasAuthoredRecordOps(entry),
+      beforeDoc: at,
+      crossedSteps: getV4Steps(entry),
+      movingIsFirst: false,
+      movingSteps: getV4Steps(moved),
+      spots: splitRightBiasSpots,
+    });
     moved = rebase.b;
     at = entry.apply(at);
   }
 
-  return { change: moved, kind: 'rebased', satisfied } as const;
+  return {
+    change: withDocumentChangeSplitRightBiasAt(moved, splitRightBiasSpots),
+    kind: 'rebased',
+    satisfied,
+  } as const;
 };

@@ -276,6 +276,10 @@ export const entryOf = (row: SqlRow): StoredEntry => {
   const hopDepth = toNullableInt(row.hop_depth, 'hop_depth');
   const origin = toNullableStr(row.origin, 'origin');
   const principal = toNullableStr(row.principal, 'principal');
+  const splitRightBiasAt = toNullableStr(
+    row.split_right_bias_at,
+    'split_right_bias_at'
+  );
 
   return {
     at: toInt(row.at, 'at'),
@@ -292,6 +296,14 @@ export const entryOf = (row: SqlRow): StoredEntry => {
     ...(origin === null ? {} : { origin }),
     ...(principal === null ? {} : { principal }),
     seq: toInt(row.seq, 'seq'),
+    ...(splitRightBiasAt === null
+      ? {}
+      : {
+          splitRightBiasAt: parseJson<StoredEntry['splitRightBiasAt']>(
+            splitRightBiasAt,
+            'split_right_bias_at'
+          ),
+        }),
     version: toInt(row.version, 'version'),
     writer: toStr(row.writer, 'writer'),
   };

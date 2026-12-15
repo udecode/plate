@@ -3,6 +3,7 @@ import {
   DocumentChange,
   type DocumentChangeJson,
   documentChangeBetween,
+  getDocumentChangeSplitRightBiasAt,
   getInternalDocumentChangeRecords,
   getV4Steps,
   rebaseDocumentChange,
@@ -10,22 +11,22 @@ import {
   withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
 import type { DocumentSetPropertyResolver } from '../../core/change/root-change';
-import {
-  isElementNode,
-  type JsonEditorValue,
-  type JsonElementNode,
-  type JsonNode,
-} from '../../core/change/tokens';
-import { applyV4Steps, elementStreamLength } from '../../core/change/v4/apply';
+import type { JsonEditorValue } from '../../core/change/tokens';
 import {
   collectRepairIdsFromSteps,
   type GridSchemaSpec,
 } from '../../core/change/v4/grid';
 import { remapV4StepsIds } from '../../core/change/v4/ids';
-import type { V4Step } from '../../core/change/v4/types';
 import { withoutRepairOrphans } from '../../core/document-admission';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { SYNC_REBASE, type SyncRebaseOptions, sameDocument } from '../protocol';
+import {
+  hasAuthoredRecordOps,
+  seedSplitRightBiasSpots,
+  splitRightBiasFromWire,
+  splitRightBiasToWire,
+  updateSplitRightBiasSpots,
+} from '../wire/split-right-bias';
 import { MOVED } from './decision';
 import {
   type BatchOrigin,
@@ -316,170 +317,6 @@ export const hiddenPast = (
   return origin === batch.origin ? batch : { ...batch, origin };
 };
 
-const locateElementInList = (
-  nodes: readonly JsonNode[],
-  id: string
-): JsonElementNode | null => {
-  for (const node of nodes) {
-    if (!isElementNode(node)) continue;
-    if (node.id === id) return node;
-    const nested = locateElementInList(node.children, id);
-
-    if (nested) return nested;
-  }
-
-  return null;
-};
-
-const locateElementById = (
-  doc: JsonEditorValue,
-  id: string
-): JsonElementNode | null => {
-  const inMain = locateElementInList(doc.children, id);
-
-  if (inMain) return inMain;
-  if (!doc.roots) return null;
-  for (const children of Object.values(doc.roots)) {
-    const found = locateElementInList(children, id);
-
-    if (found) return found;
-  }
-
-  return null;
-};
-
-const addSplitRightBiasSpot = (
-  spots: Map<string, Set<number>>,
-  id: string,
-  offset: number
-) => {
-  let set = spots.get(id);
-
-  if (!set) {
-    set = new Set();
-    spots.set(id, set);
-  }
-  set.add(offset);
-};
-
-const hasSourceZeroInsert = (steps: readonly V4Step[], source: string) =>
-  steps.some(
-    (step) =>
-      (step.op === 'insert_text' &&
-        step.target === source &&
-        step.offset === 0) ||
-      (step.op === 'insert_node' &&
-        'id' in step.to &&
-        step.to.id === source &&
-        'offset' in step.to &&
-        step.to.offset === 0)
-  );
-
-const updateSplitRightBiasSpots = (
-  spots: Map<string, Set<number>>,
-  beforeDoc: JsonEditorValue,
-  aSteps: readonly V4Step[] | null,
-  bSteps: readonly V4Step[] | null,
-  allowNewJoin: boolean
-) => {
-  if (!bSteps?.length) return;
-  const hasJoin =
-    allowNewJoin && bSteps.some((step) => step.op === 'join_nodes');
-
-  if (spots.size === 0 && !hasJoin) return;
-
-  let curDoc = beforeDoc;
-
-  for (let i = 0; i < bSteps.length; i += 1) {
-    const step = bSteps[i];
-
-    if (step.op === 'insert_text') {
-      const existing = spots.get(step.target);
-
-      if (existing) {
-        const next = new Set<number>();
-
-        for (const offset of existing) {
-          next.add(step.offset < offset ? offset + step.text.length : offset);
-        }
-        spots.set(step.target, next);
-      }
-    } else if (step.op === 'delete_text') {
-      const existing = spots.get(step.target);
-
-      if (existing) {
-        const dEnd = step.offset + step.length;
-        const next = new Set<number>();
-
-        for (const offset of existing) {
-          if (dEnd <= offset) next.add(offset - step.length);
-          else if (step.offset < offset) next.add(step.offset);
-          else next.add(offset);
-        }
-        spots.set(step.target, next);
-      }
-    } else if (step.op === 'split_node') {
-      const existing = spots.get(step.id);
-
-      if (existing) {
-        const keep = new Set<number>();
-
-        for (const offset of existing) {
-          if (step.at < offset) {
-            addSplitRightBiasSpot(spots, step.newId, offset - step.at);
-          } else {
-            keep.add(offset);
-          }
-        }
-        if (keep.size > 0) spots.set(step.id, keep);
-        else spots.delete(step.id);
-      }
-    } else if (step.op === 'join_nodes') {
-      const targetNode = locateElementById(curDoc, step.target);
-
-      if (targetNode) {
-        const leftLen = elementStreamLength(targetNode);
-        const moved = spots.get(step.source);
-
-        if (moved) {
-          spots.delete(step.source);
-          for (const offset of moved) {
-            addSplitRightBiasSpot(spots, step.target, leftLen + offset);
-          }
-        }
-        if (
-          allowNewJoin &&
-          aSteps &&
-          hasSourceZeroInsert(aSteps, step.source)
-        ) {
-          addSplitRightBiasSpot(spots, step.target, leftLen);
-        }
-      }
-    } else if (
-      step.op === 'insert_node' &&
-      'id' in step.to &&
-      'offset' in step.to
-    ) {
-      const existing = spots.get(step.to.id);
-
-      if (existing) {
-        const next = new Set<number>();
-
-        for (const offset of existing) {
-          next.add(step.to.offset < offset ? offset + 1 : offset);
-        }
-        spots.set(step.to.id, next);
-      }
-    } else if (step.op === 'remove_node') {
-      spots.delete(step.id);
-    }
-
-    if (i + 1 < bSteps.length) {
-      curDoc = applyV4Steps(curDoc, [step]);
-    }
-  }
-};
-
 export const crossChain = (
   change: DocumentChange,
   at: JsonEditorValue,
@@ -505,7 +342,9 @@ export const crossChain = (
   const next: SavedBatch[] = [];
   const dropped: number[] = [];
   const groupDrops = new Map<number, boolean>();
-  const splitRightBiasSpots = new Map<string, Set<number>>();
+  const splitRightBiasSpots = seedSplitRightBiasSpots(
+    getDocumentChangeSplitRightBiasAt(change)
+  );
   const out = new Set(
     batches.flatMap((batch) => (isShown(batch) ? [] : [batch.seq]))
   );
@@ -621,22 +460,47 @@ export const crossChain = (
         !fits(carried.apply(before), rebasedB));
 
     if (rebase?.kind === 'pair' && rebasedB && rebasedA && !unfit) {
-      updateSplitRightBiasSpots(
-        splitRightBiasSpots,
-        before,
-        getV4Steps(carried),
-        getV4Steps(own),
-        batch.decision === null
+      const carriedSteps = getV4Steps(carried);
+      const ownSteps = getV4Steps(own);
+
+      updateSplitRightBiasSpots({
+        allowNewJoin: batch.decision === null && !hasAuthoredRecordOps(own),
+        beforeDoc: before,
+        crossedSteps: ownSteps,
+        movingIsFirst: true,
+        movingSteps: carriedSteps,
+        spots: splitRightBiasSpots,
+      });
+
+      const batchSpots = seedSplitRightBiasSpots(
+        splitRightBiasFromWire(batch.splitRightBiasAt)
       );
+
+      updateSplitRightBiasSpots({
+        allowNewJoin: !hasAuthoredRecordOps(carried),
+        beforeDoc: before,
+        crossedSteps: carriedSteps,
+        movingIsFirst: false,
+        movingSteps: ownSteps,
+        spots: batchSpots,
+      });
+
+      const nextBatchBias = splitRightBiasToWire(batchSpots);
+      const { splitRightBiasAt: _previousBias, ...batchWithoutBias } = batch;
       const moved = rebasedB.toJSON();
 
       next.push(
         carried.empty
-          ? { ...batch, change: moved }
+          ? {
+              ...batchWithoutBias,
+              change: moved,
+              ...(nextBatchBias ? { splitRightBiasAt: nextBatchBias } : {}),
+            }
           : {
-              ...batch,
+              ...batchWithoutBias,
               change: moved,
               origin: crossedOrigin(batch, batch.change, before, carried),
+              ...(nextBatchBias ? { splitRightBiasAt: nextBatchBias } : {}),
             }
       );
       carried = rebasedA;

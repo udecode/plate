@@ -2,7 +2,9 @@ import { readAuthoredView } from '../../core/authored-runtime';
 import {
   DocumentChange,
   type DocumentChangeJson,
+  getDocumentChangeSplitRightBiasAt,
   getV4Steps,
+  withDocumentChangeSplitRightBiasAt,
 } from '../../core/change/document-change';
 import { jsonEqual } from '../../core/change/json';
 import type { JsonNode } from '../../core/change/tokens';
@@ -28,6 +30,7 @@ import {
   type SyncSubmit,
   type SyncSubmitRefusal,
 } from '../wire/protocol';
+import { splitRightBiasFromWire } from '../wire/split-right-bias';
 import { delegatedAccessOf, type SyncGrant } from './grant';
 import {
   createServerAdmitHelpers,
@@ -301,11 +304,14 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
       return refuse('expired');
     }
 
-    const submittedChange = attempt(() =>
-      DocumentChange.fromJSON(submit.change)
-    );
+    const rawSubmitted = attempt(() => DocumentChange.fromJSON(submit.change));
 
-    if (!submittedChange) return refuse('invalid');
+    if (!rawSubmitted) return refuse('invalid');
+
+    const submitBias = splitRightBiasFromWire(submit.splitRightBiasAt);
+    const submittedChange = submitBias
+      ? withDocumentChangeSplitRightBiasAt(rawSubmitted, submitBias)
+      : rawSubmitted;
 
     const history = await historyOf(room, base);
 
@@ -431,10 +437,16 @@ export const createServerSettlePipeline = <TEditor extends AnyEditor>(
         }
       }
 
+      const movedBias = getDocumentChangeSplitRightBiasAt(moved);
+      const cleanedChange =
+        cleaned.change !== moved && movedBias
+          ? withDocumentChangeSplitRightBiasAt(cleaned.change, movedBias)
+          : cleaned.change;
+
       return {
         after: cleaned.value,
         before: room.value,
-        change: cleaned.change,
+        change: cleanedChange,
       };
     };
     const head = gap.length > 0 ? room.value : undefined;

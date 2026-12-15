@@ -36,6 +36,7 @@ import {
   type SyncHello,
   type SyncServerMessage,
 } from './protocol';
+import { isOptionalSplitRightBias } from './split-right-bias';
 import {
   createTokenCoordinator,
   FIRST_RECONNECT_MS,
@@ -121,6 +122,7 @@ const isEntry = (value: unknown) =>
   isRecord(value) &&
   isChange(value.change) &&
   isCount(value.seq) &&
+  isOptionalSplitRightBias(value.splitRightBiasAt) &&
   isOptionalWireToken(value.txId) &&
   isCount(value.version) &&
   typeof value.writer === 'string';
