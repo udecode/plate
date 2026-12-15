@@ -306,11 +306,15 @@ const PANEL_MODES: ReadonlyArray<
   },
 ];
 
+/** Desktop split width token shared by the live chat rail and loading skeletons. */
+export const AGENT_CHAT_SIDEBAR_WIDTH_CLASS =
+  'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0';
+
 export const CHAT_PANE_CLASS: Readonly<Record<AgentPanelMode, string>> = {
   floating:
     'fixed end-2 bottom-2 z-40 h-[min(600px,calc(100dvh-5rem))] w-[min(420px,calc(100vw-1rem))] rounded-2xl border bg-background shadow-xl sm:end-4 sm:bottom-4 sm:w-[min(420px,calc(100vw-2rem))]',
   fullscreen: 'min-h-0 w-full flex-1',
-  sidebar: 'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0',
+  sidebar: AGENT_CHAT_SIDEBAR_WIDTH_CLASS,
 };
 
 export function stagePaneClassForMode(panelMode: AgentPanelMode) {
