@@ -46,7 +46,7 @@
     "test:create-install": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/registry-create-install-e2e.mts",
     "check:registry-source": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts --skip-docs",
     "typecheck": "pnpm editor:check && pnpm typecheck:registry && pnpm typecheck:docs && pnpm typecheck:tsc",
-    "typecheck:docs": "node scripts/ensure-registry.mjs --if-missing --quiet && pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
+    "typecheck:docs": "pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
     "typecheck:registry": "pnpm build:changelog && node scripts/ensure-registry.mjs && pnpm check:registry-source",
     "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && ../../node_modules/.bin/bun check --no-script -p tsconfig.typecheck.json --threads=4 --no-pretty",
     "typecheck:watch": "pnpm build:manifests && pnpm build:source && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch"

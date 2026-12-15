@@ -17,8 +17,8 @@ import {
   getDocsCategoryGroups,
 } from '@/lib/docs-nav-metadata';
 import { hasComponentDocsPage, sourcePathToDocsRoute } from '@/lib/docs-routes';
-import { getRegistryMetadata } from '@/lib/registry-metadata';
 import { hrefWithLocale } from '@/lib/withLocale';
+import { createPlateRegistry } from '@/registry/registry';
 import type { SidebarNavItem } from '@/types/nav';
 
 import { registryTagAsText } from '../../../tooling/scripts/build-package-docs.mjs';
@@ -66,7 +66,7 @@ const API_LIST_TYPES: Record<string, string> = {
   APIState: 'state',
   APITransforms: 'transforms',
 };
-const registry = getRegistryMetadata();
+const registry = createPlateRegistry();
 
 const appOnlyDocsRoutes = new Set([
   '/docs/api',
@@ -755,6 +755,11 @@ async function checkPlateDocsHouseStyle(
     ...registryFallbackUrls,
     ...sourceRoutes,
   ]);
+  const publishedRegistryNames = new Set(
+    registry.items
+      .filter((item) => item.meta?.registry !== false)
+      .map((item) => item.name)
+  );
   const registryFiles = new Map(
     registry.items.map((item) => [
       item.name,
@@ -763,7 +768,7 @@ async function checkPlateDocsHouseStyle(
       ),
     ])
   );
-  const getRegistryContext = () => ({ registryFiles });
+  const getRegistryContext = () => ({ publishedRegistryNames, registryFiles });
   const findings: string[] = [];
   const incomingLinks = new Set<string>(registryLinkedDocs);
   const exampleRoutes: Array<{ rel: string; route: string }> = [];

@@ -320,8 +320,12 @@ export function registryTagAsText(getRegistryContext, file, tag, root = ROOT) {
     return withCaption(sourceNote('Source', [src]));
   }
 
-  const { registryFiles } = getRegistryContext();
-  if (existsSync(path.join(root, 'apps/www/public/r', `${name}.json`))) {
+  const { publishedRegistryNames, registryFiles } = getRegistryContext();
+  if (
+    publishedRegistryNames
+      ? publishedRegistryNames.has(name)
+      : existsSync(path.join(root, 'apps/www/public/r', `${name}.json`))
+  ) {
     return withCaption(
       `_Registry item \`${name}\`: \`npx shadcn@latest add @plate/${name}\`._`
     );

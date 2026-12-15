@@ -69,7 +69,7 @@ export const steps = [
     name: 'www-docs',
     land: true,
     cores: 2,
-    holds: ['apps/www/.source', 'apps/www/.registry-build'],
+    holds: ['apps/www/.source'],
     run: 'pnpm --filter www typecheck:docs',
     fix: 'Fix docs parity, broken links, or doc color reads and rerun pnpm --filter www typecheck:docs',
     invariant:
@@ -83,7 +83,6 @@ export const steps = [
         'apps/www/scripts/check-docs-color-reads.mts',
         'apps/www/scripts/check-docs-source-parity.mts',
         'apps/www/scripts/css-reads.mts',
-        'apps/www/scripts/ensure-registry.mjs',
         'apps/www/scripts/registry-cache.mjs',
         'apps/www/scripts/tsconfig.scripts.json',
         'apps/www/source.config.ts',
@@ -111,11 +110,7 @@ export const steps = [
             !TEST.test(file))
       ),
     key: [],
-    ignoredReads: [
-      'apps/www/.source/',
-      'apps/www/public/r/',
-      'apps/www/src/__registry__/',
-    ],
+    ignoredReads: ['apps/www/.source/'],
   },
   {
     name: 'www-registry-source',
