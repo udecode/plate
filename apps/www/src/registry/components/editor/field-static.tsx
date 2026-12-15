@@ -21,56 +21,70 @@ const optionLabel = (
   return label.trim().length > 0 ? label : `Option ${index + 1}`;
 };
 
-export function FieldElementStatic(
-  props: EditorElementProps<typeof BaseFieldPlugin>
-) {
+export type FieldElementStaticProps = EditorElementProps<
+  typeof BaseFieldPlugin
+> & {
+  renderFieldStatic?: (
+    element: EditorElementProps<typeof BaseFieldPlugin>['element']
+  ) => React.ReactNode | undefined;
+};
+
+export function FieldElementStatic({
+  renderFieldStatic,
+  ...props
+}: FieldElementStaticProps) {
   const { element } = props;
   const { kind, options, value, wordInstruction } = element;
-  let shown: React.ReactNode = (
-    <span
-      aria-label="Blank"
-      className="inline-block h-4 w-24 border-b border-current"
-      role="img"
-    />
-  );
+  const custom = renderFieldStatic?.(element);
+  let shown: React.ReactNode = custom;
 
-  if (kind === 'checkbox') {
+  if (shown === undefined) {
     shown = (
       <span
-        aria-label={value === true ? 'Ticked' : 'Not ticked'}
-        className="inline-flex size-3.5 items-center justify-center rounded-[3px] border border-current align-middle"
+        aria-label="Blank"
+        className="inline-block h-4 w-24 border-b border-current"
         role="img"
-      >
-        {value === true && (
-          <svg
-            aria-hidden="true"
-            className="size-3"
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={2}
-            viewBox="0 0 24 24"
-          >
-            <path d="M20 6 9 17l-5-5" />
-          </svg>
-        )}
-      </span>
+      />
     );
-  } else if (fillsField(element, value)) {
-    shown = Array.isArray(value) ? (
-      value.map((entry) => optionLabel(options, entry) ?? entry).join(', ')
-    ) : kind === 'choice' ? (
-      optionLabel(options, value)
-    ) : kind === 'signature' ? (
-      <span className="font-serif italic">{String(value)}</span>
-    ) : (
-      String(value)
-    );
-  } else if (typeof wordInstruction === 'string' && wordInstruction.trim()) {
-    const trimmed = wordInstruction.trim();
-    const keyword = trimmed.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
-    shown = formatWordFieldFallback(trimmed, keyword, value);
+
+    if (kind === 'checkbox') {
+      shown = (
+        <span
+          aria-label={value === true ? 'Ticked' : 'Not ticked'}
+          className="inline-flex size-3.5 items-center justify-center rounded-[3px] border border-current align-middle"
+          role="img"
+        >
+          {value === true && (
+            <svg
+              aria-hidden="true"
+              className="size-3"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              viewBox="0 0 24 24"
+            >
+              <path d="M20 6 9 17l-5-5" />
+            </svg>
+          )}
+        </span>
+      );
+    } else if (fillsField(element, value)) {
+      shown = Array.isArray(value) ? (
+        value.map((entry) => optionLabel(options, entry) ?? entry).join(', ')
+      ) : kind === 'choice' ? (
+        optionLabel(options, value)
+      ) : kind === 'signature' || kind === 'initials' ? (
+        <span className="font-serif italic">{String(value)}</span>
+      ) : (
+        String(value)
+      );
+    } else if (typeof wordInstruction === 'string' && wordInstruction.trim()) {
+      const trimmed = wordInstruction.trim();
+      const keyword = trimmed.split(/\s+/u, 1)[0]?.toUpperCase() ?? '';
+      shown = formatWordFieldFallback(trimmed, keyword, value);
+    }
   }
 
   return (

@@ -21,6 +21,7 @@ const KINDS = [
   { kind: 'choice', label: 'Choice' },
   { kind: 'multiple', label: 'Multiple choice' },
   { kind: 'signature', label: 'Signature' },
+  { kind: 'initials', label: 'Initials' },
 ] as const;
 
 export function FieldToolbarButton({

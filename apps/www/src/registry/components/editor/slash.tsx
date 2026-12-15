@@ -5,6 +5,8 @@ import {
   AudioLinesIcon,
   BookmarkIcon,
   CalendarIcon,
+  CheckSquareIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   ChevronsRightIcon,
   Code2,
@@ -14,6 +16,7 @@ import {
   FileUpIcon,
   FilmIcon,
   FrameIcon,
+  HashIcon,
   Heading1Icon,
   Heading2Icon,
   Heading3Icon,
@@ -23,9 +26,11 @@ import {
   ImageIcon,
   ImageUpIcon,
   LightbulbIcon,
+  ListChecksIcon,
   ListIcon,
   ListOrdered,
   MinusIcon,
+  PenLineIcon,
   PenToolIcon,
   Quote,
   RadicalIcon,
@@ -63,6 +68,7 @@ import { BaseCalloutPlugin } from 'platejs/callout';
 import { BaseColumnGroupPlugin, BaseColumnItemPlugin } from 'platejs/column';
 import { BaseDatePlugin } from 'platejs/date';
 import { BaseDetailsPlugin, BaseDetailsSummaryPlugin } from 'platejs/details';
+import { BaseFieldPlugin, type FieldKind } from 'platejs/field';
 import { BaseFootnotePlugin } from 'platejs/footnote';
 import { BaseEquationPlugin, BaseInlineEquationPlugin } from 'platejs/math';
 import {
@@ -662,6 +668,48 @@ const turnIntoColumnsItem = (columns: 2 | 3): Item =>
     }
   );
 
+const isFieldInsertAvailable = (editor: Editor) => {
+  const fields = editor.plugin(BaseFieldPlugin);
+
+  return fields.installed && fields.store.get('fillRole') == null;
+};
+
+const fieldSlashItem = ({
+  defaultLabel,
+  icon,
+  keywords,
+  kind,
+  label,
+}: {
+  defaultLabel: string;
+  icon: React.ReactNode;
+  keywords: readonly string[];
+  kind: FieldKind;
+  label: string;
+}): Item =>
+  withProbe(
+    {
+      icon,
+      isAvailable: isFieldInsertAvailable,
+      keywords: ['field', 'form', ...keywords],
+      label,
+      onSelect: (editor, tx) => {
+        const role =
+          editor.plugin(BaseFieldPlugin).read.fields()[0]?.node.role ??
+          'signer';
+
+        tx.plugin(BaseFieldPlugin).insert(
+          { kind, label: defaultLabel, role },
+          { select: true }
+        );
+      },
+    },
+    {
+      kind: 'inline',
+      type: (editor) => editor.plugin(BaseFieldPlugin).schema.type,
+    }
+  );
+
 const groups: Group[] = [
   // Each label lives in exactly one group, so search never lists it twice.
   {
@@ -1139,6 +1187,67 @@ const groups: Group[] = [
           type: (editor) => editor.plugin(BaseInlineEquationPlugin).schema.type,
         }
       ),
+    ],
+  },
+  {
+    group: 'Fields',
+    items: [
+      fieldSlashItem({
+        defaultLabel: 'Signature',
+        icon: <PenLineIcon />,
+        keywords: ['signature', 'sign'],
+        kind: 'signature',
+        label: 'Signature field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Initials',
+        icon: <PenToolIcon />,
+        keywords: ['initials', 'initial'],
+        kind: 'initials',
+        label: 'Initials field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Text',
+        icon: <TypeIcon />,
+        keywords: ['input'],
+        kind: 'text',
+        label: 'Text field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Number',
+        icon: <HashIcon />,
+        keywords: ['numeric'],
+        kind: 'number',
+        label: 'Number field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Date',
+        icon: <CalendarIcon />,
+        keywords: ['calendar'],
+        kind: 'date',
+        label: 'Date field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Checkbox',
+        icon: <CheckSquareIcon />,
+        keywords: ['check', 'boolean'],
+        kind: 'checkbox',
+        label: 'Checkbox field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Choice',
+        icon: <ChevronDownIcon />,
+        keywords: ['select', 'dropdown'],
+        kind: 'choice',
+        label: 'Choice field',
+      }),
+      fieldSlashItem({
+        defaultLabel: 'Multiple choice',
+        icon: <ListChecksIcon />,
+        keywords: ['multi', 'select'],
+        kind: 'multiple',
+        label: 'Multiple choice field',
+      }),
     ],
   },
   {

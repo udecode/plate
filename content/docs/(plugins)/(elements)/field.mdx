@@ -18,14 +18,14 @@ Insert a field of any kind from the toolbar menu, or click a chip to edit its la
 
 ## Features
 
-- Inline void `field` element of seven kinds: text, number, date, checkbox, choice, multiple choice and signature.
+- Inline void `field` element of eight kinds: text, number, date, checkbox, choice, multiple choice, signature and initials.
 - A role per field, a label, and optional required, options, `min`, `max` and value settings, each checked against the field's kind.
 - A condition of one test or an `all` or `any` list of two or more tests, each naming a field by its `fieldId`. A field whose condition fails is skipped, so it needs no answer.
 - An optional `name` that gives the fields of one role one answer, so a question the document asks twice is answered once.
 - `insert` and `update` commands that refuse a setting or condition that does not fit, and reads that report what is wrong with each field and whether it applies.
 - A fill-only view of one role, which takes that role's answers, refuses every other local change and undoes only that role's answers.
 - `applyFieldValues`, which checks each role's answers against the template on a server and builds the filled document.
-- `fieldSubmission`, `startFieldValues`, `readFields` and `readFieldAnswers`, which build a submission from app data by name, start a role from app values, inspect a template's fields without creating an editor and read a saved document's answers by name.
+- `fieldSubmission`, `startFieldValues`, `readFields`, `readFieldAnswers`, `extractFieldManifest` and `assertPreservedFieldIds`, which build a submission from app data by name, start a role from app values, inspect a template's fields without creating an editor, read a saved document's answers by name, and verify that prose or translation edits keep field identity and settings intact.
 - New ids for the fields a paste, a drag copy, a duplicate or a table fill copies, which keep their names, with copied conditions that name the copies.
 - HTML and Markdown that keep every property, and Word export that keeps each answer and reports the settings it drops.
 - A field chip with a settings popover that mutes a skipped field, an insert menu, and a static renderer that shows each answer in place or a blank line, in the registry UI.
@@ -61,7 +61,7 @@ const editor = useCreateEditor({
 
 ### Add the insert menu
 
-`FieldToolbarButton` inserts a field of each kind. A new field takes the role of the document's first field, or `signer` in a document with no field. The main insert and slash menus have no Field item, so add this menu to a toolbar.
+`FieldToolbarButton` inserts a field of each kind. A new field takes the role of the document's first field, or `signer` in a document with no field. When `BaseFieldPlugin` is installed and `fillRole` is `null`, `@plate/slash` also exposes a **Fields** group (`Signature field`, `Initials field`, `Text field`, `Number field`, `Date field`, `Checkbox field`, `Choice field`, and `Multiple choice field`) that inserts with the same default role.
 
 <ComponentSource name="field-toolbar-button" />
 
@@ -77,6 +77,17 @@ export function FieldToolbar() {
   );
 }
 ```
+
+### Customize field UI and static rendering
+
+`FieldElement` from `@plate/field` accepts optional hooks for app-owned widgets (such as a signature or initials pad) and chip presentation:
+
+- `renderFieldInput(context)`: replaces the default answer input inside the fill popover; receives `{ clear, element, onChange, onClose, onKeyDown, value }`. Return `undefined` to fall back to the built-in input.
+- `renderFieldValue(element)`: renders a custom chip value when the field is answered in fill or locked view. Return `undefined` to fall back to the default formatted text.
+- `formatRole(role, { filling, ownField })`: formats the chip's role badge; return `null` to hide it or `undefined` to render `element.role`.
+- `answerPopoverClassName`: a class string or `(element) => string | undefined` that overrides the default `w-64` answer popover width.
+
+`FieldElementStatic` from `@plate/field-static` accepts an optional `renderFieldStatic(element)` prop to customize static or print rendering per field, falling back to default rendering when it returns `undefined`.
 
 ### Add static rendering
 
@@ -175,7 +186,7 @@ A field sits inside a paragraph, like a date or a mention.
 |----------|------|-------|
 | `type` | `'field'` | Inline void element owned by `BaseFieldPlugin`. |
 | `fieldId` | `string` | Unique in the document. A new field gets a random `nanoid`. |
-| `kind` | `FieldKind` | `'text'`, `'number'`, `'date'`, `'checkbox'`, `'choice'`, `'multiple'` or `'signature'`. Required. |
+| `kind` | `FieldKind` | `'text'`, `'number'`, `'date'`, `'checkbox'`, `'choice'`, `'multiple'`, `'signature'` or `'initials'`. Required. |
 | `role` | `string` | The role that fills the field, such as `'tenant'`. Required. |
 | `label` | `string` | Required. The chip shows it, and HTML, Word and plain text show it in brackets when the field has no answer. |
 | `name` | `string` | Fields of one role that share a name hold one answer, see [Names](#names). |
@@ -200,6 +211,7 @@ Each kind fixes the shape of its value and the tests a condition on it may use. 
 | `choice` | one option's `value` | `filled`, `blank`, `equals`, `not-equals` |
 | `multiple` | array of distinct option `value`s (`readonly string[]`) | `filled`, `blank`, `includes`, `not-includes` |
 | `signature` | a string your app owns, such as a stored image's id | `filled`, `blank` |
+| `initials` | a string your app owns, such as initials text or a stored image's id | `filled`, `blank` |
 
 Choice and multiple-choice fields store option `value`s, so renaming an option's `label` keeps every answer and condition that names it.
 
@@ -207,7 +219,7 @@ A `multiple` field takes optional `min` (integer at least 2) and `max` (integer 
 
 Two `multiple` answers agree when they hold the same option values in any order. Name groups, `answer-conflict`, `startFieldValues`, `applyFieldValues`, `readFieldAnswers` and the chip compare multiple-choice answers that way. Because a `multiple` field stores its selection as one property, two collaborative peers who toggle different options at the same time converge on one peer's whole selection rather than merging individual picks.
 
-`fillsField(field, value)` from `platejs/field` says whether a value is a filled answer for a field. `required` and the `filled` and `blank` tests read the same rule. A filled answer is a ticked checkbox, a non-empty fitting `multiple` selection, or any other value that fits the field's kind. A text or signature answer also needs a character that JavaScript's `\s` does not match. So `false`, an empty text, a text of spaces and an empty array `[]` fit a field but do not fill it, and `0` fills a number field.
+`fillsField(field, value)` from `platejs/field` says whether a value is a filled answer for a field. `required` and the `filled` and `blank` tests read the same rule. A filled answer is a ticked checkbox, a non-empty fitting `multiple` selection, or any other value that fits the field's kind. A text, signature or initials answer also needs a character that JavaScript's `\s` does not match. So `false`, an empty text, a text of spaces and an empty array `[]` fit a field but do not fill it, and `0` fills a number field.
 
 ```ts
 import { fillsField } from 'platejs/field';
@@ -611,6 +623,25 @@ if (rent && !('problem' in rent) && rent.kind === 'number') {
 ```
 
 The read keeps no record of submissions, so it says nothing of which fields apply. A role that submitted nothing and one that left every field blank read the same. An app that needs to know which fields apply takes that from the result of `applyFieldValues`.
+
+#### Verify preserved field structure
+
+`extractFieldManifest(document, options?)` returns one `FieldManifestEntry` (`{ condition?, fieldId, kind, label, name?, optionValues?, required?, role }`) per well-formed `fieldId` in document order.
+
+`assertPreservedFieldIds(before, after, options?)` compares the manifests of `before` and `after` by `fieldId` so prose, translation, or AI rewrites cannot silently drop or mutate fields. Every field in `before` (except ids in `options.allowRemovedFieldIds`) must exist in `after` with the same `kind`, `role`, `Boolean(required)`, `name`, option `value`s, and structurally equal `condition`. Rewriting a field's `label` or an option's `label` is allowed. New fields are allowed by default (`options.allowAdded` defaults to `true`); pass `allowAdded: false` to report `added-field` violations as well.
+
+```ts
+import { assertPreservedFieldIds, extractFieldManifest } from 'platejs/field';
+
+const manifest = extractFieldManifest(before);
+const check = assertPreservedFieldIds(before, after, { allowAdded: false });
+
+if (!check.ok) {
+  // check.violations lists missing-field, added-field, kind-changed,
+  // role-changed, required-changed, name-changed, condition-changed,
+  // or option-values-changed entries.
+}
+```
 
 ## Copy and paste
 

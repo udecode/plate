@@ -107,6 +107,7 @@ export function fitsTemplateFieldValue(
     case 'text': {
       return typeof value === 'string' && !/[\n\r]/.test(value);
     }
+    case 'initials':
     case 'signature': {
       return typeof value === 'string';
     }

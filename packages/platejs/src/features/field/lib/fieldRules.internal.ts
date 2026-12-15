@@ -20,6 +20,7 @@ export const FIELD_KINDS = [
   'checkbox',
   'choice',
   'date',
+  'initials',
   'multiple',
   'number',
   'signature',
@@ -34,6 +35,7 @@ export const FIELD_TESTS: Readonly<Record<FieldKind, readonly FieldTest[]>> = {
   checkbox: ['equals', 'not-equals'],
   choice: ['filled', 'blank', 'equals', 'not-equals'],
   date: ['filled', 'blank', 'equals', 'not-equals', 'above', 'below'],
+  initials: ['filled', 'blank'],
   multiple: ['filled', 'blank', 'includes', 'not-includes'],
   number: ['filled', 'blank', 'equals', 'not-equals', 'above', 'below'],
   signature: ['filled', 'blank'],
@@ -187,6 +189,36 @@ const conditionValueKey = (value: boolean | number | string | undefined) =>
 export const conditionTestKey = ({ ref, test, value }: FieldConditionTest) =>
   JSON.stringify([ref, test, conditionValueKey(value)]);
 
+export const sameFieldCondition = (
+  left: FieldCondition | undefined,
+  right: FieldCondition | undefined
+): boolean => {
+  if (!left || !right) return left === right;
+  if (conditionForm(left) !== conditionForm(right)) return false;
+
+  const leftTests = conditionTests(left);
+  const rightTests = conditionTests(right);
+
+  if (leftTests.length !== rightTests.length) return false;
+
+  const counts = new Map<string, number>();
+
+  for (const entry of rightTests) {
+    const key = conditionTestKey(entry);
+
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const entry of leftTests) {
+    const key = conditionTestKey(entry);
+    const count = counts.get(key) ?? 0;
+
+    if (count === 0) return false;
+    counts.set(key, count - 1);
+  }
+
+  return true;
+};
+
 export const isFieldName = (value: unknown): value is string =>
   typeof value === 'string' &&
   value !== '' &&
@@ -212,7 +244,7 @@ const isIsoDate = (value: string) => {
  * options' values for a choice, an array of distinct option values no longer
  * than `max` for a multiple-choice field, an ISO date string for a date, a
  * finite number other than -0 for a number, a string with no line break for a
- * text field, and a string for a signature field.
+ * text field, and a string for a signature or initials field.
  */
 export const fitsField = (
   { kind, max, options = [] }: FieldShape,
@@ -281,8 +313,8 @@ export const conditionProblem = (
 /**
  * Whether a value is a filled answer for a field: a ticked checkbox, a
  * non-empty fitting selection for a multiple-choice field, or for any other
- * field a value that fits its kind and, for a text or signature field, holds a
- * character that `\s` does not match.
+ * field a value that fits its kind and, for a text, signature or initials
+ * field, holds a character that `\s` does not match.
  */
 export const fillsField = (field: FieldShape, value: unknown): boolean => {
   if (field.kind === 'checkbox') return value === true;
@@ -292,7 +324,9 @@ export const fillsField = (field: FieldShape, value: unknown): boolean => {
   }
 
   return (
-    (field.kind !== 'text' && field.kind !== 'signature') ||
+    (field.kind !== 'text' &&
+      field.kind !== 'signature' &&
+      field.kind !== 'initials') ||
     /\S/.test(String(value))
   );
 };

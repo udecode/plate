@@ -4,3 +4,4 @@
 
 export * from './BaseFieldPlugin';
 export * from './applyFieldValues';
+export * from './fieldManifest';

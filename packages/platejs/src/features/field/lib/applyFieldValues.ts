@@ -109,7 +109,7 @@ export type FieldApplyResult<D extends EditorDocumentValue | Value> =
 export type FieldAnswer =
   | Readonly<{ kind: 'checkbox'; value?: boolean }>
   | Readonly<{
-      kind: 'choice' | 'date' | 'signature' | 'text';
+      kind: 'choice' | 'date' | 'initials' | 'signature' | 'text';
       value?: string;
     }>
   | Readonly<{ kind: 'multiple'; value?: readonly string[] }>

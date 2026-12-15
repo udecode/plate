@@ -68,6 +68,7 @@ const KINDS: Record<FieldKind, string> = {
   checkbox: 'Checkbox',
   choice: 'Choice',
   date: 'Date',
+  initials: 'Initials',
   multiple: 'Multiple choice',
   number: 'Number',
   signature: 'Signature',
@@ -117,6 +118,7 @@ const firstValue = ({
     checkbox: true,
     choice: options?.[0]?.value,
     date: new Date().toISOString().slice(0, 10),
+    initials: undefined,
     multiple: options?.[0]?.value,
     number: 0,
     signature: undefined,
@@ -521,22 +523,61 @@ function WordFieldElement({
 }
 
 export type FieldElementProps = EditorElementProps<typeof FieldPlugin> & {
+  answerPopoverClassName?:
+    | string
+    | ((element: FieldNode) => string | undefined);
+  formatRole?: (
+    role: string,
+    context: { filling: boolean; ownField: boolean }
+  ) => React.ReactNode | null | undefined;
   formatValue?: (
     element: EditorElementProps<typeof FieldPlugin>['element']
   ) => string | undefined;
+  renderFieldInput?: (context: {
+    clear: () => void;
+    element: FieldNode;
+    onChange: (value?: FieldValue) => void;
+    onClose: () => void;
+    onKeyDown: (event: React.KeyboardEvent) => void;
+    value: FieldValue | undefined;
+  }) => React.ReactNode | undefined;
+  renderFieldValue?: (element: FieldNode) => React.ReactNode | undefined;
 };
 
-export function FieldElement(props: FieldElementProps) {
+export function FieldElement({
+  answerPopoverClassName,
+  formatRole,
+  formatValue,
+  renderFieldInput,
+  renderFieldValue,
+  ...props
+}: FieldElementProps) {
   const wordInstruction = props.element.wordInstruction?.trim();
 
   if (wordInstruction) {
     return <WordFieldElement {...props} instruction={wordInstruction} />;
   }
 
-  return <FormFieldElement {...props} />;
+  return (
+    <FormFieldElement
+      {...props}
+      answerPopoverClassName={answerPopoverClassName}
+      formatRole={formatRole}
+      formatValue={formatValue}
+      renderFieldInput={renderFieldInput}
+      renderFieldValue={renderFieldValue}
+    />
+  );
 }
 
-function FormFieldElement(props: FieldElementProps) {
+function FormFieldElement({
+  answerPopoverClassName,
+  formatRole,
+  formatValue,
+  renderFieldInput,
+  renderFieldValue,
+  ...props
+}: FieldElementProps) {
   const { element } = props;
   const editor = useEditor();
   const modelEditor = useModelEditor();
@@ -569,7 +610,7 @@ function FormFieldElement(props: FieldElementProps) {
   }
 
   const answer =
-    props.formatValue?.(element) ??
+    formatValue?.(element) ??
     (Array.isArray(element.value)
       ? element.value
           .map((entry) => labelForOption(element.options, entry) ?? entry)
@@ -670,6 +711,7 @@ function FormFieldElement(props: FieldElementProps) {
       <FieldAnswerForm
         element={element}
         filling={filling}
+        renderFieldInput={renderFieldInput}
         onClose={() => setOpenAs(null)}
         onExitTab={exitAnswerForTab}
         onStep={filling ? stepFromAnswer : undefined}
@@ -707,6 +749,14 @@ function FormFieldElement(props: FieldElementProps) {
   const showAnswer = filling || locked;
   const shownAnswer = showAnswer && element.kind !== 'checkbox' ? answer : '';
   const answered = fillsField(element, element.value);
+  const customValue =
+    showAnswer && answered ? renderFieldValue?.(element) : undefined;
+  const formattedRole = formatRole?.(element.role, { filling, ownField });
+  const roleBadge = formattedRole === undefined ? element.role : formattedRole;
+  const resolvedAnswerPopoverClassName =
+    typeof answerPopoverClassName === 'function'
+      ? answerPopoverClassName(element)
+      : answerPopoverClassName;
   const nonTabbableInFill = filling && (!fills || (skipped && !answered));
   const chipTitle = element.label
     ? `${element.label} (${element.role})`
@@ -778,11 +828,16 @@ function FormFieldElement(props: FieldElementProps) {
           {ticked && <CheckIcon className="size-2.5" />}
         </span>
       )}
-      {shownAnswer ? (
+      {customValue !== undefined ? (
+        <span className={cn('text-foreground', IN_SUGGESTION)}>
+          {customValue}
+        </span>
+      ) : shownAnswer ? (
         <span
           className={cn(
             'text-foreground',
-            element.kind === 'signature' && 'font-serif italic',
+            (element.kind === 'signature' || element.kind === 'initials') &&
+              'font-serif italic',
             IN_SUGGESTION
           )}
         >
@@ -801,7 +856,7 @@ function FormFieldElement(props: FieldElementProps) {
             *
           </span>
         )}
-      <span className={CHIP_NOTE}>{element.role}</span>
+      {roleBadge !== null && <span className={CHIP_NOTE}>{roleBadge}</span>}
       {skipped && <span className={CHIP_NOTE}>skipped</span>}
       {waitsForReview && <span className={CHIP_NOTE}>waits for review</span>}
       {warning && (
@@ -845,7 +900,9 @@ function FormFieldElement(props: FieldElementProps) {
           <FloatingPopoverContent
             className={cn(
               'max-h-[min(80vh,var(--floating-popover-available-height,80vh))] max-w-[calc(100vw-2rem)] overflow-y-auto',
-              formKind === 'answer' ? 'w-64' : 'w-[26rem]'
+              formKind === 'answer'
+                ? (resolvedAnswerPopoverClassName ?? 'w-64')
+                : 'w-[26rem]'
             )}
             onFinalFocus={(event) => {
               if (!suppressCloseFocusRef.current) return;
@@ -877,12 +934,14 @@ function FieldAnswerForm({
   onClose,
   onExitTab,
   onStep,
+  renderFieldInput,
 }: {
   element: FieldNode;
   filling: boolean;
   onClose: () => void;
   onExitTab: () => void;
   onStep?: (direction: -1 | 1) => boolean;
+  renderFieldInput?: FieldElementProps['renderFieldInput'];
 }) {
   const editor = useEditor();
   const modelEditor = useModelEditor();
@@ -996,6 +1055,14 @@ function FieldAnswerForm({
     kind === 'multiple' && firstEnabledOptionIndex === -1;
   const showNav = filling && (hasPrev || hasNext);
   const showFooter = mirroredCount > 1 || showNav;
+  const customInput = renderFieldInput?.({
+    clear: () => setValue(),
+    element,
+    onChange: setValue,
+    onClose,
+    onKeyDown: handleSingleInputKeyDown,
+    value,
+  });
 
   return (
     <div className="flex flex-col gap-1">
@@ -1016,98 +1083,105 @@ function FieldAnswerForm({
           )}
         </div>
       )}
-      <div
-        className={cn(
-          'flex gap-2',
-          kind === 'multiple' ? 'items-start' : 'items-center'
-        )}
-      >
-        {kind === 'multiple' ? (
-          <div
-            aria-describedby={hint ? `${fieldId}-count` : undefined}
-            aria-label={label}
-            className="flex flex-1 flex-col gap-2"
-            role="group"
-          >
-            {hint && (
-              <p
-                id={`${fieldId}-count`}
-                className="text-xs text-muted-foreground"
-              >
-                {hint}
-              </p>
-            )}
-            {options.map((option, index) => {
-              const checked = selectedSet.has(option.value);
-
-              return (
-                <div key={option.value} className="flex items-center gap-2">
-                  <Checkbox
-                    id={`${fieldId}-pick-${index}`}
-                    checked={checked}
-                    disabled={optionDisabled(option)}
-                    onCheckedChange={(next) => {
-                      const picked = options
-                        .filter((entry) =>
-                          entry === option
-                            ? next === true
-                            : selectedSet.has(entry.value)
-                        )
-                        .map((entry) => entry.value);
-
-                      setValue(picked.length > 0 ? picked : undefined);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'Tab' || isComposingKeyEvent(event)) {
-                        return;
-                      }
-                      if (event.shiftKey && index === firstEnabledOptionIndex) {
-                        stepOrExitTab(event, -1);
-                      } else if (
-                        !event.shiftKey &&
-                        index === lastEnabledOptionIndex
-                      ) {
-                        stepOrExitTab(event, 1);
-                      }
-                    }}
-                  />
-                  <Label htmlFor={`${fieldId}-pick-${index}`}>
-                    {optionLabel(option, index)}
-                  </Label>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <FieldValueInput
-            kind={kind}
-            label={label}
-            options={options}
-            value={typeof value === 'object' ? undefined : value}
-            onChange={setValue}
-            onKeyDown={handleSingleInputKeyDown}
-          />
-        )}
-        <Button
-          size="sm"
-          tabIndex={
-            filling && kind !== 'date' && !clearOnlyControl ? -1 : undefined
-          }
-          variant="ghost"
-          onClick={() => setValue()}
-          onKeyDown={(event) => {
-            if (event.key !== 'Tab' || isComposingKeyEvent(event)) return;
-
-            if (!event.shiftKey) {
-              stepOrExitTab(event, 1);
-            } else if (clearOnlyControl) {
-              stepOrExitTab(event, -1);
-            }
-          }}
+      {customInput !== undefined ? (
+        customInput
+      ) : (
+        <div
+          className={cn(
+            'flex gap-2',
+            kind === 'multiple' ? 'items-start' : 'items-center'
+          )}
         >
-          Clear
-        </Button>
-      </div>
+          {kind === 'multiple' ? (
+            <div
+              aria-describedby={hint ? `${fieldId}-count` : undefined}
+              aria-label={label}
+              className="flex flex-1 flex-col gap-2"
+              role="group"
+            >
+              {hint && (
+                <p
+                  id={`${fieldId}-count`}
+                  className="text-xs text-muted-foreground"
+                >
+                  {hint}
+                </p>
+              )}
+              {options.map((option, index) => {
+                const checked = selectedSet.has(option.value);
+
+                return (
+                  <div key={option.value} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`${fieldId}-pick-${index}`}
+                      checked={checked}
+                      disabled={optionDisabled(option)}
+                      onCheckedChange={(next) => {
+                        const picked = options
+                          .filter((entry) =>
+                            entry === option
+                              ? next === true
+                              : selectedSet.has(entry.value)
+                          )
+                          .map((entry) => entry.value);
+
+                        setValue(picked.length > 0 ? picked : undefined);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Tab' || isComposingKeyEvent(event)) {
+                          return;
+                        }
+                        if (
+                          event.shiftKey &&
+                          index === firstEnabledOptionIndex
+                        ) {
+                          stepOrExitTab(event, -1);
+                        } else if (
+                          !event.shiftKey &&
+                          index === lastEnabledOptionIndex
+                        ) {
+                          stepOrExitTab(event, 1);
+                        }
+                      }}
+                    />
+                    <Label htmlFor={`${fieldId}-pick-${index}`}>
+                      {optionLabel(option, index)}
+                    </Label>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <FieldValueInput
+              kind={kind}
+              label={label}
+              options={options}
+              value={typeof value === 'object' ? undefined : value}
+              onChange={setValue}
+              onKeyDown={handleSingleInputKeyDown}
+            />
+          )}
+          <Button
+            size="sm"
+            tabIndex={
+              filling && kind !== 'date' && !clearOnlyControl ? -1 : undefined
+            }
+            variant="ghost"
+            onClick={() => setValue()}
+            onKeyDown={(event) => {
+              if (event.key !== 'Tab' || isComposingKeyEvent(event)) return;
+
+              if (!event.shiftKey) {
+                stepOrExitTab(event, 1);
+              } else if (clearOnlyControl) {
+                stepOrExitTab(event, -1);
+              }
+            }}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
       {showFooter && (
         <div className="flex items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
           <span className="truncate" data-slot="field-mirror-hint">
@@ -2087,8 +2161,17 @@ function FieldValueInput({
     <Input
       key={resets}
       aria-label={label}
-      className={cn('h-8', kind === 'signature' && 'font-serif italic')}
-      placeholder={kind === 'signature' ? 'Type your signature' : undefined}
+      className={cn(
+        'h-8',
+        (kind === 'signature' || kind === 'initials') && 'font-serif italic'
+      )}
+      placeholder={
+        kind === 'signature'
+          ? 'Type your signature'
+          : kind === 'initials'
+            ? 'Type your initials'
+            : undefined
+      }
       type={kind === 'number' || kind === 'date' ? kind : 'text'}
       value={draft?.text ?? (value === undefined ? '' : String(value))}
       onBlur={(event) => {
