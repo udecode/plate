@@ -92,6 +92,11 @@ export {
   type UseWorkspaceInboxResult,
 } from './inbox';
 export {
+  useWorkspaceTransclusionHost,
+  type UseWorkspaceTransclusionHostOptions,
+  type UseWorkspaceTransclusionHostResult,
+} from './transclusion-host';
+export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,

@@ -545,7 +545,7 @@ export const platejsEntrypointDag = {
       directory(
         'workspace',
         ['core', 'edge-csv', 'reference'],
-        ['plitejs/workspace']
+        ['plitejs/workspace', 'plitejs/workspace/transclusion']
       )
     ),
     'workspace/blobs': headless(
