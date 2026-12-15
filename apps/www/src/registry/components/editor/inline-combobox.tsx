@@ -42,6 +42,7 @@ import {
   visualViewportClampMiddleware,
 } from '@/registry/hooks/use-floating-rect';
 import { useVisibleAnchor } from '@/registry/hooks/use-visible-anchor';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { type RankedOption, rankOptions } from './rank-options';
 
@@ -851,6 +852,48 @@ const InlineComboboxContent = ({
     hasAnchorRectStore.get,
     noAnchorRect
   );
+  const [hasMoreBelow, setHasMoreBelow] = React.useState(false);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || !hasFooter) {
+      setHasMoreBelow(false);
+
+      return undefined;
+    }
+
+    const scroller = listboxRef.current;
+
+    if (!scroller) return undefined;
+
+    const sync = () => {
+      const remaining =
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+
+      setHasMoreBelow(remaining > 2);
+    };
+
+    sync();
+    scroller.addEventListener('scroll', sync, { passive: true });
+
+    const stopResize = observeResize(scroller, sync);
+    const view = scroller.ownerDocument.defaultView;
+    const MutationObserverCtor =
+      view?.MutationObserver ?? globalThis.MutationObserver;
+    const mutationObserver = MutationObserverCtor
+      ? new MutationObserverCtor(sync)
+      : null;
+
+    mutationObserver?.observe(scroller, {
+      childList: true,
+      subtree: true,
+    });
+
+    return () => {
+      scroller.removeEventListener('scroll', sync);
+      stopResize();
+      mutationObserver?.disconnect();
+    };
+  }, [hasFooter, open]);
 
   React.useLayoutEffect(() => {
     matchRef.current = match;
@@ -1150,7 +1193,12 @@ const InlineComboboxContent = ({
             id={box.listboxId}
             ref={setListboxRef}
             aria-busy={loading || props['aria-busy'] || undefined}
-            className="no-scrollbar min-h-0 flex-1 scroll-py-2 scroll-pb-4 overflow-x-hidden overflow-y-auto mask-[linear-gradient(to_bottom,black_calc(100%-16px),transparent)] px-1 pt-1 pb-4 outline-none"
+            className={cn(
+              'no-scrollbar min-h-0 flex-1 scroll-pt-8 scroll-pb-8 overflow-x-hidden overflow-y-auto px-1 pb-1.5 outline-none',
+              hasMoreBelow &&
+                'mask-[linear-gradient(to_bottom,black_calc(100%-28px),transparent)]'
+            )}
+            data-has-more-below={hasMoreBelow ? 'true' : undefined}
             data-loading={dataLoading}
             data-side={side}
             role="listbox"
@@ -1347,7 +1395,7 @@ function InlineComboboxGroup({
         {...props}
         ref={setGroupRef}
         className={cn(
-          'hidden space-y-0.5 overflow-hidden p-1 text-foreground [&:has([role=option])]:block [[role=group]:has([role=option])~&]:border-t [[role=group]:has([role=option])~&]:border-border/70',
+          'hidden space-y-0.5 overflow-x-clip p-1 text-foreground [&:has([role=option])]:block [[role=group]:has([role=option])~&]:border-t [[role=group]:has([role=option])~&]:border-border/70',
           className
         )}
         role="group"
@@ -1375,7 +1423,7 @@ function InlineComboboxGroupLabel({
       {...props}
       id={group?.labelId}
       className={cn(
-        'mt-1 mb-1.5 px-2.5 text-xs font-medium text-muted-foreground',
+        'sticky top-0 z-10 -mx-1 bg-popover px-3.5 py-1.5 text-xs font-medium text-muted-foreground',
         className
       )}
     />

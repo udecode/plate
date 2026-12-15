@@ -905,6 +905,11 @@ const groups: Group[] = [
           type: (editor) => editor.plugin(BaseHorizontalRulePlugin).schema.type,
         }
       ),
+    ],
+  },
+  {
+    group: 'More headings',
+    items: [
       headingItem(4, ['subheading']),
       headingItem(5, ['subheading']),
       headingItem(6, ['subheading']),
@@ -2588,7 +2593,7 @@ function SlashComboboxContentView({
                         </span>
                       ) : null}
                       {args && args.length > 0 ? (
-                        <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                        <span className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
                           {args.map((arg) => arg.name).join(' · ')}
                         </span>
                       ) : null}
@@ -2614,7 +2619,7 @@ function SlashComboboxContentView({
                       </span>
                     ) : null}
                     {args && args.length > 0 ? (
-                      <span className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground">
+                      <span className='rounded bg-muted px-1 py-0.5 font-mono text-xs text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
                         {args.map((arg) => arg.name).join(' · ')}
                       </span>
                     ) : null}
@@ -2623,7 +2628,7 @@ function SlashComboboxContentView({
                 {shortcut ? (
                   <span
                     aria-hidden="true"
-                    className="ms-auto shrink-0 ps-3 font-mono text-xs font-medium text-muted-foreground group-data-[active-item=true]/slash-item:text-accent-foreground"
+                    className='ms-auto shrink-0 ps-3 font-mono text-xs font-medium text-muted-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] group-data-[active-item=true]/slash-item:text-accent-foreground'
                   >
                     {shortcut}
                   </span>

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-slash-menu-ligatures-and-more-headings",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-slash-menu-ligatures-and-more-headings.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Disable font ligatures on slash shortcut badges, group Heading 4-6 and toggle headings under More headings, and add overflow-gated footer fade and sticky group headers to InlineComboboxContent",
+  "targets": [
+    {
+      "name": "slash",
+      "files": ["apps/www/src/registry/components/editor/slash.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-combobox",
+      "files": [
+        "apps/www/src/registry/components/editor/inline-combobox.tsx",
+        "apps/www/src/registry/components/editor/rank-options.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-slash-disable-font-ligatures-shortcut-f080567e",
+      "kind": "fix",
+      "summary": "Disable font ligatures on slash shortcut badges, group Heading 4-6 and toggle headings under More headings, and add overflow-gated footer fade and sticky group headers to InlineComboboxContent",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["slash", "inline-combobox"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-slash-menu-ligatures-and-more-headings",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
