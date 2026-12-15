@@ -1,0 +1,111 @@
+import React, {
+  createContext,
+  useContext,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react';
+
+import type {
+  Descendant,
+  Editor,
+  PluginHandle,
+  RootScope,
+  Selection,
+} from '../core';
+
+const EditorContext = createContext<Editor | null>(null);
+
+export interface PlateProps {
+  readonly children: React.ReactNode;
+  readonly editor: Editor;
+}
+
+export function Plate({ children, editor }: PlateProps): React.ReactElement {
+  return React.createElement(
+    EditorContext.Provider,
+    { value: editor },
+    children
+  );
+}
+
+export function useEditor(): Editor {
+  const editor = useContext(EditorContext);
+  if (!editor) {
+    throw new Error('useEditor() must be called inside <Plate editor={...}>');
+  }
+  return editor;
+}
+
+export function useRootEditor(name: string): RootScope {
+  const editor = useEditor();
+  return useMemo(() => editor.root(name), [editor, name]);
+}
+
+export function usePlugin<
+  THandle extends PluginHandle<any, any, any, any, any, any>,
+>(handle: THandle): ReturnType<THandle['of']> {
+  const editor = useEditor();
+  return useMemo(() => editor.use(handle), [editor, handle]);
+}
+
+export function useEditorSelector<T>(
+  selector: (editor: Editor) => T,
+  isEqual: (a: T, b: T) => boolean = Object.is
+): T {
+  const editor = useEditor();
+  const cachedRef = useRef<{ initialized: boolean; value: T }>({
+    initialized: false,
+    value: undefined as T,
+  });
+
+  const getSnapshot = () => {
+    const next = selector(editor);
+    if (
+      cachedRef.current.initialized &&
+      isEqual(cachedRef.current.value, next)
+    ) {
+      return cachedRef.current.value;
+    }
+    cachedRef.current.initialized = true;
+    cachedRef.current.value = next;
+    return next;
+  };
+
+  return useSyncExternalStore(
+    (onStoreChange) => editor.subscribe(onStoreChange),
+    getSnapshot,
+    getSnapshot
+  );
+}
+
+export function useEditorValue(root?: string): readonly Descendant[] {
+  return useEditorSelector((ed) => ed.read.children(root));
+}
+
+export function useSelection(): Selection | null {
+  return useEditorSelector((ed) => ed.read.selection());
+}
+
+export function usePluginState<
+  THandle extends PluginHandle<any, any, any, any, any, any>,
+  TSelected = ReturnType<ReturnType<THandle['of']>['state']['snapshot']>,
+>(
+  handle: THandle,
+  selector?: (
+    state: ReturnType<ReturnType<THandle['of']>['state']['snapshot']>
+  ) => TSelected
+): TSelected {
+  const plugin = usePlugin(handle);
+  const getSnapshot = () => {
+    const snap = plugin.state.snapshot() as ReturnType<
+      ReturnType<THandle['of']>['state']['snapshot']
+    >;
+    return selector ? selector(snap) : (snap as unknown as TSelected);
+  };
+  return useSyncExternalStore(
+    (onStoreChange) => plugin.state.subscribe(onStoreChange),
+    getSnapshot,
+    getSnapshot
+  );
+}

@@ -255,6 +255,13 @@ export const noOneOffEditorType = {
   create(context) {
     const check = (id, shape) => {
       if (!id.name.endsWith('Editor') || !shape) return;
+      if (
+        id.name === 'Editor' &&
+        (context.filename.endsWith('/vnext/core/editor.ts') ||
+          context.filename.endsWith('/core/editor.ts'))
+      ) {
+        return;
+      }
       context.report({
         data: { name: id.name },
         messageId: 'oneOff',

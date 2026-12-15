@@ -229,6 +229,7 @@ const isPlateReactOwnedEntrypoint = (
   const nextVisiting = new Set(visiting).add(entrypointName);
 
   return (
+    entrypoint.runtime === 'client' ||
     entrypoint.externalDependencies.some((dependency) =>
       /^(?:plitejs\/(?:react|pagination\/react|sync\/react|workspace\/react))$/u.test(
         dependency

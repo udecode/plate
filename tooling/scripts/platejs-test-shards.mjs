@@ -20,6 +20,7 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
       'tabbable-react',
       'testing',
       'testing-sim',
+      'vnext',
     ],
   }),
   Object.freeze({

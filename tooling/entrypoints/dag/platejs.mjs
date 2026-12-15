@@ -632,6 +632,19 @@ export const platejsEntrypointDag = {
         peerDependencies: ['react', 'tabbable'],
       })
     ),
+    'vnext/core': headless(privateDirectory('vnext/core', [], [])),
+    'vnext/dom': headless(privateDirectory('vnext/dom', ['vnext/core'], [])),
+    'vnext/history': headless(
+      privateDirectory('vnext/history', ['vnext/core'], [])
+    ),
+    'vnext/react': client(
+      privateDirectory('vnext/react', ['vnext/core', 'vnext/dom'], [], {
+        peerDependencies: ['react', 'react-dom'],
+      })
+    ),
+    'vnext/static': headless(
+      privateDirectory('vnext/static', ['vnext/core'], [])
+    ),
   },
   fallbackEntrypoint: 'core',
   packageRoot: 'packages/platejs',
@@ -671,6 +684,13 @@ export const platejsEntrypointDag = {
     'react-virtualized': ['react/virtualized'],
     root: ['root', 'root-shared'],
     static: ['static'],
+    vnext: [
+      'vnext/core',
+      'vnext/dom',
+      'vnext/history',
+      'vnext/react',
+      'vnext/static',
+    ],
     ...singletonPartitions([
       ...Object.keys(rootFeatureDependencies).map((name) => `standard/${name}`),
       ...rootReactFeatures.map((name) => `standard/${name}/react`),

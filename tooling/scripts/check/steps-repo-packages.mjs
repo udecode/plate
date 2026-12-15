@@ -4,6 +4,21 @@ import { CODE, root, source, TEST, touches } from './affected.mjs';
 
 export const steps = [
   {
+    name: 'vnext-dag',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/check-vnext-dag.mjs',
+    fix: 'Fix unidirectional Layer 0-4 DAG or no-edge legacy bridge violations under packages/platejs/src/vnext and rerun node tooling/scripts/check-vnext-dag.mjs',
+    invariant:
+      'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, DOM/React-free core/static/history closures, and zero import edges between legacy plitejs/platejs and vnext.',
+    affected: touches(
+      'packages/platejs/src/vnext/',
+      'packages/platejs/package.json',
+      'tooling/scripts/check-vnext-dag.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'bench-targets',
     land: true,
     private: true,
