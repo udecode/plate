@@ -279,6 +279,7 @@ export const steps = [
         'docs/sync/shadcn/status.json',
         'skills/plate/',
         'tooling/scripts/ceo/',
+        'tooling/scripts/check/steps',
         'tooling/scripts/check-agent-contracts',
         'tooling/scripts/check-land-speed.mjs',
         'tooling/scripts/check-prose-budget.mjs',
