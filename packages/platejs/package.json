@@ -179,11 +179,6 @@
       "import": "./dist/context/index.js",
       "default": "./dist/context/index.js"
     },
-    "./core": {
-      "types": "./dist/vnext/core/index.d.ts",
-      "import": "./dist/vnext/core/index.js",
-      "default": "./dist/vnext/core/index.js"
-    },
     "./database": {
       "types": "./dist/features/database/index.d.ts",
       "import": "./dist/features/database/index.js",

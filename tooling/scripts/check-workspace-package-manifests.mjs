@@ -4,6 +4,11 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  entrypointDags,
+  resolvePublicEntrypoint,
+} from '../entrypoints/entrypoint-dag.mjs';
+
 const scriptPath = fileURLToPath(import.meta.url);
 const scriptDir = path.dirname(scriptPath);
 const repoRoot = path.resolve(scriptDir, '..', '..');
@@ -485,6 +490,74 @@ export const validateChangesetPackageDeclarations = (
   );
 };
 
+const JAVASCRIPT_EXTENSION_PATTERN = /\.(?:c|m)?js$/u;
+
+const readImportExportTarget = (value) => {
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object') return null;
+
+  for (const condition of ['import', 'default']) {
+    const target = readImportExportTarget(value[condition]);
+    if (target) return target;
+  }
+
+  return null;
+};
+
+export const validateEntrypointDagExports = (
+  workspacePackages,
+  dags = entrypointDags,
+  root = repoRoot
+) => {
+  const offenders = [];
+
+  for (const { packageJson, packageJsonPath } of workspacePackages) {
+    const definition = dags[packageJson.name];
+    if (!definition) continue;
+
+    const relativePath = path.relative(root, packageJsonPath);
+    const declaredSpecifiers = new Set();
+
+    for (const [subpath, value] of Object.entries(packageJson.exports ?? {})) {
+      if (subpath === './package.json') continue;
+      const importTarget = readImportExportTarget(value);
+      if (!importTarget || !JAVASCRIPT_EXTENSION_PATTERN.test(importTarget)) {
+        continue;
+      }
+
+      const specifier =
+        subpath === '.'
+          ? packageJson.name
+          : `${packageJson.name}/${subpath.replace(/^\.\//u, '')}`;
+      declaredSpecifiers.add(specifier);
+
+      if (!resolvePublicEntrypoint(specifier, dags)) {
+        offenders.push(
+          `${relativePath}: ${specifier} is absent from the canonical entrypoint runtime DAG (register it in tooling/entrypoints/dag/ or remove the export)`
+        );
+      }
+    }
+
+    for (const [entrypointName, entrypoint] of Object.entries(
+      definition.entrypoints
+    )) {
+      if (entrypoint.public === false) continue;
+      const specifier =
+        entrypointName === 'root'
+          ? packageJson.name
+          : `${packageJson.name}/${entrypointName}`;
+
+      if (!declaredSpecifiers.has(specifier)) {
+        offenders.push(
+          `${relativePath}: canonical public entrypoint ${specifier} is missing from package.json exports`
+        );
+      }
+    }
+  }
+
+  return offenders;
+};
+
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   const [
     workspacePackages,
@@ -513,6 +586,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   );
   const offenders = [
     ...validateWorkspacePackageManifests(workspacePackages),
+    ...validateEntrypointDagExports(workspacePackages),
     ...validateChangesetPackageDeclarations(
       changesetDeclarations,
       workspacePackages

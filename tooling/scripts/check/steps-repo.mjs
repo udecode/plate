@@ -304,6 +304,8 @@ export const steps = [
         (file) =>
           file.startsWith('.changeset/') ||
           file.startsWith('packages/') ||
+          file.startsWith('tooling/entrypoints/') ||
+          file === 'tooling/scripts/check-workspace-package-manifests.mjs' ||
           file === 'pnpm-lock.yaml' ||
           file === 'pnpm-workspace.yaml' ||
           file === 'package.json' ||

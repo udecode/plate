@@ -52,7 +52,6 @@
       ],
       "platejs/compiler": ["./packages/platejs/src/compiler/index.tsx"],
       "platejs/context": ["./packages/platejs/src/context/index.ts"],
-      "platejs/core": ["./packages/platejs/src/vnext/core/index.ts"],
       "platejs/database": ["./packages/platejs/src/features/database/index.ts"],
       "platejs/database/automations": [
         "./packages/platejs/src/features/database/automations/index.ts"
