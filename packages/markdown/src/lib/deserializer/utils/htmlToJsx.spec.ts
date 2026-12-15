@@ -122,6 +122,50 @@ describe('htmlToJsx', () => {
     expect(result).toContain('className="container"');
     expect(result).toContain('id="main"');
   });
+
+  it('keeps boolean attribute words inside quoted attribute values', () => {
+    const input = '<note label="talks with multiple people" />';
+    const result = htmlToJsx(input);
+    expect(result).toContain('label="talks with multiple people"');
+    expect(result).not.toContain('="true"');
+  });
+
+  it.each([
+    'checked',
+    'disabled',
+    'readonly',
+    'required',
+    'multiple',
+    'hidden',
+  ])('leaves %s alone inside a quoted attribute value', (word) => {
+    const input = `<div title="value ${word} value">Content</div>`;
+    const result = htmlToJsx(input);
+    expect(result).toContain(`title="value ${word} value"`);
+    expect(result).not.toContain('="true"');
+  });
+
+  it('converts every bare boolean attribute', () => {
+    const input = '<input checked disabled readonly required multiple hidden>';
+    expect(htmlToJsx(input)).toBe(
+      '<input checked="true" disabled="true" readOnly="true" required="true" multiple="true" hidden="true" />'
+    );
+  });
+
+  it('does not rename class or for inside quoted attribute values', () => {
+    const input = '<div title="a class=b for=c">Content</div>';
+    const result = htmlToJsx(input);
+    expect(result).toContain('title="a class=b for=c"');
+    expect(result).not.toContain('className');
+    expect(result).not.toContain('htmlFor');
+  });
+
+  it('does not rename class or for inside single-quoted attribute values', () => {
+    const input = "<div title='a class=b for=c'>Content</div>";
+    const result = htmlToJsx(input);
+    expect(result).toContain("title='a class=b for=c'");
+    expect(result).not.toContain('className');
+    expect(result).not.toContain('htmlFor');
+  });
 });
 
 it('preserves a complete native email autolink during HTML conversion', () => {

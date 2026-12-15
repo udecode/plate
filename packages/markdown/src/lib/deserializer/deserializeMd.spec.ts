@@ -478,6 +478,42 @@ describe('deserializeMd', () => {
       },
     ]);
   });
+
+  it('deserializes a custom mdx element whose quoted attribute value contains a boolean attribute word', () => {
+    const editor = createTestEditor();
+    const rules = {
+      note: {
+        deserialize: (mdastNode: any) => ({
+          children: [{ text: '' }],
+          label: mdastNode.attributes?.find(
+            (attribute: any) => attribute.name === 'label'
+          )?.value,
+          type: 'note',
+        }),
+      },
+    } as any;
+
+    expect(
+      deserializeMd(
+        editor,
+        'Before <note label="talks with multiple people" /> after',
+        { rules }
+      )
+    ).toEqual([
+      {
+        children: [
+          { text: 'Before ' },
+          {
+            children: [{ text: '' }],
+            label: 'talks with multiple people',
+            type: 'note',
+          },
+          { text: ' after' },
+        ],
+        type: 'p',
+      },
+    ]);
+  });
 });
 
 describe('markdownToAstProcessor', () => {
