@@ -238,33 +238,31 @@ export function AccountErrorCard({
         <RefreshCwIcon />
         {t.retry}
       </Button>
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Button asChild size="sm" variant="outline">
-          <a href={githubSignInHref}>
-            <Icons.gitHub />
-            {t.continueGitHub}
-          </a>
-        </Button>
-        {!providersVerified || providers.google ? (
-          <Button asChild size="sm" variant="outline">
-            <a href={googleSignInHref}>
-              <Icons.google />
-              {t.continueGoogle}
-            </a>
-          </Button>
-        ) : (
-          <Button
-            disabled
-            size="sm"
-            title={t.googleUnavailable}
-            type="button"
-            variant="outline"
-          >
+      <Button asChild className="w-full" variant="outline">
+        <a href={githubSignInHref}>
+          <Icons.gitHub />
+          {t.continueGitHub}
+        </a>
+      </Button>
+      {!providersVerified || providers.google ? (
+        <Button asChild className="w-full" variant="outline">
+          <a href={googleSignInHref}>
             <Icons.google />
             {t.continueGoogle}
-          </Button>
-        )}
-      </div>
+          </a>
+        </Button>
+      ) : (
+        <Button
+          className="w-full"
+          disabled
+          title={t.googleUnavailable}
+          type="button"
+          variant="outline"
+        >
+          <Icons.google />
+          {t.continueGoogle}
+        </Button>
+      )}
       <SignInConsentNotice locale={locale} />
     </div>
   );
