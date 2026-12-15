@@ -159,5 +159,15 @@ export function countWork(counter: string, delta = 1): void {
   }
 }
 
+/** Structural lens port consumed by sync/server and workspace/server without Layer 3 cycles. */
+export interface EditorLensPort {
+  readonly definition?: {
+    readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
+  };
+  readonly name: string;
+  readonly projectValue: (value: DocumentValue) => DocumentValue;
+  readonly readOnly: boolean;
+}
+
 /** Alias for a structured Selection or null. */
 export type SelectionLike = Selection | null;

@@ -105,6 +105,16 @@ function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 }
 
+function stripCommentsAndLiterals(source) {
+  return stripComments(source)
+    .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/`(?:\\.|[^`\\])*`/g, (tpl) => {
+      const exprs = [];
+      for (const m of tpl.matchAll(/\$\{([^}]*)\}/g)) exprs.push(m[1]);
+      return exprs.join(';');
+    });
+}
+
 function extractImports(content) {
   const cleaned = stripComments(content);
   const specs = [];
@@ -285,11 +295,16 @@ for (const file of vnextFiles) {
     LAYER_0.has(domain) ||
     LAYER_2_STATIC.has(domain) ||
     relFile.includes('/server/') ||
+    relFile.includes('/query/') ||
     relFile.includes('/cloudflare/') ||
     relFile.includes('/postgres/')
   ) {
-    const stripped = stripComments(content);
-    if (/\b(?:window|document|HTMLElement|HTMLDivElement)\b/.test(stripped)) {
+    const stripped = stripCommentsAndLiterals(content);
+    if (
+      /\b(?:HTMLElement|HTMLDivElement)\b/.test(stripped) ||
+      /\bglobalThis\.(?:window|document)\b/.test(stripped) ||
+      /(?<![.\w$-])(?:window|document)\b(?!\s*\??:)/.test(stripped)
+    ) {
       fail(`[DOM-Free Closure] ${relFile} references browser DOM globals`);
     }
   }
@@ -426,6 +441,12 @@ if (!esbuild) {
       forbidDom: true,
       forbidReact: true,
       name: 'sync/postgres',
+    },
+    {
+      entry: resolve(vnextRoot, 'workspace/query/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'workspace/query',
     },
     {
       entry: resolve(vnextRoot, 'workspace/server/index.ts'),

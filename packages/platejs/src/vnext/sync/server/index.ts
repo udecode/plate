@@ -2,6 +2,7 @@ import {
   applyStepsToValue,
   cloneValue,
   type DocumentValue,
+  type EditorLensPort,
   type Step,
 } from '../../core';
 import { transformStepLists } from '../ot';
@@ -11,10 +12,64 @@ import {
   type WireEnvelopeV4,
 } from '../wire';
 
+/** Access level granted to a sync peer. */
+export type SyncAccess = 'edit' | 'read' | 'suggest';
+
+/** Authenticated grant binding an actor, access level, expiry, and metadata. */
+export interface SyncGrant {
+  readonly access: SyncAccess;
+  readonly actor: string;
+  readonly decide?: boolean;
+  readonly expiresAt?: number;
+  readonly meta?: Readonly<Record<string, unknown>>;
+  readonly room?: string;
+  readonly scope?: Readonly<Record<string, unknown>>;
+}
+
+/** Context passed when resolving a scoped EditorLens for a sync grant. */
+export interface SyncLensContext {
+  readonly room?: string;
+}
+
+/** Context passed to SyncServerRoom admission hooks before committing steps. */
+export interface SyncAdmitContext {
+  readonly after?: DocumentValue;
+  readonly before: DocumentValue;
+  readonly envelope: WireEnvelopeV4;
+  readonly grant?: SyncGrant;
+  readonly lens?: EditorLensPort | null;
+  readonly revision: number;
+  readonly room?: string;
+  readonly steps: readonly Step[];
+}
+
+/** Decision returned by SyncServerRoom admission hooks. */
+export type SyncAdmitDecision =
+  | {
+      readonly allow: true;
+      readonly entryMeta?: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly allow: false;
+      readonly code?: string;
+      readonly reason: string;
+      readonly retryAfterMs?: number;
+    };
+
+/** Per-call grant and lens confinement context passed to SyncServerRoom.admit / getSnapshot. */
+export interface SyncAdmitCallOptions {
+  readonly grant?: SyncGrant;
+  readonly lens?: EditorLensPort | null;
+  readonly now?: number;
+  readonly room?: string;
+}
+
 export interface ServerAdmissionResult {
   readonly accepted: boolean;
+  readonly code?: string;
   readonly committed?: WireEnvelopeV4;
   readonly reason?: string;
+  readonly retryAfterMs?: number;
   readonly revision: number;
 }
 
@@ -25,10 +80,16 @@ export interface PersistedSyncRoomState {
 }
 
 export interface SyncServerRoomOptions {
+  readonly admit?: (ctx: SyncAdmitContext) => SyncAdmitDecision;
   readonly initialLog?: readonly WireEnvelopeV4[];
   readonly initialRevision?: number;
+  readonly lens?: (
+    grant: SyncGrant,
+    ctx: SyncLensContext
+  ) => EditorLensPort | null;
   readonly maxLogSize?: number;
   readonly mode?: 'auto' | 'e2ee' | 'plaintext';
+  readonly room?: string;
 }
 
 const DEFAULT_MAX_LOG_SIZE = 10_000;
@@ -39,16 +100,25 @@ const DEFAULT_MAX_LOG_SIZE = 10_000;
  * vs E2EE mode, and log-derived pipelined OT rebase across crash/hibernation restarts.
  */
 export class SyncServerRoom {
+  private readonly admitHook?: (ctx: SyncAdmitContext) => SyncAdmitDecision;
   private encryptedMode: boolean | null;
+  private readonly lensResolver?: (
+    grant: SyncGrant,
+    ctx: SyncLensContext
+  ) => EditorLensPort | null;
   private readonly log: WireEnvelopeV4[] = [];
   private readonly maxLogSize: number;
   private minLogRevision: number;
   private revision: number;
+  private readonly roomName?: string;
   private readonly seenByActor = new Map<string, Map<number, WireEnvelopeV4>>();
   private value: DocumentValue;
 
   constructor(initialValue: DocumentValue, options?: SyncServerRoomOptions) {
     this.value = cloneValue(initialValue);
+    this.admitHook = options?.admit;
+    this.lensResolver = options?.lens;
+    this.roomName = options?.room;
     this.revision = options?.initialRevision ?? 0;
     this.maxLogSize = Math.max(1, options?.maxLogSize ?? DEFAULT_MAX_LOG_SIZE);
     this.minLogRevision = this.revision + 1;
@@ -207,8 +277,26 @@ export class SyncServerRoom {
     return this.revision;
   }
 
-  getSnapshot(): { readonly revision: number; readonly value: DocumentValue } {
-    return { revision: this.revision, value: cloneValue(this.value) };
+  private resolveLens(options?: SyncAdmitCallOptions): EditorLensPort | null {
+    if (options?.lens !== undefined) return options.lens;
+    if (options?.grant && this.lensResolver) {
+      return this.lensResolver(options.grant, {
+        room: options.room ?? this.roomName,
+      });
+    }
+    return null;
+  }
+
+  getSnapshot(options?: SyncAdmitCallOptions): {
+    readonly revision: number;
+    readonly value: DocumentValue;
+  } {
+    const cloned = cloneValue(this.value);
+    const lens = this.resolveLens(options);
+    return {
+      revision: this.revision,
+      value: lens ? lens.projectValue(cloned) : cloned,
+    };
   }
 
   getEnvelopesSince(sinceRevision: number): readonly WireEnvelopeV4[] {
@@ -218,7 +306,10 @@ export class SyncServerRoom {
     );
   }
 
-  admit(envelope: WireEnvelopeV4): ServerAdmissionResult {
+  admit(
+    envelope: WireEnvelopeV4,
+    options?: SyncAdmitCallOptions
+  ): ServerAdmissionResult {
     if (!envelope || typeof envelope !== 'object') {
       return {
         accepted: false,
@@ -264,6 +355,21 @@ export class SyncServerRoom {
       };
     }
 
+    const grant = options?.grant;
+    const resolvedRoom = options?.room ?? grant?.room ?? this.roomName;
+    if (grant?.expiresAt !== undefined) {
+      const now = options?.now ?? Date.now();
+      if (!Number.isFinite(grant.expiresAt) || now >= grant.expiresAt) {
+        return {
+          accepted: false,
+          reason: 'grant-expired',
+          revision: this.revision,
+        };
+      }
+    }
+
+    const lens = this.resolveLens(options);
+
     const hasEncProp =
       Object.hasOwn(envelope, 'encryptedPayload') &&
       envelope.encryptedPayload !== undefined;
@@ -304,6 +410,41 @@ export class SyncServerRoom {
     }
 
     if (encrypted) {
+      if (this.admitHook) {
+        const decision = this.admitHook({
+          before: this.value,
+          envelope,
+          grant,
+          lens,
+          revision: this.revision,
+          room: resolvedRoom,
+          steps: [],
+        });
+        if (!decision.allow) {
+          return {
+            accepted: false,
+            ...(decision.code ? { code: decision.code } : {}),
+            reason: decision.reason,
+            ...(decision.retryAfterMs !== undefined
+              ? { retryAfterMs: decision.retryAfterMs }
+              : {}),
+            revision: this.revision,
+          };
+        }
+      } else if (grant?.access === 'read') {
+        return {
+          accepted: false,
+          reason: 'read-only-grant',
+          revision: this.revision,
+        };
+      }
+      if (lens?.readOnly) {
+        return {
+          accepted: false,
+          reason: `lens-read-only:${lens.name}`,
+          revision: this.revision,
+        };
+      }
       if (envelope.baseRevision !== this.revision) {
         return {
           accepted: false,
@@ -369,6 +510,66 @@ export class SyncServerRoom {
         reason: error instanceof Error ? error.message : 'apply-failed',
         revision: this.revision,
       };
+    }
+
+    if (this.admitHook) {
+      const decision = this.admitHook({
+        after: nextValue,
+        before: this.value,
+        envelope,
+        grant,
+        lens,
+        revision: this.revision,
+        room: resolvedRoom,
+        steps: rebasedSteps,
+      });
+      if (!decision.allow) {
+        return {
+          accepted: false,
+          ...(decision.code ? { code: decision.code } : {}),
+          reason: decision.reason,
+          ...(decision.retryAfterMs !== undefined
+            ? { retryAfterMs: decision.retryAfterMs }
+            : {}),
+          revision: this.revision,
+        };
+      }
+    } else if (grant?.access === 'read') {
+      return {
+        accepted: false,
+        reason: 'read-only-grant',
+        revision: this.revision,
+      };
+    }
+
+    if (lens) {
+      if (lens.readOnly) {
+        return {
+          accepted: false,
+          reason: `lens-read-only:${lens.name}`,
+          revision: this.revision,
+        };
+      }
+      if (lens.definition?.allowWrite) {
+        const writeCheck = lens.definition.allowWrite({
+          after: nextValue,
+          before: this.value,
+          meta: {
+            origin: 'sync:server',
+            userId: grant?.actor ?? envelope.actorId,
+          },
+          selectionAfter: null,
+          selectionBefore: null,
+          steps: rebasedSteps,
+        });
+        if (!writeCheck.allow) {
+          return {
+            accepted: false,
+            reason: writeCheck.reason,
+            revision: this.revision,
+          };
+        }
+      }
     }
 
     const nextRev = this.revision + 1;

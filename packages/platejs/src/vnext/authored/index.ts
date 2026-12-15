@@ -7,13 +7,17 @@ import {
   type Descendant,
   type DocumentValue,
   getNodeAt,
+  getNodeAtDoc,
   HOOK_INTERCEPT_TX,
+  HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
+  mapPoint,
   type Path,
   pathEquals,
+  pathIsAncestor,
   type Step,
   type Transaction,
 } from '../core';
@@ -38,6 +42,17 @@ export interface SuggestionRecord {
   readonly path: Path;
   readonly root?: string;
   readonly text: string;
+}
+
+/** Projection target for `projectAuthoredDocument`: `'proposed'` applies pending suggestions, `'accepted'` drops them. */
+export type AuthoredFormatProjection = 'accepted' | 'proposed';
+
+/** Result returned by `projectAuthoredDocument`. */
+export interface AuthoredDocumentProjection {
+  readonly diagnostics: readonly never[];
+  readonly document: DocumentValue;
+  readonly ok: true;
+  readonly pending: number;
 }
 
 export interface AuthoredOptions {
@@ -93,6 +108,19 @@ function readSuggestionsFromValue(value: DocumentValue): SuggestionRecord[] {
   return out;
 }
 
+function compareSuggestionsForProjection(
+  a: SuggestionRecord,
+  b: SuggestionRecord
+): number {
+  // Apply higher offsets first so lower accepted-base offsets stay valid.
+  if (a.offset !== b.offset) return b.offset - a.offset;
+  // At the same offset, delete base text before inserting replacement text.
+  if (a.kind !== b.kind) return a.kind === 'delete' ? -1 : 1;
+  // For multiple inserts at the same offset, apply later ones first so earlier text ends up on the left.
+  if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+  return b.id.localeCompare(a.id);
+}
+
 export function projectAuthoredNodes(
   nodes: readonly Descendant[],
   suggestions: readonly SuggestionRecord[],
@@ -102,10 +130,11 @@ export function projectAuthoredNodes(
   const base = cloneValue(nodes) as Descendant[];
   if (mode === 'accepted') return base;
 
-  const relevant = suggestions.filter((s) => s.root === targetRoot);
+  const relevant = suggestions
+    .filter((s) => s.root === targetRoot)
+    .sort(compareSuggestionsForProjection);
   if (relevant.length === 0) return base;
 
-  // Apply proposed insertions/deletions onto cloned accepted base in order.
   for (const sug of relevant) {
     const leaf = getNodeAt(base, sug.path);
     if (!leaf || !isTextNode(leaf)) continue;
@@ -120,26 +149,168 @@ export function projectAuthoredNodes(
   return base;
 }
 
+function stripSuggestionRecords(
+  records:
+    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    | undefined
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
+  if (!records) return undefined;
+  const next: Record<string, Readonly<Record<string, unknown>>> = Object.create(
+    null
+  ) as Record<string, Readonly<Record<string, unknown>>>;
+  let count = 0;
+  for (const col of Object.keys(records)) {
+    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
+    if (col === 'suggestions') continue;
+    next[col] = cloneValue(records[col]);
+    count += 1;
+  }
+  return count > 0 ? next : undefined;
+}
+
 function projectDocumentAuthored(
   value: DocumentValue,
   suggestions: readonly SuggestionRecord[],
-  mode: 'accepted' | 'proposed'
+  mode: AuthoredFormatProjection,
+  stripSuggestions = false
 ): DocumentValue {
   const children = projectAuthoredNodes(value.children, suggestions, mode);
-  if (!value.roots) return { ...value, children };
-  const nextRoots: Record<string, readonly Descendant[]> = Object.create(
-    null
-  ) as Record<string, readonly Descendant[]>;
-  for (const rKey of Object.keys(value.roots)) {
-    if (!isSafeObjectKey(rKey) || !Object.hasOwn(value.roots, rKey)) continue;
-    nextRoots[rKey] = projectAuthoredNodes(
-      value.roots[rKey],
-      suggestions,
-      mode,
-      rKey
-    );
+  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+  if (value.roots) {
+    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
+    for (const rKey of Object.keys(value.roots)) {
+      if (!isSafeObjectKey(rKey) || !Object.hasOwn(value.roots, rKey)) continue;
+      nextRoots[rKey] = projectAuthoredNodes(
+        value.roots[rKey],
+        suggestions,
+        mode,
+        rKey
+      );
+    }
   }
-  return { ...value, children, roots: nextRoots };
+  const nextRecords = stripSuggestions
+    ? stripSuggestionRecords(value.records)
+    : value.records
+      ? cloneValue(value.records)
+      : undefined;
+  const nextMeta = value.meta ? cloneValue(value.meta) : undefined;
+
+  return {
+    children,
+    ...(nextRoots ? { roots: nextRoots } : {}),
+    ...(nextRecords ? { records: nextRecords } : {}),
+    ...(nextMeta ? { meta: nextMeta } : {}),
+  };
+}
+
+/**
+ * Purely projects an immutable DocumentValue into its `'accepted'` (all pending
+ * suggestions rejected) or `'proposed'` (all pending suggestions applied) form
+ * without mutating the input document.
+ */
+export function projectAuthoredDocument(
+  doc: DocumentValue,
+  options: Readonly<{ projection: AuthoredFormatProjection }>
+): AuthoredDocumentProjection {
+  const suggestions = readSuggestionsFromValue(doc);
+  const projected = projectDocumentAuthored(
+    doc,
+    suggestions,
+    options.projection,
+    true
+  );
+  return Object.freeze({
+    diagnostics: Object.freeze([]),
+    document: projected,
+    ok: true as const,
+    pending: suggestions.length,
+  });
+}
+
+function stepAffectsPositions(step: Step): boolean {
+  return (
+    step.kind === 'spliceChildren' ||
+    step.kind === 'spliceText' ||
+    step.kind === 'moveNode' ||
+    step.kind === 'splitNode' ||
+    step.kind === 'joinNodes' ||
+    step.kind === 'rootOp'
+  );
+}
+
+function remapSuggestionAcrossSteps(
+  sug: SuggestionRecord,
+  steps: readonly Step[],
+  afterValue: DocumentValue
+): SuggestionRecord | null {
+  let startPoint = { offset: sug.offset, path: sug.path };
+  let endPoint =
+    sug.kind === 'delete'
+      ? { offset: sug.offset + sug.text.length, path: sug.path }
+      : null;
+  let { root } = sug;
+
+  for (const step of steps) {
+    if (!stepAffectsPositions(step)) continue;
+    const movedCrossRoot =
+      step.kind === 'moveNode' &&
+      step.fromRoot === root &&
+      step.fromRoot !== step.toRoot &&
+      (pathEquals(startPoint.path, step.from) ||
+        pathIsAncestor(step.from, startPoint.path));
+
+    const nextStart = mapPoint(startPoint, step, root);
+    if (!nextStart) return null;
+    startPoint = nextStart;
+
+    if (endPoint) {
+      const nextEnd = mapPoint(endPoint, step, root);
+      if (!nextEnd) return null;
+      endPoint = nextEnd;
+    }
+
+    if (movedCrossRoot && step.kind === 'moveNode') {
+      root = step.toRoot;
+    }
+  }
+
+  const targetLeaf = getNodeAtDoc(afterValue, startPoint.path, root);
+  if (!targetLeaf || !isTextNode(targetLeaf)) return null;
+
+  const clampedOffset = Math.max(
+    0,
+    Math.min(startPoint.offset, targetLeaf.text.length)
+  );
+  let nextText = sug.text;
+  if (sug.kind === 'delete' && endPoint) {
+    if (!pathEquals(startPoint.path, endPoint.path)) return null;
+    const clampedEnd = Math.max(
+      clampedOffset,
+      Math.min(endPoint.offset, targetLeaf.text.length)
+    );
+    nextText = targetLeaf.text.slice(clampedOffset, clampedEnd);
+    if (nextText.length === 0) return null;
+  }
+
+  if (
+    pathEquals(sug.path, startPoint.path) &&
+    sug.offset === clampedOffset &&
+    sug.root === root &&
+    sug.text === nextText
+  ) {
+    return sug;
+  }
+
+  return {
+    authorId: sug.authorId,
+    createdAt: sug.createdAt,
+    id: sug.id,
+    kind: sug.kind,
+    offset: clampedOffset,
+    path: startPoint.path.slice(),
+    ...(root !== undefined ? { root } : {}),
+    text: nextText,
+  };
 }
 
 export function createAuthoredCapability(
@@ -431,6 +602,43 @@ export function createAuthoredCapability(
             tx.pushStep = origPushStep;
           }
         },
+        onCommit: (commit) => {
+          const { origin } = commit.meta;
+          if (
+            origin === 'authored:remap' ||
+            origin === 'authored:accept' ||
+            origin === 'authored:reject' ||
+            origin === 'read:invalidate'
+          ) {
+            return;
+          }
+          if (!commit.steps.some(stepAffectsPositions)) return;
+          const liveSuggestions = readSuggestionsFromValue(commit.after);
+          if (liveSuggestions.length === 0) return;
+
+          const remapSteps: Step[] = [];
+          for (const sug of liveSuggestions) {
+            const remapped = remapSuggestionAcrossSteps(
+              sug,
+              commit.steps,
+              commit.after
+            );
+            if (remapped === sug) continue;
+            remapSteps.push({
+              collection: 'suggestions',
+              id: sug.id,
+              kind: 'recordOp',
+              next: remapped ?? undefined,
+              prev: cloneValue(sug),
+            });
+          }
+          if (remapSteps.length > 0) {
+            host.applySteps(remapSteps, {
+              origin: 'authored:remap',
+              save: false,
+            });
+          }
+        },
         projectRead: (view) => {
           if (state.viewMode === 'raw') return view;
           const liveSuggestions = getLiveSuggestions();
@@ -466,7 +674,7 @@ export function createAuthoredCapability(
         state,
       };
     },
-    hookMask: HOOK_INTERCEPT_TX | HOOK_PROJECT_READ,
+    hookMask: HOOK_INTERCEPT_TX | HOOK_ON_COMMIT | HOOK_PROJECT_READ,
     id: AUTHORED_CAPABILITY_ID,
     priority: 20,
   };

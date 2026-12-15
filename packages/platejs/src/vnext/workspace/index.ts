@@ -9,6 +9,20 @@ export {
   type WorkspaceQueryHit,
   WorkspaceStore,
 } from './store';
+export {
+  type DocId,
+  type DocSummary,
+  evaluateShapeFilter,
+  isValidDocId,
+  parseDocId,
+  readSummaryField,
+  type ShapeCursor,
+  type ShapeFilter,
+  type ShapeSpec,
+  type WorkspaceShapeOp,
+  type WorkspaceWireClientMessage,
+  type WorkspaceWireServerMessage,
+} from './types';
 
 export interface WorkspacePluginOptions {
   readonly store?: WorkspaceStore;
