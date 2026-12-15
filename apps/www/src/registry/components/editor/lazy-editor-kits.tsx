@@ -56,6 +56,10 @@ import remarkMath from 'remark-math';
 
 import type { AiBlockRefreshProvider as RegistryAiBlockRefreshProvider } from '@/registry/components/editor/ai-block';
 import { BaseAiBlockPlugin } from '@/registry/components/editor/ai-block-plugin';
+import {
+  DISCUSSION_BLOCK_CLASS,
+  DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
+} from '@/registry/components/editor/discussion-shared';
 import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
 import {
   InlineCombobox,
@@ -355,13 +359,10 @@ export function createLazyStandardKits<
     const activated = useContext(DiscussionActiveContext);
 
     return (
-      <div
-        className="block w-full sm:flex sm:flex-row sm:justify-between"
-        data-slot="discussion-block"
-      >
+      <div className={DISCUSSION_BLOCK_CLASS} data-slot="discussion-block">
         <div className="w-full min-w-0">{children}</div>
         <div
-          className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0"
+          className={DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS}
           contentEditable={false}
         >
           {activated && <DiscussionBlockTriggerSlot editor={editor} />}

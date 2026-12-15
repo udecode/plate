@@ -2,6 +2,10 @@ export const DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH = 1200;
 export const DISCUSSION_MARGIN_MIN_EDITABLE_WIDTH = 900;
 export const DISCUSSION_MARGIN_RESERVE_MIN_PX = 284;
 export const DISCUSSION_BLOCK_ANCHOR_MAX_EXPAND_PX = 320;
+export const DISCUSSION_BLOCK_CLASS =
+  'block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block';
+export const DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS =
+  'relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px';
 
 const ENCLOSING_BLOCK_SELECTOR =
   '[data-editor-node="element"]:not([data-editor-inline])';
@@ -300,4 +304,50 @@ export function resolvePendingChangeThreadGroupIds(
   }
 
   return [...resolved];
+}
+
+export type DiscussionBlockBadgeInfo = Readonly<{
+  ariaLabel: string;
+  icon: 'comment' | 'suggestion';
+  title: string;
+  totalCount: number;
+}>;
+
+/**
+ * Derives the consistent block discussion badge icon, total item count, ARIA
+ * label, and Edit/Diff tooltip so Edit and Diff views stay aligned.
+ */
+export function resolveDiscussionBlockBadge({
+  cards,
+  diffCommentsOnly,
+  isActive,
+  visibleComments,
+}: Readonly<{
+  cards: number;
+  diffCommentsOnly: boolean;
+  isActive: boolean;
+  visibleComments: number;
+}>): DiscussionBlockBadgeInfo | null {
+  const totalCount = visibleComments + cards;
+  if (totalCount === 0) return null;
+
+  const hasComments = visibleComments > 0;
+  const itemLabel = totalCount === 1 ? 'item' : 'items';
+  const commentLabel = visibleComments === 1 ? 'comment' : 'comments';
+  const suggestionLabel = cards === 1 ? 'suggestion' : 'suggestions';
+  const title =
+    hasComments && cards > 0
+      ? `${visibleComments} ${commentLabel}, ${cards} ${suggestionLabel}`
+      : hasComments && diffCommentsOnly
+        ? `${visibleComments} ${commentLabel} (changes shown inline)`
+        : hasComments
+          ? `${visibleComments} ${commentLabel}`
+          : `${cards} ${suggestionLabel}`;
+
+  return {
+    ariaLabel: `${isActive ? 'Close' : 'Open'} ${totalCount} discussion ${itemLabel} for this block`,
+    icon: hasComments ? 'comment' : 'suggestion',
+    title,
+    totalCount,
+  };
 }

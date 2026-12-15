@@ -21,7 +21,6 @@ import {
   type Value,
 } from '../../core';
 import {
-  type AnchorValue,
   captureHistoryAnchor,
   cloneEditorJsonValue,
   getAnchorRuntimeId,
@@ -34,7 +33,6 @@ import {
   liftAuthoredViewRange,
   mapHistoryAnchor,
   notifyObservers,
-  type ReadonlyAnchor,
   readAuthoredChangeBridge,
   readAuthoredProjectedRoot,
   readAuthoredView,
@@ -399,6 +397,14 @@ const commandRange = (view: Editor, value: Range) =>
     readDocumentRange(value, { view: view.read.view.root() })
   );
 
+const createCommentAnchorSchema = (view: Editor): CommentAnchorSchema => ({
+  isInline: (element) => view.read.schema.isInline(element),
+  isOpaqueUnknown: (element) =>
+    view.read.schema.element(element.type) === null &&
+    view.read.schema.isAtom(element),
+  isVoid: (element) => view.read.schema.isVoid(element),
+});
+
 /**
  * Encode a live range in `editor` into a durable `CommentAnchor` stamped with
  * the current stored document revision, or `null` when the editor is destroyed,
@@ -422,13 +428,7 @@ export const encodeCommentAnchor = (
   const storedRange = liftAuthoredViewRange(editor, viewRange);
   if (!storedRange) return null;
   const root = SelectionApi.root(storedRange);
-  const schema: CommentAnchorSchema = {
-    isInline: (element) => editor.read.schema.isInline(element),
-    isOpaqueUnknown: (element) =>
-      editor.read.schema.element(element.type) === null &&
-      editor.read.schema.isAtom(element),
-    isVoid: (element) => editor.read.schema.isVoid(element),
-  };
+  const schema = createCommentAnchorSchema(editor);
   return withStoredAuthoredRead(editor, () => {
     const children =
       root === viewRoot
@@ -728,17 +728,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     Anchor<Range>['root'],
     Array<{ anchor: Anchor<Range>; id: string }>
   >();
-  let anchorIds = new Map<ReadonlyAnchor<AnchorValue>, string>();
   let sourceOrder = new Map<string, number>();
   const submitHolds = new Map<Anchor<Range>, number>();
 
-  const schemaOf = (view: Editor): CommentAnchorSchema => ({
-    isInline: (element) => view.read.schema.isInline(element),
-    isOpaqueUnknown: (element) =>
-      view.read.schema.element(element.type) === null &&
-      view.read.schema.isAtom(element),
-    isVoid: (element) => view.read.schema.isVoid(element),
-  });
+  const schemaOf = createCommentAnchorSchema;
 
   let storage: CommentStorageAdapter;
   const storedRevision = () => storage.storedRevision();
@@ -1017,7 +1010,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const threadIndex = createCommentThreadIndex({
     anchors,
     editor,
-    getAnchorIds: () => anchorIds,
+    getActiveAnchorId: (anchor) => {
+      const id = trackedAnchorIds.get(anchor);
+      return id !== undefined && anchors.get(id) === anchor ? id : undefined;
+    },
     getSourceOrder: () => sourceOrder,
     getSourcesByRoot: () => sourcesByRoot,
     isDestroyed: () => state.destroyed,
@@ -1145,9 +1141,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     );
   const syncSource = () => {
     sourcesByRoot = new Map();
-    anchorIds = new Map();
     anchors.forEach((anchor, id) => {
-      anchorIds.set(anchor, id);
       if (trackedAnchorIds.get(anchor) !== id) {
         trackLiveRange(id, anchor);
       }
@@ -2041,7 +2035,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     ]).forEach((anchor) => anchor.release());
     state.composer = null;
     anchors.clear();
-    anchorIds.clear();
     orphans.clear();
     unresolvedAnchors.clear();
     lastEncodedAnchors.clear();

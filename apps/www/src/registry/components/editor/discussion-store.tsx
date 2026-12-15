@@ -800,3 +800,165 @@ export function PendingCommentFocusGuardProvider({
     </PendingCommentFocusGuardContext>
   );
 }
+
+type PendingCommentValue = NonNullable<ReturnType<typeof usePendingComment>>;
+
+export type PendingCommentHandoff = Readonly<{
+  focusPending: boolean;
+  keepMargin: boolean;
+  knownThreadIds: ReadonlySet<string>;
+  pending: PendingCommentValue;
+  threadId: string | null;
+  token: number;
+}>;
+
+/**
+ * Coordinates pending-comment submission, remote-first upsert reconciliation,
+ * and post-create thread focus handoff across popover and margin columns.
+ */
+export function usePendingCommentHandoff({
+  activeCommentIds,
+  pending,
+}: Readonly<{
+  activeCommentIds: readonly string[];
+  pending: PendingCommentValue | null;
+}>) {
+  const editor = useEditor();
+  const { api: comments } = editor.plugin(CommentsPlugin);
+  const submitTokenRef = React.useRef(0);
+  const submittingTokenRef = React.useRef<number | null>(null);
+  const [handoff, setHandoff] = React.useState<PendingCommentHandoff | null>(
+    null
+  );
+
+  const activeThreadId =
+    !pending && handoff
+      ? handoff.threadId !== null
+        ? activeCommentIds.includes(handoff.threadId)
+          ? handoff.threadId
+          : null
+        : (activeCommentIds.find((id) => !handoff.knownThreadIds.has(id)) ??
+          null)
+      : null;
+
+  React.useEffect(() => {
+    const clearIfEnded = () => {
+      setHandoff((current) => {
+        if (!current) return null;
+
+        const livePending = comments.getSnapshot().pending;
+        if (livePending) {
+          if (livePending === current.pending) return current;
+          if (submittingTokenRef.current === current.token) {
+            submittingTokenRef.current = null;
+          }
+          return null;
+        }
+
+        const liveActiveIds = comments.activeIds();
+        if (current.threadId !== null) {
+          return liveActiveIds.includes(current.threadId) ? current : null;
+        }
+
+        const createdId =
+          liveActiveIds.find((id) => !current.knownThreadIds.has(id)) ?? null;
+
+        return createdId !== null ? { ...current, threadId: createdId } : null;
+      });
+    };
+    const unsubActive = comments.subscribeActive(clearIfEnded);
+    const unsubSnapshot = comments.subscribeSnapshot(clearIfEnded);
+
+    return () => {
+      unsubActive();
+      unsubSnapshot();
+    };
+  }, [comments]);
+
+  const onSubmitStart = React.useCallback(
+    (
+      submittedPending: PendingCommentValue,
+      options?: Readonly<{ keepMargin?: boolean }>
+    ) => {
+      submitTokenRef.current += 1;
+      const token = submitTokenRef.current;
+      submittingTokenRef.current = token;
+      setHandoff({
+        focusPending: true,
+        keepMargin: Boolean(options?.keepMargin),
+        knownThreadIds: new Set(comments.getSnapshot().threadIds),
+        pending: submittedPending,
+        threadId: null,
+        token,
+      });
+      return token;
+    },
+    [comments]
+  );
+
+  const onCreated = React.useCallback(
+    (threadId: string, token: number) => {
+      if (submittingTokenRef.current === token) {
+        submittingTokenRef.current = null;
+      }
+      setHandoff((previous) => {
+        if (!previous || previous.token !== token) return previous;
+        if (!comments.activeIds().includes(threadId)) return null;
+        return {
+          ...previous,
+          threadId,
+        };
+      });
+    },
+    [comments]
+  );
+
+  const onSubmitFailed = React.useCallback(
+    (token: number) => {
+      if (token === -1 || submittingTokenRef.current === token) {
+        submittingTokenRef.current = null;
+      }
+      setHandoff((previous) => {
+        if (!previous) return null;
+        if (token === -1) return null;
+        if (previous.token !== token) return previous;
+        // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
+        if (
+          previous.threadId !== null &&
+          comments.activeIds().includes(previous.threadId)
+        ) {
+          return previous;
+        }
+        return null;
+      });
+    },
+    [comments]
+  );
+
+  const clearHandoff = React.useCallback(() => {
+    submittingTokenRef.current = null;
+    setHandoff(null);
+  }, []);
+
+  const markFocusHandled = React.useCallback(() => {
+    setHandoff((previous) =>
+      previous ? { ...previous, focusPending: false } : null
+    );
+  }, []);
+
+  const isSubmitting = React.useCallback(
+    () => submittingTokenRef.current !== null,
+    []
+  );
+
+  return {
+    activeThreadId,
+    clearHandoff,
+    handoff,
+    isSubmitting,
+    markFocusHandled,
+    onCreated,
+    onSubmitFailed,
+    onSubmitStart,
+  };
+}

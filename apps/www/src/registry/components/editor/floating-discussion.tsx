@@ -42,7 +42,10 @@ import {
   DISCUSSION_MARGIN_MIN_VIEWPORT_WIDTH,
   isDiscussionMarginVariantEligible,
 } from '@/registry/components/editor/discussion-shared';
-import { PendingCommentFocusGuardProvider } from '@/registry/components/editor/discussion-store';
+import {
+  PendingCommentFocusGuardProvider,
+  usePendingCommentHandoff,
+} from '@/registry/components/editor/discussion-store';
 import {
   buildFloatingDiscussionHoverRule,
   computeFloatingDiscussionPositions,
@@ -497,13 +500,16 @@ function FloatingColumn({
   const { api: comments } = editor.plugin(CommentsPlugin);
   const activeCommentIds = useActiveCommentIds();
   const pending = usePendingComment();
-  const [focusThreadId, setFocusThreadId] = React.useState<string | null>(null);
-  const submittingPendingRef = React.useRef<PendingComment | null>(null);
-  const activeFocusThreadId =
-    focusThreadId !== null &&
-    (pending || activeCommentIds.includes(focusThreadId))
-      ? focusThreadId
-      : null;
+  const {
+    activeThreadId: activeFocusThreadId,
+    isSubmitting,
+    onCreated: handlePendingCreated,
+    onSubmitFailed: handlePendingSubmitFailed,
+    onSubmitStart: handlePendingSubmitStart,
+  } = usePendingCommentHandoff({
+    activeCommentIds,
+    pending,
+  });
   const columnRef = React.useRef<HTMLDivElement>(null);
   const cardsRef = React.useRef(new Map<string, HTMLDivElement>());
   const [tops, setTops] = React.useState<ReadonlyMap<string, number>>(
@@ -653,23 +659,6 @@ function FloatingColumn({
     };
   }, [editableRef]);
 
-  React.useEffect(() => {
-    const clearIfEnded = () => {
-      setFocusThreadId((current) => {
-        if (current === null) return null;
-        if (comments.getSnapshot().pending) return current;
-        return comments.activeIds().includes(current) ? current : null;
-      });
-    };
-    const unsubActive = comments.subscribeActive(clearIfEnded);
-    const unsubSnapshot = comments.subscribeSnapshot(clearIfEnded);
-
-    return () => {
-      unsubActive();
-      unsubSnapshot();
-    };
-  }, [comments]);
-
   // Closing the composer unmounts the focused element; hand focus back to the
   // page unless a newly created thread card is taking focus or the user moved it.
   const hasPending = items.some((item) => item.kind === 'pending');
@@ -679,11 +668,7 @@ function FloatingColumn({
     const closed = hadPendingRef.current && !hasPending;
 
     hadPendingRef.current = hasPending;
-    if (
-      !closed ||
-      submittingPendingRef.current !== null ||
-      activeFocusThreadId !== null
-    ) {
+    if (!closed || isSubmitting() || activeFocusThreadId !== null) {
       return;
     }
 
@@ -692,7 +677,7 @@ function FloatingColumn({
     if (document?.activeElement === document?.body) {
       editableRef.current?.focus({ preventScroll: true });
     }
-  }, [activeFocusThreadId, editableRef, hasPending]);
+  }, [activeFocusThreadId, editableRef, hasPending, isSubmitting]);
 
   // Hovering a card or its text marks the pair, the way activating it does.
   const [hoverId, setHoverId] = React.useState<string | null>(null);
@@ -861,24 +846,9 @@ function FloatingColumn({
             <PendingCommentComposer
               autoFocus={placedPending === pending}
               key={item.pending.id}
-              onCreated={(threadId) => {
-                if (submittingPendingRef.current === item.pending) {
-                  submittingPendingRef.current = null;
-                }
-                setFocusThreadId(
-                  comments.activeIds().includes(threadId) ? threadId : null
-                );
-              }}
-              onSubmitFailed={() => {
-                if (submittingPendingRef.current === item.pending) {
-                  submittingPendingRef.current = null;
-                }
-                setFocusThreadId(null);
-              }}
-              onSubmitStart={() => {
-                submittingPendingRef.current = item.pending;
-                return 0;
-              }}
+              onCreated={handlePendingCreated}
+              onSubmitFailed={handlePendingSubmitFailed}
+              onSubmitStart={() => handlePendingSubmitStart(item.pending)}
               pending={item.pending}
               pendingRange={item.range}
             />

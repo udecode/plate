@@ -223,6 +223,7 @@ const DISCUSSION_ROOTS = [
   'private-apps/agent/src/registry/components/editor',
   'private-apps/paper/src/registry/components/editor',
   'private-apps/space/src/registry/components/editor',
+  'private-apps/space/apps/web/src/registry/components/editor',
 ] as const;
 
 const DISCUSSION_MODULE_NAMES = [
@@ -284,6 +285,29 @@ const COMMENT_DISCUSSION_TEMPLATE_ROOTS = [
   'private-apps/space/src/registry/components/editor',
   'private-apps/space/apps/web/src/registry/components/editor',
 ] as const;
+
+const COMMENT_CARD_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/comment.tsx`)
+);
+
+const DISCUSSION_SUGGESTION_CARD_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/discussion-suggestion-card.tsx`)
+);
+
+const DISCUSSION_ENTRY_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/discussion.tsx`)
+);
+
+const LAZY_EDITOR_KITS_FILES = new Set([
+  'apps/www/src/registry/components/editor/lazy-editor-kits.tsx',
+  'private-apps/paper/src/registry/components/editor/lazy-editor-kits.tsx',
+  'private-apps/space/src/registry/components/editor/lazy-editor-kits.tsx',
+  'private-apps/space/apps/web/src/registry/components/editor/lazy-editor-kits.tsx',
+]);
+
+const DISCUSSION_POPOVER_FILES = new Set(
+  DISCUSSION_ROOTS.map((root) => `${root}/discussion-popover.tsx`)
+);
 
 const FLOATING_DISCUSSION_FILES = new Set(
   DISCUSSION_ROOTS.map((root) => `${root}/floating-discussion.tsx`)
@@ -421,6 +445,7 @@ function isExplicitlyTargetedFile(normalized: string): boolean {
     COMMENT_COMPOSER_FILES.has(normalized) ||
     ZERO_PLATEJS_COMMENT_FILES.has(normalized) ||
     FLOATING_DISCUSSION_FILES.has(normalized) ||
+    LAZY_EDITOR_KITS_FILES.has(normalized) ||
     DISCUSSION_PANEL_FILES.has(normalized) ||
     TOOLBAR_ADAPTER_FILES.has(normalized) ||
     TOOLTIP_NO_EXIT_FADE_FILES.has(normalized) ||
@@ -553,6 +578,17 @@ export function checkUiOverlaySource(
   let readsConfiguredHeadingLevels = false;
   let callsBuildDiscussionMarginStyle = false;
   let foundSharedMarginExcludedVariants = false;
+  let commentCardHeaderSource = '';
+  let rendersCommentCardHeader = false;
+  let resolveBlockBadgeSource = '';
+  let discussionBlockClassSource = '';
+  let discussionBlockSlotClassSource = '';
+  let callsResolveBlockBadge = false;
+  let usesDiscussionBlockClass = false;
+  let usesDiscussionBlockSlotClass = false;
+  let usesMessagesSquareIcon = false;
+  let callsUsePendingCommentHandoff = false;
+  let hasLegacySubmitHandoffRef = false;
   let fixedToolbarDepth = 0;
   let reviewBarHasSyncOpening = false;
   let reviewBarChecksRelatedOwnership = false;
@@ -934,6 +970,101 @@ export function checkUiOverlaySource(
         invariant: 'discussion-no-pending-mount-weakmap',
         line: lineOf(sourceFile, node),
       });
+    }
+
+    if (
+      COMMENT_CARD_FILES.has(normalized) &&
+      ((ts.isFunctionDeclaration(node) &&
+        node.name?.text === 'CommentCardHeader') ||
+        (ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === 'CommentCardHeader'))
+    ) {
+      commentCardHeaderSource = node.getText(sourceFile);
+    }
+
+    if (
+      (COMMENT_CARD_FILES.has(normalized) ||
+        DISCUSSION_SUGGESTION_CARD_FILES.has(normalized)) &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      node.tagName.text === 'CommentCardHeader'
+    ) {
+      rendersCommentCardHeader = true;
+    }
+
+    if (
+      DISCUSSION_SHARED_FILES.has(normalized) &&
+      ((ts.isFunctionDeclaration(node) &&
+        node.name?.text === 'resolveDiscussionBlockBadge') ||
+        (ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.name.text === 'resolveDiscussionBlockBadge'))
+    ) {
+      resolveBlockBadgeSource = node.getText(sourceFile);
+    }
+
+    if (
+      DISCUSSION_SHARED_FILES.has(normalized) &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      (ts.isStringLiteral(node.initializer) ||
+        ts.isNoSubstitutionTemplateLiteral(node.initializer))
+    ) {
+      if (node.name.text === 'DISCUSSION_BLOCK_CLASS') {
+        discussionBlockClassSource = node.initializer.text;
+      } else if (node.name.text === 'DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS') {
+        discussionBlockSlotClassSource = node.initializer.text;
+      }
+    }
+
+    if (
+      DISCUSSION_ENTRY_FILES.has(normalized) &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'resolveDiscussionBlockBadge'
+    ) {
+      callsResolveBlockBadge = true;
+    }
+
+    if (
+      DISCUSSION_ENTRY_FILES.has(normalized) &&
+      ts.isIdentifier(node) &&
+      node.text === 'MessagesSquareIcon'
+    ) {
+      usesMessagesSquareIcon = true;
+    }
+
+    if (
+      (DISCUSSION_ENTRY_FILES.has(normalized) ||
+        LAZY_EDITOR_KITS_FILES.has(normalized)) &&
+      ts.isIdentifier(node)
+    ) {
+      if (node.text === 'DISCUSSION_BLOCK_CLASS') {
+        usesDiscussionBlockClass = true;
+      } else if (node.text === 'DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS') {
+        usesDiscussionBlockSlotClass = true;
+      }
+    }
+
+    if (
+      (DISCUSSION_POPOVER_FILES.has(normalized) ||
+        FLOATING_DISCUSSION_FILES.has(normalized)) &&
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'usePendingCommentHandoff'
+    ) {
+      callsUsePendingCommentHandoff = true;
+    }
+
+    if (
+      (DISCUSSION_POPOVER_FILES.has(normalized) ||
+        FLOATING_DISCUSSION_FILES.has(normalized)) &&
+      ts.isIdentifier(node) &&
+      (node.text === 'submittingPendingRef' || node.text === 'setSubmitHandoff')
+    ) {
+      hasLegacySubmitHandoffRef = true;
     }
 
     if (
@@ -1559,6 +1690,96 @@ export function checkUiOverlaySource(
       file: normalized,
       fix: 'Build RESERVE_MARGIN via buildDiscussionMarginStyle from discussion-shared.ts so FloatingDiscussion shares margin variant exclusions and [data-document-column-align] with DiscussionPopover.',
       invariant: 'floating-discussion-reserve-margin-variants',
+      line: 1,
+    });
+  }
+
+  if (
+    COMMENT_CARD_FILES.has(normalized) &&
+    (!commentCardHeaderSource ||
+      !rendersCommentCardHeader ||
+      !commentCardHeaderSource.includes('flex-nowrap') ||
+      !commentCardHeaderSource.includes('items-baseline') ||
+      !commentCardHeaderSource.includes('min-w-0') ||
+      !commentCardHeaderSource.includes('truncate') ||
+      !commentCardHeaderSource.includes('data-slot="discussion-card-header"'))
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Keep CommentCardHeader in comment.tsx with single-line flex-nowrap, items-baseline, min-w-0, truncate, and data-slot="discussion-card-header", and render it in CommentMessageRow.',
+      invariant: 'discussion-shared-card-header',
+      line: 1,
+    });
+  }
+
+  if (
+    DISCUSSION_SUGGESTION_CARD_FILES.has(normalized) &&
+    !rendersCommentCardHeader
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Render CommentCardHeader from comment.tsx inside SuggestionDiscussionCard instead of duplicating card header markup.',
+      invariant: 'discussion-shared-card-header',
+      line: 1,
+    });
+  }
+
+  if (
+    DISCUSSION_SHARED_FILES.has(normalized) &&
+    (!resolveBlockBadgeSource ||
+      !resolveBlockBadgeSource.includes('visibleComments + cards') ||
+      !resolveBlockBadgeSource.includes("'comment'") ||
+      !resolveBlockBadgeSource.includes("'suggestion'") ||
+      !resolveBlockBadgeSource.includes('changes shown inline') ||
+      !discussionBlockClassSource.includes('sm:@max-[36rem]:block') ||
+      !discussionBlockSlotClassSource.includes('sm:@max-[36rem]:h-px'))
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Keep resolveDiscussionBlockBadge (counting visibleComments + cards with comment/suggestion icon and Edit/Diff tooltip) and DISCUSSION_BLOCK_CLASS / DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS (with sm:@max-[36rem] mobile collapse) in discussion-shared.ts.',
+      invariant: 'discussion-block-badge-contract',
+      line: 1,
+    });
+  }
+
+  if (
+    DISCUSSION_ENTRY_FILES.has(normalized) &&
+    (!callsResolveBlockBadge ||
+      usesMessagesSquareIcon ||
+      !usesDiscussionBlockClass ||
+      !usesDiscussionBlockSlotClass ||
+      !sourceText.includes('data-count={badge.totalCount}') ||
+      !sourceText.includes('extend-touch-target'))
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Delegate block discussion badge derivation to resolveDiscussionBlockBadge (never re-introducing MessagesSquareIcon) and share DISCUSSION_BLOCK_CLASS / DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS from discussion-shared.ts while keeping data-count={badge.totalCount} and extend-touch-target.',
+      invariant: 'discussion-block-badge-contract',
+      line: 1,
+    });
+  }
+
+  if (
+    LAZY_EDITOR_KITS_FILES.has(normalized) &&
+    (!usesDiscussionBlockClass || !usesDiscussionBlockSlotClass)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Share DISCUSSION_BLOCK_CLASS and DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS from discussion-shared.ts in lazy-editor-kits.tsx so narrow-container @max-[36rem] block badge collapse never drifts from discussion.tsx.',
+      invariant: 'discussion-block-badge-contract',
+      line: 1,
+    });
+  }
+
+  if (
+    (DISCUSSION_POPOVER_FILES.has(normalized) ||
+      FLOATING_DISCUSSION_FILES.has(normalized)) &&
+    (!callsUsePendingCommentHandoff || hasLegacySubmitHandoffRef)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Use usePendingCommentHandoff from discussion-store.tsx across both DiscussionPopover and FloatingColumn instead of duplicating submit handoff state.',
+      invariant: 'discussion-shared-submit-handoff',
       line: 1,
     });
   }

@@ -60,6 +60,7 @@ import {
   useCommentsPanelState,
   useDiscussionStore,
   useDiscussionThreadIndex,
+  usePendingCommentHandoff,
 } from '@/registry/components/editor/discussion-store';
 import { SuggestionDiscussionCard } from '@/registry/components/editor/discussion-suggestion-card';
 import {
@@ -689,25 +690,18 @@ function DiscussionPopover({
     [commentsPanel.open, targetItems]
   );
   const pendingId = effectivePending?.id ?? null;
-  const submitTokenRef = React.useRef(0);
-  const [submitHandoff, setSubmitHandoff] = React.useState<{
-    focusPending: boolean;
-    keepMargin: boolean;
-    knownThreadIds: ReadonlySet<string>;
-    pending: NonNullable<typeof pending>;
-    threadId: string | null;
-    token: number;
-  } | null>(null);
-  const activeHandoffThreadId =
-    !effectivePending && submitHandoff
-      ? submitHandoff.threadId !== null
-        ? activeCommentIds.includes(submitHandoff.threadId)
-          ? submitHandoff.threadId
-          : null
-        : (activeCommentIds.find(
-            (id) => !submitHandoff.knownThreadIds.has(id)
-          ) ?? null)
-      : null;
+  const {
+    activeThreadId: activeHandoffThreadId,
+    clearHandoff,
+    handoff: submitHandoff,
+    markFocusHandled,
+    onCreated: handlePendingCreated,
+    onSubmitFailed: handlePendingSubmitFailed,
+    onSubmitStart: handlePendingSubmitStart,
+  } = usePendingCommentHandoff({
+    activeCommentIds,
+    pending: effectivePending,
+  });
   const target =
     !effectivePending && visibleActiveItems.length === 0
       ? snapshot.target
@@ -1016,36 +1010,6 @@ function DiscussionPopover({
     visibleActiveItems,
   ]);
 
-  React.useEffect(() => {
-    const clearIfEnded = () => {
-      setSubmitHandoff((current) => {
-        if (!current) return null;
-
-        const livePending = comments.getSnapshot().pending;
-        if (livePending) {
-          return livePending === current.pending ? current : null;
-        }
-
-        const liveActiveIds = comments.activeIds();
-        if (current.threadId !== null) {
-          return liveActiveIds.includes(current.threadId) ? current : null;
-        }
-
-        const createdId =
-          liveActiveIds.find((id) => !current.knownThreadIds.has(id)) ?? null;
-
-        return createdId !== null ? { ...current, threadId: createdId } : null;
-      });
-    };
-    const unsubActive = comments.subscribeActive(clearIfEnded);
-    const unsubSnapshot = comments.subscribeSnapshot(clearIfEnded);
-
-    return () => {
-      unsubActive();
-      unsubSnapshot();
-    };
-  }, [comments]);
-
   const pendingIdRef = React.useRef(pendingId);
   useIsomorphicLayoutEffect(() => {
     pendingIdRef.current = pendingId;
@@ -1088,7 +1052,7 @@ function DiscussionPopover({
   React.useEffect(() => {
     store.setPrepareSelection(() => {
       if (blockedInteractionsRef.current.size > 0) return false;
-      setSubmitHandoff(null);
+      clearHandoff();
       setPlacedAnchor(null);
       if (effectivePending) comments.cancel();
       if (!commentsPanel.open && activeItems.length > 0) comments.setActive([]);
@@ -1099,6 +1063,7 @@ function DiscussionPopover({
     return () => store.setPrepareSelection(null);
   }, [
     activeItems.length,
+    clearHandoff,
     comments,
     commentsPanel.open,
     effectivePending,
@@ -1118,7 +1083,7 @@ function DiscussionPopover({
   const dismiss = () => {
     if (blockedInteractionsRef.current.size > 0) return;
 
-    setSubmitHandoff(null);
+    clearHandoff();
     setPlacedAnchor(null);
     store.clearTarget();
     if (effectivePending) comments.cancel();
@@ -1135,9 +1100,7 @@ function DiscussionPopover({
       releasedPendingRef.current = effectivePending;
     }
     if (onControl && !effectivePending && submitHandoff?.focusPending) {
-      setSubmitHandoff((previous) =>
-        previous ? { ...previous, focusPending: false } : null
-      );
+      markFocusHandled();
     }
   };
   const content =
@@ -1147,16 +1110,7 @@ function DiscussionPopover({
         className="px-3 py-2"
         key={pendingId}
         onCancel={focusEditor}
-        onCreated={(threadId, token) => {
-          setSubmitHandoff((previous) => {
-            if (!previous || previous.token !== token) return previous;
-            if (!comments.activeIds().includes(threadId)) return null;
-            return {
-              ...previous,
-              threadId,
-            };
-          });
-        }}
+        onCreated={handlePendingCreated}
         onInteractionChange={(blocked) => {
           const key = `pending:${pendingId}`;
           setInteractionBlocked(
@@ -1164,34 +1118,12 @@ function DiscussionPopover({
             blocked && pendingIdRef.current === pendingId
           );
         }}
-        onSubmitFailed={(token) => {
-          setSubmitHandoff((previous) => {
-            if (!previous) return null;
-            if (token === -1) return null;
-            if (previous.token !== token) return previous;
-            // Keep handoff alive if a remote-first upsert already opened and locked the new thread.
-            if (
-              previous.threadId !== null &&
-              comments.activeIds().includes(previous.threadId)
-            ) {
-              return previous;
-            }
-            return null;
-          });
-        }}
-        onSubmitStart={() => {
-          submitTokenRef.current += 1;
-          const token = submitTokenRef.current;
-          setSubmitHandoff({
-            focusPending: true,
+        onSubmitFailed={handlePendingSubmitFailed}
+        onSubmitStart={() =>
+          handlePendingSubmitStart(effectivePending, {
             keepMargin: marginAnchor,
-            knownThreadIds: new Set(comments.getSnapshot().threadIds),
-            pending: effectivePending,
-            threadId: null,
-            token,
-          });
-          return token;
-        }}
+          })
+        }
         pending={effectivePending}
         pendingRange={effectivePendingRange}
       />

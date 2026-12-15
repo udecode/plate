@@ -229,7 +229,7 @@ export type CommentThreadIndexController = {
 export const createCommentThreadIndex = ({
   anchors,
   editor,
-  getAnchorIds,
+  getActiveAnchorId,
   getSourceOrder,
   getSourcesByRoot,
   isDestroyed,
@@ -239,7 +239,9 @@ export const createCommentThreadIndex = ({
 }: Readonly<{
   anchors: ReadonlyMap<string, Anchor<Range>>;
   editor: Editor;
-  getAnchorIds: () => ReadonlyMap<ReadonlyAnchor<AnchorValue>, string>;
+  getActiveAnchorId: (
+    anchor: ReadonlyAnchor<AnchorValue>
+  ) => string | undefined;
   getSourceOrder: () => ReadonlyMap<string, number>;
   getSourcesByRoot: () => ReadonlyMap<
     Anchor<Range>['root'],
@@ -986,10 +988,9 @@ export const createCommentThreadIndex = ({
         return;
       }
 
-      const anchorIds = getAnchorIds();
       const storedCandidates = new Set<string>();
       for (const anchor of baseCommit.changed.anchors()) {
-        const id = anchorIds.get(anchor);
+        const id = getActiveAnchorId(anchor);
         if (id !== undefined) storedCandidates.add(id);
       }
       for (const key of baseCommit.changed.nodeKeysAll('decoration')) {
@@ -1083,7 +1084,7 @@ export const createCommentThreadIndex = ({
           }
         }
         for (const anchor of viewCommit.changed.anchors()) {
-          const id = anchorIds.get(anchor);
+          const id = getActiveAnchorId(anchor);
           if (id !== undefined && threadMatchesView(viewRoot, anchor.root)) {
             viewCandidates.add(id);
           }

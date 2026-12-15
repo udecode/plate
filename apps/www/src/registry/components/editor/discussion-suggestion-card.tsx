@@ -24,6 +24,7 @@ import * as React from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
+  CommentCardHeader,
   CommentComposer,
   CommentThreadCard,
   formatCommentDate,
@@ -378,57 +379,55 @@ export function SuggestionDiscussionCard({
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
-      <header className="flex min-h-6 items-center gap-1.5">
-        {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
-          <PlateAiIcon
-            blink
-            className="size-5 shrink-0 text-foreground"
-            state="idle"
-          />
-        ) : (
-          <Avatar className="size-5 shrink-0">
-            <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-            <AvatarFallback className="text-xs font-medium">
-              {getUserInitials(user?.name)}
-            </AvatarFallback>
-          </Avatar>
-        )}
-        <div className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-1">
-          <span
-            className="min-w-0 truncate text-sm leading-5 font-semibold"
-            title={user?.name ?? group.authorId}
-          >
-            {user?.name ?? group.authorId}
-          </span>
-          <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-            {formatCommentDate(createdAt)}
-          </span>
-        </div>
-        <div className="editor-suggestion-actions ms-auto -me-1 flex shrink-0 items-center gap-0.5">
-          <Button
-            aria-label="Accept suggestion"
-            className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
-            data-ink-passthrough=""
-            disabled={!canAccept}
-            onClick={() => decide('accept')}
-            title="Accept suggestion"
-            variant="ghost"
-          >
-            <CheckIcon className="size-4" />
-          </Button>
-          <Button
-            aria-label="Reject suggestion"
-            className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-            data-ink-passthrough=""
-            disabled={!canReject}
-            onClick={() => decide('reject')}
-            title="Reject suggestion"
-            variant="ghost"
-          >
-            <XIcon className="size-4" />
-          </Button>
-        </div>
-      </header>
+      <CommentCardHeader
+        actions={
+          <>
+            <Button
+              aria-label="Accept suggestion"
+              className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
+              data-ink-passthrough=""
+              disabled={!canAccept}
+              onClick={() => decide('accept')}
+              title="Accept suggestion"
+              variant="ghost"
+            >
+              <CheckIcon className="size-4" />
+            </Button>
+            <Button
+              aria-label="Reject suggestion"
+              className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              data-ink-passthrough=""
+              disabled={!canReject}
+              onClick={() => decide('reject')}
+              title="Reject suggestion"
+              variant="ghost"
+            >
+              <XIcon className="size-4" />
+            </Button>
+          </>
+        }
+        actionsClassName="editor-suggestion-actions -me-1 gap-0.5"
+        as="header"
+        authorAs="span"
+        authorName={user?.name ?? group.authorId}
+        avatar={
+          isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
+            <PlateAiIcon
+              blink
+              className="size-5 shrink-0 text-foreground"
+              state="idle"
+            />
+          ) : (
+            <Avatar className="size-5 shrink-0">
+              <AvatarImage alt={user?.name} src={user?.avatarUrl} />
+              <AvatarFallback className="text-xs font-medium">
+                {getUserInitials(user?.name)}
+              </AvatarFallback>
+            </Avatar>
+          )
+        }
+        timestamp={formatCommentDate(createdAt)}
+      />
 
       <div className="relative mt-1 mb-1 flex flex-col gap-1.5 ps-7 text-sm">
         {descriptions.map((description, index) => (

@@ -329,6 +329,62 @@ export function CommentThreadCard({
   );
 }
 
+/**
+ * Single-line card header shared by comment messages and suggestion cards so
+ * author truncation, baseline alignment, inline metadata, and right-edge action
+ * slots stay uniform on narrow margin and popover cards.
+ */
+export function CommentCardHeader({
+  actions,
+  actionsClassName,
+  as = 'div',
+  authorAs = 'h4',
+  authorName,
+  avatar,
+  meta,
+  timestamp,
+}: {
+  authorName: string;
+  avatar: React.ReactNode;
+  timestamp: string;
+  actions?: React.ReactNode;
+  actionsClassName?: string;
+  as?: 'div' | 'header';
+  authorAs?: 'h4' | 'span';
+  meta?: React.ReactNode;
+}) {
+  const Root = as;
+  const Author = authorAs;
+
+  return (
+    <Root
+      className="flex min-h-6 items-center gap-1.5"
+      data-slot="discussion-card-header"
+    >
+      {avatar}
+      <div className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-1">
+        <Author
+          className="min-w-0 truncate text-sm leading-5 font-semibold"
+          title={authorName}
+        >
+          {authorName}
+        </Author>
+        <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
+          {timestamp}
+        </span>
+        {meta}
+      </div>
+      {actions ? (
+        <div
+          className={cn('ms-auto flex shrink-0 items-center', actionsClassName)}
+        >
+          {actions}
+        </div>
+      ) : null}
+    </Root>
+  );
+}
+
 function CommentMessageRow({
   canResolve,
   editing,
@@ -465,150 +521,149 @@ function CommentMessageRow({
       className={cn(index > 0 && 'mt-2.5')}
       data-comment-message={message.id}
     >
-      <div className="flex min-h-6 items-center gap-1.5">
-        <Avatar className="size-5 shrink-0">
-          <AvatarImage alt={user?.name} src={user?.avatarUrl} />
-          <AvatarFallback className="text-xs font-medium">
-            {getUserInitials(user?.name)}
-          </AvatarFallback>
-        </Avatar>
-        <div className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-1">
-          <h4
-            className="min-w-0 truncate text-sm leading-5 font-semibold"
-            title={user?.name ?? 'Unknown'}
-          >
-            {user?.name ?? 'Unknown'}
-          </h4>
-          <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
-            {formatCommentDate(message.editedAt ?? message.createdAt)}
-          </span>
-          {message.editedAt && (
-            <span className="shrink-0 text-xs leading-4 text-muted-foreground">
-              (edited)
-            </span>
-          )}
-          {resolved && index === 0 && (
-            <span className="shrink-0 text-xs leading-4 text-muted-foreground">
-              Resolved
-            </span>
-          )}
-          {kind && (
-            <span
-              className={cn(
-                'shrink-0 self-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
-                COMMENT_KIND_STYLES[kind]
-              )}
-              data-comment-kind={kind}
-              data-slot="comment-kind"
-            >
-              {COMMENT_KIND_LABELS[kind]}
-            </span>
-          )}
-          {saving && (
-            <span
-              aria-label="Saving"
-              className="inline-flex shrink-0 self-center"
-              role="status"
-            >
-              <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
-            </span>
-          )}
-        </div>
-
-        {!editing && (
-          <div className="editor-comment-actions ms-auto -me-1.5 flex shrink-0 items-center">
-            <DropdownMenu
-              modal={false}
-              open={reactionMenuOpen}
-              onOpenChange={setReactionMenuOpen}
-            >
-              <DropdownMenuTrigger>
-                <Button
-                  aria-label="Add reaction"
-                  className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
-                  data-ink-passthrough=""
-                  disabled={saving}
-                  type="button"
-                  variant="ghost"
-                >
-                  <SmilePlusIcon className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="min-w-0 p-1">
-                <CommentReactionPickerOptions
-                  disabled={saving}
-                  inkPassthrough
-                  isSelected={(emoji) =>
-                    reactions.some(
-                      (entry) =>
-                        entry.emoji === emoji &&
-                        entry.userIds.includes(currentUserId)
-                    )
-                  }
-                  onSelect={(emoji) => void toggleReaction(emoji)}
-                />
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            {canResolve && (
-              <Button
-                aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
-                className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
-                data-ink-passthrough=""
-                disabled={saving}
-                onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
-                type="button"
-                variant="ghost"
-              >
-                {resolved ? (
-                  <RotateCcwIcon className="size-4" />
-                ) : (
-                  <CheckIcon className="size-4" />
-                )}
-              </Button>
-            )}
-
-            {mine && (
+      <CommentCardHeader
+        actions={
+          !editing ? (
+            <>
               <DropdownMenu
                 modal={false}
-                open={menuOpen}
-                onOpenChange={setMenuOpen}
+                open={reactionMenuOpen}
+                onOpenChange={setReactionMenuOpen}
               >
                 <DropdownMenuTrigger>
                   <Button
-                    aria-label="More comment actions"
+                    aria-label="Add reaction"
                     className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
                     data-ink-passthrough=""
                     disabled={saving}
                     type="button"
                     variant="ghost"
                   >
-                    <MoreHorizontalIcon className="size-4" />
+                    <SmilePlusIcon className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="w-48">
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      disabled={saving || interactionBlocked}
-                      onClick={onEdit}
-                    >
-                      <PencilIcon className="size-4" />
-                      Edit comment
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      disabled={saving || interactionBlocked}
-                      onClick={() => void mutate('remove')}
-                    >
-                      <TrashIcon className="size-4" />
-                      Delete comment
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
+                <DropdownMenuContent className="min-w-0 p-1">
+                  <CommentReactionPickerOptions
+                    disabled={saving}
+                    inkPassthrough
+                    isSelected={(emoji) =>
+                      reactions.some(
+                        (entry) =>
+                          entry.emoji === emoji &&
+                          entry.userIds.includes(currentUserId)
+                      )
+                    }
+                    onSelect={(emoji) => void toggleReaction(emoji)}
+                  />
                 </DropdownMenuContent>
               </DropdownMenu>
+
+              {canResolve && (
+                <Button
+                  aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
+                  className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
+                  data-ink-passthrough=""
+                  disabled={saving}
+                  onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
+                  type="button"
+                  variant="ghost"
+                >
+                  {resolved ? (
+                    <RotateCcwIcon className="size-4" />
+                  ) : (
+                    <CheckIcon className="size-4" />
+                  )}
+                </Button>
+              )}
+
+              {mine && (
+                <DropdownMenu
+                  modal={false}
+                  open={menuOpen}
+                  onOpenChange={setMenuOpen}
+                >
+                  <DropdownMenuTrigger>
+                    <Button
+                      aria-label="More comment actions"
+                      className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
+                      data-ink-passthrough=""
+                      disabled={saving}
+                      type="button"
+                      variant="ghost"
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="w-48">
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        disabled={saving || interactionBlocked}
+                        onClick={onEdit}
+                      >
+                        <PencilIcon className="size-4" />
+                        Edit comment
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        disabled={saving || interactionBlocked}
+                        onClick={() => void mutate('remove')}
+                      >
+                        <TrashIcon className="size-4" />
+                        Delete comment
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </>
+          ) : null
+        }
+        actionsClassName="editor-comment-actions -me-1.5"
+        authorName={user?.name ?? 'Unknown'}
+        avatar={
+          <Avatar className="size-5 shrink-0">
+            <AvatarImage alt={user?.name} src={user?.avatarUrl} />
+            <AvatarFallback className="text-xs font-medium">
+              {getUserInitials(user?.name)}
+            </AvatarFallback>
+          </Avatar>
+        }
+        meta={
+          <>
+            {message.editedAt && (
+              <span className="shrink-0 text-xs leading-4 text-muted-foreground">
+                (edited)
+              </span>
             )}
-          </div>
-        )}
-      </div>
+            {resolved && index === 0 && (
+              <span className="shrink-0 text-xs leading-4 text-muted-foreground">
+                Resolved
+              </span>
+            )}
+            {kind && (
+              <span
+                className={cn(
+                  'shrink-0 self-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium',
+                  COMMENT_KIND_STYLES[kind]
+                )}
+                data-comment-kind={kind}
+                data-slot="comment-kind"
+              >
+                {COMMENT_KIND_LABELS[kind]}
+              </span>
+            )}
+            {saving && (
+              <span
+                aria-label="Saving"
+                className="inline-flex shrink-0 self-center"
+                role="status"
+              >
+                <Loader2Icon className="size-3 animate-spin text-muted-foreground" />
+              </span>
+            )}
+          </>
+        }
+        timestamp={formatCommentDate(message.editedAt ?? message.createdAt)}
+      />
 
       {showExcerpt && (
         <div

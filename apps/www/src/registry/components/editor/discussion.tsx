@@ -32,6 +32,11 @@ import {
 } from '@/registry/components/editor/discussion-panel-model';
 import { Discussion } from '@/registry/components/editor/discussion-popover';
 import {
+  DISCUSSION_BLOCK_CLASS,
+  DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS,
+  resolveDiscussionBlockBadge,
+} from '@/registry/components/editor/discussion-shared';
+import {
   DiscussionContext,
   DiscussionRoot,
   type DiscussionStore,
@@ -200,40 +205,32 @@ function DiscussionBlockTriggerButton({
 
   const isActive = block.active;
   const visibleComments = commentsPanel.open ? 0 : block.comments + threads;
-  const hasComments = visibleComments > 0;
-  const totalCount = visibleComments + cards;
+  const badge = resolveDiscussionBlockBadge({
+    cards,
+    diffCommentsOnly,
+    isActive,
+    visibleComments,
+  });
 
-  if (totalCount === 0) return null;
+  if (!badge) return null;
 
-  const icon = hasComments ? (
-    <MessageSquareTextIcon
-      aria-hidden="true"
-      className="size-3 shrink-0 sm:size-3.5"
-    />
-  ) : (
-    <PencilLineIcon
-      aria-hidden="true"
-      className="size-3 shrink-0 sm:size-3.5"
-    />
-  );
-  const itemLabel = totalCount === 1 ? 'item' : 'items';
-  const commentLabel = visibleComments === 1 ? 'comment' : 'comments';
-  const suggestionLabel = cards === 1 ? 'suggestion' : 'suggestions';
-  const title =
-    hasComments && cards > 0
-      ? `${visibleComments} ${commentLabel}, ${cards} ${suggestionLabel}`
-      : hasComments && diffCommentsOnly
-        ? `${visibleComments} ${commentLabel} (changes shown inline)`
-        : hasComments
-          ? `${visibleComments} ${commentLabel}`
-          : `${cards} ${suggestionLabel}`;
+  const icon =
+    badge.icon === 'comment' ? (
+      <MessageSquareTextIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 sm:size-3.5"
+      />
+    ) : (
+      <PencilLineIcon
+        aria-hidden="true"
+        className="size-3 shrink-0 sm:size-3.5"
+      />
+    );
 
   return (
     <Button
       aria-expanded={isActive}
-      aria-label={`${isActive ? 'Close' : 'Open'} ${
-        totalCount
-      } discussion ${itemLabel} for this block`}
+      aria-label={badge.ariaLabel}
       className="extend-touch-target -mt-0.5 inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5! py-0 text-xs font-medium text-muted-foreground tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground sm:ms-1 sm:mt-0.5 sm:h-6 sm:bg-transparent sm:text-muted-foreground/75 sm:@max-[36rem]:ms-0 sm:@max-[36rem]:-mt-0.5 sm:@max-[36rem]:h-5 sm:@max-[36rem]:bg-muted/60 sm:@max-[36rem]:text-muted-foreground"
       contentEditable={false}
       data-active={isActive}
@@ -246,7 +243,7 @@ function DiscussionBlockTriggerButton({
       }}
       onMouseDown={(event) => event.preventDefault()}
       ref={setTriggerRef}
-      title={title}
+      title={badge.title}
       type="button"
       variant="ghost"
     >
@@ -254,7 +251,7 @@ function DiscussionBlockTriggerButton({
       <span
         aria-hidden="true"
         className="leading-none after:content-[attr(data-count)]"
-        data-count={totalCount}
+        data-count={badge.totalCount}
       />
     </Button>
   );
@@ -302,13 +299,10 @@ function DiscussionBlockContent({
   const store = useDiscussionStore();
 
   return (
-    <div
-      className="block w-full sm:flex sm:flex-row sm:justify-between sm:@max-[36rem]:block"
-      data-slot="discussion-block"
-    >
+    <div className={DISCUSSION_BLOCK_CLASS} data-slot="discussion-block">
       <div className="w-full min-w-0">{children}</div>
       <div
-        className="relative mb-6 flex h-px shrink-0 justify-start select-none empty:hidden sm:start-0 sm:mb-0 sm:block sm:size-0 sm:@max-[36rem]:mb-6 sm:@max-[36rem]:flex sm:@max-[36rem]:size-auto sm:@max-[36rem]:h-px"
+        className={DISCUSSION_BLOCK_TRIGGER_SLOT_CLASS}
         contentEditable={false}
       >
         <DiscussionBlockTriggerButton
