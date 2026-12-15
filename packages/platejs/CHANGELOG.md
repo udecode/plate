@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.73
+
+### Patch Changes
+
+- [`99b56db`](https://github.com/udecode/plate/commit/99b56db33230d5ee982b29a22e6c543a55b80ab8) by [@zbeyens](https://github.com/zbeyens) –
+  - Isolate `platejs/workspace` and `platejs/workspace/react` default-template helpers from document-transforming template-gallery modules so app shells importing `useWorkspaceDefaultTemplate` or `isWorkspaceDefaultTemplate` do not pull core editor modules into initial route bundles.
+
 ## 54.0.0-beta.72
 
 ### Patch Changes
