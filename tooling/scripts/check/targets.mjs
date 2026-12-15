@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import {
   entrypointDags,
@@ -9,6 +9,7 @@ import {
   classifyPackageFile,
   getPackageRuntimeTestFiles,
 } from '../../entrypoints/entrypoint-turbo.mjs';
+import { MATERIALIZED_PRIVATE_APP_RE } from '../private-files.mjs';
 import {
   directPackageImporters,
   FORMATTER_ONLY,
@@ -497,6 +498,81 @@ const expandConsumerSubpaths = (rawSpecifiers) => {
   return subpaths;
 };
 
+const TEMPLATE_REEXPORT_STUB_RE = /^export \* from '((?:\.\.\/)+[^']+)';$/u;
+
+const collectFlatTsFiles = (dir, out) => {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (
+      !entry.isFile() ||
+      !entry.name.endsWith('.ts') ||
+      TEST.test(entry.name)
+    ) {
+      continue;
+    }
+    const abs = join(dir, entry.name);
+    const stubMatch = TEMPLATE_REEXPORT_STUB_RE.exec(
+      readFileSync(abs, 'utf-8').trim()
+    );
+    if (stubMatch) {
+      const targetTs = resolve(dir, `${stubMatch[1]}.ts`);
+      if (existsSync(targetTs)) {
+        out.push(targetTs);
+        continue;
+      }
+    }
+    out.push(abs);
+  }
+};
+
+const collectTemplateExternalSourceFiles = (templateDir, manifest) => {
+  const out = [];
+  for (const mod of manifest.businessModules ?? []) {
+    collectFlatTsFiles(join(root, 'business', 'src', 'registry', mod), out);
+  }
+  if (manifest.edgeGuard) {
+    collectFlatTsFiles(join(root, 'private-apps', 'shared', 'edge-guard'), out);
+  }
+  for (const slice of manifest.proSlices ?? []) {
+    const sliceCfg = typeof slice === 'string' ? { name: slice } : slice;
+    if (
+      sliceCfg.whenExists &&
+      !existsSync(join(templateDir, sliceCfg.whenExists))
+    ) {
+      continue;
+    }
+    const sliceDir = join(root, 'api', 'pro', 'registry', sliceCfg.name);
+    if (!existsSync(sliceDir)) continue;
+    const allowFiles = Array.isArray(sliceCfg.files)
+      ? new Set(sliceCfg.files)
+      : null;
+    const itemManifestPath = join(sliceDir, 'item.json');
+    if (existsSync(itemManifestPath)) {
+      const itemManifest = JSON.parse(readFileSync(itemManifestPath, 'utf-8'));
+      for (const fileEntry of itemManifest.files ?? []) {
+        const relFile = fileEntry.path;
+        if (!relFile || (allowFiles && !allowFiles.has(relFile))) continue;
+        if (
+          !TEMPLATE_CODE_RE.test(relFile) ||
+          TEST.test(relFile) ||
+          relFile.includes('/__tests__/')
+        ) {
+          continue;
+        }
+        const abs = join(sliceDir, relFile);
+        if (existsSync(abs)) out.push(abs);
+      }
+      continue;
+    }
+    for (const file of walkTemplateFiles(sliceDir)) {
+      if (TEST.test(file) || file.includes('/__tests__/')) continue;
+      if (allowFiles && !allowFiles.has(relative(sliceDir, file))) continue;
+      out.push(file);
+    }
+  }
+  return out;
+};
+
 let templateConsumerIndexCache;
 const getTemplateConsumerIndex = () => {
   if (templateConsumerIndexCache) return templateConsumerIndexCache;
@@ -509,14 +585,25 @@ const getTemplateConsumerIndex = () => {
       ? join(templateDir, manifest.webDir)
       : templateDir;
     const rawSpecifiers = new Set();
+    const addSpecifiersFromFile = (file) => {
+      const text = readFileSync(file, 'utf-8');
+      for (const match of text.matchAll(TEMPLATE_PACKAGE_IMPORT_RE)) {
+        rawSpecifiers.add(match[1]);
+      }
+    };
     for (const srcRel of manifest.sourceRoots ?? ['src']) {
       for (const file of walkTemplateFiles(join(templateDir, srcRel))) {
         if (TEST.test(file) || file.includes('/__tests__/')) continue;
-        const text = readFileSync(file, 'utf-8');
-        for (const match of text.matchAll(TEMPLATE_PACKAGE_IMPORT_RE)) {
-          rawSpecifiers.add(match[1]);
-        }
+        const rel = relative(root, file).replaceAll('\\', '/');
+        if (MATERIALIZED_PRIVATE_APP_RE.test(rel)) continue;
+        addSpecifiersFromFile(file);
       }
+    }
+    for (const file of collectTemplateExternalSourceFiles(
+      templateDir,
+      manifest
+    )) {
+      addSpecifiersFromFile(file);
     }
     const mirroredFiles = new Set();
     for (const uiRel of manifest.uiSync?.paths ?? ['src/registry']) {
