@@ -1,3 +1,15 @@
+export function resolveSiteUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/u, '');
+
+  if (configured) return configured;
+
+  return env.NODE_ENV === 'development'
+    ? 'http://localhost:3000'
+    : 'https://platejs.org';
+}
+
+const siteUrl = resolveSiteUrl();
+
 export const siteConfig = {
   author: 'zbeyens',
   description: 'The rich-text editor framework for React.',
@@ -32,11 +44,8 @@ export const siteConfig = {
       labelCn: '定价',
     },
   ],
-  ogImage: 'https://platejs.org/og.png',
-  url:
-    process.env.NODE_ENV === 'development'
-      ? 'http://localhost:3000'
-      : 'https://platejs.org',
+  ogImage: `${siteUrl}/og.png`,
+  url: siteUrl,
 } as const;
 
 export type SiteConfig = typeof siteConfig;
