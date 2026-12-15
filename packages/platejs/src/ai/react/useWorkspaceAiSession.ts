@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Editor } from '../../core';
+import type { Editor } from '../../react/core';
 import type { AIVisibilityLens } from '../lib/aiPolicy.internal';
 import type {
   AIContextRecordProvider,
