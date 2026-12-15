@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-todo-checkbox-a11y-hit-target",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-todo-checkbox-a11y-hit-target.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Extend coarse-pointer hit target and include task text in to-do checkbox labels",
+  "targets": [
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-block-list-extend-coarse-pointer-hit-7ef3088d",
+      "kind": "fix",
+      "summary": "Extend coarse-pointer hit target and include task text in to-do checkbox labels",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["block-list"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-todo-checkbox-a11y-hit-target",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

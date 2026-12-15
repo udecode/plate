@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
+import { NodeApi } from 'platejs';
 import { ListPlugin, type RenderNodeWrapperProps } from 'platejs/react';
 import React from 'react';
 
@@ -144,21 +145,23 @@ function TaskListItem(props: ListWrapperProps) {
 
 function TodoMarker(props: ListWrapperProps) {
   const checked = props.element.checked === true;
+  const taskText = NodeApi.string(props.element).replace(/\s+/g, ' ').trim();
+  const actionLabel = checked ? 'Mark task incomplete' : 'Mark task complete';
 
   return (
     <div
-      className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1"
+      className="absolute -start-6 top-0 flex h-[1lh] items-center select-none has-[+.py-1]:top-1 pointer-coarse:-start-10"
       contentEditable={false}
     >
       <button
         type="button"
         role="checkbox"
         aria-checked={checked}
-        aria-label={checked ? 'Mark task incomplete' : 'Mark task complete'}
+        aria-label={taskText ? `${actionLabel}: ${taskText}` : actionLabel}
         data-checked={checked || undefined}
         data-slot="checkbox"
         data-state={checked ? 'checked' : 'unchecked'}
-        className="cn-checkbox peer relative shrink-0 border-muted-foreground outline-none hover:border-foreground in-[[data-editor=true][contenteditable=false]]:pointer-events-none data-checked:border-primary"
+        className="group/checkbox peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] outline-none in-[[data-editor=true][contenteditable=false]]:pointer-events-none pointer-coarse:size-12 pointer-coarse:touch-manipulation"
         onClick={() => {
           if (props.editor.read.view.isReadOnly()) return;
 
@@ -170,14 +173,21 @@ function TodoMarker(props: ListWrapperProps) {
           event.preventDefault();
         }}
       >
-        {checked && (
-          <span
-            data-slot="checkbox-indicator"
-            className="cn-checkbox-indicator grid place-content-center text-current transition-none"
-          >
-            <CheckIcon className="size-3.5" />
-          </span>
-        )}
+        <span
+          aria-hidden="true"
+          data-checked={checked || undefined}
+          data-state={checked ? 'checked' : 'unchecked'}
+          className="cn-checkbox shrink-0 border-muted-foreground group-hover/checkbox:border-foreground group-focus-visible/checkbox:border-ring group-focus-visible/checkbox:ring-3 group-focus-visible/checkbox:ring-ring/50 data-checked:border-primary"
+        >
+          {checked && (
+            <span
+              data-slot="checkbox-indicator"
+              className="cn-checkbox-indicator grid place-content-center text-current transition-none"
+            >
+              <CheckIcon className="size-3.5" />
+            </span>
+          )}
+        </span>
       </button>
     </div>
   );
