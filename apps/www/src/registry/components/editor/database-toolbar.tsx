@@ -251,7 +251,7 @@ function ViewMenuPopover({
       >
         <input
           aria-label="View name"
-          className="h-10 w-full rounded-md border border-input bg-background px-2.5 py-1 text-base outline-none focus:ring-2 focus:ring-ring md:h-auto md:rounded md:px-2 md:text-sm pointer-coarse:h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-base"
+          className="h-10 w-full rounded-md border border-input bg-background px-2.5 py-1 text-base outline-none placeholder:text-muted-foreground focus:ring-2 focus:ring-ring md:h-auto md:rounded md:px-2 md:text-sm pointer-coarse:h-10 pointer-coarse:rounded-md pointer-coarse:px-2.5 pointer-coarse:text-base"
           maxLength={MAX_NAME_LENGTH}
           onBlur={commitName}
           onChange={(event) => setNameDraft(event.target.value)}
@@ -977,7 +977,7 @@ export function DatabaseQueryToolbar({
             <SearchIcon className="size-4 shrink-0 text-muted-foreground md:size-3.5 pointer-coarse:size-4" />
             <input
               aria-label="Search database"
-              className="w-36 bg-transparent text-base text-foreground outline-none md:text-xs pointer-coarse:text-base"
+              className="w-36 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-xs pointer-coarse:text-base"
               onChange={(event) => onSearchChange(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === 'Escape') {

@@ -3211,16 +3211,17 @@ function DndAfterEditableActive({
     }
   }
 
-  const inheritedLockInfo = useEditorSelector(
+  const gutterOverlayInfo = useEditorSelector(
     editor,
     (currentEditor) => {
       if (checkInheritedKeys.length === 0) {
         return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
       }
 
+      const table = currentEditor.plugin(BaseTablePlugin);
       const lock = currentEditor.plugin(BaseLockPlugin);
 
-      if (!lock.installed) {
+      if (!table.installed && !lock.installed) {
         return { inherited: [] as NodeKey[], suppressed: [] as NodeKey[] };
       }
 
@@ -3228,25 +3229,50 @@ function DndAfterEditableActive({
       const suppressed: NodeKey[] = [];
 
       for (const key of checkInheritedKeys) {
-        if (lock.read.isLocked(key) && !lock.read.isOwnLocked(key)) {
+        let isSuppressed = false;
+
+        // Leading table cells already display the row drag handle along their
+        // start border, so a nested block handle would sit side-by-side with it.
+        if (table.installed) {
+          const cellEntry = currentEditor.read.nodes.above({
+            at: key,
+            match: (node) =>
+              ElementApi.isElement(node) && node.type === 'tableCell',
+          });
+
+          if (cellEntry && cellEntry[1].at(-1) === 0) {
+            isSuppressed = true;
+          }
+        }
+
+        if (
+          lock.installed &&
+          lock.read.isLocked(key) &&
+          !lock.read.isOwnLocked(key)
+        ) {
           inherited.push(key);
 
           // Locked blockquotes and table cells already display a lock cue on the
           // container itself; rendering a second inner gutter handle collides with
           // the blockquote left rule or cell text.
-          const hasParentVisualCue = Boolean(
-            currentEditor.read.nodes.above({
-              at: key,
-              match: (node) =>
-                ElementApi.isElement(node) &&
-                (node as { locked?: boolean }).locked === true &&
-                (node.type === 'blockquote' || node.type === 'tableCell'),
-            })
-          );
-
-          if (hasParentVisualCue) {
-            suppressed.push(key);
+          if (
+            !isSuppressed &&
+            Boolean(
+              currentEditor.read.nodes.above({
+                at: key,
+                match: (node) =>
+                  ElementApi.isElement(node) &&
+                  (node as { locked?: boolean }).locked === true &&
+                  (node.type === 'blockquote' || node.type === 'tableCell'),
+              })
+            )
+          ) {
+            isSuppressed = true;
           }
+        }
+
+        if (isSuppressed) {
+          suppressed.push(key);
         }
       }
 
@@ -3276,12 +3302,12 @@ function DndAfterEditableActive({
     }
   );
   const inheritedLockedSet =
-    inheritedLockInfo.inherited.length > 0
-      ? new Set(inheritedLockInfo.inherited)
+    gutterOverlayInfo.inherited.length > 0
+      ? new Set(gutterOverlayInfo.inherited)
       : null;
-  const suppressedInheritedSet =
-    inheritedLockInfo.suppressed.length > 0
-      ? new Set(inheritedLockInfo.suppressed)
+  const suppressedGutterSet =
+    gutterOverlayInfo.suppressed.length > 0
+      ? new Set(gutterOverlayInfo.suppressed)
       : null;
 
   if (
@@ -3297,14 +3323,14 @@ function DndAfterEditableActive({
 
     if (
       overlayState.hoveredKey &&
-      !suppressedInheritedSet?.has(overlayState.hoveredKey)
+      !suppressedGutterSet?.has(overlayState.hoveredKey)
     ) {
       pushUnique(overlayState.hoveredKey);
     }
     pushUnique(overlayState.activeMenu?.nodeKey);
 
     for (const key of overlayState.nodeSelectedKeys) {
-      if (!suppressedInheritedSet?.has(key)) {
+      if (!suppressedGutterSet?.has(key)) {
         pushUnique(key);
       }
     }
