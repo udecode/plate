@@ -85,8 +85,11 @@ const AVATAR_PALETTE = [
   'bg-indigo-600',
 ];
 
+// Touch-sized by default; compact only where a wide row meets a hovering fine
+// pointer (`sm:[@media(hover:hover)_and_(pointer:fine)]:`), which is also the
+// one context where the actions float instead of sitting in flow.
 const ACTION =
-  'flex size-7 cursor-pointer items-center justify-center rounded-md text-sm leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
+  'flex size-9 shrink-0 cursor-pointer touch-manipulation items-center justify-center rounded-md text-base leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none sm:[@media(hover:hover)_and_(pointer:fine)]:size-7 sm:[@media(hover:hover)_and_(pointer:fine)]:text-sm';
 
 export function toggleCommentReaction(
   reactions: readonly CommentThreadReaction[],
@@ -153,8 +156,11 @@ function MessageActions({
     <div
       aria-label="Message actions"
       className={cn(
-        'absolute top-1 right-2 z-10 flex items-center gap-px rounded-lg border bg-background p-0.5 opacity-0 shadow-sm transition-opacity duration-150 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-none [@media(hover:none)]:group-focus-within/msg:pointer-events-auto',
-        pickerOpen && 'pointer-events-auto opacity-100'
+        'mt-1 max-w-full flex-wrap items-center gap-0.5 rounded-lg border bg-background p-0.5 shadow-xs sm:[@media(hover:hover)_and_(pointer:fine)]:absolute sm:[@media(hover:hover)_and_(pointer:fine)]:-top-3.5 sm:[@media(hover:hover)_and_(pointer:fine)]:right-2 sm:[@media(hover:hover)_and_(pointer:fine)]:z-10 sm:[@media(hover:hover)_and_(pointer:fine)]:mt-0 sm:[@media(hover:hover)_and_(pointer:fine)]:w-auto sm:[@media(hover:hover)_and_(pointer:fine)]:flex-nowrap sm:[@media(hover:hover)_and_(pointer:fine)]:shadow-sm sm:[@media(hover:hover)_and_(pointer:fine)]:transition-opacity sm:[@media(hover:hover)_and_(pointer:fine)]:duration-150 motion-reduce:transition-none',
+        mine ? 'w-full' : 'w-fit',
+        pickerOpen
+          ? 'flex'
+          : 'hidden group-focus-within/msg:flex sm:[@media(hover:hover)_and_(pointer:fine)]:pointer-events-none sm:[@media(hover:hover)_and_(pointer:fine)]:flex sm:[@media(hover:hover)_and_(pointer:fine)]:opacity-0 sm:[@media(hover:hover)_and_(pointer:fine)]:group-focus-within/msg:pointer-events-auto sm:[@media(hover:hover)_and_(pointer:fine)]:group-focus-within/msg:opacity-100 sm:[@media(hover:hover)_and_(pointer:fine)]:group-hover/msg:pointer-events-auto sm:[@media(hover:hover)_and_(pointer:fine)]:group-hover/msg:opacity-100'
       )}
       data-slot="comment-thread-actions"
       role="toolbar"
@@ -176,9 +182,13 @@ function MessageActions({
             <SmilePlusIcon className="size-4" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-auto p-1" sideOffset={6}>
+        <PopoverContent
+          align="end"
+          className="w-auto max-w-[calc(100vw-1.5rem)] p-1"
+          sideOffset={6}
+        >
           <CommentReactionPickerOptions
-            className="flex-wrap gap-px"
+            className="grid grid-cols-4 sm:flex sm:flex-wrap"
             emojis={MORE_REACTIONS}
             itemClassName={ACTION}
             onSelect={(emoji) => {
@@ -189,15 +199,18 @@ function MessageActions({
         </PopoverContent>
       </Popover>
       {mine && (
-        <>
-          <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+        <span className="ms-auto flex items-center gap-0.5">
+          <span
+            aria-hidden
+            className="mx-0.5 hidden h-4 w-px bg-border sm:[@media(hover:hover)_and_(pointer:fine)]:block"
+          />
           <button
             aria-label="Edit message"
             className={ACTION}
             type="button"
             onClick={onEdit}
           >
-            <PencilIcon className="size-3.5" />
+            <PencilIcon className="size-4 sm:[@media(hover:hover)_and_(pointer:fine)]:size-3.5" />
           </button>
           <button
             aria-label="Delete message"
@@ -205,9 +218,9 @@ function MessageActions({
             type="button"
             onClick={onDelete}
           >
-            <TrashIcon className="size-3.5" />
+            <TrashIcon className="size-4 sm:[@media(hover:hover)_and_(pointer:fine)]:size-3.5" />
           </button>
-        </>
+        </span>
       )}
     </div>
   );
@@ -376,10 +389,10 @@ function MessageRow({
   return (
     <li
       className={cn(
-        'group/msg relative flex gap-2.5 rounded-lg px-2 transition-colors outline-none hover:bg-muted/50 focus-within:bg-muted/50',
+        'group/msg relative flex flex-col rounded-lg px-2 transition-colors outline-none hover:bg-muted/50 focus-within:bg-muted/50 motion-reduce:transition-none',
         grouped ? 'py-0.5' : 'pt-1.5 pb-1',
         mentioned &&
-          'bg-amber-400/10 before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded-full before:bg-amber-500 hover:bg-amber-400/15 dark:bg-amber-400/[0.07]'
+          'bg-amber-400/10 before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded-full before:bg-amber-500 hover:bg-amber-400/15 focus-within:bg-amber-400/15 dark:bg-amber-400/[0.07]'
       )}
       data-mentioned={mentioned ? 'true' : undefined}
       data-mine={message.mine ? 'true' : undefined}
@@ -387,59 +400,61 @@ function MessageRow({
       // A tap focuses the row so touch devices can reach its actions.
       tabIndex={-1}
     >
-      {grouped ? (
-        <span aria-hidden className="w-8 shrink-0" />
-      ) : (
-        <span
-          className={cn(
-            'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-white',
-            avatarClassName
-          )}
-        >
-          {message.initials}
-        </span>
-      )}
-      <div className="min-w-0 flex-1 text-sm">
-        {!grouped && (
-          <div className="flex min-w-0 items-baseline gap-1.5">
-            <span className="shrink-0 font-semibold text-foreground">
-              {message.author}
-            </span>
-            {message.role && (
-              <span className="truncate rounded-[4px] bg-muted px-1 py-px text-xs leading-4 font-medium text-muted-foreground">
-                {message.role}
-              </span>
-            )}
-            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {message.timestamp}
-            </span>
-          </div>
-        )}
-        {editing ? (
-          <EditComposer
-            initial={message.text}
-            onCancel={() => onEdit(false)}
-            onSave={onSave}
-          />
+      <div className="flex gap-2.5">
+        {grouped ? (
+          <span aria-hidden className="w-8 shrink-0" />
         ) : (
-          message.text && (
-            <p className="leading-5 break-words whitespace-pre-wrap text-foreground">
-              <MessageText text={message.text} />
-              {message.edited && (
-                <span className="ms-1 text-xs text-muted-foreground">
-                  (edited)
+          <span
+            className={cn(
+              'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-white',
+              avatarClassName
+            )}
+          >
+            {message.initials}
+          </span>
+        )}
+        <div className="min-w-0 flex-1 text-sm">
+          {!grouped && (
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <span className="shrink-0 font-semibold text-foreground">
+                {message.author}
+              </span>
+              {message.role && (
+                <span className="truncate rounded-[4px] bg-muted px-1 py-px text-xs leading-4 font-medium text-muted-foreground">
+                  {message.role}
                 </span>
               )}
-            </p>
-          )
-        )}
-        {message.attachments.map((attachment) => (
-          <AttachmentChip
-            key={attachment.url ?? attachment.name}
-            attachment={attachment}
-          />
-        ))}
-        <ReactionPills reactions={message.reactions} onReact={onReact} />
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {message.timestamp}
+              </span>
+            </div>
+          )}
+          {editing ? (
+            <EditComposer
+              initial={message.text}
+              onCancel={() => onEdit(false)}
+              onSave={onSave}
+            />
+          ) : (
+            message.text && (
+              <p className="leading-5 break-words whitespace-pre-wrap text-foreground">
+                <MessageText text={message.text} />
+                {message.edited && (
+                  <span className="ms-1 text-xs text-muted-foreground">
+                    (edited)
+                  </span>
+                )}
+              </p>
+            )
+          )}
+          {message.attachments.map((attachment) => (
+            <AttachmentChip
+              key={attachment.url ?? attachment.name}
+              attachment={attachment}
+            />
+          ))}
+          <ReactionPills reactions={message.reactions} onReact={onReact} />
+        </div>
       </div>
       {!editing && (
         <MessageActions
@@ -471,6 +486,39 @@ export function CommentThread({
   const { contentRef, hasTopOverflow, scrollerRef } = useBottomPin({
     pinTrigger: messages.length,
   });
+
+  React.useEffect(() => {
+    const content = contentRef.current;
+
+    if (!content) return undefined;
+
+    let rafId = 0;
+
+    const onFocusIn = (event: FocusEvent) => {
+      const row =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>(
+              '[data-slot="comment-thread-message"]'
+            )
+          : null;
+
+      if (!row || !content.contains(row)) return;
+
+      window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        if (row.isConnected && row.contains(document.activeElement)) {
+          row.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    };
+
+    content.addEventListener('focusin', onFocusIn);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      content.removeEventListener('focusin', onFocusIn);
+    };
+  }, [contentRef]);
 
   const updateMessage = (
     id: string,
@@ -543,9 +591,9 @@ export function CommentThread({
       <div
         ref={scrollerRef}
         className={cn(
-          'flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pt-3 pb-2',
+          'flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pt-4 pb-2',
           hasTopOverflow &&
-            '[mask-image:linear-gradient(to_bottom,transparent,black_1.25rem)] pt-4'
+            '[mask-image:linear-gradient(to_bottom,transparent,black_1.25rem)] pt-5'
         )}
         data-scrolled-top={hasTopOverflow ? 'true' : undefined}
         data-slot="comment-thread-messages"

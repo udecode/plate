@@ -49,7 +49,10 @@ export function useBottomPin<
     const pin = (force = false) => {
       if (disposed) return;
       if (force) pinnedRef.current = true;
-      if (pinnedRef.current) {
+      if (
+        pinnedRef.current &&
+        (force || !content.contains(document.activeElement))
+      ) {
         scroller.scrollTop = scroller.scrollHeight;
         lastScrollTop = scroller.scrollTop;
       }
