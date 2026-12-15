@@ -12,16 +12,6 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const LINTABLE_FILE_RE = /\.[cm]?[jt]sx?$/u;
 
 const IGNORED_TOP_DIRS = new Set([
-  '.agents',
-  '.changeset',
-  '.claude',
-  '.codex',
-  '.git',
-  '.git-private',
-  '.github',
-  '.next',
-  '.tmp',
-  '.turbo',
   'content',
   'docs',
   'execution',
@@ -71,7 +61,7 @@ export const expandWorkspaceUnits = (root = REPO_ROOT) => {
   const rootFiles = [];
 
   for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (entry.name.startsWith('.next')) continue;
+    if (entry.name.startsWith('.')) continue;
     if (entry.isFile()) {
       if (LINTABLE_FILE_RE.test(entry.name)) {
         rootFiles.push(entry.name);
@@ -193,7 +183,9 @@ const parseArgs = (argv) => {
 
 const oxlintBin = (root = REPO_ROOT) => {
   const local = path.join(root, 'node_modules', '.bin', 'oxlint');
-  return existsSync(local) ? local : 'oxlint';
+  if (existsSync(local)) return local;
+  const repoLocal = path.join(REPO_ROOT, 'node_modules', '.bin', 'oxlint');
+  return existsSync(repoLocal) ? repoLocal : 'oxlint';
 };
 
 const runUnit = (unit, { buffered, root, threads }) =>
@@ -203,6 +195,8 @@ const runUnit = (unit, { buffered, root, threads }) =>
       '--type-aware',
       `--threads=${threads}`,
       '--report-unused-disable-directives-severity=error',
+      '--no-error-on-unmatched-pattern',
+      '--',
       ...unit,
     ];
     const child = spawn(oxlintBin(root), args, {
@@ -256,6 +250,9 @@ export const main = async (argv = process.argv.slice(2), root = REPO_ROOT) => {
         if (result.stderr) process.stderr.write(result.stderr);
       }
       if (result.code !== 0) {
+        process.stderr.write(
+          `[lint-type-aware] unit failed (exit ${result.code}): ${unit.join(' ')}\n`
+        );
         exitCode ||= result.code;
       }
     }

@@ -206,7 +206,7 @@ export const durableStorageTests: SuiteCases = [
       );
 
       // Simulate DO hibernation and verify clean recovery from chunked keys
-      adapter.resetCache();
+      await adapter.resetCache();
       const recovered = await adapter.getSnapshot(init);
       assert.equal(recovered.revision, 4);
       assert.equal(textOf(recovered.value).length, 4 + 4 * 20_000);
