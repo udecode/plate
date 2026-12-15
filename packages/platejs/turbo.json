@@ -5422,6 +5422,7 @@
     "test:partition:react-core": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:comments-react",
         "source-hash:partition:details",
         "source-hash:partition:lock",
         "source-hash:partition:markdown",

@@ -322,7 +322,7 @@ const getAffinityMarkBoundary = (
   return 'backward';
 };
 
-const clearOrphanedHardAffinityMarks = (
+const clearOrphanedEdgeAffinityMarks = (
   editor: Editor,
   tx: AffinitySelectionTx,
   root: string | undefined
@@ -342,10 +342,10 @@ const clearOrphanedHardAffinityMarks = (
 
     for (const [key, value] of Object.entries(rawMarks)) {
       if (!value) continue;
-      if (
-        getCompiledPlatePluginByKey(editor, key)?.rules.selection?.affinity !==
-        'hard'
-      ) {
+      const affinity = getCompiledPlatePluginByKey(editor, key)?.rules.selection
+        ?.affinity;
+
+      if (affinity !== 'hard' && affinity !== 'outward') {
         continue;
       }
       if (currentText && currentText[key] === value) continue;
@@ -394,7 +394,7 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend({
           }
         }
 
-        clearOrphanedHardAffinityMarks(editor, tx, root);
+        clearOrphanedEdgeAffinityMarks(editor, tx, root);
       });
     }),
     around(editorCommands.deleteSlice, ({ input, state, next }) => {
@@ -405,7 +405,9 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend({
         (selection !== null &&
           RangeApi.isRange(at) &&
           RangeApi.isRange(selection) &&
-          RangeApi.equals(at, selection));
+          SelectionApi.root(at) === SelectionApi.root(selection) &&
+          (RangeApi.equals(at, selection) ||
+            RangeApi.intersection(at, selection) !== null));
 
       if (!targetsSelection) return next();
 
@@ -418,7 +420,7 @@ export const AffinityPlugin = definePlugin('affinity', {}).extend({
       return state.transaction.extend(result, (tx) => {
         const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
 
-        clearOrphanedHardAffinityMarks(editor, tx, root);
+        clearOrphanedEdgeAffinityMarks(editor, tx, root);
       });
     }),
     around(editorCommands.insertText, ({ state, next }) => {

@@ -1777,23 +1777,29 @@ export type TransformOptions<
 type EditorShortcutOptions = {
   keys?: HotkeySpec;
   priority?: number;
+  /** Allow this shortcut to run in read-only, block-read-only, and authored preview views. Defaults to `false`. */
+  readOnly?: boolean;
 };
 
-export type EditorShortcut = EditorShortcutOptions &
-  (
-    | {
-        handler: (ctx: {
-          editor: Editor;
-          event: KeyboardEvent;
-        }) => boolean | void;
-        target?: never;
-      }
-    | {
-        handler?: never;
-        /** Disambiguates a command name present in both public namespaces. */
-        target?: 'api' | 'update';
-      }
-  );
+export type EditorShortcut =
+  | (EditorShortcutOptions & {
+      handler: (ctx: {
+        editor: Editor;
+        event: KeyboardEvent;
+      }) => boolean | void;
+      target?: never;
+    })
+  | (EditorShortcutOptions & {
+      handler?: never;
+      /** Disambiguates a command name present in both public namespaces. */
+      target?: 'api';
+    })
+  | (Omit<EditorShortcutOptions, 'readOnly'> & {
+      handler?: never;
+      readOnly?: false;
+      /** Disambiguates a command name present in both public namespaces. */
+      target: 'update';
+    });
 
 type ShortcutFunctionKey<T> = {
   [K in keyof T]-?: T[K] extends (...args: never[]) => unknown ? K : never;
@@ -1828,12 +1834,19 @@ type PluginShortcutForKey<
     ?
         | ShortcutWithHandler<TShortcut>
         | (ShortcutWithoutHandler<TShortcut> & {
-            target: 'api' | 'update';
+            target: 'api';
+          })
+        | (ShortcutWithoutHandler<TShortcut> & {
+            readOnly?: false;
+            target: 'update';
           })
     : K extends PluginShortcutUpdateKey<C>
       ?
           | ShortcutWithHandler<TShortcut>
-          | (ShortcutWithoutHandler<TShortcut> & { target?: 'update' })
+          | (ShortcutWithoutHandler<TShortcut> & {
+              readOnly?: false;
+              target?: 'update';
+            })
       : K extends PluginShortcutApiKey<C>
         ?
             | ShortcutWithHandler<TShortcut>

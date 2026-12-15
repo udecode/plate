@@ -140,6 +140,7 @@ import { readLensLastVisibleCommit } from './view-commit';
 import { setStatePresentation } from './view-presentation';
 import {
   getViewScope,
+  isViewBlocksReadOnly,
   isViewReadOnly,
   isViewViewing,
   readLensSnapForScope,
@@ -893,6 +894,7 @@ const buildCoreStateView = <V extends Value>(
               ) as unknown as ReturnType<EditorCoreStateView<V>['value']>,
     view: scope
       ? Object.freeze({
+          isBlocksReadOnly: () => isViewBlocksReadOnly(scope),
           isComposing: () => viewFocus(scope)?.composing ?? false,
           isFocused: () => viewFocus(scope)?.focused ?? false,
           isReadOnly: () => isViewReadOnly(scope),
@@ -900,6 +902,7 @@ const buildCoreStateView = <V extends Value>(
           root: () => toPublicRoot(scope.root),
         })
       : Object.freeze({
+          isBlocksReadOnly: () => getEditorViewState(owner, 'readOnly'),
           isComposing: () => getEditorViewState(owner, 'composing'),
           isFocused: () => getEditorViewState(owner, 'focused'),
           isReadOnly: () => getEditorViewState(owner, 'readOnly'),

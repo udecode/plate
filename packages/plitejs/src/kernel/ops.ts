@@ -1573,6 +1573,7 @@ export function createKernelEditor<
   });
 
   const readViewApi = {
+    isBlocksReadOnly: () => kernel.readOnly,
     isComposing: () => kernel.composing,
     isFocused: () => kernel.focused,
     isReadOnly: () => kernel.readOnly,

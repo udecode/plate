@@ -77,6 +77,7 @@ import {
   assertViewWritable,
   followOf,
   getViewScopeByRuntime,
+  isViewBlocksReadOnly,
   isViewReadOnly,
   isViewViewing,
   ownsFocus,
@@ -469,6 +470,11 @@ export const createEditorViewRuntime = <
         );
       },
       view: {
+        isBlocksReadOnly: () => {
+          if (!viewScope.document) assertNoDocumentViewRead(runtimeEditor);
+
+          return isViewBlocksReadOnly(viewScope);
+        },
         isComposing: () => {
           if (!viewScope.document) assertNoDocumentViewRead(runtimeEditor);
 

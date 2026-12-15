@@ -523,7 +523,8 @@ function EditorContentBranch<TExtra extends object>({
     if (pointerSelectionEndListeners.length > 0 || propsListener) {
       nextProps.onPointerSelectionEnd = (selection, context) => {
         const view = getHandlerView(context);
-        const readOnly = view.read.view.isReadOnly() || isAuthoredPreview(view);
+        const readOnly =
+          view.read.view.isBlocksReadOnly() || isAuthoredPreview(view);
         const anchor = view.anchor(selection, {
           association: 'inward',
           deletion: 'nearest',
@@ -558,6 +559,8 @@ function EditorContentBranch<TExtra extends object>({
     const pipedKeyDown = nextProps.onKeyDown;
 
     nextProps.onKeyDown = (event, context) => {
+      if (disabled) return undefined;
+
       const handled =
         runClaimedEditableKeyDown(event) || pipedKeyDown?.(event, context);
 
@@ -566,6 +569,12 @@ function EditorContentBranch<TExtra extends object>({
         event.isDefaultPrevented() ||
         event.nativeEvent.defaultPrevented
       ) {
+        return handled;
+      }
+
+      const view = getHandlerView(context);
+
+      if (view.read.view.isBlocksReadOnly()) {
         return handled;
       }
 
@@ -629,6 +638,7 @@ function EditorContentBranch<TExtra extends object>({
 
     return nextProps;
   }, [
+    disabled,
     domHandlerCache,
     editor,
     handlerInput,

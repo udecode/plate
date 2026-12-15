@@ -1189,6 +1189,11 @@ const createEditorImplementation = <
       // them without the document-view guard.
       schemaRead: readMain,
       view: {
+        isBlocksReadOnly: () => {
+          assertNoDocumentViewRead(editor);
+
+          return getEditorViewState(editor, 'readOnly');
+        },
         isComposing: () => {
           assertNoDocumentViewRead(editor);
 

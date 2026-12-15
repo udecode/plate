@@ -1340,7 +1340,12 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
           ([node]) => ElementApi.isElement(node) && node.type === cellType
         );
 
+      const isReadOnlyView =
+        editor.read.view.isBlocksReadOnly() ||
+        readShownPreview(editor) !== undefined;
+
       if (
+        !isReadOnlyView &&
         // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Safari IME exposes composition code 229 through which when cell selection is active.
         event.which === 229 &&
         (hasSelectedCells || (read.selection()?.cells.length ?? 0) > 1)
@@ -1364,16 +1369,13 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
       const isCopyShortcut = isHotkey('mod+c', event);
       const isCutShortcut = isHotkey('mod+x', event);
 
-      if (
-        isCopyShortcut ||
-        (isCutShortcut &&
-          !editor.read.view.isReadOnly() &&
-          readShownPreview(editor) === undefined)
-      ) {
+      if (isCopyShortcut || (isCutShortcut && !isReadOnlyView)) {
         bridgeTableClipboardSelection(editor);
 
         return undefined;
       }
+
+      if (isReadOnlyView) return undefined;
 
       const isPlainKey =
         !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;

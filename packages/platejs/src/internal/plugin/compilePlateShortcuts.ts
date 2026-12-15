@@ -12,6 +12,7 @@ export type CompiledPlateShortcut = Readonly<{
   match: (event: KeyboardEvent) => boolean;
   pluginIndex: number;
   priority: number;
+  readOnly: boolean;
 }>;
 
 type PlateShortcutCompilerInput = Readonly<{
@@ -43,7 +44,7 @@ export const compilePlateShortcuts = (
           declarationIndex,
           id,
           pluginIndex,
-          shortcut: { handler, keys, priority = 0 },
+          shortcut: { handler, keys, priority = 0, readOnly = false },
         }) => {
           if (!keys || !handler) return [];
           if (!Number.isFinite(priority)) {
@@ -60,6 +61,7 @@ export const compilePlateShortcuts = (
               match: compileShortcutMatch(keys),
               pluginIndex,
               priority,
+              readOnly: Boolean(readOnly),
             }),
           ];
         }

@@ -206,8 +206,19 @@ const isViewOwnReadOnly = (scope: ViewScope): boolean => {
   return followed ? isViewOwnReadOnly(followed) : false;
 };
 
+const isViewOwnBlocksReadOnly = (scope: ViewScope): boolean => {
+  if (scope.lensSession?.isBlocksReadOnly()) return true;
+
+  const followed = followedScope(scope);
+
+  return followed ? isViewOwnBlocksReadOnly(followed) : false;
+};
+
 export const isViewReadOnly = (scope: ViewScope): boolean =>
   isModelEditorReadOnly(scope.owner) || isViewOwnReadOnly(scope);
+
+export const isViewBlocksReadOnly = (scope: ViewScope): boolean =>
+  isViewReadOnly(scope) || isViewOwnBlocksReadOnly(scope);
 
 // A nested view's own lock is not Viewing: only the outermost view's lock
 // puts its editor root in Viewing.

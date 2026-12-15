@@ -8,16 +8,16 @@ export const dispatchPlateShortcut = (
   event: KeyboardEvent,
   shortcutTable: readonly CompiledPlateShortcut[]
 ) => {
-  if (
-    isComposingKeyEvent(event, editor) ||
-    editor.read.view.isReadOnly() ||
-    isAuthoredPreview(editor)
-  ) {
+  if (isComposingKeyEvent(event, editor)) {
     return false;
   }
 
-  for (const { handler, match } of shortcutTable) {
+  const isViewerOnly =
+    editor.read.view.isBlocksReadOnly() || isAuthoredPreview(editor);
+
+  for (const { handler, match, readOnly } of shortcutTable) {
     if (event.defaultPrevented) return false;
+    if (isViewerOnly && !readOnly) continue;
     if (!match(event)) continue;
     if (handler({ editor, event }) === false) continue;
 

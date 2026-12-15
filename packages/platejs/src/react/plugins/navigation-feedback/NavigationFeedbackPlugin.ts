@@ -16,6 +16,7 @@ import {
 } from '../../../facade';
 import { DOMPlugin } from '../../../lib/plugins/dom/DOMPlugin';
 import type { Editor } from '../../editor';
+import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
 import type { ReactDecoration, ReactDecorationSource } from '../../plite-react';
 import {
   definePlugin,
@@ -28,9 +29,10 @@ import type {
 } from './types';
 
 type ElementFeedbackTarget = Readonly<{
-  key: NodeKey;
   attributes: ViewElementAttributes;
   duration: number;
+  key: NodeKey;
+  kind: 'element';
   pulse: number;
 }>;
 
@@ -38,8 +40,11 @@ type RangeFeedbackTarget = Readonly<{
   anchor: Anchor<Range>;
   attributes: DecorationAttributes;
   duration: number;
+  kind: 'range';
   pulse: number;
 }>;
+
+type MountedFeedbackTarget = ElementFeedbackTarget | RangeFeedbackTarget;
 
 type MountedFeedbackSubscriber = {
   activeState: MountedFeedback | null;
@@ -50,11 +55,10 @@ type MountedFeedbackSubscriber = {
 type MountedFeedback = {
   pulse: number;
   rangeSource: ReactDecorationSource | null;
-  rangeTarget: RangeFeedbackTarget | null;
   refreshRange: ((input: DecorationRefresh) => void) | null;
   root: HTMLElement;
   subscriber: MountedFeedbackSubscriber | null;
-  target: ElementFeedbackTarget | null;
+  target: MountedFeedbackTarget | null;
   timeout: ReturnType<typeof setTimeout> | null;
   unsubscribeCommit: (() => void) | null;
 };
@@ -70,6 +74,7 @@ const rangeHostListenersByOwner = new WeakMap<
 >();
 const EMPTY_ENTRIES: readonly ViewElementAttributeEntry[] = Object.freeze([]);
 const EMPTY_DECORATIONS: readonly ReactDecoration[] = Object.freeze([]);
+const NOOP = () => {};
 const RESERVED_DECORATION_ATTRIBUTES = new Set([
   'data-editor-decoration',
   'data-editor-inactive-selection',
@@ -85,16 +90,22 @@ const RESERVED_DECORATION_ATTRIBUTES = new Set([
   'data-editor-void',
   'data-editor-zero-width',
 ]);
-let activeFeedbackCount = 0;
+let activeElementFeedbackCount = 0;
 let activeRangeFeedbackCount = 0;
-const useIsomorphicLayoutEffect =
-  typeof document === 'undefined' ? React.useEffect : React.useLayoutEffect;
 
 const isModelEditor = (editor: EditorRuntimeCarrier) =>
   getInternalEditorRuntimeOwner(editor) === editor;
 const emptySnapshot = () => null;
 const normalizeRootKey = (root: string | undefined) =>
   root === undefined || root === MAIN_ROOT_KEY ? undefined : root;
+
+const assertValidDuration = (duration: number) => {
+  if (!Number.isFinite(duration) || duration < 0) {
+    throw new RangeError(
+      'Flash duration must be a finite non-negative number.'
+    );
+  }
+};
 
 const findMountedSubscriber = (
   editor: EditorRuntimeCarrier,
@@ -241,11 +252,13 @@ const getOrCreateRangeSource = (
     observe: ({ editor: observedView, refresh }) => {
       state.refreshRange = refresh;
 
-      if (state.rangeTarget) {
+      const activeRange = state.target?.kind === 'range' ? state.target : null;
+
+      if (activeRange) {
         const view = (observedView ?? state.subscriber?.view) as
           | Editor
           | undefined;
-        const resolved = view ? state.rangeTarget.anchor.resolve(view) : null;
+        const resolved = view ? activeRange.anchor.resolve(view) : null;
 
         refresh({
           nodeKeys:
@@ -264,7 +277,7 @@ const getOrCreateRangeSource = (
       };
     },
     read: ({ editor: readView, entry: [node, path] }) => {
-      const activeRange = state.rangeTarget;
+      const activeRange = state.target?.kind === 'range' ? state.target : null;
 
       if (!activeRange || !TextApi.isText(node)) return EMPTY_DECORATIONS;
 
@@ -329,7 +342,7 @@ const clear = (state: MountedFeedback, unmount = false) => {
   if (unmount && feedbackByRoot.get(state.root) === state) {
     feedbackByRoot.delete(state.root);
   }
-  const { subscriber } = state;
+  const { subscriber, target } = state;
   const owner = subscriber
     ? getInternalEditorRuntimeOwner(subscriber.view)
     : null;
@@ -338,39 +351,137 @@ const clear = (state: MountedFeedback, unmount = false) => {
     if (subscriber?.activeState === state) subscriber.activeState = null;
     state.subscriber = null;
   }
-  const hadElementTarget = state.target !== null;
-  const hadRangeTarget = state.rangeTarget !== null;
 
-  if (state.target !== null) {
-    state.target = null;
-    activeFeedbackCount -= 1;
+  state.target = null;
+
+  if (target?.kind === 'element') {
+    activeElementFeedbackCount -= 1;
+    if (!unmount) subscriber?.listener();
+  } else if (target?.kind === 'range') {
+    target.anchor.release();
+    activeRangeFeedbackCount -= 1;
+    state.refreshRange?.({ clear: true, nodeKeys: [] });
+    if (owner) notifyRangeHostListeners(owner);
   }
-  if (state.rangeTarget !== null) {
-    state.rangeTarget.anchor.release();
-    state.rangeTarget = null;
+};
+
+const activateTarget = (
+  root: HTMLElement,
+  subscriber: MountedFeedbackSubscriber,
+  createTarget: (pulse: number) => MountedFeedbackTarget,
+  resolvedRange?: Range
+) => {
+  if (subscriber.activeState && subscriber.activeState.root !== root) {
+    clear(subscriber.activeState, true);
+  }
+
+  let state = feedbackByRoot.get(root);
+
+  if (!state) {
+    state = {
+      pulse: 0,
+      rangeSource: null,
+      refreshRange: null,
+      root,
+      subscriber,
+      target: null,
+      timeout: null,
+      unsubscribeCommit: null,
+    };
+    feedbackByRoot.set(root, state);
+  }
+
+  state.subscriber = subscriber;
+  subscriber.activeState = state;
+  if (state.timeout !== null) clearTimeout(state.timeout);
+
+  const previous = state.target;
+
+  state.pulse += 1;
+  const { pulse } = state;
+  const nextTarget = createTarget(pulse);
+
+  if (previous?.kind === 'element') {
+    activeElementFeedbackCount -= 1;
+  } else if (previous?.kind === 'range') {
+    previous.anchor.release();
     activeRangeFeedbackCount -= 1;
   }
-  if (!unmount) {
-    if (hadElementTarget) subscriber?.listener();
-    if (hadRangeTarget) {
-      state.refreshRange?.({ clear: true, nodeKeys: [] });
-      if (owner) notifyRangeHostListeners(owner);
+
+  state.target = nextTarget;
+  if (nextTarget.kind === 'element') {
+    activeElementFeedbackCount += 1;
+  } else {
+    activeRangeFeedbackCount += 1;
+  }
+
+  const activeState = state;
+
+  if (previous === null) {
+    state.unsubscribeCommit = subscriber.view.subscribeCommit(() => {
+      const current = activeState.target;
+
+      if (!current) return;
+      if (current.kind === 'element') {
+        if (!subscriber.view.read.nodes.path(current.key)) {
+          clear(activeState);
+        }
+        return;
+      }
+
+      const live = current.anchor.resolve(subscriber.view);
+
+      if (!live || RangeApi.isCollapsed(live)) {
+        clear(activeState);
+      }
+    });
+  }
+
+  state.timeout = setTimeout(() => {
+    if (
+      feedbackByRoot.get(root) === activeState &&
+      activeState.target?.pulse === pulse
+    ) {
+      clear(activeState);
     }
+  }, nextTarget.duration);
+
+  const owner = getInternalEditorRuntimeOwner(subscriber.view);
+
+  if (nextTarget.kind === 'range') {
+    getOrCreateRangeSource(state);
+    if (previous?.kind === 'element') subscriber.listener();
+    if (previous?.kind === 'range' && state.refreshRange && resolvedRange) {
+      state.refreshRange({ clear: true, nodeKeys: [] });
+      state.refreshRange({
+        nodeKeys: collectRangeLeafKeys(subscriber.view, resolvedRange),
+      });
+    }
+    notifyRangeHostListeners(owner);
+  } else {
+    if (previous?.kind === 'range') {
+      state.refreshRange?.({ clear: true, nodeKeys: [] });
+      notifyRangeHostListeners(owner);
+    }
+    subscriber.listener();
   }
 };
 
 /**
  * Subscribe a mounted `<PlateRoot>` surface to its view-local inline range flash
- * `DecorationSource`. Returns `null` when idle so cold-mounted editors keep
- * `decorationStore.hasSources() === false`.
+ * `DecorationSource`. Returns `null` when idle or disabled so cold-mounted
+ * editors keep `decorationStore.hasSources() === false`.
  */
 export const useNavigationRangeDecorationSource = (
   editor: EditorRuntimeCarrier,
-  editableRef: React.RefObject<HTMLElement | null>
+  editableRef: React.RefObject<HTMLElement | null>,
+  enabled = true
 ): ReactDecorationSource | null => {
   const owner = getInternalEditorRuntimeOwner(editor);
   const subscribe = React.useCallback(
     (listener: () => void) => {
+      if (!enabled) return NOOP;
+
       let listeners = rangeHostListenersByOwner.get(owner);
 
       if (!listeners) {
@@ -387,18 +498,20 @@ export const useNavigationRangeDecorationSource = (
         }
       };
     },
-    [owner]
+    [enabled, owner]
   );
   const getSnapshot = React.useCallback(() => {
-    if (activeRangeFeedbackCount === 0) return null;
+    if (!enabled || activeRangeFeedbackCount === 0) return null;
     const root = editableRef.current;
 
     if (!root) return null;
 
     const state = feedbackByRoot.get(root);
 
-    return state?.rangeTarget ? getOrCreateRangeSource(state) : null;
-  }, [editableRef]);
+    return state?.target?.kind === 'range'
+      ? getOrCreateRangeSource(state)
+      : null;
+  }, [editableRef, enabled]);
 
   return React.useSyncExternalStore(subscribe, getSnapshot, emptySnapshot);
 };
@@ -431,11 +544,7 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
         const copiedAttributes = cloneSafeRangeAttributes(options.attributes);
 
         if (!copiedAttributes) return false;
-        if (!Number.isFinite(duration) || duration < 0) {
-          throw new RangeError(
-            'Flash duration must be a finite non-negative number.'
-          );
-        }
+        assertValidDuration(duration);
 
         const anchor = subscriber.view.anchor(normalizedRange, {
           association: 'inward',
@@ -449,98 +558,18 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
           return false;
         }
 
-        if (subscriber.activeState && subscriber.activeState.root !== root) {
-          clear(subscriber.activeState, true);
-        }
-
-        let state = feedbackByRoot.get(root);
-
-        if (!state) {
-          state = {
-            pulse: 0,
-            rangeSource: null,
-            rangeTarget: null,
-            refreshRange: null,
-            root,
-            subscriber,
-            target: null,
-            timeout: null,
-            unsubscribeCommit: null,
-          };
-          feedbackByRoot.set(root, state);
-        }
-
-        state.subscriber = subscriber;
-        subscriber.activeState = state;
-        if (state.timeout !== null) clearTimeout(state.timeout);
-        state.pulse += 1;
-        const { pulse } = state;
-
-        const hadElementTarget = state.target !== null;
-        const hadRangeTarget = state.rangeTarget !== null;
-
-        if (hadElementTarget) {
-          state.target = null;
-          activeFeedbackCount -= 1;
-        }
-        if (state.rangeTarget !== null) {
-          state.rangeTarget.anchor.release();
-        } else {
-          activeRangeFeedbackCount += 1;
-        }
-
-        state.rangeTarget = Object.freeze({
-          anchor,
-          attributes: copiedAttributes,
-          duration,
-          pulse,
-        });
-
-        const wasAnyActive = hadElementTarget || hadRangeTarget;
-
-        if (!wasAnyActive) {
-          const activeState = state;
-
-          state.unsubscribeCommit = subscriber.view.subscribeCommit(() => {
-            if (activeState.target) {
-              if (!subscriber.view.read.nodes.path(activeState.target.key)) {
-                clear(activeState);
-              }
-              return;
-            }
-            if (activeState.rangeTarget) {
-              const live = activeState.rangeTarget.anchor.resolve(
-                subscriber.view
-              );
-
-              if (!live || RangeApi.isCollapsed(live)) {
-                clear(activeState);
-              }
-            }
-          });
-        }
-
-        const activeState = state;
-
-        state.timeout = setTimeout(() => {
-          if (
-            feedbackByRoot.get(root) === activeState &&
-            activeState.rangeTarget?.pulse === pulse
-          ) {
-            clear(activeState);
-          }
-        }, duration);
-
-        getOrCreateRangeSource(state);
-        if (hadElementTarget) subscriber.listener();
-        if (hadRangeTarget && state.refreshRange) {
-          state.refreshRange({ clear: true, nodeKeys: [] });
-          state.refreshRange({
-            nodeKeys: collectRangeLeafKeys(subscriber.view, resolved),
-          });
-        }
-        notifyRangeHostListeners(
-          getInternalEditorRuntimeOwner(subscriber.view)
+        activateTarget(
+          root,
+          subscriber,
+          (pulse) =>
+            Object.freeze({
+              anchor,
+              attributes: copiedAttributes,
+              duration,
+              kind: 'range',
+              pulse,
+            }),
+          resolved
         );
 
         return true;
@@ -555,105 +584,31 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
       if (!path || !ElementApi.isElement(editor.read.nodes.get(path)?.[0])) {
         return false;
       }
-      if (!Number.isFinite(duration) || duration < 0) {
-        throw new RangeError(
-          'Flash duration must be a finite non-negative number.'
-        );
-      }
-      if (subscriber.activeState && subscriber.activeState.root !== root) {
-        clear(subscriber.activeState, true);
-      }
+      assertValidDuration(duration);
 
-      let state = feedbackByRoot.get(root);
-
-      if (!state) {
-        state = {
-          pulse: 0,
-          rangeSource: null,
-          rangeTarget: null,
-          refreshRange: null,
-          root,
-          subscriber,
-          target: null,
-          timeout: null,
-          unsubscribeCommit: null,
-        };
-        feedbackByRoot.set(root, state);
-      }
-
-      state.subscriber = subscriber;
-      subscriber.activeState = state;
-      if (state.timeout !== null) clearTimeout(state.timeout);
-      state.pulse += 1;
-      const { pulse } = state;
       const copied = Object.freeze({
         ...attributes,
         ...(attributes.style
           ? { style: Object.freeze({ ...attributes.style }) }
           : {}),
       });
-      const hadElementTarget = state.target !== null;
-      const hadRangeTarget = state.rangeTarget !== null;
 
-      if (state.rangeTarget !== null) {
-        state.rangeTarget.anchor.release();
-        state.rangeTarget = null;
-        activeRangeFeedbackCount -= 1;
-      }
-      state.target = Object.freeze({
-        key,
-        attributes: copied,
-        duration,
-        pulse,
-      });
-      if (!hadElementTarget) {
-        activeFeedbackCount += 1;
-      }
-      if (!hadElementTarget && !hadRangeTarget) {
-        const activeState = state;
-
-        state.unsubscribeCommit = subscriber.view.subscribeCommit(() => {
-          if (activeState.target) {
-            if (!subscriber.view.read.nodes.path(activeState.target.key)) {
-              clear(activeState);
-            }
-            return;
-          }
-          if (activeState.rangeTarget) {
-            const live = activeState.rangeTarget.anchor.resolve(
-              subscriber.view
-            );
-
-            if (!live || RangeApi.isCollapsed(live)) {
-              clear(activeState);
-            }
-          }
-        });
-      }
-      const activeState = state;
-
-      state.timeout = setTimeout(() => {
-        if (
-          feedbackByRoot.get(root) === activeState &&
-          activeState.target?.pulse === pulse
-        ) {
-          clear(activeState);
-        }
-      }, duration);
-      if (hadRangeTarget) {
-        state.refreshRange?.({ clear: true, nodeKeys: [] });
-        notifyRangeHostListeners(
-          getInternalEditorRuntimeOwner(subscriber.view)
-        );
-      }
-      subscriber.listener();
+      activateTarget(root, subscriber, (pulse) =>
+        Object.freeze({
+          attributes: copied,
+          duration,
+          key,
+          kind: 'element',
+          pulse,
+        })
+      );
 
       return true;
     },
     /** Clear this mounted view's feedback, returning whether a target was active. */
     clear: () => {
       if (
-        (activeFeedbackCount === 0 && activeRangeFeedbackCount === 0) ||
+        (activeElementFeedbackCount === 0 && activeRangeFeedbackCount === 0) ||
         isModelEditor(editor)
       ) {
         return false;
@@ -661,7 +616,7 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
       const root = editor.api.dom.root();
       const state = root && feedbackByRoot.get(root);
 
-      if (!state || (state.target === null && state.rangeTarget === null)) {
+      if (!state || state.target === null) {
         return false;
       }
       clear(state);
@@ -713,10 +668,11 @@ export const NavigationFeedbackPlugin = definePlugin('navigation', {
         };
       }, []);
       const getSnapshot = React.useCallback(() => {
-        if (activeFeedbackCount === 0) return null;
+        if (activeElementFeedbackCount === 0) return null;
         const root = view.api.dom.root();
+        const target = root ? feedbackByRoot.get(root)?.target : null;
 
-        return root ? (feedbackByRoot.get(root)?.target ?? null) : null;
+        return target?.kind === 'element' ? target : null;
       }, [view]);
       const target = React.useSyncExternalStore(
         subscribe,

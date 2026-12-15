@@ -72,7 +72,11 @@ export function ViewElementAttributesEffect({
 
   if (
     !useViewElementAttributes ||
-    isEditOnly(readOnly || isPreview, plugin, 'render')
+    isEditOnly(
+      readOnly || isPreview || view.read.view.isBlocksReadOnly(),
+      plugin,
+      'render'
+    )
   ) {
     return null;
   }

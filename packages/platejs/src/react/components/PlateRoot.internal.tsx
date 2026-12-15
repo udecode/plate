@@ -1,12 +1,17 @@
 import React from 'react';
 
-import { type RootKey, withMountedPresentation } from '../../facade';
+import {
+  isAuthoredPreview,
+  type RootKey,
+  withMountedPresentation,
+} from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
+import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
   PlateModelRevisionContext,
@@ -47,9 +52,22 @@ export function PlateRoot({
     [editor, rootView]
   );
   const modelRevision = React.use(PlateModelRevisionContext);
+  const effectiveReadOnly = readOnly ?? modelReadOnly;
+  const navPlugin = getCompiledPlatePlugin(editor, 'navigation');
+  const navRangeEnabled = Boolean(
+    navPlugin &&
+    !isEditOnly(
+      effectiveReadOnly ||
+        isAuthoredPreview(surfaceEditor) ||
+        surfaceEditor.read.view.isBlocksReadOnly(),
+      navPlugin,
+      'render'
+    )
+  );
   const navRangeSource = useNavigationRangeDecorationSource(
     editor,
-    editableRef
+    editableRef,
+    navRangeEnabled
   );
   const decorations = React.useMemo(() => {
     void modelRevision;

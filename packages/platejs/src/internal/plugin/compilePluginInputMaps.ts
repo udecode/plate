@@ -76,7 +76,7 @@ const assertShortcutDeclaration = (
   namespacedKey: string,
   hotkey: NonNullable<BasePlugin['shortcuts'][string]>
 ): void => {
-  const { handler, priority, target } = hotkey;
+  const { handler, priority, readOnly, target } = hotkey;
 
   for (const [field, value] of Object.entries(hotkey)) {
     if (
@@ -84,10 +84,11 @@ const assertShortcutDeclaration = (
       field !== 'handler' &&
       field !== 'keys' &&
       field !== 'priority' &&
+      field !== 'readOnly' &&
       field !== 'target'
     ) {
       throw new TypeError(
-        `Plate shortcut "${namespacedKey}" has unknown field \`${field}\`. A shortcut takes \`keys\`, \`priority\`, and a \`handler\` or a \`target\`.`
+        `Plate shortcut "${namespacedKey}" has unknown field \`${field}\`. A shortcut takes \`keys\`, \`priority\`, \`readOnly\`, and a \`handler\` or a \`target\`.`
       );
     }
   }
@@ -109,6 +110,16 @@ const assertShortcutDeclaration = (
   if (priority !== undefined && !Number.isFinite(priority)) {
     throw new TypeError(
       `Plate shortcut "${namespacedKey}" priority must be a finite number.`
+    );
+  }
+  if (readOnly !== undefined && typeof readOnly !== 'boolean') {
+    throw new TypeError(
+      `Plate shortcut "${namespacedKey}" readOnly must be a boolean.`
+    );
+  }
+  if (target === 'update' && (readOnly as unknown) === true) {
+    throw new Error(
+      `Plate shortcut "${namespacedKey}" cannot set \`readOnly: true\` on an update command.`
     );
   }
 };
@@ -156,7 +167,15 @@ export const resolveShortcutRoute = (
       `Plate shortcut "${namespacedKey}" matches both update and API commands. Set target to "update" or "api".`
     );
   }
-  if (hasUpdate) return 'update';
+  if (hasUpdate) {
+    if (hotkey.readOnly === true) {
+      throw new Error(
+        `Plate shortcut "${namespacedKey}" cannot set \`readOnly: true\` on an update command.`
+      );
+    }
+
+    return 'update';
+  }
   if (hasApi) return 'api';
 
   throw new Error(

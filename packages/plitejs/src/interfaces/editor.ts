@@ -897,6 +897,12 @@ export type EditorStateSelectionApi<
 };
 
 export type EditorStateViewApi = {
+  /**
+   * Whether document block and text edits are blocked in this view. True when
+   * `isReadOnly()` is true or an active lens marks `blocks: { readOnly: true }`,
+   * even if non-block records remain writable.
+   */
+  isBlocksReadOnly: () => boolean;
   isComposing: () => boolean;
   isFocused: () => boolean;
   isReadOnly: () => boolean;

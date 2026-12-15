@@ -42,6 +42,7 @@ export const CommentsPlugin = toReactPlugin(BaseCommentsPlugin).extend({
   shortcuts: {
     comment: {
       keys: 'mod+shift+m',
+      readOnly: true,
       handler: ({ editor }) => editor.plugin(BaseCommentsPlugin).api.begin(),
     },
   },

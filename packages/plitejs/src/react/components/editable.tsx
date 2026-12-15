@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useContext,
+  useEffect,
   useInsertionEffect,
   useMemo,
   useReducer,
@@ -10,8 +11,13 @@ import React, {
 } from 'react';
 
 import { type NodeKey, type Path, type Range, RangeApi } from '../..';
-import { getViewLensSession } from '../../core/lens-host';
-import type { DOMRange } from '../../dom';
+import {
+  closestShadowAware,
+  type DOMRange,
+  getSelection,
+  isComposingKeyEvent,
+  isDOMElement,
+} from '../../dom';
 import { scrollDOMRangeFocusIntoViewIfNeeded } from '../../dom/internal';
 import { PliteContentRootContext } from '../context';
 import { useDecorationManager } from '../decoration-context';
@@ -39,6 +45,7 @@ import type {
   InputIntent,
 } from '../editable/input-controller';
 import { guardForeignSurfaceEvents } from '../editable/interaction-owner';
+import { applyUserKeyDownHandler } from '../editable/keyboard-input-strategy';
 import {
   getSelectionDOMRange,
   subscribeSharedEditorViewState,
@@ -67,6 +74,7 @@ import {
   useOptionalPliteRuntimeContext,
 } from '../hooks/use-plite-runtime';
 import type { PliteInactiveSelectionStore } from '../inactive-selection';
+import { ReactEditor } from '../plugin/react-editor';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import { useOptionalPliteViewContext } from '../view-context';
@@ -128,13 +136,63 @@ export type EditableKeyDownHandler = (
 // pane after them, so the history step recorder credits the edits its
 // children make on mount to this pane. A pane that Activity hides runs no
 // layout effect, so it never takes that credit.
+const INTERACTIVE_KEYDOWN_TARGET_SELECTOR =
+  'input, textarea, select, button, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-editor]';
+
+const LEGACY_KEYBOARD_EVENT_KEYS = ['charCode', 'keyCode', 'which'] as const;
+
+const createReadOnlySyntheticKeyDownEvent = (
+  nativeEvent: KeyboardEvent,
+  currentTarget: HTMLDivElement
+): React.KeyboardEvent<HTMLDivElement> => {
+  let propagationStopped = false;
+  const legacyRecord = nativeEvent as unknown as Record<string, number>;
+  const legacyFields = Object.fromEntries(
+    LEGACY_KEYBOARD_EVENT_KEYS.map((key) => [key, legacyRecord[key] ?? 0])
+  );
+
+  return {
+    ...legacyFields,
+    altKey: nativeEvent.altKey,
+    bubbles: nativeEvent.bubbles,
+    cancelable: nativeEvent.cancelable,
+    code: nativeEvent.code,
+    ctrlKey: nativeEvent.ctrlKey,
+    currentTarget,
+    defaultPrevented: nativeEvent.defaultPrevented,
+    detail: nativeEvent.detail,
+    eventPhase: nativeEvent.eventPhase,
+    getModifierState: (key: string) => nativeEvent.getModifierState(key),
+    isDefaultPrevented: () => nativeEvent.defaultPrevented,
+    isPropagationStopped: () => propagationStopped,
+    isTrusted: nativeEvent.isTrusted,
+    key: nativeEvent.key,
+    locale: '',
+    location: nativeEvent.location,
+    metaKey: nativeEvent.metaKey,
+    nativeEvent,
+    persist: () => {},
+    preventDefault: () => {
+      // native-override: forward synthetic preventDefault to the native document keydown event
+      nativeEvent.preventDefault();
+    },
+    repeat: nativeEvent.repeat,
+    shiftKey: nativeEvent.shiftKey,
+    stopPropagation: () => {
+      propagationStopped = true;
+      nativeEvent.stopPropagation();
+    },
+    target: currentTarget,
+    timeStamp: nativeEvent.timeStamp,
+    type: nativeEvent.type,
+    view: nativeEvent.view as unknown as React.AbstractView,
+  } as unknown as React.KeyboardEvent<HTMLDivElement>;
+};
+
 const readEditableReadOnly = (
   editor: ReactRuntimeEditor,
   readOnlyProp: boolean
-) =>
-  readOnlyProp ||
-  editor.read.view.isReadOnly() ||
-  Boolean(getViewLensSession(editor)?.isBlocksReadOnly());
+) => readOnlyProp || editor.read.view.isBlocksReadOnly();
 
 const HistoryStepPane = ({ runtime }: { runtime: EditableDOMRuntime }) => {
   const register = useOptionalPliteRuntimeContext()?.registerHistoryStepPane;
@@ -434,6 +492,71 @@ export const EditableDOMRoot = (
     !readOnly &&
     guardedAttributes.contentEditable !== false &&
     guardedAttributes.contentEditable !== 'false';
+  const isDisabled =
+    guardedAttributes['aria-disabled'] === true ||
+    guardedAttributes['aria-disabled'] === 'true';
+
+  useEffect(() => {
+    if (!readOnly || isDisabled || !onKeyDown) return undefined;
+
+    const root = mountedRootRef.current;
+    const ownerDocument = root?.ownerDocument;
+
+    if (!root || !ownerDocument) return undefined;
+
+    const handleDocumentKeyDown = (nativeEvent: KeyboardEvent) => {
+      const currentRoot = mountedRootRef.current;
+
+      if (
+        !currentRoot ||
+        nativeEvent.defaultPrevented ||
+        isComposingKeyEvent(nativeEvent)
+      ) {
+        return;
+      }
+
+      const eventTarget = nativeEvent.target;
+
+      if (eventTarget instanceof Node && currentRoot.contains(eventTarget)) {
+        return;
+      }
+      if (
+        isDOMElement(eventTarget) &&
+        closestShadowAware(eventTarget, INTERACTIVE_KEYDOWN_TARGET_SELECTOR)
+      ) {
+        return;
+      }
+
+      const domSelection = getSelection(
+        ReactEditor.resolveDocumentOrShadowRoot(editor) ??
+          currentRoot.ownerDocument
+      );
+
+      if (
+        !domSelection ||
+        domSelection.rangeCount === 0 ||
+        !domSelection.anchorNode ||
+        !domSelection.focusNode ||
+        !ReactEditor.hasEditableTarget(editor, domSelection.anchorNode) ||
+        !ReactEditor.hasEditableTarget(editor, domSelection.focusNode)
+      ) {
+        return;
+      }
+
+      applyUserKeyDownHandler({
+        editor,
+        event: createReadOnlySyntheticKeyDownEvent(nativeEvent, currentRoot),
+        handler: onKeyDown,
+        suppressRepair: true,
+      });
+    };
+
+    ownerDocument.addEventListener('keydown', handleDocumentKeyDown);
+
+    return () => {
+      ownerDocument.removeEventListener('keydown', handleDocumentKeyDown);
+    };
+  }, [editor, isDisabled, onKeyDown, readOnly]);
 
   const wrappedChildren = blockEnv ? (
     <EditableBlockEnvContext value={blockEnv}>

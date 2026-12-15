@@ -43,6 +43,7 @@ import type {
 } from '../components/editable';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
+import { dropsNativeEdits } from './editing-kernel';
 import { applyUserKeyDownHandler } from './keyboard-input-strategy';
 import { findMountedEditableDOMRuntime } from './mounted-dom-runtimes';
 import { getEditorRuntimeOwner, toInternalRoot } from './runtime-editor-api';
@@ -804,6 +805,10 @@ export const guardForeignSurfaceEvents = <T extends object>(
                   handler: yielded.getOnKeyDown
                     ? yielded.getOnKeyDown()
                     : yielded.onKeyDown,
+                  suppressRepair: dropsNativeEdits(
+                    yielded.editor,
+                    yielded.editor.read.view.isReadOnly()
+                  ),
                 });
               });
               return undefined;
@@ -825,6 +830,10 @@ export const guardForeignSurfaceEvents = <T extends object>(
                   handler: yielded.getOnKeyDown
                     ? yielded.getOnKeyDown()
                     : yielded.onKeyDown,
+                  suppressRepair: dropsNativeEdits(
+                    yielded.editor,
+                    yielded.editor.read.view.isReadOnly()
+                  ),
                 });
               }
               return undefined;

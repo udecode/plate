@@ -511,6 +511,40 @@ const isPlainMergeObject = (
   return proto === Object.prototype || proto === null;
 };
 
+const mergeShortcutMap = (
+  baseShortcuts: Record<PropertyKey, unknown>,
+  overrideShortcuts: Record<PropertyKey, unknown>
+): Record<PropertyKey, unknown> => {
+  const result = { ...baseShortcuts };
+
+  for (const [name, srcEntry] of Object.entries(overrideShortcuts)) {
+    if (srcEntry === undefined) {
+      if (!(name in result)) result[name] = undefined;
+      continue;
+    }
+
+    const baseEntry = result[name];
+
+    if (!isPlainMergeObject(srcEntry) || !isPlainMergeObject(baseEntry)) {
+      result[name] = srcEntry;
+      continue;
+    }
+
+    const merged = mergeDefinedProperties(baseEntry, srcEntry);
+    const replacesExecutable =
+      (Object.hasOwn(srcEntry, 'handler') && srcEntry.handler !== undefined) ||
+      (Object.hasOwn(srcEntry, 'target') && srcEntry.target !== undefined);
+
+    if (replacesExecutable && !Object.hasOwn(srcEntry, 'readOnly')) {
+      delete merged.readOnly;
+    }
+
+    result[name] = merged;
+  }
+
+  return result;
+};
+
 const mergePluginLayer = (
   target: Record<PropertyKey, unknown>,
   source: Record<PropertyKey, unknown>,
@@ -546,6 +580,15 @@ const mergePluginLayer = (
     }
     if (topLevel && key === 'initialState') {
       result[key] = mergeDefinedProperties(objValue, srcValue);
+      continue;
+    }
+    if (
+      topLevel &&
+      key === 'shortcuts' &&
+      isPlainMergeObject(srcValue) &&
+      isPlainMergeObject(objValue)
+    ) {
+      result[key] = mergeShortcutMap(objValue, srcValue);
       continue;
     }
     if (

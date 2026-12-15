@@ -458,10 +458,12 @@ export const applyUserKeyDownHandler = ({
   editor,
   event,
   handler,
+  suppressRepair = false,
 }: {
   editor: ReactRuntimeEditor;
   event: ReactKeyboardEvent<HTMLDivElement>;
   handler?: EditableKeyDownHandler;
+  suppressRepair?: boolean;
 }): EditableKeyDownResult => {
   if (!handler) {
     return isKeyDownEventHandled(event) ? keyDownHandled() : keyDownUnhandled();
@@ -481,7 +483,9 @@ export const applyUserKeyDownHandler = ({
 
     return keyDownHandled(
       shouldTreatEventAsHandled === true
-        ? DEFAULT_MODEL_COMMAND_REPAIR
+        ? suppressRepair
+          ? undefined
+          : DEFAULT_MODEL_COMMAND_REPAIR
         : shouldTreatEventAsHandled
     );
   }
@@ -736,6 +740,19 @@ export const applyEditableKeyDown = ({
   }
 
   if (readOnly && ReactEditor.hasEditableTarget(editor, target)) {
+    if (!isComposingKeyEvent(event.nativeEvent)) {
+      const userKeyDownResult = applyUserKeyDownHandler({
+        editor,
+        event,
+        handler: onKeyDown,
+        suppressRepair: true,
+      });
+
+      if (userKeyDownResult.handled) {
+        return userKeyDownResult;
+      }
+    }
+
     const selection = readRuntimeSelection(editor);
     const readOnlyCommand = getEditableCommandFromKeyDown({
       event,
@@ -830,6 +847,7 @@ export const applyEditableKeyDown = ({
       editor,
       event,
       handler: onKeyDown,
+      suppressRepair: dropsNativeEdits(editor, readOnly),
     });
     if (userKeyDownResult.handled) {
       return userKeyDownResult;

@@ -207,7 +207,8 @@ export function pipeHandler<K extends DOMHandlerProp>(
         : event
     ) as DOMHandlerEvent<K>;
 
-    const readOnly = view.read.view.isReadOnly() || isAuthoredPreview(view);
+    const readOnly =
+      view.read.view.isBlocksReadOnly() || isAuthoredPreview(view);
     const includePropagation = handlerKey !== 'onKeyDown';
     let explicitlyUnhandled = false;
     const eventIsHandled = relevantPlugins.some((plugin) => {

@@ -588,20 +588,23 @@ type PluginSlots<C extends AnyBasePluginDefinition> = Omit<
 > &
   Nullable<ReactSlotFields<C>>;
 
-export type Shortcut = Omit<EditorShortcut, 'handler' | 'target'> &
-  (
-    | {
-        handler: (context: {
-          editor: Editor;
-          event: KeyboardEvent;
-        }) => boolean | void;
-        target?: never;
-      }
-    | {
-        handler?: never;
-        target?: 'api' | 'update';
-      }
-  );
+export type Shortcut =
+  | (Omit<EditorShortcut, 'handler' | 'target'> & {
+      handler: (context: {
+        editor: Editor;
+        event: KeyboardEvent;
+      }) => boolean | void;
+      target?: never;
+    })
+  | (Omit<EditorShortcut, 'handler' | 'target'> & {
+      handler?: never;
+      target?: 'api';
+    })
+  | (Omit<EditorShortcut, 'handler' | 'readOnly' | 'target'> & {
+      handler?: never;
+      readOnly?: false;
+      target: 'update';
+    });
 
 export type Shortcuts = Record<string, Shortcut | null | undefined>;
 
