@@ -1413,7 +1413,7 @@ const liveBlockDefinition = defineRegistry(liveBlockCatalog, {
         {props.label ? (
           <span className="text-xs text-muted-foreground">{props.label}</span>
         ) : null}
-        <div className="flex flex-wrap items-baseline gap-x-1.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:flex-col @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-end @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:leading-tight">
+        <div className="flex flex-col gap-0.5 @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:items-end @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:leading-tight">
           <span className="text-xl font-semibold tracking-tight tabular-nums @max-[480px]/live-block:group-data-[compact-cards=true]/tier-grid:text-base">
             {props.value}
           </span>
@@ -1856,7 +1856,10 @@ export function LiveBlockElement(
             <div className="min-w-0 truncate text-sm font-semibold">
               {title}
             </div>
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div
+              className="flex shrink-0 items-center gap-0.5"
+              data-slot="live-block-header-actions"
+            >
               {hasWhatIf ? (
                 <Button
                   className="extend-touch-target h-9 gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 text-xs text-amber-700 hover:bg-amber-500/20 md:h-6 md:px-2 dark:text-amber-300"

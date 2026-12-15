@@ -300,7 +300,7 @@ const renderStaticNode = (
           {typeof props.label === 'string' && props.label ? (
             <span className="text-xs text-muted-foreground">{props.label}</span>
           ) : null}
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex flex-col gap-0.5">
             <span className="text-xl font-semibold tabular-nums">
               {asText(props.value)}
             </span>
@@ -808,7 +808,10 @@ export function LiveBlockStatic(
                     </div>
                   ) : null}
                 </div>
-                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <span
+                  className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+                  data-slot="live-block-header-actions"
+                >
                   {stateMode === 'local' ? 'Personal' : 'Collaborative'}
                 </span>
               </div>

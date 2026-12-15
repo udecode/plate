@@ -473,9 +473,22 @@ export function lintDeckSlideReadability(
     return issues;
   }
 
-  const lines = slide.document.children
+  // Columns render each child block as its own line, so audit the leaves
+  // rather than one concatenated column-group string.
+  const leafBlocks = (node: DeckJsonNode): DeckJsonNode[] =>
+    (node.type === 'columnGroup' || node.type === 'column') && node.children
+      ? node.children.flatMap(leafBlocks)
+      : [node];
+  const blocks = slide.document.children.flatMap(leafBlocks);
+  const lines = blocks
     .map((node) => extractDeckNodeText(node).trim())
     .filter((line) => line.length > 0);
+  const pointCount = blocks.filter(
+    (node) =>
+      node.type !== 'heading' &&
+      !/^h[1-6]$/i.test(node.type ?? '') &&
+      extractDeckNodeText(node).trim().length > 0
+  ).length;
   const fullText = lines.join('\n');
 
   const placeholderMatch = DECK_PLACEHOLDER_RE.exec(fullText);
@@ -504,12 +517,12 @@ export function lintDeckSlideReadability(
 
   const bodyLines = lines.filter((line) => line !== slide.title);
 
-  if (bodyLines.length > DECK_SLIDE_MAX_BULLETS) {
+  if (pointCount > DECK_SLIDE_MAX_BULLETS) {
     issues.push({
       code: 'dense-bullets',
       fix: `Keep to ${DECK_SLIDE_MAX_BULLETS} points or split across two slides.`,
       level: 'warning',
-      message: `Slide has ${bodyLines.length} body points (recommended max ${DECK_SLIDE_MAX_BULLETS}).`,
+      message: `Slide has ${pointCount} body points (recommended max ${DECK_SLIDE_MAX_BULLETS}).`,
       slideIndex,
     });
   }

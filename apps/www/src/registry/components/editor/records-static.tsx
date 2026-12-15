@@ -303,6 +303,7 @@ export function RecordsChartSvg({
     .filter((entry) => !isFormulaError(entry.bucket.value));
   const hasActive = activeIndex !== undefined && activeIndex !== null;
   const interactive = onSelectIndex !== undefined;
+  const primarySeriesColor = `var(--records-chart-accent, ${RECORDS_CHART_PALETTE[0]})`;
   const markProps = (index: number, text: string) => ({
     'aria-label': text,
     className: cn(
@@ -534,7 +535,7 @@ export function RecordsChartSvg({
                   : entry.bucket.label}
               </text>
               <rect
-                fill={RECORDS_CHART_PALETTE[0]}
+                fill={primarySeriesColor}
                 height={barH}
                 rx={3}
                 width={Math.max(1, coord(Math.abs(valueX - zeroX)))}
@@ -631,7 +632,7 @@ export function RecordsChartSvg({
               points={entries
                 .map((entry, i) => `${xOf(i)},${coord(yOf(entry.scaled))}`)
                 .join(' ')}
-              stroke={RECORDS_CHART_PALETTE[0]}
+              stroke={primarySeriesColor}
               strokeLinejoin="round"
               strokeWidth={2.5}
             />
@@ -640,7 +641,7 @@ export function RecordsChartSvg({
                 key={entry.bucket.key}
                 cx={xOf(i)}
                 cy={coord(yOf(entry.scaled))}
-                fill={RECORDS_CHART_PALETTE[0]}
+                fill={primarySeriesColor}
                 r={activeIndex === entry.index ? 6 : 4}
                 stroke="var(--background, #fff)"
                 strokeWidth={1.5}
@@ -661,9 +662,7 @@ export function RecordsChartSvg({
             return (
               <React.Fragment key={entry.bucket.key}>
                 <rect
-                  fill={
-                    isHighlightedBar ? RECORDS_CHART_PALETTE[0] : 'currentColor'
-                  }
+                  fill={isHighlightedBar ? primarySeriesColor : 'currentColor'}
                   fillOpacity={isHighlightedBar ? 1 : 0.16}
                   height={Math.max(1, coord(Math.abs(valueY - zeroY)))}
                   rx={3}

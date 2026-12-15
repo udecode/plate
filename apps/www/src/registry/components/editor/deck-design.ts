@@ -505,6 +505,18 @@ function parseHexRgb(hex: string): readonly [number, number, number] {
   ];
 }
 
+function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const [rA, gA, bA] = parseHexRgb(hexA);
+  const [rB, gB, bB] = parseHexRgb(hexB);
+  const t = Math.max(0, Math.min(1, weightB));
+  const mix = (a: number, b: number) =>
+    Math.round(a + (b - a) * t)
+      .toString(16)
+      .padStart(2, '0');
+
+  return `#${mix(rA, rB)}${mix(gA, gB)}${mix(bA, bB)}`;
+}
+
 /** WCAG 2.1 relative luminance (`0` black to `1` white) for a hex color. */
 export function getRelativeLuminance(hex: string): number {
   const [r, g, b] = parseHexRgb(hex).map((channel) => {
@@ -947,24 +959,29 @@ export function resolveDeckDesignTokensFromRecord(
     accent: merged.accent ?? base.accent,
     background,
     bodySizePx: merged.bodySizePx ?? base.bodySizePx,
-    border: merged.bg ? (dark ? '#262626' : '#e5e7eb') : base.border,
+    border: merged.bg
+      ? mixHex(background, foreground, dark ? 0.18 : 0.14)
+      : base.border,
     codeBackground: merged.bg
-      ? dark
-        ? '#171717'
-        : '#f4f4f5'
+      ? mixHex(background, foreground, dark ? 0.09 : 0.05)
       : base.codeBackground,
     fontFamily: merged.bodyFont ?? base.fontFamily,
     foreground,
     headingFontFamily: merged.displayFont ?? base.headingFontFamily,
     heroSizePx: merged.heroSizePx ?? base.heroSizePx,
-    muted: merged.bg ? (dark ? '#1c1c1e' : '#f4f4f5') : base.muted,
-    mutedForeground: merged.text
-      ? dark
-        ? '#a3a3a3'
-        : '#52525b'
-      : base.mutedForeground,
+    muted: merged.bg
+      ? mixHex(background, foreground, dark ? 0.09 : 0.04)
+      : base.muted,
+    mutedForeground:
+      merged.text || merged.bg
+        ? mixHex(foreground, background, 0.38)
+        : base.mutedForeground,
     radiusPx: merged.radiusPx ?? base.radiusPx,
-    surface: merged.bg ? (dark ? '#141414' : '#f8fafc') : base.surface,
+    surface: merged.bg
+      ? dark
+        ? mixHex(background, '#ffffff', 0.05)
+        : mixHex(background, '#ffffff', 0.65)
+      : base.surface,
   };
 }
 

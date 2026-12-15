@@ -13,6 +13,7 @@ import {
   GlobeIcon,
   MapPinIcon,
   MessageSquare,
+  MoreHorizontal,
   PaletteIcon,
   PenTool,
   PencilIcon,
@@ -44,6 +45,16 @@ import { useEditorSelector, useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   Select,
   SelectContent,
@@ -740,7 +751,7 @@ function DeckDesignPanel({
                 aria-label={`Apply ${preset.label} theme`}
                 aria-pressed={selected}
                 className={cn(
-                  'group flex flex-col overflow-hidden rounded-md border text-left transition-all',
+                  'group flex flex-col overflow-hidden rounded-md border text-left transition-colors',
                   selected
                     ? 'border-foreground ring-2 ring-foreground/20'
                     : 'border-border hover:border-foreground/40'
@@ -878,9 +889,7 @@ function DeckDesignPanel({
       </div>
 
       <div className="space-y-1.5">
-        <span className="font-medium text-muted-foreground">
-          Emphasis & photo text
-        </span>
+        <span className="font-medium text-muted-foreground">Accent style</span>
         <div className="grid grid-cols-3 gap-1" role="group">
           {DECK_ACCENT_STYLES.map((style) => (
             <button
@@ -901,6 +910,10 @@ function DeckDesignPanel({
             </button>
           ))}
         </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <span className="font-medium text-muted-foreground">Photo text</span>
         <div className="grid grid-cols-4 gap-1" role="group">
           {DECK_PHOTO_TEXT_STYLES.map((style) => (
             <button
@@ -1297,23 +1310,29 @@ function DeckThumbnailItem({
   return (
     <div
       className={cn(
-        'group relative w-28 shrink-0 rounded-lg border bg-background p-1.5 transition-colors md:w-auto',
-        isActive
-          ? 'border-primary ring-2 ring-primary/20'
-          : 'border-border hover:border-foreground/30'
+        'group relative w-36 shrink-0 rounded-lg p-1.5 transition-colors md:w-auto',
+        isActive ? 'bg-muted/80' : 'hover:bg-muted/50'
       )}
       data-active={isActive ? 'true' : 'false'}
       data-slot="deck-thumbnail-item"
     >
       <button
         aria-current={isActive ? 'true' : undefined}
-        className="block w-full text-left"
+        className="block w-full rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
         onClick={() => onSelect(slide.id)}
         type="button"
       >
         <div
-          className="mx-auto max-h-36 w-full overflow-hidden rounded border bg-muted/40"
-          style={{ aspectRatio: `${thumbStage.width} / ${thumbStage.height}` }}
+          className={cn(
+            'mx-auto max-h-36 w-full overflow-hidden rounded-md border transition-colors',
+            isActive
+              ? 'border-primary ring-2 ring-primary/25'
+              : 'border-border group-hover:border-foreground/30'
+          )}
+          style={{
+            aspectRatio: `${thumbStage.width} / ${thumbStage.height}`,
+            backgroundColor: theme.background,
+          }}
         >
           <DeckSlideCanvas
             accentStyle={design.accentStyle}
@@ -1328,9 +1347,13 @@ function DeckThumbnailItem({
             slide={slide}
             theme={theme}
             {...slideClassNames}
+            slideClassName={cn(
+              'rounded-none! border-0 shadow-none',
+              slideClassNames.slideClassName
+            )}
           />
         </div>
-        <div className="mt-1.5 flex items-center justify-between gap-1 overflow-hidden text-xs">
+        <div className="mt-1.5 flex items-center justify-between gap-1 overflow-hidden px-0.5 text-xs">
           <span className="min-w-0 flex-1 overflow-hidden">
             {isActive && slide.kind === 'document' ? (
               <DeckActiveThumbnailTitle editor={editor} slide={slide} />
@@ -1345,7 +1368,7 @@ function DeckThumbnailItem({
       </button>
 
       {pinCount > 0 && (
-        <span className="absolute top-2.5 right-2.5 flex size-5 items-center justify-center rounded-full bg-rose-600 font-mono text-xs font-semibold text-white">
+        <span className="pointer-events-none absolute top-3 left-3 z-10 flex size-5 items-center justify-center rounded-full bg-rose-600 font-mono text-xs font-semibold text-white shadow-sm">
           {pinCount}
         </span>
       )}
@@ -1353,13 +1376,16 @@ function DeckThumbnailItem({
       {slide.kind === 'document' && (
         <div
           className={cn(
-            'mt-1 flex items-center justify-end gap-0.5 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(pointer:coarse)]:opacity-100',
-            isActive ? 'opacity-100' : 'opacity-0'
+            'absolute top-2.5 right-2.5 z-10 flex items-center gap-0.5 rounded-full border bg-background/95 p-0.5 shadow-sm backdrop-blur-sm transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 motion-reduce:transition-none',
+            isActive
+              ? 'pointer-events-none opacity-0 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:opacity-100'
+              : 'pointer-events-none opacity-0'
           )}
+          data-slot="deck-thumbnail-actions"
         >
           <button
             aria-label={`Move slide ${slide.slideNumber} up`}
-            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            className="extend-touch-target rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
             disabled={index === 0}
             onClick={() => onMove(index, index - 1)}
             type="button"
@@ -1368,7 +1394,7 @@ function DeckThumbnailItem({
           </button>
           <button
             aria-label={`Move slide ${slide.slideNumber} down`}
-            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+            className="extend-touch-target rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
             disabled={index >= totalSlides - 1}
             onClick={() => onMove(index, index + 1)}
             type="button"
@@ -1377,7 +1403,7 @@ function DeckThumbnailItem({
           </button>
           <button
             aria-label={`Duplicate slide ${slide.slideNumber}`}
-            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="extend-touch-target rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             onClick={() => onDuplicate(slide)}
             type="button"
           >
@@ -1385,7 +1411,7 @@ function DeckThumbnailItem({
           </button>
           <button
             aria-label={`Delete slide ${slide.slideNumber}`}
-            className="extend-touch-target rounded p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
+            className="extend-touch-target rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-destructive disabled:opacity-40"
             disabled={totalSlides <= 1}
             onClick={() => onDelete(slide, totalSlides)}
             type="button"
@@ -1735,7 +1761,7 @@ function DeckWorkbenchInner({
       data-view={view}
     >
       <div
-        className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b bg-background px-3 py-1.5 md:flex-nowrap"
+        className="flex items-center justify-between gap-2 border-b bg-background px-3 py-1.5"
         data-slot="deck-workbench-header"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -1785,7 +1811,7 @@ function DeckWorkbenchInner({
           )}
 
           {view === 'slides' && (
-            <div className="inline-flex shrink-0 rounded-md border bg-muted/50 p-0.5 text-xs">
+            <div className="inline-flex shrink-0 rounded-md border bg-muted/50 p-0.5 text-xs max-md:hidden">
               <button
                 aria-pressed={stageMode === 'edit'}
                 className={cn(
@@ -1850,7 +1876,7 @@ function DeckWorkbenchInner({
             <>
               <Button
                 aria-pressed={drawer === 'design'}
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs max-md:hidden"
                 data-slot="deck-drawer-design-trigger"
                 data-state={drawer === 'design' ? 'on' : 'off'}
                 onClick={() =>
@@ -1865,7 +1891,7 @@ function DeckWorkbenchInner({
               </Button>
               <Button
                 aria-pressed={drawer === 'agent'}
-                className="extend-touch-target h-7 gap-1 px-2 text-xs"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs max-md:hidden"
                 data-slot="deck-drawer-agent-trigger"
                 data-state={drawer === 'agent' ? 'on' : 'off'}
                 onClick={() =>
@@ -1881,7 +1907,7 @@ function DeckWorkbenchInner({
             </>
           )}
           <Button
-            className="extend-touch-target h-7 gap-1 px-2 text-xs"
+            className="extend-touch-target h-7 gap-1 px-2 text-xs max-md:hidden"
             data-slot="deck-presenter-console-trigger"
             onClick={() => setPresentState({ open: true, showNotes: true })}
             size="sm"
@@ -1892,6 +1918,78 @@ function DeckWorkbenchInner({
             <StickyNote className="size-3.5" />
             Notes
           </Button>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                aria-label="More slide actions"
+                className="extend-touch-target md:hidden"
+                data-slot="deck-workbench-more"
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+              >
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48 text-xs">
+              {view === 'slides' && (
+                <>
+                  <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                    Stage mode
+                  </DropdownMenuLabel>
+                  <DropdownMenuRadioGroup
+                    onValueChange={(next) => {
+                      if (
+                        next === 'edit' ||
+                        next === 'comment' ||
+                        next === 'ink'
+                      ) {
+                        switchStageMode(next);
+                      }
+                    }}
+                    value={stageMode}
+                  >
+                    <DropdownMenuRadioItem value="edit">
+                      <PencilIcon className="size-3.5" />
+                      Edit
+                    </DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="comment">
+                      <MessageSquare className="size-3.5" />
+                      Comment
+                      {unsentPins.length > 0 && (
+                        <span className="ml-auto rounded-full bg-rose-600 px-1.5 font-mono text-xs text-white tabular-nums">
+                          {unsentPins.length}
+                        </span>
+                      )}
+                    </DropdownMenuRadioItem>
+                    {hasInkPlugin && (
+                      <DropdownMenuRadioItem value="ink">
+                        <PenTool className="size-3.5" />
+                        Ink
+                      </DropdownMenuRadioItem>
+                    )}
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setDrawer('design')}>
+                    <PaletteIcon className="size-3.5" />
+                    Design
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setDrawer('agent')}>
+                    <PlateAiIcon className="size-3.5" />
+                    Slide Agent
+                  </DropdownMenuItem>
+                </>
+              )}
+              <DropdownMenuItem
+                onSelect={() =>
+                  setPresentState({ open: true, showNotes: true })
+                }
+              >
+                <StickyNote className="size-3.5" />
+                Present with notes
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             className="extend-touch-target h-7 gap-1 px-2.5 text-xs"
             data-slot="deck-workbench-present"
@@ -1906,7 +2004,15 @@ function DeckWorkbenchInner({
       </div>
 
       {view === 'document' && children ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div
+          className="flex min-h-0 flex-1 flex-col overflow-hidden [&_mark]:rounded-[0.18em] [&_mark]:[background-color:color-mix(in_oklab,var(--deck-accent,#e11d48)_18%,transparent)]! [&_mark]:px-[0.18em] [&_mark]:text-foreground!"
+          style={
+            {
+              '--deck-accent': resolvedTokens.accent,
+              '--records-chart-accent': resolvedTokens.accent,
+            } as React.CSSProperties
+          }
+        >
           {children}
         </div>
       ) : (
@@ -1980,6 +2086,55 @@ function DeckWorkbenchInner({
       />
     </div>
   );
+}
+
+function extractMobileSlideLines(slide: DeckSlide): readonly string[] {
+  const lines: string[] = [];
+  const push = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (trimmed === slide.title.trim()) return;
+    if (!lines.includes(trimmed)) lines.push(trimmed);
+  };
+
+  const walk = (nodes: readonly DeckJsonNode[]) => {
+    for (const node of nodes) {
+      const type = typeof node.type === 'string' ? node.type : '';
+      if (type === 'details') continue;
+      if (type === 'columnGroup' || type === 'column') {
+        if (Array.isArray(node.children)) walk(node.children);
+        continue;
+      }
+      if (type === 'liveBlock') {
+        const { spec } = node as {
+          spec?: { elements?: Record<string, unknown> };
+        };
+        const elements = spec?.elements;
+        if (elements && typeof elements === 'object') {
+          for (const el of Object.values(elements)) {
+            if (!el || typeof el !== 'object') continue;
+            const entry = el as {
+              props?: { caption?: string; label?: string; value?: string };
+              type?: string;
+            };
+            if (entry.type === 'Metric' && entry.props?.value) {
+              push(
+                `${entry.props.label ? `${entry.props.label}: ` : ''}${entry.props.value}${entry.props.caption ? ` (${entry.props.caption})` : ''}`
+              );
+            }
+          }
+        }
+        continue;
+      }
+      push(extractDeckNodeText(node));
+    }
+  };
+
+  if (slide.kind === 'document') {
+    walk(slide.document.children);
+  }
+
+  return lines.slice(0, 6);
 }
 
 function DeckSlidesWorkspace({
@@ -2302,10 +2457,10 @@ function DeckSlidesWorkspace({
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/40 md:flex-row dark:bg-zinc-950/90">
       <aside
         aria-label="Slide thumbnails"
-        className="order-2 flex shrink-0 items-stretch border-t bg-background md:order-none md:w-48 md:flex-col md:border-t-0 md:border-r lg:w-52"
+        className="relative order-2 flex shrink-0 items-stretch border-t bg-background md:order-none md:w-44 md:flex-col md:border-t-0 md:border-r lg:w-48"
         data-slot="deck-thumbnail-rail"
       >
-        <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto overscroll-contain px-3 py-2 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:p-2.5">
+        <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto overscroll-contain py-2 pr-8 pl-2 md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto md:p-2">
           {deck.slides.map((slide, idx) => (
             <DeckThumbnailItem
               design={effectiveDesign}
@@ -2326,9 +2481,23 @@ function DeckSlidesWorkspace({
               totalSlides={deck.slides.length}
             />
           ))}
+          <button
+            className="flex w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed text-xs font-medium text-muted-foreground transition-[color,border-color,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:border-foreground/40 hover:text-foreground active:scale-[0.97] md:hidden"
+            data-slot="deck-add-slide-inline"
+            onClick={() => insertDeckSlideAfter(editor, activeSlide, options)}
+            type="button"
+          >
+            <Plus className="size-4" />
+            New slide
+          </button>
         </div>
 
-        <div className="flex shrink-0 items-center border-l p-2 md:border-t md:border-l-0">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-10 bg-linear-to-l from-background via-background/75 to-transparent md:hidden"
+        />
+
+        <div className="flex shrink-0 items-center p-2 max-md:hidden md:border-t">
           <Button
             className="extend-touch-target h-7 gap-1 text-xs md:w-full"
             data-slot="deck-add-slide"
@@ -2344,7 +2513,7 @@ function DeckSlidesWorkspace({
       </aside>
 
       <main
-        className="relative order-1 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-3 md:order-none md:p-6"
+        className="relative order-1 flex min-h-0 min-w-0 flex-1 flex-col items-center justify-start overflow-x-hidden overflow-y-auto overscroll-contain px-2.5 pt-3 pb-2 md:order-none md:justify-center md:overflow-hidden md:p-4"
         data-agent-active={agentBusy ? 'true' : 'false'}
         data-slot="deck-workbench-stage"
       >
@@ -2414,10 +2583,22 @@ function DeckSlidesWorkspace({
 
         <div
           className={cn(
-            'relative min-h-0 w-full flex-1 rounded-xl transition-shadow',
+            'relative aspect-(--deck-stage-ratio) min-h-0 w-full shrink-0 rounded-xl transition-shadow max-md:max-h-[62dvh] md:max-h-[calc(100%-2.75rem)]',
             agentBusy &&
               'shadow-[0_0_32px_rgba(245,158,11,0.18)] ring-2 ring-amber-500/50'
           )}
+          data-slot="deck-workbench-canvas"
+          style={
+            {
+              '--deck-stage-ratio': (() => {
+                const ratioSize =
+                  options?.defaultStageSize ??
+                  resolveDeckStageSize(effectiveDesign.aspectRatio);
+
+                return `${ratioSize.width} / ${ratioSize.height}`;
+              })(),
+            } as React.CSSProperties
+          }
         >
           {activeSlide ? (
             <DeckSlideCanvas
@@ -2511,7 +2692,7 @@ function DeckSlidesWorkspace({
           )}
         </div>
 
-        <div className="mt-3 flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+        <div className="mt-2 flex shrink-0 items-center gap-2 text-xs text-muted-foreground md:mt-3">
           <Button
             aria-label="Previous slide"
             className="extend-touch-target"
@@ -2561,6 +2742,95 @@ function DeckSlidesWorkspace({
             PDF
           </Button>
         </div>
+
+        {activeSlide &&
+          (() => {
+            const mobileLines = extractMobileSlideLines(activeSlide);
+
+            return (
+              <section
+                aria-label={`Slide ${activeIndex + 1} details`}
+                className="mt-1 flex min-h-0 w-full flex-1 flex-col gap-2.5 rounded-xl border bg-background p-3 text-xs shadow-xs md:hidden"
+                data-slot="deck-mobile-slide-card"
+              >
+                <div className="min-w-0 shrink-0">
+                  <div className="font-mono text-xs text-muted-foreground tabular-nums">
+                    Slide {activeIndex + 1} of {deck.slides.length} ·{' '}
+                    {activeSlide.kind === 'frame' ? 'Board frame' : 'Document'}
+                  </div>
+                  <div className="truncate text-sm font-semibold">
+                    {activeSlide.title}
+                  </div>
+                </div>
+                {mobileLines.length > 0 && (
+                  <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain text-[13px] leading-snug text-foreground/90">
+                    {mobileLines.map((line, idx) => (
+                      <li className="flex items-start gap-2" key={line}>
+                        {idx > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="mt-1.5 size-1.5 shrink-0 rounded-full bg-foreground/40"
+                          />
+                        )}
+                        <span className="min-w-0 text-pretty">{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex shrink-0 flex-col gap-1 rounded-lg bg-muted/60 px-2.5 py-2">
+                  <div className="flex items-center gap-1 font-medium text-muted-foreground">
+                    <StickyNote className="size-3.5" />
+                    Speaker notes
+                  </div>
+                  <p className="line-clamp-3 text-pretty text-foreground/85">
+                    {activeSlide.notesText.trim() ||
+                      'No notes yet. Add a few talking points for this slide.'}
+                  </p>
+                </div>
+                <div className="mt-auto flex shrink-0 gap-1.5 border-t pt-2.5 *:flex-1">
+                  <Button
+                    className="h-8 gap-1 text-xs"
+                    aria-label="Open slide design"
+                    onClick={() => setDrawer('design')}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <PaletteIcon className="size-3.5" />
+                    Design
+                  </Button>
+                  <Button
+                    className="h-8 gap-1 text-xs"
+                    aria-label="Open Slide Agent"
+                    onClick={() => setDrawer('agent')}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    <PlateAiIcon className="size-3.5" />
+                    Agent
+                  </Button>
+                  {!activeSlide.notesText.trim() &&
+                    activeSlide.kind === 'document' && (
+                      <Button
+                        className="h-8 gap-1 text-xs"
+                        aria-label="Draft speaker notes"
+                        disabled={agentBusy}
+                        onClick={() => {
+                          void runSlideAgent('Add speaker notes');
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <Plus className="size-3.5" />
+                        Notes
+                      </Button>
+                    )}
+                </div>
+              </section>
+            );
+          })()}
       </main>
 
       {drawer && (
@@ -2680,120 +2950,274 @@ function DeckSlidesWorkspace({
               </div>
             )}
 
-            {drawer === 'agent' && (
-              <div
-                className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
-                data-slot="deck-agent-panel"
-              >
-                <div className="flex items-center justify-between border-b pb-2.5">
-                  <div className="flex items-center gap-1.5 font-semibold">
-                    <PlateAiIcon className="size-3.5" />
-                    <span>
-                      Slide Agent
-                      {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}
-                    </span>
-                  </div>
-                  <Button
-                    aria-label="Close agent panel"
-                    className="extend-touch-target"
-                    onClick={() => setDrawer(null)}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <X className="size-3.5" />
-                  </Button>
-                </div>
+            {drawer === 'agent' &&
+              (() => {
+                const contrastRatio = getContrastRatio(
+                  resolvedTokens.foreground,
+                  resolvedTokens.background
+                );
+                const contrastPass = contrastRatio >= 4.5;
+                const contrastBadge =
+                  contrastRatio >= 7
+                    ? `${contrastRatio.toFixed(1)}:1 AAA`
+                    : contrastPass
+                      ? `${contrastRatio.toFixed(1)}:1 AA`
+                      : `${contrastRatio.toFixed(1)}:1 Low`;
+                const hasNotes = Boolean(activeSlide?.notesText.trim());
+                const hasLengthIssue = readabilityIssues.some(
+                  (i) => i.code === 'long-line' || i.code === 'too-many-bullets'
+                );
+                const isBoardSlide = activeSlide?.kind === 'frame';
+                const activeRatio = effectiveDesign.aspectRatio ?? '16:9';
 
-                {readabilityIssues.length > 0 ? (
+                return (
                   <div
-                    className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
-                    data-slot="deck-readability-issues"
+                    className="flex h-full flex-col gap-3 overflow-y-auto overscroll-contain p-3.5 text-xs"
+                    data-slot="deck-agent-panel"
                   >
-                    {readabilityIssues.map((issue) => (
-                      <div
-                        className="space-y-0.5"
-                        data-issue-code={issue.code}
-                        data-issue-level={issue.level}
-                        key={`${issue.code}-${issue.message}`}
-                      >
-                        <div className="font-medium">{issue.message}</div>
-                        {issue.fix && (
-                          <div className="text-xs opacity-80">{issue.fix}</div>
-                        )}
+                    <div className="flex items-center justify-between border-b pb-2.5">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <PlateAiIcon className="size-3.5" />
+                        <span>
+                          Slide Agent
+                          {activeSlide ? ` · Slide ${activeIndex + 1}` : ''}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-muted-foreground">
-                    {hasAiHandler
-                      ? `Slide ${activeIndex + 1} passes layout and readability checks. Pick a quick action or describe the change you want.`
-                      : `Slide ${activeIndex + 1} passes layout and readability checks. Run a local quick fix below.`}
-                  </p>
-                )}
+                      <Button
+                        aria-label="Close agent panel"
+                        className="extend-touch-target"
+                        onClick={() => setDrawer(null)}
+                        size="icon-sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {[
-                    ...(hasAiHandler
-                      ? ['Tighten to 3 short bullets', 'Convert to KPI metrics']
-                      : ['Tighten long lines']),
-                    'Add speaker notes',
-                    ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
-                  ].map((quickPrompt) => (
-                    <button
-                      className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
-                      disabled={agentBusy}
-                      key={quickPrompt}
-                      onClick={() => {
-                        void runSlideAgent(quickPrompt);
+                    {readabilityIssues.length > 0 && (
+                      <div
+                        className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+                        data-slot="deck-readability-issues"
+                      >
+                        {readabilityIssues.map((issue) => (
+                          <div
+                            className="space-y-0.5"
+                            data-issue-code={issue.code}
+                            data-issue-level={issue.level}
+                            key={`${issue.code}-${issue.message}`}
+                          >
+                            <div className="font-medium">{issue.message}</div>
+                            {issue.fix && (
+                              <div className="text-xs opacity-80">
+                                {issue.fix}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5" data-slot="deck-agent-checks">
+                      <div className="font-medium text-muted-foreground">
+                        Slide checks
+                      </div>
+                      <div className="divide-y rounded-lg border bg-background">
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                          <div className="min-w-0">
+                            <div className="font-medium">Scanability</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {isBoardSlide
+                                ? 'Visual whiteboard frame'
+                                : hasLengthIssue
+                                  ? 'Lines exceed 3-second budget'
+                                  : 'All lines concise and scannable'}
+                            </div>
+                          </div>
+                          {!isBoardSlide && hasLengthIssue ? (
+                            <Button
+                              className="h-6 shrink-0 px-2 text-xs"
+                              disabled={agentBusy}
+                              onClick={() => {
+                                void runSlideAgent('Tighten long lines');
+                              }}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Tighten
+                            </Button>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                              Pass
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                          <div className="min-w-0">
+                            <div className="font-medium">Contrast</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              Theme text vs slide surface
+                            </div>
+                          </div>
+                          {contrastPass ? (
+                            <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
+                              {contrastBadge}
+                            </span>
+                          ) : (
+                            <Button
+                              className="h-6 shrink-0 px-2 text-xs"
+                              onClick={() => setDrawer('design')}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Fix
+                            </Button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                          <div className="min-w-0">
+                            <div className="font-medium">Speaker notes</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {hasNotes
+                                ? activeSlide?.notesText.trim()
+                                : 'No talking points yet'}
+                            </div>
+                          </div>
+                          {hasNotes ? (
+                            <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                              Ready
+                            </span>
+                          ) : !isBoardSlide ? (
+                            <Button
+                              className="h-6 shrink-0 px-2 text-xs"
+                              disabled={agentBusy}
+                              onClick={() => {
+                                void runSlideAgent('Add speaker notes');
+                              }}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Add
+                            </Button>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+                              Optional
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-2">
+                          <div className="min-w-0">
+                            <div className="font-medium">Canvas fit</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {overflowPx > 0
+                                ? `Overflows ${activeRatio} by +${overflowPx}px`
+                                : autoFitScale < 1
+                                  ? `Auto-scaled to ${Math.round(autoFitScale * 100)}%`
+                                  : `Fits ${activeRatio} frame cleanly`}
+                            </div>
+                          </div>
+                          {overflowPx > 0 && !isBoardSlide ? (
+                            <Button
+                              className="h-6 shrink-0 px-2 text-xs"
+                              disabled={agentBusy}
+                              onClick={() => {
+                                void runSlideAgent('Fix vertical overflow');
+                              }}
+                              size="sm"
+                              type="button"
+                              variant="outline"
+                            >
+                              Split
+                            </Button>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 font-mono text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
+                              {activeRatio}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="font-medium text-muted-foreground">
+                        Quick actions
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          ...(hasAiHandler
+                            ? [
+                                'Tighten to 3 short bullets',
+                                'Convert to KPI metrics',
+                              ]
+                            : ['Tighten long lines']),
+                          'Add speaker notes',
+                          ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
+                        ].map((quickPrompt) => (
+                          <button
+                            className="rounded-full border px-2.5 py-1 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                            disabled={agentBusy}
+                            key={quickPrompt}
+                            onClick={() => {
+                              void runSlideAgent(quickPrompt);
+                            }}
+                            type="button"
+                          >
+                            {quickPrompt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <form
+                      className="mt-auto flex flex-col gap-2 border-t pt-3"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const text = agentPrompt.trim();
+
+                        if (!text) return;
+                        setAgentPrompt('');
+                        void runSlideAgent(text);
                       }}
-                      type="button"
                     >
-                      {quickPrompt}
-                    </button>
-                  ))}
-                </div>
-
-                {hasAiHandler ? (
-                  <form
-                    className="mt-auto flex flex-col gap-2"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      const text = agentPrompt.trim();
-
-                      if (!text) return;
-                      setAgentPrompt('');
-                      void runSlideAgent(text);
-                    }}
-                  >
-                    <Textarea
-                      aria-label="Ask Slide Agent"
-                      className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
-                      onChange={(event) => setAgentPrompt(event.target.value)}
-                      placeholder="Make this headline punchier or split into two columns..."
-                      value={agentPrompt}
-                    />
-                    <Button
-                      className="w-full gap-1.5 text-xs"
-                      disabled={!agentPrompt.trim() || agentBusy}
-                      size="sm"
-                      type="submit"
-                    >
-                      <SendIcon className="size-3.5" />
-                      Run on slide
-                    </Button>
-                  </form>
-                ) : (
-                  <p
-                    className="mt-auto rounded-md border bg-muted/40 px-2.5 py-2 text-muted-foreground"
-                    data-slot="deck-agent-offline-note"
-                  >
-                    Connect <code>onRequestSlideAi</code> to enable custom slide
-                    prompts.
-                  </p>
-                )}
-              </div>
-            )}
+                      <Textarea
+                        aria-label="Ask Slide Agent"
+                        className="min-h-18 resize-none px-2.5 py-2 text-base shadow-none md:text-xs"
+                        onChange={(event) => setAgentPrompt(event.target.value)}
+                        placeholder={
+                          hasAiHandler
+                            ? 'Make this headline punchier or split into two columns...'
+                            : 'Try "tighten lines", "add speaker notes", or "split slide"...'
+                        }
+                        value={agentPrompt}
+                      />
+                      <Button
+                        className="w-full gap-1.5 text-xs"
+                        disabled={!agentPrompt.trim() || agentBusy}
+                        size="sm"
+                        type="submit"
+                      >
+                        <SendIcon className="size-3.5" />
+                        Run on slide
+                      </Button>
+                      {!hasAiHandler && (
+                        <p
+                          className="text-xs text-muted-foreground"
+                          data-slot="deck-agent-offline-note"
+                        >
+                          Local quick fixes active. Connect an AI handler for
+                          freeform rewrites.
+                        </p>
+                      )}
+                    </form>
+                  </div>
+                );
+              })()}
           </aside>
         </>
       )}
