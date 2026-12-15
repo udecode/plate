@@ -306,7 +306,7 @@ function CatalogRow({
               )}
             />
           )}
-          <code className="truncate font-mono text-[13px] sm:w-72 sm:shrink-0">
+          <code className="min-w-0 flex-1 font-mono text-[13px] leading-snug wrap-anywhere whitespace-normal sm:w-72 sm:flex-none sm:shrink-0 sm:truncate sm:leading-normal">
             {item.label}
           </code>
           <span className="hidden min-w-0 flex-1 truncate text-sm text-muted-foreground sm:block">
