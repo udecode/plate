@@ -397,7 +397,7 @@ function ActiveAuthorLabel({
   return (
     <span
       className={cn(
-        'inline-flex min-w-0 shrink items-center gap-1 font-medium text-foreground @[34rem]/bar:shrink-0',
+        'inline-flex min-w-0 shrink items-center gap-1 font-medium text-foreground @[48rem]/bar:shrink-0',
         className
       )}
       data-slot="suggestion-review-author"
@@ -445,26 +445,26 @@ function ActiveSuggestionMeta({
 
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-1.5 text-muted-foreground @[34rem]/bar:order-1 @[34rem]/bar:min-w-44 @[48rem]/bar:order-none @[48rem]/bar:min-w-56 @[48rem]/bar:basis-56"
+      className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-muted-foreground"
       data-slot="suggestion-review-meta"
       title={
         summary.reason ? `${summary.label} — ${summary.reason}` : summary.label
       }
     >
       <ActiveAuthorLabel authorId={authorId} />
-      <span className="hidden shrink-0 whitespace-nowrap @[34rem]/bar:inline">
+      <span className="hidden shrink-0 whitespace-nowrap @[46rem]/bar:inline">
         · {summary.label}
       </span>
       {isPreview && !previewEditBlocked && (
         <span
-          className="hidden shrink-0 whitespace-nowrap text-amber-600 @[34rem]/bar:inline dark:text-amber-400"
+          className="hidden shrink-0 whitespace-nowrap text-amber-600 @[48rem]/bar:inline dark:text-amber-400"
           data-slot="suggestion-review-preview-notice"
         >
           · Read-only preview
         </span>
       )}
       {summary.reason && (
-        <span className="@container/reason hidden min-w-0 flex-1 @[34rem]/bar:block">
+        <span className="@container/reason hidden min-w-0 flex-1 @[48rem]/bar:block">
           <span
             className="hidden truncate text-foreground/80 @[5.5rem]/reason:block"
             data-slot="suggestion-review-reason"
@@ -1062,7 +1062,7 @@ function SuggestionReviewBarContent({
       ref={barRef}
       aria-label="Suggestion review queue"
       className={cn(
-        '@container/bar flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border bg-background px-1.5 py-1 text-xs md:gap-x-1.5 md:px-2 md:py-1.5 @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 pointer-coarse:py-1.5 print:hidden',
+        '@container/bar flex min-h-10 min-w-0 flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-border bg-background px-1.5 py-1 text-xs md:gap-x-1.5 md:px-2 md:py-1.5 @[34rem]/bar:gap-x-2 @[34rem]/bar:px-3 pointer-coarse:py-1.5 print:hidden',
         className
       )}
       data-editor-keep-selection-visible=""
@@ -1127,157 +1127,161 @@ function SuggestionReviewBarContent({
         />
       )}
 
-      {showViewToggle && (
-        <ReviewViewToggle
-          className="hidden @[34rem]/bar:flex"
-          onChange={setReviewView}
-          value={reviewView}
-        />
-      )}
+      <div className="ml-auto flex shrink-0 items-center gap-1 @[34rem]/bar:gap-1.5">
+        {showViewToggle && (
+          <ReviewViewToggle
+            className="hidden @[34rem]/bar:flex"
+            onChange={setReviewView}
+            value={reviewView}
+          />
+        )}
 
-      {authors.length > 1 && (
-        <AuthorFilterSelect
-          allCount={allGroups.length}
-          authorCounts={authorCounts}
-          authors={authors}
-          label={authorFilterLabel}
-          onValueChange={handleAuthorFilterChange}
-          triggerClassName="hidden h-9 max-w-full min-w-0 text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:data-[size=sm]:h-7 @[34rem]/bar:inline-flex pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
-          value={authorFilterValue}
-        />
-      )}
+        {authors.length > 1 && (
+          <AuthorFilterSelect
+            allCount={allGroups.length}
+            authorCounts={authorCounts}
+            authors={authors}
+            label={authorFilterLabel}
+            onValueChange={handleAuthorFilterChange}
+            triggerClassName="hidden h-9 max-w-full min-w-0 text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-7 md:data-[size=sm]:h-7 @[52rem]/bar:inline-flex pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
+            value={authorFilterValue}
+          />
+        )}
 
-      {authorFilter && filterName && (
-        <AuthorUndoButton
-          authorId={authorFilter}
-          authorName={filterName}
-          className="hidden @[34rem]/bar:inline-flex"
-          disabled={readOnly || isPreview}
-        />
-      )}
+        {authorFilter && filterName && (
+          <AuthorUndoButton
+            authorId={authorFilter}
+            authorName={filterName}
+            className="hidden @[52rem]/bar:inline-flex"
+            disabled={readOnly || isPreview}
+          />
+        )}
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 @[48rem]/bar:ml-0">
-        <Button
-          aria-label="Accept suggestion (Mod+Shift+Y)"
-          className={cn(
-            REVIEW_BAR_ACTION_BUTTON,
-            'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
-          )}
-          disabled={!canAccept}
-          onClick={() => decideGroup('accept')}
-          size="xs"
-          title="Accept suggestion and move to next (Mod+Shift+Y)"
-          type="button"
-          variant="outline"
-        >
-          <CheckIcon className="size-3.5" />
-          Accept
-        </Button>
-        <Button
-          aria-label="Reject suggestion (Mod+Shift+U)"
-          className={cn(
-            REVIEW_BAR_ACTION_BUTTON,
-            'hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15'
-          )}
-          disabled={!canReject}
-          onClick={() => decideGroup('reject')}
-          size="xs"
-          title="Reject suggestion and move to next (Mod+Shift+U)"
-          type="button"
-          variant="outline"
-        >
-          <XIcon className="size-3.5" />
-          Reject
-        </Button>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              aria-label="Review options"
-              className={cn(
-                REVIEW_BAR_ICON_BUTTON,
-                'md:px-1.5 @[34rem]/bar:hidden',
-                (isPreview || authorFilter) &&
-                  'border-foreground/30 bg-muted text-foreground'
-              )}
-              data-slot="suggestion-review-more"
-              size="xs"
-              title="Review view, details, and bulk actions"
-              type="button"
-              variant="outline"
-            >
-              <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            align="end"
-            className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
-            data-slot="suggestion-review-more-content"
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            aria-label="Accept suggestion (Mod+Shift+Y)"
+            className={cn(
+              REVIEW_BAR_ACTION_BUTTON,
+              'hover:border-emerald-500/35 hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:border-emerald-400/35 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
+            )}
+            disabled={!canAccept}
+            onClick={() => decideGroup('accept')}
+            size="xs"
+            title="Accept suggestion and move to next (Mod+Shift+Y)"
+            type="button"
+            variant="outline"
           >
-            {activeGroup && (
-              <ActiveSuggestionMeta
-                authorId={activeGroup.authorId}
-                isPreview={isPreview}
-                previewEditBlocked={previewEditBlocked}
-                summary={summary}
-                variant="popover"
-              />
+            <CheckIcon className="size-3.5" />
+            Accept
+          </Button>
+          <Button
+            aria-label="Reject suggestion (Mod+Shift+U)"
+            className={cn(
+              REVIEW_BAR_ACTION_BUTTON,
+              'hover:border-destructive/35 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/35 dark:hover:bg-destructive/15'
             )}
-
-            {showViewToggle && (
-              <ReviewViewToggle
-                fullWidth
-                onChange={setReviewView}
-                value={reviewView}
-              />
-            )}
-
-            {authors.length > 1 && (
-              <AuthorFilterSelect
-                allCount={allGroups.length}
-                authorCounts={authorCounts}
-                authors={authors}
-                label={authorFilterLabel}
-                onValueChange={handleAuthorFilterChange}
-                triggerClassName="h-9 w-full text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:data-[size=sm]:h-8 pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
-                value={authorFilterValue}
-              />
-            )}
-
-            {authorFilter && filterName && (
-              <AuthorUndoButton
-                authorId={authorFilter}
-                authorName={filterName}
-                className="justify-start"
-                disabled={readOnly || isPreview}
-              />
-            )}
-
-            {groups.length > 1 && (
-              <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
-                <BulkDecisionButtons
-                  disabled={!canDecideAll}
-                  filterName={filterName}
-                  onDecideAll={decideAll}
+            disabled={!canReject}
+            onClick={() => decideGroup('reject')}
+            size="xs"
+            title="Reject suggestion and move to next (Mod+Shift+U)"
+            type="button"
+            variant="outline"
+          >
+            <XIcon className="size-3.5" />
+            Reject
+          </Button>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                aria-label="Review options"
+                className={cn(
+                  REVIEW_BAR_ICON_BUTTON,
+                  'md:px-1.5',
+                  groups.length > 1
+                    ? '@[56rem]/bar:hidden'
+                    : authors.length > 1
+                      ? '@[52rem]/bar:hidden'
+                      : '@[34rem]/bar:hidden',
+                  (isPreview || authorFilter) &&
+                    'border-foreground/30 bg-muted text-foreground'
+                )}
+                data-slot="suggestion-review-more"
+                size="xs"
+                title="Review view, details, and bulk actions"
+                type="button"
+                variant="outline"
+              >
+                <MoreHorizontalIcon className="size-4 md:size-3.5 pointer-coarse:size-4" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="flex w-72 max-w-[calc(100vw-1rem)] flex-col gap-2.5 p-3 text-xs"
+              data-slot="suggestion-review-more-content"
+            >
+              {activeGroup && (
+                <ActiveSuggestionMeta
+                  authorId={activeGroup.authorId}
+                  isPreview={isPreview}
+                  previewEditBlocked={previewEditBlocked}
+                  summary={summary}
+                  variant="popover"
                 />
-              </div>
-            )}
-          </PopoverContent>
-        </Popover>
-      </div>
+              )}
 
-      {groups.length > 1 && (
-        <div className="hidden shrink-0 flex-wrap items-center gap-1 @[34rem]/bar:order-2 @[34rem]/bar:ml-auto @[34rem]/bar:flex @[48rem]/bar:order-none @[48rem]/bar:ml-0">
-          <span
-            aria-hidden="true"
-            className="mx-0.5 hidden h-4 w-px bg-border @[48rem]/bar:block"
-          />
-          <BulkDecisionButtons
-            disabled={!canDecideAll}
-            filterName={filterName}
-            onDecideAll={decideAll}
-          />
+              {showViewToggle && (
+                <ReviewViewToggle
+                  fullWidth
+                  onChange={setReviewView}
+                  value={reviewView}
+                />
+              )}
+
+              {authors.length > 1 && (
+                <AuthorFilterSelect
+                  allCount={allGroups.length}
+                  authorCounts={authorCounts}
+                  authors={authors}
+                  label={authorFilterLabel}
+                  onValueChange={handleAuthorFilterChange}
+                  triggerClassName="h-9 w-full text-xs data-[size=sm]:h-9 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:truncate md:h-8 md:data-[size=sm]:h-8 pointer-coarse:h-9 pointer-coarse:data-[size=sm]:h-9"
+                  value={authorFilterValue}
+                />
+              )}
+
+              {authorFilter && filterName && (
+                <AuthorUndoButton
+                  authorId={authorFilter}
+                  authorName={filterName}
+                  className="justify-start"
+                  disabled={readOnly || isPreview}
+                />
+              )}
+
+              {groups.length > 1 && (
+                <div className="flex items-center justify-end gap-1.5 border-t border-border pt-2">
+                  <BulkDecisionButtons
+                    disabled={!canDecideAll}
+                    filterName={filterName}
+                    onDecideAll={decideAll}
+                  />
+                </div>
+              )}
+            </PopoverContent>
+          </Popover>
         </div>
-      )}
+
+        {groups.length > 1 && (
+          <div className="hidden shrink-0 items-center gap-1 @[56rem]/bar:flex">
+            <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border" />
+            <BulkDecisionButtons
+              disabled={!canDecideAll}
+              filterName={filterName}
+              onDecideAll={decideAll}
+            />
+          </div>
+        )}
+      </div>
 
       {isPreview && previewEditBlocked && (
         <div

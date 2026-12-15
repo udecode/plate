@@ -513,7 +513,7 @@ function ShareMembersSection({
                     )}
                   </div>
                   {isSoleOwner ? (
-                    <span className="shrink-0 px-2 text-xs font-medium text-muted-foreground">
+                    <span className="shrink-0 pl-2 text-xs font-medium text-muted-foreground">
                       {DOC_SHARE_ROLE_LABELS[member.role]}
                     </span>
                   ) : (
