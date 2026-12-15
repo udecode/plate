@@ -35,7 +35,7 @@ export const steps = [
     name: 'private-space',
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test && bun test tooling/internal"',
     fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
