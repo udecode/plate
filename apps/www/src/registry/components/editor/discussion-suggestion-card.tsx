@@ -384,7 +384,7 @@ export function SuggestionDiscussionCard({
           <>
             <Button
               aria-label="Accept suggestion"
-              className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 dark:hover:text-emerald-400"
+              className="size-10 touch-manipulation p-1 text-muted-foreground hover:bg-emerald-500/10 hover:text-emerald-700 md:size-6 dark:hover:text-emerald-400 pointer-coarse:size-10"
               data-ink-passthrough=""
               disabled={!canAccept}
               onClick={() => decide('accept')}
@@ -395,7 +395,7 @@ export function SuggestionDiscussionCard({
             </Button>
             <Button
               aria-label="Reject suggestion"
-              className="extend-touch-target size-6 p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              className="size-10 touch-manipulation p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-6 pointer-coarse:size-10"
               data-ink-passthrough=""
               disabled={!canReject}
               onClick={() => decide('reject')}
@@ -406,7 +406,7 @@ export function SuggestionDiscussionCard({
             </Button>
           </>
         }
-        actionsClassName="editor-suggestion-actions -me-1 gap-0.5"
+        actionsClassName="editor-suggestion-actions -my-2 -me-2.5 gap-0.5 md:my-0 md:-me-1 pointer-coarse:-my-2 pointer-coarse:-me-2.5"
         as="header"
         authorAs="span"
         authorName={user?.name ?? group.authorId}

@@ -179,13 +179,21 @@ const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-backg
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
-  '-ms-4 pe-0 md:pe-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:[&_[data-table-scroll]]:max-h-[480px] data-[table-sticky-header=true]:[&_[data-table-scroll]]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
+  '-ms-4 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:[&_[data-table-scroll]]:max-h-[480px] data-[table-sticky-header=true]:[&_[data-table-scroll]]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:max-h-none data-[table-sticky-header=true]:print:[&_[data-table-scroll]]:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
+
+const TABLE_LAYOUT_DEFAULT_CLASS = 'md:-me-7 [[data-readonly=true]_&]:md:me-0';
+
+const TABLE_LAYOUT_WIDE_CLASS =
+  'md:-ms-14 md:-me-17 lg:-ms-20 lg:-me-23 [[data-readonly=true]_&]:md:-me-10 [[data-readonly=true]_&]:lg:-me-16';
+
+const TABLE_LAYOUT_FULL_CLASS =
+  'md:-ms-20 md:-me-23 lg:-ms-32 lg:-me-35 [[data-readonly=true]_&]:md:-me-16 [[data-readonly=true]_&]:lg:-me-28';
 
 const TABLE_PASSIVE_SCROLL_FRAME_CLASS =
   "relative min-w-0 before:pointer-events-none before:absolute before:top-5 before:bottom-7 before:start-0 before:z-30 before:w-8 before:bg-gradient-to-r before:from-background before:via-background/80 before:to-transparent before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:before:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:before:bg-gradient-to-l rtl:before:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] before:opacity-0 before:transition-opacity before:duration-150 before:content-[''] data-[table-scroll-start=true]:before:opacity-100 after:pointer-events-none after:absolute after:top-5 after:bottom-7 after:end-0 after:z-30 after:w-8 after:bg-gradient-to-l after:from-background after:via-background/80 after:to-transparent after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.12)] dark:after:shadow-[inset_-8px_0_10px_-8px_rgb(0_0_0/0.4)] rtl:after:bg-gradient-to-r rtl:after:shadow-[inset_8px_0_10px_-8px_rgb(0_0_0/0.12)] after:opacity-0 after:transition-opacity after:duration-150 after:content-[''] data-[table-scroll-end=true]:after:opacity-100";
 
 const TABLE_PASSIVE_SCROLL_CLASS =
-  'w-full max-w-full overflow-x-auto pt-5 pb-7';
+  'w-full max-w-full overflow-x-auto pt-5 pb-7 md:pe-7 [[data-readonly=true]_&]:md:pe-0';
 
 const TABLE_PASSIVE_WRAPPER_CLASS =
   'group/table relative w-full data-[table-fit-width=true]:w-fit ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
@@ -1404,10 +1412,10 @@ export function TableElement(
   const splitChildren = splitTableChildren(props.children, pinnedHeaderCount);
   const layoutClass =
     layout === 'wide'
-      ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
+      ? TABLE_LAYOUT_WIDE_CLASS
       : layout === 'full'
-        ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
-        : undefined;
+        ? TABLE_LAYOUT_FULL_CLASS
+        : TABLE_LAYOUT_DEFAULT_CLASS;
   const tableWrapper = (
     <div
       className={TABLE_PASSIVE_SCROLL_FRAME_CLASS}
@@ -1476,7 +1484,7 @@ export function TableElement(
         <>
           {props.beforeTable && (
             <div
-              className="sticky start-0 ps-4"
+              className="sticky start-0 ps-4 md:pe-7 [[data-readonly=true]_&]:md:pe-0"
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             >
@@ -1486,7 +1494,7 @@ export function TableElement(
           {tableWrapper}
           {props.afterTable && (
             <div
-              className="sticky start-0 ps-4"
+              className="sticky start-0 ps-4 md:pe-7 [[data-readonly=true]_&]:md:pe-0"
               contentEditable={false}
               data-editor-root-chrome-ignore="true"
             >
@@ -1534,7 +1542,7 @@ const PASSIVE_TABLE_DEFAULT_DOM_SPEC = Object.freeze({
   attrs: Object.freeze({
     'data-node-selection-highlight': 'self',
   }),
-  className: TABLE_PASSIVE_CONTAINER_BASE_CLASS,
+  className: `${TABLE_PASSIVE_CONTAINER_BASE_CLASS} ${TABLE_LAYOUT_DEFAULT_CLASS}`,
   tag: 'div' as const,
   wrappers: PASSIVE_TABLE_WRAPPERS,
 });
@@ -1581,10 +1589,10 @@ TableElement.domSpec = ({
 
   const layoutClass =
     layout === 'wide'
-      ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
+      ? TABLE_LAYOUT_WIDE_CLASS
       : layout === 'full'
-        ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
-        : undefined;
+        ? TABLE_LAYOUT_FULL_CLASS
+        : TABLE_LAYOUT_DEFAULT_CLASS;
 
   return {
     attrs: {
@@ -1596,9 +1604,7 @@ TableElement.domSpec = ({
       'data-table-sticky-header': stickyHeader === true ? 'true' : undefined,
       'data-table-striped': striped === true ? 'true' : undefined,
     },
-    className: layoutClass
-      ? `${TABLE_PASSIVE_CONTAINER_BASE_CLASS} ${layoutClass}`
-      : TABLE_PASSIVE_CONTAINER_BASE_CLASS,
+    className: `${TABLE_PASSIVE_CONTAINER_BASE_CLASS} ${layoutClass}`,
     style: marginLeft ? { paddingInlineStart: marginLeft } : undefined,
     tag: 'div',
     wrappers: PASSIVE_TABLE_WRAPPERS,

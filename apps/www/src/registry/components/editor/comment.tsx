@@ -385,6 +385,9 @@ export function CommentCardHeader({
   );
 }
 
+const COMMENT_ACTION_BUTTON_CLASS =
+  'size-10 touch-manipulation p-1 text-muted-foreground hover:text-foreground md:size-6 pointer-coarse:size-10';
+
 function CommentMessageRow({
   canResolve,
   editing,
@@ -533,7 +536,7 @@ function CommentMessageRow({
                 <DropdownMenuTrigger>
                   <Button
                     aria-label="Add reaction"
-                    className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
+                    className={COMMENT_ACTION_BUTTON_CLASS}
                     data-ink-passthrough=""
                     disabled={saving}
                     type="button"
@@ -561,7 +564,7 @@ function CommentMessageRow({
               {canResolve && (
                 <Button
                   aria-label={resolved ? 'Reopen thread' : 'Resolve thread'}
-                  className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
+                  className={COMMENT_ACTION_BUTTON_CLASS}
                   data-ink-passthrough=""
                   disabled={saving}
                   onClick={() => void mutate(resolved ? 'reopen' : 'resolve')}
@@ -585,7 +588,7 @@ function CommentMessageRow({
                   <DropdownMenuTrigger>
                     <Button
                       aria-label="More comment actions"
-                      className="extend-touch-target size-6 p-1 text-muted-foreground hover:text-foreground"
+                      className={COMMENT_ACTION_BUTTON_CLASS}
                       data-ink-passthrough=""
                       disabled={saving}
                       type="button"
@@ -617,7 +620,7 @@ function CommentMessageRow({
             </>
           ) : null
         }
-        actionsClassName="editor-comment-actions -me-1.5"
+        actionsClassName="editor-comment-actions -my-2 -me-2.5 gap-0.5 md:my-0 md:-me-1.5 md:gap-0 pointer-coarse:-my-2 pointer-coarse:-me-2.5 pointer-coarse:gap-0.5"
         authorName={user?.name ?? 'Unknown'}
         avatar={
           <Avatar className="size-5 shrink-0">

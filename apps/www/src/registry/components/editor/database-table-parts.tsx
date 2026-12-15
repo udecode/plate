@@ -72,7 +72,7 @@ import {
 import { ListValueCell, SelectCell } from './database-pickers';
 import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
 
-export const GUTTER_WIDTH = 'w-5 sm:w-15';
+export const GUTTER_WIDTH = 'max-sm:hidden sm:w-15';
 export const TITLE_LEFT = 'sm:left-15';
 
 export const cellClassName =
