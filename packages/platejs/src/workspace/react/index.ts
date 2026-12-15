@@ -92,19 +92,6 @@ export {
   type UseWorkspaceInboxResult,
 } from './inbox';
 export {
-  syncWorkspaceDiffScrollFades,
-  useWorkspaceDiffScrollFades,
-  useWorkspaceSettledVersionsRefresh,
-  type UseWorkspaceSettledVersionsRefreshOptions,
-  useWorkspaceVersionHistory,
-  type UseWorkspaceVersionHistoryOptions,
-  type UseWorkspaceVersionHistoryResult,
-  useWorkspaceVersionMutations,
-  type UseWorkspaceVersionMutationsOptions,
-  type UseWorkspaceVersionMutationsResult,
-  type WorkspaceVersionBookmarkDialogProps,
-} from './version-history';
-export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
   type MultiBufferDecorationOptions,

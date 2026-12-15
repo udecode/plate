@@ -2,4 +2,4 @@
 'platejs': patch
 ---
 
-Add headless workspace version-history controllers, structural header diffing, timeline projection, mutation orchestration, and React hooks to `platejs/workspace` and `platejs/workspace/react`.
+Add `executeWorkspaceVersionRestore` to `platejs/workspace` for settled snapshot restore orchestration with reversible undo/redo history actions.
