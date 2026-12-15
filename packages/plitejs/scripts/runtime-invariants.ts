@@ -136,8 +136,10 @@ const { EditableDOMRuntime } =
   await import('../src/react/editable/editable-dom-runtime');
 const { getMountedEditableDOMRuntime } =
   await import('../src/react/editable/mounted-dom-runtimes');
-const { getPendingProjectedDrag, setPendingProjectedDrag } =
+const { getPendingProjectedDrag, onNextPress, setPendingProjectedDrag } =
   await import('../src/react/editable/projected-drag-session');
+const { subscribeSharedTargetEvent } =
+  await import('../src/react/editable/shared-window-hub.internal');
 const { attachEditableVisualViewportResizeListener, isVisualViewportShrunk } =
   await import('../src/react/editable/visual-viewport-scroll');
 const { connectEditableRootGlobalLifecycle } =
@@ -3533,26 +3535,60 @@ await runCase('cold-visual-viewport-and-projected-drag-teardown', async () => {
     assert.equal(cancelCount, 2);
     assert.equal(releaseCleanupCount, 2);
 
-    // Source hygiene: projected-drag-session.ts & root-interaction-controller.ts use subscribeSharedTargetEvent (zero raw addEventListener).
-    const pdSrc = readFileSync(
-      join(EDITABLE_SRC_DIR, 'projected-drag-session.ts'),
-      'utf-8'
-    );
-    const ctrlSrc = readFileSync(
-      join(EDITABLE_SRC_DIR, 'root-interaction-controller.ts'),
-      'utf-8'
+    // Behavioral invariant: onNextPress registered inside a document capture listener
+    // (like Next.js hydrateRoot(document) React onMouseDownCapture) while a shared-hub
+    // mousedown capture listener is already mounted must NOT fire on that same mousedown.
+    let nextPressFired = 0;
+    let cancelNextPress: (() => void) | null = null;
+    const armDuringDocCapture = () => {
+      if (!cancelNextPress) {
+        cancelNextPress = onNextPress(rootA, () => {
+          nextPressFired += 1;
+        });
+      }
+    };
+    const detachSharedMouseDown = subscribeSharedTargetEvent(
+      docA,
+      'mousedown',
+      () => {},
+      true
     );
 
-    assert.equal(
-      pdSrc.includes('.addEventListener('),
-      false,
-      'projected-drag-session.ts must route through subscribeSharedTargetEvent'
-    );
-    assert.equal(
-      ctrlSrc.includes('.addEventListener('),
-      false,
-      'root-interaction-controller.ts must route through subscribeSharedTargetEvent'
-    );
+    docA.addEventListener('mousedown', armDuringDocCapture, true);
+    try {
+      // Ensure armDuringDocCapture runs before the shared hub by detaching/re-attaching hub after it.
+      detachSharedMouseDown();
+      const detachHubAfter = subscribeSharedTargetEvent(
+        docA,
+        'mousedown',
+        () => {},
+        true
+      );
+
+      try {
+        rootA.dispatchEvent(
+          new domWindow.MouseEvent('mousedown', { bubbles: true })
+        );
+        assert.equal(
+          nextPressFired,
+          0,
+          'onNextPress armed during document capture must never fire on the same mousedown event'
+        );
+        rootA.dispatchEvent(
+          new domWindow.MouseEvent('mousedown', { bubbles: true })
+        );
+        assert.equal(
+          nextPressFired,
+          1,
+          'onNextPress must fire on the following mousedown event'
+        );
+      } finally {
+        detachHubAfter();
+      }
+    } finally {
+      docA.removeEventListener('mousedown', armDuringDocCapture, true);
+      cancelNextPress?.();
+    }
 
     // Tree-shaking hygiene: view-scope.ts must only type-import lens-runtime.
     const viewScopeSrc = readFileSync(

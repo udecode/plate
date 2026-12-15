@@ -1,7 +1,6 @@
 import type { Point, RootKey } from '../..';
 import type { PliteViewBoundaryOwner } from './content-root-owners';
 import type { EditableDOMRuntime } from './editable-dom-runtime';
-import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
 export type RootInteractionDragEndpoint = {
   affinity?: 'backward' | 'forward';
@@ -100,19 +99,12 @@ export const attachProjectedDragReleaseListeners = <TEditor = unknown>(
     }
   };
 
-  const detachMouseUp = subscribeSharedTargetEvent(
-    ownerDoc,
-    'mouseup',
-    release,
-    false
-  );
-  const detachBlur = ownerWin
-    ? subscribeSharedTargetEvent(ownerWin, 'blur', release, false)
-    : undefined;
+  ownerDoc.addEventListener('mouseup', release);
+  ownerWin?.addEventListener('blur', release);
 
   return () => {
-    detachMouseUp();
-    detachBlur?.();
+    ownerDoc.removeEventListener('mouseup', release);
+    ownerWin?.removeEventListener('blur', release);
   };
 };
 
@@ -122,19 +114,20 @@ export const onNextPress = (
 ): (() => void) => {
   const ownerDoc = rootElement.ownerDocument;
   let active = true;
-  let detach: (() => void) | null = null;
   const cancel = () => {
     if (!active) return;
     active = false;
-    detach?.();
-    detach = null;
+    ownerDoc.removeEventListener('mousedown', next, true);
   };
   const next = () => {
     cancel();
     run();
   };
 
-  detach = subscribeSharedTargetEvent(ownerDoc, 'mousedown', next, true);
+  // Register directly on ownerDoc (not the shared hub) so DOM EventTarget dispatch
+  // guarantees `next` never fires during the currently dispatching mousedown when
+  // React attaches capture delegation on `document` (e.g. Next.js hydrateRoot(document)).
+  ownerDoc.addEventListener('mousedown', next, true);
 
   return cancel;
 };
