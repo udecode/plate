@@ -608,9 +608,29 @@ export async function unwrapSecretWithPrivateKey(
   return new Uint8Array(pt);
 }
 
+function appendWrapFields(
+  fields: string[],
+  wrap: RatchetTreeUpdatePayload['senderWrap']
+): void {
+  if (!wrap) {
+    fields.push('0');
+    return;
+  }
+  fields.push(
+    '1',
+    String(wrap.targetNodeIndex),
+    wrap.targetNodeEpochId,
+    wrap.ephemeralPublicKey,
+    wrap.iv,
+    wrap.ciphertext
+  );
+}
+
 function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
   const parents = epoch.parentEpochIds.slice().sort();
-  return encodeInjectiveFields([
+  const sortedOps = sortMembershipOps(epoch.ops);
+  const revoked = (epoch.revokedDeviceIds ?? []).slice().sort();
+  const fields: string[] = [
     DOMAIN_EPOCH_SIG,
     epoch.spaceId,
     epoch.docId,
@@ -619,9 +639,54 @@ function epochSigningData(epoch: RatchetEpochLike): Uint8Array<ArrayBuffer> {
     epoch.signerDeviceId,
     epoch.membersHash,
     epoch.tree.treeHash,
+    String(epoch.tree.capacity),
+    String(epoch.tree.activeRootIndex),
+    String(epoch.tree.senderLeafIndex),
     String(parents.length),
     ...parents,
-  ]);
+    String(revoked.length),
+    ...revoked,
+    String(sortedOps.length),
+  ];
+
+  for (const op of sortedOps) {
+    fields.push(op.kind);
+    if (op.kind === 'add') {
+      fields.push(
+        op.member.deviceId,
+        op.member.role,
+        op.member.agreementPublicKey,
+        op.member.signingPublicKey
+      );
+    } else if (op.kind === 'revoke') {
+      fields.push(op.deviceId);
+    } else if (op.kind === 'set-role') {
+      fields.push(op.deviceId, op.role);
+    } else if (op.kind === 'rotate-leaf-key') {
+      fields.push(op.deviceId, op.agreementPublicKey);
+    }
+  }
+
+  appendWrapFields(fields, epoch.tree.senderWrap);
+
+  fields.push(String(epoch.tree.path.length));
+  for (const entry of epoch.tree.path) {
+    fields.push(
+      String(entry.nodeIndex),
+      entry.publicKey,
+      entry.secretCommit,
+      entry.derivedFromChild !== undefined ? String(entry.derivedFromChild) : ''
+    );
+    const sortedCts = entry.ciphertexts
+      .slice()
+      .sort((a, b) => a.targetNodeIndex - b.targetNodeIndex);
+    fields.push(String(sortedCts.length));
+    for (const ct of sortedCts) {
+      appendWrapFields(fields, ct);
+    }
+  }
+
+  return encodeInjectiveFields(fields);
 }
 
 export function signRatchetEpoch(

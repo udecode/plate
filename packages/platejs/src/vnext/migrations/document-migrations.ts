@@ -525,11 +525,20 @@ export function migrateDocument(
     );
   }
 
-  const { document: initialDoc, legacy: initialLegacy } =
+  const { document: initialDoc, legacy: rawInitialLegacy } =
     splitDocumentAndLegacy(docObj);
+  let curLegacy: DocumentMigrationLegacy = rawInitialLegacy;
+  if (
+    docObj === rawInput &&
+    Object.hasOwn(rawInitialLegacy, 'version') &&
+    typeof rawInput.version === 'number'
+  ) {
+    const copy: Record<string, unknown> = { ...rawInitialLegacy };
+    delete copy.version;
+    curLegacy = copy;
+  }
 
   let curDoc: DocumentValue = initialDoc;
-  let curLegacy: DocumentMigrationLegacy = initialLegacy;
   let curVersion = sourceVersion;
   const applied: number[] = [];
 
@@ -540,10 +549,18 @@ export function migrateDocument(
     : [];
 
   if (plan.versionMap) {
+    const stepNums = Object.keys(plan.versionMap)
+      .map(Number)
+      .filter((n) => Number.isSafeInteger(n));
+    const maxStep = stepNums.length > 0 ? Math.max(...stepNums) : 0;
     while (curVersion < plan.version) {
       const nextVer = curVersion + 1;
       const stepFn = plan.versionMap[nextVer];
       if (!stepFn) {
+        if (curVersion >= maxStep) {
+          curVersion = plan.version;
+          break;
+        }
         throw new Error(
           `Missing migration step for version ${curVersion} -> ${nextVer}`
         );
@@ -618,9 +635,15 @@ export function migrateDocument(
 
   let migratedAnchors: MigratedDocumentAnchors | undefined;
   if (inputRanges) {
-    const outAnchors: Record<string, DocumentMigrationRange | null> = {};
+    const outAnchors: Record<string, DocumentMigrationRange | null> =
+      Object.create(null) as Record<string, DocumentMigrationRange | null>;
     for (let i = 0; i < rangeKeys.length; i += 1) {
-      outAnchors[rangeKeys[i]] = curRanges[i];
+      Object.defineProperty(outAnchors, rangeKeys[i], {
+        configurable: true,
+        enumerable: true,
+        value: curRanges[i],
+        writable: true,
+      });
     }
     migratedAnchors = outAnchors;
   }

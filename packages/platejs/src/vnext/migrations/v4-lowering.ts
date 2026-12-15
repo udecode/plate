@@ -327,10 +327,21 @@ function lowerOneV4Step(doc: DocumentValue, step: V4Step): Step[] {
         }
         for (const [k, v] of Object.entries(step.props)) {
           const safeK = assertSafePropKey(k, 'split_node prop');
+          if (safeK === 'id') {
+            throw new Error(
+              'Cannot overwrite reserved element property "id" in split_node props'
+            );
+          }
+          if (safeK === 'type' && (typeof v !== 'string' || v.length === 0)) {
+            throw new Error(
+              'Cannot set split_node "type" to an empty or non-string value'
+            );
+          }
           if (v === undefined) delete rightProps[safeK];
           else rightProps[safeK] = cloneValue(v);
         }
       }
+      rightProps.id = newId;
       const isTextBearing = loc.node.children.some(isTextNode);
       let leftChildren: Descendant[];
       let rightChildren: Descendant[];
@@ -402,9 +413,22 @@ function lowerOneV4Step(doc: DocumentValue, step: V4Step): Step[] {
         );
       }
 
+      const targetIdx = targetLoc.path.at(-1);
       const srcIdx = sourceLoc.path.at(-1);
-      if (srcIdx === undefined) {
-        throw new Error('Invalid join_nodes source path');
+      if (targetIdx === undefined || srcIdx === undefined) {
+        throw new Error('Invalid join_nodes path');
+      }
+      if (
+        targetLoc.root !== sourceLoc.root ||
+        targetLoc.path.length !== sourceLoc.path.length ||
+        !targetLoc.path
+          .slice(0, -1)
+          .every((seg, idx) => seg === sourceLoc.path[idx]) ||
+        srcIdx !== targetIdx + 1
+      ) {
+        throw new Error(
+          `Cannot join non-adjacent v4 nodes "${targetId}" and "${sourceId}"`
+        );
       }
       const removeSrc: Step = {
         index: srcIdx,
@@ -591,6 +615,24 @@ function lowerOneV4Step(doc: DocumentValue, step: V4Step): Step[] {
   }
 }
 
+function lowerV4StepsInternal(
+  baseDoc: DocumentValue,
+  v4Steps: ReadonlyArray<Record<string, unknown>>
+): { readonly document: DocumentValue; readonly steps: Step[] } {
+  let curDoc: DocumentValue = cloneValue(baseDoc);
+  assertUniqueDocumentIds(curDoc);
+  const out: Step[] = [];
+
+  for (const raw of v4Steps) {
+    const lowered = lowerOneV4Step(curDoc, raw as unknown as V4Step);
+    if (lowered.length > 0) {
+      curDoc = applyStepsToValue(curDoc, lowered);
+      out.push(...lowered);
+    }
+  }
+  return { document: curDoc, steps: out };
+}
+
 /**
  * Single run-based v4 -> vNext lowering engine.
  * Lowers all 14 real v4 ops accurately against `baseDoc` into canonical vNext Steps.
@@ -604,35 +646,18 @@ export function migrateSyncLogV54ToVNext(
       'migrateSyncLogV54ToVNext requires baseDoc to resolve v4 node IDs accurately'
     );
   }
-  let curDoc: DocumentValue = cloneValue(baseDoc);
-  assertUniqueDocumentIds(curDoc);
-  const out: Step[] = [];
-
-  for (const raw of v4Steps) {
-    const lowered = lowerOneV4Step(curDoc, raw as unknown as V4Step);
-    if (lowered.length > 0) {
-      curDoc = applyStepsToValue(curDoc, lowered);
-      out.push(...lowered);
-    }
-  }
-  return out;
+  return lowerV4StepsInternal(baseDoc, v4Steps).steps;
 }
 
 /**
  * Replays serialized v4 document-change steps accurately by lowering them
- * through the single v4 -> vNext lowering engine and applying via `applyStepsToValue`.
+ * through the single v4 -> vNext lowering engine in a single pass.
  */
 export function applyV4StepsToDocument(
   doc: DocumentValue,
   steps: readonly V4Step[]
 ): DocumentValue {
-  if (steps.length === 0) {
-    const copy = cloneValue(doc);
-    assertUniqueDocumentIds(copy);
-    return copy;
-  }
-  const lowered = migrateSyncLogV54ToVNext(steps, doc);
-  return applyStepsToValue(cloneValue(doc), lowered);
+  return lowerV4StepsInternal(doc, steps).document;
 }
 
 /** Replays a full serialized v4 ChangeJson (steps + record envelope patches). */

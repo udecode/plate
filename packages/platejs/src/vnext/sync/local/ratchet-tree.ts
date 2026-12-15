@@ -49,6 +49,32 @@ function isValidX25519PubKey(encoded: string): boolean {
   }
 }
 
+function normalizeParentTrees(
+  parentTrees: readonly ReconstructedRatchetTree[],
+  parentEpochIds: readonly string[]
+): ReconstructedRatchetTree[] {
+  return parentTrees.map((tree, idx) => {
+    const parentEpochId = parentEpochIds[idx];
+    if (!parentEpochId) return tree;
+    let needsFix = false;
+    for (const node of tree.internalNodes.values()) {
+      if (node.epochId === 'self') {
+        needsFix = true;
+        break;
+      }
+    }
+    if (!needsFix) return tree;
+    const internalNodes = new Map<number, RatchetInternalNode>();
+    for (const [k, node] of tree.internalNodes) {
+      internalNodes.set(
+        k,
+        node.epochId === 'self' ? { ...node, epochId: parentEpochId } : node
+      );
+    }
+    return { ...tree, internalNodes };
+  });
+}
+
 /** Builds an O(log N) BeeKEM ratchet tree update for a new group epoch. */
 export async function buildRatchetTreeUpdate(params: {
   readonly depth: number;
@@ -76,11 +102,12 @@ export async function buildRatchetTreeUpdate(params: {
     members,
     outNodeSecrets,
     parentEpochIds,
-    parentTrees,
+    parentTrees: rawParentTrees,
     revokedOrExcludedDeviceIds,
     signerDeviceId,
     spaceId,
   } = params;
+  const parentTrees = normalizeParentTrees(rawParentTrees, parentEpochIds);
   if (members.length === 0) {
     throw new Error('Cannot build ratchet tree update with zero members');
   }
@@ -385,10 +412,14 @@ export async function verifyAndApplyRatchetTreeUpdate(params: {
     epoch,
     hashCache,
     members,
-    parentTrees,
-    requireSignature = false,
+    parentTrees: rawParentTrees,
+    requireSignature = true,
     revokedOrExcludedDeviceIds,
   } = params;
+  const parentTrees = normalizeParentTrees(
+    rawParentTrees,
+    epoch.parentEpochIds
+  );
   const { tree: update } = epoch;
 
   if (!isPowerOfTwo(update.capacity)) {
@@ -638,6 +669,20 @@ export async function verifyAndApplyRatchetTreeUpdate(params: {
       if (!expectedTargets.has(ct.targetNodeIndex)) {
         return {
           message: `Unexpected wrap target ${ct.targetNodeIndex}`,
+          ok: false,
+        };
+      }
+      const expectedTargetEpochId = isLeafNodeIndex(ct.targetNodeIndex)
+        ? 'leaf'
+        : seenNodes.has(ct.targetNodeIndex)
+          ? 'self'
+          : workingNodes.get(ct.targetNodeIndex)?.epochId;
+      if (
+        expectedTargetEpochId === undefined ||
+        ct.targetNodeEpochId !== expectedTargetEpochId
+      ) {
+        return {
+          message: `Invalid targetNodeEpochId "${ct.targetNodeEpochId}" for target ${ct.targetNodeIndex} on node ${entry.nodeIndex}`,
           ok: false,
         };
       }

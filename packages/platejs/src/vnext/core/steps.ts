@@ -30,7 +30,9 @@ export {
   mapPath,
   mapPoint,
   mapSelection,
+  type SpliceIntervalOp,
   type TextSpliceOp,
+  transformSpliceInterval,
   transformTextSplice,
 } from './step-mapping';
 

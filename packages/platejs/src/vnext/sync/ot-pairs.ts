@@ -139,10 +139,9 @@ export function transformSpliceChildrenAgainstMove(
         }
         return { movePrime: [], splicePrime };
       }
-      return {
-        movePrime: [],
-        splicePrime: [invertStep(move), splice],
-      };
+      return spliceWinsTie
+        ? { movePrime: [], splicePrime: [invertStep(move), splice] }
+        : { movePrime: [invertStep(splice), move], splicePrime: [] };
     }
   }
 
@@ -154,17 +153,18 @@ export function transformSpliceChildrenAgainstMove(
   ) {
     const destAncIdx = mInS.parent[splice.path.length];
     if (destAncIdx >= sStart && destAncIdx < sEnd) {
-      return {
-        movePrime: [],
-        splicePrime: [invertStep(move), splice],
-      };
+      return spliceWinsTie
+        ? { movePrime: [], splicePrime: [invertStep(move), splice] }
+        : { movePrime: [invertStep(splice), move], splicePrime: [] };
     }
   }
 
   const movePrimeFrom = mapPath(move.from, splice, move.fromRoot);
   const movePrimeParent = mapPath(mInS.parent, splice, move.toRoot);
   if (!movePrimeFrom || !movePrimeParent) {
-    return { movePrime: [], splicePrime: [invertStep(move), splice] };
+    return spliceWinsTie
+      ? { movePrime: [], splicePrime: [invertStep(move), splice] }
+      : { movePrime: [invertStep(splice), move], splicePrime: [] };
   }
 
   // Exact boundary rules for both pure insertion (removed.length === 0) and replacement (removed.length > 0)
@@ -191,7 +191,9 @@ export function transformSpliceChildrenAgainstMove(
     move.fromRoot
   );
   if (!finalMoveParent) {
-    return { movePrime: [], splicePrime: [invertStep(move), splice] };
+    return spliceWinsTie
+      ? { movePrime: [], splicePrime: [invertStep(move), splice] }
+      : { movePrime: [invertStep(splice), move], splicePrime: [] };
   }
   let finalMoveIdx = nextGap;
   if (
@@ -288,7 +290,8 @@ export function transformSpliceChildrenAgainstMove(
 
 export function transformSpliceChildrenAgainstSplit(
   splice: SpliceChildrenStep,
-  split: SplitNodeStep
+  split: SplitNodeStep,
+  spliceWinsTie = true
 ): { readonly splicePrime: Step[]; readonly splitPrime: Step[] } {
   if (splice.root !== split.root) {
     return { splicePrime: [splice], splitPrime: [split] };
@@ -337,10 +340,9 @@ export function transformSpliceChildrenAgainstSplit(
   const splitIdx = lastIdx(split.path);
   if (pathEquals(splice.path, splitParent)) {
     if (splitIdx >= sStart && splitIdx < sEnd) {
-      return {
-        splicePrime: [invertStep(split), splice],
-        splitPrime: [],
-      };
+      return spliceWinsTie
+        ? { splicePrime: [invertStep(split), splice], splitPrime: [] }
+        : { splicePrime: [], splitPrime: [invertStep(splice), split] };
     }
     if (sEnd <= splitIdx) {
       return {
@@ -378,7 +380,8 @@ export function transformSpliceChildrenAgainstSplit(
 
 export function transformSpliceChildrenAgainstJoin(
   splice: SpliceChildrenStep,
-  join: JoinNodesStep
+  join: JoinNodesStep,
+  spliceWinsTie = true
 ): { readonly joinPrime: Step[]; readonly splicePrime: Step[] } {
   if (splice.root !== join.root) {
     return { joinPrime: [join], splicePrime: [splice] };
@@ -439,10 +442,9 @@ export function transformSpliceChildrenAgainstJoin(
         splicePrime: [{ ...splice, index: splice.index - 1 }],
       };
     }
-    return {
-      joinPrime: [],
-      splicePrime: [invertStep(join), splice],
-    };
+    return spliceWinsTie
+      ? { joinPrime: [], splicePrime: [invertStep(join), splice] }
+      : { joinPrime: [invertStep(splice), join], splicePrime: [] };
   }
 
   if (
@@ -473,11 +475,43 @@ export function transformSplitOverSplit(
   if (a.root !== b.root) return { aPrime: [a], bPrime: [b] };
 
   if (pathEquals(a.path, b.path)) {
-    if (a.position === b.position) {
-      // Identical split at the same node & position already happened on the remote branch.
-      return { aPrime: [], bPrime: [] };
-    }
     const rightPath = [...parentOf(a.path), lastIdx(a.path) + 1];
+    if (a.position === b.position) {
+      const aProps = a.props ?? {};
+      const bProps = b.props ?? {};
+      const propKeys = new Set([
+        ...Object.keys(aProps),
+        ...Object.keys(bProps),
+      ]);
+      const prevOut: Record<string, unknown> = {};
+      const nextOut: Record<string, unknown> = {};
+      let diff = false;
+      for (const k of propKeys) {
+        const av = Object.hasOwn(aProps, k) ? aProps[k] : undefined;
+        const bv = Object.hasOwn(bProps, k) ? bProps[k] : undefined;
+        if (JSON.stringify(av) !== JSON.stringify(bv)) {
+          diff = true;
+          if (aWinsTie) {
+            prevOut[k] = bv;
+            nextOut[k] = av;
+          } else {
+            prevOut[k] = av;
+            nextOut[k] = bv;
+          }
+        }
+      }
+      if (!diff) return { aPrime: [], bPrime: [] };
+      const reconcile: Step = {
+        kind: 'setProps',
+        next: nextOut,
+        path: rightPath,
+        prev: prevOut,
+        ...(a.root !== undefined ? { root: a.root } : {}),
+      };
+      return aWinsTie
+        ? { aPrime: [reconcile], bPrime: [] }
+        : { aPrime: [], bPrime: [reconcile] };
+    }
     if (a.position < b.position) {
       return {
         aPrime: [a],

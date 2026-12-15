@@ -12,21 +12,32 @@ export interface DurableStorageLike {
   readonly put: (key: string, value: unknown) => Promise<void>;
 }
 
-interface ChunkedRoomMeta {
+interface ChunkedRoomMetaV2 {
   readonly chunkCount: number;
   readonly revision: number;
   readonly version: 2;
 }
+
+interface ChunkedRoomMetaV3 {
+  readonly chunkCount: number;
+  readonly generation: number;
+  readonly revision: number;
+  readonly version: 3;
+}
+
+type ChunkedRoomMeta = ChunkedRoomMetaV2 | ChunkedRoomMetaV3;
 
 const MAX_CHUNK_JSON_BYTES = 48 * 1024;
 
 /**
  * DOM-free & React-free Cloudflare Durable Object sync adapter over SyncServerRoom.
  * Serializes ALL reads and writes through a single promise queue so reads never
- * observe uncommitted phantom state while storage.put is in-flight, and stores
- * snapshots and log chunks across bounded KV keys (< 48 KiB per log chunk).
+ * observe uncommitted phantom state while storage.put is in-flight, and commits
+ * generation-keyed snapshots and bounded KV log chunks (< 48 KiB) atomically via metaKey.
  */
 export class CloudflareSyncRoomAdapter {
+  private generation = 0;
+  private lastChunkCount = 0;
   private loadPromise: Promise<SyncServerRoom> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private room: SyncServerRoom | null = null;
@@ -42,12 +53,16 @@ export class CloudflareSyncRoomAdapter {
     return `${this.storageKey}:meta`;
   }
 
-  private snapKey(): string {
-    return `${this.storageKey}:snap`;
+  private snapKey(generation?: number): string {
+    return generation === undefined
+      ? `${this.storageKey}:snap`
+      : `${this.storageKey}:g${generation}:snap`;
   }
 
-  private logChunkKey(index: number): string {
-    return `${this.storageKey}:log:${index}`;
+  private logChunkKey(index: number, generation?: number): string {
+    return generation === undefined
+      ? `${this.storageKey}:log:${index}`
+      : `${this.storageKey}:log:g${generation}:${index}`;
   }
 
   /** Drops the in-memory room cache (simulates DO hibernation or crash recovery). */
@@ -71,14 +86,17 @@ export class CloudflareSyncRoomAdapter {
       this.loadPromise = (async () => {
         try {
           const meta = await this.storage.get<ChunkedRoomMeta>(this.metaKey());
-          if (meta && meta.version === 2) {
-            const snap = await this.storage.get<DocumentValue>(this.snapKey());
+          if (meta && (meta.version === 2 || meta.version === 3)) {
+            const gen = meta.version === 3 ? meta.generation : undefined;
+            const snap = await this.storage.get<DocumentValue>(
+              this.snapKey(gen)
+            );
             const chunkIndices: number[] = [];
             for (let i = 0; i < meta.chunkCount; i += 1) chunkIndices.push(i);
             const chunks = await Promise.all(
               chunkIndices.map((idx) =>
                 this.storage.get<readonly WireEnvelopeV4[]>(
-                  this.logChunkKey(idx)
+                  this.logChunkKey(idx, gen)
                 )
               )
             );
@@ -90,6 +108,8 @@ export class CloudflareSyncRoomAdapter {
               initialLog: log,
               initialRevision: meta.revision,
             });
+            this.generation = meta.version === 3 ? meta.generation : 0;
+            this.lastChunkCount = meta.chunkCount;
             this.room = room;
             return room;
           }
@@ -102,6 +122,8 @@ export class CloudflareSyncRoomAdapter {
             initialLog: saved?.log,
             initialRevision: saved?.revision,
           });
+          this.generation = 0;
+          this.lastChunkCount = 0;
           this.room = room;
           return room;
         } catch (error) {
@@ -131,16 +153,34 @@ export class CloudflareSyncRoomAdapter {
     }
     if (current.length > 0) chunks.push(current);
 
-    await this.storage.put(this.snapKey(), state.value);
+    const nextGen = this.generation + 1;
+    await this.storage.put(this.snapKey(nextGen), state.value);
     for (let i = 0; i < chunks.length; i += 1) {
-      await this.storage.put(this.logChunkKey(i), chunks[i]);
+      await this.storage.put(this.logChunkKey(i, nextGen), chunks[i]);
     }
-    const meta: ChunkedRoomMeta = {
+    const meta: ChunkedRoomMetaV3 = {
       chunkCount: chunks.length,
+      generation: nextGen,
       revision: state.revision,
-      version: 2,
+      version: 3,
     };
     await this.storage.put(this.metaKey(), meta);
+
+    const prevGen = this.generation;
+    const prevChunkCount = this.lastChunkCount;
+    this.generation = nextGen;
+    this.lastChunkCount = chunks.length;
+
+    if (prevGen > 0 && typeof this.storage.delete === 'function') {
+      try {
+        await this.storage.delete(this.snapKey(prevGen));
+        for (let i = 0; i < prevChunkCount; i += 1) {
+          await this.storage.delete(this.logChunkKey(i, prevGen));
+        }
+      } catch {
+        // Best-effort cleanup of superseded generation keys
+      }
+    }
   }
 
   load(fallback: DocumentValue): Promise<SyncServerRoom> {

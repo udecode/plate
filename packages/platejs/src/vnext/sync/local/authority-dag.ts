@@ -303,80 +303,34 @@ export async function resolveCausalAuthorityDag(params: {
       (op) => op.kind === 'rotate-leaf-key' && op.deviceId === ep.signerDeviceId
     );
 
-  // Per-epoch active grants & key-adds using per-device removal lists (avoids O(N^3) ancestor scans)
-  const signerSeniorityByEpoch = new Map<string, AdminSeniorityRank>();
-  const signerGrantEpochsByEpoch = new Map<string, readonly string[]>();
-  const signerKeyAddEpochsByEpoch = new Map<string, readonly string[]>();
+  // Collect ALL ancestor adds and admin grants without pre-stripping by unverified
+  // epochs (an unauthorized/read-only epoch in ancestry must never strip an admin's grant).
+  const signerGrantEpochsByEpoch = new Map<
+    string,
+    readonly RatchetEpochLike[]
+  >();
+  const signerKeyAddEpochsByEpoch = new Map<
+    string,
+    readonly RatchetEpochLike[]
+  >();
 
   for (const ep of ordered) {
     if (ep.depth === 0) {
-      signerSeniorityByEpoch.set(
-        ep.epochId,
-        await getSeniorityForGrant(ep, ep.signerDeviceId)
-      );
-      signerGrantEpochsByEpoch.set(ep.epochId, [ep.epochId]);
-      signerKeyAddEpochsByEpoch.set(ep.epochId, [ep.epochId]);
+      signerGrantEpochsByEpoch.set(ep.epochId, [ep]);
+      signerKeyAddEpochsByEpoch.set(ep.epochId, [ep]);
       continue;
     }
 
     const anc = ancestors.get(ep.epochId) ?? new Set<string>();
-    const devRevokesInAnc = (
-      revokesByDevice.get(ep.signerDeviceId) ?? []
-    ).filter((r) => anc.has(r.epochId));
-    const devRemovalsInAnc = (
-      removalsByDevice.get(ep.signerDeviceId) ?? []
-    ).filter((r) => anc.has(r.epochId));
-
     const ancAdds = (
       memberAddEpochsByDevice.get(ep.signerDeviceId) ?? []
-    ).filter(
-      (a) =>
-        anc.has(a.epochId) &&
-        !devRevokesInAnc.some((r) => isAncestor(a.epochId, r.epochId))
-    );
-    const maximalAddIds = ancAdds
-      .filter(
-        (a) =>
-          !ancAdds.some(
-            (other) =>
-              other.epochId !== a.epochId &&
-              isAncestor(a.epochId, other.epochId)
-          )
-      )
-      .map((a) => a.epochId);
-    signerKeyAddEpochsByEpoch.set(ep.epochId, maximalAddIds);
+    ).filter((a) => anc.has(a.epochId));
+    signerKeyAddEpochsByEpoch.set(ep.epochId, ancAdds);
 
-    const activeGrants = (
+    const ancGrants = (
       adminGrantEpochsByDevice.get(ep.signerDeviceId) ?? []
-    ).filter((g) => {
-      if (!anc.has(g.epochId)) return false;
-      const afterMaxAdd = maximalAddIds.some(
-        (addId) => addId === g.epochId || isAncestor(addId, g.epochId)
-      );
-      if (!afterMaxAdd) return false;
-      // Grant must not be causally superseded by a removal in ep's own past
-      return !devRemovalsInAnc.some((r) => isAncestor(g.epochId, r.epochId));
-    });
-
-    signerGrantEpochsByEpoch.set(
-      ep.epochId,
-      activeGrants.map((g) => g.epochId)
-    );
-
-    let best: AdminSeniorityRank | null = null;
-    for (const g of activeGrants) {
-      const rank = await getSeniorityForGrant(g, ep.signerDeviceId);
-      if (!best || compareSeniorityRanks(rank, best) < 0) best = rank;
-    }
-    signerSeniorityByEpoch.set(
-      ep.epochId,
-      best ?? {
-        deviceId: ep.signerDeviceId,
-        grantDepth: Number.MAX_SAFE_INTEGER,
-        isFounder: 1,
-        tieHash: 'f'.repeat(64),
-      }
-    );
+    ).filter((g) => anc.has(g.epochId));
+    signerGrantEpochsByEpoch.set(ep.epochId, ancGrants);
   }
 
   // Strictly concurrent attack graph:
@@ -409,37 +363,99 @@ export async function resolveCausalAuthorityDag(params: {
   const defeatedRevocations = new Map<string, Set<string>>();
   const conflicts: RatchetConflictResolution[] = [];
 
-  const isGroundedEpoch = (id: string): boolean => {
+  const isAccepted = (id: string): boolean =>
+    !remaining.has(id) && !excludedEpochIds.has(id);
+
+  const getLiveAcceptedKeyAdds = (id: string): readonly RatchetEpochLike[] => {
     const ep = reachable.get(id);
-    if (!ep) return false;
-    if (ep.depth === 0) return true;
-    const keyAdds = signerKeyAddEpochsByEpoch.get(id) ?? [];
-    if (!keyAdds.some((k) => !remaining.has(k) && !excludedEpochIds.has(k))) {
-      return false;
-    }
-    if (isLeafRotationOnly(ep)) return true;
-    const grants = signerGrantEpochsByEpoch.get(id) ?? [];
-    // Ensure at least one accepted grant wasn't concurrently invalidated by an already-accepted removal in ep's own past
+    if (!ep) return [];
+    if (ep.depth === 0) return [ep];
+    const anc = ancestors.get(id) ?? new Set<string>();
+    const acceptedRevokesInAnc = (
+      revokesByDevice.get(ep.signerDeviceId) ?? []
+    ).filter(
+      (r) =>
+        anc.has(r.epochId) &&
+        isAccepted(r.epochId) &&
+        !defeatedRevocations.get(r.epochId)?.has(ep.signerDeviceId)
+    );
+    return (signerKeyAddEpochsByEpoch.get(id) ?? []).filter(
+      (k) =>
+        isAccepted(k.epochId) &&
+        !acceptedRevokesInAnc.some(
+          (r) =>
+            r.epochId === k.epochId ||
+            isAncestor(k.epochId, r.epochId) ||
+            isConcurrent(k.epochId, r.epochId)
+        )
+    );
+  };
+
+  const getLiveAcceptedGrants = (id: string): readonly RatchetEpochLike[] => {
+    const ep = reachable.get(id);
+    if (!ep) return [];
+    if (ep.depth === 0) return [ep];
+    const liveAdds = getLiveAcceptedKeyAdds(id);
+    if (liveAdds.length === 0) return [];
     const anc = ancestors.get(id) ?? new Set<string>();
     const acceptedRemovalsInAnc = (
       removalsByDevice.get(ep.signerDeviceId) ?? []
     ).filter(
       (r) =>
         anc.has(r.epochId) &&
-        !remaining.has(r.epochId) &&
-        !excludedEpochIds.has(r.epochId) &&
+        isAccepted(r.epochId) &&
         !defeatedRevocations.get(r.epochId)?.has(ep.signerDeviceId)
     );
-    return grants.some(
+    return (signerGrantEpochsByEpoch.get(id) ?? []).filter(
       (g) =>
-        !remaining.has(g) &&
-        !excludedEpochIds.has(g) &&
+        isAccepted(g.epochId) &&
+        liveAdds.some(
+          (k) => k.epochId === g.epochId || isAncestor(k.epochId, g.epochId)
+        ) &&
         !acceptedRemovalsInAnc.some(
           (r) =>
-            r.epochId === g ||
-            isAncestor(g, r.epochId) ||
-            isConcurrent(g, r.epochId)
+            r.epochId === g.epochId ||
+            isAncestor(g.epochId, r.epochId) ||
+            isConcurrent(g.epochId, r.epochId)
         )
+    );
+  };
+
+  const isGroundedEpoch = (id: string): boolean => {
+    const ep = reachable.get(id);
+    if (!ep) return false;
+    if (ep.depth === 0) return true;
+    const liveAdds = getLiveAcceptedKeyAdds(id);
+    if (liveAdds.length === 0) return false;
+    if (isLeafRotationOnly(ep)) return true;
+    return getLiveAcceptedGrants(id).length > 0;
+  };
+
+  const getDynamicSeniority = async (
+    id: string
+  ): Promise<AdminSeniorityRank> => {
+    const ep = reachable.get(id);
+    if (!ep) {
+      return {
+        deviceId: '',
+        grantDepth: Number.MAX_SAFE_INTEGER,
+        isFounder: 1,
+        tieHash: 'f'.repeat(64),
+      };
+    }
+    const grants = getLiveAcceptedGrants(id);
+    let best: AdminSeniorityRank | null = null;
+    for (const g of grants) {
+      const rank = await getSeniorityForGrant(g, ep.signerDeviceId);
+      if (!best || compareSeniorityRanks(rank, best) < 0) best = rank;
+    }
+    return (
+      best ?? {
+        deviceId: ep.signerDeviceId,
+        grantDepth: Number.MAX_SAFE_INTEGER,
+        isFounder: 1,
+        tieHash: 'f'.repeat(64),
+      }
     );
   };
 
@@ -473,11 +489,9 @@ export async function resolveCausalAuthorityDag(params: {
         const grants = signerGrantEpochsByEpoch.get(candId) ?? [];
         const keyAdds = signerKeyAddEpochsByEpoch.get(candId) ?? [];
         if (
-          (keyAdds.length > 0 &&
-            keyAdds.every((k) => excludedEpochIds.has(k))) ||
+          keyAdds.every((k) => excludedEpochIds.has(k.epochId)) ||
           (!isLeafRotationOnly(cand) &&
-            grants.length > 0 &&
-            grants.every((g) => excludedEpochIds.has(g)))
+            grants.every((g) => excludedEpochIds.has(g.epochId)))
         ) {
           queue.push({
             id: candId,
@@ -489,7 +503,95 @@ export async function resolveCausalAuthorityDag(params: {
     }
   };
 
+  // Prune epochs in `remaining` that can NEVER become grounded (e.g. unauthorized
+  // read-only/edit devices attempting admin ops or signers whose grants were already
+  // invalidated by accepted revocations). This ensures ungrounded/unauthorized epochs
+  // can never veto or deadlock legitimate admin branches.
+  const pruneUngroundable = (): boolean => {
+    const possiblyGroundable = new Set<string>();
+    for (const id of remaining) {
+      const ep = reachable.get(id);
+      if (ep?.depth === 0) possiblyGroundable.add(id);
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const id of remaining) {
+        if (possiblyGroundable.has(id)) continue;
+        const ep = reachable.get(id);
+        if (!ep) continue;
+        const anc = ancestors.get(id) ?? new Set<string>();
+        const acceptedRevokesInAnc = (
+          revokesByDevice.get(ep.signerDeviceId) ?? []
+        ).filter(
+          (r) =>
+            anc.has(r.epochId) &&
+            isAccepted(r.epochId) &&
+            !defeatedRevocations.get(r.epochId)?.has(ep.signerDeviceId)
+        );
+        const liveOrPendingAdds = (
+          signerKeyAddEpochsByEpoch.get(id) ?? []
+        ).filter(
+          (k) =>
+            (isAccepted(k.epochId) || possiblyGroundable.has(k.epochId)) &&
+            !acceptedRevokesInAnc.some(
+              (r) =>
+                r.epochId === k.epochId ||
+                isAncestor(k.epochId, r.epochId) ||
+                isConcurrent(k.epochId, r.epochId)
+            )
+        );
+        if (liveOrPendingAdds.length === 0) continue;
+        if (isLeafRotationOnly(ep)) {
+          possiblyGroundable.add(id);
+          changed = true;
+          continue;
+        }
+        const acceptedRemovalsInAnc = (
+          removalsByDevice.get(ep.signerDeviceId) ?? []
+        ).filter(
+          (r) =>
+            anc.has(r.epochId) &&
+            isAccepted(r.epochId) &&
+            !defeatedRevocations.get(r.epochId)?.has(ep.signerDeviceId)
+        );
+        const hasViableGrant = (signerGrantEpochsByEpoch.get(id) ?? []).some(
+          (g) =>
+            (isAccepted(g.epochId) || possiblyGroundable.has(g.epochId)) &&
+            liveOrPendingAdds.some(
+              (k) => k.epochId === g.epochId || isAncestor(k.epochId, g.epochId)
+            ) &&
+            !acceptedRemovalsInAnc.some(
+              (r) =>
+                r.epochId === g.epochId ||
+                isAncestor(g.epochId, r.epochId) ||
+                isConcurrent(g.epochId, r.epochId)
+            )
+        );
+        if (hasViableGrant) {
+          possiblyGroundable.add(id);
+          changed = true;
+        }
+      }
+    }
+
+    let prunedAny = false;
+    for (const id of [...remaining]) {
+      if (!possiblyGroundable.has(id)) {
+        prunedAny = true;
+        excludeEpochAndDependents(
+          id,
+          genesis.epochId,
+          'compromised-admin-branch-excluded'
+        );
+      }
+    }
+    return prunedAny;
+  };
+
   while (remaining.size > 0) {
+    if (pruneUngroundable()) continue;
+
     const inDegZero: string[] = [];
     for (const id of remaining) {
       if (!isGroundedEpoch(id)) continue;
@@ -529,22 +631,51 @@ export async function resolveCausalAuthorityDag(params: {
       continue;
     }
 
+    // Build combined blocking graph (attacks + grounding dependencies) so mixed
+    // cycles like eA1 --(grounds)--> eC --(attacks)--> eB --(attacks)--> eA1
+    // resolve cleanly by highest-seniority grounded admin instead of deadlocking.
+    const blockingEdges = new Map<string, Set<string>>();
+    for (const id of remaining) {
+      const edges = new Set<string>();
+      for (const target of attacks.get(id) ?? []) {
+        if (remaining.has(target)) edges.add(target);
+      }
+      blockingEdges.set(id, edges);
+    }
+    for (const id of remaining) {
+      if (isGroundedEpoch(id)) continue;
+      const ep = reachable.get(id);
+      if (!ep) continue;
+      const deps = isLeafRotationOnly(ep)
+        ? (signerKeyAddEpochsByEpoch.get(id) ?? [])
+        : [
+            ...(signerKeyAddEpochsByEpoch.get(id) ?? []),
+            ...(signerGrantEpochsByEpoch.get(id) ?? []),
+          ];
+      for (const dep of deps) {
+        if (remaining.has(dep.epochId)) {
+          blockingEdges.get(dep.epochId)?.add(id);
+        }
+      }
+    }
+
     // Restrict Step 2 cycle tie-breaking STRICTLY to grounded nodes participating in a directed cycle!
     // Prevents a disjoint B<->C cycle from ever rescuing a unilaterally revoked founder A.
-    const cycleNodes = findNodesInDirectedCycle(remaining, attacks);
+    const cycleNodes = findNodesInDirectedCycle(remaining, blockingEdges);
     let winnerId: string | null = null;
+    let winnerRank: AdminSeniorityRank | null = null;
     for (const id of cycleNodes) {
       if (!isGroundedEpoch(id)) continue;
-      if (winnerId === null) {
+      const rankA = await getDynamicSeniority(id);
+      if (winnerId === null || winnerRank === null) {
         winnerId = id;
+        winnerRank = rankA;
         continue;
       }
-      const rankA = signerSeniorityByEpoch.get(id);
-      const rankB = signerSeniorityByEpoch.get(winnerId);
-      if (!rankA || !rankB) continue;
-      const cmp = compareSeniorityRanks(rankA, rankB);
+      const cmp = compareSeniorityRanks(rankA, winnerRank);
       if (cmp < 0) {
         winnerId = id;
+        winnerRank = rankA;
       } else if (cmp === 0) {
         const ea = reachable.get(id);
         const eb = reachable.get(winnerId);
@@ -555,6 +686,7 @@ export async function resolveCausalAuthorityDag(params: {
             (ea.depth === eb.depth && compareStrings(id, winnerId) < 0))
         ) {
           winnerId = id;
+          winnerRank = rankA;
         }
       }
     }
@@ -710,13 +842,44 @@ export async function resolveCausalAuthorityDag(params: {
       }
     }
 
-    // Causal-dominance role resolution: lowest privilege wins across concurrent maximal adds/set-roles
+    // Causal-dominance role resolution: lowest privilege wins across concurrent maximal
+    // adds/set-roles whose epoch is NOT causally before or concurrent with any active revoke.
     for (const [deviceId, member] of memberByDevice) {
-      const ops = roleOpsByDevice.get(deviceId) ?? [];
-      if (ops.length === 0) continue;
-      const maximal = ops.filter(
+      const revEpochs = activeRevokesByDevice.get(deviceId) ?? [];
+      const causalOps: Array<{
+        readonly epochId: string;
+        readonly role: E2eeMemberRole;
+      }> = [];
+      for (const ep of activeEpochs) {
+        const defeated = defeatedRevocations.get(ep.epochId);
+        const supersededByRevoke = revEpochs.some(
+          (r) =>
+            r.epochId === ep.epochId ||
+            isAncestor(ep.epochId, r.epochId) ||
+            isConcurrent(ep.epochId, r.epochId)
+        );
+        if (supersededByRevoke) continue;
+        for (const op of sortMembershipOps(ep.ops)) {
+          if (
+            op.kind === 'add' &&
+            op.member.deviceId === deviceId &&
+            isValidE2eeRole(op.member.role)
+          ) {
+            causalOps.push({ epochId: ep.epochId, role: op.member.role });
+          } else if (
+            op.kind === 'set-role' &&
+            op.deviceId === deviceId &&
+            !defeated?.has(deviceId) &&
+            isValidE2eeRole(op.role)
+          ) {
+            causalOps.push({ epochId: ep.epochId, role: op.role });
+          }
+        }
+      }
+      if (causalOps.length === 0) continue;
+      const maximal = causalOps.filter(
         (o) =>
-          !ops.some(
+          !causalOps.some(
             (other) =>
               other.epochId !== o.epochId &&
               isAncestor(o.epochId, other.epochId)
@@ -767,9 +930,16 @@ export async function resolveCausalAuthorityDag(params: {
         )
     );
     if (selfDemotes.length > 0) {
+      const rankEntries = await Promise.all(
+        selfDemotes.map(
+          async (e) =>
+            [e.epochId, await getDynamicSeniority(e.epochId)] as const
+        )
+      );
+      const rankById = new Map<string, AdminSeniorityRank>(rankEntries);
       selfDemotes.sort((a, b) => {
-        const ra = signerSeniorityByEpoch.get(a.epochId);
-        const rb = signerSeniorityByEpoch.get(b.epochId);
+        const ra = rankById.get(a.epochId);
+        const rb = rankById.get(b.epochId);
         if (ra && rb) {
           const cmp = compareSeniorityRanks(ra, rb);
           if (cmp !== 0) return cmp;

@@ -1,5 +1,7 @@
 import {
+  applyStepsToValue,
   type CapabilitySlot,
+  cloneValue,
   type Commit,
   definePlugin,
   HistoryReplayPort,
@@ -9,9 +11,11 @@ import {
   mapPath,
   mapSelection,
   pathEquals,
+  pathIsAncestor,
   type Selection,
   type Step,
   SyncPolicyPort,
+  transformSpliceInterval,
   transformTextSplice,
 } from '../core';
 
@@ -29,8 +33,10 @@ interface RecordedEffect {
 interface HistoryEntry {
   readonly effects: RecordedEffect[];
   readonly origin?: string;
+  rebased?: boolean;
   selectionAfter: Selection | null;
   selectionBefore: Selection | null;
+  /** Steps to apply directly when this entry is replayed (already inverted on undoStack). */
   steps: Step[];
   timestamp: number;
   readonly userId?: string;
@@ -46,7 +52,105 @@ export interface HistoryState {
 
 export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
 
+function filterLocalPropPatchAgainstRemote(
+  localPrev: Readonly<Record<string, unknown>>,
+  localNext: Readonly<Record<string, unknown>>,
+  remotePrev: Readonly<Record<string, unknown>>,
+  remoteNext: Readonly<Record<string, unknown>>
+): {
+  readonly hasChanges: boolean;
+  readonly next: Record<string, unknown>;
+  readonly prev: Record<string, unknown>;
+} {
+  const prev: Record<string, unknown> = {};
+  const next: Record<string, unknown> = {};
+  let hasChanges = false;
+  const keys = new Set([...Object.keys(localPrev), ...Object.keys(localNext)]);
+  for (const k of keys) {
+    if (Object.hasOwn(remoteNext, k) || Object.hasOwn(remotePrev, k)) {
+      continue;
+    }
+    prev[k] = localPrev[k];
+    next[k] = Object.hasOwn(localNext, k) ? localNext[k] : undefined;
+    hasChanges = true;
+  }
+  return { hasChanges, next, prev };
+}
+
+function updateRemovedChildForRemote(
+  local: Extract<Step, { kind: 'spliceChildren' }>,
+  remote: Step
+): Extract<Step, { kind: 'spliceChildren' }> {
+  if (
+    local.removed.length === 0 ||
+    !('path' in remote) ||
+    !Array.isArray(remote.path) ||
+    ('root' in remote ? remote.root : undefined) !== local.root ||
+    remote.path.length <= local.path.length ||
+    (local.path.length > 0 && !pathIsAncestor(local.path, remote.path))
+  ) {
+    return local;
+  }
+  const childIdx = remote.path[local.path.length];
+  if (
+    childIdx < local.index ||
+    childIdx >= local.index + local.removed.length
+  ) {
+    return local;
+  }
+  const localIdx = childIdx - local.index;
+  const relPath = [0, ...remote.path.slice(local.path.length + 1)];
+  const relCopy: Record<string, unknown> = {
+    ...(remote as Record<string, unknown>),
+    path: relPath,
+  };
+  delete relCopy.root;
+  try {
+    const updated = applyStepsToValue(
+      { children: [cloneValue(local.removed[localIdx])] },
+      [relCopy as Step]
+    );
+    if (updated.children[0]) {
+      return {
+        ...local,
+        removed: local.removed.map((n, idx) =>
+          idx === localIdx ? updated.children[0] : n
+        ),
+      };
+    }
+  } catch {
+    // Keep original removed node if relative replay does not apply cleanly
+  }
+  return local;
+}
+
 function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
+  if (remote.kind === 'setSelection') return [local];
+
+  if (remote.kind === 'recordOp') {
+    if (
+      local.kind === 'recordOp' &&
+      local.collection === remote.collection &&
+      local.id === remote.id
+    ) {
+      return [];
+    }
+    return [local];
+  }
+
+  if (remote.kind === 'setMeta') {
+    if (local.kind === 'setMeta') {
+      const m = filterLocalPropPatchAgainstRemote(
+        local.prev,
+        local.next,
+        remote.prev,
+        remote.next
+      );
+      return m.hasChanges ? [{ ...local, next: m.next, prev: m.prev }] : [];
+    }
+    return [local];
+  }
+
   if (
     local.kind === 'spliceText' &&
     remote.kind === 'spliceText' &&
@@ -79,36 +183,183 @@ function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
     });
   }
 
+  if (
+    local.kind === 'spliceChildren' &&
+    remote.kind === 'spliceChildren' &&
+    local.root === remote.root &&
+    pathEquals(local.path, remote.path)
+  ) {
+    return transformSpliceInterval(
+      local.index,
+      local.removed.length,
+      local.insert.length,
+      remote.index,
+      remote.removed.length,
+      remote.insert.length,
+      false
+    ).map((op) => ({
+      ...local,
+      index: op.offset,
+      insert: op.insertCount > 0 ? local.insert : [],
+      removed: local.removed.slice(
+        op.removedOffset,
+        op.removedOffset + op.removeCount
+      ),
+    }));
+  }
+
+  if (
+    (local.kind === 'setProps' || local.kind === 'setLeafMarks') &&
+    remote.kind === local.kind &&
+    local.root === remote.root &&
+    pathEquals(local.path, remote.path)
+  ) {
+    const m = filterLocalPropPatchAgainstRemote(
+      local.prev,
+      local.next,
+      remote.prev,
+      remote.next
+    );
+    return m.hasChanges ? [{ ...local, next: m.next, prev: m.prev }] : [];
+  }
+
+  if (remote.kind === 'rootOp') {
+    if (local.kind === 'rootOp' && local.root === remote.root) return [];
+    if (local.kind === 'moveNode') {
+      if (local.fromRoot === remote.root || local.toRoot === remote.root) {
+        return [];
+      }
+      return [local];
+    }
+    const localRoot = 'root' in local ? local.root : undefined;
+    if (localRoot === remote.root) return [];
+    return [local];
+  }
+
   switch (local.kind) {
-    case 'spliceText':
+    case 'spliceText': {
+      const mapped = mapPath(local.path, remote, local.root);
+      if (!mapped) return [];
+      if (
+        remote.kind === 'splitNode' &&
+        remote.root === local.root &&
+        pathEquals(remote.path, local.path)
+      ) {
+        const sPos = remote.position;
+        const start = local.offset;
+        const end = local.offset + local.removed.length;
+        const rightPath = [
+          ...local.path.slice(0, -1),
+          (local.path.at(-1) ?? 0) + 1,
+        ];
+        if (end <= sPos) return [local];
+        if (start >= sPos) {
+          return [{ ...local, offset: start - sPos, path: rightPath }];
+        }
+        const leftRemLen = sPos - start;
+        const out: Step[] = [
+          {
+            ...local,
+            insert: local.insert,
+            offset: start,
+            removed: local.removed.slice(0, leftRemLen),
+          },
+        ];
+        if (end > sPos) {
+          out.push({
+            ...local,
+            insert: '',
+            offset: 0,
+            path: rightPath,
+            removed: local.removed.slice(leftRemLen),
+          });
+        }
+        return out;
+      }
+      if (
+        remote.kind === 'joinNodes' &&
+        remote.root === local.root &&
+        pathEquals(remote.path, local.path)
+      ) {
+        return [
+          { ...local, offset: local.offset + remote.position, path: mapped },
+        ];
+      }
+      return [{ ...local, path: mapped }];
+    }
     case 'setLeafMarks':
     case 'setProps':
     case 'splitNode':
     case 'joinNodes': {
       const mapped = mapPath(local.path, remote, local.root);
-      return mapped ? [{ ...local, path: mapped }] : [];
+      if (!mapped) return [];
+      if (
+        local.kind === 'splitNode' &&
+        remote.kind === 'splitNode' &&
+        remote.root === local.root &&
+        pathEquals(remote.path, local.path)
+      ) {
+        if (local.position === remote.position) return [];
+        if (local.position > remote.position) {
+          const rightPath = [
+            ...local.path.slice(0, -1),
+            (local.path.at(-1) ?? 0) + 1,
+          ];
+          return [
+            {
+              ...local,
+              path: rightPath,
+              position: local.position - remote.position,
+            },
+          ];
+        }
+        return [local];
+      }
+      if (
+        local.kind === 'joinNodes' &&
+        remote.kind === 'joinNodes' &&
+        remote.root === local.root &&
+        pathEquals(remote.path, local.path)
+      ) {
+        return [];
+      }
+      if (
+        local.kind === 'joinNodes' &&
+        remote.kind === 'spliceText' &&
+        remote.root === local.root
+      ) {
+        const prevSib = [
+          ...local.path.slice(0, -1),
+          (local.path.at(-1) ?? 1) - 1,
+        ];
+        if (pathEquals(remote.path, prevSib)) {
+          return [
+            {
+              ...local,
+              path: mapped,
+              position: Math.max(
+                0,
+                local.position - remote.removed.length + remote.insert.length
+              ),
+            },
+          ];
+        }
+      }
+      return [{ ...local, path: mapped }];
     }
     case 'spliceChildren': {
       const mapped = mapPath(local.path, remote, local.root);
       if (!mapped) return [];
-      let nextIndex = local.index;
-      if (
-        remote.kind === 'spliceChildren' &&
-        remote.root === local.root &&
-        pathEquals(remote.path, local.path) &&
-        remote.index <= local.index
-      ) {
-        nextIndex = Math.max(
-          remote.index,
-          local.index - remote.removed.length + remote.insert.length
-        );
-      }
-      return [{ ...local, index: nextIndex, path: mapped }];
+      const updated = updateRemovedChildForRemote(local, remote);
+      return [{ ...updated, path: mapped }];
     }
     case 'moveNode': {
       const nextFrom = mapPath(local.from, remote, local.fromRoot);
       const nextTo = mapPath(local.to, remote, local.toRoot);
       if (!nextFrom || !nextTo) return [];
+      if (local.fromRoot === local.toRoot && pathEquals(nextFrom, nextTo)) {
+        return [];
+      }
       return [{ ...local, from: nextFrom, to: nextTo }];
     }
     default: {
@@ -123,18 +374,13 @@ function rebaseHistoryStepsOverRemote(
 ): Step[] {
   let out = entrySteps.slice();
   for (const remote of remoteSteps) {
-    if (
-      remote.kind === 'setSelection' ||
-      remote.kind === 'setMeta' ||
-      remote.kind === 'recordOp'
-    ) {
-      continue;
-    }
+    if (remote.kind === 'setSelection') continue;
     const next: Step[] = [];
     for (const local of out) {
       next.push(...mapHistoryStepOverRemote(local, remote));
     }
     out = next;
+    if (out.length === 0) break;
   }
   return out;
 }
@@ -143,32 +389,49 @@ function rebaseStack(
   stack: HistoryEntry[],
   remoteSteps: readonly Step[]
 ): void {
+  let write = 0;
   for (const entry of stack) {
     entry.steps = rebaseHistoryStepsOverRemote(entry.steps, remoteSteps);
+    entry.rebased = true;
     for (const r of remoteSteps) {
       entry.selectionBefore = mapSelection(entry.selectionBefore, r);
       entry.selectionAfter = mapSelection(entry.selectionAfter, r);
     }
+    if (entry.steps.length > 0 || entry.effects.length > 0) {
+      stack[write] = entry;
+      write += 1;
+    }
   }
+  stack.length = write;
 }
 
-function canMergeSpliceText(
-  prev: Extract<Step, { kind: 'spliceText' }>,
-  cur: Extract<Step, { kind: 'spliceText' }>
+function canMergeUndoSpliceText(
+  prevUndo: Extract<Step, { kind: 'spliceText' }>,
+  curForward: Extract<Step, { kind: 'spliceText' }>
 ): boolean {
-  if (prev.root !== cur.root || !pathEquals(prev.path, cur.path)) return false;
-  const prevIsInsert = prev.insert.length > 0 && prev.removed.length === 0;
-  const curIsInsert = cur.insert.length > 0 && cur.removed.length === 0;
-  if (prevIsInsert && curIsInsert) {
-    return prev.offset + prev.insert.length === cur.offset;
+  if (
+    prevUndo.root !== curForward.root ||
+    !pathEquals(prevUndo.path, curForward.path)
+  ) {
+    return false;
   }
-  const prevIsDelete = prev.removed.length > 0 && prev.insert.length === 0;
-  const curIsDelete = cur.removed.length > 0 && cur.insert.length === 0;
-  if (prevIsDelete && curIsDelete) {
-    // Contiguous backward delete (cur ends at prev.offset) or forward delete (same offset)
+  // Forward inserts have undo = pure delete (insert === '', removed.length > 0)
+  const prevWasInsert =
+    prevUndo.insert.length === 0 && prevUndo.removed.length > 0;
+  const curIsInsert =
+    curForward.insert.length > 0 && curForward.removed.length === 0;
+  if (prevWasInsert && curIsInsert) {
+    return prevUndo.offset + prevUndo.removed.length === curForward.offset;
+  }
+  // Forward deletes have undo = pure insert (insert.length > 0, removed === '')
+  const prevWasDelete =
+    prevUndo.insert.length > 0 && prevUndo.removed.length === 0;
+  const curIsDelete =
+    curForward.removed.length > 0 && curForward.insert.length === 0;
+  if (prevWasDelete && curIsDelete) {
     return (
-      cur.offset + cur.removed.length === prev.offset ||
-      cur.offset === prev.offset
+      curForward.offset + curForward.removed.length === prevUndo.offset ||
+      curForward.offset === prevUndo.offset
     );
   }
   return false;
@@ -201,7 +464,7 @@ export function createHistoryCapability(
       };
 
       const replay = (entry: HistoryEntry, isUndo: boolean): boolean => {
-        const stepsToApply = isUndo ? invertSteps(entry.steps) : entry.steps;
+        const stepsToApply = entry.steps;
         const targetSel = isUndo ? entry.selectionBefore : entry.selectionAfter;
         const allSteps: Step[] =
           targetSel !== undefined
@@ -247,40 +510,60 @@ export function createHistoryCapability(
           state.pendingEffects.push({ label, redo, undo });
         },
         redo: () => {
-          const entry = state.redoStack.pop();
-          if (!entry) return false;
-          let ok = false;
-          try {
-            ok = replay(entry, false);
-          } catch {
-            state.redoStack.push(entry);
-            return false;
+          while (state.redoStack.length > 0) {
+            const entry = state.redoStack.pop();
+            if (!entry) break;
+            if (entry.steps.length === 0 && entry.effects.length === 0) {
+              continue;
+            }
+            let ok = false;
+            try {
+              ok = replay(entry, false);
+            } catch {
+              state.redoStack.push(entry);
+              return false;
+            }
+            if (!ok) {
+              state.redoStack.push(entry);
+              return false;
+            }
+            state.undoStack.push({
+              ...entry,
+              rebased: true,
+              steps: invertSteps(entry.steps),
+            });
+            runEffectsSafely(entry, false);
+            return true;
           }
-          if (!ok) {
-            state.redoStack.push(entry);
-            return false;
-          }
-          state.undoStack.push(entry);
-          runEffectsSafely(entry, false);
-          return true;
+          return false;
         },
         undo: () => {
-          const entry = state.undoStack.pop();
-          if (!entry) return false;
-          let ok = false;
-          try {
-            ok = replay(entry, true);
-          } catch {
-            state.undoStack.push(entry);
-            return false;
+          while (state.undoStack.length > 0) {
+            const entry = state.undoStack.pop();
+            if (!entry) break;
+            if (entry.steps.length === 0 && entry.effects.length === 0) {
+              continue;
+            }
+            let ok = false;
+            try {
+              ok = replay(entry, true);
+            } catch {
+              state.undoStack.push(entry);
+              return false;
+            }
+            if (!ok) {
+              state.undoStack.push(entry);
+              return false;
+            }
+            state.redoStack.push({
+              ...entry,
+              rebased: true,
+              steps: invertSteps(entry.steps),
+            });
+            runEffectsSafely(entry, true);
+            return true;
           }
-          if (!ok) {
-            state.undoStack.push(entry);
-            return false;
-          }
-          state.redoStack.push(entry);
-          runEffectsSafely(entry, true);
-          return true;
+          return false;
         },
       };
 
@@ -333,6 +616,7 @@ export function createHistoryCapability(
           const canMerge =
             commit.meta.merge === true &&
             prev !== undefined &&
+            !prev.rebased &&
             now - prev.timestamp <= state.mergeWindowMs &&
             prev.userId === commit.meta.userId &&
             prev.origin === commit.meta.origin &&
@@ -341,44 +625,44 @@ export function createHistoryCapability(
             prev.steps.length > 0 &&
             prev.steps.every((s) => s.kind === 'spliceText') &&
             prevLast?.kind === 'spliceText' &&
-            canMergeSpliceText(prevLast, curStep);
+            canMergeUndoSpliceText(prevLast, curStep);
 
           if (canMerge && prev && prevLast?.kind === 'spliceText') {
-            // Coalesce contiguous spliceText into a single canonical step so undo/redo replays O(1)
-            const prevIsInsert =
-              prevLast.insert.length > 0 && prevLast.removed.length === 0;
+            // Coalesce contiguous spliceText into a single canonical undo step so undo/redo replays O(1)
+            const prevWasInsert =
+              prevLast.insert.length === 0 && prevLast.removed.length > 0;
             const curIsInsert =
               curStep.insert.length > 0 && curStep.removed.length === 0;
             if (
-              prevIsInsert &&
+              prevWasInsert &&
               curIsInsert &&
-              prevLast.offset + prevLast.insert.length === curStep.offset
+              prevLast.offset + prevLast.removed.length === curStep.offset
             ) {
               prev.steps[prev.steps.length - 1] = {
                 ...prevLast,
-                insert: prevLast.insert + curStep.insert,
+                removed: prevLast.removed + curStep.insert,
               };
             } else if (
-              !prevIsInsert &&
+              !prevWasInsert &&
               !curIsInsert &&
               curStep.offset + curStep.removed.length === prevLast.offset
             ) {
               prev.steps[prev.steps.length - 1] = {
                 ...prevLast,
+                insert: curStep.removed + prevLast.insert,
                 offset: curStep.offset,
-                removed: curStep.removed + prevLast.removed,
               };
             } else if (
-              !prevIsInsert &&
+              !prevWasInsert &&
               !curIsInsert &&
               curStep.offset === prevLast.offset
             ) {
               prev.steps[prev.steps.length - 1] = {
                 ...prevLast,
-                removed: prevLast.removed + curStep.removed,
+                insert: prevLast.insert + curStep.removed,
               };
             } else {
-              prev.steps.push(curStep);
+              prev.steps.unshift(...invertSteps([curStep]));
             }
             prev.effects.push(...effects);
             prev.selectionAfter = commit.selectionAfter;
@@ -389,7 +673,7 @@ export function createHistoryCapability(
               origin: commit.meta.origin,
               selectionAfter: commit.selectionAfter,
               selectionBefore: commit.selectionBefore,
-              steps: docSteps.slice(),
+              steps: invertSteps(docSteps),
               timestamp: now,
               userId: commit.meta.userId,
             });

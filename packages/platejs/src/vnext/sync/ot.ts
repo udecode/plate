@@ -29,8 +29,10 @@ function mergePropMaps(
   bNext: Readonly<Record<string, unknown>>,
   aWinsTie: boolean
 ): {
+  readonly aHasChanges: boolean;
   readonly aNextOut: Record<string, unknown>;
   readonly aPrevOut: Record<string, unknown>;
+  readonly bHasChanges: boolean;
   readonly bNextOut: Record<string, unknown>;
   readonly bPrevOut: Record<string, unknown>;
 } {
@@ -38,27 +40,59 @@ function mergePropMaps(
   const aPrevOut: Record<string, unknown> = {};
   const bNextOut: Record<string, unknown> = {};
   const bPrevOut: Record<string, unknown> = {};
-  const keys = new Set([...Object.keys(aNext), ...Object.keys(bNext)]);
+  let aHasChanges = false;
+  let bHasChanges = false;
+  const keys = new Set([
+    ...Object.keys(aPrev),
+    ...Object.keys(aNext),
+    ...Object.keys(bPrev),
+    ...Object.keys(bNext),
+  ]);
   for (const k of keys) {
-    const inA = Object.hasOwn(aNext, k);
-    const inB = Object.hasOwn(bNext, k);
+    const inA = Object.hasOwn(aNext, k) || Object.hasOwn(aPrev, k);
+    const inB = Object.hasOwn(bNext, k) || Object.hasOwn(bPrev, k);
+    const aVal = Object.hasOwn(aNext, k) ? aNext[k] : undefined;
+    const bVal = Object.hasOwn(bNext, k) ? bNext[k] : undefined;
     if (inA && inB) {
+      if (Object.is(aVal, bVal)) continue;
       if (aWinsTie) {
-        aPrevOut[k] = bNext[k];
-        aNextOut[k] = aNext[k];
+        aPrevOut[k] = bVal;
+        aNextOut[k] = aVal;
+        aHasChanges = true;
       } else {
-        bPrevOut[k] = aNext[k];
-        bNextOut[k] = bNext[k];
+        bPrevOut[k] = aVal;
+        bNextOut[k] = bVal;
+        bHasChanges = true;
       }
     } else if (inA) {
       aPrevOut[k] = aPrev[k];
-      aNextOut[k] = aNext[k];
+      aNextOut[k] = aVal;
+      aHasChanges = true;
     } else if (inB) {
       bPrevOut[k] = bPrev[k];
-      bNextOut[k] = bNext[k];
+      bNextOut[k] = bVal;
+      bHasChanges = true;
     }
   }
-  return { aNextOut, aPrevOut, bNextOut, bPrevOut };
+  return { aHasChanges, aNextOut, aPrevOut, bHasChanges, bNextOut, bPrevOut };
+}
+
+function applyPropPatchToPrevProps(
+  base: Readonly<Record<string, unknown>> | undefined,
+  prev: Readonly<Record<string, unknown>>,
+  next: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const k of Object.keys(prev)) {
+    if (!Object.hasOwn(next, k) || next[k] === undefined) {
+      delete out[k];
+    }
+  }
+  for (const k of Object.keys(next)) {
+    if (next[k] === undefined) delete out[k];
+    else out[k] = next[k];
+  }
+  return out;
 }
 
 function transformJoinOverJoin(
@@ -283,25 +317,35 @@ function transformStepPair(
   if (a.kind === 'spliceChildren' && b.kind === 'splitNode') {
     const { splicePrime, splitPrime } = transformSpliceChildrenAgainstSplit(
       a,
-      b
+      b,
+      aWinsTie
     );
     return { aPrime: splicePrime, bPrime: splitPrime };
   }
   if (a.kind === 'splitNode' && b.kind === 'spliceChildren') {
     const { splicePrime, splitPrime } = transformSpliceChildrenAgainstSplit(
       b,
-      a
+      a,
+      !aWinsTie
     );
     return { aPrime: splitPrime, bPrime: splicePrime };
   }
 
   // 5. spliceChildren vs joinNodes
   if (a.kind === 'spliceChildren' && b.kind === 'joinNodes') {
-    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(a, b);
+    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(
+      a,
+      b,
+      aWinsTie
+    );
     return { aPrime: splicePrime, bPrime: joinPrime };
   }
   if (a.kind === 'joinNodes' && b.kind === 'spliceChildren') {
-    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(b, a);
+    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(
+      b,
+      a,
+      !aWinsTie
+    );
     return { aPrime: joinPrime, bPrime: splicePrime };
   }
 
@@ -427,7 +471,12 @@ function transformStepPair(
   ) {
     return {
       aPrime: [],
-      bPrime: [{ ...b, prevProps: { ...b.prevProps, ...a.next } }],
+      bPrime: [
+        {
+          ...b,
+          prevProps: applyPropPatchToPrevProps(b.prevProps, a.prev, a.next),
+        },
+      ],
     };
   }
   if (
@@ -437,59 +486,37 @@ function transformStepPair(
     pathEquals(a.path, b.path)
   ) {
     return {
-      aPrime: [{ ...a, prevProps: { ...a.prevProps, ...b.next } }],
+      aPrime: [
+        {
+          ...a,
+          prevProps: applyPropPatchToPrevProps(a.prevProps, b.prev, b.next),
+        },
+      ],
       bPrime: [],
     };
   }
 
   // 14. setProps / setLeafMarks / setMeta same-target merges
   if (
-    a.kind === 'setProps' &&
-    b.kind === 'setProps' &&
-    a.root === b.root &&
-    pathEquals(a.path, b.path)
+    a.kind === b.kind &&
+    (a.kind === 'setMeta' ||
+      ((a.kind === 'setProps' || a.kind === 'setLeafMarks') &&
+        b.kind === a.kind &&
+        a.root === b.root &&
+        pathEquals(a.path, b.path)))
   ) {
-    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
+    const bProp = b as Extract<
+      Step,
+      { kind: 'setLeafMarks' | 'setMeta' | 'setProps' }
+    >;
+    const m = mergePropMaps(a.prev, a.next, bProp.prev, bProp.next, aWinsTie);
     return {
-      aPrime:
-        Object.keys(m.aNextOut).length > 0
-          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
-          : [],
-      bPrime:
-        Object.keys(m.bNextOut).length > 0
-          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
-          : [],
-    };
-  }
-  if (
-    a.kind === 'setLeafMarks' &&
-    b.kind === 'setLeafMarks' &&
-    a.root === b.root &&
-    pathEquals(a.path, b.path)
-  ) {
-    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
-    return {
-      aPrime:
-        Object.keys(m.aNextOut).length > 0
-          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
-          : [],
-      bPrime:
-        Object.keys(m.bNextOut).length > 0
-          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
-          : [],
-    };
-  }
-  if (a.kind === 'setMeta' && b.kind === 'setMeta') {
-    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
-    return {
-      aPrime:
-        Object.keys(m.aNextOut).length > 0
-          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
-          : [],
-      bPrime:
-        Object.keys(m.bNextOut).length > 0
-          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
-          : [],
+      aPrime: m.aHasChanges
+        ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
+        : [],
+      bPrime: m.bHasChanges
+        ? [{ ...bProp, next: m.bNextOut, prev: m.bPrevOut }]
+        : [],
     };
   }
 
@@ -514,49 +541,50 @@ function transformStepPair(
   };
 }
 
+function transformSingleOverList(
+  aStep: Step,
+  bList: readonly Step[],
+  aWinsTie: boolean
+): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  let curA: Step[] = [aStep];
+  const finalB: Step[] = [];
+  for (const bStep of bList) {
+    let curB: Step[] = [bStep];
+    const nextA: Step[] = [];
+    for (const aPiece of curA) {
+      if (curB.length === 0) {
+        nextA.push(aPiece);
+        continue;
+      }
+      const res =
+        curB.length === 1
+          ? transformStepPair(aPiece, curB[0], aWinsTie)
+          : transformSingleOverList(aPiece, curB, aWinsTie);
+      nextA.push(...res.aPrime);
+      curB = res.bPrime;
+    }
+    curA = nextA;
+    finalB.push(...curB);
+  }
+  return { aPrime: curA, bPrime: finalB };
+}
+
 /** Transforms two concurrent step lists symmetrically so apply(A, B') === apply(B, A'). */
 export function transformStepLists(
   aSteps: readonly Step[],
   bSteps: readonly Step[],
   aWinsTie: boolean
 ): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  if (aSteps.length === 0 || bSteps.length === 0) {
+    return { aPrime: aSteps.slice(), bPrime: bSteps.slice() };
+  }
   let curB: Step[] = bSteps.slice();
   const finalA: Step[] = [];
-
   for (const aStep of aSteps) {
-    let curA: Step[] = [aStep];
-    const nextB: Step[] = [];
-    for (const bStep of curB) {
-      let bPieces: Step[] = [bStep];
-      const nextA: Step[] = [];
-      for (const aPiece of curA) {
-        let aSub: Step[] = [aPiece];
-        const nextBPieces: Step[] = [];
-        for (const bPiece of bPieces) {
-          const nextASub: Step[] = [];
-          let bSub: Step[] = [bPiece];
-          for (const ai of aSub) {
-            const nextBSub: Step[] = [];
-            for (const bi of bSub) {
-              const { aPrime, bPrime } = transformStepPair(ai, bi, aWinsTie);
-              nextASub.push(...aPrime);
-              nextBSub.push(...bPrime);
-            }
-            bSub = nextBSub;
-          }
-          aSub = nextASub;
-          nextBPieces.push(...bSub);
-        }
-        nextA.push(...aSub);
-        bPieces = nextBPieces;
-      }
-      curA = nextA;
-      nextB.push(...bPieces);
-    }
-    finalA.push(...curA);
-    curB = nextB;
+    const { aPrime, bPrime } = transformSingleOverList(aStep, curB, aWinsTie);
+    finalA.push(...aPrime);
+    curB = bPrime;
   }
-
   return { aPrime: finalA, bPrime: curB };
 }
 

@@ -109,34 +109,68 @@ export class SyncServerRoom {
     const intervening = this.log.filter((e) => (e.revision ?? 0) > baseRev);
     if (intervening.length === 0) return incomingSteps;
 
-    const ownQueue: Array<{
-      readonly clientSeq: number;
-      readonly revision: number;
-      steps: readonly Step[];
-    }> = [];
-
+    let minOrigBase = baseRev;
     for (const entry of intervening) {
       if (
         entry.actorId === envelope.actorId &&
         entry.clientSeq < envelope.clientSeq
       ) {
         const origBase = entry.clientBaseRevision ?? baseRev;
-        let ownSteps: readonly Step[] = entry.originalSteps ?? entry.steps;
-        if (origBase < baseRev) {
-          for (const prev of this.log) {
-            const pr = prev.revision ?? 0;
-            if (pr <= origBase || pr > baseRev) continue;
-            if (prev.actorId === envelope.actorId) continue;
-            ownSteps = transformStepLists(ownSteps, prev.steps, false).aPrime;
-          }
-        }
-        ownQueue.push({
+        if (origBase < minOrigBase) minOrigBase = origBase;
+      }
+    }
+
+    // Reconstruct the sender's pendingOutbound state at `baseRev` by replaying
+    // server history across (minOrigBase, baseRev] in exact revision order,
+    // threading each foreign op sequentially through all active own entries
+    // authored before that revision.
+    const activeOwn: Array<{
+      readonly clientSeq: number;
+      readonly origBase: number;
+      readonly revision: number;
+      steps: readonly Step[];
+    }> = [];
+
+    for (const entry of this.log) {
+      const rev = entry.revision ?? 0;
+      if (
+        entry.actorId === envelope.actorId &&
+        entry.clientSeq < envelope.clientSeq &&
+        rev > minOrigBase
+      ) {
+        activeOwn.push({
           clientSeq: entry.clientSeq,
-          revision: entry.revision ?? 0,
-          steps: ownSteps,
+          origBase: entry.clientBaseRevision ?? baseRev,
+          revision: rev,
+          steps: entry.originalSteps ?? entry.steps,
         });
       }
     }
+    activeOwn.sort((a, b) => a.clientSeq - b.clientSeq);
+
+    if (minOrigBase < baseRev && activeOwn.length > 0) {
+      for (const prev of this.log) {
+        const pr = prev.revision ?? 0;
+        if (pr <= minOrigBase || pr > baseRev) continue;
+        if (prev.actorId === envelope.actorId) {
+          const ackIdx = activeOwn.findIndex(
+            (o) => o.clientSeq === prev.clientSeq
+          );
+          if (ackIdx !== -1) activeOwn.splice(ackIdx, 1);
+          continue;
+        }
+        let remoteDelta: readonly Step[] = prev.steps;
+        for (const own of activeOwn) {
+          if (own.origBase >= pr) continue;
+          const pair = transformStepLists(own.steps, remoteDelta, false);
+          own.steps = pair.aPrime;
+          remoteDelta = pair.bPrime;
+        }
+      }
+    }
+
+    // Keep only own ops still pending at `baseRev` (committed after `baseRev`).
+    const ownQueue = activeOwn.filter((o) => o.revision > baseRev);
 
     let curSteps = incomingSteps;
     for (const entry of intervening) {

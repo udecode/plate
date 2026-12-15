@@ -10,6 +10,9 @@ export interface PostgresQueryExecutor {
     sql: string,
     params?: readonly unknown[]
   ) => Promise<{ readonly rows: ReadonlyArray<Record<string, unknown>> }>;
+  readonly withTransaction?: <T>(
+    fn: (tx: PostgresQueryExecutor) => Promise<T>
+  ) => Promise<T>;
 }
 
 export interface PostgresSnapshotRecord {
@@ -61,38 +64,11 @@ export class PostgresSyncLogStore {
     );
   }
 
-  async listSince(
-    roomId: string,
-    sinceRevision: number
-  ): Promise<WireEnvelopeV4[]> {
-    const res = await this.db.query(
-      `SELECT payload FROM ${this.table} WHERE room_id = $1 AND revision > $2 ORDER BY revision ASC`,
-      [roomId, sinceRevision]
-    );
-    return res.rows.map((row) =>
-      typeof row.payload === 'string'
-        ? (JSON.parse(row.payload) as WireEnvelopeV4)
-        : (row.payload as WireEnvelopeV4)
-    );
-  }
-
-  async saveSnapshot(
-    roomId: string,
-    snapshot: PostgresSnapshotRecord
-  ): Promise<void> {
-    if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) {
-      throw new Error(
-        `Invalid snapshot revision "${String(snapshot.revision)}"`
-      );
-    }
-    await this.db.query(
-      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
-      [roomId, snapshot.revision, JSON.stringify(snapshot.value)]
-    );
-  }
-
-  async loadSnapshot(roomId: string): Promise<PostgresSnapshotRecord | null> {
-    const res = await this.db.query(
+  private async loadSnapshotWith(
+    exec: PostgresQueryExecutor,
+    roomId: string
+  ): Promise<PostgresSnapshotRecord | null> {
+    const res = await exec.query(
       `SELECT revision, snapshot FROM ${this.snapshotTable} WHERE room_id = $1`,
       [roomId]
     );
@@ -111,6 +87,48 @@ export class PostgresSyncLogStore {
     return { revision: rev, value };
   }
 
+  private async listSinceWith(
+    exec: PostgresQueryExecutor,
+    roomId: string,
+    sinceRevision: number
+  ): Promise<WireEnvelopeV4[]> {
+    const res = await exec.query(
+      `SELECT payload FROM ${this.table} WHERE room_id = $1 AND revision > $2 ORDER BY revision ASC`,
+      [roomId, sinceRevision]
+    );
+    return res.rows.map((row) =>
+      typeof row.payload === 'string'
+        ? (JSON.parse(row.payload) as WireEnvelopeV4)
+        : (row.payload as WireEnvelopeV4)
+    );
+  }
+
+  async listSince(
+    roomId: string,
+    sinceRevision: number
+  ): Promise<WireEnvelopeV4[]> {
+    return this.listSinceWith(this.db, roomId, sinceRevision);
+  }
+
+  async saveSnapshot(
+    roomId: string,
+    snapshot: PostgresSnapshotRecord
+  ): Promise<void> {
+    if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) {
+      throw new Error(
+        `Invalid snapshot revision "${String(snapshot.revision)}"`
+      );
+    }
+    await this.db.query(
+      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
+      [roomId, snapshot.revision, JSON.stringify(snapshot.value)]
+    );
+  }
+
+  async loadSnapshot(roomId: string): Promise<PostgresSnapshotRecord | null> {
+    return this.loadSnapshotWith(this.db, roomId);
+  }
+
   /**
    * Reconstructs a SyncServerRoom transactionally from the latest snapshot plus
    * its bounded dedup window and WAL tail (never scanning unbounded history).
@@ -119,6 +137,21 @@ export class PostgresSyncLogStore {
     roomId: string,
     fallback: DocumentValue
   ): Promise<SyncServerRoom> {
+    const readAll = async (exec: PostgresQueryExecutor) => {
+      const snap = await this.loadSnapshotWith(exec, roomId);
+      const snapRev = snap ? snap.revision : 0;
+      const sinceRev = Math.max(0, snapRev - this.dedupLookback);
+      const log = await this.listSinceWith(exec, roomId, sinceRev);
+      return new SyncServerRoom(snap ? snap.value : fallback, {
+        initialLog: log,
+        initialRevision: snapRev,
+      });
+    };
+
+    if (typeof this.db.withTransaction === 'function') {
+      return this.db.withTransaction(readAll);
+    }
+
     let inTx = false;
     try {
       await this.db.query('BEGIN');
@@ -128,18 +161,12 @@ export class PostgresSyncLogStore {
     }
 
     try {
-      const snap = await this.loadSnapshot(roomId);
-      const snapRev = snap ? snap.revision : 0;
-      const sinceRev = Math.max(0, snapRev - this.dedupLookback);
-      const log = await this.listSince(roomId, sinceRev);
+      const room = await readAll(this.db);
       if (inTx) {
         await this.db.query('COMMIT');
         inTx = false;
       }
-      return new SyncServerRoom(snap ? snap.value : fallback, {
-        initialLog: log,
-        initialRevision: snapRev,
-      });
+      return room;
     } catch (error) {
       if (inTx) {
         try {

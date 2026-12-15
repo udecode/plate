@@ -6,6 +6,7 @@ import {
   pathEquals,
   pathIsAncestor,
   type Step,
+  transformSpliceInterval,
 } from '../core';
 
 type SpliceChildrenStep = Extract<Step, { kind: 'spliceChildren' }>;
@@ -163,70 +164,23 @@ export function transformChildrenSplice(
   remote: SpliceChildrenStep,
   localWinsTie: boolean
 ): SpliceChildrenStep[] {
-  const lStart = local.index;
-  const lEnd = local.index + local.removed.length;
-  const rStart = remote.index;
-  const rEnd = remote.index + remote.removed.length;
-  const rDelta = remote.insert.length - remote.removed.length;
-
-  if (rEnd <= lStart && (rStart < lStart || !localWinsTie)) {
-    return [{ ...local, index: Math.max(0, lStart + rDelta) }];
-  }
-  if (lEnd <= rStart && (lStart < rStart || localWinsTie)) {
-    return [local];
-  }
-  if (
-    lStart === rStart &&
-    local.removed.length === 0 &&
-    remote.removed.length === 0
-  ) {
-    return [
-      {
-        ...local,
-        index: localWinsTie ? lStart : lStart + remote.insert.length,
-      },
-    ];
-  }
-
-  const out: SpliceChildrenStep[] = [];
-  if (lStart < rStart) {
-    const keepLeft = rStart - lStart;
-    out.push({
-      ...local,
-      index: lStart,
-      insert: local.insert,
-      removed: local.removed.slice(0, keepLeft),
-    });
-    if (lEnd > rEnd) {
-      const rightStart = rEnd - lStart;
-      out.push({
-        ...local,
-        index: rStart + remote.insert.length + local.insert.length - keepLeft,
-        insert: [],
-        removed: local.removed.slice(rightStart),
-      });
-    }
-    return out;
-  }
-
-  if (lEnd <= rEnd) {
-    if (local.insert.length === 0) return [];
-    const insIdx = localWinsTie ? rStart : rStart + remote.insert.length;
-    return [{ ...local, index: insIdx, removed: [] }];
-  }
-
-  const dropPrefix = rEnd - lStart;
-  const nextIdx =
-    localWinsTie && local.insert.length > 0
-      ? rStart
-      : rStart + remote.insert.length;
-  return [
-    {
-      ...local,
-      index: nextIdx,
-      removed: local.removed.slice(dropPrefix),
-    },
-  ];
+  return transformSpliceInterval(
+    local.index,
+    local.removed.length,
+    local.insert.length,
+    remote.index,
+    remote.removed.length,
+    remote.insert.length,
+    localWinsTie
+  ).map((op) => ({
+    ...local,
+    index: op.offset,
+    insert: op.insertCount > 0 ? local.insert : [],
+    removed: local.removed.slice(
+      op.removedOffset,
+      op.removedOffset + op.removeCount
+    ),
+  }));
 }
 
 export function transformSingleStepOverRemote(

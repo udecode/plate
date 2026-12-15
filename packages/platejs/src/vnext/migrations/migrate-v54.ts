@@ -235,7 +235,20 @@ function migrateNode(
   const nextProps: Record<string, unknown> = { ...extraProps };
   for (const [k, v] of Object.entries(src)) {
     if (k === 'children' || k === 'type' || !isSafeObjectKey(k)) continue;
-    if (k === 'style' && typeof v === 'string' && !isSafeCssValue(v)) continue;
+    if (k === 'style') {
+      if (typeof v === 'string') {
+        if (!isSafeCssValue(v)) continue;
+      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+        const cleanStyle: Record<string, unknown> = {};
+        for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+          if (!isSafeObjectKey(sk)) continue;
+          if (typeof sv === 'string' && !isSafeCssValue(sv)) continue;
+          cleanStyle[sk] = cloneValue(sv);
+        }
+        if (Object.keys(cleanStyle).length > 0) nextProps[k] = cleanStyle;
+        continue;
+      }
+    }
     if (
       (k === 'color' || k === 'backgroundColor' || k === 'fontFamily') &&
       !isSafeCssValue(v)
@@ -243,6 +256,13 @@ function migrateNode(
       continue;
     }
     nextProps[k] = cloneValue(v);
+  }
+
+  if (Array.isArray(nextProps.caption)) {
+    nextProps.caption = normalizeElementChildren(
+      nextProps.caption as readonly Descendant[],
+      opts
+    );
   }
 
   // Normalize mention value/key -> ref/label matching migratePlateV54Ast.internal.ts:235-295
@@ -352,23 +372,26 @@ function migrateNode(
 
   const migratedChildren = normalizeElementChildren(rawChildren, opts);
 
-  // Sanitize links: unwrap links with unsafe URLs (javascript:, vbscript:, data:text/html)
-  // while preserving their visible text content.
+  // Sanitize links: check BOTH url and href independently so dual-attribute bypasses cannot survive.
   if (mappedType === 'link') {
-    const rawUrl = nextProps.url ?? nextProps.href;
-    if (rawUrl !== undefined && !isSafeMigrationUrl(rawUrl)) {
+    const hasUnsafeUrl =
+      nextProps.url !== undefined && !isSafeMigrationUrl(nextProps.url);
+    const hasUnsafeHref =
+      nextProps.href !== undefined && !isSafeMigrationUrl(nextProps.href);
+    if (hasUnsafeUrl || hasUnsafeHref) {
       return migratedChildren.length > 0 ? migratedChildren : [{ text: '' }];
     }
-    if (typeof nextProps.href === 'string' && nextProps.url === undefined) {
-      nextProps.url = nextProps.href;
+    if (typeof nextProps.href === 'string') {
+      if (nextProps.url === undefined) nextProps.url = nextProps.href;
       delete nextProps.href;
     }
-  }
-
-  // Sanitize media nodes: strip unsafe URLs and downgrade to paragraph with alt/caption/name
-  if (MEDIA_TYPES.has(mappedType)) {
-    const rawUrl = nextProps.url ?? nextProps.src;
-    if (rawUrl !== undefined && !isSafeMigrationUrl(rawUrl)) {
+  } else if (MEDIA_TYPES.has(mappedType)) {
+    // Sanitize media nodes: check BOTH url and src independently and downgrade unsafe media.
+    const hasUnsafeUrl =
+      nextProps.url !== undefined && !isSafeMigrationUrl(nextProps.url);
+    const hasUnsafeSrc =
+      nextProps.src !== undefined && !isSafeMigrationUrl(nextProps.src);
+    if (hasUnsafeUrl || hasUnsafeSrc) {
       const fallbackText =
         (typeof nextProps.alt === 'string' && nextProps.alt) ||
         (typeof nextProps.name === 'string' && nextProps.name) ||
@@ -384,9 +407,19 @@ function migrateNode(
         type: 'paragraph',
       };
     }
-    if (typeof nextProps.src === 'string' && nextProps.url === undefined) {
-      nextProps.url = nextProps.src;
+    if (typeof nextProps.src === 'string') {
+      if (nextProps.url === undefined) nextProps.url = nextProps.src;
       delete nextProps.src;
+    }
+  } else {
+    // Strip unsafe url/href/src attributes on any non-link/non-media element type.
+    for (const attr of ['url', 'href', 'src'] as const) {
+      if (
+        nextProps[attr] !== undefined &&
+        !isSafeMigrationUrl(nextProps[attr])
+      ) {
+        delete nextProps[attr];
+      }
     }
   }
 
@@ -416,6 +449,52 @@ export interface MigrateV54Input {
 export interface MigrateV54Result {
   readonly document: DocumentValue;
   readonly legacy?: Readonly<Record<string, unknown>>;
+  readonly mapRanges?: (input: {
+    readonly ranges: ReadonlyArray<{
+      readonly anchor: {
+        readonly offset: number;
+        readonly path: readonly number[];
+      };
+      readonly focus: {
+        readonly offset: number;
+        readonly path: readonly number[];
+      };
+    }>;
+  }) => ReadonlyArray<{
+    readonly anchor: {
+      readonly offset: number;
+      readonly path: readonly number[];
+    };
+    readonly focus: {
+      readonly offset: number;
+      readonly path: readonly number[];
+    };
+  } | null>;
+}
+
+function isPointValidInDoc(
+  doc: DocumentValue,
+  point: { readonly offset: number; readonly path: readonly number[] }
+): boolean {
+  let nodes: readonly Descendant[] = doc.children;
+  for (let i = 0; i < point.path.length; i += 1) {
+    const idx = point.path[i];
+    if (!Number.isSafeInteger(idx) || idx < 0 || idx >= nodes.length) {
+      return false;
+    }
+    const cur = nodes[idx];
+    if (i === point.path.length - 1) {
+      return (
+        isTextNode(cur) &&
+        Number.isSafeInteger(point.offset) &&
+        point.offset >= 0 &&
+        point.offset <= cur.text.length
+      );
+    }
+    if (!isElementNode(cur)) return false;
+    nodes = cur.children;
+  }
+  return false;
 }
 
 function resolveV54Options(input: MigrateV54Input): MigrateV54Options {
@@ -469,13 +548,22 @@ export function migrateV54(input: MigrateV54Input): MigrateV54Result {
     }
   }
 
+  const migratedDoc: DocumentValue = {
+    children: nextChildren,
+    ...(doc.meta ? { meta: cloneValue(doc.meta) } : {}),
+    ...(doc.records ? { records: cloneValue(doc.records) } : {}),
+    ...(nextRoots ? { roots: nextRoots } : {}),
+  };
+
   return {
-    document: {
-      children: nextChildren,
-      ...(doc.meta ? { meta: cloneValue(doc.meta) } : {}),
-      ...(doc.records ? { records: cloneValue(doc.records) } : {}),
-      ...(nextRoots ? { roots: nextRoots } : {}),
-    },
+    document: migratedDoc,
     ...(input.legacy ? { legacy: cloneValue(input.legacy) } : {}),
+    mapRanges: ({ ranges }) =>
+      ranges.map((r) =>
+        isPointValidInDoc(migratedDoc, r.anchor) &&
+        isPointValidInDoc(migratedDoc, r.focus)
+          ? r
+          : null
+      ),
   };
 }

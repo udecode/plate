@@ -293,30 +293,40 @@ export interface TextSpliceOp {
   readonly removedOffset?: number;
 }
 
-// Complete TP-1 OT transform for concurrent text splices across all 6 overlap geometries.
-/** Transforms a concurrent text splice against another preserving TP-1 convergence. */
-export function transformTextSplice(
-  a: TextSpliceOp,
-  b: TextSpliceOp,
-  aWinsTie: boolean
-): TextSpliceOp[] {
-  const aStart = a.offset;
-  const aEnd = a.offset + a.remove;
-  const bStart = b.offset;
-  const bEnd = b.offset + b.remove;
-  const baseRemovedOffset = a.removedOffset ?? 0;
+export interface SpliceIntervalOp {
+  readonly insertCount: number;
+  readonly offset: number;
+  readonly removeCount: number;
+  readonly removedOffset: number;
+}
+
+/** Complete TP-1 OT transform for concurrent 1D interval splices across all 6 overlap geometries. */
+export function transformSpliceInterval(
+  aOffset: number,
+  aRemove: number,
+  aInsert: number,
+  bOffset: number,
+  bRemove: number,
+  bInsert: number,
+  aWinsTie: boolean,
+  baseRemovedOffset = 0
+): SpliceIntervalOp[] {
+  const aStart = aOffset;
+  const aEnd = aOffset + aRemove;
+  const bStart = bOffset;
+  const bEnd = bOffset + bRemove;
 
   // 1. b strictly before a (or touching at boundary with b first)
   if (
     bEnd < aStart ||
     (bEnd === aStart &&
-      (b.remove > 0 || a.remove > 0 || (b.remove === 0 && !aWinsTie)))
+      (bRemove > 0 || aRemove > 0 || (bRemove === 0 && !aWinsTie)))
   ) {
     return [
       {
-        insert: a.insert,
-        offset: aStart - b.remove + b.insert.length,
-        remove: a.remove,
+        insertCount: aInsert,
+        offset: aStart - bRemove + bInsert,
+        removeCount: aRemove,
         removedOffset: baseRemovedOffset,
       },
     ];
@@ -326,13 +336,13 @@ export function transformTextSplice(
   if (
     aEnd < bStart ||
     (aEnd === bStart &&
-      (a.remove > 0 || b.remove > 0 || (a.remove === 0 && aWinsTie)))
+      (aRemove > 0 || bRemove > 0 || (aRemove === 0 && aWinsTie)))
   ) {
     return [
       {
-        insert: a.insert,
-        offset: a.offset,
-        remove: a.remove,
+        insertCount: aInsert,
+        offset: aStart,
+        removeCount: aRemove,
         removedOffset: baseRemovedOffset,
       },
     ];
@@ -340,12 +350,12 @@ export function transformTextSplice(
 
   // 3. a contained within b (bStart <= aStart && aEnd <= bEnd)
   if (aStart >= bStart && aEnd <= bEnd) {
-    if (a.insert.length === 0) return [];
+    if (aInsert === 0) return [];
     return [
       {
-        insert: a.insert,
-        offset: aWinsTie ? bStart : bStart + b.insert.length,
-        remove: 0,
+        insertCount: aInsert,
+        offset: aWinsTie ? bStart : bStart + bInsert,
+        removeCount: 0,
         removedOffset: baseRemovedOffset,
       },
     ];
@@ -356,38 +366,38 @@ export function transformTextSplice(
     const leftLen = bStart - aStart;
     const rightLen = aEnd - bEnd;
     const rightRemovedOffset = baseRemovedOffset + (bEnd - aStart);
-    const ops: TextSpliceOp[] = [];
+    const ops: SpliceIntervalOp[] = [];
     if (aWinsTie) {
-      if (leftLen > 0 || a.insert.length > 0) {
+      if (leftLen > 0 || aInsert > 0) {
         ops.push({
-          insert: a.insert,
+          insertCount: aInsert,
           offset: aStart,
-          remove: leftLen,
+          removeCount: leftLen,
           removedOffset: baseRemovedOffset,
         });
       }
       if (rightLen > 0) {
         ops.push({
-          insert: '',
-          offset: aStart + a.insert.length + b.insert.length,
-          remove: rightLen,
+          insertCount: 0,
+          offset: aStart + aInsert + bInsert,
+          removeCount: rightLen,
           removedOffset: rightRemovedOffset,
         });
       }
     } else {
       if (leftLen > 0) {
         ops.push({
-          insert: '',
+          insertCount: 0,
           offset: aStart,
-          remove: leftLen,
+          removeCount: leftLen,
           removedOffset: baseRemovedOffset,
         });
       }
-      if (rightLen > 0 || a.insert.length > 0) {
+      if (rightLen > 0 || aInsert > 0) {
         ops.push({
-          insert: a.insert,
-          offset: aStart + b.insert.length,
-          remove: rightLen,
+          insertCount: aInsert,
+          offset: aStart + bInsert,
+          removeCount: rightLen,
           removedOffset: rightRemovedOffset,
         });
       }
@@ -399,9 +409,9 @@ export function transformTextSplice(
   if (aStart < bStart) {
     return [
       {
-        insert: a.insert,
+        insertCount: aInsert,
         offset: aStart,
-        remove: bStart - aStart,
+        removeCount: bStart - aStart,
         removedOffset: baseRemovedOffset,
       },
     ];
@@ -410,10 +420,33 @@ export function transformTextSplice(
   // 6. Partial overlap: a starts inside b (bStart < aStart < bEnd < aEnd)
   return [
     {
-      insert: a.insert,
-      offset: bStart + b.insert.length,
-      remove: aEnd - bEnd,
+      insertCount: aInsert,
+      offset: bStart + bInsert,
+      removeCount: aEnd - bEnd,
       removedOffset: baseRemovedOffset + (bEnd - aStart),
     },
   ];
+}
+
+/** Transforms a concurrent text splice against another preserving TP-1 convergence. */
+export function transformTextSplice(
+  a: TextSpliceOp,
+  b: TextSpliceOp,
+  aWinsTie: boolean
+): TextSpliceOp[] {
+  return transformSpliceInterval(
+    a.offset,
+    a.remove,
+    a.insert.length,
+    b.offset,
+    b.remove,
+    b.insert.length,
+    aWinsTie,
+    a.removedOffset ?? 0
+  ).map((op) => ({
+    insert: op.insertCount > 0 ? a.insert : '',
+    offset: op.offset,
+    remove: op.removeCount,
+    removedOffset: op.removedOffset,
+  }));
 }

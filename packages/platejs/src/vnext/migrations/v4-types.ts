@@ -311,6 +311,21 @@ export function elementPropsOf(node: ElementNode): Record<string, unknown> {
   return out;
 }
 
+function canonicalValueKey(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => canonicalValueKey(v)).join(',')}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys
+    .filter((k) => obj[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${canonicalValueKey(obj[k])}`)
+    .join(',')}}`;
+}
+
 function mergeSetValues(
   base: readonly unknown[],
   toAdd: readonly unknown[]
@@ -321,6 +336,11 @@ function mergeSetValues(
       out.push(cloneValue(item));
     }
   }
+  out.sort((a, b) => {
+    const ka = canonicalValueKey(a);
+    const kb = canonicalValueKey(b);
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
   return out;
 }
 
@@ -356,6 +376,18 @@ export function applyPropDelta(
     return safe;
   };
 
+  if (delta.unset !== undefined) {
+    if (!Array.isArray(delta.unset)) {
+      throw new Error('Invalid v4 delta: unset must be an array');
+    }
+    for (const key of delta.unset) {
+      const safe = checkTargetKey(key, 'unset property key');
+      if (options.forbidIdAndType && safe === 'type') {
+        throw new Error('Cannot unset required element property "type"');
+      }
+      delete next[safe];
+    }
+  }
   if (delta.set !== undefined) {
     if (!isPlainObject(delta.set)) {
       throw new Error('Invalid v4 delta: set must be an object');
@@ -375,18 +407,6 @@ export function applyPropDelta(
       else next[safe] = cloneValue(value);
     }
   }
-  if (delta.unset !== undefined) {
-    if (!Array.isArray(delta.unset)) {
-      throw new Error('Invalid v4 delta: unset must be an array');
-    }
-    for (const key of delta.unset) {
-      const safe = checkTargetKey(key, 'unset property key');
-      if (options.forbidIdAndType && safe === 'type') {
-        throw new Error('Cannot unset required element property "type"');
-      }
-      delete next[safe];
-    }
-  }
   if (delta.add !== undefined) {
     if (!isPlainObject(delta.add)) {
       throw new Error('Invalid v4 delta: add must be an object');
@@ -403,7 +423,12 @@ export function applyPropDelta(
       if (existing !== undefined && !Array.isArray(existing)) {
         throw new Error(`Cannot apply v4 add to non-array property "${safe}"`);
       }
-      next[safe] = mergeSetValues(existing ?? [], values);
+      const merged = mergeSetValues(existing ?? [], values);
+      if (merged.length === 0 && !options.keepEmptySet) {
+        delete next[safe];
+      } else {
+        next[safe] = merged;
+      }
     }
   }
   if (delta.remove !== undefined) {

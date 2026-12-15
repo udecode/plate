@@ -40,6 +40,8 @@ export interface PersistedClientSyncState {
   readonly committedLog: readonly WireEnvelopeV4[];
   readonly pendingOutbound: readonly WireEnvelopeV4[];
   readonly revision: number;
+  readonly selectiveUndoKeys?: readonly string[];
+  readonly undoneKeys?: readonly string[];
 }
 
 interface BufferedServerEnvelope {
@@ -171,21 +173,10 @@ export function createSyncCapability(
         state.seenKeys.add(envelopeKey(env.actorId, env.clientSeq));
       }
 
-      const localStepsByKey = new Map<string, readonly Step[]>();
-      const undoneKeys = new Set<string>();
-      const selectiveUndoKeys = new Set<string>();
-      for (const env of state.committedLog) {
-        if (!isEncryptedEnvelope(env) && env.steps.length > 0) {
-          localStepsByKey.set(
-            envelopeKey(env.actorId, env.clientSeq),
-            cloneValue(env.steps)
-          );
-        }
-      }
+      const undoneKeys = new Set<string>(seed?.undoneKeys);
+      const selectiveUndoKeys = new Set<string>(seed?.selectiveUndoKeys);
 
       let stagedOutbound: WireEnvelopeV4 | null = null;
-      let stagedPlainSteps: readonly Step[] | null = null;
-      let stagedEncrypted = false;
       let stagedIsSelectiveUndo = false;
 
       // Private unforgeable remote apply gate owned strictly by this session's SyncPlugin.
@@ -204,7 +195,6 @@ export function createSyncCapability(
           const evicted = state.committedLog.shift();
           if (evicted) {
             const k = envelopeKey(evicted.actorId, evicted.clientSeq);
-            localStepsByKey.delete(k);
             undoneKeys.delete(k);
             selectiveUndoKeys.delete(k);
           }
@@ -222,10 +212,7 @@ export function createSyncCapability(
         }
       };
 
-      const recordCommittedLogEntry = (
-        entry: WireEnvelopeV4,
-        plainSteps: readonly Step[] | null
-      ) => {
+      const recordCommittedLogEntry = (entry: WireEnvelopeV4) => {
         const stored: WireEnvelopeV4 = isEncryptedEnvelope(entry)
           ? {
               actorId: entry.actorId,
@@ -241,12 +228,6 @@ export function createSyncCapability(
             }
           : cloneValue(entry);
         state.committedLog.push(stored);
-        if (!isEncryptedEnvelope(stored) && plainSteps) {
-          localStepsByKey.set(
-            envelopeKey(stored.actorId, stored.clientSeq),
-            cloneValue(plainSteps)
-          );
-        }
         trimLog();
       };
 
@@ -286,27 +267,50 @@ export function createSyncCapability(
         if (idx === -1 && !state.seenKeys.has(key)) {
           throw new Error(`Ack for unknown local envelope "${key}"`);
         }
-        state.seenKeys.add(key);
 
-        if (idx !== -1) {
-          state.pendingOutbound.splice(idx, 1);
-        }
-
-        if (
+        const nextRevision =
           typeof envelope.revision === 'number' &&
           envelope.revision > state.revision
-        ) {
-          state.revision = envelope.revision;
-          // Only bump baseRevision on remaining pending envelopes authored AFTER this acked seq
-          for (const pending of state.pendingOutbound) {
-            if (pending.clientSeq > envelope.clientSeq) {
-              (pending as { baseRevision: number }).baseRevision = Math.max(
-                pending.baseRevision,
-                state.revision
-              );
+            ? envelope.revision
+            : state.revision;
+
+        // Re-pack remaining pending envelopes atomically BEFORE mutating state so
+        // encrypted pending envelopes always carry AAD matching their updated baseRevision.
+        const nextPending: WireEnvelopeV4[] = [];
+        for (let i = 0; i < state.pendingOutbound.length; i += 1) {
+          if (i === idx) continue;
+          const pending = state.pendingOutbound[i];
+          if (
+            nextRevision > state.revision &&
+            pending.clientSeq > envelope.clientSeq
+          ) {
+            const nextBase = Math.max(pending.baseRevision, nextRevision);
+            if (nextBase !== pending.baseRevision) {
+              if (isEncryptedEnvelope(pending)) {
+                const pendingSteps = unpackWireV4(pending, options.cipher);
+                nextPending.push(
+                  packWireV4({
+                    actorId: pending.actorId,
+                    baseRevision: nextBase,
+                    cipher: options.cipher,
+                    clientSeq: pending.clientSeq,
+                    steps: pendingSteps,
+                    timestamp: pending.timestamp,
+                  })
+                );
+              } else {
+                nextPending.push({ ...pending, baseRevision: nextBase });
+              }
+              continue;
             }
           }
+          nextPending.push(pending);
         }
+
+        state.seenKeys.add(key);
+        state.pendingOutbound.length = 0;
+        state.pendingOutbound.push(...nextPending);
+        state.revision = nextRevision;
 
         if (selectiveUndoKeys.has(key) || undoneKeys.has(key)) {
           return;
@@ -325,10 +329,7 @@ export function createSyncCapability(
               : {}),
           };
         } else {
-          recordCommittedLogEntry(
-            envelope,
-            isEncryptedEnvelope(envelope) ? null : envelope.steps
-          );
+          recordCommittedLogEntry(envelope);
         }
       };
 
@@ -431,10 +432,7 @@ export function createSyncCapability(
                 ...cloneValue(envelope),
                 steps: cloneValue(effectiveSteps),
               };
-          recordCommittedLogEntry(
-            logEntry,
-            isEncryptedEnvelope(envelope) ? null : effectiveSteps
-          );
+          recordCommittedLogEntry(logEntry);
         };
 
         // True no-op on current document (e.g. concurrent identical move or absent-record delete)
@@ -551,6 +549,10 @@ export function createSyncCapability(
           committedLog: cloneValue(state.committedLog),
           pendingOutbound: cloneValue(state.pendingOutbound),
           revision: state.revision,
+          ...(selectiveUndoKeys.size > 0
+            ? { selectiveUndoKeys: [...selectiveUndoKeys] }
+            : {}),
+          ...(undoneKeys.size > 0 ? { undoneKeys: [...undoneKeys] } : {}),
         }),
         getRevision: () => state.revision,
         selectiveUndoForActor: (targetActorId) => {
@@ -562,31 +564,37 @@ export function createSyncCapability(
               continue;
             }
             if (isEncryptedEnvelope(entry)) return false;
-            const entrySteps = localStepsByKey.get(entryKey) ?? entry.steps;
+            const entrySteps = entry.steps;
             if (entrySteps.length === 0) continue;
 
-            let targetSteps: Step[] = entrySteps.slice();
+            // Invert first on the post-entry state, then transform the inverse
+            // forward across each subsequent committed entry (genuinely concurrent).
+            let inverseSteps: Step[] = invertSteps(entrySteps);
             for (let j = i + 1; j < state.committedLog.length; j += 1) {
               const later = state.committedLog[j];
-              const laterKey = envelopeKey(later.actorId, later.clientSeq);
-              const laterSteps = localStepsByKey.get(laterKey) ?? later.steps;
-              targetSteps = transformStepLists(
-                targetSteps,
-                laterSteps,
+              if (isEncryptedEnvelope(later)) return false;
+              if (later.steps.length === 0) continue;
+              inverseSteps = transformStepLists(
+                inverseSteps,
+                later.steps,
                 false
               ).aPrime;
+              if (inverseSteps.length === 0) break;
             }
-            undoneKeys.add(entryKey);
-            const effectiveTarget = stripNoOpSteps(targetSteps);
-            if (effectiveTarget.length === 0) {
-              return false;
+            const effectiveInverse = stripNoOpSteps(inverseSteps);
+            if (effectiveInverse.length === 0) {
+              undoneKeys.add(entryKey);
+              continue;
             }
-            const inverse = invertSteps(effectiveTarget);
-            const committed = host.applySteps(inverse, {
+            const committed = host.applySteps(effectiveInverse, {
               origin: 'sync:selective-undo',
               save: false,
             });
-            return committed !== null;
+            if (committed !== null) {
+              undoneKeys.add(entryKey);
+              return true;
+            }
+            return false;
           }
           return false;
         },
@@ -604,8 +612,6 @@ export function createSyncCapability(
         },
         onAbort: () => {
           stagedOutbound = null;
-          stagedPlainSteps = null;
-          stagedEncrypted = false;
           stagedIsSelectiveUndo = false;
         },
         onCommit: (commit: Commit) => {
@@ -629,14 +635,9 @@ export function createSyncCapability(
             if (stagedIsSelectiveUndo) {
               selectiveUndoKeys.add(key);
             }
-            recordCommittedLogEntry(
-              stagedOutbound,
-              stagedEncrypted ? null : stagedPlainSteps
-            );
+            recordCommittedLogEntry(stagedOutbound);
             state.seenKeys.add(key);
             stagedOutbound = null;
-            stagedPlainSteps = null;
-            stagedEncrypted = false;
             stagedIsSelectiveUndo = false;
           }
         },
@@ -645,11 +646,9 @@ export function createSyncCapability(
           state.pendingOutbound.length = 0;
           state.committedLog.length = 0;
           state.seenKeys.clear();
-          localStepsByKey.clear();
           undoneKeys.clear();
           selectiveUndoKeys.clear();
           stagedOutbound = null;
-          stagedPlainSteps = null;
           activeRemoteApply = null;
         },
         prepareCommit: (draft) => {
@@ -670,8 +669,6 @@ export function createSyncCapability(
             clientSeq: nextSeq,
             steps: docSteps,
           });
-          stagedPlainSteps = cloneValue(docSteps);
-          stagedEncrypted = Boolean(options.cipher);
           stagedIsSelectiveUndo = draft.meta.origin === 'sync:selective-undo';
         },
         state,
