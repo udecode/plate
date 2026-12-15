@@ -25,9 +25,8 @@ export interface BoundWidgetConfig<TNode extends ElementNode = ElementNode> {
 const WIDGET_REGISTRY = new WeakMap<AnyPluginHandle, BoundWidgetConfig<any>>();
 
 /**
- * Binds a React.memo widget component onto a headless PluginHandle (Layer 4 `/react`).
- * Scoped strictly per PluginHandle (never leaks across independent editors/kits)
- * and wires optional `renderStatic` onto the returned plugin handle for `platejs/static`.
+ * Binds a React.memo widget component onto a fresh derived PluginHandle (Layer 4 `/react`).
+ * Never mutates the shared base PluginHandle so independent kits stay strictly isolated.
  */
 export function bindWidget<THandle extends AnyPluginHandle>(
   handle: THandle,
@@ -41,18 +40,16 @@ export function bindWidget<THandle extends AnyPluginHandle>(
     renderStatic: options?.renderStatic,
   };
   const staticRenderer = options?.renderStatic;
-  const boundHandle = (
+  // Always derive a fresh handle so the shared base handle is never polluted across kits.
+  const boundHandle = handle.extend(
     staticRenderer
-      ? handle.extend({
+      ? {
           renderStatic: (node, childrenHtml) =>
             staticRenderer(node as ElementNode, childrenHtml),
-        })
-      : handle
+        }
+      : {}
   ) as THandle;
   WIDGET_REGISTRY.set(boundHandle, cfg);
-  if (boundHandle !== handle) {
-    WIDGET_REGISTRY.set(handle, cfg);
-  }
   return boundHandle;
 }
 
@@ -60,6 +57,13 @@ export function getBoundWidget(
   handle: AnyPluginHandle
 ): BoundWidgetConfig<any> | undefined {
   return WIDGET_REGISTRY.get(handle);
+}
+
+export function hasAnyBoundWidgetInKit(kit: CompiledKit): boolean {
+  for (const entry of kit.pluginsOrdered) {
+    if (WIDGET_REGISTRY.has(entry.handle)) return true;
+  }
+  return false;
 }
 
 export function resolveBoundWidgetInKit(

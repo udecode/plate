@@ -1,4 +1,4 @@
-import { definePlugin } from '../../core';
+import { definePlugin, escapeHtmlAttr } from '../../core';
 
 export interface DatabaseColumn {
   readonly id: string;
@@ -51,6 +51,6 @@ export const DatabasePlugin = definePlugin({
   node: { type: 'database', void: true },
   renderStatic: (node) => {
     const { id } = node as Record<string, unknown>;
-    return `<section data-database-id="${typeof id === 'string' ? id : ''}"></section>`;
+    return `<section data-database-id="${escapeHtmlAttr(typeof id === 'string' ? id : '')}"></section>`;
   },
 });

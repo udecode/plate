@@ -1,6 +1,5 @@
 import { definePlugin } from '../../core';
 import { deserializeMarkdown, serializeMarkdown } from '../../markdown';
-import { TablePlugin } from '../table';
 
 export interface AIProposal {
   readonly id: string;
@@ -9,7 +8,7 @@ export interface AIProposal {
 }
 
 /**
- * Headless AI streaming & proposal plugin (imports acyclic Layer 4 peers table & markdown).
+ * Headless AI streaming & proposal plugin.
  */
 export const AIPlugin = definePlugin({
   api: ({ editor, state }) => {
@@ -27,12 +26,13 @@ export const AIPlugin = definePlugin({
         const proposal = state.get('pending');
         if (!proposal) return false;
         const nodes = deserializeMarkdown(proposal.markdown);
-        ed.tx(
+        const committed = ed.tx(
           (tx) => {
             tx.insertNodes([], proposal.insertAt, nodes);
           },
           { merge: false, origin: 'ai:accept' }
         );
+        if (!committed) return false;
         state.set('pending', null);
         state.set('streaming', false);
         return true;
@@ -50,7 +50,6 @@ export const AIPlugin = definePlugin({
       },
     };
   },
-  dependencies: [TablePlugin],
   key: 'ai',
   stateFields: () => ({
     pending: null as AIProposal | null,

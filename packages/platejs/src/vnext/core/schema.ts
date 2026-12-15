@@ -51,12 +51,13 @@ function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
 function sliceNodesRange(
   nodes: readonly Descendant[],
   prefix: Path,
-  from: Point,
-  to: Point
+  from: Point | null,
+  to: Point | null
 ): Descendant[] {
+  if (nodes.length === 0) return [];
   const depth = prefix.length;
-  const startIdx = from.path[depth];
-  const endIdx = to.path[depth];
+  const startIdx = from ? from.path[depth] : 0;
+  const endIdx = to ? to.path[depth] : nodes.length - 1;
   if (startIdx === undefined || endIdx === undefined) return [];
 
   const out: Descendant[] = [];
@@ -66,8 +67,8 @@ function sliceNodesRange(
   for (let i = lo; i <= hi; i += 1) {
     const node = nodes[i];
     const curPath = [...prefix, i];
-    const isStart = i === startIdx;
-    const isEnd = i === endIdx;
+    const isStart = from !== null && i === startIdx;
+    const isEnd = to !== null && i === endIdx;
 
     if (isTextNode(node)) {
       const startOff =
@@ -86,19 +87,11 @@ function sliceNodesRange(
       continue;
     }
 
-    // Recursively slice start/end boundary elements
-    const subFrom: Point = isStart
-      ? from
-      : { offset: 0, path: [...curPath, 0] };
-    const lastChildIdx = Math.max(0, node.children.length - 1);
-    const lastChild = node.children[lastChildIdx];
-    const subTo: Point = isEnd
-      ? to
-      : {
-          offset:
-            lastChild && isTextNode(lastChild) ? lastChild.text.length : 0,
-          path: [...curPath, lastChildIdx],
-        };
+    // Pass null on unbounded edge so nested subtrees (blockquote > p, inline links) stay completely intact.
+    const subFrom: Point | null =
+      isStart && from.path.length > curPath.length ? from : null;
+    const subTo: Point | null =
+      isEnd && to.path.length > curPath.length ? to : null;
 
     const slicedChildren = sliceNodesRange(
       node.children,
@@ -142,15 +135,62 @@ export function extractSlice(
   }
 
   const fragment = sliceNodesRange(children, [], from, to);
-  const crossBlock = from.path[0] !== to.path[0];
+  let lcaDepth = 0;
+  while (
+    lcaDepth < from.path.length - 1 &&
+    lcaDepth < to.path.length - 1 &&
+    from.path[lcaDepth] === to.path[lcaDepth]
+  ) {
+    lcaDepth += 1;
+  }
+  const openStart = Math.max(0, from.path.length - lcaDepth - 1);
+  const openEnd = Math.max(0, to.path.length - lcaDepth - 1);
   return {
     fragment,
-    openEnd: crossBlock ? 1 : 0,
-    openStart: crossBlock ? 1 : 0,
+    openEnd,
+    openStart,
   };
 }
 
-// Ensures every element has at least one child leaf and inline/void invariants hold.
+function normalizeElementChildren(
+  nodes: readonly Descendant[],
+  schema?: CompiledSchema
+): Descendant[] {
+  const out: Descendant[] = [];
+  for (let j = 0; j < nodes.length; j += 1) {
+    const child = nodes[j];
+    if (isTextNode(child)) {
+      out.push(child);
+      continue;
+    }
+    const normalizedChild = schema?.isVoid(child.type)
+      ? {
+          ...child,
+          children:
+            child.children.length === 1 && isTextNode(child.children[0])
+              ? child.children
+              : [{ text: '' }],
+        }
+      : {
+          ...child,
+          children: normalizeElementChildren(child.children, schema),
+        };
+    if (schema?.isInline(child.type)) {
+      if (out.length === 0 || !isTextNode(out.at(-1))) {
+        out.push({ text: '' });
+      }
+      out.push(normalizedChild);
+      if (j + 1 >= nodes.length || !isTextNode(nodes[j + 1])) {
+        out.push({ text: '' });
+      }
+    } else {
+      out.push(normalizedChild);
+    }
+  }
+  return out.length > 0 ? out : [{ text: '' }];
+}
+
+// Ensures every element recursively has at least one child leaf and inline/void invariants hold.
 /** Ensures elements maintain non-empty leaves and inline boundary text nodes. */
 export function normalizeChildren(
   children: readonly Descendant[],
@@ -159,45 +199,7 @@ export function normalizeChildren(
   if (children.length === 0) {
     return [{ children: [{ text: '' }], type: 'paragraph' }];
   }
-  const out: Descendant[] = [];
-  for (const node of children) {
-    if (isTextNode(node)) {
-      out.push(node);
-      continue;
-    }
-    const el = node;
-    if (schema?.isVoid(el.type)) {
-      out.push({
-        ...el,
-        children:
-          el.children.length === 1 && isTextNode(el.children[0])
-            ? el.children
-            : [{ text: '' }],
-      });
-      continue;
-    }
-    const nextKids: Descendant[] = [];
-    for (let j = 0; j < el.children.length; j += 1) {
-      const child = el.children[j];
-      if (isElementNode(child) && schema?.isInline(child.type)) {
-        // Ensure surrounding text leaves around inline elements for caret landing.
-        if (nextKids.length === 0 || !isTextNode(nextKids.at(-1))) {
-          nextKids.push({ text: '' });
-        }
-        nextKids.push(child);
-        if (j + 1 >= el.children.length || !isTextNode(el.children[j + 1])) {
-          nextKids.push({ text: '' });
-        }
-      } else {
-        nextKids.push(child);
-      }
-    }
-    out.push({
-      ...el,
-      children: nextKids.length > 0 ? nextKids : [{ text: '' }],
-    });
-  }
-  return out;
+  return normalizeElementChildren(children, schema);
 }
 
 /** Clamps a descendant path to the first child leaf of an enclosing void node. */

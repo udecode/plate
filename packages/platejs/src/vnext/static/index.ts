@@ -4,6 +4,7 @@ import {
   type DocumentValue,
   type Editor,
   type ElementNode,
+  isSafeObjectKey,
   renderNodeToHtml,
 } from '../core';
 
@@ -32,11 +33,14 @@ export function serializeToHtml(
   } else {
     const doc = source as DocumentValue;
     nodes =
-      options.root && doc.roots && Object.hasOwn(doc.roots, options.root)
-        ? doc.roots[options.root]
-        : options.root
-          ? []
-          : doc.children;
+      options.root !== undefined
+        ? options.root.length > 0 &&
+          isSafeObjectKey(options.root) &&
+          doc.roots &&
+          Object.hasOwn(doc.roots, options.root)
+          ? doc.roots[options.root]
+          : []
+        : doc.children;
   }
 
   let html = '';

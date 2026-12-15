@@ -1,11 +1,4 @@
-import { definePlugin, type Path } from '../../core';
-
-function escapeMathText(raw: string): string {
-  return raw
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-}
+import { definePlugin, escapeHtmlText, type Path } from '../../core';
 
 export const MathPlugin = definePlugin({
   commands: ({ editor }) => {
@@ -28,9 +21,9 @@ export const MathPlugin = definePlugin({
   dom: {
     element: (el) => ({
       attrs: {
-        'data-foreign-surface': 'foreign-widget',
         'data-tex': typeof el.tex === 'string' ? el.tex : '',
       },
+      foreignSurface: 'foreign-widget',
       tag: 'div',
       void: true,
       widget: true,
@@ -40,6 +33,6 @@ export const MathPlugin = definePlugin({
   node: { type: 'equation', void: true },
   renderStatic: (node) => {
     const { tex } = node as Record<string, unknown>;
-    return `<div data-equation="true">${escapeMathText(typeof tex === 'string' ? tex : '')}</div>`;
+    return `<div data-equation="true">${escapeHtmlText(typeof tex === 'string' ? tex : '')}</div>`;
   },
 });

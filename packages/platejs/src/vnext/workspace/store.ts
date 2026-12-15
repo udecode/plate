@@ -31,6 +31,10 @@ export interface WorkspaceBlobRecord {
   readonly id: string;
 }
 
+function isSessionDestroyed(session: DocumentSession): boolean {
+  return (session as { readonly destroyed?: boolean }).destroyed === true;
+}
+
 /**
  * Single unified workspace owner (deduped across client & server).
  */
@@ -47,7 +51,7 @@ export class WorkspaceStore {
     title = id
   ): WorkspaceDocumentEntry {
     const existing = this.docs.get(id);
-    if (existing) return existing;
+    if (existing && !isSessionDestroyed(existing.session)) return existing;
     const session = createDocumentSession(initial, { id });
     const entry: WorkspaceDocumentEntry = {
       meta: { id, title, updatedAt: Date.now() },
@@ -60,11 +64,15 @@ export class WorkspaceStore {
   }
 
   getDocument(id: string): WorkspaceDocumentEntry | undefined {
-    return this.docs.get(id);
+    const entry = this.docs.get(id);
+    if (!entry || isSessionDestroyed(entry.session)) return undefined;
+    return entry;
   }
 
   listDocuments(): WorkspaceDocumentMeta[] {
-    return [...this.docs.values()].map((e) => e.meta);
+    return [...this.docs.values()]
+      .filter((e) => !isSessionDestroyed(e.session))
+      .map((e) => e.meta);
   }
 
   closeDocument(id: string): boolean {
@@ -85,7 +93,8 @@ export class WorkspaceStore {
   }
 
   setActiveDocument(id: string): boolean {
-    if (!this.docs.has(id)) return false;
+    const entry = this.docs.get(id);
+    if (!entry || isSessionDestroyed(entry.session)) return false;
     this.activeDocId = id;
     return true;
   }
@@ -108,6 +117,7 @@ export class WorkspaceStore {
     if (!q) return [];
     const hits: WorkspaceQueryHit[] = [];
     for (const [docId, entry] of this.docs) {
+      if (isSessionDestroyed(entry.session)) continue;
       const plain = getPlainText(entry.session.value().children);
       const pos = plain.toLowerCase().indexOf(q);
       if (pos !== -1) {
@@ -122,10 +132,31 @@ export class WorkspaceStore {
   }
 
   putBlob(record: WorkspaceBlobRecord): void {
-    this.blobs.set(record.id, record);
+    this.blobs.set(record.id, {
+      contentType: record.contentType,
+      data: new Uint8Array(record.data),
+      id: record.id,
+    });
   }
 
   getBlob(id: string): WorkspaceBlobRecord | undefined {
-    return this.blobs.get(id);
+    const rec = this.blobs.get(id);
+    if (!rec) return undefined;
+    return {
+      contentType: rec.contentType,
+      data: new Uint8Array(rec.data),
+      id: rec.id,
+    };
+  }
+
+  destroy(): void {
+    for (const entry of this.docs.values()) {
+      entry.session.destroy();
+    }
+    this.docs.clear();
+    this.tabs.length = 0;
+    this.blobs.clear();
+    this.syncedBlocks.clear();
+    this.activeDocId = null;
   }
 }

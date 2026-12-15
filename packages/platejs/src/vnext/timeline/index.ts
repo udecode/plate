@@ -41,7 +41,8 @@ export class DocumentTimeline {
 
   materializeAt(revision: number): DocumentValue {
     let cur = cloneValue(this.base);
-    const limit = Math.min(revision, this.entries.length);
+    if (!Number.isFinite(revision) || revision <= 0) return cur;
+    const limit = Math.min(Math.floor(revision), this.entries.length);
     for (let i = 0; i < limit; i += 1) {
       cur = applyStepsToValue(cur, this.entries[i].steps);
     }

@@ -419,11 +419,6 @@
       "import": "./dist/react/features/column/index.js",
       "default": "./dist/react/features/column/index.js"
     },
-    "./lens": {
-      "types": "./dist/vnext/lens/index.d.ts",
-      "import": "./dist/vnext/lens/index.js",
-      "default": "./dist/vnext/lens/index.js"
-    },
     "./lint": {
       "types": "./dist/features/lint/index.d.ts",
       "import": "./dist/features/lint/index.js",

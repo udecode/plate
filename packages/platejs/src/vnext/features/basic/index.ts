@@ -1,18 +1,56 @@
-import { definePlugin, type Editor, isTextNode, type Path } from '../../core';
+import {
+  type Descendant,
+  definePlugin,
+  type Editor,
+  isElementNode,
+  isTextNode,
+  type Path,
+  pathCompare,
+} from '../../core';
 import { sanitizeInterchangeUrl } from '../../interchange';
+
+function collectLeafPathsInRange(
+  children: readonly Descendant[],
+  startPath: Path,
+  endPath: Path
+): Path[] {
+  const out: Path[] = [];
+  const walk = (list: readonly Descendant[], prefix: Path) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      const p = [...prefix, i];
+      if (isTextNode(node)) {
+        if (pathCompare(p, startPath) >= 0 && pathCompare(p, endPath) <= 0) {
+          out.push(p);
+        }
+      } else if (isElementNode(node)) {
+        walk(node.children, p);
+      }
+    }
+  };
+  walk(children, []);
+  return out;
+}
 
 function toggleMarkAt(ed: Editor, mark: string): void {
   const sel = ed.read.selection();
   if (!sel || sel.kind !== 'text') return;
-  const leaf = ed.read.node(sel.anchor.path, sel.root);
-  if (!leaf || !isTextNode(leaf)) return;
-  const active = Boolean(leaf[mark]);
+  const cmp = pathCompare(sel.anchor.path, sel.focus.path);
+  const startPath = cmp <= 0 ? sel.anchor.path : sel.focus.path;
+  const endPath = cmp <= 0 ? sel.focus.path : sel.anchor.path;
+  const leafPaths = collectLeafPathsInRange(
+    ed.read.children(sel.root),
+    startPath,
+    endPath
+  );
+  if (leafPaths.length === 0) return;
+  const firstLeaf = ed.read.node(leafPaths[0], sel.root);
+  if (!firstLeaf || !isTextNode(firstLeaf)) return;
+  const active = Boolean(firstLeaf[mark]);
   ed.tx((tx) => {
-    tx.setLeafMarks(
-      sel.anchor.path,
-      { [mark]: active ? undefined : true },
-      sel.root
-    );
+    for (const lp of leafPaths) {
+      tx.setLeafMarks(lp, { [mark]: active ? undefined : true }, sel.root);
+    }
   });
 }
 
@@ -27,18 +65,27 @@ export const HeadingPlugin = definePlugin({
     const ed = editor;
     return {
       setHeading: (path: Path, level: 1 | 2 | 3 | 4 | 5 | 6) => {
+        const clamped = Math.min(
+          6,
+          Math.max(1, Math.floor(Number(level) || 1))
+        );
         ed.tx((tx) => {
-          tx.setNodeProps(path, { type: `h${level}` });
+          tx.setNodeProps(path, { level: clamped, type: 'heading' });
         });
       },
     };
   },
   dom: {
-    element: (el) => ({
-      tag: /^h[1-6]$/.test(el.type)
-        ? el.type
-        : `h${Math.min(6, Math.max(1, Number(el.level) || 1))}`,
-    }),
+    element: (el) => {
+      if (/^h[1-6]$/.test(el.type)) {
+        return { tag: el.type };
+      }
+      const rawLevel = Number(el.level);
+      const level = Number.isFinite(rawLevel)
+        ? Math.min(6, Math.max(1, Math.floor(rawLevel)))
+        : 1;
+      return { tag: `h${level}` };
+    },
   },
   key: 'heading',
   node: { type: 'heading' },
@@ -53,10 +100,10 @@ export const BlockquotePlugin = definePlugin({
 export const CodeBlockPlugin = definePlugin({
   dom: {
     element: (el) => ({
-      attrs: {
-        'data-foreign-surface': 'external-text',
-        ...(typeof el.lang === 'string' ? { 'data-lang': el.lang } : {}),
-      },
+      ...(typeof el.lang === 'string'
+        ? { attrs: { 'data-lang': el.lang } }
+        : {}),
+      foreignSurface: 'external-text',
       tag: 'pre',
     }),
   },
@@ -71,10 +118,10 @@ export const LinkPlugin = definePlugin({
       setLinkUrl: (path: Path, url: string) => {
         const safe = sanitizeInterchangeUrl(url);
         if (!safe) return false;
-        ed.tx((tx) => {
+        const committed = ed.tx((tx) => {
           tx.setNodeProps(path, { url: safe });
         });
-        return true;
+        return committed !== null;
       },
     };
   },

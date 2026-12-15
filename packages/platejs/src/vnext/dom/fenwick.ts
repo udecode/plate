@@ -1,5 +1,9 @@
 import { type Descendant, isElementNode, isTextNode } from '../core';
 
+function clampHeight(h: number): number {
+  return typeof h === 'number' && Number.isFinite(h) && h >= 0 ? h : 0;
+}
+
 /**
  * Float64Array Fenwick tree (Binary Indexed Tree) for O(log N) prefix-sum
  * vertical offset lookup, binary-lifted scroll-to-block index lookup, and height updates.
@@ -43,13 +47,16 @@ export class FenwickHeights {
       this.heights = new Float64Array(this.cap);
     }
     for (let i = 0; i < this.count; i += 1) {
-      this.heights[i] = newHeights[i];
+      this.heights[i] = clampHeight(newHeights[i]);
     }
     this.rebuildBit();
   }
 
   setHeight(index: number, height: number): void {
-    if (index < 0 || index >= this.count) return;
+    if (!Number.isInteger(index) || index < 0 || index >= this.count) return;
+    if (typeof height !== 'number' || !Number.isFinite(height) || height < 0) {
+      return;
+    }
     const delta = height - this.heights[index];
     if (Math.abs(delta) < 0.01) return;
     this.heights[index] = height;
@@ -64,7 +71,7 @@ export class FenwickHeights {
 
   offsetOf(index: number): number {
     let sum = 0;
-    let i = Math.min(index, this.count);
+    let i = Math.max(0, Math.min(index, this.count));
     while (i > 0) {
       sum += this.bit[i];
       i -= i & -i;
@@ -78,7 +85,7 @@ export class FenwickHeights {
 
   // O(log N) binary-lifted indexAt(y)
   indexAt(y: number): number {
-    if (this.count === 0 || y <= 0) return 0;
+    if (this.count === 0 || !Number.isFinite(y) || y <= 0) return 0;
     let idx = 0;
     let acc = 0;
     let step = 1;
@@ -100,19 +107,25 @@ export class FenwickHeights {
     deleteCount: number,
     insertedHeights: readonly number[]
   ): void {
-    const newCount = this.count - deleteCount + insertedHeights.length;
+    const start = Number.isInteger(index)
+      ? Math.max(0, Math.min(index, this.count))
+      : this.count;
+    const del = Number.isInteger(deleteCount)
+      ? Math.max(0, Math.min(deleteCount, this.count - start))
+      : 0;
+    const newCount = Math.max(0, this.count - del + insertedHeights.length);
     this.ensureCapacity(newCount);
-    const tailStart = index + deleteCount;
+    const tailStart = start + del;
     const tailLen = this.count - tailStart;
     if (tailLen > 0) {
       this.heights.copyWithin(
-        index + insertedHeights.length,
+        start + insertedHeights.length,
         tailStart,
         this.count
       );
     }
     for (let i = 0; i < insertedHeights.length; i += 1) {
-      this.heights[index + i] = insertedHeights[i];
+      this.heights[start + i] = clampHeight(insertedHeights[i]);
     }
     this.count = newCount;
     this.rebuildBit();

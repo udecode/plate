@@ -1,4 +1,4 @@
-import { definePlugin } from '../../core';
+import { definePlugin, escapeHtmlAttr } from '../../core';
 import type { SpatialRect } from '../../spatial';
 
 export interface BoardCard extends SpatialRect {
@@ -38,7 +38,7 @@ export const BoardPlugin = definePlugin({
   },
   dom: {
     element: () => ({
-      attrs: { 'data-foreign-surface': 'foreign-widget' },
+      foreignSurface: 'foreign-widget',
       tag: 'div',
       void: true,
       widget: true,
@@ -48,6 +48,6 @@ export const BoardPlugin = definePlugin({
   node: { type: 'board', void: true },
   renderStatic: (node) => {
     const { id } = node as Record<string, unknown>;
-    return `<div data-board-id="${typeof id === 'string' ? id : ''}"></div>`;
+    return `<div data-board-id="${escapeHtmlAttr(typeof id === 'string' ? id : '')}"></div>`;
   },
 });

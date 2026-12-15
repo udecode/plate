@@ -21,14 +21,14 @@ export interface RangeAnchorHandle {
 interface AnchorEntry {
   readonly id: number;
   point: Point | null;
-  readonly root?: string;
+  root?: string;
 }
 
 interface RangeAnchorEntry {
   anchor: Point | null;
   focus: Point | null;
   readonly id: number;
-  readonly root?: string;
+  root?: string;
 }
 
 /** Session-owned registry updating point and range anchors on commit. */
@@ -49,7 +49,9 @@ export class AnchorRegistry {
       },
       id,
       read: () => (entry.point ? cloneValue(entry.point) : null),
-      root,
+      get root() {
+        return entry.root;
+      },
     };
   }
 
@@ -77,24 +79,50 @@ export class AnchorRegistry {
               focus: cloneValue(entry.focus),
             }
           : null,
-      root,
+      get root() {
+        return entry.root;
+      },
     };
   }
 
   mapSteps(steps: readonly Step[]): void {
     if (this.points.size === 0 && this.ranges.size === 0) return;
     for (const step of steps) {
-      for (const entry of this.points.values()) {
-        if (entry.point) {
-          entry.point = mapPoint(entry.point, step, entry.root);
+      for (const [id, entry] of this.points) {
+        if (!entry.point) {
+          this.points.delete(id);
+          continue;
+        }
+        const mapped = mapPoint(entry.point, step, entry.root);
+        if (mapped === null) {
+          entry.point = null;
+          this.points.delete(id);
+        } else {
+          entry.point = mapped;
+          if (
+            step.kind === 'moveNode' &&
+            step.fromRoot === entry.root &&
+            step.fromRoot !== step.toRoot &&
+            entry.point !== null &&
+            step.to.every((v, i) => mapped.path[i] === v)
+          ) {
+            entry.root = step.toRoot;
+          }
         }
       }
-      for (const entry of this.ranges.values()) {
-        if (entry.anchor) {
-          entry.anchor = mapPoint(entry.anchor, step, entry.root);
+      for (const [id, entry] of this.ranges) {
+        if (!entry.anchor || !entry.focus) {
+          entry.anchor = null;
+          entry.focus = null;
+          this.ranges.delete(id);
+          continue;
         }
-        if (entry.focus) {
-          entry.focus = mapPoint(entry.focus, step, entry.root);
+        entry.anchor = mapPoint(entry.anchor, step, entry.root);
+        entry.focus = mapPoint(entry.focus, step, entry.root);
+        if (!entry.anchor || !entry.focus) {
+          entry.anchor = null;
+          entry.focus = null;
+          this.ranges.delete(id);
         }
       }
     }

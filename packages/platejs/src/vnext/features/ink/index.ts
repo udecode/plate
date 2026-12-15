@@ -17,10 +17,22 @@ export interface InkStroke {
  * Zero-DOM SVG path serializer for ink strokes.
  */
 export function strokeToSvgPath(points: readonly InkPoint[]): string {
-  if (points.length === 0) return '';
-  let d = `M ${points[0].x} ${points[0].y}`;
-  for (let i = 1; i < points.length; i += 1) {
-    d += ` L ${points[i].x} ${points[i].y}`;
+  const valid: InkPoint[] = [];
+  for (const pt of points) {
+    if (
+      pt &&
+      typeof pt.x === 'number' &&
+      typeof pt.y === 'number' &&
+      Number.isFinite(pt.x) &&
+      Number.isFinite(pt.y)
+    ) {
+      valid.push(pt);
+    }
+  }
+  if (valid.length === 0) return '';
+  let d = `M ${valid[0].x} ${valid[0].y}`;
+  for (let i = 1; i < valid.length; i += 1) {
+    d += ` L ${valid[i].x} ${valid[i].y}`;
   }
   return d;
 }
@@ -55,7 +67,7 @@ export const InkPlugin = definePlugin({
   },
   dom: {
     element: () => ({
-      attrs: { 'data-foreign-surface': 'foreign-widget' },
+      foreignSurface: 'foreign-widget',
       tag: 'div',
       void: true,
       widget: true,

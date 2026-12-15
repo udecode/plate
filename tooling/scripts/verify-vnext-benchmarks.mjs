@@ -17,7 +17,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const CWD = process.cwd();
@@ -194,6 +194,7 @@ if (existsSync(resolve(vnextRoot, 'features/table/index.ts'))) {
       define: { 'process.env.NODE_ENV': '"production"' },
       entryPoints: [splitEntry],
       format: 'esm',
+      metafile: true,
       minify: true,
       outdir: resolve(splitDir, 'out'),
       platform: 'browser',
@@ -201,28 +202,47 @@ if (existsSync(resolve(vnextRoot, 'features/table/index.ts'))) {
       target: 'es2022',
       write: false,
     });
-    const entryFile = splitRes.outputFiles.find((f) =>
-      f.path.endsWith('entry.js')
+    const outDirRel = relative(CWD, resolve(splitDir, 'out'));
+    const entryMetaKey = Object.keys(splitRes.metafile?.outputs ?? {}).find(
+      (k) => k.endsWith('/entry.js') || k === 'entry.js'
     );
+    const staticInitialKeys = new Set();
+    if (entryMetaKey) {
+      const queue = [entryMetaKey];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur || staticInitialKeys.has(cur)) continue;
+        staticInitialKeys.add(cur);
+        const meta = splitRes.metafile?.outputs?.[cur];
+        for (const imp of meta?.imports ?? []) {
+          if (imp.kind === 'import-statement') queue.push(imp.path);
+        }
+      }
+    }
+    const outputByRel = new Map(
+      splitRes.outputFiles.map((f) => [relative(CWD, f.path), f])
+    );
+    let initialGzBytes = 0;
+    for (const k of staticInitialKeys) {
+      const f = outputByRel.get(k) ?? outputByRel.get(`${outDirRel}/${k}`);
+      if (f) initialGzBytes += gzipSync(Buffer.from(f.contents)).length;
+    }
     const lazyChunks = splitRes.outputFiles.filter(
-      (f) => !f.path.endsWith('entry.js')
+      (f) => !staticInitialKeys.has(relative(CWD, f.path))
     );
-    const initialKbGz = entryFile
-      ? Number(
-          (gzipSync(Buffer.from(entryFile.contents)).length / 1024).toFixed(2)
-        )
-      : 999;
+    const initialKbGz =
+      initialGzBytes > 0 ? Number((initialGzBytes / 1024).toFixed(2)) : 999;
     console.log(
-      `[vnext-bench] code-split initial=${initialKbGz} KB gz lazyChunks=${lazyChunks.length}`
+      `[vnext-bench] code-split static-initial=${initialKbGz} KB gz (${staticInitialKeys.size} chunks) lazyChunks=${lazyChunks.length}`
     );
     if (lazyChunks.length < 2) {
       failures.push(
         `Expected >= 2 lazy async chunks with splitting:true, got ${lazyChunks.length}`
       );
     }
-    if (initialKbGz > 35) {
+    if (initialKbGz > 40) {
       failures.push(
-        `Code-split initial entry exceeded 35 KB gz: ${initialKbGz} KB gz`
+        `Code-split static-initial bundle exceeded 40 KB gz: ${initialKbGz} KB gz`
       );
     }
   } finally {

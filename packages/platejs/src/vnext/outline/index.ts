@@ -23,17 +23,29 @@ function headingLevelOf(node: Descendant): number | null {
 
 export function extractOutline(blocks: readonly Descendant[]): OutlineItem[] {
   const items: OutlineItem[] = [];
-  for (let i = 0; i < blocks.length; i += 1) {
-    const level = headingLevelOf(blocks[i]);
-    if (level !== null) {
-      items.push({
-        blockIndex: i,
-        level,
-        path: [i],
-        text: getPlainText([blocks[i]]),
-      });
+  const walk = (
+    list: readonly Descendant[],
+    prefix: Path,
+    topIndex: number
+  ) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i];
+      const path = [...prefix, i];
+      const blockIndex = prefix.length === 0 ? i : topIndex;
+      const level = headingLevelOf(node);
+      if (level !== null) {
+        items.push({
+          blockIndex,
+          level,
+          path,
+          text: getPlainText([node]),
+        });
+      } else if (isElementNode(node)) {
+        walk(node.children, path, blockIndex);
+      }
     }
-  }
+  };
+  walk(blocks, [], 0);
   return items;
 }
 

@@ -6,9 +6,11 @@ import {
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   invertSteps,
+  mapSelection,
   pathEquals,
   type Selection,
   type Step,
+  transformTextSplice,
 } from '../core';
 
 export interface HistoryOptions {
@@ -24,10 +26,12 @@ interface RecordedEffect {
 
 interface HistoryEntry {
   readonly effects: RecordedEffect[];
-  readonly selectionAfter: Selection | null;
-  readonly selectionBefore: Selection | null;
-  readonly steps: Step[];
-  readonly timestamp: number;
+  readonly origin?: string;
+  selectionAfter: Selection | null;
+  selectionBefore: Selection | null;
+  steps: Step[];
+  timestamp: number;
+  readonly userId?: string;
 }
 
 export interface HistoryState {
@@ -40,11 +44,103 @@ export interface HistoryState {
 
 export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
 
+function rebaseHistoryStepsOverRemote(
+  entrySteps: readonly Step[],
+  remoteSteps: readonly Step[]
+): Step[] {
+  let out = entrySteps.slice();
+  for (const remote of remoteSteps) {
+    if (remote.kind !== 'spliceText') continue;
+    const next: Step[] = [];
+    for (const local of out) {
+      if (
+        local.kind === 'spliceText' &&
+        local.root === remote.root &&
+        pathEquals(local.path, remote.path)
+      ) {
+        const transformed = transformTextSplice(
+          {
+            insert: local.insert,
+            offset: local.offset,
+            remove: local.removed.length,
+          },
+          {
+            insert: remote.insert,
+            offset: remote.offset,
+            remove: remote.removed.length,
+          },
+          false
+        );
+        for (const t of transformed) {
+          const sliceStart = t.removedOffset ?? 0;
+          next.push({
+            insert: t.insert,
+            kind: 'spliceText',
+            offset: t.offset,
+            path: local.path,
+            removed: local.removed.slice(sliceStart, sliceStart + t.remove),
+            ...(local.root !== undefined ? { root: local.root } : {}),
+          });
+        }
+      } else {
+        next.push(local);
+      }
+    }
+    out = next;
+  }
+  return out;
+}
+
+function rebaseStack(
+  stack: HistoryEntry[],
+  remoteSteps: readonly Step[]
+): void {
+  for (const entry of stack) {
+    entry.steps = rebaseHistoryStepsOverRemote(entry.steps, remoteSteps);
+    for (const r of remoteSteps) {
+      entry.selectionBefore = mapSelection(entry.selectionBefore, r);
+      entry.selectionAfter = mapSelection(entry.selectionAfter, r);
+    }
+  }
+}
+
+function canMergeSpliceText(
+  prev: Extract<Step, { kind: 'spliceText' }>,
+  cur: Extract<Step, { kind: 'spliceText' }>
+): boolean {
+  if (prev.root !== cur.root || !pathEquals(prev.path, cur.path)) return false;
+  const prevIsInsert = prev.insert.length > 0 && prev.removed.length === 0;
+  const curIsInsert = cur.insert.length > 0 && cur.removed.length === 0;
+  if (prevIsInsert && curIsInsert) {
+    return prev.offset + prev.insert.length === cur.offset;
+  }
+  const prevIsDelete = prev.removed.length > 0 && prev.insert.length === 0;
+  const curIsDelete = cur.removed.length > 0 && cur.insert.length === 0;
+  if (prevIsDelete && curIsDelete) {
+    // Contiguous backward delete (cur ends at prev.offset) or forward delete (same offset)
+    return (
+      cur.offset + cur.removed.length === prev.offset ||
+      cur.offset === prev.offset
+    );
+  }
+  return false;
+}
+
 export function createHistoryCapability(
   options: HistoryOptions = {}
 ): CapabilitySlot<HistoryState, HistoryReplayPortApi> {
-  const maxDepth = options.maxDepth ?? 200;
-  const mergeWindowMs = options.mergeWindowMs ?? 500;
+  const maxDepth =
+    typeof options.maxDepth === 'number' &&
+    Number.isFinite(options.maxDepth) &&
+    options.maxDepth >= 0
+      ? Math.floor(options.maxDepth)
+      : 200;
+  const mergeWindowMs =
+    typeof options.mergeWindowMs === 'number' &&
+    Number.isFinite(options.mergeWindowMs) &&
+    options.mergeWindowMs >= 0
+      ? options.mergeWindowMs
+      : 500;
 
   return {
     createSessionState: (host) => {
@@ -74,15 +170,21 @@ export function createHistoryCapability(
           origin: isUndo ? 'history:undo' : 'history:redo',
           save: false,
         });
-        if (!committed) return false;
+        return committed !== null;
+      };
+
+      const runEffectsSafely = (entry: HistoryEntry, isUndo: boolean): void => {
         const effects = isUndo
           ? entry.effects.slice().reverse()
           : entry.effects;
         for (const eff of effects) {
-          if (isUndo) eff.undo();
-          else eff.redo();
+          try {
+            if (isUndo) eff.undo();
+            else eff.redo();
+          } catch {
+            // Isolate side-effect errors so already-published history replay cannot brick the stack
+          }
         }
-        return true;
       };
 
       const api: HistoryReplayPortApi = {
@@ -99,28 +201,38 @@ export function createHistoryCapability(
         redo: () => {
           const entry = state.redoStack.pop();
           if (!entry) return false;
+          let ok = false;
           try {
-            const ok = replay(entry, false);
-            if (ok) state.undoStack.push(entry);
-            else state.redoStack.push(entry);
-            return ok;
+            ok = replay(entry, false);
           } catch {
             state.redoStack.push(entry);
             return false;
           }
+          if (!ok) {
+            state.redoStack.push(entry);
+            return false;
+          }
+          state.undoStack.push(entry);
+          runEffectsSafely(entry, false);
+          return true;
         },
         undo: () => {
           const entry = state.undoStack.pop();
           if (!entry) return false;
+          let ok = false;
           try {
-            const ok = replay(entry, true);
-            if (ok) state.redoStack.push(entry);
-            else state.undoStack.push(entry);
-            return ok;
+            ok = replay(entry, true);
           } catch {
             state.undoStack.push(entry);
             return false;
           }
+          if (!ok) {
+            state.undoStack.push(entry);
+            return false;
+          }
+          state.redoStack.push(entry);
+          runEffectsSafely(entry, true);
+          return true;
         },
       };
 
@@ -132,21 +244,36 @@ export function createHistoryCapability(
           state.pendingEffects.length = 0;
         },
         onCommit: (commit: Commit) => {
+          const docSteps = commit.steps.filter(
+            (s) => s.kind !== 'setSelection'
+          );
           if (
-            commit.meta.save === false ||
             commit.meta.origin === 'history:undo' ||
             commit.meta.origin === 'history:redo' ||
-            commit.meta.origin === 'sync:remote' ||
             commit.meta.origin === 'session:swap'
           ) {
             state.pendingEffects.length = 0;
             return;
           }
-          const docSteps = commit.steps.filter(
-            (s) => s.kind !== 'setSelection'
-          );
+          if (
+            commit.meta.save === false ||
+            commit.meta.origin === 'sync:remote'
+          ) {
+            state.pendingEffects.length = 0;
+            if (docSteps.length > 0) {
+              rebaseStack(state.undoStack, docSteps);
+              rebaseStack(state.redoStack, docSteps);
+            }
+            return;
+          }
           if (docSteps.length === 0) {
             state.pendingEffects.length = 0;
+            return;
+          }
+
+          if (state.maxDepth === 0) {
+            state.pendingEffects.length = 0;
+            state.redoStack.length = 0;
             return;
           }
 
@@ -159,27 +286,29 @@ export function createHistoryCapability(
             commit.meta.merge === true &&
             prev !== undefined &&
             now - prev.timestamp <= state.mergeWindowMs &&
+            prev.userId === commit.meta.userId &&
+            prev.origin === commit.meta.origin &&
             docSteps.length === 1 &&
             curStep.kind === 'spliceText' &&
             prev.steps.length > 0 &&
             prev.steps.every((s) => s.kind === 'spliceText') &&
             prevLast?.kind === 'spliceText' &&
-            prevLast.root === curStep.root &&
-            pathEquals(prevLast.path, curStep.path);
+            canMergeSpliceText(prevLast, curStep);
 
           if (canMerge && prev) {
             prev.steps.push(curStep);
             prev.effects.push(...effects);
-            (prev as { selectionAfter: Selection | null }).selectionAfter =
-              commit.selectionAfter;
-            (prev as { timestamp: number }).timestamp = now;
+            prev.selectionAfter = commit.selectionAfter;
+            prev.timestamp = now;
           } else {
             state.undoStack.push({
               effects,
+              origin: commit.meta.origin,
               selectionAfter: commit.selectionAfter,
               selectionBefore: commit.selectionBefore,
               steps: docSteps.slice(),
               timestamp: now,
+              userId: commit.meta.userId,
             });
             if (state.undoStack.length > state.maxDepth) {
               state.undoStack.shift();

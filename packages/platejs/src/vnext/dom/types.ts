@@ -44,6 +44,7 @@ export interface WidgetHoleInfo {
 }
 
 export interface WidgetHoleHooks {
+  readonly hasWidgets?: () => boolean;
   readonly isWidgetElement?: (element: ElementNode, path: Path) => boolean;
   readonly onSyncHoles?: (holes: ReadonlyMap<NodeKey, WidgetHoleInfo>) => void;
 }

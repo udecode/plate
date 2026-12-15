@@ -24,6 +24,7 @@ export {
   projectToWireV4,
   rebaseStepsOverRemote,
   unpackWireV4,
+  validateWireSteps,
   type WireEnvelopeV4,
 } from './protocol';
 
@@ -69,6 +70,8 @@ export function createSyncCapability(
         readOnly: options.readOnly === true,
         revision: 0,
       };
+      // Unforgeable per-session remote-apply gate so public callers cannot bypass readOnly via origin: 'sync:remote'
+      let applyingTrustedRemote = false;
 
       const api: SyncControllerApi = {
         acknowledgeServerEnvelope: (env) => {
@@ -80,13 +83,23 @@ export function createSyncCapability(
             (p) => p.actorId === env.actorId && p.clientSeq === env.clientSeq
           );
           if (idx !== -1) state.pendingOutbound.splice(idx, 1);
-          state.committedLog.push(env);
+          const alreadyLogged = state.committedLog.some(
+            (e) => e.actorId === env.actorId && e.clientSeq === env.clientSeq
+          );
+          if (!alreadyLogged) {
+            state.committedLog.push(env);
+          }
         },
         applyRemoteEnvelope: (env, cipherOverride) => {
-          const steps = unpackWireV4(env, cipherOverride ?? options.cipher);
+          const activeCipher = cipherOverride ?? options.cipher;
+          const steps = unpackWireV4(env, activeCipher);
           if (steps.length === 0) return null;
-          const localPendingSteps = state.pendingOutbound.flatMap((p) =>
-            unpackWireV4(p, cipherOverride ?? options.cipher)
+          // Only rebase against local pending envelopes NOT already incorporated into env.baseRevision on the server.
+          const unackedPending = state.pendingOutbound.filter(
+            (p) => p.baseRevision >= env.baseRevision
+          );
+          const localPendingSteps = unackedPending.flatMap((p) =>
+            unpackWireV4(p, activeCipher)
           );
           const rebasedRemote =
             localPendingSteps.length > 0
@@ -96,31 +109,78 @@ export function createSyncCapability(
                   env.actorId < state.actorId
                 )
               : steps;
+          applyingTrustedRemote = true;
+          let commit: Commit | null = null;
+          try {
+            commit = host.applySteps(rebasedRemote, {
+              origin: 'sync:remote',
+              save: false,
+              userId: env.actorId,
+            });
+          } finally {
+            applyingTrustedRemote = false;
+          }
+          if (!commit) return null;
           state.revision = Math.max(
             state.revision,
             env.revision ?? state.revision + 1
           );
+          // Drop pending entries already incorporated before env.baseRevision; rebase remaining unacked pending entries.
+          if (state.pendingOutbound.length > 0) {
+            const nextPending: WireEnvelopeV4[] = [];
+            for (const p of state.pendingOutbound) {
+              if (p.baseRevision < env.baseRevision) continue;
+              const pSteps = unpackWireV4(p, activeCipher);
+              const nextPSteps = rebaseStepsOverRemote(
+                pSteps,
+                steps,
+                state.actorId < env.actorId
+              );
+              nextPending.push(
+                projectToWireV4(
+                  nextPSteps,
+                  p.actorId,
+                  state.revision,
+                  p.clientSeq,
+                  activeCipher
+                )
+              );
+            }
+            state.pendingOutbound.splice(
+              0,
+              state.pendingOutbound.length,
+              ...nextPending
+            );
+          }
           state.committedLog.push({ ...env, steps: rebasedRemote });
-          return host.applySteps(rebasedRemote, {
-            origin: 'sync:remote',
-            save: false,
-            userId: env.actorId,
-          });
+          return commit;
         },
-        flushOutbound: () => state.pendingOutbound.splice(0),
+        flushOutbound: () => state.pendingOutbound.slice(),
         getRevision: () => state.revision,
         isReadOnly: () => state.readOnly,
         selectiveUndoForActor: (targetActor = state.actorId) => {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const entry = state.committedLog[i];
-            if (entry.actorId !== targetActor || entry.steps.length === 0) {
-              continue;
-            }
+            if (entry.actorId !== targetActor) continue;
+            const entrySteps =
+              entry.steps.length > 0
+                ? entry.steps
+                : options.cipher && entry.encryptedPayload
+                  ? unpackWireV4(entry, options.cipher)
+                  : [];
+            if (entrySteps.length === 0) continue;
             const intervening: Step[] = [];
             for (let j = i + 1; j < state.committedLog.length; j += 1) {
-              intervening.push(...state.committedLog[j].steps);
+              const e = state.committedLog[j];
+              const eSteps =
+                e.steps.length > 0
+                  ? e.steps
+                  : options.cipher && e.encryptedPayload
+                    ? unpackWireV4(e, options.cipher)
+                    : [];
+              intervening.push(...eSteps);
             }
-            const inverted = invertSteps(entry.steps);
+            const inverted = invertSteps(entrySteps);
             const rebasedUndo =
               intervening.length > 0
                 ? rebaseStepsOverRemote(inverted, intervening, false)
@@ -149,15 +209,16 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           if (
             state.readOnly &&
-            draft.meta.origin !== 'sync:remote' &&
-            draft.steps.some((s) => s.kind !== 'setSelection')
+            !applyingTrustedRemote &&
+            (draft.steps.length === 0 ||
+              draft.steps.some((s) => s.kind !== 'setSelection'))
           ) {
             return { allow: false, reason: 'sync-readonly' };
           }
           return { allow: true };
         },
         onCommit: (commit) => {
-          if (commit.meta.origin === 'sync:remote') return;
+          if (applyingTrustedRemote) return;
           const docSteps = commit.steps.filter(
             (s) => s.kind !== 'setSelection'
           );
@@ -172,7 +233,9 @@ export function createSyncCapability(
             options.cipher
           );
           state.pendingOutbound.push(env);
-          state.committedLog.push(env);
+          if (commit.meta.origin !== 'sync:selective-undo') {
+            state.committedLog.push(env);
+          }
         },
         state,
       };
@@ -204,7 +267,7 @@ export const SyncPlugin = definePlugin({
       },
     };
   },
-  capabilities: [createSyncCapability()],
+  capabilities: (options) => [createSyncCapability(options)],
   dependencies: [HistoryPlugin],
   key: 'sync',
   options: {

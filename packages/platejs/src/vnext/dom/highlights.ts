@@ -95,9 +95,23 @@ export function createHighlightDecorationDriver(): DecorationDriver {
 
       const byName = new Map<string, StaticRange[]>();
       for (const r of ranges) {
-        const start = toDOMPoint(r.anchor);
-        const end = toDOMPoint(r.focus);
-        if (!start || !end) continue;
+        const aDom = toDOMPoint(r.anchor);
+        const bDom = toDOMPoint(r.focus);
+        if (!aDom || !bDom) continue;
+        let start = aDom;
+        let end = bDom;
+        if (start[0] === end[0]) {
+          if (start[1] > end[1]) {
+            start = bDom;
+            end = aDom;
+          }
+        } else if (
+          typeof start[0].compareDocumentPosition === 'function' &&
+          (start[0].compareDocumentPosition(end[0]) & 2) !== 0
+        ) {
+          start = bDom;
+          end = aDom;
+        }
         const sr = new StaticRangeCtor({
           endContainer: end[0],
           endOffset: end[1],

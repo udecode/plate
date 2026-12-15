@@ -17,7 +17,11 @@ import {
   type WidgetHoleInfo,
 } from '../dom';
 import { useEditor } from './context';
-import { resolveBoundWidgetInKit, type WidgetComponentProps } from './widgets';
+import {
+  hasAnyBoundWidgetInKit,
+  resolveBoundWidgetInKit,
+  type WidgetComponentProps,
+} from './widgets';
 
 export interface PlateViewProps {
   readonly attributes?: Readonly<Record<string, string | undefined>>;
@@ -97,9 +101,10 @@ export function PlateView({
   const editor = useEditor();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<MountedEditorHandle | null>(null);
-  const [holes, setHoles] = useState<ReadonlyMap<NodeKey, WidgetHoleInfo>>(
-    () => new Map()
-  );
+  const [holes, setHoles] = useState<{
+    readonly editor: Editor;
+    readonly map: ReadonlyMap<NodeKey, WidgetHoleInfo>;
+  }>(() => ({ editor, map: new Map() }));
 
   const widgetsRef = useRef(widgets);
   widgetsRef.current = widgets;
@@ -158,13 +163,24 @@ export function PlateView({
       viewportHeightPx: latest.viewportHeightPx,
       virtualize,
       widgetHooks: {
+        hasWidgets: () => {
+          const map = widgetsRef.current;
+          if (map) {
+            for (const key in map) {
+              if (Object.hasOwn(map, key)) return true;
+            }
+          }
+          return hasAnyBoundWidgetInKit(editor.kit);
+        },
         isWidgetElement: (el: ElementNode, _path: Path) =>
           (widgetsRef.current?.[el.type] ??
             resolveBoundWidgetInKit(editor.kit, el.type)?.component) !==
           undefined,
         onSyncHoles: (nextHoles) => {
-          setHoles((prev) => {
-            if (prev.size === nextHoles.size) {
+          setHoles((prevState) => {
+            const prev =
+              prevState.editor === editor ? prevState.map : new Map();
+            if (prev.size === nextHoles.size && prevState.editor === editor) {
               let same = true;
               for (const [k, v] of nextHoles) {
                 const p = prev.get(k);
@@ -179,7 +195,7 @@ export function PlateView({
                   break;
                 }
               }
-              if (same) return prev;
+              if (same) return prevState;
             }
             // Reuse identical hole objects so React.memo skips unaffected sibling portals.
             const merged = new Map<NodeKey, WidgetHoleInfo>();
@@ -197,7 +213,7 @@ export function PlateView({
                 merged.set(k, v);
               }
             }
-            return merged;
+            return { editor, map: merged };
           });
         },
       },
@@ -210,7 +226,7 @@ export function PlateView({
       optsRef.current.onMounted?.(null);
       handle.destroy();
     };
-  }, [editor, root, virtualize]);
+  }, [editor, root, scrollContainer, virtualize]);
 
   // Reactive prop updates without tearing down or remounting the DOM editor instance.
   useEffect(() => {
@@ -233,8 +249,13 @@ export function PlateView({
     spellCheck,
   ]);
 
+  useEffect(() => {
+    handleRef.current?.flush?.();
+  }, [widgets]);
+
+  const activeHoles = holes.editor === editor ? holes.map : new Map();
   const portals: React.ReactElement[] = [];
-  for (const [key, hole] of holes) {
+  for (const [key, hole] of activeHoles) {
     const Component = resolveWidgetComponent(hole.node);
     if (!Component) continue;
     portals.push(
@@ -253,13 +274,14 @@ export function PlateView({
     React.createElement('div', {
       'data-editor-view-host': root ?? 'main',
       ref: hostRef,
-      style: virtualize
-        ? {
-            maxHeight: `${viewportHeightPx ?? 600}px`,
-            overflowY: 'auto',
-            position: 'relative',
-          }
-        : undefined,
+      style:
+        virtualize && !scrollContainer
+          ? {
+              maxHeight: `${viewportHeightPx ?? 600}px`,
+              overflowY: 'auto',
+              position: 'relative',
+            }
+          : undefined,
     }),
     ...portals
   );

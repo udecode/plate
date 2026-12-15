@@ -1,5 +1,8 @@
 import type { WireEnvelopeV4 } from '../protocol';
 
+const SAFE_SQL_IDENT_RE =
+  /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?$/;
+
 export interface PostgresQueryExecutor {
   readonly query: (
     sql: string,
@@ -15,6 +18,9 @@ export class PostgresSyncLogStore {
   private readonly table: string;
 
   constructor(db: PostgresQueryExecutor, table = 'editor_sync_envelopes') {
+    if (!SAFE_SQL_IDENT_RE.test(table)) {
+      throw new Error(`Invalid Postgres table identifier "${table}"`);
+    }
     this.db = db;
     this.table = table;
   }

@@ -651,11 +651,11 @@ export const platejsEntrypointDag = {
         []
       )
     ),
-    'vnext/dom': headless(privateDirectory('vnext/dom', ['vnext/core'], [])),
+    'vnext/dom': client(privateDirectory('vnext/dom', ['vnext/core'], [])),
     'vnext/features/ai': headless(
       privateDirectory(
         'vnext/features/ai',
-        ['vnext/core', 'vnext/features/table', 'vnext/markdown'],
+        ['vnext/core', 'vnext/markdown'],
         []
       )
     ),

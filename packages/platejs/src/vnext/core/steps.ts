@@ -5,21 +5,89 @@ import {
   isSafeObjectKey,
   pathEquals,
   pathIsAncestor,
+  sameValue,
 } from './clone';
 import type {
   Descendant,
   DocumentValue,
   ElementNode,
   Path,
-  Point,
-  Selection,
   Step,
   TextNode,
 } from './types';
 import { isElementNode, isTextNode } from './types';
 
+export {
+  mapPath,
+  mapPoint,
+  mapSelection,
+  type TextSpliceOp,
+  transformTextSplice,
+} from './step-mapping';
+
 /** Callback invoked when an immutable step replaces a node along a spine. */
 export type NodeReplaceObserver = (prev: object, next: object) => void;
+
+const STRUCTURAL_NODE_KEYS = new Set(['children', 'text']);
+
+function assertValidIndex(
+  value: number,
+  min: number,
+  max: number,
+  label: string
+): void {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < min ||
+    value > max
+  ) {
+    throw new Error(
+      `Invalid ${label} ${String(value)} (expected integer in [${min}, ${max}])`
+    );
+  }
+}
+
+function assertValidPath(path: Path, allowEmpty = false): void {
+  if (!Array.isArray(path) || (!allowEmpty && path.length === 0)) {
+    throw new Error('Invalid node path');
+  }
+  for (const idx of path) {
+    if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0) {
+      throw new Error(`Invalid path segment "${String(idx)}"`);
+    }
+  }
+}
+
+function cloneTreePreservingKeys(
+  node: Descendant,
+  onReplaceNode?: NodeReplaceObserver,
+  seenRefs?: Set<object>
+): Descendant {
+  const isDuplicate = seenRefs !== undefined && seenRefs.has(node);
+  seenRefs?.add(node);
+  if (isTextNode(node)) {
+    const cloned = cloneValue(node);
+    if (!isDuplicate) onReplaceNode?.(node, cloned);
+    return cloned;
+  }
+  const nextChildren = node.children.map((c) =>
+    cloneTreePreservingKeys(c, onReplaceNode, seenRefs)
+  );
+  const cloned = { ...cloneValue(node), children: nextChildren };
+  if (!isDuplicate) onReplaceNode?.(node, cloned);
+  return cloned;
+}
+
+function collectObjectRefs(
+  nodes: readonly Descendant[],
+  out: Set<object>
+): void {
+  for (const n of nodes) {
+    out.add(n);
+    if (isElementNode(n)) collectObjectRefs(n.children, out);
+  }
+}
 
 /** Returns the exact inverse Step that undoes a given Step. */
 export function invertStep(step: Step): Step {
@@ -154,18 +222,26 @@ function replaceAtPath(
   updater: (target: Descendant) => Descendant,
   onReplaceNode?: NodeReplaceObserver
 ): Descendant[] {
+  assertValidPath(path, false);
   const depth = path.length;
-  if (depth === 0) throw new Error('Invalid empty node path');
   const stack = new Array<readonly Descendant[]>(depth);
   stack[0] = children;
   for (let i = 0; i < depth - 1; i += 1) {
-    const parent = stack[i][path[i]];
+    const idx = path[i];
+    if (idx >= stack[i].length) {
+      throw new Error(`Missing parent at depth ${i}`);
+    }
+    const parent = stack[i][idx];
     if (!parent || !isElementNode(parent)) {
       throw new Error(`Expected element at depth ${i}`);
     }
     stack[i + 1] = parent.children;
   }
-  const target = stack[depth - 1][path[depth - 1]];
+  const leafIdx = path[depth - 1];
+  if (leafIdx >= stack[depth - 1].length) {
+    throw new Error(`Missing node at path [${path.join(',')}]`);
+  }
+  const target = stack[depth - 1][leafIdx];
   if (!target) throw new Error(`Missing node at path [${path.join(',')}]`);
   let updated = updater(target);
   onReplaceNode?.(target, updated);
@@ -186,20 +262,41 @@ function spliceList(
   list: readonly Descendant[],
   index: number,
   deleteCount: number,
-  insert: readonly Descendant[]
+  insert: readonly Descendant[],
+  expectedRemoved?: readonly Descendant[],
+  onReplaceNode?: NodeReplaceObserver,
+  dedupRefs = false
 ): Descendant[] {
-  if (index < 0 || deleteCount < 0 || index + deleteCount > list.length) {
-    throw new Error(
-      `Invalid splice range index=${index} delete=${deleteCount} len=${list.length}`
+  assertValidIndex(index, 0, list.length, 'splice index');
+  assertValidIndex(deleteCount, 0, list.length - index, 'splice deleteCount');
+  if (expectedRemoved && expectedRemoved.length > 0) {
+    for (let i = 0; i < expectedRemoved.length; i += 1) {
+      if (!sameValue(list[index + i], expectedRemoved[i])) {
+        throw new Error(
+          `Stale spliceChildren removed node mismatch at index ${index + i}`
+        );
+      }
+    }
+  }
+
+  let preparedInsert: readonly Descendant[] = insert;
+  if (dedupRefs && insert.length > 0) {
+    const seen = new Set<object>();
+    collectObjectRefs(list, seen);
+    preparedInsert = insert.map((item) =>
+      cloneTreePreservingKeys(item, onReplaceNode, seen)
     );
   }
-  const next = new Array<Descendant>(list.length - deleteCount + insert.length);
+
+  const next = new Array<Descendant>(
+    list.length - deleteCount + preparedInsert.length
+  );
   let w = 0;
   for (let i = 0; i < index; i += 1) {
     next[w] = list[i];
     w += 1;
   }
-  for (const item of insert) {
+  for (const item of preparedInsert) {
     next[w] = item;
     w += 1;
   }
@@ -216,10 +313,21 @@ function spliceAtPath(
   index: number,
   deleteCount: number,
   insert: readonly Descendant[],
-  onReplaceNode?: NodeReplaceObserver
+  onReplaceNode?: NodeReplaceObserver,
+  expectedRemoved?: readonly Descendant[],
+  dedupRefs = false
 ): Descendant[] {
+  assertValidPath(path, true);
   if (path.length === 0) {
-    return spliceList(children, index, deleteCount, insert);
+    return spliceList(
+      children,
+      index,
+      deleteCount,
+      insert,
+      expectedRemoved,
+      onReplaceNode,
+      dedupRefs
+    );
   }
   return replaceAtPath(
     children,
@@ -230,7 +338,15 @@ function spliceAtPath(
       }
       return {
         ...node,
-        children: spliceList(node.children, index, deleteCount, insert),
+        children: spliceList(
+          node.children,
+          index,
+          deleteCount,
+          insert,
+          expectedRemoved,
+          onReplaceNode,
+          dedupRefs
+        ),
       };
     },
     onReplaceNode
@@ -243,15 +359,23 @@ function applyPropsPatch<T extends ElementNode | TextNode>(
   next: Readonly<Record<string, unknown>>
 ): T {
   const out: Record<string, unknown> = { ...node };
+  const isEl = isElementNode(node);
   for (const key of Object.keys(prev)) {
-    if (!isSafeObjectKey(key)) continue;
+    if (!isSafeObjectKey(key) || STRUCTURAL_NODE_KEYS.has(key)) continue;
+    if (key === 'type') continue;
     if (!Object.hasOwn(next, key) || next[key] === undefined) {
       delete out[key];
     }
   }
   for (const key of Object.keys(next)) {
-    if (!isSafeObjectKey(key)) continue;
+    if (!isSafeObjectKey(key) || STRUCTURAL_NODE_KEYS.has(key)) continue;
     const val = next[key];
+    if (key === 'type') {
+      if (isEl && typeof val === 'string' && val.length > 0) {
+        out.type = val;
+      }
+      continue;
+    }
     if (val === undefined) {
       delete out[key];
     } else {
@@ -308,6 +432,8 @@ export function applyStep(
           }
           const remLen = step.removed.length;
           if (
+            typeof step.offset !== 'number' ||
+            !Number.isSafeInteger(step.offset) ||
             step.offset < 0 ||
             step.offset + remLen > node.text.length ||
             (remLen > 0 &&
@@ -353,14 +479,23 @@ export function applyStep(
         step.index,
         step.removed.length,
         step.insert,
-        onReplaceNode
+        onReplaceNode,
+        step.removed,
+        true
       );
       return withRootChildren(value, step.root, nextChildren);
     }
 
     case 'moveNode': {
-      if (step.from.length === 0 || step.to.length === 0) {
-        throw new Error('moveNode requires non-empty from and to paths');
+      assertValidPath(step.from, false);
+      assertValidPath(step.to, false);
+      if (
+        step.fromRoot === step.toRoot &&
+        (pathEquals(step.from, step.to) || pathIsAncestor(step.from, step.to))
+      ) {
+        throw new Error(
+          `Cannot move node [${step.from.join(',')}] into itself or its descendant [${step.to.join(',')}]`
+        );
       }
       const srcChildren = getRootChildren(value, step.fromRoot);
       const node = getNodeAt(srcChildren, step.from);
@@ -368,7 +503,7 @@ export function applyStep(
         throw new Error(`Missing node to move at [${step.from.join(',')}]`);
       }
       const fromParent = step.from.slice(0, -1);
-      const fromIndex = step.from.at(-1) ?? 0;
+      const fromIndex = step.from[fromParent.length];
       const afterRemove = spliceAtPath(
         srcChildren,
         fromParent,
@@ -380,7 +515,7 @@ export function applyStep(
       let intermediate = withRootChildren(value, step.fromRoot, afterRemove);
       const dstChildren = getRootChildren(intermediate, step.toRoot);
       const toParent = step.to.slice(0, -1);
-      const toIndex = step.to.at(-1) ?? 0;
+      const toIndex = step.to[toParent.length];
       const afterInsert = spliceAtPath(
         dstChildren,
         toParent,
@@ -394,19 +529,21 @@ export function applyStep(
     }
 
     case 'splitNode': {
+      assertValidPath(step.path, false);
       const targetChildren = getRootChildren(value, step.root);
       const parentPath = step.path.slice(0, -1);
-      const idx = step.path.at(-1) ?? 0;
+      const idx = step.path[parentPath.length];
       const node = getNodeAt(targetChildren, step.path);
       if (!node) {
         throw new Error(`Missing node to split at [${step.path.join(',')}]`);
       }
       if (isTextNode(node)) {
-        if (step.position < 0 || step.position > node.text.length) {
-          throw new Error(
-            `splitNode text position ${step.position} out of bounds [0, ${node.text.length}]`
-          );
-        }
+        assertValidIndex(
+          step.position,
+          0,
+          node.text.length,
+          'splitNode text position'
+        );
         const left: TextNode = {
           ...node,
           text: node.text.slice(0, step.position),
@@ -427,11 +564,12 @@ export function applyStep(
         );
         return withRootChildren(value, step.root, nextChildren);
       }
-      if (step.position < 0 || step.position > node.children.length) {
-        throw new Error(
-          `splitNode element position ${step.position} out of bounds [0, ${node.children.length}]`
-        );
-      }
+      assertValidIndex(
+        step.position,
+        0,
+        node.children.length,
+        'splitNode element position'
+      );
       const left: ElementNode = {
         ...node,
         children: node.children.slice(0, step.position),
@@ -457,9 +595,10 @@ export function applyStep(
     }
 
     case 'joinNodes': {
+      assertValidPath(step.path, false);
       const targetChildren = getRootChildren(value, step.root);
       const parentPath = step.path.slice(0, -1);
-      const idx = step.path.at(-1) ?? 0;
+      const idx = step.path[parentPath.length];
       if (idx <= 0) {
         throw new Error('Cannot join node at index 0');
       }
@@ -470,6 +609,12 @@ export function applyStep(
         throw new Error(`Missing nodes to join at [${step.path.join(',')}]`);
       }
       if (isTextNode(prevNode) && isTextNode(curNode)) {
+        assertValidIndex(
+          step.position,
+          prevNode.text.length,
+          prevNode.text.length,
+          'joinNodes text position'
+        );
         const merged: TextNode = {
           ...prevNode,
           text: prevNode.text + curNode.text,
@@ -486,6 +631,12 @@ export function applyStep(
         return withRootChildren(value, step.root, nextChildren);
       }
       if (isElementNode(prevNode) && isElementNode(curNode)) {
+        assertValidIndex(
+          step.position,
+          prevNode.children.length,
+          prevNode.children.length,
+          'joinNodes element position'
+        );
         const merged: ElementNode = {
           ...prevNode,
           children: [...prevNode.children, ...curNode.children],
@@ -521,9 +672,17 @@ export function applyStep(
         ...value.roots,
       };
       if (step.op === 'create') {
-        nextRoots[step.root] = cloneValue(step.next ?? []);
+        const src = step.next ?? [];
+        const seen = new Set<object>();
+        nextRoots[step.root] = src.map((item) =>
+          cloneTreePreservingKeys(item, onReplaceNode, seen)
+        );
       } else {
         delete nextRoots[step.root];
+      }
+      if (Object.keys(nextRoots).length === 0) {
+        const { roots: _omitted, ...rest } = value;
+        return rest;
       }
       return { ...value, roots: nextRoots };
     }
@@ -535,16 +694,31 @@ export function applyStep(
       const existingCol = Object.hasOwn(prevCols, step.collection)
         ? prevCols[step.collection]
         : undefined;
+      if (
+        step.next === undefined &&
+        (!existingCol || !Object.hasOwn(existingCol, step.id))
+      ) {
+        return value;
+      }
       const nextCol: Record<string, unknown> = { ...existingCol };
       if (step.next === undefined) {
         delete nextCol[step.id];
       } else {
         nextCol[step.id] = cloneValue(step.next);
       }
-      return {
-        ...value,
-        records: { ...prevCols, [step.collection]: nextCol },
+      const nextRecords: Record<string, Readonly<Record<string, unknown>>> = {
+        ...prevCols,
       };
+      if (Object.keys(nextCol).length === 0) {
+        delete nextRecords[step.collection];
+      } else {
+        nextRecords[step.collection] = nextCol;
+      }
+      if (Object.keys(nextRecords).length === 0) {
+        const { records: _omitted, ...rest } = value;
+        return rest;
+      }
+      return { ...value, records: nextRecords };
     }
 
     case 'setMeta': {
@@ -560,6 +734,10 @@ export function applyStep(
         const v = step.next[k];
         if (v === undefined) delete nextMeta[k];
         else nextMeta[k] = cloneValue(v);
+      }
+      if (Object.keys(nextMeta).length === 0) {
+        const { meta: _omitted, ...rest } = value;
+        return rest;
       }
       return { ...value, meta: nextMeta };
     }
@@ -584,323 +762,4 @@ export function applyStepsToValue(
     cur = applyStep(cur, step, onReplaceNode);
   }
   return cur;
-}
-
-function hasPathPrefix(path: Path, prefix: Path): boolean {
-  if (path.length <= prefix.length) return false;
-  for (let i = 0; i < prefix.length; i += 1) {
-    if (path[i] !== prefix[i]) return false;
-  }
-  return true;
-}
-
-/** Maps a node path forward across a canonical Step, or null if removed. */
-export function mapPath(path: Path, step: Step, root?: string): Path | null {
-  switch (step.kind) {
-    case 'rootOp': {
-      if (step.op === 'delete' && step.root === root) {
-        return null;
-      }
-      return path;
-    }
-
-    case 'spliceChildren': {
-      if (step.root !== root) return path;
-      const pLen = step.path.length;
-      if (!hasPathPrefix(path, step.path)) return path;
-      const idx = path[pLen];
-      const removedLen = step.removed.length;
-      const insertLen = step.insert.length;
-      if (idx < step.index) return path;
-      if (idx < step.index + removedLen) {
-        return null;
-      }
-      const next = path.slice();
-      next[pLen] = idx - removedLen + insertLen;
-      return next;
-    }
-
-    case 'moveNode': {
-      // Moved node or its descendants follow the move directly.
-      if (step.fromRoot === root) {
-        if (pathEquals(path, step.from)) {
-          return step.toRoot === root ? step.to.slice() : null;
-        }
-        if (pathIsAncestor(step.from, path)) {
-          return step.toRoot === root
-            ? [...step.to, ...path.slice(step.from.length)]
-            : null;
-        }
-      }
-
-      // Decompose remaining paths into (1) removal at fromRoot/from then (2) insertion at toRoot/to.
-      let cur: Path = path;
-      if (step.fromRoot === root && step.from.length > 0) {
-        const fp = step.from.slice(0, -1);
-        const fromIdx = step.from[fp.length];
-        if (hasPathPrefix(cur, fp) && cur[fp.length] > fromIdx) {
-          const next = cur.slice();
-          next[fp.length] -= 1;
-          cur = next;
-        }
-      }
-      if (step.toRoot === root && step.to.length > 0) {
-        const tp = step.to.slice(0, -1);
-        const toIdx = step.to[tp.length];
-        if (hasPathPrefix(cur, tp) && cur[tp.length] >= toIdx) {
-          const next = cur.slice();
-          next[tp.length] += 1;
-          cur = next;
-        }
-      }
-      return cur;
-    }
-
-    case 'splitNode': {
-      if (step.root !== root) return path;
-      const parentLen = step.path.length - 1;
-      if (path.length <= parentLen) return path;
-      for (let i = 0; i < parentLen; i += 1) {
-        if (path[i] !== step.path[i]) return path;
-      }
-      const splitIdx = step.path[parentLen];
-      const curIdx = path[parentLen];
-      if (curIdx > splitIdx) {
-        const next = path.slice();
-        next[parentLen] = curIdx + 1;
-        return next;
-      }
-      if (curIdx === splitIdx && path.length > step.path.length) {
-        const childIdx = path[step.path.length];
-        if (childIdx >= step.position) {
-          const next = path.slice();
-          next[parentLen] = splitIdx + 1;
-          next[step.path.length] = childIdx - step.position;
-          return next;
-        }
-      }
-      return path;
-    }
-
-    case 'joinNodes': {
-      if (step.root !== root) return path;
-      const parentLen = step.path.length - 1;
-      if (path.length <= parentLen) return path;
-      for (let i = 0; i < parentLen; i += 1) {
-        if (path[i] !== step.path[i]) return path;
-      }
-      const joinIdx = step.path[parentLen];
-      const curIdx = path[parentLen];
-      if (curIdx > joinIdx) {
-        const next = path.slice();
-        next[parentLen] = curIdx - 1;
-        return next;
-      }
-      if (curIdx === joinIdx) {
-        const next = path.slice();
-        next[parentLen] = joinIdx - 1;
-        if (next.length > step.path.length) {
-          next[step.path.length] += step.position;
-        }
-        return next;
-      }
-      return path;
-    }
-
-    default: {
-      return path;
-    }
-  }
-}
-
-/** Maps a document Point forward across a canonical Step, or null if removed. */
-export function mapPoint(
-  point: Point,
-  step: Step,
-  root?: string
-): Point | null {
-  if (step.kind === 'spliceText') {
-    if (step.root !== root || !pathEquals(point.path, step.path)) return point;
-    const remLen = step.removed.length;
-    const insLen = step.insert.length;
-    if (point.offset < step.offset) return point;
-    if (point.offset >= step.offset + remLen) {
-      return {
-        offset: point.offset - remLen + insLen,
-        path: point.path,
-      };
-    }
-    return { offset: step.offset + insLen, path: point.path };
-  }
-
-  if (
-    step.kind === 'splitNode' &&
-    step.root === root &&
-    pathEquals(point.path, step.path)
-  ) {
-    if (point.offset > step.position) {
-      const nextPath = point.path.slice();
-      nextPath[nextPath.length - 1] += 1;
-      return { offset: point.offset - step.position, path: nextPath };
-    }
-    return point;
-  }
-
-  if (
-    step.kind === 'joinNodes' &&
-    step.root === root &&
-    pathEquals(point.path, step.path)
-  ) {
-    const nextPath = point.path.slice();
-    nextPath[nextPath.length - 1] -= 1;
-    return { offset: point.offset + step.position, path: nextPath };
-  }
-
-  const nextPath = mapPath(point.path, step, root);
-  if (!nextPath) return null;
-  if (nextPath === point.path) return point;
-  return { offset: point.offset, path: nextPath };
-}
-
-/** Maps a structured Selection forward across a canonical Step. */
-export function mapSelection(
-  selection: Selection | null,
-  step: Step
-): Selection | null {
-  if (!selection) return null;
-  if (
-    step.kind === 'rootOp' &&
-    step.op === 'delete' &&
-    selection.kind !== 'record' &&
-    selection.root === step.root
-  ) {
-    return null;
-  }
-  if (selection.kind === 'text') {
-    const anchor = mapPoint(selection.anchor, step, selection.root);
-    const focus = mapPoint(selection.focus, step, selection.root);
-    if (!anchor || !focus) return null;
-    return { ...selection, anchor, focus };
-  }
-  if (selection.kind === 'multi-range') {
-    const ranges = [];
-    for (const r of selection.ranges) {
-      const anchor = mapPoint(r.anchor, step, selection.root);
-      const focus = mapPoint(r.focus, step, selection.root);
-      if (anchor && focus) ranges.push({ anchor, focus });
-    }
-    return ranges.length > 0 ? { ...selection, ranges } : null;
-  }
-  if (selection.kind === 'grid') {
-    const tablePath = mapPath(selection.tablePath, step, selection.root);
-    return tablePath ? { ...selection, tablePath } : null;
-  }
-  return selection;
-}
-
-/** Text splice operation tuple used by TP-1 operational transformation. */
-export interface TextSpliceOp {
-  readonly insert: string;
-  readonly offset: number;
-  readonly remove: number;
-}
-
-// Complete TP-1 OT transform for concurrent text splices across all 6 overlap geometries.
-/** Transforms a concurrent text splice against another preserving TP-1 convergence. */
-export function transformTextSplice(
-  a: TextSpliceOp,
-  b: TextSpliceOp,
-  aWinsTie: boolean
-): TextSpliceOp[] {
-  const aStart = a.offset;
-  const aEnd = a.offset + a.remove;
-  const bStart = b.offset;
-  const bEnd = b.offset + b.remove;
-
-  // 1. b strictly before a (or touching at boundary with b first)
-  if (
-    bEnd < aStart ||
-    (bEnd === aStart &&
-      (b.remove > 0 || a.remove > 0 || (b.remove === 0 && !aWinsTie)))
-  ) {
-    return [
-      {
-        insert: a.insert,
-        offset: aStart - b.remove + b.insert.length,
-        remove: a.remove,
-      },
-    ];
-  }
-
-  // 2. a strictly before b (or touching at boundary with a first)
-  if (
-    aEnd < bStart ||
-    (aEnd === bStart &&
-      (a.remove > 0 || b.remove > 0 || (a.remove === 0 && aWinsTie)))
-  ) {
-    return [a];
-  }
-
-  // 3. a contained within b (bStart <= aStart && aEnd <= bEnd)
-  if (aStart >= bStart && aEnd <= bEnd) {
-    if (a.insert.length === 0) return [];
-    return [
-      {
-        insert: a.insert,
-        offset: aWinsTie ? bStart : bStart + b.insert.length,
-        remove: 0,
-      },
-    ];
-  }
-
-  // 4. a strictly contains b (aStart <= bStart && aEnd >= bEnd, strictly wider)
-  if (aStart <= bStart && aEnd >= bEnd) {
-    const leftLen = bStart - aStart;
-    const rightLen = aEnd - bEnd;
-    const ops: TextSpliceOp[] = [];
-    if (aWinsTie) {
-      if (leftLen > 0 || a.insert.length > 0) {
-        ops.push({ insert: a.insert, offset: aStart, remove: leftLen });
-      }
-      if (rightLen > 0) {
-        ops.push({
-          insert: '',
-          offset: aStart + a.insert.length + b.insert.length,
-          remove: rightLen,
-        });
-      }
-    } else {
-      if (leftLen > 0) {
-        ops.push({ insert: '', offset: aStart, remove: leftLen });
-      }
-      if (rightLen > 0 || a.insert.length > 0) {
-        ops.push({
-          insert: a.insert,
-          offset: aStart + b.insert.length,
-          remove: rightLen,
-        });
-      }
-    }
-    return ops;
-  }
-
-  // 5. Partial overlap: a starts left of b (aStart < bStart < aEnd < bEnd)
-  if (aStart < bStart) {
-    return [
-      {
-        insert: a.insert,
-        offset: aStart,
-        remove: bStart - aStart,
-      },
-    ];
-  }
-
-  // 6. Partial overlap: a starts inside b (bStart < aStart < bEnd < aEnd)
-  return [
-    {
-      insert: a.insert,
-      offset: bStart + b.insert.length,
-      remove: aEnd - bEnd,
-    },
-  ];
 }

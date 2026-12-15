@@ -98,7 +98,6 @@
       "platejs/ink": ["../platejs/src/features/ink/index.ts"],
       "platejs/ink/react": ["../platejs/src/react/features/ink/index.ts"],
       "platejs/interchange": ["../platejs/src/interchange/index.ts"],
-      "platejs/lens": ["../platejs/src/vnext/lens/index.ts"],
       "platejs/lint": ["../platejs/src/features/lint/index.ts"],
       "platejs/lock": ["../platejs/src/features/lock/index.ts"],
       "platejs/lock/react": ["../platejs/src/react/features/lock/index.ts"],

@@ -10,8 +10,30 @@ import {
 import { TableMap } from '../features/table';
 import { compileHtmlToNodes } from '../html';
 
+const MAX_DOCX_COL_SPAN = 1000;
+
+function stripIllegalXml10(value: string): string {
+  let out = '';
+  let last = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    const illegal =
+      (code <= 0x08 && code >= 0x00) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0xff_fe ||
+      code === 0xff_ff;
+    if (illegal) {
+      if (i > last) out += value.slice(last, i);
+      last = i + 1;
+    }
+  }
+  return last === 0 ? value : out + value.slice(last);
+}
+
 function escapeXml(value: string): string {
-  return value
+  return stripIllegalXml10(value)
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
@@ -37,10 +59,29 @@ function renderDocxRuns(nodes: readonly Descendant[]): string {
   return out;
 }
 
+function renderDocxCellParagraphs(children: readonly Descendant[]): string {
+  if (children.length === 0) return '<w:p/>';
+  const hasBlockKids = children.some(
+    (c) => isElementNode(c) && c.type !== 'link' && c.type !== 'a'
+  );
+  if (!hasBlockKids) {
+    return `<w:p>${renderDocxRuns(children)}</w:p>`;
+  }
+  let out = '';
+  for (const child of children) {
+    if (isElementNode(child)) {
+      out += `<w:p>${renderDocxRuns(child.children)}</w:p>`;
+    } else {
+      out += `<w:p>${renderDocxRuns([child])}</w:p>`;
+    }
+  }
+  return out || '<w:p/>';
+}
+
 function renderDocxTable(table: ElementNode): string {
   const map = TableMap.get(table);
   const gridCols = Array.from(
-    { length: Math.max(1, map.width) },
+    { length: Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width)) },
     () => '<w:gridCol w:w="2400"/>'
   ).join('');
   let rowsXml = '';
@@ -49,14 +90,59 @@ function renderDocxTable(table: ElementNode): string {
     let cellsXml = '';
     for (const cell of row.children) {
       if (!isElementNode(cell)) continue;
-      const cs =
-        typeof cell.colSpan === 'number' && cell.colSpan > 1 ? cell.colSpan : 1;
+      const rawCs =
+        typeof cell.colSpan === 'number' && Number.isFinite(cell.colSpan)
+          ? Math.floor(cell.colSpan)
+          : 1;
+      const cs = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, rawCs));
       const tcPr = cs > 1 ? `<w:tcPr><w:gridSpan w:val="${cs}"/></w:tcPr>` : '';
-      cellsXml += `<w:tc>${tcPr}<w:p>${renderDocxRuns(cell.children)}</w:p></w:tc>`;
+      cellsXml += `<w:tc>${tcPr}${renderDocxCellParagraphs(cell.children)}</w:tc>`;
     }
+    if (cellsXml.length === 0) cellsXml = '<w:tc><w:p/></w:tc>';
     rowsXml += `<w:tr>${cellsXml}</w:tr>`;
   }
+  if (rowsXml.length === 0) {
+    rowsXml = '<w:tr><w:tc><w:p/></w:tc></w:tr>';
+  }
   return `<w:tbl><w:tblGrid>${gridCols}</w:tblGrid>${rowsXml}</w:tbl>`;
+}
+
+// O(n) linear stripper for Word HTML comments and downlevel-revealed conditionals (<![if ...]>).
+function stripWordConditionalsLinear(raw: string): string {
+  let out = '';
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    const idx = raw.indexOf('<!', i);
+    if (idx === -1) {
+      out += raw.slice(i);
+      break;
+    }
+    out += raw.slice(i, idx);
+    if (raw.startsWith('<!--[if', idx) || raw.startsWith('<!-- [if', idx)) {
+      const endIf = raw.indexOf('<![endif]-->', idx + 4);
+      if (endIf !== -1) {
+        i = endIf + '<![endif]-->'.length;
+        continue;
+      }
+      const endComment = raw.indexOf('-->', idx + 4);
+      i = endComment === -1 ? n : endComment + 3;
+      continue;
+    }
+    if (raw.startsWith('<!--', idx)) {
+      const endComment = raw.indexOf('-->', idx + 4);
+      i = endComment === -1 ? n : endComment + 3;
+      continue;
+    }
+    if (raw.startsWith('<![if', idx) || raw.startsWith('<![endif', idx)) {
+      const gt = raw.indexOf('>', idx + 3);
+      i = gt === -1 ? n : gt + 1;
+      continue;
+    }
+    out += '<!';
+    i = idx + 2;
+  }
+  return out;
 }
 
 /**
@@ -86,7 +172,7 @@ export function exportDocxXml(
 }
 
 export function importDocxHtml(wordHtml: string): Descendant[] {
-  const cleaned = wordHtml.replace(/<!--\[if[\s\S]*?<!\[endif\]-->/gi, '');
+  const cleaned = stripWordConditionalsLinear(wordHtml);
   return compileHtmlToNodes(cleaned);
 }
 

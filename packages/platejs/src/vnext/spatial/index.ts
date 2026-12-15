@@ -4,6 +4,7 @@ export interface SpatialRect {
   readonly width: number;
   readonly x: number;
   readonly y: number;
+  readonly zIndex?: number;
 }
 
 export interface SpatialViewport {
@@ -50,6 +51,8 @@ export class SpatialIndex {
   }
 
   hitTest(x: number, y: number): SpatialRect | null {
+    let best: SpatialRect | null = null;
+    let bestZ = Number.NEGATIVE_INFINITY;
     for (const item of this.items.values()) {
       if (
         x >= item.x &&
@@ -57,9 +60,13 @@ export class SpatialIndex {
         y >= item.y &&
         y <= item.y + item.height
       ) {
-        return item;
+        const z = item.zIndex ?? 0;
+        if (z >= bestZ) {
+          best = item;
+          bestZ = z;
+        }
       }
     }
-    return null;
+    return best;
   }
 }

@@ -10,6 +10,8 @@ import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 
 let globalSessionCounter = 0;
 
+const SESSION_BRAND = Symbol('platejs.vnext.documentSession');
+
 /** Opaque resumable document session owning value, anchors, and capabilities. */
 export interface DocumentSession {
   readonly detach: () => void;
@@ -21,18 +23,21 @@ export interface DocumentSession {
 
 /** Internal session state backing live editor mutations and NodeKey tracking. */
 export interface InternalSession extends DocumentSession {
+  readonly [SESSION_BRAND]: true;
   readonly anchors: AnchorRegistry;
   readonly capabilityInstances: Map<symbol, CapabilityInstance<unknown>>;
   destroyed: boolean;
   detached: boolean;
   docVersion: number;
   epochValue: number;
+  readonly getActiveHost: () => SessionHost | null;
   readonly getNodeKey: (node: object) => NodeKey;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly invalidateRead: () => void;
   readonly mountCapabilities: (
     slots: readonly CapabilitySlot[],
-    host: SessionHost
+    host: SessionHost,
+    replaceExisting?: boolean
   ) => void;
   readonly ports: Map<symbol, unknown>;
   readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
@@ -111,6 +116,7 @@ export function createDocumentSession(
     getValue: () => session.valueRef,
     invalidateRead: () => {
       session.invalidateRead();
+      activeHost?.invalidateRead?.();
     },
     registerPort: (token, impl) => session.registerPort(token, impl),
     get userId() {
@@ -118,7 +124,25 @@ export function createDocumentSession(
     },
   };
 
+  const runLifecycleHook = (
+    hookName: 'onDestroy' | 'onDetach' | 'onResume'
+  ): void => {
+    let firstError: Error | undefined;
+    for (const inst of session.capabilityInstances.values()) {
+      try {
+        inst[hookName]?.();
+      } catch (error) {
+        if (firstError === undefined) {
+          firstError =
+            error instanceof Error ? error : new Error(String(error));
+        }
+      }
+    }
+    if (firstError !== undefined) throw firstError;
+  };
+
   const session: InternalSession = {
+    [SESSION_BRAND]: true,
     anchors,
     capabilityInstances: new Map(),
     destroy: () => {
@@ -127,13 +151,14 @@ export function createDocumentSession(
       session.detached = true;
       session.epochValue += 1;
       session.readEpoch += 1;
-      for (const inst of session.capabilityInstances.values()) {
-        inst.onDestroy?.();
+      try {
+        runLifecycleHook('onDestroy');
+      } finally {
+        activeHost = null;
+        session.capabilityInstances.clear();
+        session.ports.clear();
+        anchors.clear();
       }
-      activeHost = null;
-      session.capabilityInstances.clear();
-      session.ports.clear();
-      anchors.clear();
     },
     destroyed: false,
     detach: () => {
@@ -141,10 +166,11 @@ export function createDocumentSession(
       session.detached = true;
       session.epochValue += 1;
       session.readEpoch += 1;
-      for (const inst of session.capabilityInstances.values()) {
-        inst.onDetach?.();
+      try {
+        runLifecycleHook('onDetach');
+      } finally {
+        activeHost = null;
       }
-      activeHost = null;
     },
     detached: false,
     docVersion: 0,
@@ -152,6 +178,7 @@ export function createDocumentSession(
       return session.epochValue;
     },
     epochValue: 1,
+    getActiveHost: () => activeHost,
     getNodeKey,
     getPort: <T>(token: PortToken<T>): T | undefined =>
       session.ports.get(token.id) as T | undefined,
@@ -159,10 +186,28 @@ export function createDocumentSession(
     invalidateRead: () => {
       session.readEpoch += 1;
     },
-    mountCapabilities: (slots, host) => {
+    mountCapabilities: (slots, host, replaceExisting = false) => {
+      if (
+        activeHost !== null &&
+        activeHost !== host &&
+        !session.detached &&
+        !session.destroyed
+      ) {
+        throw new Error(
+          `DocumentSession "${id}" is already attached to another editor; detach() it first`
+        );
+      }
       activeHost = host;
       for (const slot of slots) {
-        if (!session.capabilityInstances.has(slot.id)) {
+        if (replaceExisting || !session.capabilityInstances.has(slot.id)) {
+          const prev = session.capabilityInstances.get(slot.id);
+          if (prev && replaceExisting) {
+            try {
+              prev.onDestroy?.();
+            } catch {
+              // ignore cleanup errors during reconfigure
+            }
+          }
           const inst = slot.createSessionState(proxyHost);
           session.capabilityInstances.set(slot.id, inst);
         }
@@ -178,14 +223,17 @@ export function createDocumentSession(
       if (session.destroyed) {
         throw new Error(`Cannot resume destroyed DocumentSession "${id}"`);
       }
+      if (activeHost !== null && activeHost !== host && !session.detached) {
+        throw new Error(
+          `DocumentSession "${id}" is already attached to another editor; detach() it first`
+        );
+      }
       activeHost = host;
       session.detached = false;
       session.epochValue += 1;
       session.readEpoch += 1;
       session.mountCapabilities(slots, host);
-      for (const inst of session.capabilityInstances.values()) {
-        inst.onResume?.();
-      }
+      runLifecycleHook('onResume');
     },
     selection: null,
     selectionVersion: 0,
@@ -198,15 +246,12 @@ export function createDocumentSession(
   return session;
 }
 
-/** Type guard identifying a DocumentSession instance. */
+/** Type guard identifying a genuine DocumentSession instance. */
 export function isDocumentSession(value: unknown): value is InternalSession {
   return (
     typeof value === 'object' &&
     value !== null &&
-    'epoch' in value &&
-    'detach' in value &&
-    'destroy' in value &&
-    'value' in value &&
-    typeof (value as DocumentSession).value === 'function'
+    SESSION_BRAND in value &&
+    (value as InternalSession)[SESSION_BRAND]
   );
 }

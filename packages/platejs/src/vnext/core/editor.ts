@@ -1,10 +1,5 @@
 import type { AnchorHandle, RangeAnchorHandle } from './anchors';
-import {
-  assertSafeObjectKey,
-  cloneValue,
-  getNodeAt,
-  isSafeObjectKey,
-} from './clone';
+import { getNodeAt, isSafeObjectKey } from './clone';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -16,6 +11,7 @@ import {
   type PluginContext,
   type PluginHandle,
   type PluginHandleAccess,
+  type StateStore,
 } from './plugins';
 import {
   type CapabilityInstance,
@@ -36,13 +32,13 @@ import {
   isDocumentSession,
 } from './session';
 import { applyStep, mapSelection } from './steps';
+import { createTransactionHandle, type Transaction } from './transaction';
 import type {
   Commit,
   CommitDraft,
   CommitMeta,
   Descendant,
   DocumentValue,
-  ElementNode,
   NodeKey,
   Path,
   Point,
@@ -51,7 +47,9 @@ import type {
   Selection,
   Step,
 } from './types';
-import { isElementNode, isTextNode } from './types';
+import { isElementNode } from './types';
+
+export type { Transaction } from './transaction';
 
 const EMPTY_CHILDREN: readonly Descendant[] = Object.freeze([]);
 const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
@@ -60,69 +58,17 @@ const EMPTY_RECORDS: Readonly<
 > = Object.freeze({});
 const EMPTY_ROOTS: Readonly<Record<string, readonly Descendant[]>> =
   Object.freeze({});
-
-/** Mutable step-recording handle passed to editor.tx callbacks. */
-export interface Transaction {
-  readonly createRoot: (name: string, children?: readonly Descendant[]) => void;
-  readonly deleteRecord: (collection: string, id: string) => void;
-  readonly deleteRoot: (name: string) => void;
-  readonly deleteText: (
-    path: Path,
-    offset: number,
-    length: number,
-    root?: string
-  ) => void;
-  readonly getValue: () => DocumentValue;
-  readonly insertNodes: (
-    path: Path,
-    index: number,
-    nodes: readonly Descendant[],
-    root?: string
-  ) => void;
-  readonly insertText: (
-    path: Path,
-    offset: number,
-    text: string,
-    root?: string
-  ) => void;
-  readonly joinNodes: (path: Path, root?: string) => void;
-  readonly moveNode: (
-    from: Path,
-    to: Path,
-    fromRoot?: string,
-    toRoot?: string
-  ) => void;
-  readonly pushStep: (step: Step) => void;
-  readonly removeNodes: (
-    path: Path,
-    index: number,
-    count: number,
-    root?: string
-  ) => void;
-  readonly setLeafMarks: (
-    path: Path,
-    marks: Readonly<Record<string, unknown>>,
-    root?: string
-  ) => void;
-  readonly setMeta: (patch: Readonly<Record<string, unknown>>) => void;
-  readonly setNodeProps: (
-    path: Path,
-    props: Readonly<Record<string, unknown>>,
-    root?: string
-  ) => void;
-  readonly setRecord: (collection: string, id: string, value: unknown) => void;
-  readonly setSelection: (selection: Selection | null) => void;
-  readonly setStoredMarks: (
-    marks: Readonly<Record<string, unknown>> | null
-  ) => void;
-  readonly splitNode: (
-    path: Path,
-    position: number,
-    props?: Readonly<Record<string, unknown>>,
-    root?: string
-  ) => void;
-  readonly steps: readonly Step[];
-}
+const DESTROYED_READ_VIEW: ReadView = Object.freeze({
+  children: EMPTY_CHILDREN,
+  meta: EMPTY_META,
+  records: EMPTY_RECORDS,
+  roots: EMPTY_ROOTS,
+  selection: null,
+  storedMarks: null,
+});
+const DESTROYED_DOC_VALUE: DocumentValue = Object.freeze({
+  children: EMPTY_CHILDREN,
+});
 
 /** Memoized read-only facade over the active projected document session. */
 export interface EditorRead {
@@ -223,13 +169,41 @@ export interface CreateEditorOptions {
   readonly userId?: string;
 }
 
+function preserveProjectedNodeKeys(
+  rawList: readonly Descendant[],
+  projList: readonly Descendant[],
+  preserve: (prev: object, next: object) => void
+): void {
+  if (rawList === projList) return;
+  const len = Math.min(rawList.length, projList.length);
+  for (let i = 0; i < len; i += 1) {
+    const r = rawList[i];
+    const p = projList[i];
+    if (r === p) continue;
+    preserve(r, p);
+    if (isElementNode(r) && isElementNode(p)) {
+      preserveProjectedNodeKeys(r.children, p.children, preserve);
+    }
+  }
+}
+
+function kitToPluginInputs(kit: CompiledKit): AnyPlugin[] {
+  return kit.pluginsOrdered.map((e) =>
+    Object.keys(e.options).length > 0 ? e.handle.configure(e.options) : e.handle
+  );
+}
+
 /** Creates an editor bound to a compiled kit and document session or value. */
 export function createEditor(
   kit: CompiledKit,
   initial: DocumentSession | DocumentValue | readonly Descendant[],
   options?: CreateEditorOptions
 ): Editor {
-  let activeKit = kit;
+  let activeKit =
+    options?.overrides && options.overrides.length > 0
+      ? createKit([...kitToPluginInputs(kit), ...options.overrides])
+      : kit;
+
   let session: InternalSession = isDocumentSession(initial)
     ? initial
     : (createDocumentSession(
@@ -242,9 +216,10 @@ export function createEditor(
 
   const listeners = new Set<(commit: Commit) => void>();
   const pluginAccessCache = new Map<
-    string,
+    AnyPluginHandle,
     PluginHandleAccess<any, any, any, any>
   >();
+  const stateStoresByKey = new Map<string, StateStore<any>>();
   const optionOverrides = new Map<string, Record<string, unknown>>();
   if (options?.overrides) {
     for (const ov of options.overrides) {
@@ -258,13 +233,16 @@ export function createEditor(
   let destroyed = false;
   let lastCommitRef: Commit | null = null;
   let inCommitLock = false;
+  let deliveringCommit = false;
+  const deferredOps: Array<() => void> = [];
 
-  // Memoized ReadView keyed by session, version, readEpoch, and kit to keep useSyncExternalStore stable.
+  // Memoized ReadView & DocumentValue keyed by session, version, readEpoch, and kit.
   let cachedReadSession: InternalSession | null = null;
   let cachedReadVersion = -1;
   let cachedReadEpoch = -1;
   let cachedReadKit: CompiledKit | null = null;
   let cachedReadView: ReadView | null = null;
+  let cachedDocValue: DocumentValue | null = null;
 
   const getOrderedCapabilities = (): ReadonlyArray<CapabilitySlot<any, any>> =>
     activeKit.capabilities;
@@ -274,36 +252,63 @@ export function createEditor(
   ): CapabilityInstance<any, any> | undefined =>
     session.capabilityInstances.get(slot.id);
 
+  const notifyListeners = (commit: Commit): void => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(commit);
+      } catch {
+        // Isolate listener failures so remaining observers still run
+      }
+    }
+  };
+
+  const drainDeferredOps = (): void => {
+    while (deferredOps.length > 0) {
+      if (deliveringCommit || destroyed) break;
+      const nextOp = deferredOps.shift();
+      nextOp?.();
+    }
+  };
+
   const sessionHost: SessionHost = {
     applySteps: (steps, meta) => applySteps(steps, meta),
     getPort: (token) => session.getPort(token),
     getValue: () => session.valueRef,
     invalidateRead: () => {
-      session.invalidateRead();
       cachedReadView = null;
+      cachedDocValue = null;
+      if (destroyed || session.destroyed || session.detached || inCommitLock) {
+        return;
+      }
+      const viewCommit: Commit = {
+        after: session.valueRef,
+        before: session.valueRef,
+        docChanged: false,
+        meta: { origin: 'read:invalidate', save: false },
+        selectionAfter: session.selection,
+        selectionBefore: session.selection,
+        selectionChanged: false,
+        steps: [],
+        version: session.version,
+      };
+      notifyListeners(viewCommit);
     },
     registerPort: (token, impl) => session.registerPort(token, impl),
     userId: options?.userId,
   };
 
-  session.mountCapabilities(activeKit.capabilities, sessionHost);
+  if (session.detached) {
+    session.resume(activeKit.capabilities, sessionHost);
+  } else {
+    session.mountCapabilities(activeKit.capabilities, sessionHost);
+  }
 
-  const getProjectedRead = (): ReadView => {
-    if (
-      cachedReadView !== null &&
-      cachedReadSession === session &&
-      cachedReadVersion === session.version &&
-      cachedReadEpoch === session.readEpoch &&
-      cachedReadKit === activeKit
-    ) {
-      return cachedReadView;
-    }
-
+  const projectReadView = (rawValue: DocumentValue): ReadView => {
     let view: ReadView = {
-      children: session.valueRef.children,
-      meta: session.valueRef.meta ?? EMPTY_META,
-      records: session.valueRef.records ?? EMPTY_RECORDS,
-      roots: session.valueRef.roots ?? EMPTY_ROOTS,
+      children: rawValue.children,
+      meta: rawValue.meta ?? EMPTY_META,
+      records: rawValue.records ?? EMPTY_RECORDS,
+      roots: rawValue.roots ?? EMPTY_ROOTS,
       selection: session.selection,
       storedMarks: session.storedMarks,
     };
@@ -316,23 +321,99 @@ export function createEditor(
           view = inst.projectRead(view);
         }
       }
+      preserveProjectedNodeKeys(
+        rawValue.children,
+        view.children,
+        session.preserveNodeKey
+      );
+      if (rawValue.roots && view.roots) {
+        const viewRoots = view.roots;
+        for (const rKey of Object.keys(viewRoots)) {
+          if (
+            Object.hasOwn(rawValue.roots, rKey) &&
+            Object.hasOwn(viewRoots, rKey)
+          ) {
+            preserveProjectedNodeKeys(
+              rawValue.roots[rKey],
+              viewRoots[rKey],
+              session.preserveNodeKey
+            );
+          }
+        }
+      }
+    }
+    return view;
+  };
+
+  const viewToDocumentValue = (v: ReadView): DocumentValue => ({
+    children: v.children,
+    ...(Object.keys(v.roots).length > 0 ? { roots: v.roots } : {}),
+    ...(Object.keys(v.records).length > 0 ? { records: v.records } : {}),
+    ...(Object.keys(v.meta).length > 0 ? { meta: v.meta } : {}),
+  });
+
+  const getProjectedRead = (): ReadView => {
+    if (destroyed || session.destroyed) {
+      return DESTROYED_READ_VIEW;
+    }
+    if (
+      cachedReadView !== null &&
+      cachedReadSession === session &&
+      cachedReadVersion === session.version &&
+      cachedReadEpoch === session.readEpoch &&
+      cachedReadKit === activeKit
+    ) {
+      return cachedReadView;
     }
 
+    const view = projectReadView(session.valueRef);
     cachedReadSession = session;
     cachedReadVersion = session.version;
     cachedReadEpoch = session.readEpoch;
     cachedReadKit = activeKit;
     cachedReadView = view;
+    cachedDocValue = viewToDocumentValue(view);
     return view;
   };
 
-  const abortCapabilities = (): void => {
-    for (const inst of session.capabilityInstances.values()) {
-      inst.onAbort?.();
+  const abortCapabilities = (targetSession: InternalSession): void => {
+    for (const inst of targetSession.capabilityInstances.values()) {
+      try {
+        inst.onAbort?.();
+      } catch {
+        // isolate abort failures
+      }
     }
   };
 
+  const deliverCommit = (
+    targetSession: InternalSession,
+    commit: Commit
+  ): void => {
+    deliveringCommit = true;
+    try {
+      if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
+        const caps = getOrderedCapabilities();
+        for (const cap of caps) {
+          if ((cap.hookMask & HOOK_ON_COMMIT) === 0) continue;
+          const inst = targetSession.capabilityInstances.get(cap.id);
+          if (!inst?.onCommit) continue;
+          try {
+            inst.onCommit(commit);
+          } catch {
+            // Isolate capability observer errors after publish
+          }
+        }
+      }
+      notifyListeners(commit);
+    } finally {
+      deliveringCommit = false;
+    }
+    drainDeferredOps();
+  };
+
   const commitSteps = (
+    targetSession: InternalSession,
     beforeValue: DocumentValue,
     afterValue: DocumentValue,
     beforeSel: Selection | null,
@@ -342,28 +423,35 @@ export function createEditor(
     meta: CommitMeta,
     onPublish?: () => void
   ): Commit | null => {
-    if (destroyed || session.destroyed || session.detached) return null;
+    if (
+      destroyed ||
+      targetSession.destroyed ||
+      targetSession.detached ||
+      session !== targetSession
+    ) {
+      abortCapabilities(targetSession);
+      return null;
+    }
     const docChanged =
       steps.some((s) => s.kind !== 'setSelection') &&
       afterValue !== beforeValue;
     const selectionChanged =
       afterSel !== beforeSel || steps.some((s) => s.kind === 'setSelection');
+    const storedMarksChanged = afterStoredMarks !== targetSession.storedMarks;
 
-    if (
-      !docChanged &&
-      !selectionChanged &&
-      afterStoredMarks === session.storedMarks
-    ) {
+    if (!docChanged && !selectionChanged && !storedMarksChanged) {
+      abortCapabilities(targetSession);
       return null;
     }
 
+    const frozenSteps = Object.freeze(steps.slice());
     const draft: CommitDraft = {
       after: afterValue,
       before: beforeValue,
       meta,
       selectionAfter: afterSel,
       selectionBefore: beforeSel,
-      steps,
+      steps: frozenSteps,
     };
 
     // Phase 1: beforeCommit veto check (atomic rollback on refusal)
@@ -371,16 +459,26 @@ export function createEditor(
       const caps = getOrderedCapabilities();
       for (const cap of caps) {
         if ((cap.hookMask & HOOK_BEFORE_COMMIT) === 0) continue;
-        const inst = getCapabilityInstance(cap);
+        const inst = targetSession.capabilityInstances.get(cap.id);
         if (inst?.beforeCommit) {
           const admission = inst.beforeCommit(draft);
           if (!admission.allow) {
             countWork('commit.veto');
-            abortCapabilities();
+            abortCapabilities(targetSession);
             return null;
           }
         }
       }
+    }
+
+    if (
+      destroyed ||
+      targetSession.destroyed ||
+      targetSession.detached ||
+      session !== targetSession
+    ) {
+      abortCapabilities(targetSession);
+      return null;
     }
 
     // Phase 2: prepareCommit runs BEFORE mutating anchors so a throw rolls back cleanly.
@@ -388,23 +486,34 @@ export function createEditor(
       const caps = getOrderedCapabilities();
       for (const cap of caps) {
         if ((cap.hookMask & HOOK_PREPARE_COMMIT) === 0) continue;
-        const inst = getCapabilityInstance(cap);
+        const inst = targetSession.capabilityInstances.get(cap.id);
         inst?.prepareCommit?.(draft);
       }
     }
 
+    if (
+      destroyed ||
+      targetSession.destroyed ||
+      targetSession.detached ||
+      session !== targetSession
+    ) {
+      abortCapabilities(targetSession);
+      return null;
+    }
+
     if (docChanged) {
-      session.anchors.mapSteps(steps);
+      targetSession.anchors.mapSteps(frozenSteps);
     }
 
     // Publish atomically onto live session
-    session.valueRef = afterValue;
-    session.selection = afterSel;
-    session.storedMarks = afterStoredMarks;
-    session.version += 1;
-    if (docChanged) session.docVersion += 1;
-    if (selectionChanged) session.selectionVersion += 1;
+    targetSession.valueRef = afterValue;
+    targetSession.selection = afterSel;
+    targetSession.storedMarks = afterStoredMarks;
+    targetSession.version += 1;
+    if (docChanged) targetSession.docVersion += 1;
+    if (selectionChanged) targetSession.selectionVersion += 1;
     cachedReadView = null;
+    cachedDocValue = null;
     countWork('commit.publish');
 
     const commit: Commit = {
@@ -415,28 +524,15 @@ export function createEditor(
       selectionAfter: afterSel,
       selectionBefore: beforeSel,
       selectionChanged,
-      steps,
-      version: session.version,
+      steps: frozenSteps,
+      version: targetSession.version,
     };
     lastCommitRef = commit;
 
-    // Release commit lock right after publish so onCommit/subscribers may schedule follow-up edits.
+    // Release commit lock right after publish
     onPublish?.();
 
-    // Phase 3: onCommit (history / DOM / observers)
-    if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
-      const caps = getOrderedCapabilities();
-      for (const cap of caps) {
-        if ((cap.hookMask & HOOK_ON_COMMIT) === 0) continue;
-        const inst = getCapabilityInstance(cap);
-        inst?.onCommit?.(commit);
-      }
-    }
-
-    for (const listener of listeners) {
-      listener(commit);
-    }
-
+    deliverCommit(targetSession, commit);
     return commit;
   };
 
@@ -452,10 +548,11 @@ export function createEditor(
     if (inCommitLock) {
       throw new Error('Nested editor.applySteps() calls are not allowed');
     }
+    const targetSession = session;
     inCommitLock = true;
     try {
-      const beforeValue = session.valueRef;
-      const beforeSel = session.selection;
+      const beforeValue = targetSession.valueRef;
+      const beforeSel = targetSession.selection;
       let curValue = beforeValue;
       let curSel = beforeSel;
 
@@ -463,412 +560,55 @@ export function createEditor(
         if (step.kind === 'setSelection') {
           curSel = step.next;
         } else {
-          curValue = applyStep(curValue, step, session.preserveNodeKey);
+          curValue = applyStep(curValue, step, targetSession.preserveNodeKey);
           curSel = mapSelection(curSel, step);
         }
       }
 
       return commitSteps(
+        targetSession,
         beforeValue,
         curValue,
         beforeSel,
         curSel,
-        session.storedMarks,
+        targetSession.storedMarks,
         steps,
         meta,
         () => {
           inCommitLock = false;
         }
       );
+    } catch (error) {
+      abortCapabilities(targetSession);
+      throw error;
     } finally {
       inCommitLock = false;
     }
   }
 
-  function tx(
+  function runTxNow(
     fn: (t: Transaction) => void,
-    meta: CommitMeta = {}
+    meta: CommitMeta
   ): Commit | null {
     if (destroyed || session.destroyed || session.detached) return null;
     if (inCommitLock) {
       throw new Error('Nested editor.tx() calls are not allowed');
     }
+    const targetSession = session;
     inCommitLock = true;
-    const beforeValue = session.valueRef;
-    const beforeSel = session.selection;
-    let curValue = beforeValue;
-    let curSel = beforeSel;
-    let curStoredMarks = session.storedMarks;
-    const recordedSteps: Step[] = [];
-    let sealed = false;
+    const beforeValue = targetSession.valueRef;
+    const beforeSel = targetSession.selection;
 
-    const assertOpen = () => {
-      if (sealed) {
-        throw new Error('Transaction handle cannot be used after commit');
-      }
-    };
-
-    const readRootSafe = (
-      roots: Readonly<Record<string, readonly Descendant[]>> | undefined,
-      name: string
-    ): readonly Descendant[] | undefined => {
-      assertSafeObjectKey(name, 'root name');
-      return roots && Object.hasOwn(roots, name) ? roots[name] : undefined;
-    };
-
-    const readRecordSafe = (
-      records:
-        | Readonly<Record<string, Readonly<Record<string, unknown>>>>
-        | undefined,
-      collection: string,
-      id: string
-    ): unknown => {
-      assertSafeObjectKey(collection, 'record collection');
-      assertSafeObjectKey(id, 'record id');
-      if (!records || !Object.hasOwn(records, collection)) return undefined;
-      const col = records[collection];
-      return col && Object.hasOwn(col, id) ? col[id] : undefined;
-    };
-
-    const getList = (root?: string): readonly Descendant[] =>
-      root === undefined
-        ? curValue.children
-        : (readRootSafe(curValue.roots, root) ?? EMPTY_CHILDREN);
-
-    const pushStep = (step: Step) => {
-      assertOpen();
-      if (step.kind === 'setSelection') {
-        curSel = step.next;
-      } else {
-        curValue = applyStep(curValue, step, session.preserveNodeKey);
-        curSel = mapSelection(curSel, step);
-      }
-      recordedSteps.push(step);
-      countWork('tx.step');
-    };
-
-    const txHandle: Transaction = {
-      createRoot: (
-        name,
-        children = [{ children: [{ text: '' }], type: 'paragraph' }]
-      ) => {
-        assertSafeObjectKey(name, 'root name');
-        pushStep({
-          kind: 'rootOp',
-          next: cloneValue(children),
-          op: 'create',
-          prev: readRootSafe(curValue.roots, name),
-          root: name,
-        });
-      },
-      deleteRecord: (collection, id) => {
-        const prev = readRecordSafe(curValue.records, collection, id);
-        if (prev === undefined) return;
-        pushStep({
-          collection,
-          id,
-          kind: 'recordOp',
-          next: undefined,
-          prev: cloneValue(prev),
-        });
-      },
-      deleteRoot: (name) => {
-        const prev = readRootSafe(curValue.roots, name);
-        if (prev === undefined) return;
-        pushStep({
-          kind: 'rootOp',
-          op: 'delete',
-          prev: cloneValue(prev),
-          root: name,
-        });
-      },
-      deleteText: (path, offset, length, root) => {
-        if (length <= 0) return;
-        const leaf = getNodeAt(getList(root), path);
-        if (!leaf || !isTextNode(leaf)) {
-          throw new Error(
-            `deleteText expected text node at [${path.join(',')}]`
-          );
-        }
-        const removed = leaf.text.slice(offset, offset + length);
-        if (removed.length === 0) return;
-        pushStep({
-          insert: '',
-          kind: 'spliceText',
-          offset,
-          path,
-          removed,
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      getValue: () => curValue,
-      insertNodes: (path, index, nodes, root) => {
-        if (nodes.length === 0) return;
-        pushStep({
-          index,
-          insert: cloneValue(nodes),
-          kind: 'spliceChildren',
-          path,
-          removed: [],
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      insertText: (path, offset, text, root) => {
-        if (text.length === 0) return;
-        pushStep({
-          insert: text,
-          kind: 'spliceText',
-          offset,
-          path,
-          removed: '',
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      joinNodes: (path, root) => {
-        const idx = path.at(-1);
-        if (idx === undefined || idx <= 0) return;
-        const parentPath = path.slice(0, -1);
-        const list = getList(root);
-        const prevNode = getNodeAt(list, [...parentPath, idx - 1]);
-        const curNode = getNodeAt(list, path);
-        if (!prevNode || !curNode) return;
-        const prevProps: Record<string, unknown> = {};
-        if (isElementNode(curNode)) {
-          for (const k of Object.keys(curNode)) {
-            if (k !== 'children' && isSafeObjectKey(k)) {
-              prevProps[k] = cloneValue(curNode[k]);
-            }
-          }
-          const position = isElementNode(prevNode)
-            ? prevNode.children.length
-            : 0;
-          pushStep({
-            kind: 'joinNodes',
-            path,
-            position,
-            prevProps,
-            ...(root !== undefined ? { root } : {}),
-          });
-          // Merge adjacent text leaves at the join boundary when marks match.
-          if (position > 0) {
-            const mergedEl = getNodeAt(getList(root), [...parentPath, idx - 1]);
-            if (mergedEl && isElementNode(mergedEl)) {
-              const leftLeaf = mergedEl.children[position - 1];
-              const rightLeaf = mergedEl.children[position];
-              if (
-                leftLeaf &&
-                rightLeaf &&
-                isTextNode(leftLeaf) &&
-                isTextNode(rightLeaf)
-              ) {
-                const leftKeys = Object.keys(leftLeaf)
-                  .filter((k) => k !== 'text')
-                  .sort();
-                const rightKeys = Object.keys(rightLeaf)
-                  .filter((k) => k !== 'text')
-                  .sort();
-                const sameMarks =
-                  leftKeys.length === rightKeys.length &&
-                  leftKeys.every(
-                    (k, i) =>
-                      k === rightKeys[i] && Object.is(leftLeaf[k], rightLeaf[k])
-                  );
-                if (sameMarks) {
-                  const leafPrevProps: Record<string, unknown> = {};
-                  for (const k of rightKeys) {
-                    if (isSafeObjectKey(k)) {
-                      leafPrevProps[k] = cloneValue(rightLeaf[k]);
-                    }
-                  }
-                  pushStep({
-                    kind: 'joinNodes',
-                    path: [...parentPath, idx - 1, position],
-                    position: leftLeaf.text.length,
-                    prevProps: leafPrevProps,
-                    ...(root !== undefined ? { root } : {}),
-                  });
-                }
-              }
-            }
-          }
-          return;
-        }
-        if (isTextNode(prevNode) && isTextNode(curNode)) {
-          for (const k of Object.keys(curNode)) {
-            if (k !== 'text' && isSafeObjectKey(k)) {
-              prevProps[k] = cloneValue(curNode[k]);
-            }
-          }
-          pushStep({
-            kind: 'joinNodes',
-            path,
-            position: prevNode.text.length,
-            prevProps,
-            ...(root !== undefined ? { root } : {}),
-          });
-        }
-      },
-      moveNode: (from, to, fromRoot, toRoot) => {
-        pushStep({
-          from,
-          ...(fromRoot !== undefined ? { fromRoot } : {}),
-          kind: 'moveNode',
-          to,
-          ...(toRoot !== undefined ? { toRoot } : {}),
-        });
-      },
-      pushStep,
-      removeNodes: (path, index, count, root) => {
-        if (count <= 0) return;
-        const list = getList(root);
-        const parentChildren =
-          path.length === 0
-            ? list
-            : (getNodeAt(list, path) as ElementNode | null)?.children;
-        if (!parentChildren) return;
-        const removed = parentChildren.slice(index, index + count);
-        if (removed.length === 0) return;
-        pushStep({
-          index,
-          insert: [],
-          kind: 'spliceChildren',
-          path,
-          removed: cloneValue(removed),
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      setLeafMarks: (path, marks, root) => {
-        const leaf = getNodeAt(getList(root), path);
-        if (!leaf || !isTextNode(leaf)) return;
-        const prev: Record<string, unknown> = {};
-        const next: Record<string, unknown> = {};
-        for (const k of Object.keys(marks)) {
-          if (k === 'text') continue;
-          assertSafeObjectKey(k, 'mark key');
-          prev[k] = Object.hasOwn(leaf, k) ? cloneValue(leaf[k]) : undefined;
-          next[k] = marks[k] === undefined ? undefined : cloneValue(marks[k]);
-        }
-        pushStep({
-          kind: 'setLeafMarks',
-          next,
-          path,
-          prev,
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      setMeta: (patch) => {
-        const curMeta = curValue.meta ?? EMPTY_META;
-        const prev: Record<string, unknown> = {};
-        const next: Record<string, unknown> = {};
-        for (const k of Object.keys(patch)) {
-          assertSafeObjectKey(k, 'meta key');
-          prev[k] = Object.hasOwn(curMeta, k)
-            ? cloneValue(curMeta[k])
-            : undefined;
-          next[k] = patch[k] === undefined ? undefined : cloneValue(patch[k]);
-        }
-        pushStep({ kind: 'setMeta', next, prev });
-      },
-      setNodeProps: (path, props, root) => {
-        const node = getNodeAt(getList(root), path);
-        if (!node) return;
-        const prev: Record<string, unknown> = {};
-        const next: Record<string, unknown> = {};
-        for (const k of Object.keys(props)) {
-          if (k === 'children' || k === 'text') continue;
-          assertSafeObjectKey(k, 'node prop key');
-          prev[k] = Object.hasOwn(node, k)
-            ? cloneValue((node as Record<string, unknown>)[k])
-            : undefined;
-          next[k] = props[k] === undefined ? undefined : cloneValue(props[k]);
-        }
-        pushStep({
-          kind: 'setProps',
-          next,
-          path,
-          prev,
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      setRecord: (collection, id, value) => {
-        const prev = readRecordSafe(curValue.records, collection, id);
-        pushStep({
-          collection,
-          id,
-          kind: 'recordOp',
-          next: cloneValue(value),
-          prev: prev === undefined ? undefined : cloneValue(prev),
-        });
-      },
-      setSelection: (selection) => {
-        assertOpen();
-        const prev = curSel;
-        const next = selection ? cloneValue(selection) : null;
-        pushStep({ kind: 'setSelection', next, prev });
-      },
-      setStoredMarks: (marks) => {
-        assertOpen();
-        curStoredMarks = marks ? cloneValue(marks) : null;
-      },
-      splitNode: (path, position, props, root) => {
-        const node = getNodeAt(getList(root), path);
-        if (!node) return;
-        if (isTextNode(node)) {
-          const leafProps: Record<string, unknown> = {};
-          for (const k of Object.keys(node)) {
-            if (k !== 'text' && isSafeObjectKey(k)) {
-              leafProps[k] = cloneValue(node[k]);
-            }
-          }
-          pushStep({
-            kind: 'splitNode',
-            path,
-            position,
-            props: leafProps,
-            ...(root !== undefined ? { root } : {}),
-          });
-          if (path.length >= 2) {
-            const blockPath = path.slice(0, -1);
-            const childIdx = (path.at(-1) ?? 0) + 1;
-            const blockNode = getNodeAt(getList(root), blockPath);
-            const blockProps: Record<string, unknown> = {};
-            if (blockNode && isElementNode(blockNode)) {
-              for (const k of Object.keys(blockNode)) {
-                if (k !== 'children' && isSafeObjectKey(k)) {
-                  blockProps[k] = cloneValue(blockNode[k]);
-                }
-              }
-            }
-            if (props) Object.assign(blockProps, cloneValue(props));
-            pushStep({
-              kind: 'splitNode',
-              path: blockPath,
-              position: childIdx,
-              props: blockProps,
-              ...(root !== undefined ? { root } : {}),
-            });
-          }
-          return;
-        }
-        const blockProps: Record<string, unknown> = {};
-        for (const k of Object.keys(node)) {
-          if (k !== 'children' && isSafeObjectKey(k)) {
-            blockProps[k] = cloneValue(node[k]);
-          }
-        }
-        if (props) Object.assign(blockProps, cloneValue(props));
-        pushStep({
-          kind: 'splitNode',
-          path,
-          position,
-          props: blockProps,
-          ...(root !== undefined ? { root } : {}),
-        });
-      },
-      get steps() {
-        return recordedSteps;
-      },
-    };
+    const runner = createTransactionHandle({
+      beforeSel,
+      beforeStoredMarks: targetSession.storedMarks,
+      beforeValue,
+      onReplaceNode: targetSession.preserveNodeKey,
+      projectForRead:
+        (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
+          ? (val) => viewToDocumentValue(projectReadView(val))
+          : undefined,
+    });
 
     try {
       if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
@@ -877,7 +617,7 @@ export function createEditor(
           [];
         for (const cap of caps) {
           if ((cap.hookMask & HOOK_INTERCEPT_TX) === 0) continue;
-          const inst = getCapabilityInstance(cap);
+          const inst = targetSession.capabilityInstances.get(cap.id);
           if (inst?.interceptTx) {
             interceptors.push(inst.interceptTx);
           }
@@ -887,36 +627,52 @@ export function createEditor(
           if (idx < interceptors.length) {
             const current = interceptors[idx];
             idx += 1;
-            current(txHandle, dispatch);
+            current(runner.txHandle, dispatch);
           } else {
-            fn(txHandle);
+            fn(runner.txHandle);
           }
         };
         dispatch();
       } else {
-        fn(txHandle);
+        fn(runner.txHandle);
       }
-      sealed = true;
+      runner.seal();
 
       return commitSteps(
+        targetSession,
         beforeValue,
-        curValue,
+        runner.getCurValue(),
         beforeSel,
-        curSel,
-        curStoredMarks,
-        recordedSteps,
+        runner.getCurSel(),
+        runner.getCurStoredMarks(),
+        runner.getSteps(),
         meta,
         () => {
           inCommitLock = false;
         }
       );
     } catch (error) {
-      abortCapabilities();
+      abortCapabilities(targetSession);
       throw error;
     } finally {
-      sealed = true;
+      runner.seal();
       inCommitLock = false;
     }
+  }
+
+  function tx(
+    fn: (t: Transaction) => void,
+    meta: CommitMeta = {}
+  ): Commit | null {
+    if (destroyed || session.destroyed || session.detached) return null;
+    if (deliveringCommit && !inCommitLock) {
+      let deferredResult: Commit | null = null;
+      deferredOps.push(() => {
+        deferredResult = runTxNow(fn, meta);
+      });
+      return deferredResult;
+    }
+    return runTxNow(fn, meta);
   }
 
   const read: EditorRead = {
@@ -926,8 +682,9 @@ export function createEditor(
       if (!isSafeObjectKey(root)) return EMPTY_CHILDREN;
       return Object.hasOwn(v.roots, root) ? v.roots[root] : EMPTY_CHILDREN;
     },
-    docVersion: () => session.docVersion,
+    docVersion: () => (destroyed ? 0 : session.docVersion),
     key: (at, root) => {
+      if (destroyed || session.destroyed) return null;
       const target = Array.isArray(at)
         ? getNodeAt(read.children(root), at as Path)
         : (at as Descendant);
@@ -952,47 +709,51 @@ export function createEditor(
       return Object.hasOwn(roots, name) ? roots[name] : undefined;
     },
     selection: () => getProjectedRead().selection,
-    selectionVersion: () => session.selectionVersion,
+    selectionVersion: () => (destroyed ? 0 : session.selectionVersion),
     value: () => {
-      const v = getProjectedRead();
-      return {
-        children: v.children,
-        ...(Object.keys(v.roots).length > 0 ? { roots: v.roots } : {}),
-        ...(Object.keys(v.records).length > 0 ? { records: v.records } : {}),
-        ...(Object.keys(v.meta).length > 0 ? { meta: v.meta } : {}),
-      };
+      if (destroyed || session.destroyed) return DESTROYED_DOC_VALUE;
+      getProjectedRead();
+      return cachedDocValue ?? DESTROYED_DOC_VALUE;
     },
-    version: () => session.version,
+    version: () => (destroyed ? 0 : session.version),
   };
 
   const resolvePlugin = (
     key: string,
     handle: AnyPluginHandle
   ): PluginHandleAccess<any, any, any, any> => {
-    const cached = pluginAccessCache.get(key);
+    const entry = activeKit.pluginsByKey.get(key);
+    const activeHandle = entry ? entry.handle : handle;
+    const cached = pluginAccessCache.get(activeHandle);
     if (cached) return cached;
 
-    const entry = activeKit.pluginsByKey.get(key);
     const resolvedOptions = {
-      ...(handle.defaultOptions as Record<string, unknown>),
+      ...(activeHandle.defaultOptions as Record<string, unknown>),
       ...entry?.options,
       ...optionOverrides.get(key),
     };
-    const state = createStateStore(
-      handle.spec.stateFields ? handle.spec.stateFields() : {}
-    );
+    let state = stateStoresByKey.get(key);
+    if (!state) {
+      state = createStateStore(
+        activeHandle.spec.stateFields ? activeHandle.spec.stateFields() : {}
+      );
+      stateStoresByKey.set(key, state);
+    }
     const ctx: PluginContext<any, any> = {
       editor,
       options: resolvedOptions,
       state,
     };
     const access: PluginHandleAccess<any, any, any, any> = {
-      api: handle.spec.api ? handle.spec.api(ctx) : {},
-      do: handle.spec.commands ? handle.spec.commands(ctx) : {},
+      api: activeHandle.spec.api ? activeHandle.spec.api(ctx) : {},
+      do: activeHandle.spec.commands ? activeHandle.spec.commands(ctx) : {},
       options: resolvedOptions,
       state,
     };
-    pluginAccessCache.set(key, access);
+    pluginAccessCache.set(activeHandle, access);
+    if (activeHandle !== handle) {
+      pluginAccessCache.set(handle, access);
+    }
     return access;
   };
 
@@ -1001,30 +762,60 @@ export function createEditor(
     applySteps,
     attach: (lazyPlugins) => {
       if (destroyed || lazyPlugins.length === 0) return;
-      const existing: AnyPlugin[] = activeKit.pluginsOrdered.map((e) =>
-        Object.keys(e.options).length > 0
-          ? e.handle.configure(e.options)
-          : e.handle
-      );
-      const nextPlugins: AnyPlugin[] = [...existing];
-      const invalidatedKeys = new Set<string>();
+      if (inCommitLock) {
+        throw new Error('Cannot call editor.attach() inside a transaction');
+      }
+      const existing = kitToPluginInputs(activeKit);
+      const reconfiguredCapIds = new Set<symbol>();
       for (const lp of lazyPlugins) {
         const handle = isConfiguredPlugin(lp) ? lp.handle : lp;
-        invalidatedKeys.add(handle.key);
         if (isConfiguredPlugin(lp)) {
           optionOverrides.set(handle.key, {
             ...optionOverrides.get(handle.key),
             ...(lp.options as Record<string, unknown>),
           });
+          if (handle.spec.capabilities) {
+            const tempCaps =
+              typeof handle.spec.capabilities === 'function'
+                ? handle.spec.capabilities({
+                    ...(handle.defaultOptions as Record<string, unknown>),
+                    ...optionOverrides.get(handle.key),
+                  })
+                : handle.spec.capabilities;
+            for (const c of tempCaps) reconfiguredCapIds.add(c.id);
+          }
         }
-        nextPlugins.push(lp);
       }
-      activeKit = createKit(nextPlugins);
-      for (const key of invalidatedKeys) {
-        pluginAccessCache.delete(key);
-      }
+      activeKit = createKit([...existing, ...lazyPlugins]);
+      // Invalidate all plugin access handles (including transitive deps) while preserving live StateStores.
+      pluginAccessCache.clear();
       cachedReadView = null;
-      session.mountCapabilities(activeKit.capabilities, sessionHost);
+      cachedDocValue = null;
+      if (reconfiguredCapIds.size > 0) {
+        const toReplace = activeKit.capabilities.filter((c) =>
+          reconfiguredCapIds.has(c.id)
+        );
+        const toMount = activeKit.capabilities.filter(
+          (c) => !reconfiguredCapIds.has(c.id)
+        );
+        session.mountCapabilities(toMount, sessionHost, false);
+        session.mountCapabilities(toReplace, sessionHost, true);
+      } else {
+        session.mountCapabilities(activeKit.capabilities, sessionHost, false);
+      }
+      // Notify subscribers so mounted DOM/React views pick up newly attached widgets/schemas
+      notifyListeners({
+        after: session.valueRef,
+        before: session.valueRef,
+        docChanged: true,
+        meta: { origin: 'kit:attach', save: false },
+        selectionAfter: session.selection,
+        selectionBefore: session.selection,
+        selectionChanged: false,
+        sessionSwapped: true,
+        steps: [],
+        version: session.version,
+      });
     },
     createAnchor: (point, root) => session.anchors.createPoint(point, root),
     createRangeAnchor: (anchor, focus, root) =>
@@ -1033,8 +824,11 @@ export function createEditor(
       if (destroyed) return;
       destroyed = true;
       cachedReadView = null;
+      cachedDocValue = null;
       listeners.clear();
       pluginAccessCache.clear();
+      stateStoresByKey.clear();
+      deferredOps.length = 0;
       session.destroy();
     },
     getPort: (token) => session.getPort(token),
@@ -1072,6 +866,11 @@ export function createEditor(
     },
     swapSession: (next) => {
       if (destroyed) return session;
+      if (inCommitLock) {
+        throw new Error(
+          'Cannot call editor.swapSession() inside a transaction'
+        );
+      }
       if (!isDocumentSession(next)) {
         throw new Error('swapSession requires a valid DocumentSession');
       }
@@ -1081,13 +880,25 @@ export function createEditor(
         );
       }
       if (next === session) return session;
+      const nextHost = next.getActiveHost();
+      if (nextHost !== null && nextHost !== sessionHost && !next.detached) {
+        throw new Error(
+          `DocumentSession "${next.id}" is already attached to another editor; detach() it first`
+        );
+      }
       const prev = session;
       const beforeValue = prev.valueRef;
       const beforeSel = prev.selection;
-      prev.detach();
+      let detachErr: Error | undefined;
+      try {
+        prev.detach();
+      } catch (error) {
+        detachErr = error instanceof Error ? error : new Error(String(error));
+      }
       session = next;
       session.resume(activeKit.capabilities, sessionHost);
       cachedReadView = null;
+      cachedDocValue = null;
       const swapCommit: Commit = {
         after: session.valueRef,
         before: beforeValue,
@@ -1101,9 +912,8 @@ export function createEditor(
         version: session.version,
       };
       lastCommitRef = swapCommit;
-      for (const listener of listeners) {
-        listener(swapCommit);
-      }
+      notifyListeners(swapCommit);
+      if (detachErr !== undefined) throw detachErr;
       return prev;
     },
     tx,

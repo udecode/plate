@@ -1,4 +1,4 @@
-import { definePlugin, type Path } from '../../core';
+import { definePlugin, isTextNode, type Path } from '../../core';
 
 export interface CommentThread {
   readonly authorId: string;
@@ -48,7 +48,21 @@ export const CommentsPlugin = definePlugin({
       removeComment: (leafPath: Path, id: string) => {
         ed.tx(
           (tx) => {
-            tx.setLeafMarks(leafPath, { [`comment_${id}`]: undefined });
+            const leaf = ed.read.node(leafPath);
+            const targetKey = `comment_${id}`;
+            const hasOtherComments =
+              leaf &&
+              isTextNode(leaf) &&
+              Object.keys(leaf).some(
+                (k) =>
+                  k.startsWith('comment_') &&
+                  k !== targetKey &&
+                  leaf[k] !== undefined
+              );
+            tx.setLeafMarks(leafPath, {
+              ...(hasOtherComments ? {} : { comment: undefined }),
+              [targetKey]: undefined,
+            });
             tx.deleteRecord('comments', id);
           },
           { merge: false, origin: 'comments:remove' }

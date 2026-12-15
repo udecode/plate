@@ -35,10 +35,14 @@ export function createStateStore<TState extends Record<string, unknown>>(
   };
 }
 
-/** HTML tag, attribute, void, and widget metadata returned by element specs. */
+/** HTML tag, attribute, void, widget, and foreign-surface metadata for element specs. */
 export interface DOMElementSpecHint {
   readonly attrs?: Readonly<Record<string, string | undefined>>;
   readonly className?: string;
+  readonly foreignSurface?:
+    | 'external-text'
+    | 'foreign-widget'
+    | 'nested-editor';
   readonly style?: Readonly<Record<string, string | number | undefined>>;
   readonly tag: string;
   readonly void?: boolean;
@@ -369,6 +373,13 @@ export function definePlugin<
             ? [...(spec.inputRules ?? []), ...(ext.inputRules ?? [])]
             : undefined,
         key: spec.key,
+        node:
+          spec.node || ext.node
+            ? {
+                ...spec.node,
+                ...ext.node,
+              }
+            : undefined,
         options: {
           ...(defaultOptions as Record<string, unknown>),
           ...((ext.options ?? {}) as Record<string, unknown>),
@@ -379,6 +390,8 @@ export function definePlugin<
             ? (node, childrenHtml, opts) =>
                 baseRenderStatic(node, childrenHtml, opts)
             : undefined),
+        rules:
+          spec.rules || ext.rules ? { ...spec.rules, ...ext.rules } : undefined,
         shortcuts:
           spec.shortcuts || ext.shortcuts
             ? ({
@@ -450,11 +463,26 @@ export interface CompiledKit {
   >;
 }
 
+function mergeDefinedOptions(
+  base: Record<string, unknown>,
+  override: Record<string, unknown> | null
+): Record<string, unknown> {
+  if (!override) return { ...base };
+  const out = { ...base };
+  for (const k of Object.keys(override)) {
+    if (override[k] !== undefined) {
+      out[k] = override[k];
+    }
+  }
+  return out;
+}
+
 function collectPlugins(
   inputs: readonly AnyPlugin[],
   seen: Map<string, CompiledPluginEntry>,
   visiting: Set<string>,
-  ordered: CompiledPluginEntry[]
+  ordered: CompiledPluginEntry[],
+  isDependency = false
 ): void {
   for (const raw of inputs) {
     const handle = isConfiguredPlugin(raw) ? raw.handle : raw;
@@ -465,26 +493,38 @@ function collectPlugins(
 
     const existing = seen.get(key);
     if (existing) {
-      if (overrideOptions) {
-        // Merge only explicit override options so earlier .configure() keys are never clobbered by defaults.
-        seen.set(key, {
-          ...existing,
-          options: { ...existing.options, ...overrideOptions },
-        });
+      if (isDependency) {
+        // Dependencies never clobber an already-registered top-level plugin handle or its options.
+        continue;
       }
+      // Upgrade base handle when an extended handle with the same key appears later in top-level inputs.
+      const upgradedHandle =
+        handle !== existing.handle ? handle : existing.handle;
+      const baseOpts =
+        upgradedHandle !== existing.handle
+          ? mergeDefinedOptions(
+              upgradedHandle.defaultOptions as Record<string, unknown>,
+              existing.options
+            )
+          : existing.options;
+      seen.set(key, {
+        ...existing,
+        handle: upgradedHandle,
+        options: mergeDefinedOptions(baseOpts, overrideOptions),
+      });
       continue;
     }
     if (visiting.has(key)) continue;
     visiting.add(key);
 
     if (handle.spec.dependencies?.length) {
-      collectPlugins(handle.spec.dependencies, seen, visiting, ordered);
+      collectPlugins(handle.spec.dependencies, seen, visiting, ordered, true);
     }
 
-    const mergedOptions = {
-      ...(handle.defaultOptions as Record<string, unknown>),
-      ...overrideOptions,
-    };
+    const mergedOptions = mergeDefinedOptions(
+      handle.defaultOptions as Record<string, unknown>,
+      overrideOptions
+    );
 
     const entry: CompiledPluginEntry = {
       handle,

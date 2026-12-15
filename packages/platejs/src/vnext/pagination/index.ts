@@ -17,9 +17,18 @@ export function paginateBlocks(
   blocks: readonly Descendant[],
   config: PageBoxConfig
 ): PageSlice[] {
-  const charsPerLine = Math.max(20, config.charsPerLine ?? 80);
-  const lineHeightPx = config.lineHeightPx ?? 24;
-  const pageHeight = Math.max(lineHeightPx, config.pageHeightPx);
+  const charsPerLine = Math.max(
+    1,
+    Number.isFinite(config.charsPerLine) ? (config.charsPerLine as number) : 80
+  );
+  const lineHeightPx = Math.max(
+    1,
+    Number.isFinite(config.lineHeightPx) ? (config.lineHeightPx as number) : 24
+  );
+  const rawPageHeight = Number.isFinite(config.pageHeightPx)
+    ? config.pageHeightPx
+    : lineHeightPx;
+  const pageHeight = Math.max(lineHeightPx, rawPageHeight);
   const pages: PageSlice[] = [];
   let start = 0;
   let acc = 0;

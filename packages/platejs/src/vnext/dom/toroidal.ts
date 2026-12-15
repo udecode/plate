@@ -48,7 +48,7 @@ export function createToroidalSlotView(
   const overscan = Math.max(2, options?.overscan ?? 8);
   const viewportHeightPx = options?.viewportHeightPx ?? 600;
   let scrollEl: HTMLElement | null = null;
-  let currentChildren: readonly Descendant[] = [];
+  let currentChildren: Descendant[] = [];
   let childrenProvider: (() => readonly Descendant[]) | null = null;
   let lastResolveKey: ((node: Descendant) => NodeKey) | undefined;
   let lastMinHeight = '';
@@ -57,6 +57,7 @@ export function createToroidalSlotView(
   const wrapperToSlot = new Map<Element, ToroidalSlot>();
   const blockToSlot = new Map<number, ToroidalSlot>();
   const pinMasks = new Map<number, number>();
+  const measuredBlocks = new Set<number>();
   const viewportListeners = new Set<() => void>();
 
   const getChildren = (): readonly Descendant[] =>
@@ -93,6 +94,7 @@ export function createToroidalSlotView(
   const resizeObserver = ResizeObserverCtor
     ? new ResizeObserverCtor((entries) => {
         let minChanged = Number.POSITIVE_INFINITY;
+        let shrunk = false;
         for (const entry of entries) {
           const slot = wrapperToSlot.get(entry.target);
           if (!slot || slot.hidden || slot.blockIndex < 0) continue;
@@ -100,17 +102,21 @@ export function createToroidalSlotView(
             entry.borderBoxSize?.[0]?.blockSize ??
             entry.contentRect?.height ??
             0;
-          if (
-            measured > 0 &&
-            Math.abs(heights.getHeight(slot.blockIndex) - measured) >= 1
-          ) {
-            heights.setHeight(slot.blockIndex, measured);
-            if (slot.blockIndex + 1 < minChanged) {
-              minChanged = slot.blockIndex + 1;
+          if (measured > 0) {
+            const prev = heights.getHeight(slot.blockIndex);
+            measuredBlocks.add(slot.blockIndex);
+            if (Math.abs(prev - measured) >= 1) {
+              if (measured < prev) shrunk = true;
+              heights.setHeight(slot.blockIndex, measured);
+              if (slot.blockIndex + 1 < minChanged) {
+                minChanged = slot.blockIndex + 1;
+              }
             }
           }
         }
-        if (minChanged < Number.POSITIVE_INFINITY) {
+        if (shrunk) {
+          syncViewport();
+        } else if (minChanged < Number.POSITIVE_INFINITY) {
           repositionSlotsFrom(minChanged);
         }
       })
@@ -246,6 +252,8 @@ export function createToroidalSlotView(
       viewportListeners.clear();
       blockToSlot.clear();
       wrapperToSlot.clear();
+      pinMasks.clear();
+      measuredBlocks.clear();
       slots.length = 0;
     },
     getBlockElement: (index) => blockToSlot.get(index)?.blockEl ?? null,
@@ -253,8 +261,10 @@ export function createToroidalSlotView(
     getTotalCount: () => getChildren().length,
     isVirtualized: true,
     mountAll: (children, resolveKey) => {
-      currentChildren = children;
+      currentChildren = children.slice();
       lastResolveKey = resolveKey;
+      pinMasks.clear();
+      measuredBlocks.clear();
       for (const s of slots) hideSlot(s);
       const est = new Array<number>(children.length);
       for (let i = 0; i < children.length; i += 1) {
@@ -271,8 +281,13 @@ export function createToroidalSlotView(
     },
     patchBlock: (index, node, _dirtyFlags, resolveKey) => {
       if (resolveKey) lastResolveKey = resolveKey;
-      const nextHeight = estimateBlockHeight(node);
-      heights.setHeight(index, nextHeight);
+      if (!childrenProvider && index >= 0 && index < currentChildren.length) {
+        currentChildren[index] = node;
+      }
+      if (!measuredBlocks.has(index)) {
+        const nextHeight = estimateBlockHeight(node);
+        heights.setHeight(index, nextHeight);
+      }
       const slot = blockToSlot.get(index);
       if (slot) {
         populateSlot(slot, index, node);
@@ -291,9 +306,52 @@ export function createToroidalSlotView(
     },
     spliceBlocks: (index, deleteCount, inserted, resolveKey) => {
       if (resolveKey) lastResolveKey = resolveKey;
+      if (!childrenProvider) {
+        currentChildren.splice(index, deleteCount, ...inserted);
+      }
+      const delta = inserted.length - deleteCount;
       const insertedHeights = inserted.map((n) => estimateBlockHeight(n));
       heights.splice(index, deleteCount, insertedHeights);
-      for (const s of slots) hideSlot(s);
+
+      // Shift pinMasks across the splice
+      const nextPins = new Map<number, number>();
+      for (const [idx, mask] of pinMasks) {
+        if (idx < index) {
+          nextPins.set(idx, mask);
+        } else if (idx >= index + deleteCount) {
+          nextPins.set(idx + delta, mask);
+        }
+      }
+      pinMasks.clear();
+      for (const [idx, mask] of nextPins) pinMasks.set(idx, mask);
+
+      // Shift measuredBlocks across the splice
+      const nextMeasured = new Set<number>();
+      for (const idx of measuredBlocks) {
+        if (idx < index) nextMeasured.add(idx);
+        else if (idx >= index + deleteCount) nextMeasured.add(idx + delta);
+      }
+      measuredBlocks.clear();
+      for (const idx of nextMeasured) measuredBlocks.add(idx);
+
+      // Keep untouched visible slots above `index` intact; shift slots after `index + deleteCount`
+      const toKeep: ToroidalSlot[] = [];
+      for (const s of slots) {
+        if (s.hidden) continue;
+        if (s.blockIndex < index) {
+          toKeep.push(s);
+        } else if (s.blockIndex >= index + deleteCount) {
+          s.blockIndex += delta;
+          if (s.blockEl) s.blockEl.__edBlockIdx = s.blockIndex;
+          toKeep.push(s);
+        } else {
+          hideSlot(s);
+        }
+      }
+      blockToSlot.clear();
+      for (const s of toKeep) {
+        blockToSlot.set(s.blockIndex, s);
+      }
       syncViewport(scrollEl?.scrollTop ?? 0);
     },
     unpinBlock: (index, reason) => {
@@ -302,6 +360,7 @@ export function createToroidalSlotView(
       else pinMasks.set(index, next);
     },
     updateBlockHeight: (index, node) => {
+      if (measuredBlocks.has(index)) return;
       const nextHeight = estimateBlockHeight(node);
       if (Math.abs(heights.getHeight(index) - nextHeight) >= 1) {
         heights.setHeight(index, nextHeight);

@@ -29,6 +29,14 @@ const effectiveTarget =
         : 'legacy'
     : targetArg;
 
+const VALID_TARGETS = new Set(['auto', 'both', 'legacy', 'vnext']);
+if (!VALID_TARGETS.has(targetArg)) {
+  console.error(
+    `[golden-behavioral] Unknown --target=${targetArg} (expected one of: auto, both, legacy, vnext)`
+  );
+  process.exit(1);
+}
+
 const drivers: GoldenDriver[] = [];
 
 if (effectiveTarget === 'vnext' || effectiveTarget === 'both') {
@@ -39,6 +47,13 @@ if (effectiveTarget === 'vnext' || effectiveTarget === 'both') {
 if ((effectiveTarget === 'legacy' || effectiveTarget === 'both') && hasPlite) {
   const { createLegacyDriver } = await import('./legacy-driver');
   drivers.push(createLegacyDriver());
+}
+
+if (drivers.length === 0) {
+  console.error(
+    `[golden-behavioral] No drivers matched --target=${effectiveTarget}`
+  );
+  process.exit(1);
 }
 
 const suite = buildGoldenSuite();

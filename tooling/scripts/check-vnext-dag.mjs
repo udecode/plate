@@ -99,12 +99,18 @@ function walkTsFiles(dir, out = []) {
 }
 
 const IMPORT_RE =
-  /(?:import|export)\s+(?:type\s+)?(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)/g;
+  /(?:import|export)\s+(?:type\s+)?(?:[^'"`]*?\s+from\s+)?['"]([^'"]+)['"]|(?:import|require)\(\s*['"`]([^'"`]+)['"`]\s*\)/g;
+
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+}
 
 function extractImports(content) {
+  const cleaned = stripComments(content);
   const specs = [];
   let match;
-  while ((match = IMPORT_RE.exec(content)) !== null) {
+  IMPORT_RE.lastIndex = 0;
+  while ((match = IMPORT_RE.exec(cleaned)) !== null) {
     const spec = match[1] ?? match[2];
     if (spec) specs.push(spec);
   }
@@ -155,13 +161,11 @@ function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
     }
     if (
       !LAYER_0.has(toDomain) &&
-      !LAYER_1.has(toDomain) &&
-      !LAYER_2_REACT.has(toDomain) &&
       toOrderIdx === -1 &&
       !LAYER_3_SIBLINGS.has(toDomain)
     ) {
       fail(
-        `[DAG Layer 3] ${relative(CWD, fromFile)} cannot import Layer 4 feature "${toDomain}" ("${spec}")`
+        `[DAG Layer 3] ${relative(CWD, fromFile)} cannot import "${toDomain}" ("${spec}")`
       );
     }
     return;
@@ -170,7 +174,6 @@ function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
   if (LAYER_3_SIBLINGS.has(fromDomain)) {
     const allowed =
       LAYER_0.has(toDomain) ||
-      LAYER_1.has(toDomain) ||
       LAYER_3_ORDERED.includes(toDomain) ||
       LAYER_3_SIBLINGS.has(toDomain);
     if (!allowed) {
@@ -178,6 +181,17 @@ function checkLayerRule(fromFile, fromDomain, toDomain, spec) {
         `[DAG Layer 3 sibling] ${relative(CWD, fromFile)} ("${fromDomain}") cannot import "${toDomain}" ("${spec}")`
       );
     }
+    return;
+  }
+
+  // Layer 4 headless files cannot import Layer 2 react
+  if (
+    LAYER_2_REACT.has(toDomain) &&
+    !isReactAllowedFile(fromFile, fromDomain)
+  ) {
+    fail(
+      `[DAG Layer 4] Headless file ${relative(CWD, fromFile)} cannot import React layer ("${spec}")`
+    );
   }
 }
 
@@ -186,8 +200,30 @@ if (vnextFiles.length === 0) {
   fail(`No TypeScript files found under ${relative(CWD, vnextRoot)}`);
 }
 
+const domainGraph = new Map();
+const addEdge = (fromKey, toKey) => {
+  if (!fromKey || !toKey || fromKey === toKey) return;
+  let set = domainGraph.get(fromKey);
+  if (!set) {
+    set = new Set();
+    domainGraph.set(fromKey, set);
+  }
+  set.add(toKey);
+};
+
+function getSubDomain(absFile) {
+  const rel = relative(vnextRoot, absFile);
+  if (rel.startsWith('..')) return null;
+  const parts = rel.split('/');
+  if (parts[0] === 'features' && parts.length >= 2) {
+    return `features/${parts[1]}`;
+  }
+  return parts[0] ?? null;
+}
+
 for (const file of vnextFiles) {
   const domain = getDomain(file);
+  const subDomain = getSubDomain(file);
   if (!domain) continue;
   const content = readFileSync(file, 'utf-8');
   const specs = extractImports(content);
@@ -217,7 +253,9 @@ for (const file of vnextFiles) {
 
     // Server/edge subpaths must never import react or dom
     if (
-      (relFile.includes('/server/') || relFile.includes('/cloudflare/')) &&
+      (relFile.includes('/server/') ||
+        relFile.includes('/cloudflare/') ||
+        relFile.includes('/postgres/')) &&
       (/^(?:react|react-dom)(?:\/|$)/.test(spec) ||
         /(?:^|\/)dom(?:\/|$)/.test(spec))
     ) {
@@ -236,16 +274,52 @@ for (const file of vnextFiles) {
         continue;
       }
       const targetDomain = getDomain(resolvedTarget);
+      const targetSubDomain = getSubDomain(resolvedTarget);
       checkLayerRule(file, domain, targetDomain, spec);
+      addEdge(subDomain, targetSubDomain);
     }
   }
 
-  // Layer 0 core & Layer 2 static must not reference browser DOM globals
-  if (LAYER_0.has(domain) || LAYER_2_STATIC.has(domain)) {
-    const stripped = content.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  // Layer 0 core, Layer 2 static, and server/edge subpaths must not reference browser DOM globals
+  if (
+    LAYER_0.has(domain) ||
+    LAYER_2_STATIC.has(domain) ||
+    relFile.includes('/server/') ||
+    relFile.includes('/cloudflare/') ||
+    relFile.includes('/postgres/')
+  ) {
+    const stripped = stripComments(content);
     if (/\b(?:window|document|HTMLElement|HTMLDivElement)\b/.test(stripped)) {
       fail(`[DOM-Free Closure] ${relFile} references browser DOM globals`);
     }
+  }
+}
+
+// Acyclicity check across all vNext domains and Layer 4 features
+{
+  const state = new Map();
+  const stack = [];
+  const visit = (node) => {
+    state.set(node, 1);
+    stack.push(node);
+    const neighbors = domainGraph.get(node);
+    if (neighbors) {
+      for (const next of neighbors) {
+        const st = state.get(next) ?? 0;
+        if (st === 1) {
+          const cycleStart = stack.indexOf(next);
+          const cycle = [...stack.slice(cycleStart), next].join(' -> ');
+          fail(`[DAG Cycle] Circular dependency detected: ${cycle}`);
+        } else if (st === 0) {
+          visit(next);
+        }
+      }
+    }
+    stack.pop();
+    state.set(node, 2);
+  };
+  for (const node of domainGraph.keys()) {
+    if ((state.get(node) ?? 0) === 0) visit(node);
   }
 }
 
@@ -258,13 +332,17 @@ if (!isFinalLayout) {
   for (const file of [...legacyPlateFiles, ...legacyPliteFiles]) {
     const content = readFileSync(file, 'utf-8');
     if (
-      content.includes('/vnext/') ||
-      content.includes("'/vnext'") ||
-      content.includes('"/vnext"')
+      content.includes('vnext') ||
+      content.includes('platejs/core') ||
+      content.includes('platejs/lens')
     ) {
       const specs = extractImports(content);
       for (const spec of specs) {
-        if (spec.includes('vnext')) {
+        if (
+          spec.includes('vnext') ||
+          spec === 'platejs/core' ||
+          spec === 'platejs/lens'
+        ) {
           fail(
             `[No-Edge Reverse] Legacy file ${relative(CWD, file)} imports vNext "${spec}"`
           );

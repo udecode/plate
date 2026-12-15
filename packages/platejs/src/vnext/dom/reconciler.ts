@@ -39,65 +39,143 @@ function rewriteBlockIndexInWidgetPaths(
   rewrite(blockEl);
   const walk = (el: HTMLElement) => {
     for (const child of el.children as unknown as Iterable<HTMLElement>) {
-      if (
-        child.hasAttribute('data-widget-portal') ||
-        child.hasAttribute('data-foreign-surface')
-      ) {
+      if (child.hasAttribute('data-widget-portal')) {
         continue;
       }
       rewrite(child);
+      if (child.hasAttribute('data-foreign-surface')) {
+        continue;
+      }
       walk(child);
     }
   };
   walk(blockEl);
 }
 
+function preserveWidgetPortals(
+  existing: HTMLElement,
+  nextEl: HTMLElement
+): void {
+  const existingPortals = new Map<string, HTMLElement>();
+  const collect = (root: HTMLElement) => {
+    const key = root.getAttribute('data-widget-key');
+    if (key) {
+      for (const sub of root.children as unknown as Iterable<HTMLElement>) {
+        if (sub.getAttribute('data-widget-portal') === 'true') {
+          existingPortals.set(key, sub);
+          break;
+        }
+      }
+    }
+    for (const child of root.children as unknown as Iterable<HTMLElement>) {
+      if (child.getAttribute('data-widget-portal') === 'true') continue;
+      collect(child);
+    }
+  };
+  collect(existing);
+  if (existingPortals.size === 0) return;
+  const restore = (root: HTMLElement) => {
+    const key = root.getAttribute('data-widget-key');
+    if (key) {
+      const saved = existingPortals.get(key);
+      if (saved) {
+        for (const sub of root.children as unknown as Iterable<HTMLElement>) {
+          if (sub.getAttribute('data-widget-portal') === 'true') {
+            sub.replaceWith(saved);
+            break;
+          }
+        }
+      }
+    }
+    for (const child of root.children as unknown as Iterable<HTMLElement>) {
+      if (child.getAttribute('data-widget-portal') === 'true') continue;
+      restore(child);
+    }
+  };
+  restore(nextEl);
+}
+
 export function createLinearSlotView(
   editable: HTMLElement,
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
-  schema?: CompiledSchema
+  schema?: CompiledSchema | (() => CompiledSchema)
 ): MountedBlockSlotView {
+  const getSchema = (): CompiledSchema | undefined =>
+    typeof schema === 'function' ? schema() : schema;
   const doc = editable.ownerDocument;
-  let blockEls: EditorDomElement[] = [];
+  let blockEls: EditorDomElement[] | null = null;
+  let mountedCount = 0;
+  let mountedChildren: readonly Descendant[] = [];
+  let mountedResolveKey: ((node: Descendant) => NodeKey) | undefined;
+
+  const hydrateBlockEl = (
+    el: EditorDomElement,
+    index: number
+  ): EditorDomElement => {
+    if (el.__edBlockIdx !== index) {
+      el.__edBlockIdx = index;
+      const node = mountedChildren[index];
+      if (node) {
+        el.__edNode = node;
+        if (mountedResolveKey && el.__edKey === undefined) {
+          el.__edKey = mountedResolveKey(node);
+        }
+        if (
+          el.__edTextNode === undefined &&
+          isElementNode(node) &&
+          node.children.length === 1 &&
+          isTextNode(node.children[0]) &&
+          el.childNodes.length === 1 &&
+          el.firstChild?.nodeType === 3
+        ) {
+          el.__edTextNode = el.firstChild as globalThis.Text;
+        }
+      }
+    }
+    return el;
+  };
+
+  const ensureBlockEls = (): EditorDomElement[] => {
+    if (blockEls !== null) return blockEls;
+    const domKids = editable.children;
+    const next: EditorDomElement[] = new Array(domKids.length);
+    for (let i = 0; i < domKids.length; i += 1) {
+      next[i] = hydrateBlockEl(domKids[i] as EditorDomElement, i);
+    }
+    blockEls = next;
+    return next;
+  };
 
   const mountAll = (
     children: readonly Descendant[],
     resolveKey?: (node: Descendant) => NodeKey
   ) => {
-    let html = '';
+    const parts: string[] = new Array(children.length);
+    const sharedPath: number[] = [0];
+    const activeWidgetHooks =
+      widgetHooks && (!widgetHooks.hasWidgets || widgetHooks.hasWidgets())
+        ? widgetHooks
+        : undefined;
+    const hasCustom = Boolean(
+      domSpec?.element || domSpec?.leaf || activeWidgetHooks?.isWidgetElement
+    );
     for (let i = 0; i < children.length; i += 1) {
-      html += renderNodeHtml(
+      sharedPath[0] = i;
+      parts[i] = renderNodeHtml(
         children[i],
-        [i],
+        hasCustom ? [i] : sharedPath,
         domSpec,
-        widgetHooks,
+        activeWidgetHooks,
         resolveKey,
-        schema
+        getSchema()
       );
     }
-    editable.innerHTML = html;
-    const next: EditorDomElement[] = [];
-    const domKids = editable.children;
-    for (let i = 0; i < domKids.length; i += 1) {
-      const el = domKids[i] as EditorDomElement;
-      const node = children[i];
-      el.__edBlockIdx = i;
-      el.__edNode = node;
-      if (node && resolveKey) el.__edKey = resolveKey(node);
-      if (
-        node &&
-        isElementNode(node) &&
-        node.children.length === 1 &&
-        isTextNode(node.children[0]) &&
-        el.childNodes.length === 1 &&
-        el.firstChild?.nodeType === 3
-      ) {
-        el.__edTextNode = el.firstChild as globalThis.Text;
-      }
-      next.push(el);
-    }
-    blockEls = next;
+    editable.innerHTML = parts.join('');
+    mountedChildren = children;
+    mountedResolveKey = resolveKey;
+    mountedCount = children.length;
+    blockEls = null;
   };
 
   const patchBlock = (
@@ -106,7 +184,9 @@ export function createLinearSlotView(
     _dirtyFlags = SLOT_DIRTY_ALL,
     resolveKey?: (node: Descendant) => NodeKey
   ) => {
-    const existing = blockEls[index];
+    const existing = blockEls
+      ? blockEls[index]
+      : (editable.children[index] as EditorDomElement | undefined);
     const nextEl = createBlockElementFromHtml(
       doc,
       node,
@@ -114,15 +194,24 @@ export function createLinearSlotView(
       domSpec,
       widgetHooks,
       resolveKey,
-      schema
+      getSchema()
     );
     if (existing && existing.parentNode === editable) {
+      preserveWidgetPortals(existing, nextEl);
       existing.replaceWith(nextEl);
     } else {
       editable.appendChild(nextEl);
+      mountedCount = editable.children.length;
     }
-    blockEls[index] = nextEl;
+    if (blockEls) {
+      blockEls[index] = nextEl;
+    }
   };
+
+  const hasActiveWidgets = (): boolean =>
+    Boolean(
+      widgetHooks && (!widgetHooks.hasWidgets || widgetHooks.hasWidgets())
+    );
 
   const spliceBlocks = (
     index: number,
@@ -130,13 +219,40 @@ export function createLinearSlotView(
     inserted: readonly Descendant[],
     resolveKey?: (node: Descendant) => NodeKey
   ) => {
+    const needWidgetRewrite = hasActiveWidgets();
+    if (blockEls === null && !needWidgetRewrite) {
+      for (let i = 0; i < deleteCount; i += 1) {
+        const el = editable.children[index];
+        if (el) el.remove();
+      }
+      const refNode = editable.children[index] ?? null;
+      for (let i = 0; i < inserted.length; i += 1) {
+        const el = createBlockElementFromHtml(
+          doc,
+          inserted[i],
+          index + i,
+          domSpec,
+          undefined,
+          resolveKey,
+          getSchema()
+        );
+        if (refNode) {
+          refNode.before(el);
+        } else {
+          editable.appendChild(el);
+        }
+      }
+      mountedCount = editable.children.length;
+      return;
+    }
+    const list = ensureBlockEls();
     for (let i = 0; i < deleteCount; i += 1) {
-      const el = blockEls[index + i];
+      const el = list[index + i];
       if (el && el.parentNode === editable) {
         el.remove();
       }
     }
-    const refNode = blockEls[index + deleteCount] ?? null;
+    const refNode = list[index + deleteCount] ?? null;
     const insertedEls: EditorDomElement[] = [];
     for (let i = 0; i < inserted.length; i += 1) {
       const el = createBlockElementFromHtml(
@@ -144,9 +260,9 @@ export function createLinearSlotView(
         inserted[i],
         index + i,
         domSpec,
-        widgetHooks,
+        needWidgetRewrite ? widgetHooks : undefined,
         resolveKey,
-        schema
+        getSchema()
       );
       if (refNode) {
         refNode.before(el);
@@ -155,20 +271,33 @@ export function createLinearSlotView(
       }
       insertedEls.push(el);
     }
-    blockEls.splice(index, deleteCount, ...insertedEls);
-    for (let i = index + insertedEls.length; i < blockEls.length; i += 1) {
-      blockEls[i].__edBlockIdx = i;
-      rewriteBlockIndexInWidgetPaths(blockEls[i], i);
+    list.splice(index, deleteCount, ...insertedEls);
+    mountedCount = list.length;
+    if (needWidgetRewrite) {
+      for (let i = index + insertedEls.length; i < list.length; i += 1) {
+        list[i].__edBlockIdx = i;
+        rewriteBlockIndexInWidgetPaths(list[i], i);
+      }
+    } else {
+      for (let i = index + insertedEls.length; i < list.length; i += 1) {
+        list[i].__edBlockIdx = i;
+      }
     }
   };
 
   return {
     destroy: () => {
       blockEls = [];
+      mountedChildren = [];
+      mountedCount = 0;
     },
-    getBlockElement: (index) => blockEls[index] ?? null,
-    getMountedCount: () => blockEls.length,
-    getTotalCount: () => blockEls.length,
+    getBlockElement: (index) => {
+      if (blockEls !== null) return blockEls[index] ?? null;
+      const el = editable.children[index] as EditorDomElement | undefined;
+      return el ? hydrateBlockEl(el, index) : null;
+    },
+    getMountedCount: () => (blockEls !== null ? blockEls.length : mountedCount),
+    getTotalCount: () => (blockEls !== null ? blockEls.length : mountedCount),
     isVirtualized: false,
     mountAll,
     patchBlock,
@@ -190,19 +319,31 @@ function findDirectChildElementAtOrdinal(
   ordinal: number
 ): HTMLElement | null {
   let seen = 0;
-  for (const child of container.children as unknown as Iterable<HTMLElement>) {
-    if (
-      child.hasAttribute('data-widget-portal') ||
-      child.hasAttribute('data-foreign-surface')
-    ) {
-      continue;
+  const scan = (parent: HTMLElement): HTMLElement | null => {
+    for (const child of parent.children as unknown as Iterable<HTMLElement>) {
+      if (child.hasAttribute('data-widget-portal')) {
+        continue;
+      }
+      // HTML5 auto-wraps <tr> inside implicit <tbody>/<thead>/<tfoot> under <table>
+      if (
+        parent.tagName === 'TABLE' &&
+        (child.tagName === 'TBODY' ||
+          child.tagName === 'THEAD' ||
+          child.tagName === 'TFOOT') &&
+        !child.hasAttribute('data-editor-node')
+      ) {
+        const hit = scan(child);
+        if (hit) return hit;
+        continue;
+      }
+      if (child.getAttribute('data-editor-node') === 'element') {
+        if (seen === ordinal) return child;
+        seen += 1;
+      }
     }
-    if (child.getAttribute('data-editor-node') === 'element') {
-      if (seen === ordinal) return child;
-      seen += 1;
-    }
-  }
-  return null;
+    return null;
+  };
+  return scan(container);
 }
 
 function collectOwnLeafTextNodes(container: HTMLElement): globalThis.Text[] {
@@ -301,15 +442,32 @@ export function toDOMPoint(
   if (point.path.length === 0) return null;
   const blockEl = slotView.getBlockElement(point.path[0]);
   if (!blockEl) return null;
-  const tn = resolveLeafTextNode(
-    blockEl,
-    point.path.slice(1),
-    children?.[point.path[0]]
-  );
+  const relPath = point.path.slice(1);
+  const tn = resolveLeafTextNode(blockEl, relPath, children?.[point.path[0]]);
   if (tn) {
     return [tn, Math.min(point.offset, tn.data.length)];
   }
-  return [blockEl, 0];
+  // Walk down to the deepest enclosing element so empty nested blocks/links don't snap to outer blockEl
+  let curDom: HTMLElement = blockEl;
+  let curModel: Descendant | undefined = children?.[point.path[0]];
+  for (let depth = 0; depth < relPath.length - 1; depth += 1) {
+    const childIdx = relPath[depth];
+    const container = getContentContainer(curDom);
+    let elementOrdinal = 0;
+    if (curModel && isElementNode(curModel)) {
+      for (let i = 0; i < childIdx && i < curModel.children.length; i += 1) {
+        if (isElementNode(curModel.children[i])) elementOrdinal += 1;
+      }
+      curModel = curModel.children[childIdx];
+    } else {
+      elementOrdinal = childIdx;
+    }
+    const nextDom = findDirectChildElementAtOrdinal(container, elementOrdinal);
+    if (!nextDom) break;
+    curDom = nextDom;
+  }
+  const finalContainer = getContentContainer(curDom);
+  return [finalContainer, finalContainer.childNodes.length];
 }
 
 // Scans arbitrary-depth widget holes while stopping at nested [data-widget-portal] and [data-foreign-surface].
@@ -321,10 +479,7 @@ export function collectWidgetHoles(
 
   const walk = (rootEl: HTMLElement) => {
     for (const child of rootEl.children as unknown as Iterable<HTMLElement>) {
-      if (
-        child.hasAttribute('data-widget-portal') ||
-        child.hasAttribute('data-foreign-surface')
-      ) {
+      if (child.hasAttribute('data-widget-portal')) {
         continue;
       }
       const rawKey = child.getAttribute('data-widget-key');
@@ -352,6 +507,22 @@ export function collectWidgetHoles(
               contentEl = sub;
             }
           }
+          if (!contentEl && portalEl) {
+            const findReparentedContent = (
+              parent: HTMLElement
+            ): HTMLElement | null => {
+              for (const sub of parent.children as unknown as Iterable<HTMLElement>) {
+                if (sub.hasAttribute('data-widget-key')) continue;
+                if (sub.getAttribute('data-widget-content') === 'true') {
+                  return sub;
+                }
+                const nested = findReparentedContent(sub);
+                if (nested) return nested;
+              }
+              return null;
+            };
+            contentEl = findReparentedContent(portalEl);
+          }
           holes.set(key, {
             container: portalEl ?? child,
             contentDOM: contentEl,
@@ -359,11 +530,14 @@ export function collectWidgetHoles(
             node,
             path,
           });
-          if (contentEl) {
+          if (contentEl && !child.hasAttribute('data-foreign-surface')) {
             walk(contentEl);
           }
           continue;
         }
+      }
+      if (child.hasAttribute('data-foreign-surface')) {
+        continue;
       }
       walk(child);
     }
@@ -455,6 +629,16 @@ export function reconcileCommitToDOM(
       ) {
         slotView.updateBlockHeight?.(bIdx, children[bIdx]);
       }
+      // If the edited block contains a widget hole, notify so React portals receive the fresh node prop.
+      const editedEl =
+        bIdx !== undefined ? slotView.getBlockElement(bIdx) : null;
+      if (
+        editedEl &&
+        (editedEl.hasAttribute('data-widget-key') ||
+          editedEl.querySelector?.('[data-widget-key]') !== null)
+      ) {
+        return true;
+      }
       return false;
     }
     const bIdx = relevantSteps[0].path[0];
@@ -475,7 +659,7 @@ export function reconcileCommitToDOM(
     return true;
   }
 
-  // Fast lane 3: top-level splitNode (single split or leaf-split + block-split pair) -> surgical patch + insert
+  // Fast lane 3: top-level splitNode (single split or child-leaf-split + block-split pair) -> surgical patch + insert
   const topSplit =
     relevantSteps.length === 1 &&
     relevantSteps[0].kind === 'splitNode' &&
@@ -483,6 +667,7 @@ export function reconcileCommitToDOM(
       ? relevantSteps[0]
       : relevantSteps.length === 2 &&
           relevantSteps[0].kind === 'splitNode' &&
+          relevantSteps[0].path.length > 1 &&
           relevantSteps[1].kind === 'splitNode' &&
           relevantSteps[1].path.length === 1 &&
           relevantSteps[0].path[0] === relevantSteps[1].path[0]
@@ -497,7 +682,7 @@ export function reconcileCommitToDOM(
     }
   }
 
-  // Fast lane 4: top-level joinNodes (single join or block-join + boundary-leaf-join pair) -> surgical patch + remove
+  // Fast lane 4: top-level joinNodes (single join or block-join + boundary-child-leaf-join pair) -> surgical patch + remove
   const topJoin =
     relevantSteps.length === 1 &&
     relevantSteps[0].kind === 'joinNodes' &&
@@ -505,8 +690,10 @@ export function reconcileCommitToDOM(
       ? relevantSteps[0]
       : relevantSteps.length === 2 &&
           relevantSteps[0].kind === 'joinNodes' &&
+          relevantSteps[0].path.length === 1 &&
           relevantSteps[1].kind === 'joinNodes' &&
-          relevantSteps[0].path.length === 1
+          relevantSteps[1].path.length > 1 &&
+          relevantSteps[1].path[0] === relevantSteps[0].path[0] - 1
         ? relevantSteps[0]
         : null;
   if (topJoin) {
@@ -523,7 +710,7 @@ export function reconcileCommitToDOM(
     }
   }
 
-  // Fast lane 5: top-level moveNode within same root -> surgical remove + insert
+  // Fast lane 5: top-level moveNode within same root -> preserve existing DOM/widget portals when non-virtualized
   if (
     relevantSteps.length === 1 &&
     relevantSteps[0].kind === 'moveNode' &&
@@ -535,8 +722,15 @@ export function reconcileCommitToDOM(
     const fromIdx = relevantSteps[0].from[0];
     const toIdx = relevantSteps[0].to[0];
     if (toIdx >= 0 && toIdx < children.length) {
+      const existingMoved = !slotView.isVirtualized
+        ? slotView.getBlockElement(fromIdx)
+        : null;
       slotView.spliceBlocks(fromIdx, 1, [], resolveKey);
       slotView.spliceBlocks(toIdx, 0, [children[toIdx]], resolveKey);
+      if (existingMoved) {
+        const inserted = slotView.getBlockElement(toIdx);
+        if (inserted) preserveWidgetPortals(existingMoved, inserted);
+      }
       return true;
     }
   }
@@ -548,14 +742,13 @@ export function reconcileCommitToDOM(
     if (
       (s.kind === 'spliceText' ||
         s.kind === 'setLeafMarks' ||
-        s.kind === 'setProps') &&
-      s.path.length > 0
+        s.kind === 'setProps' ||
+        s.kind === 'spliceChildren') &&
+      s.path.length >= 1
     ) {
       dirtyBlocks.add(s.path[0]);
     } else if (
-      (s.kind === 'spliceChildren' ||
-        s.kind === 'splitNode' ||
-        s.kind === 'joinNodes') &&
+      (s.kind === 'splitNode' || s.kind === 'joinNodes') &&
       s.path.length > 1
     ) {
       dirtyBlocks.add(s.path[0]);
@@ -572,6 +765,73 @@ export function reconcileCommitToDOM(
       }
     }
     return true;
+  }
+
+  // Fast lane 7: bounded top-level range splice for multi-step same-root edits (e.g. cross-block replace/paste)
+  if (!slotView.isVirtualized) {
+    const oldTotal = slotView.getTotalCount();
+    const newTotal = children.length;
+    let canRangeSplice = true;
+    let minIdx = Number.POSITIVE_INFINITY;
+    let curMaxEnd = -1;
+    let curDelta = 0;
+    for (const s of relevantSteps) {
+      if (s.kind === 'rootOp' || s.kind === 'moveNode') {
+        canRangeSplice = false;
+        break;
+      }
+      if (s.kind === 'spliceChildren' && s.path.length === 0) {
+        const start = s.index;
+        const oldEnd = start + s.removed.length;
+        const stepDelta = s.insert.length - s.removed.length;
+        if (start < minIdx) minIdx = start;
+        const endAfter = Math.max(
+          curMaxEnd + stepDelta,
+          start + s.insert.length
+        );
+        curMaxEnd = Math.max(endAfter, oldEnd + stepDelta);
+        curDelta += stepDelta;
+      } else if (s.kind === 'joinNodes' && s.path.length === 1) {
+        const start = Math.max(0, s.path[0] - 1);
+        if (start < minIdx) minIdx = start;
+        curMaxEnd = Math.max(curMaxEnd - 1, start + 1);
+        curDelta -= 1;
+      } else if (s.kind === 'splitNode' && s.path.length === 1) {
+        const start = s.path[0];
+        if (start < minIdx) minIdx = start;
+        curMaxEnd = Math.max(curMaxEnd + 1, start + 2);
+        curDelta += 1;
+      } else if ('path' in s && s.path.length >= 1) {
+        const idx = s.path[0];
+        if (idx < minIdx) minIdx = idx;
+        if (idx + 1 > curMaxEnd) curMaxEnd = idx + 1;
+      } else {
+        canRangeSplice = false;
+        break;
+      }
+    }
+    if (
+      canRangeSplice &&
+      minIdx !== Number.POSITIVE_INFINITY &&
+      curMaxEnd >= minIdx &&
+      oldTotal + curDelta === newTotal
+    ) {
+      const clampedStart = Math.max(0, Math.min(minIdx, oldTotal, newTotal));
+      const clampedNewEnd = Math.max(
+        clampedStart,
+        Math.min(curMaxEnd, newTotal)
+      );
+      const oldSpan = Math.max(0, clampedNewEnd - clampedStart - curDelta);
+      if (clampedStart + oldSpan <= oldTotal) {
+        slotView.spliceBlocks(
+          clampedStart,
+          oldSpan,
+          children.slice(clampedStart, clampedNewEnd),
+          resolveKey
+        );
+        return true;
+      }
+    }
   }
 
   // Structural fallback (rootOp, cross-root move, complex multi-block batch)

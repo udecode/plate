@@ -12,21 +12,71 @@ import {
 import { createToroidalSlotView } from './toroidal';
 import type { DOMSpec, MountedEditorHandle, MountEditorOptions } from './types';
 
-function buildMergedDOMSpec(editor: Editor, override?: DOMSpec): DOMSpec {
+function buildMergedDOMSpec(
+  editor: Editor,
+  override?: DOMSpec
+): DOMSpec | undefined {
+  const hasEl = Boolean(
+    override?.element || editor.kit.domElementSpecs.size > 0
+  );
+  const hasLeaf = Boolean(override?.leaf || editor.kit.domLeafSpecs.length > 0);
+  if (!hasEl && !hasLeaf) return undefined;
   return {
-    element: (el: ElementNode, path: Path) => {
-      if (override?.element) return override.element(el, path);
-      const fromKit = editor.kit.domElementSpecs.get(el.type);
-      if (fromKit) return fromKit(el, path);
-      return defaultElementSpec(el, { schema: editor.kit.schema });
-    },
-    leaf: (marks, text, path) => {
-      if (override?.leaf) return override.leaf(marks, text, path);
-      if (editor.kit.domLeafSpecs.length > 0) {
-        return editor.kit.domLeafSpecs[0](marks, text, path);
-      }
-      return {};
-    },
+    ...(hasEl
+      ? {
+          element: (el: ElementNode, path: Path) => {
+            if (override?.element) return override.element(el, path);
+            const fromKit = editor.kit.domElementSpecs.get(el.type);
+            if (fromKit) return fromKit(el, path);
+            return defaultElementSpec(el, { schema: editor.kit.schema });
+          },
+        }
+      : {}),
+    ...(hasLeaf
+      ? {
+          leaf: (marks, text, path) => {
+            if (override?.leaf) return override.leaf(marks, text, path);
+            const specs = editor.kit.domLeafSpecs;
+            if (specs.length === 0) return {};
+            if (specs.length === 1) return specs[0](marks, text, path);
+            const mergedAttrs: Record<string, string | undefined> = {};
+            const mergedStyle: Record<string, string | number | undefined> = {};
+            const mergedTags: Array<
+              | string
+              | Readonly<{
+                  readonly attrs?: Readonly<Record<string, string | undefined>>;
+                  readonly className?: string;
+                  readonly style?: Readonly<
+                    Record<string, string | number | undefined>
+                  >;
+                  readonly tag: string;
+                }>
+            > = [];
+            let mergedClass = '';
+            for (const fn of specs) {
+              const s = fn(marks, text, path);
+              if (s.attrs) Object.assign(mergedAttrs, s.attrs);
+              if (s.style) Object.assign(mergedStyle, s.style);
+              if (s.className) {
+                mergedClass = mergedClass
+                  ? `${mergedClass} ${s.className}`
+                  : s.className;
+              }
+              if (s.tags) mergedTags.push(...s.tags);
+            }
+            return {
+              ...(Object.keys(mergedAttrs).length > 0
+                ? { attrs: mergedAttrs }
+                : {}),
+              ...(mergedClass ? { className: mergedClass } : {}),
+              ...(Object.keys(mergedStyle).length > 0
+                ? { style: mergedStyle }
+                : {}),
+              ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+            };
+          },
+        }
+      : {}),
   };
 }
 
@@ -97,8 +147,18 @@ export function mountEditor(
         editable,
         domSpec,
         options.widgetHooks,
-        editor.kit.schema
+        () => editor.kit.schema
       );
+
+  const syncWidgetContentReadOnly = (ro: boolean) => {
+    const val = ro ? 'false' : 'true';
+    for (const el of editable.querySelectorAll(
+      '[data-widget-content="true"]'
+    ) as unknown as Iterable<HTMLElement>) {
+      el.setAttribute('contenteditable', val);
+    }
+  };
+  let isReadOnly = Boolean(options.readOnly);
 
   if (slotView.isVirtualized) {
     editable.setAttribute('data-editor-virtualized', 'true');
@@ -107,6 +167,13 @@ export function mountEditor(
 
   const syncWidgets = () => {
     if (!options.widgetHooks?.onSyncHoles) return;
+    if (
+      options.widgetHooks.hasWidgets &&
+      !options.widgetHooks.hasWidgets() &&
+      !domSpec?.element
+    ) {
+      return;
+    }
     const holes = collectWidgetHoles(editable, editor.read.children(root));
     options.widgetHooks.onSyncHoles(holes);
   };
@@ -123,10 +190,40 @@ export function mountEditor(
     );
   };
 
+  const autoForeignDisposers = new Map<HTMLElement, () => void>();
+  const syncForeignSurfaces = () => {
+    for (const [el, dispose] of autoForeignDisposers) {
+      if (!el.isConnected || !editable.contains(el)) {
+        dispose();
+        autoForeignDisposers.delete(el);
+      }
+    }
+    const existingEls = new Set<HTMLElement>(
+      foreignSurfaces.entries().map((e) => e.element)
+    );
+    for (const el of editable.querySelectorAll('[data-foreign-surface]')) {
+      const htmlEl = el as HTMLElement;
+      if (existingEls.has(htmlEl)) continue;
+      const kind = htmlEl.getAttribute('data-foreign-surface');
+      const dispose = foreignSurfaces.register({
+        element: htmlEl,
+        kind:
+          kind === 'external-text' ||
+          kind === 'nested-editor' ||
+          kind === 'foreign-widget'
+            ? kind
+            : 'foreign-widget',
+      });
+      autoForeignDisposers.set(htmlEl, dispose);
+    }
+  };
+
   slotView.mountAll(editor.read.children(root), resolveKey);
+  if (isReadOnly) syncWidgetContentReadOnly(true);
   host.appendChild(editable);
   slotView.attach?.(editable, options.scrollContainer ?? host);
   syncWidgets();
+  syncForeignSurfaces();
   syncDecorations();
 
   const inputController = attachInputController(
@@ -138,6 +235,7 @@ export function mountEditor(
   );
 
   const unsubViewport = slotView.onViewportChange?.(() => {
+    if (isReadOnly) syncWidgetContentReadOnly(true);
     syncWidgets();
     syncDecorations();
   });
@@ -151,12 +249,17 @@ export function mountEditor(
       resolveKey
     );
     if (structureChanged) {
+      if (isReadOnly) syncWidgetContentReadOnly(true);
       syncWidgets();
+      syncForeignSurfaces();
     }
     if (activeDecorations) {
       syncDecorations();
     }
-    if (commit.selectionChanged && commit.meta.origin !== 'dom:selection') {
+    if (
+      (commit.selectionChanged || structureChanged) &&
+      commit.meta.origin !== 'dom:selection'
+    ) {
       inputController.syncSelectionToDOM();
     }
   });
@@ -183,8 +286,11 @@ export function mountEditor(
     flush: () => {
       if (destroyed) return;
       slotView.mountAll(editor.read.children(root), resolveKey);
+      if (isReadOnly) syncWidgetContentReadOnly(true);
       syncWidgets();
+      syncForeignSurfaces();
       syncDecorations();
+      inputController.syncSelectionToDOM();
     },
     focus: (focusOpts) => {
       if (!destroyed) editable.focus(focusOpts);
@@ -207,7 +313,9 @@ export function mountEditor(
       if (destroyed) return;
       if ('readOnly' in patch) {
         const ro = Boolean(patch.readOnly);
+        isReadOnly = ro;
         editable.setAttribute('contenteditable', ro ? 'false' : 'true');
+        syncWidgetContentReadOnly(ro);
         inputController.updateReadOnly(ro);
       }
       if ('className' in patch) {

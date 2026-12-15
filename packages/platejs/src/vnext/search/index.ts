@@ -18,6 +18,28 @@ export interface SearchOptions {
   readonly maxMatches?: number;
 }
 
+// Maps case-folded character indices back to original UTF-16 code unit indices
+// so characters whose toLowerCase() expands length (e.g. U+0130 'İ' -> 'i\u0307') never skew offsets.
+function buildCaseFoldedWithMap(raw: string): {
+  readonly folded: string;
+  readonly origEnd: number[];
+  readonly origStart: number[];
+} {
+  let folded = '';
+  const origStart: number[] = [];
+  const origEnd: number[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    const lower = ch.toLowerCase();
+    for (const _ of lower) {
+      origStart.push(i);
+      origEnd.push(i + 1);
+    }
+    folded += lower;
+  }
+  return { folded, origEnd, origStart };
+}
+
 export function findTextMatches(
   nodes: readonly Descendant[],
   query: string,
@@ -34,17 +56,36 @@ export function findTextMatches(
       const node = list[i];
       const path = [...prefix, i];
       if (isTextNode(node)) {
-        const hay = options.caseSensitive ? node.text : node.text.toLowerCase();
-        let from = 0;
-        while (matches.length < maxMatches) {
-          const idx = hay.indexOf(needle, from);
-          if (idx === -1) break;
-          matches.push({
-            anchor: { offset: idx, path },
-            focus: { offset: idx + query.length, path },
-            text: node.text.slice(idx, idx + query.length),
-          });
-          from = idx + Math.max(1, needle.length);
+        if (options.caseSensitive) {
+          let from = 0;
+          while (matches.length < maxMatches) {
+            const idx = node.text.indexOf(needle, from);
+            if (idx === -1) break;
+            matches.push({
+              anchor: { offset: idx, path },
+              focus: { offset: idx + needle.length, path },
+              text: node.text.slice(idx, idx + needle.length),
+            });
+            from = idx + Math.max(1, needle.length);
+          }
+        } else {
+          const { folded, origEnd, origStart } = buildCaseFoldedWithMap(
+            node.text
+          );
+          let from = 0;
+          while (matches.length < maxMatches) {
+            const idx = folded.indexOf(needle, from);
+            if (idx === -1) break;
+            const startOff = origStart[idx] ?? idx;
+            const endOff =
+              origEnd[idx + needle.length - 1] ?? startOff + query.length;
+            matches.push({
+              anchor: { offset: startOff, path },
+              focus: { offset: endOff, path },
+              text: node.text.slice(startOff, endOff),
+            });
+            from = idx + Math.max(1, needle.length);
+          }
         }
       } else if (isElementNode(node)) {
         walk(node.children, path);
@@ -62,9 +103,10 @@ export function replaceAllMatches(
   replacement: string,
   options: SearchOptions = {}
 ): number {
-  const matches = findTextMatches(editor.read.children(), query, options);
+  const rawChildren = editor.getSession().value().children;
+  const matches = findTextMatches(rawChildren, query, options);
   if (matches.length === 0) return 0;
-  editor.tx(
+  const commit = editor.tx(
     (tx) => {
       for (let i = matches.length - 1; i >= 0; i -= 1) {
         const m = matches[i];
@@ -80,5 +122,5 @@ export function replaceAllMatches(
     },
     { merge: false, origin: 'search:replace-all' }
   );
-  return matches.length;
+  return commit ? matches.length : 0;
 }

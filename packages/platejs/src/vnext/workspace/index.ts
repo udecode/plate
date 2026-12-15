@@ -1,5 +1,6 @@
 import { AuthoredPlugin } from '../authored';
-import { definePlugin } from '../core';
+import { type Descendant, definePlugin, type DocumentValue } from '../core';
+import { WorkspaceStore } from './store';
 
 export {
   type WorkspaceBlobRecord,
@@ -9,7 +10,28 @@ export {
   WorkspaceStore,
 } from './store';
 
+export interface WorkspacePluginOptions {
+  readonly store?: WorkspaceStore;
+}
+
+const DEFAULT_WORKSPACE_OPTIONS: WorkspacePluginOptions = {};
+
 export const WorkspacePlugin = definePlugin({
+  api: ({ options }) => {
+    const store = options.store ?? new WorkspaceStore();
+    return {
+      close: (id: string) => store.closeDocument(id),
+      getStore: () => store,
+      list: () => store.listDocuments(),
+      open: (
+        id: string,
+        initial: DocumentValue | readonly Descendant[],
+        title?: string
+      ) => store.openDocument(id, initial, title),
+      search: (query: string) => store.query(query),
+    };
+  },
   dependencies: [AuthoredPlugin],
   key: 'workspace',
+  options: DEFAULT_WORKSPACE_OPTIONS,
 });

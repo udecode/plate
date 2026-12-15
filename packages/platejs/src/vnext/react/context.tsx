@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useMemo,
   useRef,
@@ -60,6 +61,11 @@ export function useEditorSelector<T>(
     value: undefined as T,
   });
 
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => editor.subscribe(onStoreChange),
+    [editor]
+  );
+
   const getSnapshot = () => {
     const next = selector(editor);
     if (
@@ -73,11 +79,7 @@ export function useEditorSelector<T>(
     return next;
   };
 
-  return useSyncExternalStore(
-    (onStoreChange) => editor.subscribe(onStoreChange),
-    getSnapshot,
-    getSnapshot
-  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export function useEditorValue(root?: string): readonly Descendant[] {
@@ -104,6 +106,11 @@ export function usePluginState<
     value: undefined as TSelected,
   });
 
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => plugin.state.subscribe(onStoreChange),
+    [plugin.state]
+  );
+
   const getSnapshot = () => {
     const snap = plugin.state.snapshot() as ReturnType<
       ReturnType<THandle['of']>['state']['snapshot']
@@ -120,9 +127,5 @@ export function usePluginState<
     return next;
   };
 
-  return useSyncExternalStore(
-    (onStoreChange) => plugin.state.subscribe(onStoreChange),
-    getSnapshot,
-    getSnapshot
-  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

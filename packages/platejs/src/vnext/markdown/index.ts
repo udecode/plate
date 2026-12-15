@@ -1,4 +1,5 @@
 import {
+  decodeHtmlEntities,
   definePlugin,
   type Descendant,
   type DocumentValue,
@@ -8,12 +9,70 @@ import {
 } from '../core';
 import { sanitizeInterchangeUrl } from '../interchange';
 
+function escapeMarkdownText(raw: string): string {
+  return raw
+    .replaceAll('\\', '\\\\')
+    .replaceAll('<', '\\<')
+    .replaceAll('>', '\\>')
+    .replaceAll('[', '\\[')
+    .replaceAll(']', '\\]');
+}
+
+function escapeMarkdownLinkUrl(raw: string): string {
+  return raw
+    .replaceAll('\\', '%5C')
+    .replaceAll('(', '%28')
+    .replaceAll(')', '%29')
+    .replaceAll('[', '%5B')
+    .replaceAll(']', '%5D')
+    .replaceAll('<', '%3C')
+    .replaceAll('>', '%3E')
+    .replaceAll(' ', '%20');
+}
+
+function sanitizeCodeFenceLang(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_+#.-]/g, '').slice(0, 32);
+}
+
+function computeSafeFence(body: string): string {
+  let maxRun = 0;
+  let cur = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    if (body.charCodeAt(i) === 96) {
+      cur += 1;
+      if (cur > maxRun) maxRun = cur;
+    } else {
+      cur = 0;
+    }
+  }
+  return '`'.repeat(Math.max(3, maxRun + 1));
+}
+
+function extractRawCodeText(nodes: readonly Descendant[]): string {
+  let out = '';
+  for (const node of nodes) {
+    if (isTextNode(node)) {
+      out += node.text;
+    } else if (isElementNode(node)) {
+      out += extractRawCodeText(node.children);
+    }
+  }
+  return out;
+}
+
 function serializeInline(nodes: readonly Descendant[]): string {
   let out = '';
   for (const node of nodes) {
     if (isTextNode(node)) {
-      let s = node.text;
-      if (node.code) s = `\`${s}\``;
+      let s: string;
+      if (node.code) {
+        const fence = computeSafeFence(node.text).replace(/^`{3}/, '`');
+        const pad =
+          node.text.startsWith('`') || node.text.endsWith('`') ? ' ' : '';
+        s = `${fence}${pad}${node.text}${pad}${fence}`;
+      } else {
+        s = escapeMarkdownText(node.text);
+      }
       if (node.bold) s = `**${s}**`;
       if (node.italic) s = `*${s}*`;
       if (node.strikethrough) s = `~~${s}~~`;
@@ -25,7 +84,15 @@ function serializeInline(nodes: readonly Descendant[]): string {
             ? sanitizeInterchangeUrl(node.url)
             : null;
         const label = serializeInline(node.children);
-        out += href ? `[${label}](${href})` : label;
+        out += href ? `[${label}](${escapeMarkdownLinkUrl(href)})` : label;
+      } else if (node.type === 'img' || node.type === 'image') {
+        const src =
+          typeof node.url === 'string'
+            ? sanitizeInterchangeUrl(node.url)
+            : null;
+        const alt =
+          typeof node.alt === 'string' ? escapeMarkdownText(node.alt) : '';
+        if (src) out += `![${alt}](${escapeMarkdownLinkUrl(src)})`;
       } else {
         out += serializeInline(node.children);
       }
@@ -44,7 +111,7 @@ export function serializeMarkdown(
 
   for (const block of blocks) {
     if (isTextNode(block)) {
-      lines.push(block.text);
+      lines.push(escapeMarkdownText(block.text));
       continue;
     }
     const el = block as ElementNode;
@@ -52,13 +119,19 @@ export function serializeMarkdown(
       const lvl = Number(el.type.slice(1));
       lines.push(`${'#'.repeat(lvl)} ${serializeInline(el.children)}`);
     } else if (el.type === 'heading') {
-      const lvl = Math.min(6, Math.max(1, Number(el.level) || 1));
+      const rawLvl = Number(el.level);
+      const lvl = Number.isFinite(rawLvl)
+        ? Math.min(6, Math.max(1, Math.floor(rawLvl)))
+        : 1;
       lines.push(`${'#'.repeat(lvl)} ${serializeInline(el.children)}`);
     } else if (el.type === 'blockquote') {
       lines.push(`> ${serializeInline(el.children)}`);
     } else if (el.type === 'code-block' || el.type === 'code_block') {
-      const lang = typeof el.lang === 'string' ? el.lang : '';
-      lines.push(`\`\`\`${lang}\n${serializeInline(el.children)}\n\`\`\``);
+      const lang =
+        typeof el.lang === 'string' ? sanitizeCodeFenceLang(el.lang) : '';
+      const body = extractRawCodeText(el.children);
+      const fence = computeSafeFence(body);
+      lines.push(`${fence}${lang}\n${body}\n${fence}`);
     } else if (el.type === 'hr') {
       lines.push('---');
     } else if (el.type === 'bulleted-list' || el.type === 'ul') {
@@ -83,41 +156,128 @@ export function serializeMarkdown(
   return lines.join('\n\n');
 }
 
+// O(n) linear inline Markdown parser immune to quadratic regex backtracking.
 function parseInlineMarkdown(raw: string): Descendant[] {
   const out: Descendant[] = [];
-  const tokenRe =
-    /\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|~~([^~]+)~~|\*([^*]+)\*|`([^`]+)`/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = tokenRe.exec(raw)) !== null) {
-    if (match.index > last) {
-      out.push({ text: raw.slice(last, match.index) });
+  let textBuf = '';
+  const flush = () => {
+    if (textBuf.length > 0) {
+      out.push({ text: textBuf });
+      textBuf = '';
     }
-    if (match[1] !== undefined && match[2] !== undefined) {
-      const safe = sanitizeInterchangeUrl(match[2]);
-      if (safe) {
-        out.push({
-          children: [{ text: match[1] }],
-          type: 'link',
-          url: safe,
-        });
-      } else {
-        out.push({ text: match[1] });
+  };
+
+  let i = 0;
+  const n = raw.length;
+  let noMoreBacktick = false;
+  let noMoreCloseBracket = false;
+  let noMoreCloseParen = false;
+  let noMoreBold = false;
+  let noMoreStrike = false;
+  let noMoreItalic = false;
+
+  while (i < n) {
+    const ch = raw[i];
+    if (ch === '\\' && i + 1 < n) {
+      textBuf += raw[i + 1];
+      i += 2;
+      continue;
+    }
+
+    if (ch === '`' && !noMoreBacktick) {
+      const end = raw.indexOf('`', i + 1);
+      if (end !== -1 && end > i + 1) {
+        flush();
+        out.push({ code: true, text: raw.slice(i + 1, end) });
+        i = end + 1;
+        continue;
       }
-    } else if (match[3] !== undefined) {
-      out.push({ bold: true, text: match[3] });
-    } else if (match[4] !== undefined) {
-      out.push({ strikethrough: true, text: match[4] });
-    } else if (match[5] !== undefined) {
-      out.push({ italic: true, text: match[5] });
-    } else if (match[6] !== undefined) {
-      out.push({ code: true, text: match[6] });
+      if (end === -1) noMoreBacktick = true;
+      textBuf += ch;
+      i += 1;
+      continue;
     }
-    last = match.index + match[0].length;
+
+    if (ch === '[' && !noMoreCloseBracket && !noMoreCloseParen) {
+      const closeBracket = raw.indexOf(']', i + 1);
+      if (closeBracket === -1) {
+        noMoreCloseBracket = true;
+      } else if (closeBracket > i + 1 && raw[closeBracket + 1] === '(') {
+        const closeParen = raw.indexOf(')', closeBracket + 2);
+        if (closeParen === -1) {
+          noMoreCloseParen = true;
+        } else if (closeParen > closeBracket + 2) {
+          const label = raw.slice(i + 1, closeBracket);
+          const rawUrl = decodeHtmlEntities(
+            raw.slice(closeBracket + 2, closeParen).trim()
+          );
+          const safe = sanitizeInterchangeUrl(rawUrl);
+          flush();
+          if (safe) {
+            out.push({
+              children: [{ text: label }],
+              type: 'link',
+              url: safe,
+            });
+          } else {
+            out.push({ text: label });
+          }
+          i = closeParen + 1;
+          continue;
+        }
+      }
+      textBuf += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '*' && raw[i + 1] === '*' && !noMoreBold) {
+      const end = raw.indexOf('**', i + 2);
+      if (end !== -1 && end > i + 2) {
+        flush();
+        out.push({ bold: true, text: raw.slice(i + 2, end) });
+        i = end + 2;
+        continue;
+      }
+      if (end === -1) noMoreBold = true;
+      textBuf += '**';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '~' && raw[i + 1] === '~' && !noMoreStrike) {
+      const end = raw.indexOf('~~', i + 2);
+      if (end !== -1 && end > i + 2) {
+        flush();
+        out.push({ strikethrough: true, text: raw.slice(i + 2, end) });
+        i = end + 2;
+        continue;
+      }
+      if (end === -1) noMoreStrike = true;
+      textBuf += '~~';
+      i += 2;
+      continue;
+    }
+
+    if (ch === '*' && !noMoreItalic) {
+      const end = raw.indexOf('*', i + 1);
+      if (end !== -1 && end > i + 1) {
+        flush();
+        out.push({ italic: true, text: raw.slice(i + 1, end) });
+        i = end + 1;
+        continue;
+      }
+      if (end === -1) noMoreItalic = true;
+      textBuf += ch;
+      i += 1;
+      continue;
+    }
+
+    textBuf += ch;
+    i += 1;
   }
-  if (last < raw.length) {
-    out.push({ text: raw.slice(last) });
-  }
+
+  flush();
   return out.length > 0 ? out : [{ text: '' }];
 }
 
@@ -132,11 +292,13 @@ export function deserializeMarkdown(markdown: string): Descendant[] {
       i += 1;
       continue;
     }
-    if (line.startsWith('```')) {
-      const lang = line.slice(3).trim();
+    const fenceMatch = /^(`{3,})(.*)$/.exec(line);
+    if (fenceMatch) {
+      const fence = fenceMatch[1];
+      const lang = sanitizeCodeFenceLang(fenceMatch[2].trim());
       const codeLines: string[] = [];
       i += 1;
-      while (i < rawLines.length && !rawLines[i].startsWith('```')) {
+      while (i < rawLines.length && !rawLines[i].startsWith(fence)) {
         codeLines.push(rawLines[i]);
         i += 1;
       }
