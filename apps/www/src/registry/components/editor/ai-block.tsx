@@ -1074,10 +1074,10 @@ export function AiBlockElement(
                   ) : (
                     <Button
                       className={cn(
-                        'extend-touch-target h-7 gap-1 rounded-md border border-border/80 bg-background px-2 text-xs md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background',
-                        isStale &&
-                          cloudSafe.allowed &&
-                          'border-amber-500/30 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 md:border-transparent dark:text-amber-300 dark:hover:text-amber-200 pointer-coarse:border-amber-500/30'
+                        'extend-touch-target h-7 gap-1 rounded-md border px-2 text-xs',
+                        isStale && cloudSafe.allowed
+                          ? 'border-amber-500/30 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 hover:text-amber-900 dark:text-amber-300 dark:hover:bg-amber-500/20 dark:hover:text-amber-200'
+                          : 'border-border/80 bg-background md:border-transparent md:bg-transparent pointer-coarse:border-border/80 pointer-coarse:bg-background'
                       )}
                       data-ai-block-action="refresh"
                       data-stale={isStale || undefined}

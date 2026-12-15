@@ -378,23 +378,26 @@ export function SuggestionDiscussionCard({
 
   return (
     <article className="relative" data-suggestion-review={group.id}>
-      <header className="flex min-h-6 items-start gap-1.5">
+      <header className="flex min-h-6 items-center gap-1.5">
         {isAIAuthorId(group.authorId) && !user?.avatarUrl ? (
           <PlateAiIcon
             blink
-            className="mt-0.5 size-5 shrink-0 text-foreground"
+            className="size-5 shrink-0 text-foreground"
             state="idle"
           />
         ) : (
-          <Avatar className="mt-0.5 size-5 shrink-0">
+          <Avatar className="size-5 shrink-0">
             <AvatarImage alt={user?.name} src={user?.avatarUrl} />
             <AvatarFallback className="text-xs font-medium">
               {getUserInitials(user?.name)}
             </AvatarFallback>
           </Avatar>
         )}
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1 gap-y-0.5">
-          <span className="max-w-full truncate text-sm leading-5 font-semibold">
+        <div className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-1">
+          <span
+            className="min-w-0 truncate text-sm leading-5 font-semibold"
+            title={user?.name ?? group.authorId}
+          >
             {user?.name ?? group.authorId}
           </span>
           <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">

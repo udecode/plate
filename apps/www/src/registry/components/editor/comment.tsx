@@ -465,15 +465,18 @@ function CommentMessageRow({
       className={cn(index > 0 && 'mt-2.5')}
       data-comment-message={message.id}
     >
-      <div className="flex min-h-6 items-start gap-1.5">
-        <Avatar className="mt-0.5 size-5 shrink-0">
+      <div className="flex min-h-6 items-center gap-1.5">
+        <Avatar className="size-5 shrink-0">
           <AvatarImage alt={user?.name} src={user?.avatarUrl} />
           <AvatarFallback className="text-xs font-medium">
             {getUserInitials(user?.name)}
           </AvatarFallback>
         </Avatar>
-        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1 gap-y-0.5">
-          <h4 className="max-w-full truncate text-sm leading-5 font-semibold">
+        <div className="flex min-w-0 flex-1 flex-nowrap items-baseline gap-1">
+          <h4
+            className="min-w-0 truncate text-sm leading-5 font-semibold"
+            title={user?.name ?? 'Unknown'}
+          >
             {user?.name ?? 'Unknown'}
           </h4>
           <span className="shrink-0 text-xs leading-4 text-muted-foreground tabular-nums">
