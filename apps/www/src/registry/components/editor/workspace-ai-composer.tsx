@@ -848,7 +848,7 @@ export function WorkspaceAiComposer({
         <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-2 pb-4">
           {modeBar}
           <div
-            className="flex min-w-0 flex-wrap content-start justify-center gap-2"
+            className="flex min-w-0 flex-wrap content-start justify-center gap-1.5"
             data-slot="workspace-ai-starters"
           >
             {starters}
