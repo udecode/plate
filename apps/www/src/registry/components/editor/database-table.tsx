@@ -60,6 +60,7 @@ import {
 import { flushSync } from 'react-dom';
 
 import { cn } from '@/lib/utils';
+import { observeResize } from '@/registry/lib/resize-observer';
 
 import { canAutofill, useDatabaseAutofill } from './database-autofill';
 import {
@@ -133,9 +134,32 @@ type CursorMemory = {
 
 const DEFAULT_ROW_HEIGHT = 37;
 const DEFAULT_COL_WIDTH = 160;
+const DESKTOP_GUTTER_PX = 60;
+const COMPACT_GUTTER_PX = 32;
+const MOBILE_BREAKPOINT_PX = 640;
+const MOBILE_TITLE_MAX_WIDTH = 160;
 const ROW_OVERSCAN = 4;
 const COL_OVERSCAN = 2;
 const HEADER_ROW_KEY = '__database_header__' as GridTrackInput['key'];
+
+const findHorizontalClipLeft = (element: HTMLElement): number => {
+  let clipLeft = 0;
+  let ancestor = element.parentElement;
+
+  while (ancestor && ancestor !== document.documentElement) {
+    const { overflowX } = getComputedStyle(ancestor);
+
+    if (overflowX !== 'visible') {
+      const rect = ancestor.getBoundingClientRect();
+
+      clipLeft = Math.max(clipLeft, rect.left + ancestor.clientLeft);
+    }
+
+    ancestor = ancestor.parentElement;
+  }
+
+  return clipLeft;
+};
 
 const toTrackKey = (id: string): GridTrackInput['key'] =>
   id as GridTrackInput['key'];
@@ -325,15 +349,80 @@ export function DatabaseTable({
     });
   };
   const tableRef = useRef<HTMLTableElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const focusCursor = useRef(false);
   const lastGridFocus = useRef(false);
   const lastScrolledEditRef = useRef<string | null>(null);
+  const [isNarrowViewport, setIsNarrowViewport] = useState(
+    () =>
+      typeof window !== 'undefined' && window.innerWidth < MOBILE_BREAKPOINT_PX
+  );
+  const [desktopGutter, setDesktopGutter] = useState<{
+    bleed: number;
+    gutter: number;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const update = () => {
+      setIsNarrowViewport(window.innerWidth < MOBILE_BREAKPOINT_PX);
+
+      const wrapper = wrapperRef.current;
+
+      if (!wrapper || !edit) {
+        setDesktopGutter(null);
+
+        return;
+      }
+
+      const rect = wrapper.getBoundingClientRect();
+
+      if (rect.width === 0) return;
+
+      const availableLeft = Math.max(
+        0,
+        Math.floor(rect.left - findHorizontalClipLeft(wrapper))
+      );
+      const bleed = Math.min(DESKTOP_GUTTER_PX, availableLeft);
+      const gutter = Math.max(COMPACT_GUTTER_PX, bleed);
+
+      setDesktopGutter((current) =>
+        current?.bleed === bleed && current.gutter === gutter
+          ? current
+          : { bleed, gutter }
+      );
+    };
+
+    update();
+
+    const stopObserving = observeResize(wrapperRef.current, update);
+    window.addEventListener('resize', update, { passive: true });
+
+    return () => {
+      stopObserving();
+      window.removeEventListener('resize', update);
+    };
+  }, [edit]);
+
+  const compactGutter =
+    desktopGutter !== null && desktopGutter.gutter < DESKTOP_GUTTER_PX;
   const visProperties = visibleProperties(database.properties, view);
   const [title] = visProperties;
+  const resolvedColumnWidth = (property: Property) => {
+    const dragged = dragWidths[property.id];
+
+    if (dragged !== undefined) return dragged;
+
+    const base = columnWidth(property.id, view);
+
+    return isNarrowViewport && property.type === 'title'
+      ? Math.min(base, MOBILE_TITLE_MAX_WIDTH)
+      : base;
+  };
   const totalColsWidth =
     visProperties.reduce(
-      (sum, property) =>
-        sum + (dragWidths[property.id] ?? columnWidth(property.id, view)),
+      (sum, property) => sum + resolvedColumnWidth(property),
       0
     ) + (edit ? 40 : 0);
 
@@ -347,7 +436,7 @@ export function DatabaseTable({
   const effectiveScrollWidth =
     scrollClientWidth ||
     (typeof window !== 'undefined' ? window.innerWidth : 1024);
-  const pinLeftCols = effectiveScrollWidth >= 640;
+  const pinLeftCols = !isNarrowViewport && effectiveScrollWidth >= 480;
 
   const table = {
     properties: visProperties,
@@ -486,7 +575,7 @@ export function DatabaseTable({
       return {
         key: toTrackKey(property.id),
         measured: true,
-        size: dragWidths[property.id] ?? columnWidth(property.id, view),
+        size: resolvedColumnWidth(property),
       };
     }
   );
@@ -913,7 +1002,7 @@ export function DatabaseTable({
 
   const startResize = (
     event: ReactPointerEvent<HTMLDivElement>,
-    propertyId: string
+    property: Property
   ) => {
     if (!edit || event.button !== 0) return;
 
@@ -922,12 +1011,12 @@ export function DatabaseTable({
     resizeCleanupRef.current?.();
 
     const startX = event.clientX;
-    const startWidth = dragWidths[propertyId] ?? columnWidth(propertyId, view);
+    const startWidth = resolvedColumnWidth(property);
     let currentWidth = startWidth;
 
     const onMove = (moveEvent: PointerEvent) => {
       currentWidth = clampColumnWidth(startWidth + moveEvent.clientX - startX);
-      setDragWidths((current) => ({ ...current, [propertyId]: currentWidth }));
+      setDragWidths((current) => ({ ...current, [property.id]: currentWidth }));
     };
 
     const cleanup = () => {
@@ -944,12 +1033,12 @@ export function DatabaseTable({
       setDragWidths((current) => {
         const next = { ...current };
 
-        delete next[propertyId];
+        delete next[property.id];
 
         return next;
       });
-      if (currentWidth !== columnWidth(propertyId, view)) {
-        onPatchConfig({ columnWidths: { [propertyId]: currentWidth } });
+      if (currentWidth !== columnWidth(property.id, view)) {
+        onPatchConfig({ columnWidths: { [property.id]: currentWidth } });
       }
     };
 
@@ -1078,7 +1167,7 @@ export function DatabaseTable({
   };
 
   const header = (property: Property, colIndex: number) => {
-    const width = dragWidths[property.id] ?? columnWidth(property.id, view);
+    const width = resolvedColumnWidth(property);
     const isValue = property.type !== 'title';
     const leftTarget = isValue
       ? moveVisiblePropertyIndex(
@@ -1105,7 +1194,7 @@ export function DatabaseTable({
           isValue
             ? 'z-20'
             : cn(
-                'border-r z-20',
+                'border-r z-20 max-sm:pl-0',
                 pinLeftCols && cn('sm:z-30', edit ? TITLE_LEFT : 'sm:left-0')
               ),
           overColId === property.id &&
@@ -1225,7 +1314,7 @@ export function DatabaseTable({
               event.stopPropagation();
               onPatchConfig({ columnWidths: { [property.id]: null } });
             }}
-            onPointerDown={(event) => startResize(event, property.id)}
+            onPointerDown={(event) => startResize(event, property)}
             role="separator"
             tabIndex={0}
           />
@@ -1249,6 +1338,7 @@ export function DatabaseTable({
         autofill={autofill}
         canReorder={canReorderRows}
         colSegments={colSegments}
+        compactGutter={compactGutter}
         cursorColumnId={cursor.rowId === row.id ? cursor.columnId : null}
         dropPosition={overRow?.id === row.id ? overRow.position : null}
         edit={edit}
@@ -1371,14 +1461,23 @@ export function DatabaseTable({
           </button>
         </div>
       )}
-      <div className={cn('relative', MOBILE_BLEED_CLASS)}>
+      <div className={cn('relative', MOBILE_BLEED_CLASS)} ref={wrapperRef}>
         <div
           className={cn(
             'relative isolate max-h-[min(70vh,40rem)] overflow-auto pb-3',
-            edit && '[--db-gutter:0px] sm:-ml-15 sm:[--db-gutter:3.75rem]'
+            edit &&
+              '[--db-gutter:0px] sm:ml-[calc(var(--db-bleed,3.75rem)*-1)] sm:[--db-gutter:var(--db-desktop-gutter,3.75rem)]'
           )}
           data-database-table-scroll=""
           ref={attachScrollElement}
+          style={
+            edit && desktopGutter
+              ? ({
+                  '--db-bleed': `${desktopGutter.bleed}px`,
+                  '--db-desktop-gutter': `${desktopGutter.gutter}px`,
+                } as React.CSSProperties)
+              : undefined
+          }
         >
           <table
             {...gridWindow.getGridProps()}
@@ -1472,11 +1571,7 @@ export function DatabaseTable({
                 return (
                   <col
                     key={property.id}
-                    style={{
-                      width:
-                        dragWidths[property.id] ??
-                        columnWidth(property.id, view),
-                    }}
+                    style={{ width: resolvedColumnWidth(property) }}
                   />
                 );
               })}
@@ -1491,7 +1586,8 @@ export function DatabaseTable({
                 {edit && (
                   <th
                     className={cn(
-                      'sticky top-0 z-20 bg-background pr-0.5 text-left font-normal sm:pr-1',
+                      'sticky top-0 z-20 bg-background pr-0.5 text-left font-normal',
+                      !compactGutter && 'sm:pr-1',
                       pinLeftCols && 'sm:left-0 sm:z-30',
                       GUTTER_WIDTH
                     )}
@@ -1739,7 +1835,10 @@ export function DatabaseTable({
         )}
       </div>
       {edit && (
-        <NewRowButton className="rounded-none" onClick={() => addRow(edit)} />
+        <NewRowButton
+          className="rounded-none max-sm:px-0"
+          onClick={() => addRow(edit)}
+        />
       )}
     </div>
   );

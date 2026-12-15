@@ -72,8 +72,8 @@ import {
 import { ListValueCell, SelectCell } from './database-pickers';
 import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
 
-export const GUTTER_WIDTH = 'max-sm:hidden sm:w-15';
-export const TITLE_LEFT = 'sm:left-15';
+export const GUTTER_WIDTH = 'max-sm:hidden sm:w-[var(--db-gutter,3.75rem)]';
+export const TITLE_LEFT = 'sm:left-[var(--db-gutter,3.75rem)]';
 
 export const cellClassName =
   'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
@@ -249,7 +249,10 @@ function PropertyMenu({
     >
       <FloatingPopoverTrigger>
         <button
-          className="flex w-full items-center rounded px-1 py-0.5 after:absolute after:inset-0 hover:bg-accent"
+          className={cn(
+            'flex w-full items-center rounded px-1 py-0.5 after:absolute after:inset-0 hover:bg-accent',
+            property.type === 'title' && 'max-sm:pl-0'
+          )}
           tabIndex={-1}
           type="button"
         >
@@ -652,6 +655,7 @@ function TableCell({
 
 function RowActionsMenu({
   canReorder,
+  compact = false,
   onArchive,
   onDragEnd,
   onDragStart,
@@ -663,6 +667,7 @@ function RowActionsMenu({
   row,
 }: {
   canReorder: boolean;
+  compact?: boolean;
   onArchive: () => void;
   onDragEnd: () => void;
   onDragStart: (event: DragEvent<HTMLButtonElement>) => void;
@@ -681,7 +686,8 @@ function RowActionsMenu({
       <button
         aria-label={`Row actions for ${row.title || 'Untitled'}`}
         className={cn(
-          'inline-flex size-4.5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground',
+          'inline-flex h-4.5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground',
+          compact ? 'w-3.5' : 'w-4.5',
           canReorder ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           open
             ? 'opacity-100'
@@ -725,6 +731,7 @@ export function TableRow({
   autofill,
   canReorder,
   colSegments,
+  compactGutter = false,
   cursorColumnId,
   dropPosition,
   edit,
@@ -760,6 +767,7 @@ export function TableRow({
   autofill: DatabaseAutofill;
   canReorder: boolean;
   colSegments: readonly GridTrackSegment[];
+  compactGutter?: boolean;
   cursorColumnId: string | null;
   dropPosition: 'above' | 'below' | null;
   edit: DatabaseEdit | null;
@@ -813,7 +821,7 @@ export function TableRow({
       dropLineClassName,
       index === 0
         ? cn(
-            'relative',
+            'relative max-sm:pl-0',
             pinLeftCols &&
               cn('sm:sticky sm:z-10', edit ? TITLE_LEFT : 'sm:left-0'),
             isRowSelected
@@ -846,28 +854,37 @@ export function TableRow({
       {edit && (
         <td
           className={cn(
-            'relative bg-background pr-0.5 align-middle sm:pr-1',
+            'relative bg-background pr-0.5 align-middle',
+            !compactGutter && 'sm:pr-1',
             pinLeftCols && 'sm:sticky sm:left-0 sm:z-10',
             GUTTER_WIDTH
           )}
         >
-          <div className="flex items-center justify-start gap-0.5 sm:justify-end">
-            <button
-              aria-label={`Insert row below ${row.title || 'Untitled'}`}
-              className="invisible hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:visible group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:visible focus-visible:opacity-100 sm:inline-flex"
-              data-row-insert={row.id}
-              onClick={(event) => {
-                event.stopPropagation();
-                onInsertBelow();
-              }}
-              tabIndex={-1}
-              title="Click to add a row below"
-              type="button"
-            >
-              <PlusIcon className="size-3.5" />
-            </button>
+          <div
+            className={cn(
+              'flex items-center justify-start sm:justify-end',
+              compactGutter ? 'gap-0' : 'gap-0.5'
+            )}
+          >
+            {!compactGutter && (
+              <button
+                aria-label={`Insert row below ${row.title || 'Untitled'}`}
+                className="invisible hidden size-4.5 items-center justify-center rounded text-muted-foreground opacity-0 group-hover/row:visible group-hover/row:opacity-100 hover:bg-accent hover:text-foreground focus-visible:visible focus-visible:opacity-100 sm:inline-flex"
+                data-row-insert={row.id}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onInsertBelow();
+                }}
+                tabIndex={-1}
+                title="Click to add a row below"
+                type="button"
+              >
+                <PlusIcon className="size-3.5" />
+              </button>
+            )}
             <RowActionsMenu
               canReorder={canReorder}
+              compact={compactGutter}
               onArchive={onArchive}
               onDragEnd={onDragEnd}
               onDragStart={onDragStart}
