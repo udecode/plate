@@ -35,9 +35,6 @@ export const BUSINESS_CANARY_GROUPS = [
         title: 'Live suggest and edit redaction in shared rooms',
       },
       { id: 'section-tab-redaction', title: 'Section and tab redaction' },
-      { id: 'press-redaction', title: 'Published press redaction' },
-      { id: 'deck-redaction', title: 'Slide deck redaction' },
-      { id: 'document-tabs-acl', title: 'Document tab ACLs' },
       { id: 'records-field-acl', title: 'Records field-level ACLs' },
       {
         id: 'relations-workbook-acl',
@@ -55,30 +52,6 @@ export const BUSINESS_CANARY_GROUPS = [
         id: 'table-io-quarantine-and-redacted-xlsx',
         title: 'Quarantined table imports & redacted XLSX exports',
       },
-      {
-        id: 'synced-component-acl-and-quorum',
-        title: 'Multi-root synced component ACL & quorum',
-      },
-      {
-        id: 'authorized-sources-backlinks',
-        title: 'Authorized sources & backlinks',
-      },
-      {
-        id: 'citation-corpus-grounding',
-        title: 'Citation corpus grounding & ethical walls',
-      },
-      {
-        id: 'workspace-shape-and-e2ee-key-epoch',
-        title: 'Workspace access shapes, agent write sets & E2EE key rotation',
-      },
-      {
-        id: 'markdown-vault-cloudsafe-and-authority-lock',
-        title: 'Markdown vault privacy tags, folder locks & MCP limits',
-      },
-      {
-        id: 'e2ee-recovery-escrow-revocation-and-opacity',
-        title: 'E2EE trustee recovery, device revocation & sealed vault files',
-      },
     ],
     id: 'read-isolation',
   },
@@ -87,7 +60,6 @@ export const BUSINESS_CANARY_GROUPS = [
       { id: 'agent-confinement', title: 'Propose-only agent confinement' },
       { id: 'mutation-budgets', title: 'Agent mutation budgets' },
       { id: 'multi-agent-room', title: 'Multi-agent room isolation' },
-      { id: 'procedure-enforcement', title: 'Procedure step enforcement' },
       {
         id: 'context-chips-command-bar',
         title: 'Context chip & command bar scope',
@@ -117,26 +89,8 @@ export const BUSINESS_CANARY_GROUPS = [
         title: 'Artifact design locks & scoped Share/Remix forks',
       },
       {
-        id: 'smart-chips-oauth-isolation',
-        title: 'Live smart chip OAuth isolation',
-      },
-      {
-        id: 'smart-chips-writeback-acl-and-pinning',
-        title: 'Smart chip write-back ACLs & Salesforce domain pinning',
-      },
-      { id: 'ink-loop-review-gate', title: 'Ink-loop review gate' },
-      {
-        id: 'board-overlay-isolation',
-        title: 'Board overlay isolation & frame locks',
-      },
-      {
         id: 'live-blocks-security',
         title: 'Live Blocks admission, projections & receipts',
-      },
-      {
-        id: 'workspace-branch-inbox-and-refactor-locks',
-        title:
-          'Branch review inbox, refactor locks & scoped cross-doc comments',
       },
       {
         id: 'workspace-query-fts-acl-and-cursor-isolation',
@@ -145,14 +99,6 @@ export const BUSINESS_CANARY_GROUPS = [
       {
         id: 'workspace-schemas-lock-redaction-and-formula-sandbox',
         title: 'Workspace schema locks, field redaction & formula sandbox',
-      },
-      {
-        id: 'workspace-ai-agent-access-grant-and-scheduled-non-escalation',
-        title: 'Workspace AI agent access grants & scheduled-task limits',
-      },
-      {
-        id: 'ai-block-prompt-injection-and-cloudsafe-egress',
-        title: 'AI Block prompt-injection guard & private-data egress block',
       },
       {
         id: 'agent-memory-firewall-taint-isolation-incognito-gdpr',
@@ -169,41 +115,19 @@ export const BUSINESS_CANARY_GROUPS = [
         title: 'Revision-pinned approvals',
       },
       {
-        id: 'formal-approvals-governance',
-        title: 'Formal approvals & signed receipts',
-      },
-      {
         id: 'signed-comparison-receipts',
         title: 'Signed comparison receipts',
-      },
-      { id: 'guardrail-enforcement', title: 'Compliance guardrails' },
-      {
-        id: 'playbook-ethical-wall-and-clause-lock',
-        title: 'Clause playbook locks & ethical walls',
-      },
-      {
-        id: 'template-firewall-signing',
-        title: 'Locked templates & signing',
       },
       {
         id: 'row-automation-policy',
         title: 'Row automations & approval locks',
-      },
-      {
-        id: 'voice-compliance-consent-pii-and-zero-audio',
-        title: 'Voice consent gates, PII redaction & zero audio retention',
       },
     ],
     id: 'approvals',
   },
   {
     canaries: [
-      {
-        id: 'emailpress-paywall-and-broadcast-isolation',
-        title: 'Emailpress paywall & broadcast isolation',
-      },
       { id: 'comment-governance', title: 'Comment governance' },
-      { id: 'gitsync-premerge-security', title: 'Git/MDX pre-merge gates' },
       { id: 'immutable-audit-chain', title: 'Immutable audit chain' },
       { id: 'compliance-pdf', title: 'Compliance PDF export' },
       {
@@ -215,36 +139,13 @@ export const BUSINESS_CANARY_GROUPS = [
         title: 'Typst PDF/A compilation & metadata checks',
       },
       {
-        id: 'workspace-migration-quarantine-dlp-and-cloudsafe',
-        title: 'Workspace import quarantine & automatic DLP tagging',
-      },
-      {
         id: 'enrichment-firewall-and-linked-view-redaction',
         title: 'AI Autofill column scoping, spend caps & redacted linked views',
-      },
-      {
-        id: 'workspace-blobs-acl-quarantine-and-worm-gc',
-        title: 'Workspace file ACLs, upload quarantine & audit-safe cleanup',
       },
       {
         id: 'doc-share-commenter-fence-link-expiry-and-export-gate',
         title:
           'Role-scoped share links, suggest-only commenters & export blocks',
-      },
-      {
-        id: 'print-chrome-classification-watermark-and-line-seal',
-        title:
-          'Print classification banners, locked line numbers & viewer watermarks',
-      },
-      {
-        id: 'format-transfer-canary-bleed-and-org-block-lock',
-        title:
-          'Style-only format transfer, org block approval locks & signed receipts',
-      },
-      {
-        id: 'doc-audio-redaction-cache-cloudsafe-and-receipt',
-        title:
-          'Document audio redaction before speech, tab ACLs & cache isolation',
       },
       {
         id: 'agent-automations-firewall',
@@ -314,20 +215,6 @@ export const BUSINESS_MODULES = [
   },
   {
     description:
-      'Composable withVerticalSecurity(policy) extension on Core covering governance, guardrails, playbooks, procedures, templates, workspace-sync, workspace-blobs, markdown-vault, gitsync, e2ee-recovery, docs-feed, print-chrome, deck, doc-audio, citations, emailpress, format-transfer, board-canvas, smart-chips, voice-compliance, workspace-migration, synced-components, sources, tabs, agent-access-grant, ai-blocks, and ink-loop.',
-    docHref: '/docs/business/vertical-security',
-    files: [
-      'src/server/plate-security/vertical-security/index.ts',
-      'src/server/plate-security/vertical-security/*.ts',
-      'src/server/plate-security/vertical-security/README.md',
-    ],
-    infra: 'Self-hosted Cloudflare Workers / Node.js / VPC sync server',
-    name: 'vertical-security',
-    registryDependencies: ['@plate-business/security-kernel'],
-    title: 'Vertical Security Pack',
-  },
-  {
-    description:
       'Zero-network Compliance PDF worker with irreversible redaction, SSRF-safe media inlining, offline Chromium or Typst rendering, forensic watermarks, metadata scrub, and a signed SHA-256 attestation.',
     docHref: '/docs/business/compliance-pdf',
     files: [
@@ -341,7 +228,7 @@ export const BUSINESS_MODULES = [
     title: 'Compliance PDF Worker',
   },
   {
-    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier across all 4 composable security packs and Compliance PDF, wired into all 26 plate verify CI suites.`,
+    description: `${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries and the PlateSecurityProfile verifier across all 3 composable security packs and Compliance PDF, wired into all 15 plate verify CI suites.`,
     docHref: '/docs/business/security-proof',
     files: [
       'src/server/plate-security/security-proof/index.ts',
@@ -354,7 +241,6 @@ export const BUSINESS_MODULES = [
       '@plate-business/security-kernel',
       '@plate-business/agent-security',
       '@plate-business/records-security',
-      '@plate-business/vertical-security',
       '@plate-business/compliance-pdf',
     ],
     title: `Security Proof Pack (${BUSINESS_CANARY_COUNT} Canaries)`,

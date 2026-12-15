@@ -1,21 +1,21 @@
 ---
 title: Plate Business
-description: 在自有基础设施中强制执行服务端安全边界，运行 63 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
+description: 在自有基础设施中强制执行服务端安全边界，运行 34 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加 6 个可组合自有源码 TypeScript 服务端安全模块、63 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，不含税，无月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加 5 个可组合自有源码 TypeScript 服务端安全模块、34 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
 
 - **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
-- **按需组合安全包：** `Space` 与 `Paper` 仅需核心 `@plate-business/security-kernel`；`Plate Agent` 引入核心 + `@plate-business/agent-security`；通过 `createPlateSecurity(policy, ...extensions)` 按需接入 `@plate-business/records-security` 与 `@plate-business/vertical-security`。
+- **按需组合安全包：** `Space` 与 `Paper` 仅需核心 `@plate-business/security-kernel`；`Plate Agent` 引入核心 + `@plate-business/agent-security`；通过 `createPlateSecurity(policy, ...extensions)` 按需接入 `@plate-business/records-security`。
 - **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
 - **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/docs/license)。
 
 ## 安装 Business 模块与技能
 
-先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 6 个模块：
+先按 [Pro 安装指南](/cn/docs/pro/installation) 在 `components.json` 中配置 `@plate-business` 并设置环境变量 `PLATE_API_KEY`，然后按需同步或一次性同步全部 5 个模块：
 
 ```bash
-npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/vertical-security @plate-business/compliance-pdf @plate-business/security-proof
+npx @platejs/cli@beta sync @plate-business/security-kernel @plate-business/agent-security @plate-business/records-security @plate-business/compliance-pdf @plate-business/security-proof
 ```
 
 接着同步 `plate-security-hardening` 编程智能体技能：
@@ -29,17 +29,16 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 | `@plate-business/security-kernel` | 无（核心） | 可组合 `createPlateSecurity(policy, ...extensions)` 核心内核：覆盖 `redaction`、`scoped-lens`、`raster-redaction`、`doc-share`、`comments`、`approvals`、`workspace-query`、统一审计查询与签名合规取证包（`audit-evidence`）、核心就绪校验（`assertSecurityProfileReady` / `describeSecurityProfile`）、独立 `export-clean` 入口，以及共享 `stores`、`ssrf`、`webhooks` 与 `canonical`。Space 与 Paper 仅引入核心。 | [安全内核](/cn/docs/business/security-kernel) |
 | `@plate-business/agent-security` | `security-kernel` | `withAgentSecurity(policy)` 扩展：覆盖 `agent-starter`、`starter-topology`、`agent-workspace`、`agent-artifact-workspace`、`agent-composer`、`context-chips`、`agent-memory`、`agent-automations`、`deep-research`、`live-blocks` 与 `mcp-apps`。Plate Agent 引入核心 + Agent。 | [智能体安全包](/cn/docs/business/agent-security) |
 | `@plate-business/records-security` | `security-kernel` | `withRecordsSecurity(policy)` 扩展：覆盖 `records`、`relations`、`portals`、`row-automations`、`row-automation-store`、`tableio`、`enrichment` 与 `workspace-schemas`。 | [记录安全包](/cn/docs/business/records-security) |
-| `@plate-business/vertical-security` | `security-kernel` | `withVerticalSecurity(policy)` 扩展：覆盖 `governance`、`guardrails`、`docs-feed`、`print-chrome`、`deck`、`workspace-sync`、`workspace-blobs`、`playbooks`、`procedures`、`templates`、`markdown-vault`、`gitsync`、`e2ee-recovery`、`doc-audio`、`citations`、`emailpress`、`format-transfer`、`board-canvas`、`smart-chips`、`voice-compliance`、`workspace-migration`、`synced-components`、`sources`、`tabs`、`agent-access-grant`、`ai-blocks`、`ink-loop` 以及垂直领域 `stores`。 | [垂直场景安全包](/cn/docs/business/vertical-security) |
 | `@plate-business/compliance-pdf` | `security-kernel` | 零网络 `renderCompliancePdf` 导出服务：不可逆 AST 与字节级光栅图像区域脱敏、EXIF/元数据剥离、防 SSRF 媒体内联、离线 Chromium/Playwright 或 Typst PDF/A-2b 渲染、取证水印、`/Info` 与 `/ID` 元数据清理以及 SHA-256 签名证明。 | [合规 PDF](/cn/docs/business/compliance-pdf) |
-| `@plate-business/security-proof` | 全部 4 个安全包 + `compliance-pdf` | 全部 63 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 26 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
+| `@plate-business/security-proof` | 全部 3 个安全包 + `compliance-pdf` | 全部 34 项确定性必拦安全金丝雀测试（`runPlateSecurityCanaries`）以及对接全部 15 个 `plate verify` CI 套件的 `assertSecurityProfileReady` 校验器。 | [安全验证包](/cn/docs/business/security-proof) |
 
 ### 诚实的线上脱敏适用范围
 
 `SyncServerOptions.projectRead` 可隔离 `access: 'read'` WebSocket 客户端、`server.getDocument`、服务端 `createSyncServerAgent` 以及合规 PDF/Markdown 导出。共享同一主房间的实时 `access: 'suggest'` 协作者会收到主房间状态；当外部交易对手需要隔离的实时协同编辑时，请使用 `kernel.createSubRoomConfig(...)`。
 
-## 63 项必拦金丝雀覆盖的五大安全边界
+## 34 项必拦金丝雀覆盖的五大安全边界
 
-`@plate-business/security-proof` 在五大核心安全边界上提供 63 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
+`@plate-business/security-proof` 在五大核心安全边界上提供 34 项确定性金丝雀测试。每项测试都同时验证两件事：启用策略时攻击被拦截，以及移除防护时负对照用例触发报警。
 
 - **数据脱敏与 ACL：** 线上级区块、标题章节、文档标签页、评论、数据库门户、行所有者与字段脱敏，以及聚合查询小分桶防推断抑制。
 - **AI 智能体、Live Blocks 与 MCP Apps 沙箱：** 仅建议权限、修改额度限制、工具白名单、Live Blocks 与 MCP Apps CSP 守卫、设计令牌锁、零回显 DLP 与子智能体不可提权。
@@ -47,7 +46,7 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 - **安全导入、Webhook 与合规 PDF：** 隔离的 CSV/XLSX/Airtable 导入、脱敏 Excel 工作簿、防 SSRF Webhook 与零网络 PDF/A 导出。
 - **PR 阻断式验证（`plate verify`）：** 带正负对照的确定性 CI 套件、最小化反例缩减以及面向 GitHub Code Scanning 的 SARIF 输出。
 
-### 完整 63 项安全金丝雀覆盖表
+### 完整 34 项安全金丝雀覆盖表
 
 | # | 金丝雀 ID | 验证的安全边界 |
 | --- | --- | --- |
@@ -60,60 +59,31 @@ npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/busi
 | 7 | `multi-agent-room` | 只读授权撤销生效、递归智能体轨迹 PII/ID 脱敏与职责分离审批校验。 |
 | 8 | `section-tab-redaction` | 实时 WebSocket、`getDocument`、提交后标题拆分线上脱敏、智能体嵌套根隔离与洁净导出。 |
 | 9 | `context-chips-command-bar` | 默认拒绝拦截、提取文本前先做 AST 脱敏、路径遍历拒绝、XML 闭合标签转义与命令工具白名单。 |
-| 10 | `press-redaction` | 零存在性泄露的脱敏 `/llms.txt` 与 `.md` 源、Typst 转义与 CSS `@page` 页边距盒转义。 |
-| 11 | `procedure-enforcement` | Stop-Step 拦截、修订哈希漂移拒绝、职责分离签核、WORM 审计链与 Standard Webhooks SSRF/3xx 拦截。 |
-| 12 | `authorized-sources-backlinks` | 零存在性泄露的反向链接脱敏、无权嵌入内容不透明占位、循环引用终止与 WORM 引用漂移回执。 |
-| 13 | `records-field-acl` | 先行后列 ACL 脱敏、零泄露筛选/排序/分组拒绝、公式污点防御、台账基线校验与 OWASP CSV 防注入。 |
-| 14 | `deck-redaction` | 零泄露幻灯片投影，彻底移除演讲者备注、草稿与隐藏幻灯片、受限章节及画框外白板草稿。 |
-| 15 | `signed-comparison-receipts` | 域隔离签名对比回执，拒绝过期文档、版本漂移、`.docx` 篡改、跨协议重放与自我审批。 |
-| 16 | `guardrail-enforcement` | 实时服务端写入拦截（含 Unicode 混淆字符与跨叶子节点绕过）、评论护栏与导出前零密钥门禁。 |
-| 17 | `playbook-ethical-wall-and-clause-lock` | 零存在性泄露的案件隔离墙、拒绝伪造条款标签、字段填充权限与 WORM 偏离台账。 |
-| 18 | `formal-approvals-governance` | CODEOWNERS 法定人数、TOCTOU 漂移拒绝、已批章节锁定执行、已验证有效期过期与 21 CFR Part 11 WORM 链。 |
-| 19 | `template-firewall-signing` | 固定条款锁防御、零存在性泄露条款裁剪、隔离批量邮件合并与签名顺序签署封签。 |
-| 20 | `document-tabs-acl` | 多根文档标签页清单级联脱敏、标签页链接清理、Tab 0 拒绝时 Schema 保活、兄弟标签页写入拒绝与零泄露标签源。 |
-| 21 | `comment-governance` | 脱敏区块与跨锚点引用过滤、内部伦理隔离墙、伪造操作者拒绝与零 PII WORM 评论审计。 |
-| 22 | `synced-component-acl-and-quorum` | 零存在性泄露同步组件投影、未授权共享根写入拒绝、DAG 环路与深度守卫及签名投票回执。 |
-| 23 | `gitsync-premerge-security` | 零原始回显的合并前密钥/DLP 扫描、可见性脱敏、离线链接与遍历拦截、受保护分支限制与签名合并前封签。 |
-| 24 | `citation-corpus-grounding` | 带 WORM 引文审计链的语料溯源校验、拒绝伪造引用键、伦理隔离墙与 Typst 指令检查。 |
-| 25 | `smart-chips-oauth-isolation` | AES-256-GCM AAD 租户/查看者 OAuth 隔离、零泄露字段脱敏、CRDT 夹带拒绝与 DNS 固定 SSRF/3xx 拦截。 |
-| 26 | `emailpress-paywall-and-broadcast-isolation` | 基于角色与订阅层级的付费墙裁剪、按收件人隔离的 HMAC RFC 8058 退订、CRLF/SSRF 拒绝与签名群发封签。 |
-| 27 | `ink-loop-review-gate` | 带域隔离签名回执的修订锁定手写执行门禁、职责分离审阅、脱敏隔离与 WORM 审计链。 |
-| 28 | `relations-workbook-acl` | 双世界关联汇总无干扰、拒绝无权列汇总、服务端多工作表工作簿校验与域隔离证明回执。 |
-| 29 | `records-aggregate-oracle` | 贡献者级小分桶抑制、主导项保护、带边际值隐藏的互补透视抑制与零泄露聚合查询。 |
-| 30 | `table-portals-row-owner-acl` | 双世界行所有者线上无干扰、单元格条件流转、流转级审批职责分离、强 Schema 锁、仅管理员 View As 围栏、条件表单防伪造与域隔离变更回执。 |
-| 31 | `row-automation-policy` | 职责分离的行审批锁（拦截自批、智能体审批与管理员绕过）、循环与跳数上限、更新请求字段防火墙与投影脱敏、防 SSRF 签名 Webhook 及签名 WORM 审计链校验。 |
-| 32 | `table-io-quarantine-and-redacted-xlsx` | 隔离 `.csv`/`.xlsx`/Airtable 导入（ZIP 炸弹、XXE、外部关联、零回显 DLP 阻断/脱敏、列/主键/替换/Schema 演进 ACL）、双世界字节一致的脱敏多表 `.xlsx` 导出（含公式/DDE 中和）及域隔离导入导出回执。 |
-| 33 | `board-overlay-isolation` | 按查看者隔离的白板智能体叠层投影（零隐藏画框存在性泄露）、绑定操作者且防 XSS 的叠层发布，以及受限画框、成员移动与绑定箭头的服务端写锁。 |
-| 34 | `agent-composer-security` | 原始上下文展开时拒绝保留技能、服务端技能与命令工具白名单交集、覆盖插槽/原始粘贴/语音清理的零回显全出站 DLP 以及防篡改 WORM 操控回执。 |
-| 35 | `agent-workspace-trust-kernel` | 默认拒绝的托管工作区策略、按智能体限定的服务端写入上限、强制令牌防重放校验、零泄露上下文 Spotlighting、无条件密钥污点出站拦截、子智能体不可提权及哈希链 WORM 工作区回执。 |
-| 36 | `agent-starter-trust-boundary` | 跨租户线程/产物/同步隔离、服务端推导问卷与 WebMCP 仅建议执行、全界面零回显提示词/附件 DLP、部署拓扑白名单以及防篡改 WORM 交接封签。 |
-| 37 | `agent-artifact-workspace-security` | 服务端章节锁（覆盖编辑、重排、标题拆分、嵌套根与回退）、不可提权的托管策略权限上限、双世界字节一致零泄露分享脱敏以及域隔离 WORM 检查点与回滚回执。 |
-| 38 | `mcp-apps-security` | 组织级不可放松的 CSP 白名单与黑名单、模板固定、不透明 iframe 沙箱执行、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开、微件上下文更新 Spotlighting 及签名 WORM RPC 审计回执。 |
-| 39 | `live-blocks-security` | 默认拒绝的服务端组件目录、主根与嵌套根上的解析后 URL 与公式准入校验、仅建议式智能体限制、双世界字节一致的 Live Block 与记录元数据脱敏以及域隔离 WORM 操作回执。 |
-| 40 | `artifact-ux-share-remix-security` | 封闭枚举服务端设计令牌与目标锁、仅建议式直接写入夹带防御、双世界字节一致的分享与二创投影（仅保留可见区块设计令牌并剥离作者评论与图钉）及域隔离 WORM 分叉回执。 |
-| 41 | `raster-image-region-redaction` | 纯 TypeScript 字节级 PNG 光栅图像区域烧毁、EXIF/`tEXt`/`iTXt`/`zTXt`/`iCCP` 元数据剥离、PDF `/Subtype /Image` XObject 像素不可恢复验证，以及对无法像素烧毁格式或越界边界的默认安全剥离。 |
-| 42 | `smart-chips-writeback-acl-and-pinning` | 默认拒绝的 `*.my.salesforce.com` My Domain 域名固定、按查看者隔离的 `canWriteSmartChipAction` 与 `edit` 权限写回 ACL、`If-Match` 乐观锁冲突检测、无重复写入的幂等重放，以及 WORM 签名写回审计回执。 |
-| 43 | `typst-pdf-real-compilation` | 确定性 SHA-256 Typst WASM 字体预加载与缺字默认拒绝校验、真实 Typst PDF/A-2b 编译、解压文本与 `/Info`/XMP 零泄露字节级检查（同时保留合规标签）以及签名证明防篡改校验。 |
-| 44 | `workspace-shape-and-e2ee-key-epoch` | 默认拒绝的多文档 Workspace Shape ACL 过滤（被拒文档与不存在文档字节级一致并剥离摘要与反向链接）、原子多文档智能体分支写集合交集校验、本地 E2EE `KeyEpochRecord` 链/吊销/防回滚与过期纪元拦截、静态零明文加密信封检查及签名 WORM 审计回执。 |
-| 45 | `markdown-vault-cloudsafe-and-authority-lock` | 默认拒绝的 Markdown 知识库 `CloudSafe` YAML/TOML Frontmatter 出站门禁（拦截 `private: true`、`cloudSafe: false`、`ai: false` 及畸形/歧义 Frontmatter 且私密路径零存在性泄露）、`FolderAuthorityLock` 租约令牌围栏与外部同步双覆盖拦截、被拒与不存在目标字节级一致的 `[[wikilink]]`/`![[embed]]` ACL 脱敏及签名 WORM 审计回执。 |
-| 46 | `workspace-branch-inbox-and-refactor-locks` | 服务端权威 `CloudSafe`、整文档锁、带根锁定区块（`children`、`childRoots` 与兄弟顺序）及 `maxRefactorReplacements` 分支提交门禁、覆盖工作区与房间准入钩子的带令牌 TTL 重构锁、双世界字节级一致的跨文档评论脱敏及签名 WORM 审计回执。 |
-| 47 | `workspace-query-fts-acl-and-cursor-isolation` | 默认拒绝的按查看者与租户隔离的 FTS5/JSON1 查询授权与双世界字节级一致搜索命中投影（剥离受限片段、BM25 IDF 偏移与原始计数）、租户/授权/纪元绑定的签名键集游标校验与权限吊销后过期纪元缓存拦截、零泄露聚合 `k`-匿名/主导度/筛选门禁及签名 WORM 审计回执。 |
-| 48 | `voice-compliance-consent-pii-and-zero-audio` | 默认拒绝的双端/HIPAA 录制同意门禁（阻断未获同意的采集与同步房间写入）、目标端 BAA 校验、双世界字节级一致出站前 PII 与发言人脱敏、权威零音频 TTL 销毁验证及签名 WORM 溯源回执。 |
-| 49 | `workspace-schemas-lock-redaction-and-formula-sandbox` | 服务端权威超级标签模式准入锁（拦截受锁字段编辑与受锁标签移除）、双世界字节级一致文档/`.base`/FTS5 字段脱敏与 `CloudSafe` 隔离、有界 `/=` 行内公式沙箱与无干扰隔离，以及带签名 WORM 审计回执的 `/button` 动作执行。 |
-| 50 | `e2ee-recovery-escrow-revocation-and-opacity` | M-of-N 独立密钥受托人托管与托管释放/设备吊销职责分离（禁止自批）、签名 WORM 审计回执以及 Ed25519 签名 `.platevault.enc` 归档零明文不透明性与单调防回滚校验。 |
-| 51 | `workspace-migration-quarantine-dlp-and-cloudsafe` | 默认拒绝的批量工作区迁移隔离（拦截 ZIP 炸弹、路径遍历、XML XXE、`.docx` 远程模板注入与 VBA 宏）、经严格 Frontmatter 解析器验证的零回显 DLP 到 `CloudSafe` 自动打标、派生制品隐私继承、防 SSRF 远程媒体转存及防重放签名 WORM 迁移回执。 |
-| 52 | `workspace-ai-agent-access-grant-and-scheduled-non-escalation` | 共享弹窗页面级智能体访问设置更新 CAS 与授权人 ACL（`Who can grant agents access`）、组织级不可放松上限、防自授、服务端同步准入页面级授权门禁、定时 AI 任务创建人/页面/指令漂移防提权、零泄露 `@`/指令/技能上下文编译以及 WORM 优先签名回执。 |
-| 53 | `enrichment-firewall-and-linked-view-redaction` | `EnrichmentFirewall` 列 ACL 与传递派生列提示词隔离、全规格受信任提示词校验、出站前 PII 脱敏与 `CloudSafe` 外部 LLM 拦截、持久化原子额度与行数上限、先脱敏后投影的多源关联视图/条件着色/地图/仪表盘双世界无干扰保护及防重放签名 WORM 富化回执。 |
-| 54 | `workspace-blobs-acl-quarantine-and-worm-gc` | 默认拒绝的 `blob:<sha256>` 租户/工作区/文档 ACL 绑定与双世界字节级一致 `unavailable` 响应（阻断跨租户 SHA-256 去重存在性探测）、上传隔离（魔数与声明 MIME 校验、拒绝 SVG/HTML/脚本/PDF-JS 活跃内容、分块与清单炸弹上限、零回显 DLP）、E2EE `kind: 'blob'` 不透明性校验、法律保全/WORM/宽限期下限/完整覆盖安全 GC 授权及 WORM 优先签名回执。 |
-| 55 | `ai-block-prompt-injection-and-cloudsafe-egress` | AI Block CloudSafe 出站拦截、提示词注入漂移防护、受众越权外泄防火墙、直接写入门禁与 WORM 签名回执。 |
-| 56 | `doc-share-commenter-fence-link-expiry-and-export-gate` | 评论者仅建议服务端准入门禁、链接撤销时活跃访客会话驱逐与只读视图失效、导出与双文档对比拦截、评论任务防伪造、零预言机命名版本历史与还原 ACL 及 WORM 签名回执。 |
-| 57 | `scoped-writer-lens-sync-redaction` | 单房间实时 `suggest`/`edit` `EditorLens` 线上级部分树与子块 `text.mask` 脱敏、零泄露隐藏提交、授权令牌切换门禁、光标坐标屏蔽、服务端写入约束与签名 WORM 审计回执。 |
-| 58 | `print-chrome-classification-watermark-and-line-seal` | Print Chrome 服务端准入密级页眉页脚锁定、首页与奇偶页根防护、法律行号锁定、查看者签名水印、双世界题注与交叉引用无干扰及签名 WORM 回执。 |
-| 59 | `format-transfer-canary-bleed-and-org-block-lock` | 范例文档与目标文档交集 `CloudSafe` 拦截、`StyleBlueprint` 双世界零泄露无干扰、范例正文金丝雀外泄阻断、锁定区块写保护、仅建议式智能体版式迁移、组织积木块职责分离与组织下拉状态预设锁，以及签名 WORM 回执。 |
-| 60 | `doc-audio-redaction-cache-cloudsafe-and-receipt` | 语音合成前文档脱敏与标签页 ACL 投影（强制已接受版本）、音频与 VTT 缓存读取实时重投影防权限撤销投毒、投影前 `CloudSafe` 出站拦截、行内音频按钮封闭 Schema 锁与零泄露清理，以及签名追加写回执。 |
-| 61 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | 智能体记忆污点追踪防投毒（拦截非受信工具/网页/文档写入并要求一次性人工确认）、项目与租户严格隔离及同步准入围栏、无痕模式零读写证明、写入前 `CloudSafe`/PII 脱敏以及加盐两阶段 GDPR 遗忘与签名追加写回执。 |
-| 62 | `agent-automations-firewall` | 强制服务端 Always Ask 暂停与签名一次性人工恢复令牌、不可降级组织策略、触发时创建者 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议服务端准入以及签名追加写审计日志。 |
-| 63 | `deep-research-egress-firewall` | 域名白名单与逐跳 SSRF/DNS 重绑定拦截、机密污点出站拦截、网页提示注入隔离、片段校验引用、仅建议服务端准入以及签名追加写审计日志。 |
+| 10 | `records-field-acl` | 先行后列 ACL 脱敏、零泄露筛选/排序/分组拒绝、公式污点防御、台账基线校验与 OWASP CSV 防注入。 |
+| 11 | `signed-comparison-receipts` | 域隔离签名对比回执，拒绝过期文档、版本漂移、`.docx` 篡改、跨协议重放与自我审批。 |
+| 12 | `comment-governance` | 脱敏区块与跨锚点引用过滤、内部伦理隔离墙、伪造操作者拒绝与零 PII WORM 评论审计。 |
+| 13 | `relations-workbook-acl` | 双世界关联汇总无干扰、拒绝无权列汇总、服务端多工作表工作簿校验与域隔离证明回执。 |
+| 14 | `records-aggregate-oracle` | 贡献者级小分桶抑制、主导项保护、带边际值隐藏的互补透视抑制与零泄露聚合查询。 |
+| 15 | `table-portals-row-owner-acl` | 双世界行所有者线上无干扰、单元格条件流转、流转级审批职责分离、强 Schema 锁、仅管理员 View As 围栏、条件表单防伪造与域隔离变更回执。 |
+| 16 | `row-automation-policy` | 职责分离的行审批锁（拦截自批、智能体审批与管理员绕过）、循环与跳数上限、更新请求字段防火墙与投影脱敏、防 SSRF 签名 Webhook 及签名 WORM 审计链校验。 |
+| 17 | `table-io-quarantine-and-redacted-xlsx` | 隔离 `.csv`/`.xlsx`/Airtable 导入（ZIP 炸弹、XXE、外部关联、零回显 DLP 阻断/脱敏、列/主键/替换/Schema 演进 ACL）、双世界字节一致的脱敏多表 `.xlsx` 导出（含公式/DDE 中和）及域隔离导入导出回执。 |
+| 18 | `agent-composer-security` | 原始上下文展开时拒绝保留技能、服务端技能与命令工具白名单交集、覆盖插槽/原始粘贴/语音清理的零回显全出站 DLP 以及防篡改 WORM 操控回执。 |
+| 19 | `agent-workspace-trust-kernel` | 默认拒绝的托管工作区策略、按智能体限定的服务端写入上限、强制令牌防重放校验、零泄露上下文 Spotlighting、无条件密钥污点出站拦截、子智能体不可提权及哈希链 WORM 工作区回执。 |
+| 20 | `agent-starter-trust-boundary` | 跨租户线程/产物/同步隔离、服务端推导问卷与 WebMCP 仅建议执行、全界面零回显提示词/附件 DLP、部署拓扑白名单以及防篡改 WORM 交接封签。 |
+| 21 | `agent-artifact-workspace-security` | 服务端章节锁（覆盖编辑、重排、标题拆分、嵌套根与回退）、不可提权的托管策略权限上限、双世界字节一致零泄露分享脱敏以及域隔离 WORM 检查点与回滚回执。 |
+| 22 | `mcp-apps-security` | 组织级不可放松的 CSP 白名单与黑名单、模板固定、不透明 iframe 沙箱执行、服务端应用可见性与跨服务器工具调用防火墙、安全外链打开、微件上下文更新 Spotlighting 及签名 WORM RPC 审计回执。 |
+| 23 | `live-blocks-security` | 默认拒绝的服务端组件目录、主根与嵌套根上的解析后 URL 与公式准入校验、仅建议式智能体限制、双世界字节一致的 Live Block 与记录元数据脱敏以及域隔离 WORM 操作回执。 |
+| 24 | `artifact-ux-share-remix-security` | 封闭枚举服务端设计令牌与目标锁、仅建议式直接写入夹带防御、双世界字节一致的分享与二创投影（仅保留可见区块设计令牌并剥离作者评论与图钉）及域隔离 WORM 分叉回执。 |
+| 25 | `raster-image-region-redaction` | 纯 TypeScript 字节级 PNG 光栅图像区域烧毁、EXIF/`tEXt`/`iTXt`/`zTXt`/`iCCP` 元数据剥离、PDF `/Subtype /Image` XObject 像素不可恢复验证，以及对无法像素烧毁格式或越界边界的默认安全剥离。 |
+| 26 | `typst-pdf-real-compilation` | 确定性 SHA-256 Typst WASM 字体预加载与缺字默认拒绝校验、真实 Typst PDF/A-2b 编译、解压文本与 `/Info`/XMP 零泄露字节级检查（同时保留合规标签）以及签名证明防篡改校验。 |
+| 27 | `workspace-query-fts-acl-and-cursor-isolation` | 默认拒绝的按查看者与租户隔离的 FTS5/JSON1 查询授权与双世界字节级一致搜索命中投影（剥离受限片段、BM25 IDF 偏移与原始计数）、租户/授权/纪元绑定的签名键集游标校验与权限吊销后过期纪元缓存拦截、零泄露聚合 `k`-匿名/主导度/筛选门禁及签名 WORM 审计回执。 |
+| 28 | `workspace-schemas-lock-redaction-and-formula-sandbox` | 服务端权威超级标签模式准入锁（拦截受锁字段编辑与受锁标签移除）、双世界字节级一致文档/`.base`/FTS5 字段脱敏与 `CloudSafe` 隔离、有界 `/=` 行内公式沙箱与无干扰隔离，以及带签名 WORM 审计回执的 `/button` 动作执行。 |
+| 29 | `enrichment-firewall-and-linked-view-redaction` | `EnrichmentFirewall` 列 ACL 与传递派生列提示词隔离、全规格受信任提示词校验、出站前 PII 脱敏与 `CloudSafe` 外部 LLM 拦截、持久化原子额度与行数上限、先脱敏后投影的多源关联视图/条件着色/地图/仪表盘双世界无干扰保护及防重放签名 WORM 富化回执。 |
+| 30 | `doc-share-commenter-fence-link-expiry-and-export-gate` | 评论者仅建议服务端准入门禁、链接撤销时活跃访客会话驱逐与只读视图失效、导出与双文档对比拦截、评论任务防伪造、零预言机命名版本历史与还原 ACL 及 WORM 签名回执。 |
+| 31 | `scoped-writer-lens-sync-redaction` | 单房间实时 `suggest`/`edit` `EditorLens` 线上级部分树与子块 `text.mask` 脱敏、零泄露隐藏提交、授权令牌切换门禁、光标坐标屏蔽、服务端写入约束与签名 WORM 审计回执。 |
+| 32 | `agent-memory-firewall-taint-isolation-incognito-gdpr` | 智能体记忆污点追踪防投毒（拦截非受信工具/网页/文档写入并要求一次性人工确认）、项目与租户严格隔离及同步准入围栏、无痕模式零读写证明、写入前 `CloudSafe`/PII 脱敏以及加盐两阶段 GDPR 遗忘与签名追加写回执。 |
+| 33 | `agent-automations-firewall` | 强制服务端 Always Ask 暂停与签名一次性人工恢复令牌、不可降级组织策略、触发时创建者 ACL 与连接器范围重检、技能指令漂移锁、参数凭据拦截、仅建议服务端准入以及签名追加写审计日志。 |
+| 34 | `deep-research-egress-firewall` | 域名白名单与逐跳 SSRF/DNS 重绑定拦截、机密污点出站拦截、网页提示注入隔离、片段校验引用、仅建议服务端准入以及签名追加写审计日志。 |
 
 ## `plate verify` CI 与 GitHub Action
 

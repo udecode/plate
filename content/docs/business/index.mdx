@@ -1,6 +1,6 @@
 ---
 title: Plate Business
-description: Add 6 self-hosted security modules to Plate Pro and check your policies with 63 security canaries in CI.
+description: Add 5 self-hosted security modules to Plate Pro and check your policies with 34 security canaries in CI.
 ---
 
 <TierCallout tier="business" />
@@ -14,20 +14,18 @@ Business includes [Plate Pro](/docs/pro). Plate Space and Paper use the core mod
 | [Security Kernel](/docs/business/security-kernel) | Enforce sharing permissions, redact content and record access in an audit log. |
 | [Agent Security](/docs/business/agent-security) | Limit what agents can read, change and send to tools. |
 | [Records Security](/docs/business/records-security) | Restrict access to rows, fields and linked records. |
-| [Vertical Security](/docs/business/vertical-security) | Apply workspace policies to publishing, imports and connected apps. |
 | [Compliance PDF](/docs/business/compliance-pdf) | Remove sensitive text, image regions and metadata from PDF exports. |
 | [Security Proof](/docs/business/security-proof) | Check that your policy blocks unauthorized actions before you merge. |
 
-Start with Security Kernel (Core). Each extension and Compliance PDF requires Core. Security Proof requires all five other modules.
+Start with Security Kernel (Core). Each extension and Compliance PDF requires Core. Security Proof runs across the Core, Agent, Records, and Compliance PDF modules.
 
-[Set up your API key and registry](/docs/pro/installation), then sync the modules you need. This command installs all six in `src/server/plate-security/`.
+[Set up your API key and registry](/docs/pro/installation), then sync the modules you need. This command installs all five in `src/server/plate-security/`.
 
 ```bash
 npx @platejs/cli@beta sync \
   @plate-business/security-kernel \
   @plate-business/agent-security \
   @plate-business/records-security \
-  @plate-business/vertical-security \
   @plate-business/compliance-pdf \
   @plate-business/security-proof
 ```
@@ -46,7 +44,7 @@ Use `SyncServerOptions.lens` to redact blocks or text for live readers, reviewer
 
 ## Four canary boundaries and `plate verify` CI
 
-The 63 must-fail security canaries check that your policy blocks unauthorized actions. Each test must fail when its guard is missing.
+The 34 must-fail security canaries check that your policy blocks unauthorized actions. Each test must fail when its guard is missing.
 
 | Boundary | What the canaries check |
 | --- | --- |
@@ -55,7 +53,7 @@ The 63 must-fail security canaries check that your policy blocks unauthorized ac
 | Approvals and audit | Reviews apply to the right revision and audit records resist tampering. |
 | Imports and exports | Untrusted files stay isolated and exports omit redacted data. |
 
-[See all 63 canaries](/docs/business/security-proof#complete-63-canary-coverage-table) and the limits of each check.
+[See all 34 canaries](/docs/business/security-proof#complete-34-canary-coverage-table) and the limits of each check.
 
 ## `plate verify` CI and GitHub Action
 

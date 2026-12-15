@@ -289,7 +289,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       },
       {
         availability: 'available',
-        label: `${BUSINESS_MODULE_COUNT} composable @plate-business/* TypeScript modules: security-kernel (Core), agent-security, records-security, vertical-security, compliance-pdf, and security-proof`,
+        label: `${BUSINESS_MODULE_COUNT} composable @plate-business/* TypeScript modules: security-kernel (Core), agent-security, records-security, compliance-pdf, and security-proof`,
       },
       {
         availability: 'available',

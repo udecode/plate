@@ -5,7 +5,7 @@ description: Run the core composable Plate Business security kernel for wire red
 
 <BusinessModuleInfo name="security-kernel" />
 
-`@plate-business/security-kernel` is the Core pack of Plate Business (~0.9 MB raw TypeScript source, zero third-party npm dependencies on core sync Workers), installed into `src/server/plate-security/security-kernel/`. Instantiate `createPlateSecurity(policy, ...extensions)` once and compose optional extension packs (`@plate-business/agent-security`, `@plate-business/records-security`, and `@plate-business/vertical-security`) only for the features your app runs. **Plate Space** and **Paper** vendor Core alone.
+`@plate-business/security-kernel` is the Core pack of Plate Business (~0.9 MB raw TypeScript source, zero third-party npm dependencies on core sync Workers), installed into `src/server/plate-security/security-kernel/`. Instantiate `createPlateSecurity(policy, ...extensions)` once and compose optional extension packs (`@plate-business/agent-security` and `@plate-business/records-security`) only for the features your app runs. **Plate Space** and **Paper** vendor Core alone.
 
 ## Included Core modules
 
@@ -14,6 +14,7 @@ description: Run the core composable Plate Business security kernel for wire red
 | `redaction`, `scoped-lens`, `raster-redaction` | Wire-level `projectRead` and single-room `lens` partial-tree and sub-block text masking for live `read`, `suggest`, and `edit` WebSocket peers, grant-transition token fencing, presence coordinate masking, write confinement, and pure-TypeScript PNG pixel burning with metadata chunk stripping. |
 | `doc-share`, `comments` | Role-scoped share link ACLs, suggest-only Commenter admission fencing, active peer eviction on link revocation, server-enforced export blocks, zero-oracle Named Version History, redacted comment quote filtering, and internal ethical walls. |
 | `approvals` | Revision-pinned approvals with single-use signed receipts, signed `.docx`/change-request comparison receipts, separation of duties, and lock/unlock authority checks on `SyncServerOptions.onAdmit`. |
+| `governance`, `e2ee-blobs` | Ethical-wall matter isolation plugged into Core redaction, locked clauses and revision-pinned section signoff, E2EE opacity and key-epoch rollback checks, and tenant blob ACLs with upload quarantine and legal-hold GC protection. |
 | `workspace-query` | Per-viewer and per-tenant FTS5/JSON1 query ACLs with signed epoch-pinned cursors and `k`-anonymity guards. |
 | `export-clean` | Separate import entrypoint (`security-kernel/export-clean`) for audited Markdown, HTML, and DOCX exports without pulling serializer dependencies into core sync Workers. |
 | `audit-evidence`, `profile-check` | Unified zero-PII `kernel.queryAuditLog(...)` filtering across settled commits, refused attempts, and exports; `kernel.exportAuditEvidence({ format: 'json' \| 'csv' })` with per-room SHA-256 chain verification, OWASP-formula-neutralized CSV, and signed Ed25519/HMAC receipts (`verifyAuditEvidence`); plus Core-only `assertSecurityProfileReady(kernel.profile)` and `describeSecurityProfile(kernel.profile)` checks without installing `security-proof`. |
@@ -56,7 +57,6 @@ Omit `withAgentSecurity(...)` (and any other extension arguments) when running C
 
 - [Agent Security (`@plate-business/agent-security`)](/docs/business/agent-security): `withAgentSecurity(policy)` for agent starter, workspace artifacts, composer, context chips, memory, automations, deep research, live blocks, and MCP Apps.
 - [Records Security (`@plate-business/records-security`)](/docs/business/records-security): `withRecordsSecurity(policy)` for records field ACLs, relations, portals, row automations, table I/O, enrichment firewall, and supertag schemas.
-- [Vertical Security (`@plate-business/vertical-security`)](/docs/business/vertical-security): `withVerticalSecurity(policy)` for governance and guardrails, legal playbooks/procedures/templates, workspace sync and blobs, vaults/GitSync/E2EE recovery, publishing (`docs-feed`/`print-chrome`/`deck`/`citations`/`emailpress`/`format-transfer`), voice and audio, boards and smart chips, migration, and graph/AI-block/Ink-Loop ACLs.
 
 ## Private reference included
 

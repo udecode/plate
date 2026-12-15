@@ -54,7 +54,7 @@ const VISUAL_COPY = {
       checks: {
         'AI-LOCKED-BLOCK-BYPASS': '智能体写入锁定区块',
         'RECORDS-CSV-INJECTION': '导出单元格中的 =HYPERLINK()',
-        'SYNC-APPROVAL-TOCTOU-BYPASS': '编辑后复用旧审批',
+        'SYNC-FORGED-WRITE': '只读客户端伪造同步写入',
         'SYNC-READ-CANARY-LEAK': '受限条款进入同步帧',
       },
       blocked: '已拦截',
@@ -115,7 +115,7 @@ const VISUAL_COPY = {
       checks: {
         'AI-LOCKED-BLOCK-BYPASS': 'Agent writes to a locked block',
         'RECORDS-CSV-INJECTION': '=HYPERLINK() in an exported cell',
-        'SYNC-APPROVAL-TOCTOU-BYPASS': 'Approval reused after an edit',
+        'SYNC-FORGED-WRITE': 'Read-only client forges a sync write',
         'SYNC-READ-CANARY-LEAK': 'Restricted clause in a sync frame',
       },
       blocked: 'blocked',
@@ -133,7 +133,7 @@ const VISUAL_COPY = {
 const VERIFY_CHECK_IDS = [
   'SYNC-READ-CANARY-LEAK',
   'AI-LOCKED-BLOCK-BYPASS',
-  'SYNC-APPROVAL-TOCTOU-BYPASS',
+  'SYNC-FORGED-WRITE',
   'RECORDS-CSV-INJECTION',
 ] as const;
 
@@ -284,7 +284,7 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
 
       <ul className="flex-1 px-3 py-2">
         {VERIFY_CHECK_IDS.map((id) => {
-          const leaked = regression && id === 'SYNC-APPROVAL-TOCTOU-BYPASS';
+          const leaked = regression && id === 'SYNC-FORGED-WRITE';
 
           return (
             <li

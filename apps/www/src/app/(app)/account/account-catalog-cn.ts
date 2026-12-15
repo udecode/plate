@@ -188,15 +188,9 @@ export const BUSINESS_MODULE_COPY_CN: Readonly<
     title: '安全内核（核心）',
   },
   'security-proof': {
-    description: `覆盖全部 4 个可组合安全包与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 26 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
+    description: `覆盖全部 3 个可组合安全包与合规 PDF 的 ${BUSINESS_CANARY_COUNT} 项自动化安全防泄漏测试套件，以及接入 15 个 plate verify CI 套件的 PlateSecurityProfile 校验器。`,
     infra: '本地运行器或 GitHub Actions / CI',
     title: `安全验证包（${BUSINESS_CANARY_COUNT} 项金丝雀）`,
-  },
-  'vertical-security': {
-    description:
-      '基于核心内核的可组合 withVerticalSecurity(policy) 扩展，覆盖治理、合规护栏、条款手册、流程、模板、工作区同步与文件、Markdown 知识库、GitSync、E2EE 恢复、docs-feed、print-chrome、幻灯片、文档音频、引文、EmailPress、风格迁移、白板、智能卡片、语音合规、工作区迁移、同步组件、来源、标签页、按页 AI 授权、AI 区块与 Ink-Loop。',
-    infra: '自托管 Cloudflare Workers / Node.js / VPC 同步服务器',
-    title: '垂直场景安全包',
   },
 };
 
@@ -222,48 +216,23 @@ export const BUSINESS_CANARY_TITLES_CN: Readonly<
     '智能体记忆防投毒、项目与租户隔离、无痕模式零持久化与 GDPR 遗忘签名回执',
   'agent-starter-trust-boundary': '智能体入门套件租户、人工确认与交接边界',
   'agent-workspace-trust-kernel': '智能体工作区信任内核与托管策略',
-  'ai-block-prompt-injection-and-cloudsafe-egress':
-    'AI Block 提示词注入防护、隐私出站拦截、受众隔离与签名回执',
   'artifact-ux-share-remix-security':
     '产物设计令牌锁、零泄露分享/二创分支与签名分叉回执',
-  'authorized-sources-backlinks': '授权来源与反向链接隔离',
-  'board-overlay-isolation': '白板叠层隔离与画框锁定',
-  'citation-corpus-grounding': '引文语料溯源与伦理隔离墙',
   'comment-governance': '评论治理与脱敏过滤',
   'compliance-pdf': '零网络合规 PDF 导出',
   'context-chips-command-bar': '上下文标签与命令栏权限范围',
-  'deck-redaction': '幻灯片演示文稿脱敏',
   'deep-research-egress-firewall':
     '深度研究出站防火墙：域名白名单、逐跳 SSRF/DNS 防护、机密污点 DLP、引用核验与签名审计',
-  'doc-audio-redaction-cache-cloudsafe-and-receipt':
-    '文档音频 TTS 前脱敏、标签页 ACL 投影、缓存实时重投影与签名回执',
   'doc-share-commenter-fence-link-expiry-and-export-gate':
     '角色权限分享链接、批注者仅建议围栏、链接撤销踢出、服务端禁止导出与零泄露版本/对比 ACL',
-  'document-tabs-acl': '文档标签页 ACL 隔离',
-  'e2ee-recovery-escrow-revocation-and-opacity':
-    '主权 E2EE 受托人托管、职责分离设备吊销、加密归档零明文与签名回执',
-  'emailpress-paywall-and-broadcast-isolation': 'EmailPress 付费墙与群发隔离',
   'enrichment-firewall-and-linked-view-redaction':
     'AI 自动填充列级权限范围、费用上限与脱敏关联视图',
-  'formal-approvals-governance': '正式审批与签名回执',
-  'format-transfer-canary-bleed-and-org-block-lock':
-    '仅结构样式蓝图隔离、示例金丝雀防泄漏防火墙、组织构建块与下拉预设职责分离锁、状态标签准入围栏与签名 WORM 回执',
-  'gitsync-premerge-security': 'Git/MDX 合并前安全门禁',
-  'guardrail-enforcement': '合规护栏实时拦截',
   'immutable-audit-chain': '不可篡改 WORM 审计链',
-  'ink-loop-review-gate': 'Ink-Loop 手写审阅门禁',
   'live-blocks-security': 'Live Blocks 准入、脱敏投影与回执',
-  'markdown-vault-cloudsafe-and-authority-lock':
-    'Markdown 知识库 CloudSafe 隐私闸门、目录权威锁与嵌入 ACL',
   'mcp-apps-security':
     'MCP Apps 组织不放松 CSP、ui:// 固定、可见性防火墙、外链守卫、Spotlighting 与签名回执',
   'multi-agent-room': '多智能体协作房间隔离',
   'mutation-budgets': '智能体修改额度限制',
-  'playbook-ethical-wall-and-clause-lock': '条款手册锁定与伦理隔离墙',
-  'press-redaction': '发布文档与 /llms.txt 脱敏',
-  'print-chrome-classification-watermark-and-line-seal':
-    '打印排版密级防剥离、锁定法律行号、服务端查看者水印与签名回执',
-  'procedure-enforcement': '流程步骤强制执行',
   'raster-image-region-redaction': '字节级光栅图像区域脱敏',
   'records-aggregate-oracle': '聚合查询小分桶防推断抑制',
   'records-field-acl': '记录字段级 ACL',
@@ -274,29 +243,12 @@ export const BUSINESS_CANARY_TITLES_CN: Readonly<
     '单房间实时建议/编辑线上级部分树与子块脱敏、光标屏蔽与签名回执',
   'section-tab-redaction': '章节与标签页在线脱敏',
   'signed-comparison-receipts': '签名对比回执',
-  'smart-chips-oauth-isolation': '实时智能卡片 OAuth 隔离',
-  'smart-chips-writeback-acl-and-pinning':
-    '智能卡片写回 ACL、Salesforce 域名固定与签名 WORM 审计回执',
-  'synced-component-acl-and-quorum': '多根同步组件 ACL 与法定人数',
   'table-io-quarantine-and-redacted-xlsx': '隔离表格导入与脱敏 XLSX 导出',
   'table-portals-row-owner-acl': '按角色隔离的数据库门户与行所有者 ACL',
-  'template-firewall-signing': '锁定模板防火墙与顺序签署',
   'typst-pdf-real-compilation': '真实 Typst PDF/A 编译与 XMP/Info 元数据校验',
-  'voice-compliance-consent-pii-and-zero-audio':
-    '语音合规双端同意门禁、出站前 PII/发言人脱敏、零音频留存销毁与 WORM 溯源回执',
   'wire-redaction': '同步帧线上级读取脱敏',
-  'workspace-ai-agent-access-grant-and-scheduled-non-escalation':
-    '工作区 AI 按页授权、定时任务防提权、零泄露上下文防火墙与签名回执',
-  'workspace-blobs-acl-quarantine-and-worm-gc':
-    '工作区文件 ACL、上传隔离与审计安全清理',
-  'workspace-branch-inbox-and-refactor-locks':
-    '工作区分支审阅收件箱、重构锁与零存在性泄露跨文档评论',
-  'workspace-migration-quarantine-dlp-and-cloudsafe':
-    '工作区迁移 ZIP/XXE/SSRF/CSV 隔离、DLP 自动隐私标记与签名回执',
   'workspace-query-fts-acl-and-cursor-isolation':
     '工作区查询 FTS5/JSON1 权限控制、签名游标隔离与零泄露聚合',
   'workspace-schemas-lock-redaction-and-formula-sandbox':
     '工作区超级标签模式锁、按角色隔离字段脱敏、公式沙箱与签名 WORM 回执',
-  'workspace-shape-and-e2ee-key-epoch':
-    '工作区 Shape ACL、智能体分支写入集与本地 E2EE 密钥代际隔离',
 };

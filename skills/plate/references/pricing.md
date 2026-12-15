@@ -34,16 +34,15 @@ Flat rate per legal entity (unlimited devs and own apps; no monthly plan; perpet
 
 ### Business ($4,990/yr annual, $416/mo equiv, excl. VAT)
 
-Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate; engineering tooling only) via 6 composable copy-owned `@plate-business/*` modules, the `plate-security-hardening` skill, and `plate verify` CI with 63 deterministic must-fail security canaries.
+Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate; engineering tooling only) via 5 composable copy-owned `@plate-business/*` modules, the `plate-security-hardening` skill, and `plate verify` CI with 34 deterministic must-fail security canaries.
 
 | Module | What it covers |
 | --- | --- |
 | **`@plate-business/security-kernel`** | Core (~0.9 MB source; zero third-party sync deps): `createPlateSecurity(policy, ...extensions)` covering wire/scoped-lens/raster redaction, `doc-share`, comments, approvals, `workspace-query`, signed audit evidence & Core readiness, SIEM sinks (JSONL/Datadog/Splunk/OCSF), IPv4/IPv6 CIDR allowlists, `export-clean`, and shared `stores`/`ssrf`/`webhooks` helpers. Space and Paper vendor Core alone. |
 | **`@plate-business/agent-security`** | `withAgentSecurity(policy)` covering agent starter & topology, artifact workspace, composer, context chips, memory & automations, deep research, live blocks, and MCP Apps. Plate Agent vendors Core plus Agent. |
 | **`@plate-business/records-security`** | `withRecordsSecurity(policy)` covering records field ACLs, relational rollups, portals, Row Owners, row automations, quarantined CSV/XLSX table I/O, AI Autofill enrichment firewall, and workspace supertag schemas. |
-| **`@plate-business/vertical-security`** | `withVerticalSecurity(policy)` covering governance & guardrails, legal playbooks/procedures/templates, workspace sync/blobs and vaults/GitSync/E2EE recovery, publishing (`docs-feed`/`print-chrome`/`deck`/`citations`/`emailpress`/`format-transfer`), doc audio & voice compliance, boards & smart chips, migration, and graph/AI-block/Ink-Loop ACLs. |
 | **`@plate-business/compliance-pdf`** | Zero-network Compliance PDF worker (irreversible redaction, offline Chromium/Typst PDF/A-2b, forensic watermarks, metadata scrub, signed SHA-256 attestation; depends on Core only). |
-| **`@plate-business/security-proof`** | All 63 deterministic must-fail security canaries across all 4 security packs and Compliance PDF, paired with PR-blocking `plate verify` SARIF suites (26 suites). |
+| **`@plate-business/security-proof`** | All 34 deterministic must-fail security canaries across all 3 security packs and Compliance PDF, paired with PR-blocking `plate verify` SARIF suites (15 suites). |
 
 ### Enterprise / OEM & Founding Plus
 
