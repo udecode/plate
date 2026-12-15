@@ -1,5 +1,12 @@
 # platejs
 
+## 54.0.0-beta.80
+
+### Patch Changes
+
+- [`5a06339`](https://github.com/udecode/plate/commit/5a063396de1d6e3affe1103311d400b27b4ebd4e) by [@zbeyens](https://github.com/zbeyens) –
+  - Add `createWorkspaceTransclusionHost`, `SyncedRootCache`, `SyncedRootSaveTracker`, `resolveSyncedRootReconciliation`, and `useWorkspaceTransclusionHost` to `platejs/workspace` and `platejs/workspace/react` for immediate single-tab SPA synced-block cache rehydration and multi-tab transclusion host coordination.
+
 ## 54.0.0-beta.79
 
 ### Patch Changes

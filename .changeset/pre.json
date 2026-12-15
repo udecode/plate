@@ -1079,6 +1079,7 @@
     "workspace-share-qr-search-controllers",
     "workspace-sidebar-flat-tree-controller",
     "workspace-sidebar-tree-and-sheet-controller",
+    "workspace-transclusion-host",
     "workspace-transclusion-identity-plate",
     "workspace-transclusion-identity-plite",
     "workspace-transclusion-plate",
