@@ -7,6 +7,7 @@ import {
   type Path,
   pathIsAncestor,
   pathStartsWith,
+  SyncPolicyPort,
 } from '../../core';
 
 export interface LockRefusalEvent {
@@ -52,7 +53,7 @@ export function createLockCapability(options?: {
   readonly initialLockedRoots?: readonly string[];
 }): CapabilitySlot<LockState, LockController> {
   return {
-    createSessionState: () => {
+    createSessionState: (host) => {
       const initialEntries: LockedPathEntry[] = (
         options?.initialLockedPaths ?? []
       ).map((p) => ({ path: p.slice() }));
@@ -123,6 +124,12 @@ export function createLockCapability(options?: {
       return {
         api,
         beforeCommit: (draft) => {
+          if (
+            draft.meta.origin === 'sync:remote' &&
+            host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true
+          ) {
+            return { allow: true };
+          }
           if (
             state.lockedEntries.length === 0 &&
             state.lockedRoots.size === 0
@@ -271,10 +278,13 @@ export function createLockCapability(options?: {
         onCommit: (commit) => {
           if (state.lockedEntries.length === 0) return;
           for (const step of commit.steps) {
-            for (const entry of state.lockedEntries) {
+            for (let i = state.lockedEntries.length - 1; i >= 0; i -= 1) {
+              const entry = state.lockedEntries[i];
               if (entry.path.length === 0) continue;
               const mapped = mapPath(entry.path, step, entry.root);
-              if (mapped !== null) {
+              if (mapped === null) {
+                state.lockedEntries.splice(i, 1);
+              } else {
                 entry.path = mapped;
               }
             }

@@ -1,4 +1,4 @@
-import type { WireEnvelopeV4 } from '../protocol';
+import type { WireEnvelopeV4 } from '../wire';
 
 export interface MeshPeer {
   readonly id: string;

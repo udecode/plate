@@ -1,6 +1,6 @@
 import type { DocumentValue } from '../../core';
-import type { WireEnvelopeV4 } from '../protocol';
 import { SyncServerRoom } from '../server';
+import type { WireEnvelopeV4 } from '../wire';
 
 const SAFE_SQL_IDENT_RE =
   /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?$/;
@@ -17,20 +17,23 @@ export interface PostgresSnapshotRecord {
   readonly value: DocumentValue;
 }
 
+const DEFAULT_DEDUP_LOOKBACK = 1000;
+
 /**
  * DOM-free & React-free Postgres step-log and snapshot persistence adapter.
- * Supports crash-safe recovery by combining the latest durable snapshot with
- * all WAL envelopes whose revision exceeds the snapshot revision.
+ * Enforces monotonic snapshot upserts and transactional snapshot + WAL tail recovery.
  */
 export class PostgresSyncLogStore {
   private readonly db: PostgresQueryExecutor;
+  private readonly dedupLookback: number;
   private readonly snapshotTable: string;
   private readonly table: string;
 
   constructor(
     db: PostgresQueryExecutor,
     table = 'editor_sync_envelopes',
-    snapshotTable = 'editor_sync_snapshots'
+    snapshotTable = 'editor_sync_snapshots',
+    dedupLookback = DEFAULT_DEDUP_LOOKBACK
   ) {
     if (!SAFE_SQL_IDENT_RE.test(table)) {
       throw new Error(`Invalid Postgres table identifier "${table}"`);
@@ -43,6 +46,7 @@ export class PostgresSyncLogStore {
     this.db = db;
     this.table = table;
     this.snapshotTable = snapshotTable;
+    this.dedupLookback = Math.max(0, Math.floor(dedupLookback));
   }
 
   async append(roomId: string, envelope: WireEnvelopeV4): Promise<void> {
@@ -76,8 +80,13 @@ export class PostgresSyncLogStore {
     roomId: string,
     snapshot: PostgresSnapshotRecord
   ): Promise<void> {
+    if (!Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) {
+      throw new Error(
+        `Invalid snapshot revision "${String(snapshot.revision)}"`
+      );
+    }
     await this.db.query(
-      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot`,
+      `INSERT INTO ${this.snapshotTable} (room_id, revision, snapshot) VALUES ($1, $2, $3) ON CONFLICT (room_id) DO UPDATE SET revision = EXCLUDED.revision, snapshot = EXCLUDED.snapshot WHERE ${this.snapshotTable}.revision <= EXCLUDED.revision`,
       [roomId, snapshot.revision, JSON.stringify(snapshot.value)]
     );
   }
@@ -103,21 +112,43 @@ export class PostgresSyncLogStore {
   }
 
   /**
-   * Reconstructs a SyncServerRoom from durable snapshot + full log (replaying
-   * any WAL tail envelopes admitted after the last snapshot checkpoint and
-   * restoring deduplication history for all persisted envelopes).
+   * Reconstructs a SyncServerRoom transactionally from the latest snapshot plus
+   * its bounded dedup window and WAL tail (never scanning unbounded history).
    */
   async recoverRoom(
     roomId: string,
     fallback: DocumentValue
   ): Promise<SyncServerRoom> {
-    const [snap, log] = await Promise.all([
-      this.loadSnapshot(roomId),
-      this.listSince(roomId, 0),
-    ]);
-    return new SyncServerRoom(snap ? snap.value : fallback, {
-      initialLog: log,
-      initialRevision: snap ? snap.revision : 0,
-    });
+    let inTx = false;
+    try {
+      await this.db.query('BEGIN');
+      inTx = true;
+    } catch {
+      inTx = false;
+    }
+
+    try {
+      const snap = await this.loadSnapshot(roomId);
+      const snapRev = snap ? snap.revision : 0;
+      const sinceRev = Math.max(0, snapRev - this.dedupLookback);
+      const log = await this.listSince(roomId, sinceRev);
+      if (inTx) {
+        await this.db.query('COMMIT');
+        inTx = false;
+      }
+      return new SyncServerRoom(snap ? snap.value : fallback, {
+        initialLog: log,
+        initialRevision: snapRev,
+      });
+    } catch (error) {
+      if (inTx) {
+        try {
+          await this.db.query('ROLLBACK');
+        } catch {
+          // Ignore rollback failure on already-aborted connection
+        }
+      }
+      throw error;
+    }
   }
 }

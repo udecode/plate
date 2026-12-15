@@ -1,32 +1,10 @@
 import { cloneValue, type DocumentValue } from '../../core';
 import type { PersistedClientSyncState } from '../index';
-import type { WireEnvelopeV4 } from '../protocol';
+import type { WireEnvelopeV4 } from '../wire';
 
-export {
-  buildRatchetTreeUpdate,
-  type CausalAuthorityResolution,
-  computeMembersHash,
-  decryptAeadPayload,
-  deriveX25519KeyPairFromSecret,
-  type E2eeMemberRole,
-  encryptAeadPayload,
-  type EpochMembershipOp,
-  fromBase64Url,
-  type RatchetConflictResolution,
-  type RatchetEpochLike,
-  type RatchetEpochMember,
-  type RatchetInternalNode,
-  type RatchetMemberInput,
-  type RatchetPathCiphertext,
-  type RatchetPathEntry,
-  type RatchetTreeUpdatePayload,
-  type ReconstructedRatchetTree,
-  resolveCausalAuthorityDag,
-  sortMembershipOps,
-  toBase64Url,
-  unwrapRatchetEpochKey,
-  verifyAndApplyRatchetTreeUpdate,
-} from './causal-e2ee';
+export * from './authority-dag';
+export * from './crypto';
+export * from './ratchet-tree';
 
 export interface LocalSyncChannel {
   readonly close: () => void;

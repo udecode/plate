@@ -1,16 +1,30 @@
 import type { Descendant, ElementNode, Path, TextNode } from './types';
 import { isElementNode, isTextNode } from './types';
 
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+export const UNSAFE_OBJECT_KEYS: ReadonlySet<string> = new Set([
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+  '__proto__',
+  'constructor',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  'prototype',
+  'toLocaleString',
+  'toString',
+  'valueOf',
+]);
 
 /** Returns true when a key is safe to assign on a plain object. */
 export function isSafeObjectKey(key: string): boolean {
-  return !FORBIDDEN_KEYS.has(key);
+  return !UNSAFE_OBJECT_KEYS.has(key);
 }
 
 /** Throws when a dynamic object key is a prototype pollution vector. */
 export function assertSafeObjectKey(key: string, label = 'key'): void {
-  if (FORBIDDEN_KEYS.has(key)) {
+  if (UNSAFE_OBJECT_KEYS.has(key)) {
     throw new Error(`Unsafe ${label} "${key}" is forbidden`);
   }
 }
@@ -147,7 +161,10 @@ function cloneInternal<T>(value: T, seen: WeakMap<object, unknown>): T {
     : {};
   seen.set(obj, dst);
   for (const key of Object.keys(src)) {
-    if (!isSafeObjectKey(key)) continue;
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      continue;
+    }
+    if (!isNullProto && !isSafeObjectKey(key)) continue;
     dst[key] = cloneInternal(src[key], seen);
   }
   return dst as T;

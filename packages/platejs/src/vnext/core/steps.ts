@@ -10,6 +10,7 @@ import {
 import {
   assertSafeObjectKey,
   cloneValue,
+  createNullProtoRecord,
   getNodeAt,
   isSafeObjectKey,
   pathEquals,
@@ -844,7 +845,7 @@ export function applyStep(
         ...node,
         children: node.children.slice(0, step.position),
       };
-      const rightProps = cloneValue(step.props);
+      const rightProps = step.props ? cloneValue(step.props) : {};
       const rightType =
         typeof rightProps.type === 'string' ? rightProps.type : node.type;
       const right: ElementNode = {
@@ -937,10 +938,23 @@ export function applyStep(
     }
 
     case 'rootOp': {
-      assertSafeObjectKey(step.root, 'root name');
-      const nextRoots: Record<string, readonly Descendant[]> = {
-        ...value.roots,
-      };
+      if (step.op === 'delete') {
+        if (
+          step.root === '__proto__' ||
+          step.root === 'constructor' ||
+          step.root === 'prototype'
+        ) {
+          throw new Error(`Unsafe root name "${step.root}" is forbidden`);
+        }
+      } else {
+        assertSafeObjectKey(step.root, 'root name');
+      }
+      const nextRoots = createNullProtoRecord<readonly Descendant[]>();
+      if (value.roots) {
+        for (const k of Object.keys(value.roots)) {
+          if (Object.hasOwn(value.roots, k)) nextRoots[k] = value.roots[k];
+        }
+      }
       const prevRoot =
         value.roots && Object.hasOwn(value.roots, step.root)
           ? value.roots[step.root]
@@ -972,25 +986,35 @@ export function applyStep(
     case 'recordOp': {
       assertSafeObjectKey(step.collection, 'record collection');
       assertSafeObjectKey(step.id, 'record id');
-      const prevCols = value.records ?? {};
-      const existingCol = Object.hasOwn(prevCols, step.collection)
-        ? prevCols[step.collection]
-        : undefined;
+      const prevCols = value.records;
+      const existingCol =
+        prevCols && Object.hasOwn(prevCols, step.collection)
+          ? prevCols[step.collection]
+          : undefined;
       if (
         step.next === undefined &&
         (!existingCol || !Object.hasOwn(existingCol, step.id))
       ) {
         return value;
       }
-      const nextCol: Record<string, unknown> = { ...existingCol };
+      const nextCol = createNullProtoRecord<unknown>();
+      if (existingCol) {
+        for (const k of Object.keys(existingCol)) {
+          if (Object.hasOwn(existingCol, k)) nextCol[k] = existingCol[k];
+        }
+      }
       if (step.next === undefined) {
         delete nextCol[step.id];
       } else {
         nextCol[step.id] = cloneValue(step.next);
       }
-      const nextRecords: Record<string, Readonly<Record<string, unknown>>> = {
-        ...prevCols,
-      };
+      const nextRecords =
+        createNullProtoRecord<Readonly<Record<string, unknown>>>();
+      if (prevCols) {
+        for (const k of Object.keys(prevCols)) {
+          if (Object.hasOwn(prevCols, k)) nextRecords[k] = prevCols[k];
+        }
+      }
       if (Object.keys(nextCol).length === 0) {
         delete nextRecords[step.collection];
       } else {

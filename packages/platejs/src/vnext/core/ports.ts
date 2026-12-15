@@ -90,6 +90,7 @@ export interface AuthoredPolicyPortApi {
 /** API surface registered under SyncPolicyPort. */
 export interface SyncPolicyPortApi {
   readonly getRevision: () => number;
+  readonly isApplyingTrustedRemote?: () => boolean;
   readonly isReadOnly: () => boolean;
 }
 

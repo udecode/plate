@@ -1,0 +1,569 @@
+import {
+  invertStep,
+  pathEquals,
+  pathIsAncestor,
+  type Step,
+  transformTextSplice,
+} from '../core';
+import {
+  lastIdx,
+  moveTargetInS,
+  parentOf,
+  transformChildrenSplice,
+  transformMoveAgainstJoin,
+  transformMoveAgainstSplit,
+  transformMoveOverMove,
+  transformSingleStepOverRemote,
+  transformSpliceChildrenAgainstJoin,
+  transformSpliceChildrenAgainstMove,
+  transformSpliceChildrenAgainstSplit,
+  transformSplitOverSplit,
+} from './ot-structural';
+
+export { transformChildrenSplice };
+
+function mergePropMaps(
+  aPrev: Readonly<Record<string, unknown>>,
+  aNext: Readonly<Record<string, unknown>>,
+  bPrev: Readonly<Record<string, unknown>>,
+  bNext: Readonly<Record<string, unknown>>,
+  aWinsTie: boolean
+): {
+  readonly aNextOut: Record<string, unknown>;
+  readonly aPrevOut: Record<string, unknown>;
+  readonly bNextOut: Record<string, unknown>;
+  readonly bPrevOut: Record<string, unknown>;
+} {
+  const aNextOut: Record<string, unknown> = {};
+  const aPrevOut: Record<string, unknown> = {};
+  const bNextOut: Record<string, unknown> = {};
+  const bPrevOut: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(aNext), ...Object.keys(bNext)]);
+  for (const k of keys) {
+    const inA = Object.hasOwn(aNext, k);
+    const inB = Object.hasOwn(bNext, k);
+    if (inA && inB) {
+      if (aWinsTie) {
+        aPrevOut[k] = bNext[k];
+        aNextOut[k] = aNext[k];
+      } else {
+        bPrevOut[k] = aNext[k];
+        bNextOut[k] = bNext[k];
+      }
+    } else if (inA) {
+      aPrevOut[k] = aPrev[k];
+      aNextOut[k] = aNext[k];
+    } else if (inB) {
+      bPrevOut[k] = bPrev[k];
+      bNextOut[k] = bNext[k];
+    }
+  }
+  return { aNextOut, aPrevOut, bNextOut, bPrevOut };
+}
+
+function transformJoinOverJoin(
+  a: Extract<Step, { kind: 'joinNodes' }>,
+  b: Extract<Step, { kind: 'joinNodes' }>,
+  aWinsTie: boolean
+): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  if (a.root !== b.root) return { aPrime: [a], bPrime: [b] };
+  if (pathEquals(a.path, b.path)) return { aPrime: [], bPrime: [] };
+
+  const aParent = parentOf(a.path);
+  const aIdx = lastIdx(a.path);
+  const aPrev = [...aParent, aIdx - 1];
+  const bParent = parentOf(b.path);
+  const bIdx = lastIdx(b.path);
+  const bPrev = [...bParent, bIdx - 1];
+
+  // Adjacent sibling joins: [k] into [k-1] and [k+1] into [k]
+  if (pathEquals(aParent, bParent)) {
+    if (bIdx === aIdx + 1) {
+      return {
+        aPrime: [a],
+        bPrime: [{ ...b, path: a.path, position: b.position + a.position }],
+      };
+    }
+    if (aIdx === bIdx + 1) {
+      return {
+        aPrime: [{ ...a, path: b.path, position: a.position + b.position }],
+        bPrime: [b],
+      };
+    }
+  }
+
+  // Child join inside another join's prevPath or right path
+  if (pathIsAncestor(bPrev, a.path)) {
+    const isDirect = a.path.length === bPrev.length + 1;
+    return {
+      aPrime: [a],
+      bPrime: [isDirect ? { ...b, position: Math.max(0, b.position - 1) } : b],
+    };
+  }
+  if (pathIsAncestor(aPrev, b.path)) {
+    const isDirect = b.path.length === aPrev.length + 1;
+    return {
+      aPrime: [isDirect ? { ...a, position: Math.max(0, a.position - 1) } : a],
+      bPrime: [b],
+    };
+  }
+  if (pathIsAncestor(b.path, a.path) || pathIsAncestor(a.path, b.path)) {
+    return {
+      aPrime: transformSingleStepOverRemote(a, b),
+      bPrime: transformSingleStepOverRemote(b, a),
+    };
+  }
+
+  // Fallback for any overlapping structural edge
+  if (pathEquals(a.path, bPrev) || pathEquals(b.path, aPrev)) {
+    return aWinsTie
+      ? { aPrime: [invertStep(b), a], bPrime: [] }
+      : { aPrime: [], bPrime: [invertStep(a), b] };
+  }
+
+  return {
+    aPrime: transformSingleStepOverRemote(a, b),
+    bPrime: transformSingleStepOverRemote(b, a),
+  };
+}
+
+function transformJoinOverSplit(
+  join: Extract<Step, { kind: 'joinNodes' }>,
+  split: Extract<Step, { kind: 'splitNode' }>,
+  joinWinsTie: boolean
+): { readonly joinPrime: Step[]; readonly splitPrime: Step[] } {
+  if (join.root !== split.root) {
+    return { joinPrime: [join], splitPrime: [split] };
+  }
+  const joinParent = parentOf(join.path);
+  const joinIdx = lastIdx(join.path);
+  const prevPath = [...joinParent, joinIdx - 1];
+
+  // Same node or splitting the surviving left sibling -> invert/tiebreak cleanly
+  if (pathEquals(split.path, join.path) || pathEquals(split.path, prevPath)) {
+    return joinWinsTie
+      ? { joinPrime: [invertStep(split), join], splitPrime: [] }
+      : { joinPrime: [], splitPrime: [invertStep(join), split] };
+  }
+
+  // Split inside join's left sibling (prevPath)
+  if (pathIsAncestor(prevPath, split.path)) {
+    const isDirect = split.path.length === prevPath.length + 1;
+    return {
+      joinPrime: [isDirect ? { ...join, position: join.position + 1 } : join],
+      splitPrime: [split],
+    };
+  }
+  // Split inside join's right sibling (join.path)
+  if (pathIsAncestor(join.path, split.path)) {
+    return {
+      joinPrime: [join],
+      splitPrime: transformSingleStepOverRemote(split, join),
+    };
+  }
+  // Join inside split.path
+  if (pathIsAncestor(split.path, join.path)) {
+    const isDirect = join.path.length === split.path.length + 1;
+    const childIdx = join.path[split.path.length];
+    if (isDirect) {
+      // Join straddles split boundary (prev = split.position - 1, right = split.position)
+      if (childIdx === split.position) {
+        return joinWinsTie
+          ? { joinPrime: [invertStep(split), join], splitPrime: [] }
+          : { joinPrime: [], splitPrime: [invertStep(join), split] };
+      }
+      if (childIdx < split.position) {
+        return {
+          joinPrime: [join],
+          splitPrime: [{ ...split, position: Math.max(0, split.position - 1) }],
+        };
+      }
+      const splitRight = [...parentOf(split.path), lastIdx(split.path) + 1];
+      return {
+        joinPrime: [
+          { ...join, path: [...splitRight, childIdx - split.position] },
+        ],
+        splitPrime: [split],
+      };
+    }
+    return {
+      joinPrime: transformSingleStepOverRemote(join, split),
+      splitPrime: [split],
+    };
+  }
+
+  return {
+    joinPrime: transformSingleStepOverRemote(join, split),
+    splitPrime: transformSingleStepOverRemote(split, join),
+  };
+}
+
+function transformStepPair(
+  a: Step,
+  b: Step,
+  aWinsTie: boolean
+): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  // 1. spliceText vs spliceText
+  if (
+    a.kind === 'spliceText' &&
+    b.kind === 'spliceText' &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    const aOp = {
+      insert: a.insert,
+      offset: a.offset,
+      remove: a.removed.length,
+    };
+    const bOp = {
+      insert: b.insert,
+      offset: b.offset,
+      remove: b.removed.length,
+    };
+    const aRes = transformTextSplice(aOp, bOp, aWinsTie);
+    const bRes = transformTextSplice(bOp, aOp, !aWinsTie);
+    return {
+      aPrime: aRes.map((t) => {
+        const start = t.removedOffset ?? 0;
+        return {
+          insert: t.insert,
+          kind: 'spliceText' as const,
+          offset: t.offset,
+          path: a.path,
+          removed: a.removed.slice(start, start + t.remove),
+          ...(a.root !== undefined ? { root: a.root } : {}),
+        };
+      }),
+      bPrime: bRes.map((t) => {
+        const start = t.removedOffset ?? 0;
+        return {
+          insert: t.insert,
+          kind: 'spliceText' as const,
+          offset: t.offset,
+          path: b.path,
+          removed: b.removed.slice(start, start + t.remove),
+          ...(b.root !== undefined ? { root: b.root } : {}),
+        };
+      }),
+    };
+  }
+
+  // 2. spliceChildren vs spliceChildren
+  if (
+    a.kind === 'spliceChildren' &&
+    b.kind === 'spliceChildren' &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    return {
+      aPrime: transformChildrenSplice(a, b, aWinsTie),
+      bPrime: transformChildrenSplice(b, a, !aWinsTie),
+    };
+  }
+
+  // 3. spliceChildren vs moveNode
+  if (a.kind === 'spliceChildren' && b.kind === 'moveNode') {
+    const { movePrime, splicePrime } = transformSpliceChildrenAgainstMove(
+      a,
+      b,
+      aWinsTie
+    );
+    return { aPrime: splicePrime, bPrime: movePrime };
+  }
+  if (a.kind === 'moveNode' && b.kind === 'spliceChildren') {
+    const { movePrime, splicePrime } = transformSpliceChildrenAgainstMove(
+      b,
+      a,
+      !aWinsTie
+    );
+    return { aPrime: movePrime, bPrime: splicePrime };
+  }
+
+  // 4. spliceChildren vs splitNode
+  if (a.kind === 'spliceChildren' && b.kind === 'splitNode') {
+    const { splicePrime, splitPrime } = transformSpliceChildrenAgainstSplit(
+      a,
+      b
+    );
+    return { aPrime: splicePrime, bPrime: splitPrime };
+  }
+  if (a.kind === 'splitNode' && b.kind === 'spliceChildren') {
+    const { splicePrime, splitPrime } = transformSpliceChildrenAgainstSplit(
+      b,
+      a
+    );
+    return { aPrime: splitPrime, bPrime: splicePrime };
+  }
+
+  // 5. spliceChildren vs joinNodes
+  if (a.kind === 'spliceChildren' && b.kind === 'joinNodes') {
+    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(a, b);
+    return { aPrime: splicePrime, bPrime: joinPrime };
+  }
+  if (a.kind === 'joinNodes' && b.kind === 'spliceChildren') {
+    const { joinPrime, splicePrime } = transformSpliceChildrenAgainstJoin(b, a);
+    return { aPrime: joinPrime, bPrime: splicePrime };
+  }
+
+  // 6. moveNode vs splitNode
+  if (a.kind === 'moveNode' && b.kind === 'splitNode') {
+    const { movePrime, splitPrime } = transformMoveAgainstSplit(a, b, aWinsTie);
+    return { aPrime: movePrime, bPrime: splitPrime };
+  }
+  if (a.kind === 'splitNode' && b.kind === 'moveNode') {
+    const { movePrime, splitPrime } = transformMoveAgainstSplit(
+      b,
+      a,
+      !aWinsTie
+    );
+    return { aPrime: splitPrime, bPrime: movePrime };
+  }
+
+  // 7. moveNode vs joinNodes
+  if (a.kind === 'moveNode' && b.kind === 'joinNodes') {
+    const { joinPrime, movePrime } = transformMoveAgainstJoin(a, b, aWinsTie);
+    return { aPrime: movePrime, bPrime: joinPrime };
+  }
+  if (a.kind === 'joinNodes' && b.kind === 'moveNode') {
+    const { joinPrime, movePrime } = transformMoveAgainstJoin(b, a, !aWinsTie);
+    return { aPrime: joinPrime, bPrime: movePrime };
+  }
+
+  // 8. splitNode vs splitNode
+  if (a.kind === 'splitNode' && b.kind === 'splitNode') {
+    return transformSplitOverSplit(a, b, aWinsTie);
+  }
+
+  // 9. joinNodes vs joinNodes
+  if (a.kind === 'joinNodes' && b.kind === 'joinNodes') {
+    return transformJoinOverJoin(a, b, aWinsTie);
+  }
+
+  // 10. joinNodes vs splitNode
+  if (a.kind === 'joinNodes' && b.kind === 'splitNode') {
+    const { joinPrime, splitPrime } = transformJoinOverSplit(a, b, aWinsTie);
+    return { aPrime: joinPrime, bPrime: splitPrime };
+  }
+  if (a.kind === 'splitNode' && b.kind === 'joinNodes') {
+    const { joinPrime, splitPrime } = transformJoinOverSplit(b, a, !aWinsTie);
+    return { aPrime: splitPrime, bPrime: joinPrime };
+  }
+
+  // 11. moveNode vs moveNode
+  if (a.kind === 'moveNode' && b.kind === 'moveNode') {
+    if (a.fromRoot === b.fromRoot && pathEquals(a.from, b.from)) {
+      if (a.toRoot === b.toRoot && pathEquals(a.to, b.to)) {
+        return { aPrime: [], bPrime: [] };
+      }
+      return aWinsTie
+        ? {
+            aPrime: [
+              {
+                from: b.to,
+                ...(b.toRoot !== undefined ? { fromRoot: b.toRoot } : {}),
+                kind: 'moveNode',
+                to: a.to,
+                ...(a.toRoot !== undefined ? { toRoot: a.toRoot } : {}),
+              },
+            ],
+            bPrime: [],
+          }
+        : {
+            aPrime: [],
+            bPrime: [
+              {
+                from: a.to,
+                ...(a.toRoot !== undefined ? { fromRoot: a.toRoot } : {}),
+                kind: 'moveNode',
+                to: b.to,
+                ...(b.toRoot !== undefined ? { toRoot: b.toRoot } : {}),
+              },
+            ],
+          };
+    }
+    const aInS = moveTargetInS(a);
+    const bInS = moveTargetInS(b);
+    const aIntoB =
+      a.toRoot === b.fromRoot &&
+      (pathEquals(aInS.parent, b.from) || pathIsAncestor(b.from, aInS.parent));
+    const bIntoA =
+      b.toRoot === a.fromRoot &&
+      (pathEquals(bInS.parent, a.from) || pathIsAncestor(a.from, bInS.parent));
+    if (aIntoB && bIntoA) {
+      return aWinsTie
+        ? { aPrime: [invertStep(b), a], bPrime: [] }
+        : { aPrime: [], bPrime: [invertStep(a), b] };
+    }
+    return {
+      aPrime: transformMoveOverMove(a, b, aWinsTie),
+      bPrime: transformMoveOverMove(b, a, !aWinsTie),
+    };
+  }
+
+  // 12. rootOp vs cross-root moveNode
+  if (a.kind === 'rootOp' && b.kind === 'moveNode') {
+    if (b.fromRoot === a.root && b.toRoot !== a.root) {
+      return { aPrime: [invertStep(b), a], bPrime: [] };
+    }
+    if (b.toRoot === a.root && b.fromRoot !== a.root) {
+      return { aPrime: [invertStep(b), a], bPrime: [] };
+    }
+  }
+  if (
+    a.kind === 'moveNode' &&
+    b.kind === 'rootOp' &&
+    ((a.fromRoot === b.root && a.toRoot !== b.root) ||
+      (a.toRoot === b.root && a.fromRoot !== b.root))
+  ) {
+    return { aPrime: [], bPrime: [invertStep(a), b] };
+  }
+
+  // 13. setLeafMarks / setProps vs joinNodes on absorbed right sibling
+  if (
+    (a.kind === 'setLeafMarks' || a.kind === 'setProps') &&
+    b.kind === 'joinNodes' &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    return {
+      aPrime: [],
+      bPrime: [{ ...b, prevProps: { ...b.prevProps, ...a.next } }],
+    };
+  }
+  if (
+    a.kind === 'joinNodes' &&
+    (b.kind === 'setLeafMarks' || b.kind === 'setProps') &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    return {
+      aPrime: [{ ...a, prevProps: { ...a.prevProps, ...b.next } }],
+      bPrime: [],
+    };
+  }
+
+  // 14. setProps / setLeafMarks / setMeta same-target merges
+  if (
+    a.kind === 'setProps' &&
+    b.kind === 'setProps' &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
+    return {
+      aPrime:
+        Object.keys(m.aNextOut).length > 0
+          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
+          : [],
+      bPrime:
+        Object.keys(m.bNextOut).length > 0
+          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
+          : [],
+    };
+  }
+  if (
+    a.kind === 'setLeafMarks' &&
+    b.kind === 'setLeafMarks' &&
+    a.root === b.root &&
+    pathEquals(a.path, b.path)
+  ) {
+    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
+    return {
+      aPrime:
+        Object.keys(m.aNextOut).length > 0
+          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
+          : [],
+      bPrime:
+        Object.keys(m.bNextOut).length > 0
+          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
+          : [],
+    };
+  }
+  if (a.kind === 'setMeta' && b.kind === 'setMeta') {
+    const m = mergePropMaps(a.prev, a.next, b.prev, b.next, aWinsTie);
+    return {
+      aPrime:
+        Object.keys(m.aNextOut).length > 0
+          ? [{ ...a, next: m.aNextOut, prev: m.aPrevOut }]
+          : [],
+      bPrime:
+        Object.keys(m.bNextOut).length > 0
+          ? [{ ...b, next: m.bNextOut, prev: m.bPrevOut }]
+          : [],
+    };
+  }
+
+  // 15. recordOp & rootOp same-target tie-break
+  if (
+    a.kind === 'recordOp' &&
+    b.kind === 'recordOp' &&
+    a.collection === b.collection &&
+    a.id === b.id
+  ) {
+    return aWinsTie
+      ? { aPrime: [{ ...a, prev: b.next }], bPrime: [] }
+      : { aPrime: [], bPrime: [{ ...b, prev: a.next }] };
+  }
+  if (a.kind === 'rootOp' && b.kind === 'rootOp' && a.root === b.root) {
+    return aWinsTie ? { aPrime: [a], bPrime: [] } : { aPrime: [], bPrime: [b] };
+  }
+
+  return {
+    aPrime: transformSingleStepOverRemote(a, b),
+    bPrime: transformSingleStepOverRemote(b, a),
+  };
+}
+
+/** Transforms two concurrent step lists symmetrically so apply(A, B') === apply(B, A'). */
+export function transformStepLists(
+  aSteps: readonly Step[],
+  bSteps: readonly Step[],
+  aWinsTie: boolean
+): { readonly aPrime: Step[]; readonly bPrime: Step[] } {
+  let curB: Step[] = bSteps.slice();
+  const finalA: Step[] = [];
+
+  for (const aStep of aSteps) {
+    let curA: Step[] = [aStep];
+    const nextB: Step[] = [];
+    for (const bStep of curB) {
+      let bPieces: Step[] = [bStep];
+      const nextA: Step[] = [];
+      for (const aPiece of curA) {
+        let aSub: Step[] = [aPiece];
+        const nextBPieces: Step[] = [];
+        for (const bPiece of bPieces) {
+          const nextASub: Step[] = [];
+          let bSub: Step[] = [bPiece];
+          for (const ai of aSub) {
+            const nextBSub: Step[] = [];
+            for (const bi of bSub) {
+              const { aPrime, bPrime } = transformStepPair(ai, bi, aWinsTie);
+              nextASub.push(...aPrime);
+              nextBSub.push(...bPrime);
+            }
+            bSub = nextBSub;
+          }
+          aSub = nextASub;
+          nextBPieces.push(...bSub);
+        }
+        nextA.push(...aSub);
+        bPieces = nextBPieces;
+      }
+      curA = nextA;
+      nextB.push(...bPieces);
+    }
+    finalA.push(...curA);
+    curB = nextB;
+  }
+
+  return { aPrime: finalA, bPrime: curB };
+}
+
+export function rebaseStepsOverRemote(
+  localSteps: readonly Step[],
+  remoteSteps: readonly Step[],
+  localWinsTie: boolean
+): Step[] {
+  return transformStepLists(localSteps, remoteSteps, localWinsTie).aPrime;
+}

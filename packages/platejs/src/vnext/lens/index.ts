@@ -11,6 +11,7 @@ import {
   isSafeObjectKey,
   isTextNode,
   type ReadView,
+  SyncPolicyPort,
   type TextNode,
 } from '../core';
 
@@ -103,9 +104,17 @@ export function defineLens(definition: LensDefinition): LensHandle {
     HOOK_PROJECT_READ | (effectiveAllowWrite ? HOOK_BEFORE_COMMIT : 0);
 
   const capability: CapabilitySlot<Record<string, never>> = {
-    createSessionState: () => ({
+    createSessionState: (host) => ({
       beforeCommit: effectiveAllowWrite
-        ? (draft) => effectiveAllowWrite(draft)
+        ? (draft) => {
+            if (
+              draft.meta.origin === 'sync:remote' &&
+              host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true
+            ) {
+              return { allow: true };
+            }
+            return effectiveAllowWrite(draft);
+          }
         : undefined,
       projectRead: (view: ReadView): ReadView => {
         const nextChildren = projectNodesWithDef(definition, view.children);

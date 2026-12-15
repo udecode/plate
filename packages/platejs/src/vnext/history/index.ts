@@ -6,10 +6,12 @@ import {
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   invertSteps,
+  mapPath,
   mapSelection,
   pathEquals,
   type Selection,
   type Step,
+  SyncPolicyPort,
   transformTextSplice,
 } from '../core';
 
@@ -44,47 +46,93 @@ export interface HistoryState {
 
 export const HISTORY_CAPABILITY_ID = Symbol.for('platejs.vnext.history');
 
+function mapHistoryStepOverRemote(local: Step, remote: Step): Step[] {
+  if (
+    local.kind === 'spliceText' &&
+    remote.kind === 'spliceText' &&
+    local.root === remote.root &&
+    pathEquals(local.path, remote.path)
+  ) {
+    const transformed = transformTextSplice(
+      {
+        insert: local.insert,
+        offset: local.offset,
+        remove: local.removed.length,
+      },
+      {
+        insert: remote.insert,
+        offset: remote.offset,
+        remove: remote.removed.length,
+      },
+      false
+    );
+    return transformed.map((t) => {
+      const sliceStart = t.removedOffset ?? 0;
+      return {
+        insert: t.insert,
+        kind: 'spliceText' as const,
+        offset: t.offset,
+        path: local.path,
+        removed: local.removed.slice(sliceStart, sliceStart + t.remove),
+        ...(local.root !== undefined ? { root: local.root } : {}),
+      };
+    });
+  }
+
+  switch (local.kind) {
+    case 'spliceText':
+    case 'setLeafMarks':
+    case 'setProps':
+    case 'splitNode':
+    case 'joinNodes': {
+      const mapped = mapPath(local.path, remote, local.root);
+      return mapped ? [{ ...local, path: mapped }] : [];
+    }
+    case 'spliceChildren': {
+      const mapped = mapPath(local.path, remote, local.root);
+      if (!mapped) return [];
+      let nextIndex = local.index;
+      if (
+        remote.kind === 'spliceChildren' &&
+        remote.root === local.root &&
+        pathEquals(remote.path, local.path) &&
+        remote.index <= local.index
+      ) {
+        nextIndex = Math.max(
+          remote.index,
+          local.index - remote.removed.length + remote.insert.length
+        );
+      }
+      return [{ ...local, index: nextIndex, path: mapped }];
+    }
+    case 'moveNode': {
+      const nextFrom = mapPath(local.from, remote, local.fromRoot);
+      const nextTo = mapPath(local.to, remote, local.toRoot);
+      if (!nextFrom || !nextTo) return [];
+      return [{ ...local, from: nextFrom, to: nextTo }];
+    }
+    default: {
+      return [local];
+    }
+  }
+}
+
 function rebaseHistoryStepsOverRemote(
   entrySteps: readonly Step[],
   remoteSteps: readonly Step[]
 ): Step[] {
   let out = entrySteps.slice();
   for (const remote of remoteSteps) {
-    if (remote.kind !== 'spliceText') continue;
+    if (
+      remote.kind === 'setSelection' ||
+      remote.kind === 'setMeta' ||
+      remote.kind === 'recordOp'
+    ) {
+      continue;
+    }
     const next: Step[] = [];
     for (const local of out) {
-      if (
-        local.kind === 'spliceText' &&
-        local.root === remote.root &&
-        pathEquals(local.path, remote.path)
-      ) {
-        const transformed = transformTextSplice(
-          {
-            insert: local.insert,
-            offset: local.offset,
-            remove: local.removed.length,
-          },
-          {
-            insert: remote.insert,
-            offset: remote.offset,
-            remove: remote.removed.length,
-          },
-          false
-        );
-        for (const t of transformed) {
-          const sliceStart = t.removedOffset ?? 0;
-          next.push({
-            insert: t.insert,
-            kind: 'spliceText',
-            offset: t.offset,
-            path: local.path,
-            removed: local.removed.slice(sliceStart, sliceStart + t.remove),
-            ...(local.root !== undefined ? { root: local.root } : {}),
-          });
-        }
-      } else {
-        next.push(local);
-      }
+      next.push(...mapHistoryStepOverRemote(local, remote));
     }
     out = next;
   }
@@ -255,10 +303,10 @@ export function createHistoryCapability(
             state.pendingEffects.length = 0;
             return;
           }
-          if (
-            commit.meta.save === false ||
-            commit.meta.origin === 'sync:remote'
-          ) {
+          const isTrustedRemote =
+            commit.meta.origin === 'sync:remote' &&
+            host.getPort(SyncPolicyPort)?.isApplyingTrustedRemote?.() === true;
+          if (commit.meta.save === false || isTrustedRemote) {
             state.pendingEffects.length = 0;
             if (docSteps.length > 0) {
               rebaseStack(state.undoStack, docSteps);
