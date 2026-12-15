@@ -275,12 +275,13 @@ export function defineLens(definition: LensDefinition): EditorLens {
           if (definition.allowWrite) {
             return definition.allowWrite(draft);
           }
-          if (isFiltering && !hasExplicitBlockGuards) {
+          if (isFiltering) {
             const filteredDenied = checkFilteredWriteConfinement(
               definition,
               draft,
               lensName,
-              projectNodes
+              projectNodes,
+              hasExplicitBlockGuards
             );
             if (filteredDenied) return filteredDenied;
           }

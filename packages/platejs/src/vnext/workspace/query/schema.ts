@@ -252,11 +252,20 @@ export async function initializeQuerySchema(params: {
     `CREATE TABLE IF NOT EXISTS ${metaTable} (key TEXT PRIMARY KEY, value TEXT NOT NULL)`
   );
 
-  const existingFpRows = await driver.query<{ readonly value: SqliteValue }>(
-    `SELECT value FROM ${metaTable} WHERE key = 'schema_fingerprint'`
+  const existingMetaRows = await driver.query<{
+    readonly key: SqliteValue;
+    readonly value: SqliteValue;
+  }>(
+    `SELECT key, value FROM ${metaTable} WHERE key IN ('schema_fingerprint', 'needs_rebuild')`
   );
-  const existingFp = existingFpRows[0]?.value;
-  const needsRebuild = existingFp !== schemaFingerprint;
+  let existingFp: SqliteValue | undefined;
+  let existingNeedsRebuild: SqliteValue | undefined;
+  for (const row of existingMetaRows) {
+    if (row.key === 'schema_fingerprint') existingFp = row.value;
+    if (row.key === 'needs_rebuild') existingNeedsRebuild = row.value;
+  }
+  const needsRebuild =
+    existingFp !== schemaFingerprint || existingNeedsRebuild === '1';
 
   const ddlBatch: SqliteStatement[] = [];
   if (typeof existingFp === 'string' && existingFp !== schemaFingerprint) {
@@ -349,6 +358,12 @@ END`,
     params: [schemaFingerprint],
     sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('schema_fingerprint', ?)`,
   });
+  if (needsRebuild) {
+    ddlBatch.push({
+      params: ['1'],
+      sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
+    });
+  }
   await driver.batch(ddlBatch);
 
   return { genColByPath, needsRebuild, schemaFingerprint };

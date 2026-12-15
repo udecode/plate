@@ -9,8 +9,8 @@ import type {
   FtsTokenizerSpec,
 } from './types';
 
-export const SNIPPET_START = '\u0001';
-export const SNIPPET_END = '\u0002';
+const SNIPPET_START = '\u0001';
+const SNIPPET_END = '\u0002';
 
 const FTS_COL_MAP: Readonly<Record<DocSearchField, string>> = {
   aliases: 'aliases_text',
@@ -228,20 +228,20 @@ export function computeScopeTokens(
 
 export function extractScopeFilterTokens(
   filter: ShapeFilter | undefined,
-  indexedFields: ReadonlySet<string>
+  indexedFields: ReadonlySet<string>,
+  depth = 0
 ): string[] {
-  if (!filter || indexedFields.size === 0) return [];
+  if (!filter || indexedFields.size === 0 || depth > 64) return [];
   if (filter.op === 'and') {
     const out: string[] = [];
     for (const child of filter.filters) {
-      out.push(...extractScopeFilterTokens(child, indexedFields));
+      out.push(...extractScopeFilterTokens(child, indexedFields, depth + 1));
     }
     return out;
   }
-  if (
-    (filter.op === 'eq' || filter.op === 'contains') &&
-    indexedFields.has(filter.field)
-  ) {
+  // Only exact equality can safely prefilter via hashed scope_tokens;
+  // `contains` on scalar string fields is substring matching and cannot use full-value hashes.
+  if (filter.op === 'eq' && indexedFields.has(filter.field)) {
     const tok = makeScopeToken(filter.field, filter.value);
     return tok ? [tok] : [];
   }
@@ -251,7 +251,9 @@ export function extractScopeFilterTokens(
 export function parseSnippetSegments(
   raw: string,
   highlightStart = '',
-  highlightEnd = ''
+  highlightEnd = '',
+  startMarker = SNIPPET_START,
+  endMarker = SNIPPET_END
 ): {
   readonly plain: string;
   readonly segments: readonly DocSearchSnippetSegment[];
@@ -271,43 +273,55 @@ export function parseSnippetSegments(
   };
 
   while (i < raw.length) {
-    const ch = raw[i];
-    if (ch === SNIPPET_START) {
+    if (startMarker.length > 0 && raw.startsWith(startMarker, i)) {
       flush();
       inHighlight = true;
-    } else if (ch === SNIPPET_END) {
+      i += startMarker.length;
+    } else if (endMarker.length > 0 && raw.startsWith(endMarker, i)) {
       flush();
       inHighlight = false;
+      i += endMarker.length;
     } else {
-      buf += ch;
+      buf += raw[i];
+      i += 1;
     }
-    i += 1;
   }
   flush();
   return { plain, segments };
 }
 
-export function resolveSnippetColumnIndex(
+export function resolveSnippetColumnIndices(
   fields: readonly DocSearchField[] | undefined
-): number {
-  if (!fields || fields.length !== 1) return -1;
-  switch (fields[0]) {
-    case 'title': {
-      return 0;
+): readonly number[] {
+  const mapField = (f: DocSearchField): number | null => {
+    switch (f) {
+      case 'title': {
+        return 0;
+      }
+      case 'body': {
+        return 1;
+      }
+      case 'tags': {
+        return 2;
+      }
+      case 'aliases': {
+        return 3;
+      }
+      default: {
+        return null;
+      }
     }
-    case 'body': {
-      return 1;
-    }
-    case 'tags': {
-      return 2;
-    }
-    case 'aliases': {
-      return 3;
-    }
-    default: {
-      return -1;
-    }
+  };
+  if (!fields || fields.length === 0) {
+    // Prefer body -> title -> tags -> aliases; never inspect column 4 (scope_tokens).
+    return [1, 0, 2, 3];
   }
+  const out: number[] = [];
+  for (const field of fields) {
+    const idx = mapField(field);
+    if (idx !== null && !out.includes(idx)) out.push(idx);
+  }
+  return out.length > 0 ? out : [1, 0, 2, 3];
 }
 
 export function sanitizeWeight(

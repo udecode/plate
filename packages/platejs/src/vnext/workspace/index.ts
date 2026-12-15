@@ -10,8 +10,11 @@ export {
   WorkspaceStore,
 } from './store';
 export {
+  createPlateDocProjection,
   type DocId,
+  type DocProjectionSpec,
   type DocSummary,
+  type DocSummaryInput,
   evaluateShapeFilter,
   isValidDocId,
   parseDocId,
@@ -20,6 +23,9 @@ export {
   type ShapeFilter,
   type ShapeSpec,
   type WorkspaceShapeOp,
+  type WorkspaceSubmitCreateEntry,
+  type WorkspaceSubmitDocEntry,
+  type WorkspaceSubmitReceipt,
   type WorkspaceWireClientMessage,
   type WorkspaceWireServerMessage,
 } from './types';

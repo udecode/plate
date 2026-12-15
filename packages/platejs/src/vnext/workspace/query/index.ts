@@ -12,10 +12,8 @@ import {
   extractScopeFilterTokens,
   parseSnippetSegments,
   rescoreClearedHitsLocally,
-  resolveSnippetColumnIndex,
+  resolveSnippetColumnIndices,
   sanitizeWeight,
-  SNIPPET_END,
-  SNIPPET_START,
 } from './fts';
 import {
   extractDocumentBodyText,
@@ -184,9 +182,12 @@ export async function createWorkspaceQueryStore(
     };
   };
 
+  let snippetMarkerSeq = 0;
+
   const buildUpsertStatements = (
     upserts: readonly WorkspaceQueryIngestDoc[],
-    statements: SqliteStatement[]
+    statements: SqliteStatement[],
+    existingSensByDocId?: ReadonlyMap<string, SensitivityLabel>
   ): void => {
     for (const item of upserts) {
       const rawId = item.id ?? item.docId ?? item.summary?.id;
@@ -217,12 +218,19 @@ export async function createWorkspaceQueryStore(
       const rawVersion = item.version ?? item.summary?.version ?? 0;
       const updatedAt = assertFiniteIntField(rawUpdatedAt, 'updatedAt');
       const version = assertFiniteIntField(rawVersion, 'version');
-      const sensitivity = resolveIngestSensitivity(
+      let sensitivity = resolveIngestSensitivity(
         item,
         props,
         lattice,
         labelProperty
       );
+      // Never downgrade sensitivity on a metadata-only update that omits `document`.
+      if (item.document === undefined && existingSensByDocId) {
+        const prior = existingSensByDocId.get(docId);
+        if (prior) {
+          sensitivity = sensitivity ? lattice.join(prior, sensitivity) : prior;
+        }
+      }
       const scopeTokens = computeScopeTokens(props, ftsFilterFields);
 
       const updateBodyClause = hasExplicitBody
@@ -316,11 +324,50 @@ ON CONFLICT(doc_id) DO UPDATE SET
         );
       }
       const upserts = [...(batch.docs ?? []), ...(batch.upserts ?? [])];
-      buildUpsertStatements(upserts, statements);
-      if (statements.length > 0) {
-        await driver.batch(statements);
+      const existingSensByDocId = new Map<string, SensitivityLabel>();
+      const metadataOnlyIds = new Set<string>();
+      for (const item of upserts) {
+        if (item.document === undefined) {
+          const id = parseDocId(item.id ?? item.docId ?? item.summary?.id);
+          if (id) metadataOnlyIds.add(id);
+        }
       }
-      needsRebuild = false;
+      if (metadataOnlyIds.size > 0) {
+        const idList = [...metadataOnlyIds];
+        const placeholders = idList.map(() => '?').join(', ');
+        const existingRows = await driver.query<{
+          readonly doc_id: SqliteValue;
+          readonly sensitivity_json: SqliteValue;
+        }>(
+          `SELECT doc_id, sensitivity_json FROM ${docsTable} WHERE doc_id IN (${placeholders})`,
+          idList
+        );
+        for (const row of existingRows) {
+          if (
+            typeof row.doc_id === 'string' &&
+            typeof row.sensitivity_json === 'string' &&
+            row.sensitivity_json.length > 0
+          ) {
+            try {
+              existingSensByDocId.set(
+                row.doc_id,
+                lattice.normalize(JSON.parse(row.sensitivity_json))
+              );
+            } catch {
+              existingSensByDocId.set(row.doc_id, lattice.top);
+            }
+          }
+        }
+      }
+      buildUpsertStatements(upserts, statements, existingSensByDocId);
+      if (statements.length > 0) {
+        statements.push({
+          params: ['0'],
+          sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
+        });
+        await driver.batch(statements);
+        needsRebuild = false;
+      }
     },
 
     queryDocs: async (spec = {}) => {
@@ -441,6 +488,10 @@ ON CONFLICT(doc_id) DO UPDATE SET
         { sql: `DELETE FROM ${recordsTable}` },
       ];
       buildUpsertStatements(docs, statements);
+      statements.push({
+        params: ['0'],
+        sql: `INSERT OR REPLACE INTO ${metaTable} (key, value) VALUES ('needs_rebuild', ?)`,
+      });
       await driver.batch(statements);
       needsRebuild = false;
     },
@@ -450,12 +501,36 @@ ON CONFLICT(doc_id) DO UPDATE SET
       if (!ftsEnabled) {
         throw new Error('searchDocs requires fts: true on WorkspaceQueryStore');
       }
+      if (
+        spec.offset !== undefined &&
+        (typeof spec.offset !== 'number' ||
+          !Number.isFinite(spec.offset) ||
+          spec.offset < 0)
+      ) {
+        throw new RangeError(
+          `Invalid search offset "${String(spec.offset)}": expected non-negative finite number`
+        );
+      }
+      if (
+        spec.limit !== undefined &&
+        (typeof spec.limit !== 'number' ||
+          Number.isNaN(spec.limit) ||
+          spec.limit < 0)
+      ) {
+        throw new RangeError(
+          `Invalid search limit "${String(spec.limit)}": expected non-negative number`
+        );
+      }
       const { clearance, effLattice } = resolveEffectiveSecurity(
         spec.sensitivityLattice,
         spec.clearance
       );
+      const effectiveFields: readonly DocSearchField[] =
+        spec.fields && spec.fields.length > 0
+          ? spec.fields
+          : ['title', 'body', 'tags', 'aliases'];
       const baseMatch = compileFts5Query(spec.query, {
-        fields: spec.fields,
+        fields: effectiveFields,
         prefix: spec.prefix,
         tokenizer,
       });
@@ -478,13 +553,32 @@ ON CONFLICT(doc_id) DO UPDATE SET
           ? `(${baseMatch}) AND scope_tokens : (${scopeTokens.map((t) => `"${t}"`).join(' ')})`
           : baseMatch;
 
-      const params: SqliteValue[] = [matchQuery];
+      snippetMarkerSeq += 1;
+      const startMarker = `\uE001_${snippetMarkerSeq}_`;
+      const endMarker = `\uE002_${snippetMarkerSeq}_`;
+      const snippetCols = resolveSnippetColumnIndices(spec.fields);
+      const ellipsis = spec.snippet?.ellipsis ?? '...';
+      const maxTokens = Math.max(
+        1,
+        Math.min(64, Math.floor(spec.snippet?.maxTokens ?? 16))
+      );
+      const highlightStart = spec.snippet?.highlightStart ?? '';
+      const highlightEnd = spec.snippet?.highlightEnd ?? '';
+
+      const snippetParams: SqliteValue[] = [];
+      const snippetExprs = snippetCols.map((colIdx, idx) => {
+        snippetParams.push(startMarker, endMarker, ellipsis, maxTokens);
+        return `snippet(${ftsTable}, ${colIdx}, ?, ?, ?, ?) AS raw_snip_${idx}`;
+      });
+
+      const whereParams: SqliteValue[] = [matchQuery];
       const whereSql = compileWhereFilter(
         spec.where,
         'd',
         genColByPath,
-        params
+        whereParams
       );
+      const params: SqliteValue[] = [...snippetParams, ...whereParams];
       const orderSql = buildOrderBySql(
         spec.orderBy,
         'd',
@@ -499,25 +593,16 @@ ON CONFLICT(doc_id) DO UPDATE SET
       const aliasesW = sanitizeWeight(spec.weights?.aliases, 1);
       const bm25Expr = `bm25(${ftsTable}, ${titleW}, ${bodyW}, ${tagsW}, ${aliasesW}, 0)`;
 
-      const snippetColIdx = resolveSnippetColumnIndex(spec.fields);
-      const ellipsis = (spec.snippet?.ellipsis ?? '...').replaceAll("'", "''");
-      const maxTokens = Math.max(
-        1,
-        Math.min(64, Math.floor(spec.snippet?.maxTokens ?? 16))
-      );
-      const highlightStart = spec.snippet?.highlightStart ?? '';
-      const highlightEnd = spec.snippet?.highlightEnd ?? '';
-
       const offset =
         spec.offset !== undefined
-          ? Math.max(0, Math.floor(spec.offset))
+          ? Math.floor(spec.offset)
           : parseOffsetCursor(spec.cursor);
       const limit =
         spec.limit !== undefined && Number.isFinite(spec.limit)
           ? Math.max(0, Math.floor(spec.limit))
           : undefined;
 
-      const selectPrefix = `SELECT d.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version, ${bm25Expr} AS score, snippet(${ftsTable}, ${snippetColIdx}, '${SNIPPET_START}', '${SNIPPET_END}', '${ellipsis}', ${maxTokens}) AS raw_snippet FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql} ORDER BY ${orderSql}`;
+      const selectPrefix = `SELECT d.doc_id, d.title, d.body_text, d.tags_json, d.aliases_json, d.properties_json, d.sensitivity_json, d.updated_at, d.version, ${bm25Expr} AS score, ${snippetExprs.join(', ')} FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql} ORDER BY ${orderSql}`;
 
       const rowToHit = (
         row: SqliteRow
@@ -526,14 +611,24 @@ ON CONFLICT(doc_id) DO UPDATE SET
         readonly sensitivity: SensitivityLabel | undefined;
       } => {
         const { sensitivity, summary } = rowToDocSummary(row, effLattice);
-        const rawSnippet =
-          typeof row.raw_snippet === 'string' && row.raw_snippet.length > 0
-            ? row.raw_snippet
-            : summary.title;
+        let pickedSnippet = '';
+        let firstNonEmpty = '';
+        for (let idx = 0; idx < snippetCols.length; idx += 1) {
+          const candidate = row[`raw_snip_${idx}`];
+          if (typeof candidate !== 'string' || candidate.length === 0) continue;
+          if (!firstNonEmpty) firstNonEmpty = candidate;
+          if (candidate.includes(startMarker)) {
+            pickedSnippet = candidate;
+            break;
+          }
+        }
+        const rawSnippet = pickedSnippet || firstNonEmpty || summary.title;
         const { plain, segments } = parseSnippetSegments(
           rawSnippet,
           highlightStart,
-          highlightEnd
+          highlightEnd,
+          startMarker,
+          endMarker
         );
         const score = typeof row.score === 'number' ? row.score : 0;
         return {
@@ -574,7 +669,11 @@ ON CONFLICT(doc_id) DO UPDATE SET
         };
       }
 
-      if (!clearance && limit !== undefined) {
+      // Rescore locally whenever clearance OR a where filter is active so hidden/other-tenant
+      // documents cannot leak term frequencies via global SQLite FTS5 BM25 IDF.
+      const needsLocalRescore = Boolean(clearance || spec.where);
+
+      if (!needsLocalRescore && limit !== undefined) {
         const rawRows = await driver.query(`${selectPrefix} LIMIT ? OFFSET ?`, [
           ...params,
           limit + 1,
@@ -587,7 +686,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         if (spec.includeTotal) {
           const countRows = await driver.query<{ readonly cnt: SqliteValue }>(
             `SELECT COUNT(*) AS cnt FROM ${ftsTable} JOIN ${docsTable} d ON d.rowid = ${ftsTable}.rowid WHERE ${ftsTable} MATCH ? AND ${whereSql}`,
-            params
+            whereParams
           );
           totalCount =
             typeof countRows[0]?.cnt === 'number' ? countRows[0].cnt : 0;
@@ -615,7 +714,7 @@ ON CONFLICT(doc_id) DO UPDATE SET
         allHits.push(hit);
       }
 
-      if (clearance && allHits.length > 0) {
+      if (needsLocalRescore && allHits.length > 0) {
         allHits = rescoreClearedHitsLocally(allHits, spec.query, spec.weights);
         const sortsByScore =
           !spec.orderBy ||

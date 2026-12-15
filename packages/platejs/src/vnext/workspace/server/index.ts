@@ -6,12 +6,14 @@ import {
   evaluateShapeFilter,
   parseDocId,
   type ShapeCursor,
+  type ShapeSpec,
   type WorkspaceShapeOp,
 } from '../types';
 import {
   canWriteEntry,
   computeShapeHandle,
   projectSummaryForGrant,
+  resolveProjectionKey,
   type WorkspaceAccessLevel,
   type WorkspaceGrant,
 } from './acl';
@@ -60,12 +62,28 @@ export type {
 };
 export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
+function isThenable<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
+  return (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
 interface ShapeLogRecord {
   readonly docId: DocId;
+  readonly document?: DocumentValue;
   readonly op: 'delete' | 'upsert';
+  readonly prevDocument?: DocumentValue;
   readonly prevSummary?: DocSummary;
   readonly seq: number;
   readonly summary?: DocSummary;
+}
+
+interface ListedStorageEntry {
+  readonly docId: DocId;
+  readonly entry: WorkspaceServerStorageEntry;
+  readonly summary: DocSummary;
 }
 
 let nextServerEpochSeq = 1;
@@ -104,6 +122,41 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
   let nextPeerId = 1;
 
   const peers = new Map<string, ConnectedPeer>();
+  const docQueues = new Map<DocId, Promise<unknown>>();
+
+  const runDocSerialized = <T>(
+    docId: DocId,
+    op: () => T | Promise<T>
+  ): T | Promise<T> => {
+    const pending = docQueues.get(docId);
+    if (!pending) {
+      const res = op();
+      if (!isThenable(res)) return res;
+      const settled = Promise.resolve(res).finally(() => {
+        if (docQueues.get(docId) === settled) {
+          docQueues.delete(docId);
+        }
+      });
+      docQueues.set(docId, settled);
+      return res;
+    }
+    const chained = pending.then(
+      () => op(),
+      () => op()
+    );
+    const settled = chained
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .finally(() => {
+        if (docQueues.get(docId) === settled) {
+          docQueues.delete(docId);
+        }
+      });
+    docQueues.set(docId, settled);
+    return chained;
+  };
 
   const ensureSummary = (
     docId: DocId,
@@ -124,7 +177,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       projected?.bodyText ??
       (entry.document ? getPlainText(entry.document.children) : undefined);
     return {
-      ...(bodyText ? { bodyText } : {}),
+      ...(bodyText !== undefined ? { bodyText } : {}),
       docId,
       id: docId,
       properties: projected?.properties ?? {},
@@ -134,58 +187,82 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     };
   };
 
-  const listAllEntries = async (): Promise<
-    Array<{
-      readonly docId: DocId;
-      readonly entry: WorkspaceServerStorageEntry;
-      readonly summary: DocSummary;
-    }>
-  > => {
+  const listAllEntriesMaybeSync = ():
+    | ListedStorageEntry[]
+    | Promise<ListedStorageEntry[]> => {
     if (typeof storage.listIds === 'function') {
-      const ids = await storage.listIds();
-      const out: Array<{
-        readonly docId: DocId;
-        readonly entry: WorkspaceServerStorageEntry;
-        readonly summary: DocSummary;
-      }> = [];
-      for (const docId of ids) {
-        const entry = await storage.get(docId);
-        if (!entry) continue;
-        out.push({ docId, entry, summary: ensureSummary(docId, entry) });
-      }
-      return out;
+      const idsOrP = storage.listIds();
+      const loadFromIds = (
+        ids: readonly DocId[]
+      ): ListedStorageEntry[] | Promise<ListedStorageEntry[]> => {
+        const out: ListedStorageEntry[] = [];
+        const step = (
+          idx: number
+        ): ListedStorageEntry[] | Promise<ListedStorageEntry[]> => {
+          for (let i = idx; i < ids.length; i += 1) {
+            const docId = ids[i];
+            const entryOrP = storage.get(docId);
+            if (isThenable(entryOrP)) {
+              return Promise.resolve(entryOrP).then((entry) => {
+                if (entry) {
+                  out.push({
+                    docId,
+                    entry,
+                    summary: ensureSummary(docId, entry),
+                  });
+                }
+                return step(i + 1);
+              });
+            }
+            if (entryOrP) {
+              out.push({
+                docId,
+                entry: entryOrP,
+                summary: ensureSummary(docId, entryOrP),
+              });
+            }
+          }
+          return out;
+        };
+        return step(0);
+      };
+      return isThenable(idsOrP)
+        ? Promise.resolve(idsOrP).then(loadFromIds)
+        : loadFromIds(idsOrP);
     }
     if (typeof storage.list === 'function') {
-      const rows = await storage.list();
-      const out: Array<{
-        readonly docId: DocId;
-        readonly entry: WorkspaceServerStorageEntry;
-        readonly summary: DocSummary;
-      }> = [];
-      for (const entry of rows) {
-        const docId = entry.docId ?? entry.summary?.id;
-        if (!docId) continue;
-        out.push({ docId, entry, summary: ensureSummary(docId, entry) });
-      }
-      return out;
+      const rowsOrP = storage.list();
+      const mapRows = (
+        rows: readonly WorkspaceServerStorageEntry[]
+      ): ListedStorageEntry[] => {
+        const out: ListedStorageEntry[] = [];
+        for (const entry of rows) {
+          const docId = entry.docId ?? entry.summary?.id;
+          if (!docId) continue;
+          out.push({ docId, entry, summary: ensureSummary(docId, entry) });
+        }
+        return out;
+      };
+      return isThenable(rowsOrP)
+        ? Promise.resolve(rowsOrP).then(mapRows)
+        : mapRows(rowsOrP);
     }
     return [];
   };
 
-  const putStorageEntry = async (
+  const putStorageEntryMaybeSync = (
     docId: DocId,
     entry: WorkspaceServerStorageEntry
-  ): Promise<void> => {
+  ): void | Promise<void> => {
     if (storage.put.length <= 1) {
-      await (
+      return (
         storage.put as (e: WorkspaceServerStorageEntry) => Promise<void> | void
       )({
         ...entry,
         docId,
       });
-    } else {
-      await storage.put(docId, { ...entry, docId });
     }
+    return storage.put(docId, { ...entry, docId });
   };
 
   const appendLog = (record: Omit<ShapeLogRecord, 'seq'>): number => {
@@ -217,69 +294,136 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     docId: DocId,
     op: 'delete' | 'upsert',
     summary: DocSummary | undefined,
+    document: DocumentValue | undefined,
     entrySeq: number
   ): void => {
     for (const peer of peers.values()) {
       if (peer.closed || !peer.authorized) continue;
-      const projectionKey = peer.grant.projectionKey ?? peer.grant.actor;
+      const projectionKey = resolveProjectionKey(peer.grant);
       const grantGen = peer.grantGeneration;
       for (const sub of peer.subs.values()) {
         const handle = computeShapeHandle(sub.shape, projectionKey);
         const wasVisible = sub.visibleIds.has(docId);
         const projected =
           op === 'upsert' && summary
-            ? projectSummaryForGrant(peer.grant, summary)
+            ? projectSummaryForGrant(peer.grant, summary, document)
             : null;
         const nowVisible =
           projected !== null && evaluateShapeFilter(projected, sub.shape.where);
 
         if (nowVisible && projected) {
           sub.visibleIds.add(docId);
-          safeNotifyPeer(peer.onMessage, {
-            control: 'up-to-date',
-            cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
-            docs: [projected],
-            grantGeneration: grantGen,
-            ops: [
-              {
-                docId,
-                id: docId,
-                op: 'upsert',
-                seq: entrySeq,
-                summary: projected,
-              },
-            ],
-            subscriptionId: sub.subscriptionId,
-            type: 'shape-delta',
-          });
+          const shapeOp: WorkspaceShapeOp = {
+            docId,
+            id: docId,
+            op: 'upsert',
+            seq: entrySeq,
+            summary: projected,
+          };
+          if (sub.protocol === 'split') {
+            safeNotifyPeer(peer.onMessage, {
+              grantGeneration: grantGen,
+              ops: [shapeOp],
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-data',
+            });
+            safeNotifyPeer(peer.onMessage, {
+              grantGeneration: grantGen,
+              handle,
+              kind: 'up-to-date',
+              offset: entrySeq,
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-control',
+            });
+          } else {
+            safeNotifyPeer(peer.onMessage, {
+              control: 'up-to-date',
+              cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
+              docs: [projected],
+              grantGeneration: grantGen,
+              ops: [shapeOp],
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-delta',
+            });
+          }
         } else if (wasVisible) {
           sub.visibleIds.delete(docId);
-          safeNotifyPeer(peer.onMessage, {
-            control: 'up-to-date',
-            cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
-            docs: [],
-            grantGeneration: grantGen,
-            ops: [{ docId, id: docId, op: 'delete', seq: entrySeq }],
-            subscriptionId: sub.subscriptionId,
-            type: 'shape-delta',
-          });
+          const delOp: WorkspaceShapeOp = {
+            docId,
+            id: docId,
+            op: 'delete',
+            seq: entrySeq,
+          };
+          if (sub.protocol === 'split') {
+            safeNotifyPeer(peer.onMessage, {
+              grantGeneration: grantGen,
+              ops: [delOp],
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-data',
+            });
+            safeNotifyPeer(peer.onMessage, {
+              grantGeneration: grantGen,
+              handle,
+              kind: 'up-to-date',
+              offset: entrySeq,
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-control',
+            });
+          } else {
+            safeNotifyPeer(peer.onMessage, {
+              control: 'up-to-date',
+              cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
+              docs: [],
+              grantGeneration: grantGen,
+              ops: [delOp],
+              subscriptionId: sub.subscriptionId,
+              type: 'shape-delta',
+            });
+          }
         }
       }
     }
   };
 
-  const syncShape = async (
+  const listVisibleDocIdsMaybeSync = (
+    grant: WorkspaceGrant,
+    shape: ShapeSpec
+  ): Set<DocId> | Promise<Set<DocId>> => {
+    const entriesOrP = listAllEntriesMaybeSync();
+    const collect = (items: ListedStorageEntry[]): Set<DocId> => {
+      const visible = new Set<DocId>();
+      for (const item of items) {
+        const projected = projectSummaryForGrant(
+          grant,
+          item.summary,
+          item.entry.document
+        );
+        if (projected && evaluateShapeFilter(projected, shape.where)) {
+          visible.add(projected.id);
+        }
+      }
+      return visible;
+    };
+    return isThenable(entriesOrP)
+      ? entriesOrP.then(collect)
+      : collect(entriesOrP);
+  };
+
+  const syncShapeMaybeSync = (
     request: WorkspaceShapeSyncRequest
-  ): Promise<WorkspaceShapeSyncResult> => {
+  ): WorkspaceShapeSyncResult | Promise<WorkspaceShapeSyncResult> => {
     const { cursor, grant, shape } = request;
-    const projectionKey = grant.projectionKey ?? grant.actor;
+    const projectionKey = resolveProjectionKey(grant);
     const grantGen = grant.grantGeneration ?? 1;
     const handle = computeShapeHandle(shape, projectionKey);
 
     if (cursor) {
       if (
-        cursor.projectionKey !== projectionKey ||
-        cursor.grantGeneration !== grantGen
+        (cursor.projectionKey !== undefined &&
+          cursor.projectionKey !== projectionKey) ||
+        (cursor.grantGeneration !== undefined
+          ? cursor.grantGeneration !== grantGen
+          : grantGen !== 1)
       ) {
         return {
           control: 'must-refetch',
@@ -297,7 +441,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         };
       }
       if (
-        cursor.epoch !== serverEpoch ||
+        (cursor.epoch !== undefined && cursor.epoch !== serverEpoch) ||
         !Number.isSafeInteger(cursor.offset) ||
         cursor.offset < compactedFloor ||
         cursor.offset > seq
@@ -315,7 +459,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       const docs: DocSummary[] = [];
       for (const entry of deltaEntries) {
         const prevProjected = entry.prevSummary
-          ? projectSummaryForGrant(grant, entry.prevSummary)
+          ? projectSummaryForGrant(grant, entry.prevSummary, entry.prevDocument)
           : null;
         const wasVisible =
           prevProjected !== null &&
@@ -332,7 +476,11 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           }
           continue;
         }
-        const projected = projectSummaryForGrant(grant, entry.summary);
+        const projected = projectSummaryForGrant(
+          grant,
+          entry.summary,
+          entry.document
+        );
         if (projected && evaluateShapeFilter(projected, shape.where)) {
           ops.push({
             docId: entry.docId,
@@ -362,150 +510,222 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
 
     // Capture seq BEFORE async listing so concurrent writes during list are caught by next delta.
     const snapSeq = seq;
-    const allEntries = await listAllEntries();
-    const docs: DocSummary[] = [];
-    const ops: WorkspaceShapeOp[] = [];
-    const limit =
-      shape.limit !== undefined && Number.isFinite(shape.limit)
-        ? Math.max(0, Math.floor(shape.limit))
-        : Number.POSITIVE_INFINITY;
+    const entriesOrP = listAllEntriesMaybeSync();
+    const buildSnapshot = (
+      allEntries: ListedStorageEntry[]
+    ): WorkspaceShapeSyncResult => {
+      const docs: DocSummary[] = [];
+      const ops: WorkspaceShapeOp[] = [];
+      const limit =
+        shape.limit !== undefined && Number.isFinite(shape.limit)
+          ? Math.max(0, Math.floor(shape.limit))
+          : Number.POSITIVE_INFINITY;
 
-    for (const item of allEntries) {
-      if (docs.length >= limit) break;
-      const projected = projectSummaryForGrant(grant, item.summary);
-      if (!projected) continue;
-      if (!evaluateShapeFilter(projected, shape.where)) continue;
-      docs.push(projected);
-      ops.push({
-        docId: projected.id,
-        id: projected.id,
-        op: 'upsert',
-        seq: snapSeq,
-        summary: projected,
-      });
-    }
+      for (const item of allEntries) {
+        if (docs.length >= limit) break;
+        const projected = projectSummaryForGrant(
+          grant,
+          item.summary,
+          item.entry.document
+        );
+        if (!projected) continue;
+        if (!evaluateShapeFilter(projected, shape.where)) continue;
+        docs.push(projected);
+        ops.push({
+          docId: projected.id,
+          id: projected.id,
+          op: 'upsert',
+          seq: snapSeq,
+          summary: projected,
+        });
+      }
 
-    return {
-      control: 'up-to-date',
-      cursor: makeCursor(handle, snapSeq, grantGen, projectionKey),
-      docs,
-      grantGeneration: grantGen,
-      ops,
+      return {
+        control: 'up-to-date',
+        cursor: makeCursor(handle, snapSeq, grantGen, projectionKey),
+        docs,
+        grantGeneration: grantGen,
+        ops,
+      };
     };
+
+    return isThenable(entriesOrP)
+      ? entriesOrP.then(buildSnapshot)
+      : buildSnapshot(entriesOrP);
   };
 
-  const getDocument = async (
+  const getDocumentMaybeSync = (
     rawDocId: string,
     grant?: WorkspaceGrant
-  ): Promise<WorkspaceServerStorageEntry | null> => {
+  ):
+    | WorkspaceServerStorageEntry
+    | null
+    | Promise<WorkspaceServerStorageEntry | null> => {
     const docId = parseDocId(rawDocId);
     if (!docId) return null;
-    const existing = await storage.get(docId);
-    if (!existing) return null;
-    const summary = ensureSummary(docId, existing);
-    if (!grant) return cloneValue({ ...existing, docId, summary });
-    const projectedSummary = projectSummaryForGrant(grant, summary);
-    if (!projectedSummary) return null;
-    const lens = grant.lens?.(docId, projectedSummary) ?? null;
-    const nextDoc =
-      existing.document && lens
-        ? lens.projectValue(cloneValue(existing.document))
-        : existing.document
-          ? cloneValue(existing.document)
-          : undefined;
-    return {
-      docId,
-      ...(nextDoc ? { document: nextDoc } : {}),
-      summary: projectedSummary,
-      updatedAt: existing.updatedAt ?? summary.updatedAt ?? 0,
-      version: existing.version,
+    const existingOrP = storage.get(docId);
+    const build = (
+      existing: WorkspaceServerStorageEntry | null | undefined
+    ): WorkspaceServerStorageEntry | null => {
+      if (!existing) return null;
+      const summary = ensureSummary(docId, existing);
+      if (!grant) return cloneValue({ ...existing, docId, summary });
+      const projectedSummary = projectSummaryForGrant(
+        grant,
+        summary,
+        existing.document
+      );
+      if (!projectedSummary) return null;
+      const lens = grant.lens?.(docId, projectedSummary) ?? null;
+      const nextDoc =
+        existing.document && lens
+          ? lens.projectValue(cloneValue(existing.document))
+          : existing.document
+            ? cloneValue(existing.document)
+            : undefined;
+      return {
+        docId,
+        ...(nextDoc ? { document: nextDoc } : {}),
+        summary: projectedSummary,
+        updatedAt: existing.updatedAt ?? summary.updatedAt ?? 0,
+        version: existing.version,
+      };
     };
+    return isThenable(existingOrP)
+      ? Promise.resolve(existingOrP).then(build)
+      : build(existingOrP);
   };
 
-  const putDocument = async (
+  const putDocumentMaybeSync = (
     input: WorkspacePutDocumentInput,
     grant?: WorkspaceGrant
-  ): Promise<WorkspaceServerStorageEntry> => {
+  ): WorkspaceServerStorageEntry | Promise<WorkspaceServerStorageEntry> => {
     const rawId = input.docId ?? input.id;
     const docId = parseDocId(rawId);
     if (!docId) throw new TypeError(`Invalid docId "${String(rawId)}"`);
-    const existing = await storage.get(docId);
-    const prevSummary = existing ? ensureSummary(docId, existing) : null;
 
-    if (grant && prevSummary && !canWriteEntry(grant, docId, prevSummary)) {
-      throw new Error(`Write denied for existing doc "${docId}"`);
-    }
+    return runDocSerialized(docId, () => {
+      const existingOrP = storage.get(docId);
+      const afterGet = (
+        existing: WorkspaceServerStorageEntry | null | undefined
+      ): WorkspaceServerStorageEntry | Promise<WorkspaceServerStorageEntry> => {
+        const prevSummary = existing ? ensureSummary(docId, existing) : null;
+        const now = input.updatedAt ?? Date.now();
+        const version = (existing?.version ?? 0) + 1;
+        const docVal = input.document
+          ? cloneValue(input.document)
+          : existing?.document;
+        const bodyText =
+          input.bodyText !== undefined
+            ? input.bodyText
+            : input.document !== undefined
+              ? getPlainText(input.document.children)
+              : prevSummary?.bodyText;
+        const props = input.properties
+          ? cloneValue(input.properties)
+          : (prevSummary?.properties ?? {});
+        const aliases =
+          input.aliases !== undefined
+            ? [...input.aliases]
+            : prevSummary?.aliases;
+        const tags =
+          input.tags !== undefined ? [...input.tags] : prevSummary?.tags;
+        const sensitivity =
+          input.sensitivity !== undefined
+            ? input.sensitivity
+            : prevSummary?.sensitivity;
 
-    const now = input.updatedAt ?? Date.now();
-    const version = (existing?.version ?? 0) + 1;
-    const docVal = input.document
-      ? cloneValue(input.document)
-      : existing?.document;
-    const bodyText =
-      input.bodyText !== undefined
-        ? input.bodyText
-        : input.document !== undefined
-          ? getPlainText(input.document.children)
-          : prevSummary?.bodyText;
-    const props = input.properties
-      ? cloneValue(input.properties)
-      : (prevSummary?.properties ?? {});
-    const aliases =
-      input.aliases !== undefined ? [...input.aliases] : prevSummary?.aliases;
-    const tags = input.tags !== undefined ? [...input.tags] : prevSummary?.tags;
-    const sensitivity =
-      input.sensitivity !== undefined
-        ? input.sensitivity
-        : prevSummary?.sensitivity;
+        const summary: DocSummary = {
+          ...(aliases !== undefined ? { aliases } : {}),
+          ...(bodyText !== undefined ? { bodyText } : {}),
+          docId,
+          id: docId,
+          properties: props,
+          ...(sensitivity !== undefined ? { sensitivity } : {}),
+          ...(tags !== undefined ? { tags } : {}),
+          title: input.title ?? prevSummary?.title ?? '',
+          updatedAt: now,
+          version,
+        };
 
-    const summary: DocSummary = {
-      ...(aliases !== undefined ? { aliases } : {}),
-      ...(bodyText !== undefined ? { bodyText } : {}),
-      docId,
-      id: docId,
-      properties: props,
-      ...(sensitivity !== undefined ? { sensitivity } : {}),
-      ...(tags !== undefined ? { tags } : {}),
-      title: input.title ?? prevSummary?.title ?? '',
-      updatedAt: now,
-      version,
-    };
-    if (grant && !canWriteEntry(grant, docId, summary)) {
-      throw new Error(`Write denied for doc "${docId}"`);
-    }
-    if (grant && options.onAdmit) {
-      const decision = await options.onAdmit({
-        docId,
-        grant,
-        op: 'put',
-        summary,
-      });
-      if (!decision.allow) {
-        throw new Error(decision.reason ?? `Write denied for doc "${docId}"`);
-      }
-    }
-    const entry: WorkspaceServerStorageEntry = {
-      docId,
-      ...(docVal ? { document: docVal } : {}),
-      summary,
-      updatedAt: now,
-      version,
-    };
-    await putStorageEntry(docId, entry);
-    const entrySeq = appendLog({
-      docId,
-      op: 'upsert',
-      ...(prevSummary ? { prevSummary } : {}),
-      summary,
+        if (
+          grant &&
+          prevSummary &&
+          !canWriteEntry(grant, docId, prevSummary, existing?.document, docVal)
+        ) {
+          throw new Error(`Write denied for doc "${docId}"`);
+        }
+        if (
+          grant &&
+          !canWriteEntry(grant, docId, summary, existing?.document, docVal)
+        ) {
+          throw new Error(`Write denied for doc "${docId}"`);
+        }
+
+        const commitAfterAdmit = ():
+          | WorkspaceServerStorageEntry
+          | Promise<WorkspaceServerStorageEntry> => {
+          const entry: WorkspaceServerStorageEntry = {
+            docId,
+            ...(docVal ? { document: docVal } : {}),
+            summary,
+            updatedAt: now,
+            version,
+          };
+          const putOrP = putStorageEntryMaybeSync(docId, entry);
+          const finish = (): WorkspaceServerStorageEntry => {
+            const entrySeq = appendLog({
+              docId,
+              ...(docVal ? { document: docVal } : {}),
+              op: 'upsert',
+              ...(existing?.document
+                ? { prevDocument: existing.document }
+                : {}),
+              ...(prevSummary ? { prevSummary } : {}),
+              summary,
+            });
+            broadcastMutation(docId, 'upsert', summary, docVal, entrySeq);
+            return cloneValue(entry);
+          };
+          return isThenable(putOrP) ? putOrP.then(finish) : finish();
+        };
+
+        if (grant && options.onAdmit) {
+          const decisionOrP = options.onAdmit({
+            docId,
+            grant,
+            op: 'put',
+            summary,
+          });
+          const checkDecision = (decision: {
+            readonly allow: boolean;
+            readonly reason?: string;
+          }) => {
+            if (!decision.allow) {
+              throw new Error(
+                decision.reason ?? `Write denied for doc "${docId}"`
+              );
+            }
+            return commitAfterAdmit();
+          };
+          return isThenable(decisionOrP)
+            ? decisionOrP.then(checkDecision)
+            : checkDecision(decisionOrP);
+        }
+
+        return commitAfterAdmit();
+      };
+
+      return isThenable(existingOrP)
+        ? Promise.resolve(existingOrP).then(afterGet)
+        : afterGet(existingOrP);
     });
-    broadcastMutation(docId, 'upsert', summary, entrySeq);
-    return cloneValue(entry);
   };
 
-  const deleteDocument = async (
+  const deleteDocumentMaybeSync = (
     rawDocId: string,
     grant?: WorkspaceGrant
-  ): Promise<boolean> => {
+  ): boolean | Promise<boolean> => {
     const docId = parseDocId(rawDocId);
     if (!docId) throw new TypeError(`Invalid docId "${String(rawDocId)}"`);
     // Fail closed on non-edit grants BEFORE checking storage existence (prevents existence oracle).
@@ -516,32 +736,110 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     ) {
       throw new Error(`Write denied for doc "${docId}"`);
     }
-    const existing = await storage.get(docId);
-    if (!existing) {
-      if (grant && !canWriteEntry(grant, docId, null)) {
-        throw new Error(`Write denied for doc "${docId}"`);
-      }
-      return false;
+
+    return runDocSerialized(docId, () => {
+      const existingOrP = storage.get(docId);
+      const afterGet = (
+        existing: WorkspaceServerStorageEntry | null | undefined
+      ): boolean | Promise<boolean> => {
+        if (!existing) {
+          if (grant && !canWriteEntry(grant, docId, null)) {
+            throw new Error(`Write denied for doc "${docId}"`);
+          }
+          return false;
+        }
+        const prevSummary = ensureSummary(docId, existing);
+        if (
+          grant &&
+          !canWriteEntry(grant, docId, prevSummary, existing.document, {
+            children: [],
+          })
+        ) {
+          throw new Error(`Write denied for doc "${docId}"`);
+        }
+
+        const commitDelete = (): boolean | Promise<boolean> => {
+          const delOrP = storage.delete(docId);
+          const finish = (): boolean => {
+            const entrySeq = appendLog({
+              docId,
+              op: 'delete',
+              ...(existing.document ? { prevDocument: existing.document } : {}),
+              prevSummary,
+            });
+            broadcastMutation(docId, 'delete', undefined, undefined, entrySeq);
+            return true;
+          };
+          return isThenable(delOrP) ? delOrP.then(finish) : finish();
+        };
+
+        if (grant && options.onAdmit) {
+          const decisionOrP = options.onAdmit({
+            docId,
+            grant,
+            op: 'delete',
+            summary: prevSummary,
+          });
+          const checkDecision = (decision: {
+            readonly allow: boolean;
+            readonly reason?: string;
+          }) => {
+            if (!decision.allow) {
+              throw new Error(
+                decision.reason ?? `Delete denied for doc "${docId}"`
+              );
+            }
+            return commitDelete();
+          };
+          return isThenable(decisionOrP)
+            ? decisionOrP.then(checkDecision)
+            : checkDecision(decisionOrP);
+        }
+
+        return commitDelete();
+      };
+
+      return isThenable(existingOrP)
+        ? Promise.resolve(existingOrP).then(afterGet)
+        : afterGet(existingOrP);
+    });
+  };
+
+  const syncShape = (
+    request: WorkspaceShapeSyncRequest
+  ): Promise<WorkspaceShapeSyncResult> =>
+    Promise.resolve(syncShapeMaybeSync(request));
+
+  const getDocument = (
+    rawDocId: string,
+    grant?: WorkspaceGrant
+  ): Promise<WorkspaceServerStorageEntry | null> =>
+    Promise.resolve(getDocumentMaybeSync(rawDocId, grant));
+
+  const putDocument = (
+    input: WorkspacePutDocumentInput,
+    grant?: WorkspaceGrant
+  ): Promise<WorkspaceServerStorageEntry> => {
+    try {
+      return Promise.resolve(putDocumentMaybeSync(input, grant));
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error))
+      );
     }
-    const prevSummary = ensureSummary(docId, existing);
-    if (grant && !canWriteEntry(grant, docId, prevSummary)) {
-      throw new Error(`Write denied for doc "${docId}"`);
+  };
+
+  const deleteDocument = (
+    rawDocId: string,
+    grant?: WorkspaceGrant
+  ): Promise<boolean> => {
+    try {
+      return Promise.resolve(deleteDocumentMaybeSync(rawDocId, grant));
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error))
+      );
     }
-    if (grant && options.onAdmit) {
-      const decision = await options.onAdmit({
-        docId,
-        grant,
-        op: 'delete',
-        summary: prevSummary,
-      });
-      if (!decision.allow) {
-        throw new Error(decision.reason ?? `Delete denied for doc "${docId}"`);
-      }
-    }
-    await storage.delete(docId);
-    const entrySeq = appendLog({ docId, op: 'delete', prevSummary });
-    broadcastMutation(docId, 'delete', undefined, entrySeq);
-    return true;
   };
 
   const dispose = (): void => {
@@ -566,15 +864,17 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       nextPeerId += 1;
       return createConnectedPeerHandle({
         authorize: options.authorize,
-        deleteDocument,
-        getDocument,
+        createId: options.createId,
+        deleteDocument: deleteDocumentMaybeSync,
+        getDocument: getDocumentMaybeSync,
         handlers,
+        listVisibleDocIds: listVisibleDocIdsMaybeSync,
         maxPeerSubs,
         peerId,
         peers,
-        putDocument,
+        putDocument: putDocumentMaybeSync,
         req,
-        syncShape,
+        syncShape: syncShapeMaybeSync,
       });
     },
 

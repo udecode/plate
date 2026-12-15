@@ -195,12 +195,18 @@ function stripWordConditionalsLinear(raw: string): string {
     }
     out += raw.slice(i, idx);
     if (raw.startsWith('<!--[if', idx) || raw.startsWith('<!-- [if', idx)) {
+      const endComment = raw.indexOf('-->', idx + 4);
       const endIf = raw.indexOf('<![endif]-->', idx + 4);
+      // Downlevel-revealed conditional (e.g. <!--[if !mso]><!--><p>...</p><!--<![endif]-->):
+      // strip only the opening comment tag so visible HTML inside is preserved.
+      if (endComment !== -1 && (endIf === -1 || endComment < endIf)) {
+        i = endComment + 3;
+        continue;
+      }
       if (endIf !== -1) {
         i = endIf + '<![endif]-->'.length;
         continue;
       }
-      const endComment = raw.indexOf('-->', idx + 4);
       i = endComment === -1 ? n : endComment + 3;
       continue;
     }

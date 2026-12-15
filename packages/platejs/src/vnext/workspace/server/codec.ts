@@ -51,6 +51,8 @@ const VALID_WIRE_TYPES = new Set([
   'error',
   'ping',
   'pong',
+  'shape-control',
+  'shape-data',
   'shape-delta',
   'shape-reset',
   'shape-subscribe',
@@ -59,6 +61,8 @@ const VALID_WIRE_TYPES = new Set([
   'workspace-receipt',
   'workspace-submit',
 ]);
+
+const UINT_RE = /^\d+$/;
 
 const DEFAULT_CHUNK_BYTES = 256 * 1024;
 const DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
@@ -145,15 +149,23 @@ export function createWorkspaceSocketCodec(
     64,
     Math.min(maxSingleFrameBytes, options.chunkBytes ?? DEFAULT_CHUNK_BYTES)
   );
+  const maxChunks = Math.max(
+    1,
+    Math.min(4096, Math.ceil(maxMessageBytes / 64))
+  );
+  const maxLocalBufferedBytes = Math.max(
+    maxMessageBytes,
+    options.budget?.maxBytes ?? DEFAULT_MAX_MESSAGE_BYTES
+  );
   const idPrefix = options.idPrefix ?? 'ws';
   const nowFn = options.now ?? (() => Date.now());
   let transferSeq = 0;
+  let totalBufferedBytes = 0;
   let closed = false;
 
   interface ActiveTransfer {
     bytes: number;
-    readonly parts: Array<string | undefined>;
-    received: number;
+    readonly parts: Map<number, string>;
     readonly total: number;
     updatedAt: number;
   }
@@ -163,6 +175,7 @@ export function createWorkspaceSocketCodec(
     const entry = inbound.get(id);
     if (!entry) return;
     inbound.delete(id);
+    totalBufferedBytes = Math.max(0, totalBufferedBytes - entry.bytes);
     options.budget?.release(entry.bytes);
   };
 
@@ -263,14 +276,24 @@ export function createWorkspaceSocketCodec(
           return;
         }
         const id = frame.slice(2, first);
-        const idx = Number.parseInt(frame.slice(first + 1, second), 10);
-        const total = Number.parseInt(frame.slice(second + 1, third), 10);
+        const idxStr = frame.slice(first + 1, second);
+        const totalStr = frame.slice(second + 1, third);
         const payload = frame.slice(third + 1);
         if (
           id.length === 0 ||
+          !UINT_RE.test(idxStr) ||
+          !UINT_RE.test(totalStr)
+        ) {
+          reportError('invalid-chunk');
+          return;
+        }
+        const idx = Number.parseInt(idxStr, 10);
+        const total = Number.parseInt(totalStr, 10);
+        if (
           !Number.isSafeInteger(idx) ||
           !Number.isSafeInteger(total) ||
           total <= 0 ||
+          total > maxChunks ||
           idx < 0 ||
           idx >= total
         ) {
@@ -286,16 +309,12 @@ export function createWorkspaceSocketCodec(
           }
           transfer = {
             bytes: 0,
-            parts: new Array<string | undefined>(total),
-            received: 0,
+            parts: new Map<number, string>(),
             total,
             updatedAt: nowFn(),
           };
           inbound.set(id, transfer);
-        } else if (
-          transfer.total !== total ||
-          transfer.parts[idx] !== undefined
-        ) {
+        } else if (transfer.total !== total || transfer.parts.has(idx)) {
           releaseTransfer(id);
           reportError('invalid-chunk');
           return;
@@ -306,19 +325,28 @@ export function createWorkspaceSocketCodec(
           reportError('size');
           return;
         }
+        if (totalBufferedBytes + payloadBytes > maxLocalBufferedBytes) {
+          releaseTransfer(id);
+          reportError('memory');
+          return;
+        }
         if (options.budget && !options.budget.reserve(payloadBytes, nowFn())) {
           releaseTransfer(id);
           reportError('memory');
           return;
         }
 
-        transfer.parts[idx] = payload;
+        transfer.parts.set(idx, payload);
         transfer.bytes += payloadBytes;
-        transfer.received += 1;
+        totalBufferedBytes += payloadBytes;
         transfer.updatedAt = nowFn();
 
-        if (transfer.received === transfer.total) {
-          const fullText = transfer.parts.join('');
+        if (transfer.parts.size === transfer.total) {
+          const ordered: string[] = [];
+          for (let i = 0; i < transfer.total; i += 1) {
+            ordered.push(transfer.parts.get(i) ?? '');
+          }
+          const fullText = ordered.join('');
           releaseTransfer(id);
           let parsed: Record<string, unknown>;
           try {
@@ -345,21 +373,39 @@ export function createWorkspaceSocketCodec(
     sendMessage: (message) => {
       if (closed || !options.sendFrame) return;
       const serialized = JSON.stringify(message);
+      const maxFrameBytes = Math.min(chunkBytes, maxSingleFrameBytes);
       const totalBytes = utf8ByteLength(serialized);
-      if (totalBytes <= chunkBytes) {
+      if (totalBytes <= maxFrameBytes) {
         options.sendFrame(serialized);
         return;
       }
       transferSeq += 1;
       const transferId = `${idPrefix}_${transferSeq}`;
-      const maxChars = Math.max(16, Math.floor(chunkBytes / 3));
+      // Account for worst-case chunk header `c:<id>:<idx>:<total>:` bytes inside maxFrameBytes.
+      const headerReserve = utf8ByteLength(`c:${transferId}:9999:9999:`);
+      const maxPayloadBytes = Math.max(16, maxFrameBytes - headerReserve);
       const slices: string[] = [];
       let offset = 0;
       while (offset < serialized.length) {
-        let end = Math.min(serialized.length, offset + maxChars);
-        if (end < serialized.length) {
-          const prev = serialized.charCodeAt(end - 1);
-          if (prev >= 0xd8_00 && prev <= 0xdb_ff) end -= 1;
+        let end = offset;
+        let usedBytes = 0;
+        while (end < serialized.length) {
+          const code = serialized.charCodeAt(end);
+          const isHighSurrogate =
+            code >= 0xd8_00 && code <= 0xdb_ff && end + 1 < serialized.length;
+          const charLen = isHighSurrogate ? 2 : 1;
+          const charBytes = isHighSurrogate
+            ? 4
+            : code < 0x80
+              ? 1
+              : code < 0x8_00
+                ? 2
+                : 3;
+          if (end > offset && usedBytes + charBytes > maxPayloadBytes) {
+            break;
+          }
+          usedBytes += charBytes;
+          end += charLen;
         }
         slices.push(serialized.slice(offset, end));
         offset = end;

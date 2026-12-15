@@ -47,15 +47,86 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-function isSuggestAllowedStep(step: Step): boolean {
-  if (step.kind === 'setSelection') return true;
-  if (step.kind === 'recordOp') {
-    return (
-      step.collection === 'suggestions' ||
-      step.collection.startsWith('authored-')
-    );
+const SUGGEST_RECORD_COLLECTIONS = new Set([
+  'authored-contexts',
+  'authored-events',
+  'authored-meta',
+  'authored-reserves',
+  'suggestions',
+]);
+
+const SUGGEST_DECIDE_COLLECTIONS = new Set([
+  'authored-landed',
+  'authored-verdicts',
+]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateSuggestStep(
+  step: Step,
+  principal: string,
+  grant: SyncGrant,
+  value: DocumentValue
+): string | null {
+  if (step.kind === 'setSelection') return null;
+  if (step.kind !== 'recordOp') return 'suggest-grant-direct-edit-denied';
+
+  if (SUGGEST_DECIDE_COLLECTIONS.has(step.collection)) {
+    return grant.decide === true ? null : 'suggest-grant-decide-required';
   }
-  return false;
+  if (!SUGGEST_RECORD_COLLECTIONS.has(step.collection)) {
+    return 'suggest-grant-direct-edit-denied';
+  }
+
+  const existing = value.records?.[step.collection]?.[step.id];
+  const existingAuthor =
+    isPlainRecord(existing) && typeof existing.authorId === 'string'
+      ? existing.authorId
+      : undefined;
+
+  if (
+    existingAuthor !== undefined &&
+    existingAuthor !== principal &&
+    grant.decide !== true
+  ) {
+    return 'suggest-grant-author-mismatch';
+  }
+
+  if (step.next !== undefined) {
+    if (
+      step.collection === 'suggestions' ||
+      step.collection === 'authored-events'
+    ) {
+      if (!isPlainRecord(step.next) || typeof step.next.authorId !== 'string') {
+        return 'suggest-grant-author-mismatch';
+      }
+      if (existingAuthor === undefined) {
+        if (step.next.authorId !== principal) {
+          return 'suggest-grant-author-mismatch';
+        }
+      } else if (step.next.authorId !== existingAuthor) {
+        return 'suggest-grant-author-mismatch';
+      }
+      if (
+        step.next.status !== undefined &&
+        step.next.status !== 'pending' &&
+        grant.decide !== true
+      ) {
+        return 'suggest-grant-decide-required';
+      }
+    } else if (
+      isPlainRecord(step.next) &&
+      typeof step.next.authorId === 'string' &&
+      step.next.authorId !== principal &&
+      grant.decide !== true
+    ) {
+      return 'suggest-grant-author-mismatch';
+    }
+  }
+
+  return null;
 }
 
 function decisionRejection(
@@ -80,6 +151,7 @@ function decisionRejection(
  */
 export class SyncServerRoom {
   private readonly admitHook?: SyncAdmitHook;
+  private admitQueue: Promise<unknown> = Promise.resolve();
   private encryptedMode: boolean | null;
   private readonly lensResolver?: (
     grant: SyncGrant,
@@ -116,7 +188,13 @@ export class SyncServerRoom {
           : null;
 
     if (options?.initialLog) {
-      for (const env of options.initialLog) {
+      for (const rawEnv of options.initialLog) {
+        const env: WireEnvelopeV4 =
+          rawEnv &&
+          typeof rawEnv === 'object' &&
+          (rawEnv as { wireVersion?: unknown }).wireVersion === 4
+            ? { ...(rawEnv as unknown as WireEnvelopeV4), version: 4 }
+            : (rawEnv as WireEnvelopeV4);
         this.validateInitialLogEntry(env);
         const cloned = cloneValue(env);
         const envRev = cloned.revision ?? 0;
@@ -315,6 +393,7 @@ export class SyncServerRoom {
     ) {
       return [];
     }
+
     const lens = this.resolveLens(options);
     if (lens) {
       // Never leak raw unredacted steps/originalSteps past a configured lens
@@ -440,6 +519,21 @@ export class SyncServerRoom {
       };
     }
 
+    if (
+      this.lensResolver &&
+      options?.grant === undefined &&
+      options?.lens === undefined
+    ) {
+      return {
+        ok: false,
+        result: {
+          accepted: false,
+          reason: 'missing-grant-for-lens',
+          revision: this.revision,
+        },
+      };
+    }
+
     const lens = this.resolveLens(options);
 
     const hasEncProp =
@@ -536,7 +630,8 @@ export class SyncServerRoom {
 
   private preparePlaintextCandidate(
     envelope: WireEnvelopeV4,
-    grant: SyncGrant | undefined
+    grant: SyncGrant | undefined,
+    principal: string
   ):
     | { readonly ok: false; readonly result: ServerAdmissionResult }
     | {
@@ -574,24 +669,42 @@ export class SyncServerRoom {
       };
     }
 
-    if (
-      grant?.access === 'suggest' &&
-      validatedSteps.some((s) => !isSuggestAllowedStep(s))
-    ) {
-      return {
-        ok: false,
-        result: {
-          accepted: false,
-          reason: 'suggest-grant-direct-edit-denied',
-          revision: this.revision,
-        },
-      };
+    if (grant?.access === 'suggest') {
+      for (const step of validatedSteps) {
+        const err = validateSuggestStep(step, principal, grant, this.value);
+        if (err) {
+          return {
+            ok: false,
+            result: {
+              accepted: false,
+              reason: err,
+              revision: this.revision,
+            },
+          };
+        }
+      }
     }
 
     const rebasedSteps = this.rebasePipelinedPlaintext(
       envelope,
       validatedSteps
     );
+
+    if (grant?.access === 'suggest') {
+      for (const step of rebasedSteps) {
+        const err = validateSuggestStep(step, principal, grant, this.value);
+        if (err) {
+          return {
+            ok: false,
+            result: {
+              accepted: false,
+              reason: err,
+              revision: this.revision,
+            },
+          };
+        }
+      }
+    }
 
     let nextValue: DocumentValue;
     try {
@@ -608,6 +721,39 @@ export class SyncServerRoom {
     }
 
     return { nextValue, ok: true, rebasedSteps, validatedSteps };
+  }
+
+  private commitEncrypted(
+    envelope: WireEnvelopeV4,
+    entryMeta?: Readonly<Record<string, unknown>>
+  ): ServerAdmissionResult {
+    if (envelope.baseRevision !== this.revision) {
+      return {
+        accepted: false,
+        reason: 'e2ee-cas-conflict',
+        revision: this.revision,
+      };
+    }
+    if (this.encryptedMode === null) this.encryptedMode = true;
+    const nextRev = this.revision + 1;
+    const committed: WireEnvelopeV4 = {
+      actorId: envelope.actorId,
+      baseRevision: envelope.baseRevision,
+      clientSeq: envelope.clientSeq,
+      encryptedPayload: envelope.encryptedPayload,
+      ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
+      revision: nextRev,
+      steps: [],
+      timestamp: envelope.timestamp,
+      version: 4,
+    };
+    this.revision = nextRev;
+    this.recordCommitted(committed);
+    return {
+      accepted: true,
+      committed: cloneValue(committed),
+      revision: nextRev,
+    };
   }
 
   private commitPlaintext(
@@ -640,6 +786,7 @@ export class SyncServerRoom {
       }
     }
 
+    if (this.encryptedMode === null) this.encryptedMode = false;
     const nextRev = this.revision + 1;
     const committed: WireEnvelopeV4 = {
       actorId: envelope.actorId,
@@ -665,301 +812,253 @@ export class SyncServerRoom {
     };
   }
 
+  private prepareAdmissionPlan(
+    envelope: WireEnvelopeV4,
+    options?: SyncAdmitCallOptions
+  ):
+    | { readonly kind: 'reject'; readonly result: ServerAdmissionResult }
+    | {
+        readonly ctx: SyncAdmitContext;
+        readonly existing: WireEnvelopeV4;
+        readonly kind: 'dedup';
+      }
+    | {
+        readonly ctx: SyncAdmitContext;
+        readonly kind: 'read-only';
+      }
+    | {
+        readonly ctx: SyncAdmitContext;
+        readonly kind: 'encrypted';
+      }
+    | {
+        readonly cand: {
+          readonly nextValue: DocumentValue;
+          readonly rebasedSteps: readonly Step[];
+          readonly validatedSteps: readonly Step[];
+        };
+        readonly ctx: SyncAdmitContext;
+        readonly kind: 'plaintext';
+        readonly lens: EditorLensPort | null;
+        readonly principal: string;
+      } {
+    const pre = this.preflightAdmit(envelope, options);
+    if (!pre.ok) return { kind: 'reject', result: pre.result };
+    const { encrypted, existing, grant, lens, principal, resolvedRoom } = pre;
+
+    if (grant?.access === 'read') {
+      return {
+        ctx: {
+          after: cloneValue(this.value),
+          before: cloneValue(this.value),
+          envelope,
+          grant,
+          lens,
+          principal,
+          revision: this.revision,
+          room: resolvedRoom,
+          steps: [],
+        },
+        kind: 'read-only',
+      };
+    }
+
+    if (lens?.readOnly) {
+      return {
+        kind: 'reject',
+        result: {
+          accepted: false,
+          reason: `lens-read-only:${lens.name}`,
+          revision: this.revision,
+        },
+      };
+    }
+
+    if (existing) {
+      return {
+        ctx: {
+          after: cloneValue(this.value),
+          before: cloneValue(this.value),
+          envelope,
+          grant,
+          lens,
+          principal,
+          revision: this.revision,
+          room: resolvedRoom,
+          steps: existing.steps,
+        },
+        existing,
+        kind: 'dedup',
+      };
+    }
+
+    if (this.encryptedMode !== null && this.encryptedMode !== encrypted) {
+      return {
+        kind: 'reject',
+        result: {
+          accepted: false,
+          reason: this.encryptedMode
+            ? 'plaintext-rejected-in-e2ee-room'
+            : 'e2ee-rejected-in-plaintext-room',
+          revision: this.revision,
+        },
+      };
+    }
+
+    if (encrypted) {
+      if (grant?.access === 'suggest') {
+        return {
+          kind: 'reject',
+          result: {
+            accepted: false,
+            reason: 'suggest-grant-e2ee-denied',
+            revision: this.revision,
+          },
+        };
+      }
+      if (lens !== null) {
+        return {
+          kind: 'reject',
+          result: {
+            accepted: false,
+            reason: 'e2ee-denied-under-lens',
+            revision: this.revision,
+          },
+        };
+      }
+      return {
+        ctx: {
+          after: cloneValue(this.value),
+          before: cloneValue(this.value),
+          envelope,
+          grant,
+          lens,
+          principal,
+          revision: this.revision,
+          room: resolvedRoom,
+          steps: [],
+        },
+        kind: 'encrypted',
+      };
+    }
+
+    const cand = this.preparePlaintextCandidate(envelope, grant, principal);
+    if (!cand.ok) return { kind: 'reject', result: cand.result };
+
+    return {
+      cand,
+      ctx: {
+        after: cloneValue(cand.nextValue),
+        before: cloneValue(this.value),
+        envelope,
+        grant,
+        lens,
+        principal,
+        revision: this.revision,
+        room: resolvedRoom,
+        steps: cand.rebasedSteps,
+      },
+      kind: 'plaintext',
+      lens,
+      principal,
+    };
+  }
+
+  private finalizeAdmissionPlan(
+    plan: Exclude<
+      ReturnType<SyncServerRoom['prepareAdmissionPlan']>,
+      { readonly kind: 'reject' }
+    >,
+    envelope: WireEnvelopeV4,
+    entryMeta?: Readonly<Record<string, unknown>>
+  ): ServerAdmissionResult {
+    switch (plan.kind) {
+      case 'read-only': {
+        return {
+          accepted: false,
+          reason: 'read-only-grant',
+          revision: this.revision,
+        };
+      }
+      case 'dedup': {
+        return {
+          accepted: true,
+          committed: cloneValue(plan.existing),
+          revision: plan.existing.revision ?? this.revision,
+        };
+      }
+      case 'encrypted': {
+        return this.commitEncrypted(envelope, entryMeta);
+      }
+      case 'plaintext': {
+        return this.commitPlaintext(
+          envelope,
+          plan.cand.validatedSteps,
+          plan.cand.rebasedSteps,
+          plan.cand.nextValue,
+          plan.lens,
+          plan.principal,
+          entryMeta
+        );
+      }
+      default: {
+        return {
+          accepted: false,
+          reason: 'invalid-admission-plan',
+          revision: this.revision,
+        };
+      }
+    }
+  }
+
   admit(
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
   ): ServerAdmissionResult {
-    const pre = this.preflightAdmit(envelope, options);
-    if (!pre.ok) return pre.result;
-    const { encrypted, existing, grant, lens, principal, resolvedRoom } = pre;
-
-    if (grant?.access === 'read') {
-      const hookRes = this.evaluateSyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: [],
-      });
-      if (!hookRes.allow) return hookRes.result;
-      return {
-        accepted: false,
-        reason: 'read-only-grant',
-        revision: this.revision,
-      };
-    }
-
-    if (lens?.readOnly) {
-      return {
-        accepted: false,
-        reason: `lens-read-only:${lens.name}`,
-        revision: this.revision,
-      };
-    }
-
-    if (existing) {
-      const hookRes = this.evaluateSyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: existing.steps,
-      });
-      if (!hookRes.allow) return hookRes.result;
-      return {
-        accepted: true,
-        committed: cloneValue(existing),
-        revision: existing.revision ?? this.revision,
-      };
-    }
-
-    if (this.encryptedMode !== null && this.encryptedMode !== encrypted) {
-      return {
-        accepted: false,
-        reason: this.encryptedMode
-          ? 'plaintext-rejected-in-e2ee-room'
-          : 'e2ee-rejected-in-plaintext-room',
-        revision: this.revision,
-      };
-    }
-
-    if (encrypted) {
-      if (grant?.access === 'suggest') {
-        return {
-          accepted: false,
-          reason: 'suggest-grant-e2ee-denied',
-          revision: this.revision,
-        };
-      }
-      const hookRes = this.evaluateSyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: [],
-      });
-      if (!hookRes.allow) return hookRes.result;
-      if (envelope.baseRevision !== this.revision) {
-        return {
-          accepted: false,
-          reason: 'e2ee-cas-conflict',
-          revision: this.revision,
-        };
-      }
-      if (this.encryptedMode === null) this.encryptedMode = true;
-      const nextRev = this.revision + 1;
-      const committed: WireEnvelopeV4 = {
-        actorId: envelope.actorId,
-        baseRevision: envelope.baseRevision,
-        clientSeq: envelope.clientSeq,
-        encryptedPayload: envelope.encryptedPayload,
-        ...(hookRes.entryMeta
-          ? { entryMeta: cloneValue(hookRes.entryMeta) }
-          : {}),
-        revision: nextRev,
-        steps: [],
-        timestamp: envelope.timestamp,
-        version: 4,
-      };
-      this.revision = nextRev;
-      this.recordCommitted(committed);
-      return {
-        accepted: true,
-        committed: cloneValue(committed),
-        revision: nextRev,
-      };
-    }
-
-    const cand = this.preparePlaintextCandidate(envelope, grant);
-    if (!cand.ok) return cand.result;
-
-    const hookRes = this.evaluateSyncAdmitHook({
-      after: cloneValue(cand.nextValue),
-      before: cloneValue(this.value),
-      envelope,
-      grant,
-      lens,
-      principal,
-      revision: this.revision,
-      room: resolvedRoom,
-      steps: cand.rebasedSteps,
-    });
+    const plan = this.prepareAdmissionPlan(envelope, options);
+    if (plan.kind === 'reject') return plan.result;
+    const hookRes = this.evaluateSyncAdmitHook(plan.ctx);
     if (!hookRes.allow) return hookRes.result;
-
-    if (this.encryptedMode === null) this.encryptedMode = false;
-    return this.commitPlaintext(
-      envelope,
-      cand.validatedSteps,
-      cand.rebasedSteps,
-      cand.nextValue,
-      lens,
-      principal,
-      hookRes.entryMeta
-    );
+    return this.finalizeAdmissionPlan(plan, envelope, hookRes.entryMeta);
   }
 
-  /** Async admission supporting Promise-returning admit hooks (e.g. policy/audit pipelines). */
-  async admitAsync(
+  private async admitAsyncSerialized(
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
   ): Promise<ServerAdmissionResult> {
-    const pre = this.preflightAdmit(envelope, options);
-    if (!pre.ok) return pre.result;
-    const { encrypted, existing, grant, lens, principal, resolvedRoom } = pre;
-
-    if (grant?.access === 'read') {
-      const hookRes = await this.evaluateAsyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: [],
-      });
+    const maxAttempts = 4;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const startRevision = this.revision;
+      const plan = this.prepareAdmissionPlan(envelope, options);
+      if (plan.kind === 'reject') return plan.result;
+      const hookRes = await this.evaluateAsyncAdmitHook(plan.ctx);
       if (!hookRes.allow) return hookRes.result;
-      return {
-        accepted: false,
-        reason: 'read-only-grant',
-        revision: this.revision,
-      };
-    }
-
-    if (lens?.readOnly) {
-      return {
-        accepted: false,
-        reason: `lens-read-only:${lens.name}`,
-        revision: this.revision,
-      };
-    }
-
-    if (existing) {
-      const hookRes = await this.evaluateAsyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: existing.steps,
-      });
-      if (!hookRes.allow) return hookRes.result;
-      return {
-        accepted: true,
-        committed: cloneValue(existing),
-        revision: existing.revision ?? this.revision,
-      };
-    }
-
-    if (this.encryptedMode !== null && this.encryptedMode !== encrypted) {
-      return {
-        accepted: false,
-        reason: this.encryptedMode
-          ? 'plaintext-rejected-in-e2ee-room'
-          : 'e2ee-rejected-in-plaintext-room',
-        revision: this.revision,
-      };
-    }
-
-    if (encrypted) {
-      if (grant?.access === 'suggest') {
-        return {
-          accepted: false,
-          reason: 'suggest-grant-e2ee-denied',
-          revision: this.revision,
-        };
+      // If a synchronous admit() raced while awaiting admitHook, re-evaluate against live state.
+      if (
+        this.revision !== startRevision &&
+        (plan.kind === 'plaintext' || plan.kind === 'encrypted')
+      ) {
+        continue;
       }
-      const hookRes = await this.evaluateAsyncAdmitHook({
-        after: cloneValue(this.value),
-        before: cloneValue(this.value),
-        envelope,
-        grant,
-        lens,
-        principal,
-        revision: this.revision,
-        room: resolvedRoom,
-        steps: [],
-      });
-      if (!hookRes.allow) return hookRes.result;
-      if (envelope.baseRevision !== this.revision) {
-        return {
-          accepted: false,
-          reason: 'e2ee-cas-conflict',
-          revision: this.revision,
-        };
-      }
-      if (this.encryptedMode === null) this.encryptedMode = true;
-      const nextRev = this.revision + 1;
-      const committed: WireEnvelopeV4 = {
-        actorId: envelope.actorId,
-        baseRevision: envelope.baseRevision,
-        clientSeq: envelope.clientSeq,
-        encryptedPayload: envelope.encryptedPayload,
-        ...(hookRes.entryMeta
-          ? { entryMeta: cloneValue(hookRes.entryMeta) }
-          : {}),
-        revision: nextRev,
-        steps: [],
-        timestamp: envelope.timestamp,
-        version: 4,
-      };
-      this.revision = nextRev;
-      this.recordCommitted(committed);
-      return {
-        accepted: true,
-        committed: cloneValue(committed),
-        revision: nextRev,
-      };
+      return this.finalizeAdmissionPlan(plan, envelope, hookRes.entryMeta);
     }
-
-    const cand = this.preparePlaintextCandidate(envelope, grant);
-    if (!cand.ok) return cand.result;
-
-    const hookRes = await this.evaluateAsyncAdmitHook({
-      after: cloneValue(cand.nextValue),
-      before: cloneValue(this.value),
-      envelope,
-      grant,
-      lens,
-      principal,
+    return {
+      accepted: false,
+      reason: 'admit-concurrency-conflict',
       revision: this.revision,
-      room: resolvedRoom,
-      steps: cand.rebasedSteps,
-    });
-    if (!hookRes.allow) return hookRes.result;
+    };
+  }
 
-    // Re-check room revision in case another admit ran while awaiting admitHook
-    const finalCand =
-      cand.rebasedSteps.length > 0 && envelope.baseRevision <= this.revision
-        ? this.preparePlaintextCandidate(envelope, grant)
-        : cand;
-    if (!finalCand.ok) return finalCand.result;
-
-    if (this.encryptedMode === null) this.encryptedMode = false;
-    return this.commitPlaintext(
-      envelope,
-      finalCand.validatedSteps,
-      finalCand.rebasedSteps,
-      finalCand.nextValue,
-      lens,
-      principal,
-      hookRes.entryMeta
+  /** Async admission supporting Promise-returning admit hooks (e.g. policy/audit pipelines). */
+  admitAsync(
+    envelope: WireEnvelopeV4,
+    options?: SyncAdmitCallOptions
+  ): Promise<ServerAdmissionResult> {
+    const run = () => this.admitAsyncSerialized(envelope, options);
+    const next = this.admitQueue.then(run, run);
+    this.admitQueue = next.then(
+      () => undefined,
+      () => undefined
     );
+    return next;
   }
 }

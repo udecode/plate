@@ -605,7 +605,15 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           const isTrustedRemote =
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
-          if (state.readOnly && !isTrustedRemote) {
+          const isLocalAuthoredRemap =
+            draft.meta.origin === 'authored:remap-remote' &&
+            draft.steps.every(
+              (s) =>
+                s.kind === 'recordOp' &&
+                (s.collection === 'suggestions' ||
+                  s.collection === 'authored-events')
+            );
+          if (state.readOnly && !isTrustedRemote && !isLocalAuthoredRemap) {
             return { allow: false, reason: 'sync-read-only' };
           }
           return { allow: true };
@@ -653,8 +661,15 @@ export function createSyncCapability(
         },
         prepareCommit: (draft) => {
           if (
-            draft.meta.origin === 'sync:remote' &&
-            activeRemoteApply !== null
+            (draft.meta.origin === 'sync:remote' &&
+              activeRemoteApply !== null) ||
+            (draft.meta.origin === 'authored:remap-remote' &&
+              draft.steps.every(
+                (s) =>
+                  s.kind === 'recordOp' &&
+                  (s.collection === 'suggestions' ||
+                    s.collection === 'authored-events')
+              ))
           ) {
             return;
           }

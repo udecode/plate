@@ -1,4 +1,5 @@
 import {
+  applyStepsToValue,
   type CommitAdmission,
   type CommitDraft,
   type Descendant,
@@ -41,6 +42,13 @@ function getRootBlocks(
 }
 
 function getStepTargetRoots(step: Step): readonly string[] {
+  if (
+    step.kind === 'setSelection' ||
+    step.kind === 'recordOp' ||
+    step.kind === 'setMeta'
+  ) {
+    return [];
+  }
   if (step.kind === 'moveNode') {
     const fromRoot = step.fromRoot ?? 'main';
     const toRoot = step.toRoot ?? 'main';
@@ -49,10 +57,7 @@ function getStepTargetRoots(step: Step): readonly string[] {
   if (step.kind === 'rootOp') {
     return [step.root];
   }
-  if ('root' in step) {
-    return [step.root ?? 'main'];
-  }
-  return [];
+  return [step.root ?? 'main'];
 }
 
 function safeBlockGuard(
@@ -185,20 +190,36 @@ export function checkRecordsWriteAdmission(
           };
         }
       }
-      if (
-        handle.spec.fields &&
-        step.next !== undefined &&
-        step.next !== null &&
-        typeof step.next === 'object' &&
-        !Array.isArray(step.next)
-      ) {
+      if (handle.spec.fields && step.next !== undefined) {
         const allowed = new Set(handle.spec.fields);
-        for (const key of Object.keys(step.next)) {
-          if (!allowed.has(key)) {
-            return {
-              allow: false,
-              reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
-            };
+        if (
+          step.next !== null &&
+          typeof step.next === 'object' &&
+          !Array.isArray(step.next)
+        ) {
+          for (const key of Object.keys(step.next)) {
+            if (!allowed.has(key)) {
+              return {
+                allow: false,
+                reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
+              };
+            }
+          }
+        }
+        // Whole-record replacement under a field allowlist would wipe hidden existing fields.
+        if (
+          existing !== undefined &&
+          existing !== null &&
+          typeof existing === 'object' &&
+          !Array.isArray(existing)
+        ) {
+          for (const key of Object.keys(existing)) {
+            if (!allowed.has(key)) {
+              return {
+                allow: false,
+                reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
+              };
+            }
           }
         }
       }
@@ -233,7 +254,11 @@ export function checkStateFieldsWriteAdmission(
         reason: `lens-state-fields-denied:${lensName}`,
       };
     }
-    for (const key of Object.keys(step.next)) {
+    const touchedKeys = new Set([
+      ...Object.keys(step.prev),
+      ...Object.keys(step.next),
+    ]);
+    for (const key of touchedKeys) {
       if (!allowed.has(key)) {
         return {
           allow: false,
@@ -257,6 +282,31 @@ export function checkBlocksWriteAdmission(
   if (!spec.writable && !spec.canInsert && !spec.canRemove) {
     return null;
   }
+
+  const denyFallback = () => false;
+  const writableGuard =
+    spec.writable ?? (spec.select ? denyFallback : undefined);
+  const removeGuard =
+    spec.canRemove ?? spec.writable ?? (spec.select ? denyFallback : undefined);
+  const insertGuard =
+    spec.canInsert ?? spec.writable ?? (spec.select ? denyFallback : undefined);
+
+  const isSelected = (
+    blocks: readonly Descendant[],
+    idx: number,
+    root: string
+  ): boolean => {
+    if (!spec.select) return true;
+    if (idx < 0 || idx >= blocks.length) return false;
+    try {
+      return spec.select(blocks, { root }).includes(idx);
+    } catch {
+      return false;
+    }
+  };
+
+  let curValue = draft.before;
+
   for (const step of draft.steps) {
     if (
       step.kind === 'setSelection' ||
@@ -264,77 +314,170 @@ export function checkBlocksWriteAdmission(
       step.kind === 'setMeta' ||
       step.kind === 'rootOp'
     ) {
+      try {
+        curValue = applyStepsToValue(curValue, [step]);
+      } catch {
+        return { allow: false, reason: `lens-block-step-invalid:${lensName}` };
+      }
       continue;
     }
+
     if (step.kind === 'moveNode') {
       const fromRoot = step.fromRoot ?? 'main';
       const toRoot = step.toRoot ?? 'main';
-      const fromBlocks = getRootBlocks(draft.before, fromRoot);
+      const fromBlocks = getRootBlocks(curValue, fromRoot);
+      const fromIdx = step.from[0];
       const movedBlock =
-        step.from.length > 0 ? fromBlocks[step.from[0]] : undefined;
+        typeof fromIdx === 'number' ? fromBlocks[fromIdx] : undefined;
       if (step.from.length === 1) {
-        if (!safeBlockGuard(spec.canRemove, movedBlock, fromRoot)) {
+        if (
+          typeof fromIdx !== 'number' ||
+          !isSelected(fromBlocks, fromIdx, fromRoot) ||
+          !safeBlockGuard(removeGuard, movedBlock, fromRoot)
+        ) {
           return {
             allow: false,
             reason: `lens-block-remove-denied:${lensName}`,
           };
         }
-      } else if (!safeBlockGuard(spec.writable, movedBlock, fromRoot)) {
+      } else if (
+        typeof fromIdx !== 'number' ||
+        !isSelected(fromBlocks, fromIdx, fromRoot) ||
+        !safeBlockGuard(writableGuard, movedBlock, fromRoot)
+      ) {
         return {
           allow: false,
           reason: `lens-block-not-writable:${lensName}`,
         };
       }
       if (step.to.length === 1) {
-        if (!safeBlockGuard(spec.canInsert, movedBlock, toRoot)) {
+        if (!safeBlockGuard(insertGuard, movedBlock, toRoot)) {
           return {
             allow: false,
             reason: `lens-block-insert-denied:${lensName}`,
           };
         }
       } else {
-        const toBlocks = getRootBlocks(draft.before, toRoot);
-        const destBlock = step.to.length > 0 ? toBlocks[step.to[0]] : undefined;
-        if (!safeBlockGuard(spec.writable, destBlock, toRoot)) {
+        const toBlocks = getRootBlocks(curValue, toRoot);
+        const toIdx = step.to[0];
+        const destBlock =
+          typeof toIdx === 'number' ? toBlocks[toIdx] : undefined;
+        if (
+          typeof toIdx !== 'number' ||
+          !isSelected(toBlocks, toIdx, toRoot) ||
+          !safeBlockGuard(writableGuard, destBlock, toRoot)
+        ) {
           return {
             allow: false,
             reason: `lens-block-not-writable:${lensName}`,
           };
         }
       }
-      continue;
-    }
-
-    const root = step.root ?? 'main';
-    const blocks = getRootBlocks(draft.before, root);
-    if (step.kind === 'spliceChildren' && step.path.length === 0) {
-      for (const inserted of step.insert) {
-        if (!safeBlockGuard(spec.canInsert, inserted, root)) {
+    } else {
+      const root = step.root ?? 'main';
+      const blocks = getRootBlocks(curValue, root);
+      if (step.kind === 'spliceChildren' && step.path.length === 0) {
+        for (const inserted of step.insert) {
+          if (!safeBlockGuard(insertGuard, inserted, root)) {
+            return {
+              allow: false,
+              reason: `lens-block-insert-denied:${lensName}`,
+            };
+          }
+        }
+        const removeCount = step.removed.length;
+        for (let i = 0; i < removeCount; i += 1) {
+          const idx = step.index + i;
+          const liveBlock = blocks[idx] ?? step.removed[i];
+          if (
+            !isSelected(blocks, idx, root) ||
+            !safeBlockGuard(removeGuard, liveBlock, root)
+          ) {
+            return {
+              allow: false,
+              reason: `lens-block-remove-denied:${lensName}`,
+            };
+          }
+        }
+      } else if (step.kind === 'joinNodes' && step.path.length === 1) {
+        const idx = step.path[0];
+        if (typeof idx !== 'number' || idx < 1 || idx >= blocks.length) {
           return {
             allow: false,
-            reason: `lens-block-insert-denied:${lensName}`,
+            reason: `lens-block-not-writable:${lensName}`,
           };
         }
-      }
-      for (const removed of step.removed) {
-        if (!safeBlockGuard(spec.canRemove, removed, root)) {
+        if (
+          !isSelected(blocks, idx - 1, root) ||
+          !safeBlockGuard(writableGuard, blocks[idx - 1], root)
+        ) {
+          return {
+            allow: false,
+            reason: `lens-block-not-writable:${lensName}`,
+          };
+        }
+        if (
+          !isSelected(blocks, idx, root) ||
+          !safeBlockGuard(removeGuard, blocks[idx], root)
+        ) {
           return {
             allow: false,
             reason: `lens-block-remove-denied:${lensName}`,
           };
         }
+      } else if (step.kind === 'splitNode' && step.path.length === 1) {
+        const blockIdx = step.path[0];
+        const targetBlock =
+          typeof blockIdx === 'number' ? blocks[blockIdx] : undefined;
+        if (
+          typeof blockIdx !== 'number' ||
+          !isSelected(blocks, blockIdx, root) ||
+          !safeBlockGuard(writableGuard, targetBlock, root)
+        ) {
+          return {
+            allow: false,
+            reason: `lens-block-not-writable:${lensName}`,
+          };
+        }
+        let nextVal: DocumentValue;
+        try {
+          nextVal = applyStepsToValue(curValue, [step]);
+        } catch {
+          return {
+            allow: false,
+            reason: `lens-block-step-invalid:${lensName}`,
+          };
+        }
+        const splitRight = getRootBlocks(nextVal, root)[blockIdx + 1];
+        if (!safeBlockGuard(insertGuard, splitRight, root)) {
+          return {
+            allow: false,
+            reason: `lens-block-insert-denied:${lensName}`,
+          };
+        }
+        curValue = nextVal;
+        continue;
+      } else {
+        const blockIdx = step.path[0];
+        const targetBlock =
+          typeof blockIdx === 'number' ? blocks[blockIdx] : undefined;
+        if (
+          typeof blockIdx !== 'number' ||
+          !isSelected(blocks, blockIdx, root) ||
+          !safeBlockGuard(writableGuard, targetBlock, root)
+        ) {
+          return {
+            allow: false,
+            reason: `lens-block-not-writable:${lensName}`,
+          };
+        }
       }
-      continue;
     }
 
-    const blockIdx = step.path[0];
-    const targetBlock =
-      typeof blockIdx === 'number' ? blocks[blockIdx] : undefined;
-    if (!safeBlockGuard(spec.writable, targetBlock, root)) {
-      return {
-        allow: false,
-        reason: `lens-block-not-writable:${lensName}`,
-      };
+    try {
+      curValue = applyStepsToValue(curValue, [step]);
+    } catch {
+      return { allow: false, reason: `lens-block-step-invalid:${lensName}` };
     }
   }
   return null;
@@ -347,7 +490,8 @@ export function checkFilteredWriteConfinement(
   projectNodes: (
     nodes: readonly Descendant[],
     root?: string
-  ) => readonly Descendant[]
+  ) => readonly Descendant[],
+  hasExplicitBlockGuards = false
 ): CommitAdmission | null {
   const hasContentStep = draft.steps.some(
     (s) =>
@@ -355,28 +499,52 @@ export function checkFilteredWriteConfinement(
   );
   if (!hasContentStep) return null;
 
-  if (definition.text?.mask !== undefined || definition.blocks !== undefined) {
+  if (definition.text?.mask !== undefined) {
     return {
       allow: false,
       reason: `lens-filtered-write:${lensName}`,
     };
   }
 
-  const touchedRoots = new Set<string>();
-  for (const step of draft.steps) {
-    for (const root of getStepTargetRoots(step)) {
-      touchedRoots.add(root);
-    }
+  if (!hasExplicitBlockGuards && definition.blocks !== undefined) {
+    return {
+      allow: false,
+      reason: `lens-filtered-write:${lensName}`,
+    };
   }
-  if (touchedRoots.size === 0) touchedRoots.add('main');
 
-  for (const root of touchedRoots) {
-    const raw = getRootBlocks(draft.before, root);
-    if (projectNodes(raw, root).length !== raw.length) {
-      return {
-        allow: false,
-        reason: `lens-filtered-write:${lensName}`,
-      };
+  if (typeof definition.projectNodes === 'function') {
+    const touchedRoots = new Set<string>();
+    for (const step of draft.steps) {
+      for (const root of getStepTargetRoots(step)) {
+        touchedRoots.add(root);
+      }
+    }
+    if (touchedRoots.size === 0) touchedRoots.add('main');
+
+    for (const root of touchedRoots) {
+      const rawBefore = getRootBlocks(draft.before, root);
+      const projBefore = projectNodes(rawBefore, root);
+      if (
+        projBefore.length !== rawBefore.length ||
+        JSON.stringify(projBefore) !== JSON.stringify(rawBefore)
+      ) {
+        return {
+          allow: false,
+          reason: `lens-filtered-write:${lensName}`,
+        };
+      }
+      const rawAfter = getRootBlocks(draft.after, root);
+      const projAfter = projectNodes(rawAfter, root);
+      if (
+        projAfter.length !== rawAfter.length ||
+        JSON.stringify(projAfter) !== JSON.stringify(rawAfter)
+      ) {
+        return {
+          allow: false,
+          reason: `lens-filtered-write:${lensName}`,
+        };
+      }
     }
   }
   return null;

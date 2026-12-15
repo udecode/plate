@@ -1,6 +1,115 @@
-import type { Step } from '../../core';
+import {
+  mapPoint,
+  type Path,
+  pathEquals,
+  pathIsAncestor,
+  type Step,
+} from '../../core';
 import { transformStepLists } from '../ot';
 import type { WireEnvelopeV4 } from '../wire';
+
+function isSuggestionRecordLike(value: unknown): value is Readonly<
+  Record<string, unknown> & {
+    readonly kind?: unknown;
+    readonly offset: number;
+    readonly path: Path;
+    readonly root?: string;
+    readonly text?: unknown;
+  }
+> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Array.isArray((value as { path?: unknown }).path) &&
+    typeof (value as { offset?: unknown }).offset === 'number'
+  );
+}
+
+function remapSuggestionStepsOverRemote(
+  steps: readonly Step[],
+  remoteSteps: readonly Step[]
+): readonly Step[] {
+  if (remoteSteps.length === 0) return steps;
+  let changed = false;
+  const out: Step[] = [];
+
+  for (const step of steps) {
+    if (
+      step.kind !== 'recordOp' ||
+      (step.collection !== 'suggestions' &&
+        step.collection !== 'authored-events') ||
+      !isSuggestionRecordLike(step.next)
+    ) {
+      out.push(step);
+      continue;
+    }
+
+    let startPoint = { offset: step.next.offset, path: step.next.path };
+    let root = typeof step.next.root === 'string' ? step.next.root : undefined;
+    let valid = true;
+
+    for (const remote of remoteSteps) {
+      if (
+        remote.kind !== 'spliceChildren' &&
+        remote.kind !== 'spliceText' &&
+        remote.kind !== 'moveNode' &&
+        remote.kind !== 'splitNode' &&
+        remote.kind !== 'joinNodes' &&
+        remote.kind !== 'rootOp'
+      ) {
+        continue;
+      }
+
+      const movedCrossRoot =
+        remote.kind === 'moveNode' &&
+        remote.fromRoot === root &&
+        remote.fromRoot !== remote.toRoot &&
+        (pathEquals(startPoint.path, remote.from) ||
+          pathIsAncestor(remote.from, startPoint.path));
+
+      const mapped = mapPoint(startPoint, remote, root);
+      if (!mapped) {
+        valid = false;
+        break;
+      }
+      startPoint = mapped;
+      if (movedCrossRoot && remote.kind === 'moveNode') {
+        root = remote.toRoot;
+      }
+    }
+
+    if (!valid) {
+      changed = true;
+      continue;
+    }
+
+    if (
+      pathEquals(startPoint.path, step.next.path) &&
+      startPoint.offset === step.next.offset &&
+      root === step.next.root
+    ) {
+      out.push(step);
+      continue;
+    }
+
+    changed = true;
+    const nextRecord: Record<string, unknown> = {
+      ...step.next,
+      offset: startPoint.offset,
+      path: startPoint.path.slice(),
+    };
+    if (root !== undefined) nextRecord.root = root;
+    else delete nextRecord.root;
+
+    out.push({
+      ...step,
+      next: nextRecord,
+    });
+  }
+
+  return changed ? out : steps;
+}
 
 /**
  * Reconstructs the sender's pendingOutbound queue at `envelope.baseRevision`
@@ -66,7 +175,7 @@ export function rebasePipelinedPlaintextSteps(
       for (const own of activeOwn) {
         if (own.origBase >= pr) continue;
         const pair = transformStepLists(own.steps, remoteDelta, false);
-        own.steps = pair.aPrime;
+        own.steps = remapSuggestionStepsOverRemote(pair.aPrime, remoteDelta);
         remoteDelta = pair.bPrime;
       }
     }
@@ -87,11 +196,16 @@ export function rebasePipelinedPlaintextSteps(
     let remoteDelta: readonly Step[] = entry.steps;
     for (const own of ownQueue) {
       const pair = transformStepLists(own.steps, remoteDelta, false);
-      own.steps = pair.aPrime;
+      own.steps = remapSuggestionStepsOverRemote(pair.aPrime, remoteDelta);
       remoteDelta = pair.bPrime;
     }
     if (remoteDelta.length > 0) {
-      curSteps = transformStepLists(curSteps, remoteDelta, false).aPrime;
+      const transformed = transformStepLists(
+        curSteps,
+        remoteDelta,
+        false
+      ).aPrime;
+      curSteps = remapSuggestionStepsOverRemote(transformed, remoteDelta);
     }
   }
   return curSteps;

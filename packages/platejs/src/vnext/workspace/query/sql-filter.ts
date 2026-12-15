@@ -93,13 +93,6 @@ function normalizeSqlBindValue(
   return JSON.stringify(value);
 }
 
-function escapeSqlLike(raw: string): string {
-  return raw
-    .replaceAll('\\', '\\\\')
-    .replaceAll('%', '\\%')
-    .replaceAll('_', '\\_');
-}
-
 function resolveFieldSqlExpr(
   field: string,
   tableAlias: string,
@@ -136,29 +129,41 @@ function resolveFieldSqlExpr(
   throw new TypeError(`Unsupported query field "${field}"`);
 }
 
+const MAX_FILTER_DEPTH = 64;
+
 export function compileWhereFilter(
   filter: ShapeFilter | undefined,
   tableAlias: string,
   genColByPath: ReadonlyMap<string, CompiledColInfo>,
-  params: SqliteValue[]
+  params: SqliteValue[],
+  depth = 0
 ): string {
   if (!filter) return '1 = 1';
+  if (depth > MAX_FILTER_DEPTH) {
+    throw new RangeError(
+      `ShapeFilter exceeds maximum nesting depth (${MAX_FILTER_DEPTH})`
+    );
+  }
   switch (filter.op) {
     case 'and': {
       if (filter.filters.length === 0) return '1 = 1';
       return `(${filter.filters
-        .map((f) => compileWhereFilter(f, tableAlias, genColByPath, params))
+        .map((f) =>
+          compileWhereFilter(f, tableAlias, genColByPath, params, depth + 1)
+        )
         .join(' AND ')})`;
     }
     case 'or': {
       if (filter.filters.length === 0) return '0 = 1';
       return `(${filter.filters
-        .map((f) => compileWhereFilter(f, tableAlias, genColByPath, params))
+        .map((f) =>
+          compileWhereFilter(f, tableAlias, genColByPath, params, depth + 1)
+        )
         .join(' OR ')})`;
     }
     case 'not': {
       // Collapse SQL 3-valued UNKNOWN (NULL) to 0 before negating so missing fields satisfy NOT (eq ...).
-      return `(NOT COALESCE((${compileWhereFilter(filter.filter, tableAlias, genColByPath, params)}), 0))`;
+      return `(NOT COALESCE((${compileWhereFilter(filter.filter, tableAlias, genColByPath, params, depth + 1)}), 0))`;
     }
     case 'exists': {
       if (filter.field === 'tags' || filter.field === 'aliases') {
@@ -246,14 +251,6 @@ export function compileWhereFilter(
       return `(${expr} IN (${placeholders.join(', ')}))`;
     }
     case 'contains': {
-      const rawTerm =
-        typeof filter.value === 'string' ||
-        typeof filter.value === 'number' ||
-        typeof filter.value === 'boolean'
-          ? String(filter.value)
-          : (JSON.stringify(filter.value) ?? '');
-      const escapedLike = `%${escapeSqlLike(rawTerm)}%`;
-
       if (filter.field === 'tags' || filter.field === 'aliases') {
         const jsonCol =
           filter.field === 'tags'
@@ -265,17 +262,24 @@ export function compileWhereFilter(
       if (filter.field.startsWith('properties.')) {
         const jsonPath = validateJsonPath(filter.field, 'properties.');
         const val = normalizeSqlBindValue(filter.value);
+        if (typeof filter.value === 'string') {
+          params.push(val);
+          params.push(filter.value);
+          return `((json_type(${tableAlias}.properties_json, '${jsonPath}') = 'array' AND EXISTS (SELECT 1 FROM json_each(${tableAlias}.properties_json, '${jsonPath}') WHERE value = ?)) OR (json_type(${tableAlias}.properties_json, '${jsonPath}') = 'text' AND instr(json_extract(${tableAlias}.properties_json, '${jsonPath}'), ?) > 0))`;
+        }
         params.push(val);
-        params.push(escapedLike);
-        return `((json_type(${tableAlias}.properties_json, '${jsonPath}') = 'array' AND EXISTS (SELECT 1 FROM json_each(${tableAlias}.properties_json, '${jsonPath}') WHERE value = ?)) OR (json_type(${tableAlias}.properties_json, '${jsonPath}') = 'text' AND json_extract(${tableAlias}.properties_json, '${jsonPath}') LIKE ? ESCAPE '\\'))`;
+        return `(json_type(${tableAlias}.properties_json, '${jsonPath}') = 'array' AND EXISTS (SELECT 1 FROM json_each(${tableAlias}.properties_json, '${jsonPath}') WHERE value = ?))`;
+      }
+      if (typeof filter.value !== 'string') {
+        return '0 = 1';
       }
       const { expr } = resolveFieldSqlExpr(
         filter.field,
         tableAlias,
         genColByPath
       );
-      params.push(escapedLike);
-      return `(${expr} LIKE ? ESCAPE '\\')`;
+      params.push(filter.value);
+      return `(instr(${expr}, ?) > 0)`;
     }
     default: {
       return '0 = 1';

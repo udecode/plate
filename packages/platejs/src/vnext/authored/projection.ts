@@ -59,21 +59,55 @@ function isSuggestionRecord(v: unknown): v is SuggestionRecord {
   );
 }
 
+export const AUTHORED_EVENTS_COLLECTION = 'authored-events';
+export const LEGACY_SUGGESTIONS_COLLECTION = 'suggestions';
+
+export function isSuggestionCollection(collection: string): boolean {
+  return (
+    collection === AUTHORED_EVENTS_COLLECTION ||
+    collection === LEGACY_SUGGESTIONS_COLLECTION
+  );
+}
+
+export function findSuggestionCollection(
+  records:
+    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    | undefined,
+  id: string
+): string {
+  if (
+    records &&
+    Object.hasOwn(records, LEGACY_SUGGESTIONS_COLLECTION) &&
+    Object.hasOwn(records[LEGACY_SUGGESTIONS_COLLECTION], id)
+  ) {
+    return LEGACY_SUGGESTIONS_COLLECTION;
+  }
+  return AUTHORED_EVENTS_COLLECTION;
+}
+
 export function readSuggestionsFromRecords(
   records:
     | Readonly<Record<string, Readonly<Record<string, unknown>>>>
     | undefined
 ): SuggestionRecord[] {
-  const col =
-    records && Object.hasOwn(records, 'suggestions')
-      ? records.suggestions
-      : undefined;
-  if (!col) return [];
+  if (!records) return [];
   const out: SuggestionRecord[] = [];
-  for (const k of Object.keys(col)) {
-    if (!isSafeObjectKey(k)) continue;
-    const item = col[k];
-    if (isSuggestionRecord(item)) out.push(item);
+  const seen = new Set<string>();
+  for (const colName of [
+    AUTHORED_EVENTS_COLLECTION,
+    LEGACY_SUGGESTIONS_COLLECTION,
+  ]) {
+    if (!Object.hasOwn(records, colName)) continue;
+    const col = records[colName];
+    if (!col) continue;
+    for (const k of Object.keys(col)) {
+      if (!isSafeObjectKey(k)) continue;
+      const item = col[k];
+      if (isSuggestionRecord(item) && !seen.has(item.id)) {
+        seen.add(item.id);
+        out.push(item);
+      }
+    }
   }
   out.sort(
     (a, b) => a.createdAt - b.createdAt || compareSuggestionIds(a.id, b.id)
@@ -91,13 +125,20 @@ function isPlainRec(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+interface InlineMarkInfo {
+  readonly hasDelete: boolean;
+  readonly hasInsert: boolean;
+  readonly revertProps: ReadonlyArray<Record<string, unknown>>;
+}
+
 function collectInlineMarkKinds(
   node: Record<string, unknown>,
   pendingIds: Set<string>,
   counter: { value: number }
-): { readonly hasDelete: boolean; readonly hasInsert: boolean } {
+): InlineMarkInfo {
   let hasInsert = false;
   let hasDelete = false;
+  const revertProps: Array<Record<string, unknown>> = [];
 
   const { authored } = node;
   if (Array.isArray(authored)) {
@@ -105,7 +146,29 @@ function collectInlineMarkKinds(
       if (!isPlainRec(entry)) continue;
       if (entry.kind === 'insert') hasInsert = true;
       else if (entry.kind === 'delete') hasDelete = true;
-      if (entry.kind === 'insert' || entry.kind === 'delete') {
+      else if (entry.kind === 'update') {
+        const prev = isPlainRec(entry.prev)
+          ? entry.prev
+          : isPlainRec(entry.previousProperties)
+            ? entry.previousProperties
+            : isPlainRec(entry.properties)
+              ? entry.properties
+              : null;
+        if (prev) {
+          revertProps.push(prev);
+        } else if (isPlainRec(entry.next)) {
+          const unset: Record<string, unknown> = {};
+          for (const k of Object.keys(entry.next)) {
+            if (isSafeObjectKey(k)) unset[k] = undefined;
+          }
+          revertProps.push(unset);
+        }
+      }
+      if (
+        entry.kind === 'insert' ||
+        entry.kind === 'delete' ||
+        entry.kind === 'update'
+      ) {
         let id: string;
         if (typeof entry.id === 'string' && entry.id.length > 0) {
           id = `authored:${entry.id}`;
@@ -128,10 +191,42 @@ function collectInlineMarkKinds(
     } else if (entry.type === 'delete') {
       hasDelete = true;
       pendingIds.add(`legacy:${key}`);
+    } else if (entry.type === 'update') {
+      pendingIds.add(`legacy:${key}`);
+      if (isPlainRec(entry.properties)) {
+        revertProps.push(entry.properties);
+      }
+      if (isPlainRec(entry.newProperties)) {
+        const unset: Record<string, unknown> = {};
+        const prevMap = isPlainRec(entry.properties) ? entry.properties : null;
+        for (const k of Object.keys(entry.newProperties)) {
+          if (isSafeObjectKey(k) && (!prevMap || !Object.hasOwn(prevMap, k))) {
+            unset[k] = undefined;
+          }
+        }
+        if (Object.keys(unset).length > 0) revertProps.push(unset);
+      }
     }
   }
 
-  return { hasDelete, hasInsert };
+  return { hasDelete, hasInsert, revertProps };
+}
+
+function applyRevertProps(
+  target: Record<string, unknown>,
+  revertProps: ReadonlyArray<Record<string, unknown>>
+): void {
+  for (const patch of revertProps) {
+    for (const k of Object.keys(patch)) {
+      if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
+      const val = patch[k];
+      if (val === undefined) {
+        delete target[k];
+      } else {
+        target[k] = cloneValue(val);
+      }
+    }
+  }
 }
 
 function stripInlineAuthoredProps(
@@ -163,7 +258,7 @@ function resolveInlineAuthoredNodes(
   const out: Descendant[] = [];
   for (const node of nodes) {
     const rec = node as unknown as Record<string, unknown>;
-    const { hasDelete, hasInsert } = collectInlineMarkKinds(
+    const { hasDelete, hasInsert, revertProps } = collectInlineMarkKinds(
       rec,
       pendingIds,
       counter
@@ -173,6 +268,9 @@ function resolveInlineAuthoredNodes(
 
     if (isTextNode(node)) {
       const cleaned = stripInlineAuthoredProps(rec);
+      if (mode === 'accepted' && revertProps.length > 0) {
+        applyRevertProps(cleaned, revertProps);
+      }
       out.push(cleaned as unknown as TextNode);
       continue;
     }
@@ -193,6 +291,9 @@ function resolveInlineAuthoredNodes(
         }
       }
       const cleaned = stripInlineAuthoredProps(rec, true);
+      if (mode === 'accepted' && revertProps.length > 0) {
+        applyRevertProps(cleaned, revertProps);
+      }
       cleaned.children = nextChildren;
       out.push(cleaned as unknown as ElementNode);
     }

@@ -1,4 +1,4 @@
-import { isSafeObjectKey } from '../core';
+import { type DocumentValue, getPlainText, isSafeObjectKey } from '../core';
 import type { SensitivityLabel } from '../core/sensitivity';
 
 /** Branded validated workspace document identifier. */
@@ -78,17 +78,91 @@ export type WorkspaceShapeOp =
       seq: number;
     }>;
 
+/** Partial summary input produced by a document projection callback. */
+export type DocSummaryInput = Partial<DocSummary>;
+
+/** Projection specification extracting a `DocSummary` from a `DocumentValue`. */
+export interface DocProjectionSpec {
+  readonly project: (doc: DocumentValue, docId: DocId) => DocSummaryInput;
+}
+
+/** Creates the default Plate document-to-summary projection for workspace servers. */
+export function createPlateDocProjection(): DocProjectionSpec {
+  return {
+    project: (doc, docId) => {
+      const meta = doc.meta ?? {};
+      const bodyText = getPlainText(doc.children);
+      let title = typeof meta.title === 'string' ? meta.title : '';
+      if (!title) {
+        const firstLine = bodyText.split('\n')[0]?.trim() ?? '';
+        title = firstLine.slice(0, 120);
+      }
+      const properties: Record<string, unknown> = {};
+      for (const key of Object.keys(meta)) {
+        if (!isSafeObjectKey(key)) continue;
+        properties[key] = meta[key];
+      }
+      const aliases = Array.isArray(meta.aliases)
+        ? meta.aliases.filter((v): v is string => typeof v === 'string')
+        : undefined;
+      const tags = Array.isArray(meta.tags)
+        ? meta.tags.filter((v): v is string => typeof v === 'string')
+        : undefined;
+      return {
+        ...(aliases ? { aliases } : {}),
+        bodyText,
+        docId,
+        id: docId,
+        properties,
+        ...(tags ? { tags } : {}),
+        title,
+      };
+    },
+  };
+}
+
+/** Create entry inside a structured `workspace-submit` payload. */
+export interface WorkspaceSubmitCreateEntry {
+  readonly docId?: DocId;
+  readonly document?: DocumentValue;
+  readonly initialValue?: DocumentValue;
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly title?: string;
+}
+
+/** Update entry inside a structured `workspace-submit` payload. */
+export interface WorkspaceSubmitDocEntry {
+  readonly baseVersion?: number;
+  readonly docId: DocId;
+  readonly document?: DocumentValue;
+  readonly properties?: Readonly<Record<string, unknown>>;
+  readonly title?: string;
+  readonly value?: DocumentValue;
+}
+
+/** Receipt returned inside `workspace-receipt` server wire frames. */
+export interface WorkspaceSubmitReceipt {
+  readonly accepted: readonly DocId[];
+  readonly grantGeneration: number;
+  readonly reason?: string;
+  readonly rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
+  readonly status?: 'committed' | 'refused';
+  readonly txid?: string;
+}
+
 /** Wire message sent from a workspace client over a multiplexed WebSocket. */
 export type WorkspaceWireClientMessage =
   | Readonly<{
       cursor?: ShapeCursor | null;
       requestId?: string;
-      shape: ShapeSpec;
+      shape?: ShapeSpec;
+      spec?: ShapeSpec;
       type: 'shape-sync';
     }>
   | Readonly<{
       cursor?: ShapeCursor | null;
-      shape: ShapeSpec;
+      shape?: ShapeSpec;
+      spec?: ShapeSpec;
       subscriptionId: string;
       type: 'shape-subscribe';
     }>
@@ -106,8 +180,13 @@ export type WorkspaceWireClientMessage =
       type: 'doc-close';
     }>
   | Readonly<{
+      creates?: readonly WorkspaceSubmitCreateEntry[];
+      deletes?: readonly DocId[];
+      docs?: readonly WorkspaceSubmitDocEntry[];
+      grantGeneration?: number;
       payload?: unknown;
       requestId?: string;
+      txid?: string;
       type: 'workspace-submit';
       writes?: ReadonlyArray<
         | Readonly<{
@@ -150,8 +229,32 @@ export type WorkspaceWireServerMessage =
       type: 'shape-reset';
     }>
   | Readonly<{
+      grantGeneration: number;
+      ops: readonly WorkspaceShapeOp[];
+      subscriptionId: string;
+      type: 'shape-data';
+    }>
+  | Readonly<{
+      grantGeneration: number;
+      handle: string;
+      kind: 'up-to-date';
+      offset: number;
+      subscriptionId: string;
+      type: 'shape-control';
+    }>
+  | Readonly<{
+      grantGeneration: number;
+      handle: string;
+      kind: 'must-refetch';
+      reason: 'acl-changed' | 'compacted' | 'shape-changed';
+      subscriptionId: string;
+      type: 'shape-control';
+    }>
+  | Readonly<{
+      access?: 'edit' | 'none' | 'read' | 'suggest';
       docId: DocId;
       document?: unknown;
+      projected?: boolean;
       requestId?: string;
       summary: DocSummary;
       type: 'doc-snapshot';
@@ -164,11 +267,7 @@ export type WorkspaceWireServerMessage =
     }>
   | Readonly<{
       ok: boolean;
-      receipt: Readonly<{
-        accepted: readonly DocId[];
-        grantGeneration: number;
-        rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
-      }>;
+      receipt: WorkspaceSubmitReceipt;
       requestId?: string;
       type: 'workspace-receipt';
     }>

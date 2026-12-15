@@ -15,7 +15,59 @@ function escapeMarkdownText(raw: string): string {
     .replaceAll('<', '\\<')
     .replaceAll('>', '\\>')
     .replaceAll('[', '\\[')
-    .replaceAll(']', '\\]');
+    .replaceAll(']', '\\]')
+    .replaceAll('*', '\\*')
+    .replaceAll('`', '\\`')
+    .replaceAll('~', '\\~')
+    .replaceAll('\n', '\\\n');
+}
+
+function escapeBlockStart(line: string): string {
+  if (/^\s*#{1,6}\s/.test(line)) {
+    return line.replace(/^(\s*)(#{1,6}\s)/, '$1\\$2');
+  }
+  if (/^\s*-(?:\s|-+)/.test(line)) {
+    return line.replace(/^(\s*)-/, '$1\\-');
+  }
+  if (/^\s*\d+\.\s/.test(line)) {
+    return line.replace(/^(\s*\d+)\.(\s)/, '$1\\.$2');
+  }
+  return line;
+}
+
+function unescapeMarkdown(raw: string): string {
+  let out = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === '\\' && i + 1 < raw.length) {
+      out += raw[i + 1];
+      i += 1;
+    } else {
+      out += raw[i];
+    }
+  }
+  return out;
+}
+
+function findUnescaped(raw: string, needle: string, from: number): number {
+  const n = raw.length;
+  for (let i = from; i < n; i += 1) {
+    if (raw[i] === '\\' && i + 1 < n) {
+      i += 1;
+      continue;
+    }
+    if (raw.startsWith(needle, i)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function hasOddTrailingBackslashes(line: string): boolean {
+  let count = 0;
+  for (let i = line.length - 1; i >= 0 && line[i] === '\\'; i -= 1) {
+    count += 1;
+  }
+  return count % 2 === 1;
 }
 
 function escapeMarkdownLinkUrl(raw: string): string {
@@ -75,8 +127,13 @@ function serializeInline(nodes: readonly Descendant[]): string {
       let s: string;
       if (node.code) {
         const fence = computeInlineCodeFence(node.text);
-        const pad =
-          node.text.startsWith('`') || node.text.endsWith('`') ? ' ' : '';
+        const needsPad =
+          node.text.startsWith('`') ||
+          node.text.endsWith('`') ||
+          (node.text.startsWith(' ') &&
+            node.text.endsWith(' ') &&
+            node.text.trim().length > 0);
+        const pad = needsPad ? ' ' : '';
         s = `${fence}${pad}${node.text}${pad}${fence}`;
       } else {
         s = escapeMarkdownText(node.text);
@@ -143,21 +200,25 @@ export function serializeMarkdown(
     } else if (el.type === 'hr') {
       lines.push('---');
     } else if (el.type === 'bulleted-list' || el.type === 'ul') {
+      const listLines: string[] = [];
       for (const item of el.children) {
         if (isElementNode(item)) {
-          lines.push(`- ${serializeInline(item.children)}`);
+          listLines.push(`- ${serializeInline(item.children)}`);
         }
       }
+      if (listLines.length > 0) lines.push(listLines.join('\n'));
     } else if (el.type === 'numbered-list' || el.type === 'ol') {
       let idx = 1;
+      const listLines: string[] = [];
       for (const item of el.children) {
         if (isElementNode(item)) {
-          lines.push(`${idx}. ${serializeInline(item.children)}`);
+          listLines.push(`${idx}. ${serializeInline(item.children)}`);
           idx += 1;
         }
       }
+      if (listLines.length > 0) lines.push(listLines.join('\n'));
     } else {
-      lines.push(serializeInline(el.children));
+      lines.push(escapeBlockStart(serializeInline(el.children)));
     }
   }
 
@@ -239,7 +300,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
       !noMoreCloseBracket &&
       !noMoreCloseParen
     ) {
-      const closeBracket = raw.indexOf(']', i + 2);
+      const closeBracket = findUnescaped(raw, ']', i + 2);
       if (closeBracket === -1) {
         noMoreCloseBracket = true;
       } else if (raw[closeBracket + 1] === '(') {
@@ -247,7 +308,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
         if (closeParen === -1) {
           noMoreCloseParen = true;
         } else if (closeParen > closeBracket + 2) {
-          const alt = raw.slice(i + 2, closeBracket);
+          const alt = unescapeMarkdown(raw.slice(i + 2, closeBracket));
           const rawUrl = decodeHtmlEntities(
             raw.slice(closeBracket + 2, closeParen).trim()
           );
@@ -273,7 +334,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
     }
 
     if (ch === '[' && !noMoreCloseBracket && !noMoreCloseParen) {
-      const closeBracket = raw.indexOf(']', i + 1);
+      const closeBracket = findUnescaped(raw, ']', i + 1);
       if (closeBracket === -1) {
         noMoreCloseBracket = true;
       } else if (closeBracket > i + 1 && raw[closeBracket + 1] === '(') {
@@ -281,7 +342,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
         if (closeParen === -1) {
           noMoreCloseParen = true;
         } else if (closeParen > closeBracket + 2) {
-          const label = raw.slice(i + 1, closeBracket);
+          const label = unescapeMarkdown(raw.slice(i + 1, closeBracket));
           const rawUrl = decodeHtmlEntities(
             raw.slice(closeBracket + 2, closeParen).trim()
           );
@@ -305,11 +366,34 @@ function parseInlineMarkdown(raw: string): Descendant[] {
       continue;
     }
 
+    if (
+      ch === '*' &&
+      raw[i + 1] === '*' &&
+      raw[i + 2] === '*' &&
+      !noMoreBold &&
+      !noMoreItalic
+    ) {
+      const end = findUnescaped(raw, '***', i + 3);
+      if (end !== -1 && end > i + 3) {
+        flush();
+        out.push({
+          bold: true,
+          italic: true,
+          text: unescapeMarkdown(raw.slice(i + 3, end)),
+        });
+        i = end + 3;
+        continue;
+      }
+    }
+
     if (ch === '*' && raw[i + 1] === '*' && !noMoreBold) {
-      const end = raw.indexOf('**', i + 2);
+      const end = findUnescaped(raw, '**', i + 2);
       if (end !== -1 && end > i + 2) {
         flush();
-        out.push({ bold: true, text: raw.slice(i + 2, end) });
+        out.push({
+          bold: true,
+          text: unescapeMarkdown(raw.slice(i + 2, end)),
+        });
         i = end + 2;
         continue;
       }
@@ -320,10 +404,13 @@ function parseInlineMarkdown(raw: string): Descendant[] {
     }
 
     if (ch === '~' && raw[i + 1] === '~' && !noMoreStrike) {
-      const end = raw.indexOf('~~', i + 2);
+      const end = findUnescaped(raw, '~~', i + 2);
       if (end !== -1 && end > i + 2) {
         flush();
-        out.push({ strikethrough: true, text: raw.slice(i + 2, end) });
+        out.push({
+          strikethrough: true,
+          text: unescapeMarkdown(raw.slice(i + 2, end)),
+        });
         i = end + 2;
         continue;
       }
@@ -334,10 +421,13 @@ function parseInlineMarkdown(raw: string): Descendant[] {
     }
 
     if (ch === '*' && !noMoreItalic) {
-      const end = raw.indexOf('*', i + 1);
+      const end = findUnescaped(raw, '*', i + 1);
       if (end !== -1 && end > i + 1) {
         flush();
-        out.push({ italic: true, text: raw.slice(i + 1, end) });
+        out.push({
+          italic: true,
+          text: unescapeMarkdown(raw.slice(i + 1, end)),
+        });
         i = end + 1;
         continue;
       }
@@ -366,13 +456,17 @@ export function deserializeMarkdown(markdown: string): Descendant[] {
       i += 1;
       continue;
     }
-    const fenceMatch = /^(`{3,})(.*)$/.exec(line);
+    // CommonMark §4.5: backtick code-fence info strings cannot contain backticks.
+    const fenceMatch = /^(`{3,})([^`]*)$/.exec(line);
     if (fenceMatch) {
       const fence = fenceMatch[1];
       const lang = sanitizeCodeFenceLang(fenceMatch[2].trim());
       const codeLines: string[] = [];
       i += 1;
-      while (i < rawLines.length && !rawLines[i].startsWith(fence)) {
+      while (
+        i < rawLines.length &&
+        !(rawLines[i].startsWith(fence) && /^`{3,}\s*$/.test(rawLines[i]))
+      ) {
         codeLines.push(rawLines[i]);
         i += 1;
       }
@@ -430,8 +524,13 @@ export function deserializeMarkdown(markdown: string): Descendant[] {
       blocks.push({ children: items, type: 'numbered-list' });
       continue;
     }
+    let paraLine = line;
+    while (hasOddTrailingBackslashes(paraLine) && i + 1 < rawLines.length) {
+      i += 1;
+      paraLine = `${paraLine}\n${rawLines[i]}`;
+    }
     blocks.push({
-      children: parseInlineMarkdown(line),
+      children: parseInlineMarkdown(paraLine),
       type: 'paragraph',
     });
     i += 1;
