@@ -12,33 +12,13 @@ export type WorkspacePreviewBlockedKind = 'copy' | 'print';
 /** Inputs used to compute preview export/copy/print restrictions. */
 export type WorkspacePreviewPolicyInput = {
   disableExport: boolean;
-  isDatabase?: boolean;
 };
 
-/** Resolved copy, print, selection, and AI-menu capability flags for a preview surface. */
+/** Resolved copy, print, and selection restriction flags for a preview surface. */
 export type WorkspacePreviewPolicy = {
   blockCopy: boolean;
   blockPrint: boolean;
   blockSelection: boolean;
-  showPageAiMenu: boolean;
-};
-
-/** Inputs used to compute preview header status, edit capability, and shareable URL. */
-export type WorkspacePreviewCapabilitiesInput = WorkspacePreviewPolicyInput & {
-  canEdit?: boolean;
-  documentId?: string;
-  isPublished?: boolean;
-  isSignedIn: boolean;
-  origin?: string | null;
-  previewPathPrefix?: string;
-};
-
-/** Combined preview policy, header status label, edit flag, and canonical preview URL. */
-export type WorkspacePreviewCapabilities = WorkspacePreviewPolicy & {
-  canEdit: boolean;
-  exportDisabledAttr: 'true' | undefined;
-  pageUrl: string | null;
-  statusLabel: string;
 };
 
 /** Options for attaching capture-phase DOM export guard listeners to a preview document. */
@@ -50,55 +30,25 @@ export type AttachWorkspacePreviewExportGuardOptions = {
   win?: Window | null;
 };
 
-const SHORTCUT_KINDS: Record<string, WorkspacePreviewBlockedKind> = {
-  c: 'copy',
-  p: 'print',
-  s: 'print',
-  x: 'copy',
-};
+const SHORTCUT_KINDS: Readonly<Record<string, WorkspacePreviewBlockedKind>> =
+  Object.assign(
+    Object.create(null) as Record<string, WorkspacePreviewBlockedKind>,
+    {
+      c: 'copy',
+      p: 'print',
+      s: 'print',
+      x: 'copy',
+    }
+  );
 
-/** Resolves copy, print, selection, and page-AI menu visibility rules for a document preview. */
+/** Resolves copy, print, and selection restriction rules for a document preview. */
 export const resolveWorkspacePreviewPolicy = ({
   disableExport,
-  isDatabase = false,
 }: WorkspacePreviewPolicyInput): WorkspacePreviewPolicy => ({
   blockCopy: disableExport,
   blockPrint: disableExport,
   blockSelection: disableExport,
-  showPageAiMenu: !disableExport && !isDatabase,
 });
-
-/** Resolves full preview capabilities, status label, edit permission, and canonical preview URL. */
-export const resolveWorkspacePreviewCapabilities = ({
-  canEdit,
-  disableExport,
-  documentId,
-  isDatabase = false,
-  isPublished = false,
-  isSignedIn,
-  origin,
-  previewPathPrefix = '/preview',
-}: WorkspacePreviewCapabilitiesInput): WorkspacePreviewCapabilities => {
-  const policy = resolveWorkspacePreviewPolicy({ disableExport, isDatabase });
-  const normalizedPrefix = previewPathPrefix.replace(/\/+$/, '');
-  const includeUrl = Boolean(
-    origin && documentId && (!isSignedIn || isPublished)
-  );
-
-  return {
-    ...policy,
-    canEdit: canEdit ?? isSignedIn,
-    exportDisabledAttr: disableExport ? 'true' : undefined,
-    pageUrl: includeUrl ? `${origin}${normalizedPrefix}/${documentId}` : null,
-    statusLabel: isSignedIn
-      ? disableExport
-        ? 'Preview · Export off'
-        : 'Published preview'
-      : disableExport
-        ? 'Read-only · Export off'
-        : 'Read-only',
-  };
-};
 
 /** Classifies whether a `Cmd`/`Ctrl` keyboard event triggers a copy/cut or print/save shortcut. */
 export const resolveWorkspacePreviewBlockedShortcut = ({
@@ -109,7 +59,9 @@ export const resolveWorkspacePreviewBlockedShortcut = ({
 }: WorkspacePreviewShortcutEvent): WorkspacePreviewBlockedKind | null => {
   if (!(metaKey || ctrlKey) || altKey) return null;
 
-  return SHORTCUT_KINDS[key.toLowerCase()] ?? null;
+  const lower = key.toLowerCase();
+
+  return Object.hasOwn(SHORTCUT_KINDS, lower) ? SHORTCUT_KINDS[lower] : null;
 };
 
 /** Returns the blocked shortcut kind when the event violates the active preview policy, or `null`. */

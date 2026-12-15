@@ -85,15 +85,7 @@ export {
 export {
   useWorkspacePreviewGuard,
   type UseWorkspacePreviewGuardOptions,
-  useWorkspaceShareTokenRedemption,
-  type UseWorkspaceShareTokenRedemptionOptions,
-  type WorkspacePreviewGuardProps,
 } from './preview-guard';
-export {
-  useWorkspaceDiscussionPanel,
-  type UseWorkspaceDiscussionPanelOptions,
-  type UseWorkspaceDiscussionPanelResult,
-} from './discussion-panel';
 export {
   createMultiBufferDecorationSource,
   type InferWorkspaceQueryData,
