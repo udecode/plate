@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.75
+
+### Patch Changes
+
+- [`5240f78`](https://github.com/udecode/plate/commit/5240f780d58f5290997915cad1fd460868875f3e) by [@zbeyens](https://github.com/zbeyens) – Deliver `Editable` `onKeyDown` handlers in read-only mode (both on focused roots and via a selection-scoped document listener when the DOM selection sits inside a non-focusable read-only root) without focus-stealing caret repair, and expose `editor.read.view.isBlocksReadOnly()` on `EditorStateViewApi`.
+
 ## 54.0.0-beta.74
 
 ### Patch Changes
