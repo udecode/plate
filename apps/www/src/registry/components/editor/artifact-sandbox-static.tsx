@@ -50,12 +50,12 @@ export function ArtifactSandboxSource({
   return (
     <pre
       className={cn(
-        'overflow-auto p-4 font-mono text-[12px] leading-5 text-foreground',
+        'overflow-auto p-4 font-mono text-[12px] leading-5 text-foreground [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]',
         className
       )}
       data-slot="artifact-sandbox-source"
     >
-      <code className="table w-full">
+      <code className='table w-full [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
         {lines.map((line) => (
           <span key={line.number} className="table-row">
             <span className="table-cell pr-4 text-right text-muted-foreground/60 select-none">

@@ -37,10 +37,12 @@ export function createLazyCodeBlockKit(
         fallback={
           <EditorElement {...props} className="py-1">
             <pre
-              className="overflow-x-auto rounded-md bg-muted/50 p-4 font-mono text-sm leading-[normal] [tab-size:2]"
+              className="overflow-x-auto rounded-md bg-muted/50 p-4 font-mono text-sm leading-[normal] [font-feature-settings:'liga'_0,'calt'_0] [font-variant-ligatures:none] [tab-size:2]"
               spellCheck={false}
             >
-              <code>{props.children}</code>
+              <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+                {props.children}
+              </code>
             </pre>
           </EditorElement>
         }

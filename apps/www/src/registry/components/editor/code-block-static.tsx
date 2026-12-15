@@ -58,14 +58,16 @@ export function CodeBlockElementStatic({
 
         <pre
           className={cn(
-            'font-mono text-sm leading-[normal] [tab-size:2] print:break-inside-avoid',
+            'font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] print:break-inside-avoid',
             title || !(showLanguageLabel && languageLabel)
               ? 'p-4'
               : 'px-4 pt-9 pb-4',
             lineWrap ? 'whitespace-pre-wrap wrap-break-word' : 'overflow-x-auto'
           )}
         >
-          <code>{props.children}</code>
+          <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+            {props.children}
+          </code>
         </pre>
       </div>
     </EditorElement>

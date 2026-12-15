@@ -249,11 +249,12 @@ const activeHunkClassName = [
   '[&_[data-editor-node=element][data-editor-void=true][data-diff-active-hunk=true]:not([data-diff-active-overlay=true])]:outline-transparent',
 ].join(' ');
 
-const diffEditorBaseClassName =
-  'min-h-28 p-3 text-sm outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+const noLigaturesClassName =
+  '[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [&_code]:[font-feature-settings:"liga"_0,"calt"_0] [&_code]:[font-variant-ligatures:none] [&_pre]:[font-feature-settings:"liga"_0,"calt"_0] [&_pre]:[font-variant-ligatures:none]';
 
-const diffEditorFramelessClassName =
-  'min-h-full outline-none [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0';
+const diffEditorBaseClassName = `min-h-28 p-3 text-sm outline-none ${noLigaturesClassName} [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0`;
+
+const diffEditorFramelessClassName = `min-h-full outline-none ${noLigaturesClassName} [&>*:first-child]:mt-0 [&>:first-child_h1]:mt-0 [&>:first-child_h2]:mt-0 [&>:first-child_h3]:mt-0 [&>:first-child_h4]:mt-0 [&>:first-child_h5]:mt-0 [&>:first-child_h6]:mt-0`;
 
 const diffContentClassName = `rounded-md border ${diffEditorBaseClassName}`;
 
@@ -441,7 +442,9 @@ function TextSide({
       <div className={cn('mb-1 text-xs font-medium', style.title)}>
         {style.label}
       </div>
-      <div className={cn('whitespace-pre-wrap', style.text)}>
+      <div
+        className={cn('whitespace-pre-wrap', noLigaturesClassName, style.text)}
+      >
         <mark className={cn('text-inherit', style.mark)}>{text}</mark>
       </div>
     </div>
@@ -618,7 +621,12 @@ function PropertyChanges({
           {sections.length > 1 && (
             <p className="text-xs font-medium text-muted-foreground">{label}</p>
           )}
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+          <dl
+            className={cn(
+              'grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs',
+              noLigaturesClassName
+            )}
+          >
             {keys.map((key) => (
               <React.Fragment key={key}>
                 <dt className="font-mono text-muted-foreground">{key}</dt>

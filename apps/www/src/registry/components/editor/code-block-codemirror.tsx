@@ -164,7 +164,9 @@ const codeMirrorBaseExtensions = [
     '.cm-content': {
       caretColor: 'currentColor',
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+      fontFeatureSettings: '"liga" 0, "calt" 0',
       fontSize: '0.875rem',
+      fontVariantLigatures: 'none',
       lineHeight: 'normal',
       padding: '2.25rem 1rem 1rem 1rem',
     },
@@ -249,14 +251,16 @@ export function CodeBlockCodeMirrorElement({
         fallback: (children) => (
           <pre
             className={cn(
-              'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+              'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
               lineWrap
                 ? 'whitespace-pre-wrap wrap-break-word'
                 : 'overflow-x-auto'
             )}
             spellCheck={false}
           >
-            <code>{children}</code>
+            <code className='[font-feature-settings:"liga"_0,"calt"_0] [font-variant-ligatures:none]'>
+              {children}
+            </code>
           </pre>
         ),
       })}
