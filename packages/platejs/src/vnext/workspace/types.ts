@@ -4,19 +4,14 @@ import type { SensitivityLabel } from '../core/sensitivity';
 /** Branded validated workspace document identifier. */
 export type DocId = string & { readonly __docId: unique symbol };
 
-const MAX_DOC_ID_LENGTH = 128;
+const DOC_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 /** Returns true when `value` is a safe, non-empty workspace document identifier. */
 export function isValidDocId(value: unknown): value is DocId {
   if (typeof value !== 'string') return false;
-  if (value.length === 0 || value.length > MAX_DOC_ID_LENGTH) return false;
-  if (value.trim() !== value) return false;
-  if (!isSafeObjectKey(value)) return false;
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return false;
-  }
-  return true;
+  if (value === '.' || value === '..' || value.includes('..')) return false;
+  if (!DOC_ID_RE.test(value)) return false;
+  return isSafeObjectKey(value);
 }
 
 /** Validates and returns a branded `DocId`, or `null` when invalid. */
@@ -58,8 +53,9 @@ export interface ShapeSpec {
   readonly where?: ShapeFilter;
 }
 
-/** Opaque resumable cursor bound to a Shape handle, offset, and grant projection class. */
+/** Opaque resumable cursor bound to a Shape handle, server epoch, offset, and grant projection class. */
 export interface ShapeCursor {
+  readonly epoch?: string;
   readonly grantGeneration?: number;
   readonly handle: string;
   readonly offset: number;
@@ -110,9 +106,22 @@ export type WorkspaceWireClientMessage =
       type: 'doc-close';
     }>
   | Readonly<{
-      payload: unknown;
+      payload?: unknown;
       requestId?: string;
       type: 'workspace-submit';
+      writes?: ReadonlyArray<
+        | Readonly<{
+            docId: DocId;
+            document?: unknown;
+            op: 'put';
+            properties?: Readonly<Record<string, unknown>>;
+            title?: string;
+          }>
+        | Readonly<{
+            docId: DocId;
+            op: 'delete';
+          }>
+      >;
     }>
   | Readonly<{
       ts?: number;
@@ -139,6 +148,29 @@ export type WorkspaceWireServerMessage =
       requestId?: string;
       subscriptionId?: string;
       type: 'shape-reset';
+    }>
+  | Readonly<{
+      docId: DocId;
+      document?: unknown;
+      requestId?: string;
+      summary: DocSummary;
+      type: 'doc-snapshot';
+      version: number;
+    }>
+  | Readonly<{
+      docId: DocId;
+      reason: string;
+      type: 'doc-revoked';
+    }>
+  | Readonly<{
+      ok: boolean;
+      receipt: Readonly<{
+        accepted: readonly DocId[];
+        grantGeneration: number;
+        rejected?: ReadonlyArray<Readonly<{ docId: DocId; reason: string }>>;
+      }>;
+      requestId?: string;
+      type: 'workspace-receipt';
     }>
   | Readonly<{
       code: string;

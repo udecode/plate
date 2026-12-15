@@ -1,4 +1,5 @@
 import {
+  assertSafeValueGraph,
   cloneValue,
   type Descendant,
   isSafeObjectKey,
@@ -12,6 +13,7 @@ export interface WireEnvelopeV4 {
   readonly clientBaseRevision?: number;
   readonly clientSeq: number;
   readonly encryptedPayload?: string;
+  readonly entryMeta?: Readonly<Record<string, unknown>>;
   readonly originalSteps?: readonly Step[];
   readonly revision?: number;
   readonly steps: readonly Step[];
@@ -72,36 +74,6 @@ function assertValidWireRoot(root: unknown, label: string): void {
   }
 }
 
-function assertSafeValueGraph(
-  value: unknown,
-  depth: number,
-  label: string
-): void {
-  if (depth > MAX_WIRE_PROP_DEPTH) {
-    throw new Error(
-      `Invalid wire ${label}: nesting depth exceeds ${MAX_WIRE_PROP_DEPTH}`
-    );
-  }
-  if (value === null || typeof value !== 'object') return;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      assertSafeValueGraph(item, depth + 1, label);
-    }
-    return;
-  }
-  if (!isPlainRecord(value)) {
-    throw new Error(
-      `Invalid wire ${label}: non-plain object value is forbidden`
-    );
-  }
-  for (const [k, v] of Object.entries(value)) {
-    if (!isSafeObjectKey(k)) {
-      throw new Error(`Forbidden unsafe key "${k}" in wire ${label}`);
-    }
-    assertSafeValueGraph(v, depth + 1, label);
-  }
-}
-
 function assertValidWireProps(
   props: unknown,
   label: string,
@@ -127,7 +99,7 @@ function assertValidWireProps(
         );
       }
     }
-    assertSafeValueGraph(v, 1, `${label}.${k}`);
+    assertSafeValueGraph(v, MAX_WIRE_PROP_DEPTH - 1, `wire ${label}.${k}`);
   }
 }
 
@@ -187,7 +159,7 @@ function assertValidWireNode(
         );
       }
     } else {
-      assertSafeValueGraph(v, 1, `${label}.${k}`);
+      assertSafeValueGraph(v, MAX_WIRE_PROP_DEPTH - 1, `wire ${label}.${k}`);
     }
   }
   if (
@@ -367,13 +339,29 @@ export function validateWireSteps(steps: unknown): readonly Step[] {
         ) {
           throw new Error('Invalid wire recordOp.id');
         }
-        assertSafeValueGraph(step.prev, 0, 'recordOp.prev');
-        assertSafeValueGraph(step.next, 0, 'recordOp.next');
+        assertSafeValueGraph(
+          step.prev,
+          MAX_WIRE_PROP_DEPTH,
+          'wire recordOp.prev'
+        );
+        assertSafeValueGraph(
+          step.next,
+          MAX_WIRE_PROP_DEPTH,
+          'wire recordOp.next'
+        );
         break;
       }
       case 'setMeta': {
-        assertSafeValueGraph(step.prev, 0, 'setMeta.prev');
-        assertSafeValueGraph(step.next, 0, 'setMeta.next');
+        assertSafeValueGraph(
+          step.prev,
+          MAX_WIRE_PROP_DEPTH,
+          'wire setMeta.prev'
+        );
+        assertSafeValueGraph(
+          step.next,
+          MAX_WIRE_PROP_DEPTH,
+          'wire setMeta.next'
+        );
         break;
       }
       default: {

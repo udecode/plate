@@ -1,4 +1,6 @@
 import {
+  applyStep,
+  applyStepsToValue,
   AuthoredPolicyPort,
   type AuthoredPolicyPortApi,
   type CapabilitySlot,
@@ -6,22 +8,48 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
-  getNodeAt,
   getNodeAtDoc,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
   HOOK_PROJECT_READ,
-  isElementNode,
+  type InternalSession,
   isSafeObjectKey,
   isTextNode,
-  mapPoint,
   type Path,
   pathEquals,
-  pathIsAncestor,
+  type ReadView,
   type Step,
   type Transaction,
 } from '../core';
 import { SyncPlugin } from '../sync';
+import {
+  type AuthoredDocumentProjection,
+  type AuthoredFormatProjection,
+  isBlockEmptyAfterProjection,
+  projectAuthoredDocument,
+  projectAuthoredNodes,
+  projectDocumentAuthored,
+  readSuggestionsFromRecords,
+  readSuggestionsFromValue,
+  type SuggestionRecord,
+} from './projection';
+import {
+  remapSuggestionAcrossSteps,
+  resolveProposedOffsetToBase,
+  seedNextSuggestionId,
+  stepAffectsPositions,
+} from './remap';
+
+export type {
+  AuthoredDocumentProjection,
+  AuthoredFormatProjection,
+  SuggestionRecord,
+};
+export {
+  isBlockEmptyAfterProjection,
+  projectAuthoredDocument,
+  projectAuthoredNodes,
+};
 
 export const AUTHORED_COLOR_COUNT = 7;
 
@@ -31,28 +59,6 @@ export function suggestionColorOf(userId: string): number {
     hash = (hash * 31 + userId.charCodeAt(i)) % AUTHORED_COLOR_COUNT;
   }
   return Math.abs(hash);
-}
-
-export interface SuggestionRecord {
-  readonly authorId: string;
-  readonly createdAt: number;
-  readonly id: string;
-  readonly kind: 'delete' | 'insert';
-  readonly offset: number;
-  readonly path: Path;
-  readonly root?: string;
-  readonly text: string;
-}
-
-/** Projection target for `projectAuthoredDocument`: `'proposed'` applies pending suggestions, `'accepted'` drops them. */
-export type AuthoredFormatProjection = 'accepted' | 'proposed';
-
-/** Result returned by `projectAuthoredDocument`. */
-export interface AuthoredDocumentProjection {
-  readonly diagnostics: readonly never[];
-  readonly document: DocumentValue;
-  readonly ok: true;
-  readonly pending: number;
 }
 
 export interface AuthoredOptions {
@@ -80,239 +86,6 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
 
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 
-function isSuggestionRecord(v: unknown): v is SuggestionRecord {
-  if (!v || typeof v !== 'object') return false;
-  const r = v as Record<string, unknown>;
-  return (
-    typeof r.id === 'string' &&
-    (r.kind === 'insert' || r.kind === 'delete') &&
-    typeof r.offset === 'number' &&
-    Array.isArray(r.path) &&
-    typeof r.text === 'string'
-  );
-}
-
-function readSuggestionsFromValue(value: DocumentValue): SuggestionRecord[] {
-  const col =
-    value.records && Object.hasOwn(value.records, 'suggestions')
-      ? value.records.suggestions
-      : undefined;
-  if (!col) return [];
-  const out: SuggestionRecord[] = [];
-  for (const k of Object.keys(col)) {
-    if (!isSafeObjectKey(k)) continue;
-    const item = col[k];
-    if (isSuggestionRecord(item)) out.push(item);
-  }
-  out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  return out;
-}
-
-function compareSuggestionsForProjection(
-  a: SuggestionRecord,
-  b: SuggestionRecord
-): number {
-  // Apply higher offsets first so lower accepted-base offsets stay valid.
-  if (a.offset !== b.offset) return b.offset - a.offset;
-  // At the same offset, delete base text before inserting replacement text.
-  if (a.kind !== b.kind) return a.kind === 'delete' ? -1 : 1;
-  // For multiple inserts at the same offset, apply later ones first so earlier text ends up on the left.
-  if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
-  return b.id.localeCompare(a.id);
-}
-
-export function projectAuthoredNodes(
-  nodes: readonly Descendant[],
-  suggestions: readonly SuggestionRecord[],
-  mode: 'accepted' | 'proposed',
-  targetRoot?: string
-): Descendant[] {
-  const base = cloneValue(nodes) as Descendant[];
-  if (mode === 'accepted') return base;
-
-  const relevant = suggestions
-    .filter((s) => s.root === targetRoot)
-    .sort(compareSuggestionsForProjection);
-  if (relevant.length === 0) return base;
-
-  for (const sug of relevant) {
-    const leaf = getNodeAt(base, sug.path);
-    if (!leaf || !isTextNode(leaf)) continue;
-    const mut = leaf as { text: string };
-    const off = Math.max(0, Math.min(sug.offset, mut.text.length));
-    if (sug.kind === 'insert') {
-      mut.text = mut.text.slice(0, off) + sug.text + mut.text.slice(off);
-    } else {
-      mut.text = mut.text.slice(0, off) + mut.text.slice(off + sug.text.length);
-    }
-  }
-  return base;
-}
-
-function stripSuggestionRecords(
-  records:
-    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
-    | undefined
-): Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined {
-  if (!records) return undefined;
-  const next: Record<string, Readonly<Record<string, unknown>>> = Object.create(
-    null
-  ) as Record<string, Readonly<Record<string, unknown>>>;
-  let count = 0;
-  for (const col of Object.keys(records)) {
-    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
-    if (col === 'suggestions') continue;
-    next[col] = cloneValue(records[col]);
-    count += 1;
-  }
-  return count > 0 ? next : undefined;
-}
-
-function projectDocumentAuthored(
-  value: DocumentValue,
-  suggestions: readonly SuggestionRecord[],
-  mode: AuthoredFormatProjection,
-  stripSuggestions = false
-): DocumentValue {
-  const children = projectAuthoredNodes(value.children, suggestions, mode);
-  let nextRoots: Record<string, readonly Descendant[]> | undefined;
-  if (value.roots) {
-    nextRoots = Object.create(null) as Record<string, readonly Descendant[]>;
-    for (const rKey of Object.keys(value.roots)) {
-      if (!isSafeObjectKey(rKey) || !Object.hasOwn(value.roots, rKey)) continue;
-      nextRoots[rKey] = projectAuthoredNodes(
-        value.roots[rKey],
-        suggestions,
-        mode,
-        rKey
-      );
-    }
-  }
-  const nextRecords = stripSuggestions
-    ? stripSuggestionRecords(value.records)
-    : value.records
-      ? cloneValue(value.records)
-      : undefined;
-  const nextMeta = value.meta ? cloneValue(value.meta) : undefined;
-
-  return {
-    children,
-    ...(nextRoots ? { roots: nextRoots } : {}),
-    ...(nextRecords ? { records: nextRecords } : {}),
-    ...(nextMeta ? { meta: nextMeta } : {}),
-  };
-}
-
-/**
- * Purely projects an immutable DocumentValue into its `'accepted'` (all pending
- * suggestions rejected) or `'proposed'` (all pending suggestions applied) form
- * without mutating the input document.
- */
-export function projectAuthoredDocument(
-  doc: DocumentValue,
-  options: Readonly<{ projection: AuthoredFormatProjection }>
-): AuthoredDocumentProjection {
-  const suggestions = readSuggestionsFromValue(doc);
-  const projected = projectDocumentAuthored(
-    doc,
-    suggestions,
-    options.projection,
-    true
-  );
-  return Object.freeze({
-    diagnostics: Object.freeze([]),
-    document: projected,
-    ok: true as const,
-    pending: suggestions.length,
-  });
-}
-
-function stepAffectsPositions(step: Step): boolean {
-  return (
-    step.kind === 'spliceChildren' ||
-    step.kind === 'spliceText' ||
-    step.kind === 'moveNode' ||
-    step.kind === 'splitNode' ||
-    step.kind === 'joinNodes' ||
-    step.kind === 'rootOp'
-  );
-}
-
-function remapSuggestionAcrossSteps(
-  sug: SuggestionRecord,
-  steps: readonly Step[],
-  afterValue: DocumentValue
-): SuggestionRecord | null {
-  let startPoint = { offset: sug.offset, path: sug.path };
-  let endPoint =
-    sug.kind === 'delete'
-      ? { offset: sug.offset + sug.text.length, path: sug.path }
-      : null;
-  let { root } = sug;
-
-  for (const step of steps) {
-    if (!stepAffectsPositions(step)) continue;
-    const movedCrossRoot =
-      step.kind === 'moveNode' &&
-      step.fromRoot === root &&
-      step.fromRoot !== step.toRoot &&
-      (pathEquals(startPoint.path, step.from) ||
-        pathIsAncestor(step.from, startPoint.path));
-
-    const nextStart = mapPoint(startPoint, step, root);
-    if (!nextStart) return null;
-    startPoint = nextStart;
-
-    if (endPoint) {
-      const nextEnd = mapPoint(endPoint, step, root);
-      if (!nextEnd) return null;
-      endPoint = nextEnd;
-    }
-
-    if (movedCrossRoot && step.kind === 'moveNode') {
-      root = step.toRoot;
-    }
-  }
-
-  const targetLeaf = getNodeAtDoc(afterValue, startPoint.path, root);
-  if (!targetLeaf || !isTextNode(targetLeaf)) return null;
-
-  const clampedOffset = Math.max(
-    0,
-    Math.min(startPoint.offset, targetLeaf.text.length)
-  );
-  let nextText = sug.text;
-  if (sug.kind === 'delete' && endPoint) {
-    if (!pathEquals(startPoint.path, endPoint.path)) return null;
-    const clampedEnd = Math.max(
-      clampedOffset,
-      Math.min(endPoint.offset, targetLeaf.text.length)
-    );
-    nextText = targetLeaf.text.slice(clampedOffset, clampedEnd);
-    if (nextText.length === 0) return null;
-  }
-
-  if (
-    pathEquals(sug.path, startPoint.path) &&
-    sug.offset === clampedOffset &&
-    sug.root === root &&
-    sug.text === nextText
-  ) {
-    return sug;
-  }
-
-  return {
-    authorId: sug.authorId,
-    createdAt: sug.createdAt,
-    id: sug.id,
-    kind: sug.kind,
-    offset: clampedOffset,
-    path: startPoint.path.slice(),
-    ...(root !== undefined ? { root } : {}),
-    text: nextText,
-  };
-}
-
 export function createAuthoredCapability(
   options: AuthoredOptions = {}
 ): CapabilitySlot<AuthoredState, AuthoredApi> {
@@ -320,9 +93,17 @@ export function createAuthoredCapability(
     createSessionState: (host) => {
       const state: AuthoredState = {
         mode: options.mode ?? 'editing',
-        nextSugId: 1,
+        nextSugId: seedNextSuggestionId(host.getValue()),
         suggestions: [],
         viewMode: options.viewMode ?? 'raw',
+      };
+      let lastTimestamp = 0;
+      let remappedInTx = false;
+
+      const nextMonotonicCreatedAt = (): number => {
+        const now = Date.now();
+        lastTimestamp = Math.max(now, lastTimestamp + 1);
+        return lastTimestamp;
       };
 
       const getLiveSuggestions = (): SuggestionRecord[] =>
@@ -350,6 +131,7 @@ export function createAuthoredCapability(
                 removed: sug.text,
                 ...(sug.root !== undefined ? { root: sug.root } : {}),
               };
+        const afterSplice = applyStep(host.getValue(), spliceStep);
         const steps: Step[] = [
           spliceStep,
           {
@@ -360,27 +142,21 @@ export function createAuthoredCapability(
             prev: cloneValue(sug),
           },
         ];
-        // Shift remaining suggestions on the same leaf so subsequent accept calls keep accurate offsets.
-        const delta =
-          sug.kind === 'insert' ? sug.text.length : -sug.text.length;
         for (const other of allSuggestions) {
           if (other.id === sug.id) continue;
-          if (other.root !== sug.root || !pathEquals(other.path, sug.path)) {
-            continue;
-          }
-          if (other.offset >= sug.offset) {
-            const shifted: SuggestionRecord = {
-              ...other,
-              offset: Math.max(0, other.offset + delta),
-            };
-            steps.push({
-              collection: 'suggestions',
-              id: other.id,
-              kind: 'recordOp',
-              next: shifted,
-              prev: cloneValue(other),
-            });
-          }
+          const remapped = remapSuggestionAcrossSteps(
+            other,
+            [spliceStep],
+            afterSplice
+          );
+          if (remapped === other) continue;
+          steps.push({
+            collection: 'suggestions',
+            id: other.id,
+            kind: 'recordOp',
+            next: remapped ?? undefined,
+            prev: cloneValue(other),
+          });
         }
         return steps;
       };
@@ -415,7 +191,8 @@ export function createAuthoredCapability(
         getSuggestions: () => getLiveSuggestions(),
         getViewMode: () => state.viewMode,
         project: (value: DocumentValue, mode: 'accepted' | 'proposed') =>
-          projectDocumentAuthored(value, readSuggestionsFromValue(value), mode),
+          projectDocumentAuthored(value, readSuggestionsFromValue(value), mode)
+            .document,
         rejectAll: () => {
           const current = getLiveSuggestions();
           if (current.length === 0) return;
@@ -464,23 +241,45 @@ export function createAuthoredCapability(
         api,
         interceptTx: (rawTx, next) => {
           if (state.mode !== 'suggesting') {
+            const beforeValue = host.getValue();
+            const beforeSuggestions = readSuggestionsFromValue(beforeValue);
             next();
+            if (beforeSuggestions.length === 0) return;
+            const recordedSteps = rawTx.steps;
+            if (!recordedSteps.some(stepAffectsPositions)) return;
+
+            const explicitlyTouched = new Set<string>();
+            for (const step of recordedSteps) {
+              if (
+                step.kind === 'recordOp' &&
+                step.collection === 'suggestions'
+              ) {
+                explicitlyTouched.add(step.id);
+              }
+            }
+            const afterRaw = applyStepsToValue(beforeValue, recordedSteps);
+            for (const sug of beforeSuggestions) {
+              if (explicitlyTouched.has(sug.id)) continue;
+              const remapped = remapSuggestionAcrossSteps(
+                sug,
+                recordedSteps,
+                afterRaw
+              );
+              if (remapped === sug) continue;
+              if (remapped === null) {
+                rawTx.deleteRecord('suggestions', sug.id);
+              } else {
+                rawTx.setRecord('suggestions', sug.id, remapped);
+              }
+            }
+            remappedInTx = true;
             return;
           }
-          const tx = rawTx as {
-            deleteText: Transaction['deleteText'];
-            getValue: Transaction['getValue'];
-            insertNodes: Transaction['insertNodes'];
-            insertText: Transaction['insertText'];
-            joinNodes: Transaction['joinNodes'];
-            moveNode: Transaction['moveNode'];
-            pushStep: Transaction['pushStep'];
-            removeNodes: Transaction['removeNodes'];
-            setLeafMarks: Transaction['setLeafMarks'];
-            setNodeProps: Transaction['setNodeProps'];
-            setRecord: Transaction['setRecord'];
-            splitNode: Transaction['splitNode'];
+
+          type MutableTx = {
+            -readonly [K in keyof Transaction]: Transaction[K];
           };
+          const tx = rawTx as MutableTx;
           const origInsert = tx.insertText;
           const origDelete = tx.deleteText;
           const origInsertNodes = tx.insertNodes;
@@ -488,15 +287,42 @@ export function createAuthoredCapability(
           const origSetLeafMarks = tx.setLeafMarks;
           const origSetNodeProps = tx.setNodeProps;
           const origSplitNode = tx.splitNode;
+          const origSplitLeaf = tx.splitLeaf;
           const origJoinNodes = tx.joinNodes;
           const origMoveNode = tx.moveNode;
+          const origCreateRoot = tx.createRoot;
+          const origDeleteRoot = tx.deleteRoot;
+          const origSetMeta = tx.setMeta;
+          const origSetRecord = tx.setRecord;
+          const origDeleteRecord = tx.deleteRecord;
+          const origSetStoredMarks = tx.setStoredMarks;
           const origPushStep = tx.pushStep;
 
           const makeSugId = (): string => {
             const actor = host.userId ?? 'anon';
-            const seq = state.nextSugId;
+            const live = applyStepsToValue(host.getValue(), tx.steps);
+            const existing = live.records?.suggestions;
+            const seeded = seedNextSuggestionId(live);
+            if (seeded > state.nextSugId) state.nextSugId = seeded;
+            let candidate = `sug_${actor}_${state.nextSugId}`;
             state.nextSugId += 1;
-            return `sug_${actor}_${seq}`;
+            if (existing) {
+              while (Object.hasOwn(existing, candidate)) {
+                candidate = `sug_${actor}_${state.nextSugId}`;
+                state.nextSugId += 1;
+              }
+            }
+            return candidate;
+          };
+
+          const getTxSuggestions = (
+            path: Path,
+            root?: string
+          ): SuggestionRecord[] => {
+            const curRaw = applyStepsToValue(host.getValue(), tx.steps);
+            return readSuggestionsFromValue(curRaw).filter(
+              (s) => s.root === root && pathEquals(s.path, path)
+            );
           };
 
           const recordTextInsert = (
@@ -506,18 +332,44 @@ export function createAuthoredCapability(
             root?: string
           ) => {
             if (text.length === 0) return;
+            const baseLeaf = getNodeAtDoc(host.getValue(), path, root);
+            const baseLen =
+              baseLeaf && isTextNode(baseLeaf) ? baseLeaf.text.length : offset;
+
+            let baseOffset = Math.max(0, Math.min(offset, baseLen));
+            if (state.viewMode === 'proposed') {
+              const leafSugs = getTxSuggestions(path, root);
+              const resolved = resolveProposedOffsetToBase(
+                offset,
+                baseLen,
+                leafSugs
+              );
+              if (resolved.kind === 'inside-insert') {
+                const updated: SuggestionRecord = {
+                  ...resolved.target,
+                  text:
+                    resolved.target.text.slice(0, resolved.innerOffset) +
+                    text +
+                    resolved.target.text.slice(resolved.innerOffset),
+                };
+                origSetRecord('suggestions', updated.id, updated);
+                return;
+              }
+              ({ baseOffset } = resolved);
+            }
+
             const id = makeSugId();
             const rec: SuggestionRecord = {
               authorId: host.userId ?? 'anon',
-              createdAt: Date.now(),
+              createdAt: nextMonotonicCreatedAt(),
               id,
               kind: 'insert',
-              offset,
+              offset: baseOffset,
               path: path.slice(),
               ...(root !== undefined ? { root } : {}),
               text,
             };
-            tx.setRecord('suggestions', id, rec);
+            origSetRecord('suggestions', id, rec);
           };
 
           const recordTextDelete = (
@@ -527,43 +379,80 @@ export function createAuthoredCapability(
             root?: string
           ) => {
             if (length <= 0) return;
-            const val = host.getValue();
-            const list =
-              root === undefined
-                ? val.children
-                : val.roots && Object.hasOwn(val.roots, root)
-                  ? val.roots[root]
-                  : [];
-            const leaf = getNodeAt(list, path);
+            const leaf = getNodeAtDoc(host.getValue(), path, root);
             if (!leaf || !isTextNode(leaf)) return;
-            const removed = leaf.text.slice(offset, offset + length);
+
+            let baseOffset = offset;
+            if (state.viewMode === 'proposed') {
+              const leafSugs = getTxSuggestions(path, root);
+              const resolved = resolveProposedOffsetToBase(
+                offset,
+                leaf.text.length,
+                leafSugs
+              );
+              if (resolved.kind === 'inside-insert') {
+                const delLen = Math.min(
+                  length,
+                  resolved.target.text.length - resolved.innerOffset
+                );
+                const nextText =
+                  resolved.target.text.slice(0, resolved.innerOffset) +
+                  resolved.target.text.slice(resolved.innerOffset + delLen);
+                if (nextText.length === 0) {
+                  origDeleteRecord('suggestions', resolved.target.id);
+                } else {
+                  origSetRecord('suggestions', resolved.target.id, {
+                    ...resolved.target,
+                    text: nextText,
+                  });
+                }
+                return;
+              }
+              ({ baseOffset } = resolved);
+            }
+
+            const removed = leaf.text.slice(baseOffset, baseOffset + length);
             if (removed.length === 0) return;
             const id = makeSugId();
             const rec: SuggestionRecord = {
               authorId: host.userId ?? 'anon',
-              createdAt: Date.now(),
+              createdAt: nextMonotonicCreatedAt(),
               id,
               kind: 'delete',
-              offset,
+              offset: baseOffset,
               path: path.slice(),
               ...(root !== undefined ? { root } : {}),
               text: removed,
             };
-            tx.setRecord('suggestions', id, rec);
+            origSetRecord('suggestions', id, rec);
           };
 
           tx.insertText = recordTextInsert;
           tx.deleteText = recordTextDelete;
-          // In suggesting mode, non-text direct mutations are confined rather than bypassing the accepted base.
           tx.insertNodes = () => {};
           tx.removeNodes = () => {};
           tx.setLeafMarks = () => {};
           tx.setNodeProps = () => {};
           tx.splitNode = () => {};
+          tx.splitLeaf = () => {};
           tx.joinNodes = () => {};
           tx.moveNode = () => {};
+          tx.createRoot = () => {};
+          tx.deleteRoot = () => {};
+          tx.setMeta = () => {};
+          tx.setRecord = () => {};
+          tx.deleteRecord = () => {};
+          tx.setStoredMarks = () => {};
           tx.pushStep = (step) => {
-            if (step.kind === 'setSelection' || step.kind === 'recordOp') {
+            if (step.kind === 'setSelection') {
+              origPushStep(step);
+              return;
+            }
+            if (
+              step.kind === 'recordOp' &&
+              (step.collection === 'suggestions' ||
+                step.collection.startsWith('authored-'))
+            ) {
               origPushStep(step);
               return;
             }
@@ -597,18 +486,35 @@ export function createAuthoredCapability(
             tx.setLeafMarks = origSetLeafMarks;
             tx.setNodeProps = origSetNodeProps;
             tx.splitNode = origSplitNode;
+            tx.splitLeaf = origSplitLeaf;
             tx.joinNodes = origJoinNodes;
             tx.moveNode = origMoveNode;
+            tx.createRoot = origCreateRoot;
+            tx.deleteRoot = origDeleteRoot;
+            tx.setMeta = origSetMeta;
+            tx.setRecord = origSetRecord;
+            tx.deleteRecord = origDeleteRecord;
+            tx.setStoredMarks = origSetStoredMarks;
             tx.pushStep = origPushStep;
           }
         },
+        onAbort: () => {
+          remappedInTx = false;
+        },
         onCommit: (commit) => {
+          if (remappedInTx) {
+            remappedInTx = false;
+            return;
+          }
           const { origin } = commit.meta;
           if (
             origin === 'authored:remap' ||
             origin === 'authored:accept' ||
             origin === 'authored:reject' ||
-            origin === 'read:invalidate'
+            origin === 'read:invalidate' ||
+            origin === 'sync:remote' ||
+            origin === 'history:undo' ||
+            origin === 'history:redo'
           ) {
             return;
           }
@@ -641,11 +547,11 @@ export function createAuthoredCapability(
         },
         projectRead: (view) => {
           if (state.viewMode === 'raw') return view;
-          const liveSuggestions = getLiveSuggestions();
-          if (liveSuggestions.length === 0) return view;
+          const viewSuggestions = readSuggestionsFromRecords(view.records);
+          if (viewSuggestions.length === 0) return view;
           const nextChildren = projectAuthoredNodes(
             view.children,
-            liveSuggestions,
+            viewSuggestions,
             state.viewMode
           );
           let nextRoots = view.roots;
@@ -658,7 +564,7 @@ export function createAuthoredCapability(
               }
               projectedRoots[rKey] = projectAuthoredNodes(
                 view.roots[rKey],
-                liveSuggestions,
+                viewSuggestions,
                 state.viewMode,
                 rKey
               );
@@ -696,10 +602,34 @@ export const AuthoredPlugin = definePlugin({
       getMode: () => getPort()?.getMode() ?? 'editing',
       getSuggestions: () => getPort()?.getSuggestions() ?? [],
       getViewMode: () => getPort()?.getViewMode() ?? 'raw',
-      // Project from raw session value (never double-projecting an already-projected ReadView)
-      project: (mode: 'accepted' | 'proposed') =>
-        getPort()?.project(editor.getSession().value(), mode) ??
-        editor.getSession().value(),
+      project: (mode: 'accepted' | 'proposed'): DocumentValue => {
+        const session = editor.getSession() as InternalSession;
+        const raw = session.value();
+        const port = getPort();
+        const projected = port ? port.project(raw, mode) : raw;
+        let view: ReadView = {
+          children: projected.children,
+          meta: projected.meta ?? {},
+          records: projected.records ?? {},
+          roots: projected.roots ?? {},
+          selection: session.selection,
+          storedMarks: session.storedMarks,
+        };
+        for (const [id, inst] of session.capabilityInstances) {
+          if (id === AUTHORED_CAPABILITY_ID) continue;
+          if (inst.projectRead) {
+            view = inst.projectRead(view);
+          }
+        }
+        return {
+          children: view.children,
+          ...(Object.keys(view.meta).length > 0 ? { meta: view.meta } : {}),
+          ...(Object.keys(view.records).length > 0
+            ? { records: view.records }
+            : {}),
+          ...(Object.keys(view.roots).length > 0 ? { roots: view.roots } : {}),
+        };
+      },
       rejectAll: () => getPort()?.rejectAll(),
       rejectSuggestion: (id: string) =>
         getPort()?.rejectSuggestion(id) ?? false,
@@ -713,11 +643,3 @@ export const AuthoredPlugin = definePlugin({
   key: 'authored',
   options: DEFAULT_AUTHORED_OPTIONS,
 });
-
-export function isBlockEmptyAfterProjection(node: Descendant): boolean {
-  if (isTextNode(node)) return node.text.length === 0;
-  if (isElementNode(node)) {
-    return node.children.every(isBlockEmptyAfterProjection);
-  }
-  return false;
-}

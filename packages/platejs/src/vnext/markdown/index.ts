@@ -34,7 +34,7 @@ function sanitizeCodeFenceLang(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_+#.-]/g, '').slice(0, 32);
 }
 
-function computeSafeFence(body: string): string {
+function maxBacktickRun(body: string): number {
   let maxRun = 0;
   let cur = 0;
   for (let i = 0; i < body.length; i += 1) {
@@ -45,7 +45,15 @@ function computeSafeFence(body: string): string {
       cur = 0;
     }
   }
-  return '`'.repeat(Math.max(3, maxRun + 1));
+  return maxRun;
+}
+
+function computeSafeFence(body: string): string {
+  return '`'.repeat(Math.max(3, maxBacktickRun(body) + 1));
+}
+
+function computeInlineCodeFence(body: string): string {
+  return '`'.repeat(maxBacktickRun(body) + 1);
 }
 
 function extractRawCodeText(nodes: readonly Descendant[]): string {
@@ -66,7 +74,7 @@ function serializeInline(nodes: readonly Descendant[]): string {
     if (isTextNode(node)) {
       let s: string;
       if (node.code) {
-        const fence = computeSafeFence(node.text).replace(/^`{3}/, '`');
+        const fence = computeInlineCodeFence(node.text);
         const pad =
           node.text.startsWith('`') || node.text.endsWith('`') ? ' ' : '';
         s = `${fence}${pad}${node.text}${pad}${fence}`;
@@ -185,14 +193,80 @@ function parseInlineMarkdown(raw: string): Descendant[] {
     }
 
     if (ch === '`' && !noMoreBacktick) {
-      const end = raw.indexOf('`', i + 1);
-      if (end !== -1 && end > i + 1) {
+      let fenceEnd = i + 1;
+      while (fenceEnd < n && raw[fenceEnd] === '`') fenceEnd += 1;
+      const fenceLen = fenceEnd - i;
+      const fenceStr = raw.slice(i, fenceEnd);
+      let searchFrom = fenceEnd;
+      let matchIdx = -1;
+      while (searchFrom < n) {
+        const cand = raw.indexOf(fenceStr, searchFrom);
+        if (cand === -1) break;
+        const prevIsTick = cand > fenceEnd && raw[cand - 1] === '`';
+        const nextIsTick = cand + fenceLen < n && raw[cand + fenceLen] === '`';
+        if (!prevIsTick && !nextIsTick) {
+          matchIdx = cand;
+          break;
+        }
+        searchFrom = cand + 1;
+      }
+      if (matchIdx !== -1 && matchIdx > fenceEnd) {
+        let codeText = raw.slice(fenceEnd, matchIdx);
+        if (
+          codeText.length >= 2 &&
+          codeText.startsWith(' ') &&
+          codeText.endsWith(' ') &&
+          codeText.trim().length > 0
+        ) {
+          codeText = codeText.slice(1, -1);
+        }
         flush();
-        out.push({ code: true, text: raw.slice(i + 1, end) });
-        i = end + 1;
+        out.push({ code: true, text: codeText });
+        i = matchIdx + fenceLen;
         continue;
       }
-      if (end === -1) noMoreBacktick = true;
+      if (fenceLen === 1 && !raw.includes('`', fenceEnd)) {
+        noMoreBacktick = true;
+      }
+      textBuf += fenceStr;
+      i = fenceEnd;
+      continue;
+    }
+
+    if (
+      ch === '!' &&
+      raw[i + 1] === '[' &&
+      !noMoreCloseBracket &&
+      !noMoreCloseParen
+    ) {
+      const closeBracket = raw.indexOf(']', i + 2);
+      if (closeBracket === -1) {
+        noMoreCloseBracket = true;
+      } else if (raw[closeBracket + 1] === '(') {
+        const closeParen = raw.indexOf(')', closeBracket + 2);
+        if (closeParen === -1) {
+          noMoreCloseParen = true;
+        } else if (closeParen > closeBracket + 2) {
+          const alt = raw.slice(i + 2, closeBracket);
+          const rawUrl = decodeHtmlEntities(
+            raw.slice(closeBracket + 2, closeParen).trim()
+          );
+          const safe = sanitizeInterchangeUrl(rawUrl);
+          flush();
+          if (safe) {
+            out.push({
+              alt,
+              children: [{ text: '' }],
+              type: 'img',
+              url: safe,
+            });
+          } else if (alt.length > 0) {
+            out.push({ text: alt });
+          }
+          i = closeParen + 1;
+          continue;
+        }
+      }
       textBuf += ch;
       i += 1;
       continue;

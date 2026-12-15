@@ -208,7 +208,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 
-const fnv1a64Hex = (input: string): string => {
+/** Computes a deterministic 64-bit FNV-1a hex digest for canonical hashing. */
+export const fnv1a64Hex = (input: string): string => {
   const hi = 0xcb_f2_9c_e4n;
   const lo = 0x84_22_23_25n;
   let hash = (hi << 32n) | lo;

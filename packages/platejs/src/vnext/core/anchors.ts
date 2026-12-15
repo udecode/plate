@@ -1,4 +1,4 @@
-import { cloneValue } from './clone';
+import { cloneValue, pathEquals, pathIsAncestor } from './clone';
 import { mapPoint } from './steps';
 import type { Point, Step } from './types';
 
@@ -93,19 +93,19 @@ export class AnchorRegistry {
           this.points.delete(id);
           continue;
         }
+        const movedCrossRoot =
+          step.kind === 'moveNode' &&
+          step.fromRoot === entry.root &&
+          step.fromRoot !== step.toRoot &&
+          (pathEquals(entry.point.path, step.from) ||
+            pathIsAncestor(step.from, entry.point.path));
         const mapped = mapPoint(entry.point, step, entry.root);
         if (mapped === null) {
           entry.point = null;
           this.points.delete(id);
         } else {
           entry.point = mapped;
-          if (
-            step.kind === 'moveNode' &&
-            step.fromRoot === entry.root &&
-            step.fromRoot !== step.toRoot &&
-            entry.point !== null &&
-            step.to.every((v, i) => mapped.path[i] === v)
-          ) {
+          if (movedCrossRoot && step.kind === 'moveNode') {
             entry.root = step.toRoot;
           }
         }
@@ -117,12 +117,30 @@ export class AnchorRegistry {
           this.ranges.delete(id);
           continue;
         }
+        const anchorMovedCross =
+          step.kind === 'moveNode' &&
+          step.fromRoot === entry.root &&
+          step.fromRoot !== step.toRoot &&
+          (pathEquals(entry.anchor.path, step.from) ||
+            pathIsAncestor(step.from, entry.anchor.path));
+        const focusMovedCross =
+          step.kind === 'moveNode' &&
+          step.fromRoot === entry.root &&
+          step.fromRoot !== step.toRoot &&
+          (pathEquals(entry.focus.path, step.from) ||
+            pathIsAncestor(step.from, entry.focus.path));
         entry.anchor = mapPoint(entry.anchor, step, entry.root);
         entry.focus = mapPoint(entry.focus, step, entry.root);
         if (!entry.anchor || !entry.focus) {
           entry.anchor = null;
           entry.focus = null;
           this.ranges.delete(id);
+        } else if (
+          anchorMovedCross &&
+          focusMovedCross &&
+          step.kind === 'moveNode'
+        ) {
+          entry.root = step.toRoot;
         }
       }
     }

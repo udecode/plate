@@ -423,6 +423,9 @@ export function createDocumentSession(
         );
       }
       activeHost = host;
+      if (replaceExisting) {
+        session.ports.clear();
+      }
       for (const slot of slots) {
         if (replaceExisting || !session.capabilityInstances.has(slot.id)) {
           const prev = session.capabilityInstances.get(slot.id);
@@ -443,6 +446,11 @@ export function createDocumentSession(
     preserveNodeKey,
     readEpoch: 0,
     registerPort: <T>(token: PortToken<T>, impl: T) => {
+      if (session.ports.has(token.id)) {
+        throw new Error(
+          `Port "${token.description}" is already registered on session "${id}"`
+        );
+      }
       session.ports.set(token.id, impl);
     },
     resume: (slots, host) => {

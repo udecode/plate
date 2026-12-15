@@ -70,11 +70,11 @@ export interface PortToken<T> {
   readonly id: symbol;
 }
 
-/** Creates a frozen nominal PortToken backed by a shared symbol. */
+/** Creates a frozen nominal PortToken backed by a unique unforgeable symbol. */
 export function createPortToken<T>(description: string): PortToken<T> {
   return Object.freeze({
     description,
-    id: Symbol.for(`platejs.vnext.port.${description}`),
+    id: Symbol(`platejs.vnext.port.${description}`),
   });
 }
 
@@ -141,26 +141,35 @@ export const CodecRegistryPort =
 /** Callback invoked with counter name and delta for deterministic work budgets. */
 export type WorkCounterHook = (counter: string, delta?: number) => void;
 
-let activeWorkHook: WorkCounterHook | null = null;
+const workHookStack: WorkCounterHook[] = [];
 
-/** Installs a work counter hook and returns an uninstall disposer. */
+/** Installs a work counter hook and returns an order-independent uninstall disposer. */
 export function setWorkCounterHook(hook: WorkCounterHook | null): () => void {
-  const prev = activeWorkHook;
-  activeWorkHook = hook;
+  if (hook === null) {
+    workHookStack.length = 0;
+    return () => {};
+  }
+  workHookStack.push(hook);
+  let disposed = false;
   return () => {
-    if (activeWorkHook === hook) activeWorkHook = prev;
+    if (disposed) return;
+    disposed = true;
+    const idx = workHookStack.lastIndexOf(hook);
+    if (idx !== -1) workHookStack.splice(idx, 1);
   };
 }
 
 /** Records a deterministic work increment when a work counter hook is active. */
 export function countWork(counter: string, delta = 1): void {
-  if (activeWorkHook !== null) {
-    activeWorkHook(counter, delta);
+  const active = workHookStack.at(-1);
+  if (active !== undefined) {
+    active(counter, delta);
   }
 }
 
 /** Structural lens port consumed by sync/server and workspace/server without Layer 3 cycles. */
 export interface EditorLensPort {
+  readonly checkWrite: (draft: CommitDraft) => CommitAdmission;
   readonly definition?: {
     readonly allowWrite?: (draft: CommitDraft) => CommitAdmission;
   };

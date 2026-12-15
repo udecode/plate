@@ -78,26 +78,101 @@ function renderDocxCellParagraphs(children: readonly Descendant[]): string {
   return out || '<w:p/>';
 }
 
+function isDocxTableRowType(type: string): boolean {
+  return type === 'tr' || type === 'tableRow' || type === 'table-row';
+}
+
+function collectDocxTableRows(table: ElementNode): ElementNode[] {
+  const rows: ElementNode[] = [];
+  for (const child of table.children) {
+    if (!isElementNode(child)) continue;
+    if (isDocxTableRowType(child.type)) {
+      rows.push(child);
+    } else if (
+      child.type === 'tbody' ||
+      child.type === 'thead' ||
+      child.type === 'tfoot'
+    ) {
+      for (const sub of child.children) {
+        if (isElementNode(sub) && isDocxTableRowType(sub.type)) rows.push(sub);
+      }
+    }
+  }
+  return rows;
+}
+
 function renderDocxTable(table: ElementNode): string {
   const map = TableMap.get(table);
   const gridCols = Array.from(
     { length: Math.max(1, Math.min(MAX_DOCX_COL_SPAN, map.width)) },
     () => '<w:gridCol w:w="2400"/>'
   ).join('');
+  const tableRows = collectDocxTableRows(table);
+  const activeVSpans = new Map<
+    number,
+    { readonly colSpan: number; remaining: number }
+  >();
   let rowsXml = '';
-  for (const row of table.children) {
-    if (!isElementNode(row)) continue;
+
+  const emitContinuationAt = (
+    col: number
+  ): { readonly advance: number; readonly xml: string } | null => {
+    const span = activeVSpans.get(col);
+    if (!span) return null;
+    const gridSpanXml =
+      span.colSpan > 1 ? `<w:gridSpan w:val="${span.colSpan}"/>` : '';
+    span.remaining -= 1;
+    if (span.remaining <= 0) activeVSpans.delete(col);
+    return {
+      advance: span.colSpan,
+      xml: `<w:tc><w:tcPr>${gridSpanXml}<w:vMerge/></w:tcPr><w:p/></w:tc>`,
+    };
+  };
+
+  for (const row of tableRows) {
     let cellsXml = '';
+    let col = 0;
+
     for (const cell of row.children) {
       if (!isElementNode(cell)) continue;
+      let cont = emitContinuationAt(col);
+      while (cont) {
+        cellsXml += cont.xml;
+        col += cont.advance;
+        cont = emitContinuationAt(col);
+      }
+
       const rawCs =
         typeof cell.colSpan === 'number' && Number.isFinite(cell.colSpan)
           ? Math.floor(cell.colSpan)
           : 1;
       const cs = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, rawCs));
-      const tcPr = cs > 1 ? `<w:tcPr><w:gridSpan w:val="${cs}"/></w:tcPr>` : '';
+      const rawRs =
+        typeof cell.rowSpan === 'number' && Number.isFinite(cell.rowSpan)
+          ? Math.floor(cell.rowSpan)
+          : 1;
+      const rs = Math.max(1, Math.min(MAX_DOCX_COL_SPAN, rawRs));
+
+      const prParts: string[] = [];
+      if (cs > 1) prParts.push(`<w:gridSpan w:val="${cs}"/>`);
+      if (rs > 1) {
+        prParts.push('<w:vMerge w:val="restart"/>');
+        activeVSpans.set(col, { colSpan: cs, remaining: rs - 1 });
+      }
+      const tcPr =
+        prParts.length > 0 ? `<w:tcPr>${prParts.join('')}</w:tcPr>` : '';
       cellsXml += `<w:tc>${tcPr}${renderDocxCellParagraphs(cell.children)}</w:tc>`;
+      col += cs;
     }
+
+    const trailingCols = [...activeVSpans.keys()]
+      .filter((c) => c >= col)
+      .sort((a, b) => a - b);
+    for (const tc of trailingCols) {
+      const cont = emitContinuationAt(tc);
+      if (cont) cellsXml += cont.xml;
+    }
+
     if (cellsXml.length === 0) cellsXml = '<w:tc><w:p/></w:tc>';
     rowsXml += `<w:tr>${cellsXml}</w:tr>`;
   }

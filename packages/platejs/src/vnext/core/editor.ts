@@ -184,12 +184,14 @@ function preserveProjectedNodeKeys(
   projList: readonly Descendant[],
   preserve: (prev: object, next: object) => void
 ): void {
-  if (rawList === projList) return;
-  const len = Math.min(rawList.length, projList.length);
-  for (let i = 0; i < len; i += 1) {
+  // Never copy positional NodeKeys when a projection filtered/reordered sibling counts.
+  if (rawList === projList || rawList.length !== projList.length) return;
+  for (let i = 0; i < rawList.length; i += 1) {
     const r = rawList[i];
     const p = projList[i];
     if (r === p) continue;
+    if (isElementNode(r) !== isElementNode(p)) continue;
+    if (isElementNode(r) && isElementNode(p) && r.type !== p.type) continue;
     preserve(r, p);
     if (isElementNode(r) && isElementNode(p)) {
       preserveProjectedNodeKeys(r.children, p.children, preserve);

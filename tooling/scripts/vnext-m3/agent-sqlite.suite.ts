@@ -43,32 +43,42 @@ function makeDoRoomStorage(): {
 
 export const agentSqliteRoomsTests: SuiteCases = [
   [
-    'sqliteStorage persists versioned checkpoints and survives cold restart',
+    'sqliteStorage persists versioned checkpoints (including chunked large payloads) and survives cold restart',
     async () => {
       const { db, storage } = makeDoRoomStorage();
       const roomName = 'tenant:t1:doc:agent-1';
-      const s1 = sqliteStorage(roomName, storage);
+      // Small maxCellBytes exercises multi-part DO SQLite chunking (< 2 MiB cell limit)
+      const s1 = sqliteStorage(roomName, storage, { maxCellBytes: 1024 });
 
       await s1.saveCheckpoint(roomName, {
         at: 1000,
         document: { children: [p('v1')] },
         version: 1,
       });
+      const largeText = 'chunked-agent-payload-'.repeat(200);
       await s1.saveCheckpoint(roomName, {
         at: 2000,
-        document: { children: [p('v2 latest')] },
+        document: { children: [p(largeText)] },
         version: 2,
       });
 
+      const partRows = db
+        .query('SELECT COUNT(*) AS cnt FROM room_checkpoint_parts')
+        .all() as Array<{ cnt: number }>;
+      assert(
+        (partRows[0]?.cnt ?? 0) > 1,
+        'Large checkpoint was not split across room_checkpoint_parts'
+      );
+
       // Cold restart: brand-new sqliteStorage instance over the same DO SQLite DB
-      const s2 = sqliteStorage(roomName, storage);
+      const s2 = sqliteStorage(roomName, storage, { maxCellBytes: 1024 });
       const cp = await s2.loadCheckpoint(roomName);
       assert(
         cp !== null &&
           cp.version === 2 &&
           cp.at === 2000 &&
-          textOf(cp.document) === 'v2 latest',
-        `Cold restart checkpoint mismatch: ${JSON.stringify(cp)}`
+          textOf(cp.document) === largeText,
+        `Cold restart chunked checkpoint mismatch: version=${cp?.version}, len=${cp ? textOf(cp.document).length : -1}`
       );
       db.close();
     },
@@ -88,6 +98,7 @@ export const agentSqliteRoomsTests: SuiteCases = [
             version: 1,
           }),
         () => s1.loadStepsSince('tenant:t2:doc:evil', 0),
+        () => s1.entries('tenant:t2:doc:evil', 0),
         () =>
           s1.appendSteps('tenant:t2:doc:evil', [
             {
@@ -128,11 +139,11 @@ export const agentSqliteRoomsTests: SuiteCases = [
     },
   ],
   [
-    'sqliteStorage appends and replays ordered WireEnvelopeV4 steps with SyncServerRoom recovery after restart',
+    'sqliteStorage treats committed revisions as immutable (rejecting conflicts, deduplicating identical retries), supports chunked steps & entries(), and recovers SyncServerRoom',
     async () => {
       const { db, storage } = makeDoRoomStorage();
       const roomName = 'tenant:t1:doc:steps-1';
-      const s1 = sqliteStorage(roomName, storage);
+      const s1 = sqliteStorage(roomName, storage, { maxCellBytes: 1024 });
 
       const room1 = new SyncServerRoom({ children: [p('Hello')] });
       await s1.saveCheckpoint(roomName, {
@@ -141,13 +152,14 @@ export const agentSqliteRoomsTests: SuiteCases = [
         version: 0,
       });
 
+      const bigInsert = ` ${'world-'.repeat(250)}`;
       const r1 = room1.admit({
         actorId: 'alice',
         baseRevision: 0,
         clientSeq: 1,
         steps: [
           {
-            insert: ' world',
+            insert: bigInsert,
             kind: 'spliceText',
             offset: 5,
             path: [0, 0],
@@ -165,7 +177,7 @@ export const agentSqliteRoomsTests: SuiteCases = [
           {
             insert: '!',
             kind: 'spliceText',
-            offset: 11,
+            offset: 5 + bigInsert.length,
             path: [0, 0],
             removed: '',
           },
@@ -179,14 +191,47 @@ export const agentSqliteRoomsTests: SuiteCases = [
       );
       await s1.appendSteps(roomName, [r1.committed, r2.committed]);
 
-      // Cold restart: reload checkpoint + tail steps into a fresh SyncServerRoom
-      const s2 = sqliteStorage(roomName, storage);
+      // Identical retry at revision 1 is idempotent
+      await s1.appendSteps(roomName, [r1.committed]);
+
+      // Conflicting write at already-committed revision 1 MUST throw (no silent overwrite)
+      let conflictRejected = false;
+      try {
+        await s1.appendSteps(roomName, [
+          {
+            actorId: 'mallory',
+            baseRevision: 0,
+            clientSeq: 99,
+            revision: 1,
+            steps: [],
+            timestamp: 999,
+            version: 4,
+          },
+        ]);
+      } catch {
+        conflictRejected = true;
+      }
+      assert(
+        conflictRejected,
+        'appendSteps silently overwrote immutable committed revision 1'
+      );
+
+      const stepParts = db
+        .query('SELECT COUNT(*) AS cnt FROM room_step_parts')
+        .all() as Array<{ cnt: number }>;
+      assert(
+        (stepParts[0]?.cnt ?? 0) > 1,
+        'Large step envelope was not chunked into room_step_parts'
+      );
+
+      // Cold restart: reload checkpoint + tail steps via entries() into fresh SyncServerRoom
+      const s2 = sqliteStorage(roomName, storage, { maxCellBytes: 1024 });
       const cp = await s2.loadCheckpoint(roomName);
       assert(cp !== null, 'Checkpoint missing after restart');
-      const tail = await s2.loadStepsSince(roomName, cp.version);
+      const tail = await s2.entries(roomName, cp.version);
       assert(
         tail.length === 2 && tail[0].revision === 1 && tail[1].revision === 2,
-        'Step tail wrong'
+        'entries() step tail wrong'
       );
 
       const room2 = new SyncServerRoom(cp.document, {
@@ -195,8 +240,8 @@ export const agentSqliteRoomsTests: SuiteCases = [
       });
       assert(
         room2.getRevision() === 2 &&
-          textOf(room2.getSnapshot().value) === 'Hello world!',
-        `Recovered room diverged: rev=${room2.getRevision()}, text="${textOf(room2.getSnapshot().value)}"`
+          textOf(room2.getSnapshot().value) === `Hello${bigInsert}!`,
+        `Recovered room diverged: rev=${room2.getRevision()}`
       );
       db.close();
     },
@@ -238,6 +283,76 @@ export const agentSqliteRoomsTests: SuiteCases = [
             'alice',
         'RoomState / RoomSocket contract check failed'
       );
+      db.close();
+    },
+  ],
+  [
+    'sqliteStorage rolls back atomically without transactionSync, prunes superseded checkpoints, and rejects invalid sinceRevision',
+    async () => {
+      const { db, storage } = makeDoRoomStorage();
+      const noTxStorage: RoomStorage = { sql: storage.sql };
+      const roomName = 'tenant:t1:doc:atomic-1';
+      const s = sqliteStorage(roomName, noTxStorage);
+
+      // Partial batch failure (valid rev 1 + invalid rev 0) MUST roll back rev 1
+      let failed = false;
+      try {
+        await s.appendSteps(roomName, [
+          {
+            actorId: 'a',
+            baseRevision: 0,
+            clientSeq: 1,
+            revision: 1,
+            steps: [],
+            timestamp: 1,
+            version: 4,
+          },
+          {
+            actorId: 'a',
+            baseRevision: 1,
+            clientSeq: 2,
+            revision: 0,
+            steps: [],
+            timestamp: 2,
+            version: 4,
+          },
+        ]);
+      } catch {
+        failed = true;
+      }
+      assert(failed, 'Expected invalid revision 0 to throw');
+      const afterRollback = await s.loadStepsSince(roomName, 0);
+      assert(
+        afterRollback.length === 0,
+        `Non-atomic appendSteps left partial rows: ${afterRollback.length}`
+      );
+
+      // saveCheckpoint prunes superseded versions
+      await s.saveCheckpoint(roomName, {
+        at: 1,
+        document: { children: [p('v1')] },
+        version: 1,
+      });
+      await s.saveCheckpoint(roomName, {
+        at: 2,
+        document: { children: [p('v2')] },
+        version: 2,
+      });
+      const cpCount = (
+        db
+          .query('SELECT COUNT(*) AS cnt FROM room_checkpoints')
+          .all() as Array<{ cnt: number }>
+      )[0]?.cnt;
+      assert(cpCount === 1, `Superseded checkpoints not pruned: ${cpCount}`);
+
+      // Invalid sinceRevision rejects with TypeError
+      let badRevRejected = false;
+      try {
+        await s.loadStepsSince(roomName, Number.NaN);
+      } catch {
+        badRevRejected = true;
+      }
+      assert(badRevRejected, 'loadStepsSince accepted NaN sinceRevision');
       db.close();
     },
   ],

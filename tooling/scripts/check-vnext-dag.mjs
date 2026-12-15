@@ -17,8 +17,13 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, relative, resolve } from 'node:path';
+
+import {
+  findBrowserDomGlobalsInCode,
+  resolveAstParserStrict,
+  resolveEsbuildStrict,
+} from './vnext-esbuild.mjs';
 
 const CWD = process.cwd();
 const pkgPath = resolve(CWD, 'packages/platejs/package.json');
@@ -105,14 +110,11 @@ function stripComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 }
 
-function stripCommentsAndLiterals(source) {
-  return stripComments(source)
-    .replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, '""')
-    .replace(/`(?:\\.|[^`\\])*`/g, (tpl) => {
-      const exprs = [];
-      for (const m of tpl.matchAll(/\$\{([^}]*)\}/g)) exprs.push(m[1]);
-      return exprs.join(';');
-    });
+const astParser = resolveAstParserStrict(CWD);
+if (!astParser) {
+  fail(
+    '[DOM-Free Closure] Could not resolve @babel/parser; refusing to skip AST DOM-global check'
+  );
 }
 
 function extractImports(content) {
@@ -290,22 +292,13 @@ for (const file of vnextFiles) {
     }
   }
 
-  // Layer 0 core, Layer 2 static, and server/edge subpaths must not reference browser DOM globals
-  if (
-    LAYER_0.has(domain) ||
-    LAYER_2_STATIC.has(domain) ||
-    relFile.includes('/server/') ||
-    relFile.includes('/query/') ||
-    relFile.includes('/cloudflare/') ||
-    relFile.includes('/postgres/')
-  ) {
-    const stripped = stripCommentsAndLiterals(content);
-    if (
-      /\b(?:HTMLElement|HTMLDivElement)\b/.test(stripped) ||
-      /\bglobalThis\.(?:window|document)\b/.test(stripped) ||
-      /(?<![.\w$-])(?:window|document)\b(?!\s*\??:)/.test(stripped)
-    ) {
-      fail(`[DOM-Free Closure] ${relFile} references browser DOM globals`);
+  // All headless vNext files (everything outside Layer 1 dom and React files) must be DOM-global free
+  if (astParser && !LAYER_1.has(domain) && !isReactAllowedFile(file, domain)) {
+    const domHits = findBrowserDomGlobalsInCode(astParser, content, file);
+    if (domHits.length > 0) {
+      fail(
+        `[DOM-Free Closure] ${relFile} references browser DOM globals: ${domHits.slice(0, 5).join(', ')}`
+      );
     }
   }
 }
@@ -368,32 +361,7 @@ if (!isFinalLayout) {
 }
 
 // 4. Real esbuild closure proof (MUST resolve esbuild; never silently skip!)
-function resolveEsbuildStrict() {
-  const candidates = [
-    resolve(CWD, 'package.json'),
-    resolve(CWD, 'packages/platejs/package.json'),
-    resolve(CWD, 'packages/plitejs/package.json'),
-    resolve(CWD, 'benchmarks/cross-editor/fixture/package.json'),
-  ];
-  for (const cand of candidates) {
-    if (!existsSync(cand)) continue;
-    const req = createRequire(cand);
-    try {
-      return req('esbuild');
-    } catch {
-      try {
-        const vitestReq = createRequire(req.resolve('vitest/package.json'));
-        const viteReq = createRequire(vitestReq.resolve('vite/package.json'));
-        return req(viteReq.resolve('esbuild'));
-      } catch {
-        // try next
-      }
-    }
-  }
-  return null;
-}
-
-const esbuild = resolveEsbuildStrict();
+const esbuild = resolveEsbuildStrict(CWD);
 if (!esbuild) {
   fail(
     '[Closure] Could not resolve esbuild; refusing to skip DOM/React closure verification'
@@ -443,6 +411,12 @@ if (!esbuild) {
       name: 'sync/postgres',
     },
     {
+      entry: resolve(vnextRoot, 'workspace/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'workspace',
+    },
+    {
       entry: resolve(vnextRoot, 'workspace/query/index.ts'),
       forbidDom: true,
       forbidReact: true,
@@ -455,6 +429,36 @@ if (!esbuild) {
       name: 'workspace/server',
     },
     {
+      entry: resolve(vnextRoot, 'authored/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'authored',
+    },
+    {
+      entry: resolve(vnextRoot, 'lens/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'lens',
+    },
+    {
+      entry: resolve(vnextRoot, 'markdown/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'markdown',
+    },
+    {
+      entry: resolve(vnextRoot, 'docx/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'docx',
+    },
+    {
+      entry: resolve(vnextRoot, 'html/index.ts'),
+      forbidDom: true,
+      forbidReact: true,
+      name: 'html',
+    },
+    {
       entry: resolve(vnextRoot, 'html/server/index.ts'),
       forbidDom: true,
       forbidReact: true,
@@ -463,11 +467,23 @@ if (!esbuild) {
   ];
 
   for (const target of closureTargets) {
-    if (!existsSync(target.entry)) continue;
+    if (!existsSync(target.entry)) {
+      fail(
+        `[Closure] Missing required closure entrypoint "${target.name}" (${relative(CWD, target.entry)})`
+      );
+      continue;
+    }
     const res = await esbuild.build({
       bundle: true,
       entryPoints: [target.entry],
-      external: ['react', 'react-dom'],
+      external: [
+        'react',
+        'react-dom',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'node:*',
+        'bun:*',
+      ],
       format: 'esm',
       metafile: true,
       platform: 'neutral',
@@ -475,16 +491,48 @@ if (!esbuild) {
       write: false,
     });
     const inputs = Object.keys(res.metafile?.inputs ?? {});
+    const metaImports = Object.values(res.metafile?.outputs ?? {}).flatMap(
+      (o) => (o.imports ?? []).map((i) => i.path)
+    );
     const outCode = res.outputFiles[0]?.text ?? '';
+    const leakedReact = metaImports.filter(
+      (p) =>
+        p === 'react' || p.startsWith('react/') || p.startsWith('react-dom')
+    );
     if (
       target.forbidReact &&
-      (inputs.some((i) => i.includes('/react/') || i.includes('react-dom')) ||
-        /from\s*["']react(?:-dom)?["']/.test(outCode))
+      (leakedReact.length > 0 ||
+        inputs.some(
+          (i) => /(?:^|\/)react\//.test(i) || i.includes('react-dom')
+        ) ||
+        /from\s*["']react(?:-dom)?(?:\/[^"']*)?["']/.test(outCode))
     ) {
-      fail(`[Closure] ${target.name} closure pulls in React`);
+      fail(
+        `[Closure] ${target.name} closure pulls in React (${leakedReact.join(', ') || 'bundle'})`
+      );
     }
-    if (target.forbidDom && inputs.some((i) => i.includes('/dom/'))) {
+    const leakedRuntime = metaImports.filter(
+      (p) => p.startsWith('node:') || p.startsWith('bun:')
+    );
+    if (leakedRuntime.length > 0) {
+      fail(
+        `[Closure] ${target.name} closure pulls in non-neutral runtime imports: ${leakedRuntime.join(', ')}`
+      );
+    }
+    if (target.forbidDom && inputs.some((i) => /(?:^|\/)dom\//.test(i))) {
       fail(`[Closure] ${target.name} closure pulls in DOM layer`);
+    }
+    if (target.forbidDom && astParser) {
+      const domHits = findBrowserDomGlobalsInCode(
+        astParser,
+        outCode,
+        `${target.name}.js`
+      );
+      if (domHits.length > 0) {
+        fail(
+          `[Closure] ${target.name} neutral bundle references browser DOM globals: ${domHits.slice(0, 5).join(', ')}`
+        );
+      }
     }
     if (!isFinalLayout && inputs.some((i) => i.includes('packages/plitejs'))) {
       fail(`[Closure] ${target.name} closure pulls in legacy packages/plitejs`);

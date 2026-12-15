@@ -1,6 +1,7 @@
 import {
   createEditor,
   createKit,
+  type ElementNode,
   type PluginHandle,
 } from '../../../packages/platejs/src/vnext/core/index';
 import * as docxMod from '../../../packages/platejs/src/vnext/docx/index';
@@ -24,7 +25,7 @@ const JS_XSS_URL_2 = `${JS_SCHEME}alert(2)`;
 
 export const featureCodecsTests: SuiteCases = [
   [
-    'Markdown codec round-trips headings, marks, links, code blocks and strips XSS URLs',
+    'Markdown codec round-trips headings, marks, inline backtick code, images, links, code blocks and strips XSS URLs',
     () => {
       const doc = {
         children: [
@@ -34,7 +35,14 @@ export const featureCodecsTests: SuiteCases = [
               { text: 'Normal ' },
               { bold: true, text: 'bold' },
               { text: ' ' },
-              { italic: true, text: 'italic' },
+              { code: true, text: 'a`b' },
+              { text: ' ' },
+              {
+                alt: 'Logo',
+                children: [{ text: '' }],
+                type: 'img',
+                url: 'https://platejs.org/logo.png',
+              },
               { text: ' ' },
               {
                 children: [{ text: 'Safe' }],
@@ -68,6 +76,8 @@ export const featureCodecsTests: SuiteCases = [
       assert(
         mdOut.includes('# Heading One') &&
           mdOut.includes('**bold**') &&
+          mdOut.includes('``a`b``') &&
+          mdOut.includes('![Logo](https://platejs.org/logo.png)') &&
           mdOut.includes('https://platejs.org') &&
           mdOut.includes('const x = 42;'),
         `Markdown serialize missing expected constructs: ${mdOut}`
@@ -82,6 +92,25 @@ export const featureCodecsTests: SuiteCases = [
       assert(
         Array.isArray(parsed) && parsed.length >= 3,
         `Markdown deserialize failed: ${JSON.stringify(parsed)}`
+      );
+      const para = parsed[1] as ElementNode;
+      const codeLeaf = para.children.find(
+        (c) => 'code' in c && c.code === true
+      );
+      const imgNode = para.children.find(
+        (c) => 'type' in c && c.type === 'img'
+      );
+      assert(
+        codeLeaf && 'text' in codeLeaf && codeLeaf.text === 'a`b',
+        `Inline code with backtick failed round-trip: ${JSON.stringify(para.children)}`
+      );
+      assert(
+        imgNode &&
+          'url' in imgNode &&
+          imgNode.url === 'https://platejs.org/logo.png' &&
+          'alt' in imgNode &&
+          imgNode.alt === 'Logo',
+        `Markdown image failed round-trip: ${JSON.stringify(para.children)}`
       );
     },
   ],
@@ -127,7 +156,7 @@ export const featureCodecsTests: SuiteCases = [
     },
   ],
   [
-    'DOCX codec emits valid WordprocessingML tables, escapes XML entities, and strips illegal XML control characters',
+    'DOCX codec emits thead/tbody + rowSpan (<w:vMerge>) tables, strips illegal XML chars, and importDocxHtml strips Word conditionals and XSS',
     () => {
       const xml = docxMod.exportDocxXml({
         children: [
@@ -136,10 +165,28 @@ export const featureCodecsTests: SuiteCases = [
             children: [
               {
                 children: [
-                  { children: [p('A1')], type: 'td' },
-                  { children: [p('B1')], type: 'td' },
+                  {
+                    children: [{ children: [p('H1')], colSpan: 2, type: 'th' }],
+                    type: 'tr',
+                  },
                 ],
-                type: 'tr',
+                type: 'thead',
+              },
+              {
+                children: [
+                  {
+                    children: [
+                      { children: [p('Merged')], rowSpan: 2, type: 'td' },
+                      { children: [p('R1C2')], type: 'td' },
+                    ],
+                    type: 'tr',
+                  },
+                  {
+                    children: [{ children: [p('R2C2')], type: 'td' }],
+                    type: 'tr',
+                  },
+                ],
+                type: 'tbody',
               },
             ],
             type: 'table',
@@ -148,18 +195,35 @@ export const featureCodecsTests: SuiteCases = [
       });
       assert(
         xml.includes('<w:tbl>') &&
-          xml.includes('<w:tr>') &&
-          xml.includes('<w:tc>') &&
+          xml.includes('<w:gridSpan w:val="2"/>') &&
+          xml.includes('<w:vMerge w:val="restart"/>') &&
+          xml.includes('<w:vMerge/>') &&
+          xml.includes('H1') &&
+          xml.includes('R2C2') &&
           xml.includes('&lt;tag&gt;') &&
           xml.includes('&amp;') &&
           !xml.includes('\u0000') &&
           !xml.includes('\u0008'),
-        `DOCX XML output invalid: ${xml.slice(0, 300)}`
+        `DOCX XML output invalid: ${xml.slice(0, 500)}`
+      );
+
+      const wordHtml = `<!--[if gte mso 9]><xml><w:WordDocument/></xml><![endif]--><p>From Word</p><script>alert(1)</script><p><a href="${JS_XSS_URL}">Bad</a></p>`;
+      const imported = docxMod.importDocxHtml(wordHtml);
+      const importedText = textOf({ children: imported });
+      assert(
+        imported.length >= 1 &&
+          importedText.includes('From Word') &&
+          !importedText.includes('WordDocument') &&
+          !htmlMod
+            .serializeNodesToHtml(imported)
+            .toLowerCase()
+            .includes(JS_SCHEME),
+        `importDocxHtml failed: ${JSON.stringify(imported)}`
       );
     },
   ],
   [
-    'All 10 feature domains export nominal PluginHandles, compile into one Kit, and execute transactions cleanly',
+    'All 10 feature domains execute real domain commands and APIs end-to-end inside one combined Kit',
     () => {
       const domains = {
         ai: aiMod,
@@ -190,12 +254,187 @@ export const featureCodecsTests: SuiteCases = [
       }
 
       const kit = createKit(allPlugins);
-      const ed = createEditor(kit, { children: [p('Hello 10 domains')] });
-      const committed = ed.tx((tx) => tx.insertText([0, 0], 16, ' ready'));
+      const ed = createEditor(kit, {
+        children: [p('First block'), p('Second block')],
+      });
+
+      // 1. basic: Heading + Bold
+      basicMod.HeadingPlugin.of(ed).do.setHeading([0], 2);
+      const h0 = ed.read.value().children[0] as ElementNode & {
+        level?: number;
+      };
       assert(
-        committed !== null &&
-          textOf(ed.read.value()) === 'Hello 10 domains ready',
-        `Combined 10-domain kit tx failed: "${textOf(ed.read.value())}"`
+        h0.type === 'heading' && h0.level === 2,
+        'basic HeadingPlugin.setHeading failed'
+      );
+      ed.tx((tx) =>
+        tx.setSelection({
+          anchor: { offset: 0, path: [0, 0] },
+          focus: { offset: 5, path: [0, 0] },
+          kind: 'text',
+        })
+      );
+      basicMod.BoldPlugin.of(ed).do.toggle();
+      assert(
+        (ed.read.value().children[0] as ElementNode).children.some(
+          (c) => 'bold' in c && c.bold === true
+        ),
+        'basic BoldPlugin.toggleBold failed'
+      );
+
+      // 2. ai: proposeMarkdown + acceptProposal + exportContextMarkdown
+      aiMod.AIPlugin.of(ed).do.proposeMarkdown({
+        id: 'p1',
+        insertAt: 2,
+        markdown: 'AI generated paragraph',
+      });
+      assert(
+        aiMod.AIPlugin.of(ed).api.getPendingProposal()?.id === 'p1',
+        'ai proposeMarkdown failed'
+      );
+      assert(
+        aiMod.AIPlugin.of(ed).do.acceptProposal(),
+        'ai acceptProposal failed'
+      );
+      assert(
+        aiMod.AIPlugin.of(ed)
+          .api.exportContextMarkdown()
+          .includes('AI generated paragraph'),
+        'ai accepted proposal missing from markdown context'
+      );
+
+      // 3. board: upsertCard + moveCard + listCards
+      boardMod.BoardPlugin.of(ed).do.upsertCard('b1', {
+        height: 100,
+        id: 'c1',
+        label: 'Card 1',
+        width: 200,
+        x: 10,
+        y: 20,
+      });
+      boardMod.BoardPlugin.of(ed).do.moveCard('b1', 'c1', 50, 60);
+      const cards = boardMod.BoardPlugin.of(ed).api.listCards('b1');
+      assert(
+        cards.length === 1 && cards[0].x === 50 && cards[0].y === 60,
+        `board moveCard failed: ${JSON.stringify(cards)}`
+      );
+
+      // 4. comments: addComment + getThread + listThreads
+      commentsMod.CommentsPlugin.of(ed).do.addComment(
+        [1, 0],
+        'thr1',
+        'Looks great'
+      );
+      assert(
+        commentsMod.CommentsPlugin.of(ed).api.getThread('thr1')?.body ===
+          'Looks great' &&
+          commentsMod.CommentsPlugin.of(ed).api.listThreads().length === 1,
+        'comments addComment/getThread failed'
+      );
+
+      // 5. database: upsertRow + getRow + listRows + deleteRow
+      databaseMod.DatabasePlugin.of(ed).do.upsertRow('db1', 'r1', {
+        status: 'done',
+      });
+      assert(
+        databaseMod.DatabasePlugin.of(ed).api.listRows('db1').length === 1,
+        'database upsertRow failed'
+      );
+      databaseMod.DatabasePlugin.of(ed).do.deleteRow('db1', 'r1');
+      assert(
+        databaseMod.DatabasePlugin.of(ed).api.listRows('db1').length === 0,
+        'database deleteRow failed'
+      );
+
+      // 6. dnd: startDrag + dropBlock
+      dndMod.DndPlugin.of(ed).do.startDrag([2]);
+      dndMod.DndPlugin.of(ed).do.dropBlock(1);
+      assert(
+        textOf({ children: [ed.read.value().children[1]] }) ===
+          'AI generated paragraph',
+        `dnd dropBlock did not reorder block: ${textOf(ed.read.value())}`
+      );
+
+      // 7. ink: addStroke + listStrokes + removeStroke
+      inkMod.InkPlugin.of(ed).do.addStroke('canvas1', {
+        color: '#000',
+        id: 'st1',
+        points: [
+          { x: 0, y: 0 },
+          { x: 10, y: 10 },
+        ],
+        width: 2,
+      });
+      assert(
+        inkMod.InkPlugin.of(ed).api.listStrokes('canvas1').length === 1,
+        'ink addStroke failed'
+      );
+      inkMod.InkPlugin.of(ed).do.removeStroke('canvas1', 'st1');
+      assert(
+        inkMod.InkPlugin.of(ed).api.listStrokes('canvas1').length === 0,
+        'ink removeStroke failed'
+      );
+
+      // 8. math: insertEquation + updateEquation
+      mathMod.MathPlugin.of(ed).do.insertEquation(3, 'E=mc^2');
+      mathMod.MathPlugin.of(ed).do.updateEquation([3], 'a^2+b^2=c^2');
+      assert(
+        (ed.read.value().children[3] as ElementNode & { tex?: string }).tex ===
+          'a^2+b^2=c^2',
+        'math insertEquation/updateEquation failed'
+      );
+
+      // 9. table: TableMap + deleteRow
+      const tableIdx = ed.read.value().children.length;
+      ed.tx((tx) =>
+        tx.insertNodes([], tableIdx, [
+          {
+            children: [
+              {
+                children: [
+                  { children: [p('A1')], type: 'td' },
+                  { children: [p('B1')], type: 'td' },
+                ],
+                type: 'tr',
+              },
+              {
+                children: [
+                  { children: [p('A2')], type: 'td' },
+                  { children: [p('B2')], type: 'td' },
+                ],
+                type: 'tr',
+              },
+            ],
+            type: 'table',
+          },
+        ])
+      );
+      const tBefore = ed.read.value().children[tableIdx] as ElementNode;
+      assert(
+        tableMod.TablePlugin.of(ed).api.getMap(tBefore).height === 2,
+        'table TableMap.get failed'
+      );
+      assert(
+        tableMod.TablePlugin.of(ed).do.deleteRow([tableIdx], 1),
+        'table deleteRow failed'
+      );
+      assert(
+        tableMod.TablePlugin.of(ed).api.getMap(
+          ed.read.value().children[tableIdx] as ElementNode
+        ).height === 1,
+        'table deleteRow did not shrink table'
+      );
+
+      // 10. lock: lockPath vetoes edit, unlockPath restores edit
+      lockMod.LockPlugin.of(ed).do.lockPath([1]);
+      assert(
+        ed.tx((tx) => tx.insertText([1, 0], 0, 'X')) === null,
+        'lock lockPath did not veto edit on locked block'
+      );
+      lockMod.LockPlugin.of(ed).do.unlockPath([1]);
+      assert(
+        ed.tx((tx) => tx.insertText([1, 0], 0, 'X')) !== null,
+        'lock unlockPath did not restore editing'
       );
     },
   ],

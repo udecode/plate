@@ -384,6 +384,35 @@ export function getTextAt(
   return node && isTextNode(node) ? node : null;
 }
 
+/** Validates a JSON-like value graph has only safe keys and bounded nesting depth. */
+export function assertSafeValueGraph(
+  value: unknown,
+  maxDepth = 32,
+  label = 'value'
+): void {
+  const walk = (cur: unknown, depth: number): void => {
+    if (depth > maxDepth) {
+      throw new Error(`Invalid ${label}: nesting depth exceeds ${maxDepth}`);
+    }
+    if (cur === null || typeof cur !== 'object') return;
+    if (Array.isArray(cur)) {
+      for (const item of cur) walk(item, depth + 1);
+      return;
+    }
+    const proto = Object.getPrototypeOf(cur) as unknown;
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error(`Invalid ${label}: non-plain object value is forbidden`);
+    }
+    for (const key of Object.keys(cur)) {
+      if (!isSafeObjectKey(key)) {
+        throw new Error(`Forbidden unsafe key "${key}" in ${label}`);
+      }
+      walk((cur as Record<string, unknown>)[key], depth + 1);
+    }
+  };
+  walk(value, 0);
+}
+
 /** Extracts newline-delimited plain text from a list of descendant nodes. */
 export function getPlainText(nodes: readonly Descendant[]): string {
   let out = '';

@@ -1,8 +1,11 @@
 import {
   createEditor,
   createKit,
+  createPortToken,
+  definePlugin,
   type Descendant,
   type DocumentValue,
+  setWorkCounterHook,
 } from '../../../packages/platejs/src/vnext/core/index';
 import { ParagraphPlugin } from '../../../packages/platejs/src/vnext/features/basic/index';
 import {
@@ -75,7 +78,7 @@ export const businessLensTests: SuiteCases = [
     },
   ],
   [
-    'Business structured EditorLens spec supports blocks.select, roots, text.mask across split leaves, and deny-all',
+    'Business structured EditorLens enforces blocks.writable/canInsert/canRemove, stateFields, and overlapping split-leaf text.mask',
     () => {
       const denyAll: EditorLens = defineLens({
         blocks: { readOnly: true, select: () => [] },
@@ -89,14 +92,15 @@ export const businessLensTests: SuiteCases = [
         children: [
           {
             children: [
-              { text: 'token=TOK' },
-              { bold: true, text: 'EN-4242' },
-              { text: ' ok' },
+              { text: 'SEC' },
+              { bold: true, text: 'RET12' },
+              { text: '34 ok' },
             ],
             type: 'paragraph',
           },
           p('restricted block', { classification: 'restricted' }),
         ],
+        meta: { secretMeta: 'hidden' },
         records: {
           notes: { n1: { text: 'private' } },
         },
@@ -116,63 +120,133 @@ export const businessLensTests: SuiteCases = [
         Object.keys(deniedProj.records ?? {}).length === 0,
         'denyAll leaked records'
       );
+      assert(
+        Object.keys(deniedProj.meta ?? {}).length === 0,
+        'stateFields: deny leaked document meta'
+      );
 
-      const businessLens: EditorLens = defineLens({
-        blocks: {
-          select: (blocks: readonly Descendant[]) => {
-            const out: number[] = [];
-            for (let i = 0; i < blocks.length; i += 1) {
-              if (
-                (blocks[i] as { classification?: string }).classification !==
-                'restricted'
-              ) {
-                out.push(i);
-              }
-            }
-            return out;
-          },
-        },
-        name: 'business-redacted',
-        roots: {
-          allow: (root) => root === 'main' || root === 'publicRoot',
-          allowCreate: false,
-          allowDelete: false,
-        },
-        scopeTags: ['tenant:acme'],
+      // Overlapping/contained masks [0,10] and [2,5] on 'SECRET1234' MUST NOT leak 'T1234'
+      const overlapMaskLens: EditorLens = defineLens({
+        name: 'overlap-mask',
         text: {
-          mask: (text) => {
-            const hits: Array<{
-              end: number;
-              replacement: string;
-              start: number;
-            }> = [];
-            const re = /TOKEN-\d{4}/g;
-            let match: RegExpExecArray | null;
-            while ((match = re.exec(text)) !== null) {
-              hits.push({
-                end: match.index + match[0].length,
-                replacement: '[MASK]',
-                start: match.index,
-              });
-            }
-            return hits;
-          },
+          mask: () => [
+            { end: 10, replacement: '[X]', start: 0 },
+            { end: 5, replacement: '[Y]', start: 2 },
+          ],
         },
       });
+      const overlapProj = overlapMaskLens.projectValue({
+        children: [p('SECRET1234'), base.children[0]],
+      });
+      assert(
+        textOf(overlapProj) === '[X]\n[X] ok',
+        `Overlapping/contained text.mask leaked raw suffix: "${textOf(overlapProj)}"`
+      );
 
-      const proj = businessLens.projectValue(base);
+      // Scoped writer lens invokes writable/canInsert/canRemove and enforces stateFields: 'deny'
+      let writableCalls = 0;
+      let canInsertCalls = 0;
+      let canRemoveCalls = 0;
+      const scopedWriter: EditorLens = defineLens({
+        blocks: {
+          canInsert: (node) => {
+            canInsertCalls += 1;
+            return (node as { forbidden?: boolean }).forbidden !== true;
+          },
+          canRemove: (block) => {
+            canRemoveCalls += 1;
+            return (block as { pinned?: boolean }).pinned !== true;
+          },
+          select: (blocks: readonly Descendant[]) =>
+            blocks.map((_, idx) => idx),
+          writable: (block) => {
+            writableCalls += 1;
+            return (block as { locked?: boolean }).locked !== true;
+          },
+        },
+        name: 'scoped-writer',
+        stateFields: 'deny',
+      });
+
+      const ed = createEditor(
+        createKit([ParagraphPlugin, scopedWriter.plugin]),
+        {
+          children: [
+            p('editable'),
+            p('locked', { locked: true, pinned: true }),
+          ],
+        }
+      );
+
+      const okEdit = ed.tx((tx) => tx.insertText([0, 0], 8, '!'));
       assert(
-        proj.children.length === 1,
-        'blocks.select leaked restricted block'
+        okEdit !== null && writableCalls === 1,
+        `Scoped writer blocked writable block (calls=${writableCalls})`
+      );
+      const blockedLocked = ed.tx((tx) => tx.insertText([1, 0], 6, '!'));
+      assert(
+        blockedLocked === null && writableCalls === 2,
+        'Scoped writer allowed editing locked block'
+      );
+      const blockedInsert = ed.tx((tx) =>
+        tx.insertNodes([], 0, [p('bad', { forbidden: true })])
       );
       assert(
-        textOf(proj) === 'token=[MASK] ok',
-        `text.mask failed across split leaves: "${textOf(proj)}"`
+        blockedInsert === null && canInsertCalls === 1,
+        'canInsert guard was not enforced'
+      );
+      const blockedRemove = ed.tx((tx) => tx.removeNodes([], 1, 1));
+      assert(
+        blockedRemove === null && canRemoveCalls === 1,
+        'canRemove guard was not enforced'
+      );
+      const blockedMeta = ed.tx((tx) => tx.setMeta({ leaked: true }));
+      assert(blockedMeta === null, 'stateFields: deny allowed setMeta write');
+    },
+  ],
+  [
+    'composeLenses preserves named root context in blocks.select and preserves inner write confinement',
+    () => {
+      const rootAware = defineLens({
+        blocks: {
+          select: (blocks, ctx) =>
+            ctx.root === 'footer' ? [] : blocks.map((_, idx) => idx),
+        },
+        name: 'hide-footer-blocks',
+      });
+      const noop = defineLens({ name: 'noop' });
+      const composed = composeLenses('root-aware-composed', [rootAware, noop]);
+
+      const proj = composed.projectValue({
+        children: [p('main visible')],
+        roots: {
+          footer: [p('footer hidden')],
+          header: [p('header visible')],
+        },
+      });
+      assert(
+        proj.children.length === 1 &&
+          proj.roots?.header?.length === 1 &&
+          proj.roots?.footer?.length === 0,
+        `composeLenses dropped root context for blocks.select: ${JSON.stringify(proj.roots)}`
+      );
+
+      // Composing a block-filtering lens with a noop lens MUST keep inner write confinement
+      const filterOnly = defineLens({
+        blocks: (b) => (b as { hidden?: boolean }).hidden !== true,
+        name: 'filter-only',
+      });
+      const composedFilter = composeLenses('filter-plus-noop', [
+        filterOnly,
+        noop,
+      ]);
+      const ed = createEditor(
+        createKit([ParagraphPlugin, composedFilter.plugin]),
+        { children: [p('visible'), p('hidden', { hidden: true })] }
       );
       assert(
-        proj.roots?.publicRoot?.length === 1 &&
-          proj.roots?.footer === undefined,
-        `Root allowlist leaked footer: ${JSON.stringify(proj.roots)}`
+        ed.tx((tx) => tx.insertText([0, 0], 0, 'X')) === null,
+        'composeLenses bypassed inner block-filter write confinement'
       );
     },
   ],
@@ -241,9 +315,22 @@ export const businessLensTests: SuiteCases = [
     },
   ],
   [
-    'SyncServerRoom enforces SyncGrant, SyncAdmitContext hooks, expiry, and scoped SyncLensContext snapshots',
+    'SyncServerRoom enforces declarative server lens write confinement, blocks actor spoofing & read-only dedup oracle, and supplies SyncAdmitContext',
     () => {
       const calls: SyncAdmitContext[] = [];
+      const declarativeWriterLens = defineLens({
+        name: 'declarative-writer',
+        records: {
+          defaultAccess: 'deny',
+          sets: [defineRecordLens('comments', { readOnly: true })],
+        },
+        roots: {
+          allow: (r) => r === 'main',
+          allowCreate: false,
+          allowDelete: false,
+        },
+      });
+
       const room = new SyncServerRoom(
         {
           children: [p('public'), p('secret', { restricted: true })],
@@ -251,6 +338,12 @@ export const businessLensTests: SuiteCases = [
         {
           admit: (ctx): SyncAdmitDecision => {
             calls.push(ctx);
+            assert(
+              typeof ctx.principal === 'string' &&
+                typeof ctx.room === 'string' &&
+                ctx.after !== undefined,
+              'SyncAdmitContext missing required principal/room/after'
+            );
             if (ctx.grant?.access === 'read') {
               return { allow: false, code: 'E_RO', reason: 'read-only-grant' };
             }
@@ -275,13 +368,14 @@ export const businessLensTests: SuiteCases = [
                   name: 'reader-lens',
                   readOnly: true,
                 })
-              : null,
+              : declarativeWriterLens,
           room: 'tenant:t1:doc:d1',
         }
       );
 
       const viewerGrant: SyncGrant = { access: 'read', actor: 'viewer' };
-      const editorGrant: SyncGrant = { access: 'edit', actor: 'editor' };
+      const aliceGrant: SyncGrant = { access: 'edit', actor: 'alice' };
+      const bobGrant: SyncGrant = { access: 'edit', actor: 'bob' };
       const expiredGrant: SyncGrant = {
         access: 'edit',
         actor: 'expired',
@@ -295,15 +389,15 @@ export const businessLensTests: SuiteCases = [
         `Scoped snapshot leaked restricted block: ${JSON.stringify(viewerSnap.value)}`
       );
 
-      const baseEnv = {
-        actorId: 'viewer',
+      const aliceEnv = {
+        actorId: 'alice',
         baseRevision: 0,
         clientSeq: 1,
         steps: [
           {
-            insert: 'X',
+            insert: '!',
             kind: 'spliceText' as const,
-            offset: 0,
+            offset: 6,
             path: [0, 0],
             removed: '',
           },
@@ -312,7 +406,34 @@ export const businessLensTests: SuiteCases = [
         version: 4 as const,
       };
 
-      const deniedRead = room.admit(baseEnv, { grant: viewerGrant });
+      // Alice commits revision 1 legitimately
+      const ok = room.admit(aliceEnv, { grant: aliceGrant });
+      assert(ok.accepted && ok.revision === 1, 'Alice edit failed');
+
+      // Read-only peer 'eve' MUST NOT harvest alice's committed steps via dedup oracle
+      const dedupHarvest = room.admit(aliceEnv, {
+        grant: { access: 'read', actor: 'eve' },
+      });
+      assert(
+        !dedupHarvest.accepted && dedupHarvest.committed === undefined,
+        `Read-only peer harvested committed steps via dedup oracle: ${JSON.stringify(dedupHarvest)}`
+      );
+
+      // Editor 'bob' MUST NOT spoof actorId: 'alice'
+      const spoofed = room.admit(
+        { ...aliceEnv, baseRevision: 1, clientSeq: 2 },
+        { grant: bobGrant }
+      );
+      assert(
+        !spoofed.accepted && spoofed.reason === 'actor-mismatch',
+        `Actor spoofing was not rejected: ${JSON.stringify(spoofed)}`
+      );
+
+      // Read-only grant denied with custom code
+      const deniedRead = room.admit(
+        { ...aliceEnv, actorId: 'viewer', baseRevision: 1, clientSeq: 1 },
+        { grant: viewerGrant }
+      );
       assert(
         !deniedRead.accepted &&
           deniedRead.reason === 'read-only-grant' &&
@@ -320,8 +441,9 @@ export const businessLensTests: SuiteCases = [
         `Read grant not rejected cleanly: ${JSON.stringify(deniedRead)}`
       );
 
+      // Expired grant denied
       const deniedExpired = room.admit(
-        { ...baseEnv, actorId: 'expired' },
+        { ...aliceEnv, actorId: 'expired', baseRevision: 1, clientSeq: 1 },
         { grant: expiredGrant, now: 200 }
       );
       assert(
@@ -329,35 +451,55 @@ export const businessLensTests: SuiteCases = [
         `Expired grant not rejected: ${JSON.stringify(deniedExpired)}`
       );
 
-      const deniedPolicy = room.admit(
+      // Declarative non-readOnly server lens MUST reject denied recordOp and rootOp:create
+      const deniedRec = room.admit(
         {
-          ...baseEnv,
-          actorId: 'editor',
+          actorId: 'alice',
+          baseRevision: 1,
+          clientSeq: 2,
           steps: [
             {
-              insert: 'FORBIDDEN',
-              kind: 'spliceText' as const,
-              offset: 0,
-              path: [0, 0],
-              removed: '',
+              collection: 'audit',
+              id: 'a1',
+              kind: 'recordOp',
+              next: { forged: true },
+              prev: undefined,
             },
           ],
+          timestamp: 2,
+          version: 4,
         },
-        { grant: editorGrant }
+        { grant: aliceGrant }
       );
       assert(
-        !deniedPolicy.accepted && deniedPolicy.retryAfterMs === 500,
-        `Policy hook rejection metadata lost: ${JSON.stringify(deniedPolicy)}`
+        !deniedRec.accepted && deniedRec.reason?.includes('lens-record-denied'),
+        `Declarative server lens allowed denied recordOp: ${JSON.stringify(deniedRec)}`
       );
 
-      const ok = room.admit(
-        { ...baseEnv, actorId: 'editor' },
-        { grant: editorGrant }
+      const deniedRootCreate = room.admit(
+        {
+          actorId: 'alice',
+          baseRevision: 1,
+          clientSeq: 3,
+          steps: [
+            {
+              kind: 'rootOp',
+              next: [p('rogue')],
+              op: 'create',
+              root: 'rogue',
+            },
+          ],
+          timestamp: 3,
+          version: 4,
+        },
+        { grant: aliceGrant }
       );
       assert(
-        ok.accepted && ok.revision === 1 && calls.length === 3,
-        `Edit grant admission failed: ${JSON.stringify(ok)}`
+        !deniedRootCreate.accepted &&
+          deniedRootCreate.reason?.includes('lens-root-create-denied'),
+        `Declarative server lens allowed rootOp:create: ${JSON.stringify(deniedRootCreate)}`
       );
+      assert(calls.length >= 3, 'Admit hook did not fire as expected');
     },
   ],
   [
@@ -393,6 +535,244 @@ export const businessLensTests: SuiteCases = [
           cLabel !== undefined &&
           lattice.equals(cLabel, lattice.top),
         'Cycle must escalate fail-closed to lattice.top'
+      );
+    },
+  ],
+  [
+    'Third-eye security regressions: cross-root moveNode, record where/fields hijack, inline/mark/$& masking, async admit, seenByActor bound, and core port/anchor/nodeKey invariants',
+    async () => {
+      // Cross-root moveNode exfiltration blocked for BOTH object and function roots
+      for (const rootsPolicy of [
+        { allow: (r: string) => r === 'public' },
+        (r: string) => r === 'public',
+      ]) {
+        const rootLens = defineLens({ name: 'root-guard', roots: rootsPolicy });
+        const ed = createEditor(createKit([ParagraphPlugin, rootLens.plugin]), {
+          children: [p('main')],
+          roots: { public: [p('pub')], secret: [p('TOP_SECRET')] },
+        });
+        const moved = ed.tx((tx) => tx.moveNode([0], [1], 'secret', 'public'));
+        assert(moved === null, 'Cross-root moveNode exfiltrated secret root');
+      }
+
+      // Writable record lens enforces where on EXISTING record and fails closed on defaultAccess
+      const writableRecLens = defineLens({
+        name: 'alice-comments',
+        records: {
+          sets: [
+            defineRecordLens('comments', {
+              fields: ['owner', 'body'],
+              where: (r) => (r as { owner?: string } | null)?.owner === 'alice',
+            }),
+          ],
+        },
+      });
+      const recEd = createEditor(
+        createKit([ParagraphPlugin, writableRecLens.plugin]),
+        {
+          children: [p('doc')],
+          records: {
+            comments: { bob: { body: 'private', owner: 'bob' } },
+            secret: { s1: { x: 1 } },
+          },
+        }
+      );
+      assert(
+        recEd.read.value().records?.secret === undefined,
+        'Unlisted record collection leaked when defaultAccess omitted'
+      );
+      assert(
+        recEd.tx((tx) =>
+          tx.setRecord('comments', 'bob', { body: 'pwn', owner: 'alice' })
+        ) === null,
+        'Record where bypass allowed hijacking bob record'
+      );
+      assert(
+        recEd.tx((tx) =>
+          tx.setRecord('comments', 'alice-new', {
+            body: 'ok',
+            extra: 'blocked',
+            owner: 'alice',
+          })
+        ) === null,
+        'Record fields allowlist failed to block extra field on write'
+      );
+
+      // text.mask-only lens blocks writes; sensitivity lens resists $&, mark prop leak, and inline element split
+      const maskOnly = defineLens({
+        name: 'mask-only',
+        text: { mask: () => [{ end: 3, replacement: 'X', start: 0 }] },
+      });
+      const maskEd = createEditor(
+        createKit([ParagraphPlugin, maskOnly.plugin]),
+        {
+          children: [p('abc')],
+        }
+      );
+      assert(
+        maskEd.tx((tx) => tx.insertText([0, 0], 0, 'Z')) === null,
+        'text.mask-only lens allowed direct write'
+      );
+
+      const sens = createSensitivityLens({
+        name: 'sens-hardened',
+        pattern: /SECRET-\d{2}/,
+        replacement: '$&',
+      });
+      const sensProj = sens.projectValue({
+        children: [
+          {
+            children: [
+              { text: 'SEC', tip: 'SECRET-99' },
+              {
+                children: [{ text: 'RET-12' }],
+                type: 'a',
+                url: 'https://x.test',
+              },
+            ],
+            type: 'paragraph',
+          },
+        ],
+      });
+      const firstLeaf = (
+        sensProj.children[0] as { children: Array<Record<string, unknown>> }
+      ).children[0];
+      assert(
+        textOf(sensProj) === '$&' && firstLeaf.tip === '$&',
+        `Sensitivity lens leaked via $&, inline boundary, or mark prop: text="${textOf(sensProj)}", tip="${String(firstLeaf.tip)}"`
+      );
+
+      // SyncServerRoom: getSnapshot fail-closed, suggest write block, wrong-room edit block, entryMeta, admitAsync, bounded seenByActor
+      const asyncRoom = new SyncServerRoom(
+        { children: [p('secret')] },
+        {
+          admit: async (ctx) => {
+            await Promise.resolve();
+            return { allow: true, entryMeta: { auditedBy: ctx.principal } };
+          },
+          lens: () =>
+            defineLens({
+              blocks: () => true,
+              name: 'scoped',
+            }),
+          maxLogSize: 2,
+          room: 'room-A',
+        }
+      );
+      assert(
+        asyncRoom.getSnapshot().value.children.length === 0 &&
+          asyncRoom.getSnapshot({
+            grant: {
+              access: 'read',
+              actor: 'eve',
+              expiresAt: 1,
+              room: 'room-B',
+            },
+            now: 999,
+          }).value.children.length === 0,
+        'getSnapshot failed open on missing/expired/wrong-room grant'
+      );
+      const baseEnv = {
+        actorId: 'alice',
+        baseRevision: 0,
+        clientSeq: 1,
+        steps: [
+          {
+            insert: '!',
+            kind: 'spliceText' as const,
+            offset: 6,
+            path: [0, 0],
+            removed: '',
+          },
+        ],
+        timestamp: 1,
+        version: 4 as const,
+      };
+      assert(
+        !asyncRoom.admit(baseEnv, {
+          grant: { access: 'edit', actor: 'alice', room: 'room-B' },
+        }).accepted,
+        'Wrong-room edit grant was accepted'
+      );
+      assert(
+        !asyncRoom.admit(baseEnv, {
+          grant: { access: 'suggest', actor: 'alice', room: 'room-A' },
+        }).accepted,
+        'Suggest grant allowed direct spliceText'
+      );
+      assert(
+        asyncRoom.admit(baseEnv, {
+          grant: { access: 'edit', actor: 'alice', room: 'room-A' },
+        }).reason === 'async-admit-requires-admitAsync',
+        'Sync admit did not detect Promise-returning admit hook'
+      );
+      const asyncOk = await asyncRoom.admitAsync(baseEnv, {
+        grant: { access: 'edit', actor: 'alice', room: 'room-A' },
+        lens: null,
+      });
+      assert(
+        asyncOk.accepted && asyncOk.committed?.entryMeta?.auditedBy === 'alice',
+        `admitAsync failed or dropped entryMeta: ${JSON.stringify(asyncOk)}`
+      );
+
+      // Core regressions: port overwrite forbidden, workCounter out-of-order dispose, preserveProjectedNodeKeys
+      const tok = createPortToken<{ readonly ok: boolean }>('test.port');
+      let overwriteBlocked = false;
+      const p1 = definePlugin({
+        capabilities: [
+          {
+            createSessionState: (host) => {
+              host.registerPort(tok, { ok: true });
+              try {
+                host.registerPort(tok, { ok: false });
+              } catch {
+                overwriteBlocked = true;
+              }
+              return { state: {} };
+            },
+            hookMask: 0,
+            id: Symbol('p1'),
+            priority: 1,
+          },
+        ],
+        key: 'port-test',
+      });
+      createEditor(createKit([ParagraphPlugin, p1]), { children: [p('hi')] });
+      assert(overwriteBlocked, 'registerPort allowed silent overwrite');
+
+      const seenHooks: string[] = [];
+      const dA = setWorkCounterHook(() => seenHooks.push('A'));
+      const dB = setWorkCounterHook(() => seenHooks.push('B'));
+      const dC = setWorkCounterHook(() => seenHooks.push('C'));
+      dB();
+      dC();
+      const workEd = createEditor(createKit([ParagraphPlugin]), {
+        children: [p('work')],
+      });
+      workEd.tx((tx) => tx.insertText([0, 0], 4, '!'));
+      dA();
+      assert(
+        seenHooks.every((h) => h === 'A'),
+        `Out-of-order setWorkCounterHook disposal resurrected B: ${JSON.stringify(seenHooks)}`
+      );
+
+      const hideFirst = defineLens({
+        blocks: (_) => true,
+        name: 'hide-0',
+        projectNodes: (nodes) => nodes.slice(1),
+      });
+      const nkEd = createEditor(
+        createKit([ParagraphPlugin, hideFirst.plugin]),
+        {
+          children: [p('hidden'), p('visible')],
+        }
+      );
+      const rawVal = nkEd.getSession().value();
+      const projVal = nkEd.read.value();
+      assert(
+        nkEd.read.key(projVal.children[0]) !==
+          nkEd.read.key(rawVal.children[0]),
+        'preserveProjectedNodeKeys copied hidden block 0 NodeKey onto block 1'
       );
     },
   ],

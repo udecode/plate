@@ -1,7 +1,11 @@
 import { existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
+import {
+  findBrowserDomGlobalsInCode,
+  resolveAstParserStrict,
+  resolveEsbuildStrict,
+} from '../vnext-esbuild.mjs';
 import { assert, type SuiteCases } from './helpers';
 
 const CWD = process.cwd();
@@ -29,43 +33,29 @@ const SERVER_EDGE_ENTRYPOINTS = [
   'html/index.ts',
 ] as const;
 
-function resolveEsbuildStrict(): typeof import('esbuild') {
-  const candidates = [
-    resolve(CWD, 'package.json'),
-    resolve(CWD, 'packages/platejs/package.json'),
-    resolve(CWD, 'packages/plitejs/package.json'),
-    resolve(CWD, 'benchmarks/cross-editor/fixture/package.json'),
-  ];
-  for (const cand of candidates) {
-    if (!existsSync(cand)) continue;
-    const req = createRequire(cand);
-    try {
-      return req('esbuild') as typeof import('esbuild');
-    } catch {
-      try {
-        const vitestReq = createRequire(req.resolve('vitest/package.json'));
-        const viteReq = createRequire(vitestReq.resolve('vite/package.json'));
-        return req(viteReq.resolve('esbuild')) as typeof import('esbuild');
-      } catch {
-        // try next candidate
-      }
-    }
-  }
-  throw new Error('Could not resolve esbuild for neutral closure verification');
-}
-
 export const serverEdgeHermesPurityTests: SuiteCases = [
   [
-    'All 13 server/edge entrypoints bundle cleanly under esbuild platform: neutral with zero React, DOM, or plitejs leaks',
+    'All 13 server/edge entrypoints bundle cleanly under esbuild platform: neutral with zero React, DOM, node/bun, or plitejs leaks',
     async () => {
-      const esbuild = resolveEsbuildStrict();
+      const esbuild = resolveEsbuildStrict(CWD);
+      const astParser = resolveAstParserStrict(CWD);
+      assert(esbuild !== null, 'Could not resolve esbuild');
+      assert(astParser !== null, 'Could not resolve @babel/parser');
+
       for (const rel of SERVER_EDGE_ENTRYPOINTS) {
         const abs = resolve(vnextBase, rel);
         assert(existsSync(abs), `Missing server/edge entrypoint: ${rel}`);
         const res = await esbuild.build({
           bundle: true,
           entryPoints: [abs],
-          external: ['react', 'react-dom', 'node:*', 'bun:*'],
+          external: [
+            'react',
+            'react-dom',
+            'react/jsx-runtime',
+            'react/jsx-dev-runtime',
+            'node:*',
+            'bun:*',
+          ],
           format: 'esm',
           metafile: true,
           platform: 'neutral',
@@ -84,11 +74,18 @@ export const serverEdgeHermesPurityTests: SuiteCases = [
           leakedReact.length === 0,
           `${rel} leaked React imports: ${leakedReact.join(', ')}`
         );
+        const leakedRuntime = imports.filter(
+          (p) => p.startsWith('node:') || p.startsWith('bun:')
+        );
+        assert(
+          leakedRuntime.length === 0,
+          `${rel} leaked non-neutral runtime imports: ${leakedRuntime.join(', ')}`
+        );
         assert(
           !inputs.some(
-            (i) => i.includes('/vnext/dom/') || i.includes('/vnext/react/')
+            (i) => /(?:^|\/)dom\//.test(i) || /(?:^|\/)react\//.test(i)
           ),
-          `${rel} pulled in browser/react layer files: ${inputs.filter((i) => i.includes('/dom/') || i.includes('/react/')).join(', ')}`
+          `${rel} pulled in browser/react layer files: ${inputs.filter((i) => /(?:^|\/)(?:dom|react)\//.test(i)).join(', ')}`
         );
         if (!isFinalLayout) {
           assert(
@@ -97,13 +94,36 @@ export const serverEdgeHermesPurityTests: SuiteCases = [
           );
         }
         const code = res.outputFiles[0]?.text ?? '';
+        const domHits = findBrowserDomGlobalsInCode(
+          astParser,
+          code,
+          `${rel}.js`
+        );
         assert(
-          !/\bdocument\.createElement\b|\bwindow\.addEventListener\b|\bHTMLElement\b/.test(
-            code
-          ),
-          `${rel} contains unconditional browser DOM references in neutral bundle`
+          domHits.length === 0,
+          `${rel} contains browser DOM references in neutral bundle: ${domHits.slice(0, 5).join(', ')}`
         );
       }
+
+      // Sanity check the AST scanner itself catches evasion patterns
+      const tplProbe = [
+        'const re = /[&<>"\']/;',
+        'const a = globalThis?.window;',
+        'const b = true ? document : null;',
+        'const { document: d } = globalThis;',
+        'const c = globalThis["document"];',
+        ['const t = `$', '{fn({ a: 1 }, window)}`;'].join(''),
+        'const _x: HTMLElement = null as any;',
+      ].join(' ');
+      const probeHits = findBrowserDomGlobalsInCode(
+        astParser,
+        tplProbe,
+        'probe.ts'
+      );
+      assert(
+        probeHits.length >= 6,
+        `AST DOM scanner missed evasion probes: ${JSON.stringify(probeHits)}`
+      );
     },
   ],
   [
