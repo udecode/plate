@@ -222,6 +222,9 @@ const pushSection = (
   sections.push(section);
 };
 
+const structuralUnitsEqual = (left: FlatUnit, right: FlatUnit): boolean =>
+  left.kind !== 'char' && unitsEqual(left, right);
+
 const emitGap = (
   sections: RootChangeSectionJson[],
   beforeUnits: readonly FlatUnit[],
@@ -242,7 +245,7 @@ const emitGap = (
     while (
       bEnd > bStart &&
       aEnd > aStart &&
-      unitsEqual(beforeUnits[bEnd - 1], afterUnits[aEnd - 1])
+      structuralUnitsEqual(beforeUnits[bEnd - 1], afterUnits[aEnd - 1])
     ) {
       bEnd -= 1;
       aEnd -= 1;
@@ -251,7 +254,7 @@ const emitGap = (
     while (
       bStart < bEnd &&
       aStart < aEnd &&
-      unitsEqual(beforeUnits[bStart], afterUnits[aStart])
+      structuralUnitsEqual(beforeUnits[bStart], afterUnits[aStart])
     ) {
       pushSection(sections, { length: 1 });
       bStart += 1;
@@ -261,7 +264,7 @@ const emitGap = (
     while (
       bStart < bEnd &&
       aStart < aEnd &&
-      unitsEqual(beforeUnits[bStart], afterUnits[aStart])
+      structuralUnitsEqual(beforeUnits[bStart], afterUnits[aStart])
     ) {
       pushSection(sections, { length: 1 });
       bStart += 1;
@@ -270,7 +273,7 @@ const emitGap = (
     while (
       bEnd > bStart &&
       aEnd > aStart &&
-      unitsEqual(beforeUnits[bEnd - 1], afterUnits[aEnd - 1])
+      structuralUnitsEqual(beforeUnits[bEnd - 1], afterUnits[aEnd - 1])
     ) {
       bEnd -= 1;
       aEnd -= 1;

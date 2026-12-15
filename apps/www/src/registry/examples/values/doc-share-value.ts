@@ -1,4 +1,10 @@
-import type { Value } from 'platejs';
+import {
+  BaseHeadingPlugin,
+  BaseParagraphPlugin,
+  createEditor,
+  type Value,
+} from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
 import {
   type DocCommentTaskRecord,
   type DocMemberRecord,
@@ -62,6 +68,58 @@ export const SPEC_VALUE: Value = [
   h2('Open questions'),
   p('Do EU customers need residency enforced before export is enabled?'),
 ];
+
+/**
+ * The live spec with Priya's pending suggestions. Fixed change IDs render the
+ * same on the server and the client.
+ */
+export function createLiveSpecValue() {
+  const fixture = createEditor({
+    initialValue: SPEC_VALUE,
+    plugins: [BaseParagraphPlugin, BaseHeadingPlugin, AuthoredPlugin],
+    userId: 'priya',
+  });
+  const at = (block: number, offset: number) => ({ offset, path: [block, 0] });
+  fixture.update((tx) => {
+    tx.history.skip();
+    tx.authored.propose({
+      changeId: 'retention-180',
+      data: { reason: 'Align retention with DPA §4.2' },
+    });
+    tx.text.insert('180', { at: at(6, 30) });
+    tx.text.delete({ at: { anchor: at(6, 28), focus: at(6, 30) } });
+  });
+  fixture.update((tx) => {
+    tx.history.skip();
+    tx.authored.propose({
+      changeId: 'export-scope',
+      data: { reason: 'Name the export EU counsel asked about' },
+    });
+    tx.text.insert('nightly S3 ', { at: at(11, 47) });
+  });
+
+  return fixture.read.value();
+}
+
+/** The spec passage each task's comment thread is anchored to, by `threadId`. */
+export const TASK_ANCHORS: Readonly<Record<string, string>> = {
+  'thread-pentest': 'Two medium findings are still open',
+  'thread-retention': 'Audit logs are retained',
+};
+
+/** Reviewer comment note shown on each anchored task card, by `threadId`. */
+export const TASK_THREAD_NOTES: Readonly<
+  Record<string, { author: string; text: string }>
+> = {
+  'thread-pentest': {
+    author: 'Jonah Reyes',
+    text: 'Ironclad sent the final PDF; attaching before GA.',
+  },
+  'thread-retention': {
+    author: 'Priya Nair',
+    text: 'DPA §4.2 commits 180 days — proposed inline.',
+  },
+};
 
 export const REDLINE_VALUE: Value = [
   TITLE,

@@ -1,7 +1,12 @@
 'use client';
 
 import { cn } from 'cn';
-import { RotateCcwIcon, TriangleAlertIcon } from 'lucide-react';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  RotateCcwIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import {
   createEditorView,
   type Decoration,
@@ -78,6 +83,8 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-editor-delete/22',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-foreground',
   '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]+[data-editor-node=text][data-editor-authored-kind~=insert]]:ml-1',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]+[data-editor-node=text][data-editor-authored-kind~=delete]]:ml-1',
   '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:underline',
   '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-dotted',
   '[&_[data-editor-node=text][data-editor-authored-kind~=format]]:decoration-editor-insert',
@@ -2891,16 +2898,16 @@ const measureHunkOverlayRects = (
           bottom = isCodeFrame
             ? Math.min(frameBottom - 2, bottom + 2)
             : bottom + 2;
-        } else {
+        } else if (isCodeFrame) {
           left = Math.max(minLeft, contentLeft - 12);
-          right = Math.min(maxRight, contentRight + (isCodeFrame ? 6 : 3));
-
-          const padY = isCodeFrame ? 3 : 4;
-
-          top = isCodeFrame ? Math.max(frameTop + 2, top - padY) : top - padY;
-          bottom = isCodeFrame
-            ? Math.min(frameBottom - 2, bottom + padY)
-            : bottom + padY;
+          right = Math.min(maxRight, contentRight + 6);
+          top = Math.max(frameTop + 2, top - 3);
+          bottom = Math.min(frameBottom - 2, bottom + 3);
+        } else {
+          left = Math.max(minLeft + 4, contentLeft - 10);
+          right = Math.min(maxRight - 4, contentRight + 6);
+          top = frameTop - 3;
+          bottom = frameBottom + 3;
         }
       }
     } else if (
@@ -2909,8 +2916,8 @@ const measureHunkOverlayRects = (
       block &&
       groupElements.includes(block)
     ) {
-      left = Math.max(clipLeft, frameRect.left - originLeft - 12);
-      right = Math.min(clipRight, frameRect.right - originLeft + 3);
+      left = Math.max(clipLeft + 4, frameRect.left - originLeft - 10);
+      right = Math.min(clipRight - 4, frameRect.right - originLeft + 6);
       top = frameRect.top - originTop;
       bottom = frameRect.bottom - originTop;
     } else {
@@ -2941,10 +2948,10 @@ function ActiveHunkOutlines({
       key={index}
       aria-hidden="true"
       className={cn(
-        'pointer-events-none absolute ring-1',
+        'pointer-events-none absolute',
         rect.inline
-          ? 'rounded-sm ring-ring/55'
-          : "rounded-md ring-ring/40 before:absolute before:inset-y-1.5 before:start-1 before:w-0.5 before:rounded-full before:bg-foreground/55 before:content-['']"
+          ? 'rounded-sm ring-1 ring-ring/55'
+          : "rounded-md bg-foreground/[0.03] before:absolute before:inset-y-1 before:start-0 before:w-0.5 before:rounded-full before:bg-foreground/60 before:content-['']"
       )}
       data-diff-active-outline="true"
       data-diff-active-outline-mode={rect.inline ? 'inline' : 'block'}
@@ -4203,10 +4210,7 @@ export function DocumentDiff({
           <div className="flex flex-wrap items-center gap-2">
             <div
               aria-label="Diff view mode"
-              className={cn(
-                'inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5',
-                isFrameless && 'h-7'
-              )}
+              className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted p-0.5"
               data-slot="document-diff-view-toggle"
               role="group"
             >
@@ -4214,10 +4218,7 @@ export function DocumentDiff({
                 <button
                   key={mode}
                   aria-pressed={diffView === mode}
-                  className={cn(
-                    'inline-flex shrink-0 items-center rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs',
-                    isFrameless ? 'h-6' : 'h-6.5'
-                  )}
+                  className="inline-flex h-6 shrink-0 items-center rounded-sm px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs"
                   data-state={diffView === mode ? 'on' : 'off'}
                   onClick={() => changeView(mode)}
                   type="button"
@@ -4231,7 +4232,7 @@ export function DocumentDiff({
               foldRuns.length > 0 && (
                 <Button
                   aria-pressed={collapsed}
-                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
+                  className="h-7 px-2 text-xs"
                   data-slot="document-diff-collapse-toggle"
                   data-state={collapsed ? 'on' : 'off'}
                   onClick={() => changeCollapsed(!collapsed)}
@@ -4243,27 +4244,31 @@ export function DocumentDiff({
                 </Button>
               )}
             {hunks && (
-              <div className="flex items-center gap-1">
+              <div className="inline-flex h-7 items-center rounded-md border bg-background">
                 <Button
                   aria-label="Previous inline change"
-                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
+                  className="size-7 rounded-none rounded-s-md border-0 p-0"
                   onClick={() => navigateHunk(-1)}
-                  size="sm"
-                  variant="outline"
+                  size="icon-xs"
+                  title="Previous change (Shift+F7)"
+                  type="button"
+                  variant="ghost"
                 >
-                  Previous
+                  <ChevronLeftIcon className="size-3.5" />
                 </Button>
-                <span className="min-w-12 text-center text-xs text-muted-foreground tabular-nums">
+                <span className="min-w-10 border-x px-1.5 text-center text-xs text-muted-foreground tabular-nums">
                   {hunks.active + 1} / {hunks.count}
                 </span>
                 <Button
                   aria-label="Next inline change"
-                  className={isFrameless ? 'h-7 px-2 text-xs' : undefined}
+                  className="size-7 rounded-none rounded-e-md border-0 p-0"
                   onClick={() => navigateHunk(1)}
-                  size="sm"
-                  variant="outline"
+                  size="icon-xs"
+                  title="Next change (F7)"
+                  type="button"
+                  variant="ghost"
                 >
-                  Next
+                  <ChevronRightIcon className="size-3.5" />
                 </Button>
               </div>
             )}

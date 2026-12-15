@@ -2,16 +2,21 @@
 
 import { cn } from 'cn';
 import {
+  CheckIcon,
   ChevronRightIcon,
   CopyIcon,
+  CornerDownRightIcon,
   DownloadIcon,
-  LinkIcon,
-  RotateCcwIcon,
   FlagIcon,
+  LinkIcon,
+  LockIcon,
+  PlusIcon,
+  RotateCcwIcon,
   XIcon,
 } from 'lucide-react';
-import { NodeApi, type PluginReference, type Value } from 'platejs';
+import { NodeApi, type PluginReference, TextApi, type Value } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { useActiveAuthored, useAuthoredGroups } from 'platejs/authored/react';
 import { compare } from 'platejs/diff';
 import {
   type DocCommentTaskRecord,
@@ -38,7 +43,7 @@ import {
   hashShareLinkTokenSha256,
   minDocShareRole,
 } from 'platejs/doc-share';
-import { useEditor, useEditorSelector } from 'platejs/react';
+import { definePlugin, useEditor, useEditorSelector } from 'platejs/react';
 import * as React from 'react';
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -68,12 +73,25 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import {
   DOC_SHARE_ROLE_LABELS,
   formatDocShareRelative,
 } from '@/registry/components/editor/doc-share-static';
 import { getUserInitials } from '@/registry/components/editor/user-directory';
+
+const PRESENCE_TONES = [
+  'bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100',
+  'bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100',
+  'bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-100',
+  'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100',
+] as const;
 
 export interface DocShareActor {
   actorId: string;
@@ -485,7 +503,7 @@ function ShareMembersSection({
       )}
       {visibleMembers.length > 0 ? (
         <ul className="flex flex-col gap-1">
-          {visibleMembers.map((member) => {
+          {visibleMembers.map((member, index) => {
             const isSoleOwner = member.role === 'owner' && ownerCount <= 1;
 
             return (
@@ -493,7 +511,10 @@ function ShareMembersSection({
                 <div className="flex items-center gap-2">
                   <span
                     aria-hidden
-                    className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-xs font-medium text-muted-foreground"
+                    className={cn(
+                      'flex size-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                      PRESENCE_TONES[index % PRESENCE_TONES.length]
+                    )}
                   >
                     {getUserInitials(
                       member.name ?? member.email ?? member.actorId
@@ -513,9 +534,14 @@ function ShareMembersSection({
                     )}
                   </div>
                   {isSoleOwner ? (
-                    <span className="shrink-0 pl-2 text-xs font-medium text-muted-foreground">
-                      {DOC_SHARE_ROLE_LABELS[member.role]}
-                    </span>
+                    <>
+                      <span className="shrink-0 pl-2 text-xs font-medium text-muted-foreground">
+                        {DOC_SHARE_ROLE_LABELS[member.role]}
+                      </span>
+                      {canManage && (
+                        <span aria-hidden className="size-8 shrink-0" />
+                      )}
+                    </>
                   ) : (
                     <Select
                       disabled={!canManage || pending || loadingMembers}
@@ -829,27 +855,36 @@ function ShareLinksSection({
             </Select>
             <Input
               aria-label="Max uses"
-              className="h-8 w-28"
+              className="h-9 w-28"
               inputMode="numeric"
               onChange={(event) => setMaxUses(event.target.value)}
               placeholder="Max uses"
               value={maxUses}
             />
           </div>
-          <Label className="justify-between text-sm font-normal">
-            <span>
-              Block download, copy, and print
-              <span className="ml-1 text-muted-foreground">
+          <Label className="items-center justify-between gap-3 text-sm font-normal">
+            <span className="flex flex-col gap-0.5">
+              <span>Block download, copy, and print</span>
+              <span className="text-xs text-muted-foreground">
                 {exportLocked
-                  ? '(inherited from page settings)'
-                  : '(this link only)'}
+                  ? 'Inherited from page settings'
+                  : 'This link only'}
               </span>
             </span>
-            <Switch
-              checked={exportLocked || blockExport}
-              disabled={exportLocked}
-              onCheckedChange={setBlockExport}
-            />
+            <span className="inline-flex shrink-0 items-center gap-1.5">
+              {exportLocked && (
+                <LockIcon
+                  aria-hidden
+                  className="size-3.5 text-muted-foreground"
+                />
+              )}
+              <Switch
+                checked={exportLocked || blockExport}
+                className={exportLocked ? 'disabled:opacity-100' : undefined}
+                disabled={exportLocked}
+                onCheckedChange={setBlockExport}
+              />
+            </span>
           </Label>
           <Button
             className="self-start"
@@ -1097,27 +1132,45 @@ function decideTask(
 }
 
 export function CommentTasksPanel({
+  activeThreadId,
   actor,
+  anchorQuotes,
   className,
   docId,
+  linkedThreadIds,
   members,
   nowMs,
+  onTaskHover,
+  onTaskSelect,
   onTasksChange,
   spaceId,
   tasks,
   tenantId,
+  threadNotes,
 }: {
+  /** Highlights the task whose comment thread is active in the document. */
+  activeThreadId?: string | null;
   actor: DocShareActor;
+  /** Quoted spec passage shown on each linked task card, keyed by `threadId`. */
+  anchorQuotes?: Readonly<Record<string, string>>;
   className?: string;
   docId: string;
+  /** Threads anchored in the document; their summaries call `onTaskSelect`. */
+  linkedThreadIds?: readonly string[];
   members: readonly DocMemberRecord[];
   nowMs: number;
+  onTaskHover?: (threadId: string | null) => void;
+  /** Reveal a linked task's anchored passage in the document. */
+  onTaskSelect?: (threadId: string) => void;
   onTasksChange: (tasks: DocCommentTaskRecord[]) => void;
   spaceId: string;
   tasks: readonly DocCommentTaskRecord[];
   tenantId?: string;
+  /** Optional teammate comment note shown on a linked task card, keyed by `threadId`. */
+  threadNotes?: Readonly<Record<string, { author: string; text: string }>>;
 }) {
   const [filter, setFilter] = React.useState<TaskFilter>('all');
+  const [composerOpen, setComposerOpen] = React.useState(false);
   const [assigneeId, setAssigneeId] = React.useState('');
   const [summary, setSummary] = React.useState('');
   const [error, setError] = React.useState<{
@@ -1167,73 +1220,98 @@ export function CommentTasksPanel({
     }
     if (commit({ action: 'assign', assigneeId, summary }, at)) {
       setSummary('');
+      setComposerOpen(false);
     }
   };
 
   return (
     <section
       aria-label="Comment tasks"
-      className={cn('flex flex-col gap-3', className)}
+      className={cn('flex flex-col gap-2.5', className)}
       data-slot="comment-tasks-panel"
     >
-      <div className="flex gap-1" role="group" aria-label="Filter tasks">
-        {(['all', 'open', 'done'] as const).map((value) => (
+      <div className="flex items-center justify-between gap-1">
+        <div className="flex gap-1" role="group" aria-label="Filter tasks">
+          {(['all', 'open', 'done'] as const).map((value) => (
+            <Button
+              aria-pressed={filter === value}
+              className="h-7 px-2 text-xs aria-pressed:bg-muted"
+              key={value}
+              onClick={() => setFilter(value)}
+              size="sm"
+              variant="ghost"
+            >
+              {value === 'all' ? 'All' : value === 'open' ? 'Open' : 'Done'}{' '}
+              <span className="text-muted-foreground">
+                {value === 'all'
+                  ? tasks.length
+                  : tasks.filter((t) => t.status === value).length}
+              </span>
+            </Button>
+          ))}
+        </div>
+        {canWrite && (
           <Button
-            aria-pressed={filter === value}
-            className="h-7 px-2 text-xs aria-pressed:bg-muted"
-            key={value}
-            onClick={() => setFilter(value)}
+            aria-expanded={composerOpen}
+            className="h-7 px-2 text-xs"
+            onClick={() => setComposerOpen((open) => !open)}
             size="sm"
-            variant="ghost"
+            type="button"
+            variant={composerOpen ? 'secondary' : 'outline'}
           >
-            {value === 'all' ? 'All' : value === 'open' ? 'Open' : 'Done'}{' '}
-            <span className="text-muted-foreground">
-              {value === 'all'
-                ? tasks.length
-                : tasks.filter((t) => t.status === value).length}
-            </span>
+            <PlusIcon className="size-3.5" />
+            Task
           </Button>
-        ))}
+        )}
       </div>
 
       {canWrite ? (
-        <form className="flex flex-col gap-2" onSubmit={create}>
-          <Input
-            aria-label="Task"
-            className="h-8"
-            onChange={(event) => setSummary(event.target.value)}
-            placeholder="Add a task…"
-            value={summary}
-          />
-          <div className="flex gap-2">
-            <Select
-              onValueChange={(next) =>
-                setAssigneeId(next && next !== '__unassigned__' ? next : '')
-              }
-              value={assigneeId || '__unassigned__'}
-            >
-              <SelectTrigger aria-label="Assignee" className="w-full" size="sm">
-                <SelectValue>
-                  {assigneeId
-                    ? `@${eligible.find((m) => m.actorId === assigneeId)?.name ?? assigneeId}`
-                    : 'Assign to…'}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__unassigned__">Assign to…</SelectItem>
-                {eligible.map((m) => (
-                  <SelectItem key={m.actorId} value={m.actorId}>
-                    @{m.name ?? m.actorId}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button size="sm" type="submit">
-              Add
-            </Button>
-          </div>
-          {error?.taskId === '' && <RefusalText>{error.message}</RefusalText>}
-        </form>
+        composerOpen && (
+          <form
+            className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-2.5"
+            onSubmit={create}
+          >
+            <Input
+              aria-label="Task"
+              className="h-8 bg-background"
+              onChange={(event) => setSummary(event.target.value)}
+              placeholder="Add a task…"
+              value={summary}
+            />
+            <div className="flex gap-2">
+              <Select
+                onValueChange={(next) =>
+                  setAssigneeId(next && next !== '__unassigned__' ? next : '')
+                }
+                value={assigneeId || '__unassigned__'}
+              >
+                <SelectTrigger
+                  aria-label="Assignee"
+                  className="w-full bg-background"
+                  size="sm"
+                >
+                  <SelectValue>
+                    {assigneeId
+                      ? `@${eligible.find((m) => m.actorId === assigneeId)?.name ?? assigneeId}`
+                      : 'Assign to…'}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__unassigned__">Assign to…</SelectItem>
+                  {eligible.map((m) => (
+                    <SelectItem key={m.actorId} value={m.actorId}>
+                      @{m.name ?? m.actorId}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button size="sm" type="submit">
+                Add
+              </Button>
+            </div>
+            {error?.taskId === '' && <RefusalText>{error.message}</RefusalText>}
+          </form>
+        )
       ) : (
         <p className="rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">
           Viewers can read tasks but cannot add, complete, or reassign them.
@@ -1243,6 +1321,11 @@ export function CommentTasksPanel({
       <ul className="flex flex-col gap-2">
         {visible.map((task) => {
           const done = task.status === 'done';
+          const quote = anchorQuotes?.[task.threadId];
+          const note = threadNotes?.[task.threadId];
+          const isLinked = Boolean(
+            onTaskSelect && (quote || linkedThreadIds?.includes(task.threadId))
+          );
           const toggle = decideTask(
             scope,
             { action: done ? 'reopen' : 'complete', existing: task },
@@ -1251,11 +1334,24 @@ export function CommentTasksPanel({
 
           return (
             <li
-              className="flex flex-col gap-1.5 rounded-lg border p-2.5"
+              className="flex flex-col gap-1.5 rounded-lg border p-2.5 transition-colors data-active:border-highlight data-active:bg-highlight/10"
+              data-active={activeThreadId === task.threadId ? '' : undefined}
               data-slot="comment-task"
               data-state={task.status}
               key={task.taskId}
+              onPointerEnter={() => onTaskHover?.(task.threadId)}
+              onPointerLeave={() => onTaskHover?.(null)}
             >
+              {quote && (
+                <button
+                  className="flex items-center gap-1.5 rounded-s-none rounded-e-xs border-s-2 border-amber-500/75 bg-amber-500/8 px-2 py-0.5 text-start text-[11px] text-muted-foreground transition-colors hover:bg-amber-500/15 hover:text-foreground"
+                  onClick={() => onTaskSelect?.(task.threadId)}
+                  type="button"
+                >
+                  <CornerDownRightIcon className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="truncate">“{quote}”</span>
+                </button>
+              )}
               <div className="flex items-start gap-2">
                 <Checkbox
                   aria-label={
@@ -1273,15 +1369,36 @@ export function CommentTasksPanel({
                     )
                   }
                 />
-                <p
-                  className={cn(
-                    'text-sm',
-                    done && 'text-muted-foreground line-through'
-                  )}
-                >
-                  {task.summary}
-                </p>
+                {isLinked ? (
+                  <button
+                    className={cn(
+                      'cursor-pointer rounded-xs text-start text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                      done && 'font-normal text-muted-foreground line-through'
+                    )}
+                    onClick={() => onTaskSelect?.(task.threadId)}
+                    type="button"
+                  >
+                    {task.summary}
+                  </button>
+                ) : (
+                  <p
+                    className={cn(
+                      'text-sm',
+                      done && 'text-muted-foreground line-through'
+                    )}
+                  >
+                    {task.summary}
+                  </p>
+                )}
               </div>
+              {note && (
+                <p className="ps-6 text-xs leading-snug text-muted-foreground">
+                  <span className="font-medium text-foreground/80">
+                    {note.author}:
+                  </span>{' '}
+                  {note.text}
+                </p>
+              )}
               <div className="flex items-center gap-2 ps-6">
                 <Select
                   disabled={!canWrite}
@@ -1336,6 +1453,229 @@ export function CommentTasksPanel({
         )}
       </ul>
     </section>
+  );
+}
+
+const EMPTY_ANCHORS: Readonly<Record<string, string>> = {};
+
+/**
+ * Highlights the passage each comment task's thread is anchored to: set
+ * `anchors` (quote by `threadId`) in `initialState`, and the linked thread
+ * with `api.setActive`.
+ */
+export const CommentTaskAnchorsPlugin = definePlugin('commentTaskAnchors', {
+  api: ({ store }) => ({
+    setActive: (activeId: string | null) => store.set({ activeId }),
+  }),
+  decorate: {
+    observe: ({ refresh, store }) =>
+      store.subscribe(() => refresh({ nodeKeys: 'all' })),
+    read: ({ entry: [node, path], store }) =>
+      TextApi.isText(node)
+        ? Object.entries(store.get('anchors')).flatMap(([threadId, quote]) => {
+            const start = node.text.indexOf(quote);
+            if (start === -1) return [];
+            return [
+              {
+                attributes: {
+                  className:
+                    'cursor-pointer rounded-t-xs rounded-b-none border-b-2 border-highlight/60 bg-highlight/20 transition-colors data-thread-active:border-highlight data-thread-active:bg-highlight/45',
+                  'data-thread-active':
+                    store.get('activeId') === threadId ? '' : undefined,
+                  'data-thread-id': threadId,
+                },
+                key: `${threadId}:${path.join('.')}`,
+                range: {
+                  anchor: { offset: start, path },
+                  focus: { offset: start + quote.length, path },
+                },
+              },
+            ];
+          })
+        : [],
+    static: false,
+  },
+  initialState: {
+    activeId: null as string | null,
+    anchors: EMPTY_ANCHORS,
+  },
+});
+
+/** Overlapping initials for the people on a document; click one to view as them. */
+export function DocPresenceStack({
+  activeActorId,
+  className,
+  members,
+  onSelect,
+}: {
+  activeActorId: string;
+  className?: string;
+  members: readonly DocMemberRecord[];
+  onSelect?: (member: DocMemberRecord) => void;
+}) {
+  return (
+    <TooltipProvider>
+      <div
+        aria-label="People in this document"
+        className={cn('flex -space-x-1.5', className)}
+        data-slot="doc-presence-stack"
+        role="group"
+      >
+        {members.map((member, index) => {
+          const name = member.name ?? member.email ?? member.actorId;
+          const isActive = member.actorId === activeActorId;
+
+          return (
+            <Tooltip key={member.actorId}>
+              <TooltipTrigger asChild>
+                <button
+                  aria-label={`View as ${name}`}
+                  aria-pressed={isActive}
+                  className={cn(
+                    'relative flex size-7 items-center justify-center rounded-full text-[11px] font-semibold ring-2 ring-background transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:z-20 hover:-translate-y-0.5 aria-pressed:z-10 aria-pressed:outline-1 aria-pressed:outline-foreground/25',
+                    PRESENCE_TONES[index % PRESENCE_TONES.length]
+                  )}
+                  onClick={() => onSelect?.(member)}
+                  type="button"
+                >
+                  {getUserInitials(name)}
+                  {isActive && (
+                    <span
+                      aria-hidden
+                      className="absolute -end-0.5 -bottom-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-background"
+                    />
+                  )}
+                </button>
+              </TooltipTrigger>
+              <TooltipContent sideOffset={6}>
+                {name} · {DOC_SHARE_ROLE_LABELS[member.role]}
+              </TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/** Keeps the active pending suggestion synced and highlighted on the canvas. */
+export function DocActiveSuggestionSync() {
+  const groups = useAuthoredGroups();
+  const { activeId, setActiveId } = useActiveAuthored();
+
+  React.useEffect(() => {
+    if (
+      groups.length > 0 &&
+      (!activeId || !groups.some((g) => g.id === activeId))
+    ) {
+      setActiveId(groups[0].id);
+    }
+  }, [activeId, groups, setActiveId]);
+
+  const activeGroup =
+    groups.find((g) => g.id === activeId) ?? groups[0] ?? null;
+  const safeGroupId = activeGroup?.id.replaceAll(/[^a-zA-Z0-9_-]/gu, '') ?? '';
+
+  if (!safeGroupId) return null;
+
+  return (
+    <style>{`[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=delete]{background:transparent!important;box-shadow:none!important;color:var(--muted-foreground)!important;text-decoration:line-through!important;text-decoration-thickness:1.5px;border-bottom:none!important;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=insert]{background:transparent!important;color:var(--suggestion-fg);text-decoration:underline;text-decoration-color:var(--suggestion-fg);text-decoration-thickness:2px;text-underline-offset:3px;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=insert][data-editor-authored-groups~="${safeGroupId}"]{background:color-mix(in oklab,var(--suggestion-fg) 12%,transparent)!important;border-radius:2px;padding-inline:2px;}[data-doc-share-canvas] [data-editor-authored-change][data-editor-authored-kind~=delete]+[data-editor-authored-change][data-editor-authored-kind~=insert]{margin-inline-start:0.25em;}`}</style>
+  );
+}
+
+/**
+ * Renders a compact Accept/Reject review card in the rail for the active
+ * pending suggestion.
+ */
+export function DocReviewSuggestionCard({
+  members,
+  readOnly = false,
+}: {
+  members: readonly DocMemberRecord[];
+  readOnly?: boolean;
+}) {
+  const editor = useEditor();
+  const groups = useAuthoredGroups();
+  const { activeId } = useActiveAuthored();
+
+  const activeIndex = activeId
+    ? groups.findIndex((group) => group.id === activeId)
+    : -1;
+  const activeGroup = groups[Math.max(activeIndex, 0)] ?? null;
+
+  const reason = useEditorSelector(
+    (current) => {
+      if (!activeGroup) return null;
+      const item = current
+        .plugin(AuthoredPlugin)
+        .read.changes({ group: activeGroup.id, limit: 8 })
+        .items.find((c) => typeof c.data?.reason === 'string');
+
+      return typeof item?.data?.reason === 'string' ? item.data.reason : null;
+    },
+    { dependsOn: 'document' }
+  );
+
+  if (!activeGroup) return null;
+
+  const authorName =
+    members.find((m) => m.actorId === activeGroup.authorId)?.name ??
+    activeGroup.authorId;
+  const decide = (action: 'accept' | 'reject') => {
+    editor.plugin(AuthoredPlugin).update.decide({
+      action,
+      groups: [activeGroup],
+    });
+  };
+
+  return (
+    <div
+      className="mb-3 flex flex-col gap-2 rounded-lg border border-violet-200 bg-violet-50/70 p-2.5 dark:border-violet-800 dark:bg-violet-950/30"
+      data-slot="doc-review-suggestion-card"
+    >
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+          <span
+            aria-hidden
+            className="size-2 shrink-0 rounded-full bg-violet-500"
+          />
+          <span className="truncate">{authorName}</span>
+          <span className="font-normal text-muted-foreground">
+            · Suggestion
+          </span>
+        </span>
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {Math.max(activeIndex, 0) + 1} / {groups.length}
+        </span>
+      </div>
+      {reason && (
+        <p className="text-xs leading-snug text-foreground/85">{reason}</p>
+      )}
+      <div className="flex items-center gap-1.5">
+        <Button
+          className="h-7 flex-1 bg-background px-2 text-xs"
+          disabled={readOnly}
+          onClick={() => decide('accept')}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <CheckIcon className="size-3.5" />
+          Accept
+        </Button>
+        <Button
+          className="h-7 flex-1 px-2 text-xs"
+          disabled={readOnly}
+          onClick={() => decide('reject')}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <XIcon className="size-3.5" />
+          Reject
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -1394,12 +1734,17 @@ export function NamedVersionHistoryPanel({
     setNaming(null);
   };
 
-  const renderVersion = (version: DocVersionRecord) => {
+  const renderVersion = (version: DocVersionRecord, nested = false) => {
     const restore = decide(version);
 
     return (
       <li
-        className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-muted/50"
+        className={cn(
+          'flex flex-col gap-1',
+          nested
+            ? 'rounded-md px-2 py-1.5 hover:bg-muted/50'
+            : 'rounded-lg border p-2.5'
+        )}
         data-slot="version-history-item"
         data-state={version.isNamed ? 'named' : 'auto'}
         key={version.versionId}
@@ -1494,29 +1839,35 @@ export function NamedVersionHistoryPanel({
           {describeDocShareRefusal(probe.code)} You can still browse history.
         </p>
       )}
-      <ol className="flex flex-col gap-1">
+      <ol className="flex flex-col gap-2">
         {groups.map((group) =>
           group.versions.length === 1 ? (
             renderVersion(group.versions[0])
           ) : (
-            <li key={group.groupId}>
+            <li className="rounded-lg border" key={group.groupId}>
               <Collapsible>
                 <CollapsibleTrigger
-                  className="group flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-start hover:bg-muted/50"
+                  className="group flex w-full items-start gap-1.5 rounded-lg p-2.5 text-start hover:bg-muted/50"
                   data-slot="version-history-cluster"
                 >
                   <ChevronRightIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="text-sm">{group.label}</span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm">{group.label}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {formatDocShareRelative(group.endAtMs, nowMs)}
+                      </span>
+                    </span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {group.authors.join(', ')} ·{' '}
-                      {formatDocShareRelative(group.endAtMs, nowMs)}
+                      {group.authors.join(', ')}
                     </span>
                   </span>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <ol className="ms-5 flex flex-col gap-1 border-s ps-1">
-                    {group.versions.map(renderVersion)}
+                  <ol className="ms-5 me-2.5 mb-2.5 flex flex-col gap-1 border-s ps-1">
+                    {group.versions.map((version) =>
+                      renderVersion(version, true)
+                    )}
                   </ol>
                 </CollapsibleContent>
               </Collapsible>
@@ -1570,6 +1921,8 @@ export function DocumentExportButton({
       }
     >
       <Button
+        aria-label="Export"
+        className="extend-touch-target"
         disabled={!decision.allowed}
         onClick={download}
         size="sm"
@@ -1749,9 +2102,12 @@ export function TwoDocCompareDialog({
             afterLabel={source.title}
             before={targetValue}
             beforeLabel={target.title}
-            className="min-h-0 flex-1 overflow-y-auto rounded-lg border"
+            className="min-h-0 flex-1 overflow-hidden rounded-lg border"
+            contentClassName="text-[15px] leading-[1.7] [&_h1]:mb-3 [&_h1]:text-2xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h2]:mt-5 [&_h2]:mb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_p]:mb-2.5"
             defaultCollapseUnchanged
             plugins={plugins}
+            unifiedContentClassName="px-5 py-4"
+            variant="frameless"
           />
         )}
         <RefusalText>{failure}</RefusalText>

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-doc-share-and-diff-polish",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-doc-share-and-diff-polish.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Polish doc-share live review state, Share/Versions/Compare chrome, and DocumentDiff toolbar alignment",
+  "targets": [
+    {
+      "name": "doc-share",
+      "files": ["apps/www/src/registry/components/editor/doc-share-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "doc-share-demo",
+      "files": [
+        "apps/www/src/registry/examples/doc-share-demo.tsx",
+        "apps/www/src/registry/examples/values/doc-share-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "diff",
+      "files": ["apps/www/src/registry/components/editor/diff.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-doc-share-polish-live-review-state-674a7de4",
+      "kind": "fix",
+      "summary": "Polish doc-share live review state, Share/Versions/Compare chrome, and DocumentDiff toolbar alignment",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-share", "doc-share-demo", "diff"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-doc-share-and-diff-polish",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
