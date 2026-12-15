@@ -73,7 +73,7 @@ import { ListValueCell, SelectCell } from './database-pickers';
 import { ROW_MENU_ITEM_CLASS, RowActionsMenuContent } from './database-views';
 
 export const GUTTER_WIDTH = 'w-5 sm:w-15';
-export const TITLE_LEFT = 'left-5 sm:left-15';
+export const TITLE_LEFT = 'sm:left-15';
 
 export const cellClassName =
   'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
@@ -749,6 +749,7 @@ export function TableRow({
   onToggleRowSelect,
   openPage,
   people,
+  pinLeftCols = true,
   properties,
   row,
   rowMenuOpen,
@@ -783,6 +784,7 @@ export function TableRow({
   onToggleRowSelect: (checked: boolean) => void;
   openPage: (pageId: string) => void;
   people?: readonly DatabasePerson[];
+  pinLeftCols?: boolean;
   properties: DatabaseSnapshot['properties'];
   row: DatabaseRow;
   rowMenuOpen: boolean;
@@ -811,8 +813,9 @@ export function TableRow({
       dropLineClassName,
       index === 0
         ? cn(
-            'sticky z-10',
-            edit ? TITLE_LEFT : 'left-0',
+            'relative',
+            pinLeftCols &&
+              cn('sm:sticky sm:z-10', edit ? TITLE_LEFT : 'sm:left-0'),
             isRowSelected
               ? 'bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_6%,var(--background))]'
               : 'bg-background',
@@ -843,7 +846,8 @@ export function TableRow({
       {edit && (
         <td
           className={cn(
-            'sticky left-0 z-10 bg-background pr-0.5 align-middle sm:pr-1',
+            'relative bg-background pr-0.5 align-middle sm:pr-1',
+            pinLeftCols && 'sm:sticky sm:left-0 sm:z-10',
             GUTTER_WIDTH
           )}
         >

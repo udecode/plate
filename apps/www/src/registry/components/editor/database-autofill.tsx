@@ -36,7 +36,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
-import { isCellEmpty } from './database-cell';
+import { isCellEmpty, stopNonEscapeKeys } from './database-cell';
 
 export const AI_ACTIONS: ReadonlyArray<{
   action: DatabaseAutofillAction;
@@ -369,7 +369,7 @@ export function AutofillRuleEditor({
           data-arrow-skip=""
           maxLength={MAX_NAME_LENGTH}
           onChange={(event) => setLanguage(event.target.value)}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={stopNonEscapeKeys}
           placeholder="Target language, e.g. French"
           value={language}
         />
@@ -380,7 +380,7 @@ export function AutofillRuleEditor({
         data-arrow-skip=""
         maxLength={MAX_TEXT_LENGTH}
         onChange={(event) => setPrompt(event.target.value)}
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={stopNonEscapeKeys}
         placeholder={
           action === 'custom'
             ? 'Describe what to write in each cell'

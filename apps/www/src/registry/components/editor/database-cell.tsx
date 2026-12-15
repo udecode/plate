@@ -53,6 +53,11 @@ import { resolveOverlayPortalContainer } from '@/registry/components/editor/tool
 
 export type EditEnd = 'blur' | 'down' | 'left' | 'right' | 'stay';
 
+/** Stop key events from reaching the host editor while letting Escape bubble to popovers. */
+export function stopNonEscapeKeys(event: KeyboardEvent) {
+  if (event.key !== 'Escape') event.stopPropagation();
+}
+
 /** Icon and label for every non-title property type. */
 export const PROPERTY_TYPES: Record<
   ValueType,
@@ -388,8 +393,11 @@ function CellOverlay({
     const position = () => {
       const rect = anchor.getBoundingClientRect();
       const win = anchor.ownerDocument.defaultView;
-      const viewportWidth = win?.innerWidth ?? 0;
-      const viewportHeight = win?.innerHeight ?? 0;
+      const vv = win?.visualViewport;
+      const viewportLeft = vv?.offsetLeft ?? 0;
+      const viewportTop = vv?.offsetTop ?? 0;
+      const viewportWidth = vv?.width ?? win?.innerWidth ?? 0;
+      const viewportHeight = vv?.height ?? win?.innerHeight ?? 0;
       const margin = CELL_OVERLAY_VIEWPORT_MARGIN;
       const maxWidth =
         viewportWidth > margin * 2
@@ -402,15 +410,18 @@ function CellOverlay({
       const left =
         viewportWidth > margin * 2
           ? Math.max(
-              margin,
-              Math.min(rect.left - 1, viewportWidth - width - margin)
+              viewportLeft + margin,
+              Math.min(
+                rect.left - 1,
+                viewportLeft + viewportWidth - width - margin
+              )
             )
           : rect.left - 1;
-      const minHeight = Math.max(rect.height + 1, 32);
       const maxHeight =
         viewportHeight > margin * 2
           ? Math.min(CELL_OVERLAY_MAX_HEIGHT, viewportHeight - margin * 2)
           : CELL_OVERLAY_MAX_HEIGHT;
+      const minHeight = Math.min(Math.max(rect.height + 1, 32), maxHeight);
 
       overlay.style.left = `${left}px`;
       overlay.style.width = `${width}px`;
@@ -424,8 +435,11 @@ function CellOverlay({
       const top =
         viewportHeight > margin * 2
           ? Math.max(
-              margin,
-              Math.min(rect.top - 1, viewportHeight - renderedHeight - margin)
+              viewportTop + margin,
+              Math.min(
+                rect.top - 1,
+                viewportTop + viewportHeight - renderedHeight - margin
+              )
             )
           : rect.top - 1;
 
@@ -433,8 +447,16 @@ function CellOverlay({
     };
 
     position();
+    const vv = anchor.ownerDocument.defaultView?.visualViewport;
+    vv?.addEventListener('resize', position);
+    vv?.addEventListener('scroll', position);
+    const cleanupAutoUpdate = autoUpdate(anchor, overlay, position);
 
-    return autoUpdate(anchor, overlay, position);
+    return () => {
+      cleanupAutoUpdate();
+      vv?.removeEventListener('resize', position);
+      vv?.removeEventListener('scroll', position);
+    };
   }, [anchor]);
 
   const portalRoot =

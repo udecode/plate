@@ -91,8 +91,9 @@ import {
   type AddRow,
   GroupHeader,
   MOBILE_BLEED_CLASS,
+  NewRowButton,
   useCollapsedGroups,
-  useElementWidth,
+  useHorizontalScrollFade,
 } from './database-views';
 
 export {
@@ -230,16 +231,6 @@ export function DatabaseTable({
   view: DatabaseView;
   autoUpdating?: Readonly<Record<string, readonly string[]>>;
 }) {
-  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
-    null
-  );
-  const [setScrollWidthElement, scrollClientWidth] =
-    useElementWidth<HTMLDivElement>();
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const attachScrollElement = (node: HTMLDivElement | null) => {
-    setScrollElement(node);
-    setScrollWidthElement(node);
-  };
   const [newRowId, setNewRowId] = useState<string | null>(null);
   const [handledNewRowId, setHandledNewRowId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -346,26 +337,17 @@ export function DatabaseTable({
       0
     ) + (edit ? 40 : 0);
 
-  useEffect(() => {
-    if (!scrollElement) return undefined;
+  const {
+    attach: attachScrollElement,
+    canScrollRight,
+    clientWidth: scrollClientWidth,
+    scrollElement,
+  } = useHorizontalScrollFade<HTMLDivElement>(String(totalColsWidth));
 
-    const update = () => {
-      setCanScrollRight(
-        scrollElement.scrollLeft + scrollElement.clientWidth <
-          scrollElement.scrollWidth - 2
-      );
-    };
-
-    const frame = window.requestAnimationFrame(update);
-    scrollElement.addEventListener('scroll', update, { passive: true });
-    window.addEventListener('resize', update, { passive: true });
-
-    return () => {
-      window.cancelAnimationFrame(frame);
-      scrollElement.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-    };
-  }, [scrollClientWidth, scrollElement, totalColsWidth]);
+  const effectiveScrollWidth =
+    scrollClientWidth ||
+    (typeof window !== 'undefined' ? window.innerWidth : 1024);
+  const pinLeftCols = effectiveScrollWidth >= 640;
 
   const table = {
     properties: visProperties,
@@ -545,7 +527,7 @@ export function DatabaseTable({
     cols: gridColTracks,
     defaultColWidth: DEFAULT_COL_WIDTH,
     defaultRowHeight: DEFAULT_ROW_HEIGHT,
-    pinnedCols: 1,
+    pinnedCols: pinLeftCols ? 1 : 0,
     pinnedRows: 1,
     retainedCells,
     rowOverscan: ROW_OVERSCAN,
@@ -906,19 +888,22 @@ export function DatabaseTable({
 
     const rowId = createDatabaseKey();
     const defaults = defaultRowValuesForFilters(database.properties, view);
+    const addedRow = {
+      cells: { ...defaults.cells, ...cells },
+      rowId,
+      ...(defaults.title !== undefined ? { title: defaults.title } : {}),
+    };
+    const wrote =
+      targetAfterRowId && rowEdit.writeAndReorder
+        ? rowEdit.writeAndReorder(
+            [],
+            { afterRowId: targetAfterRowId, rowId },
+            { added: [addedRow] }
+          )
+        : rowEdit.write([], { added: [addedRow] });
 
-    if (
-      rowEdit.write([], {
-        added: [
-          {
-            cells: { ...defaults.cells, ...cells },
-            rowId,
-            ...(defaults.title !== undefined ? { title: defaults.title } : {}),
-          },
-        ],
-      })
-    ) {
-      if (targetAfterRowId) {
+    if (wrote) {
+      if (targetAfterRowId && !rowEdit.writeAndReorder) {
         rowEdit.reorderRows(rowId, targetAfterRowId);
       }
       onPinRows([rowId]);
@@ -1117,7 +1102,12 @@ export function DatabaseTable({
         {...pickGridCellAriaProps(gridWindow.getCellProps(0, colIndex))}
         className={cn(
           'group/col sticky top-0 border-b border-border bg-background px-2 py-1.5 text-left font-normal',
-          isValue ? 'z-20' : cn('z-30 border-r', edit ? TITLE_LEFT : 'left-0'),
+          isValue
+            ? 'z-20'
+            : cn(
+                'border-r z-20',
+                pinLeftCols && cn('sm:z-30', edit ? TITLE_LEFT : 'sm:left-0')
+              ),
           overColId === property.id &&
             dragColId !== property.id &&
             'border-l-2 border-l-editor-primary',
@@ -1297,6 +1287,7 @@ export function DatabaseTable({
         onToggleRowSelect={(checked) => toggleRowSelection(row.id, checked)}
         openPage={openPage}
         people={database.people}
+        pinLeftCols={pinLeftCols}
         properties={visProperties}
         row={row}
         rowMenuOpen={rowMenuId === row.id}
@@ -1500,7 +1491,8 @@ export function DatabaseTable({
                 {edit && (
                   <th
                     className={cn(
-                      'sticky top-0 left-0 z-30 bg-background pr-0.5 text-left font-normal sm:pr-1',
+                      'sticky top-0 z-20 bg-background pr-0.5 text-left font-normal sm:pr-1',
+                      pinLeftCols && 'sm:left-0 sm:z-30',
                       GUTTER_WIDTH
                     )}
                   >
@@ -1585,7 +1577,8 @@ export function DatabaseTable({
                     <td
                       aria-label="Empty row gutter"
                       className={cn(
-                        'sticky left-0 z-10 bg-background',
+                        'relative bg-background',
+                        pinLeftCols && 'sm:sticky sm:left-0 sm:z-10',
                         GUTTER_WIDTH
                       )}
                     />
@@ -1688,7 +1681,8 @@ export function DatabaseTable({
                     <td
                       aria-label="Calculation gutter"
                       className={cn(
-                        'sticky left-0 z-10 bg-background',
+                        'relative bg-background',
+                        pinLeftCols && 'sm:sticky sm:left-0 sm:z-10',
                         GUTTER_WIDTH
                       )}
                     />
@@ -1711,13 +1705,13 @@ export function DatabaseTable({
                     return (
                       <td
                         className={cn(
-                          'px-1 py-0.5 align-top',
-                          colSeg.index === 0
-                            ? cn(
-                                'sticky z-10 bg-background',
-                                edit ? TITLE_LEFT : 'left-0'
-                              )
-                            : 'relative'
+                          'relative px-1 py-0.5 align-top',
+                          colSeg.index === 0 &&
+                            pinLeftCols &&
+                            cn(
+                              'sm:sticky sm:z-10 bg-background',
+                              edit ? TITLE_LEFT : 'sm:left-0'
+                            )
                         )}
                         key={property.id}
                       >
@@ -1745,14 +1739,7 @@ export function DatabaseTable({
         )}
       </div>
       {edit && (
-        <button
-          className="flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted"
-          onClick={() => addRow(edit)}
-          type="button"
-        >
-          <PlusIcon className="size-4" />
-          New
-        </button>
+        <NewRowButton className="rounded-none" onClick={() => addRow(edit)} />
       )}
     </div>
   );

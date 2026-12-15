@@ -74,7 +74,7 @@ function GalleryCard({
             src={cover}
           />
         ) : (
-          <div className="flex size-full items-center justify-center text-2xl text-muted-foreground/50">
+          <div className="flex size-full items-center justify-center text-2xl text-muted-foreground">
             {row.icon ?? <FileTextIcon className="size-6" />}
           </div>
         )}
@@ -183,7 +183,7 @@ export function DatabaseGallery({
         </div>
         {remaining > 0 && (
           <button
-            className="mt-2 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            className="mt-2 min-h-10 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10"
             onClick={() =>
               setLimits((current) => ({
                 ...current,

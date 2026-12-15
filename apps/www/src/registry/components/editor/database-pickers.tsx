@@ -42,6 +42,7 @@ import {
   PersonChip,
   PROPERTY_TYPES,
   resolvePerson,
+  stopNonEscapeKeys,
 } from './database-cell';
 
 const inputClassName =
@@ -159,7 +160,7 @@ function SelectPicker({
         maxLength={MAX_NAME_LENGTH}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
-          event.stopPropagation();
+          stopNonEscapeKeys(event);
 
           if (event.key !== 'Enter' || isComposingKeyEvent(event)) {
             return;
@@ -193,7 +194,7 @@ function SelectPicker({
                   )
                 }
                 onKeyDown={(event) => {
-                  event.stopPropagation();
+                  stopNonEscapeKeys(event);
                   if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                     event.preventDefault();
                     commitOptionEdit();
@@ -571,7 +572,7 @@ function PersonPicker({
         maxLength={MAX_NAME_LENGTH}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
-          event.stopPropagation();
+          stopNonEscapeKeys(event);
           if (event.key !== 'Enter' || isComposingKeyEvent(event)) return;
 
           event.preventDefault();
@@ -692,7 +693,7 @@ function FilesPicker({
             setInvalid(false);
           }}
           onKeyDown={(event) => {
-            event.stopPropagation();
+            stopNonEscapeKeys(event);
             if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
               event.preventDefault();
               add();

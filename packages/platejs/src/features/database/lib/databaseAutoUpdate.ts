@@ -18,7 +18,7 @@ const EMPTY_RUNNING: Readonly<Record<string, readonly string[]>> =
   Object.freeze({});
 
 /** Additional options and queue-head revalidation passed to `DatabaseAutoUpdateOptions.commit`. */
-export type DatabaseAutoUpdateCommitAdditions = {
+type DatabaseAutoUpdateCommitAdditions = {
   options: AddOption[];
   revalidate?: () => {
     options: AddOption[];

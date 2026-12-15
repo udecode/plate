@@ -1,14 +1,30 @@
-export * from './BaseDatabasePlugin';
-export * from './databaseAutoUpdate';
-export * from './databaseCalc';
 export {
-  appendRows,
-  applyRowValues,
+  BaseDatabasePlugin,
+  type DatabaseAdditions,
+  type DatabaseData,
+  type DatabaseEdit,
+  type DatabaseWriteStep,
+  databaseWriteEffect,
+  isDatabaseHistoryEntry,
+} from './BaseDatabasePlugin';
+export {
+  applyDatabaseAutofillResult,
+  buildDatabaseExportTable,
+  calculateColumn,
+  type ColumnCalculationResult,
+  type DatabaseAutofillAdapter,
+  type DatabaseAutofillCellResult,
+  type DatabaseAutofillInput,
+  type DatabaseAutofillResult,
+  type DatabaseExportTable,
+  formatDatabaseAutofillPrompt,
+  formatDatabaseMarkdown,
+} from './databaseCalc';
+export {
   linkHref,
   parseCell,
   parseStoredCells,
   readCell,
-  writeTooBig,
 } from './databaseCells';
 export {
   type ClipboardSource,
@@ -34,19 +50,54 @@ export {
   repairRange,
   startCell,
 } from './databaseGrid';
-export * from './databaseHistory';
-export * from './databaseQuery';
-export * from './databaseRuntime';
+export {
+  createDatabaseHistory,
+  DATABASE_REPLAY_TAG_PREFIX,
+  type DatabaseHistory,
+  type DatabaseHistoryActionContext,
+  type DatabaseHistoryActionInput,
+  type DatabaseHistoryActionStatus,
+  type DatabaseHistoryError,
+  type DatabaseHistoryOptions,
+  type DatabaseReplayRequest,
+} from './databaseHistory';
+export {
+  applyViewQuery,
+  type BoardColumn,
+  type DatabaseRowGroup,
+  defaultRowValuesForFilters,
+  filterNeedsValue,
+  groupRows,
+  groupRowsByProperty,
+} from './databaseQuery';
+export {
+  createDatabaseRuntime,
+  type DatabaseRuntime,
+  type DatabaseRuntimeArchiveResult,
+  type DatabaseRuntimeBindEditorOptions,
+  type DatabaseRuntimeEditContext,
+  type DatabaseRuntimeHistory,
+  type DatabaseRuntimeOptions,
+  type DatabaseRuntimeReloadOptions,
+  type DatabaseRuntimeRestoreResult,
+  type DatabaseRuntimeSchemaChangeResult,
+  type DatabaseRuntimeTemplateTransport,
+  type DatabaseRuntimeTransport,
+  type DatabaseRuntimeWriteInput,
+  type DatabaseRuntimeWriteResult,
+} from './databaseRuntime';
 export {
   applySchemaChange,
   initialProperties,
-  invertSchemaChange,
   isSelectProperty,
-  labelForSchemaChange,
   parseDatabaseProperties,
   parseSchemaChange,
 } from './databaseSchema';
-export * from './databaseStore';
+export {
+  createMemoryDatabaseStore,
+  type MemoryDatabaseStore,
+  MemoryDatabaseStoreError,
+} from './databaseStore';
 export {
   type AddOption,
   CALCULATION_OPERATORS,
@@ -124,8 +175,6 @@ export {
   type ViewConfigPatch,
 } from './databaseTypes';
 export {
-  addDatabaseSnapshotView,
-  archiveDatabaseSnapshotRows,
   type BoardProperty,
   boardProperty,
   clampColumnWidth,
@@ -135,20 +184,13 @@ export {
   emptyViewConfig,
   type GroupableProperty,
   groupableProperty,
-  invertViewPatch,
   isBoardProperty,
   isGroupableProperty,
-  labelForViewPatch,
   mergeViewConfig,
   moveVisiblePropertyIndex,
   parseViewConfig,
   parseViewConfigPatch,
   parseViewName,
-  removeDatabaseSnapshotView,
-  reorderDatabaseSnapshotRows,
-  reorderDatabaseSnapshotViews,
-  updateDatabaseSnapshotView,
-  viewConfigToPatch,
   viewDisplayName,
   visibleProperties,
 } from './databaseViewConfig';

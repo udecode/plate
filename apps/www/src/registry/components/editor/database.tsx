@@ -443,7 +443,7 @@ export function DatabaseElement(
                 }
                 className={
                   isQuietInline
-                    ? 'opacity-0 transition-opacity group-hover/database:opacity-100 focus-within:opacity-100'
+                    ? 'opacity-0 transition-opacity group-hover/database:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100'
                     : undefined
                 }
                 edit={edit}
@@ -569,6 +569,7 @@ export function DatabaseElement(
                       edit={edit}
                       groupBy={activeGroupBy}
                       hasActiveQuery={hasActiveQuery}
+                      key={data.database.id}
                       memory={memory}
                       onAddRow={edit ? addNewRow : undefined}
                       onClearQuery={clearQuery}

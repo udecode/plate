@@ -142,7 +142,7 @@ export function DatabaseList({
         </ul>
         {remaining > 0 && (
           <button
-            className="rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            className="min-h-10 rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-accent/60 hover:text-foreground md:min-h-0 pointer-coarse:min-h-10"
             onClick={() =>
               setLimits((current) => ({
                 ...current,

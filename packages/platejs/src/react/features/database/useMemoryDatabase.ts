@@ -11,11 +11,17 @@ import {
   databaseWriteEffect,
   type MemoryDatabaseStore,
 } from '../../../features/database';
+import { computeStepReorder } from '../../../features/database/lib/databaseSnapshotMutations';
 import { getEditorRuntimeOwner, useEditor } from '../../core';
+
+type HistoryEntry = {
+  history: DatabaseHistory;
+  notifyRef: { current: (message: string) => void };
+};
 
 const histories = new WeakMap<
   object,
-  WeakMap<MemoryDatabaseStore, DatabaseHistory>
+  WeakMap<MemoryDatabaseStore, HistoryEntry>
 >();
 
 const noop = () => {};
@@ -30,7 +36,7 @@ function getOrCreateHistory(
   owner: object,
   store: MemoryDatabaseStore,
   notify: (message: string) => void
-): DatabaseHistory {
+): HistoryEntry {
   let byStore = histories.get(owner);
   if (!byStore) {
     byStore = new WeakMap();
@@ -39,11 +45,12 @@ function getOrCreateHistory(
   const existing = byStore.get(store);
   if (existing) return existing;
 
+  const notifyRef = { current: notify };
   const history = createDatabaseHistory({
     apply: noop,
     classifyError: store.classifyError,
     isOnline: () => true,
-    notify,
+    notify: (message) => notifyRef.current(message),
     queue: (_databaseId, task) => task(),
     send: (request) => {
       store.replay(request);
@@ -51,9 +58,10 @@ function getOrCreateHistory(
       return Promise.resolve();
     },
   });
-  byStore.set(store, history);
+  const entry = { history, notifyRef };
+  byStore.set(store, entry);
 
-  return history;
+  return entry;
 }
 
 /**
@@ -73,7 +81,11 @@ export function useMemoryDatabase(
     : getEditorRuntimeOwner(editor);
   const notify = options?.notify ?? noop;
   const openPage = options?.openPage ?? noop;
-  const history = getOrCreateHistory(owner, store, notify);
+  const { history, notifyRef } = getOrCreateHistory(owner, store, notify);
+
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify, notifyRef]);
 
   const snapshot = useSyncExternalStore(
     store.subscribe,
@@ -158,21 +170,7 @@ export function useMemoryDatabase(
 
         try {
           const prevRows = store.getSnapshot(databaseId)?.rows ?? [];
-          const prevIdx = prevRows.findIndex(
-            (row) => row.id === reorderInput.rowId
-          );
-          const beforeAfterRowId =
-            prevIdx > 0 ? (prevRows[prevIdx - 1]?.id ?? null) : null;
-          const stepReorder =
-            prevIdx !== -1 &&
-            reorderInput.rowId !== reorderInput.afterRowId &&
-            beforeAfterRowId !== reorderInput.afterRowId
-              ? {
-                  afterRowId: reorderInput.afterRowId,
-                  beforeAfterRowId,
-                  rowId: reorderInput.rowId,
-                }
-              : undefined;
+          const stepReorder = computeStepReorder(prevRows, added, reorderInput);
           const result = store.write(
             databaseId,
             rows,

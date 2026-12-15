@@ -154,7 +154,7 @@ export function DatabaseTimeline({
             <button
               aria-checked={scale === key}
               className={cn(
-                'h-6 rounded px-2 text-xs transition-colors',
+                'h-10 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-10 pointer-coarse:px-2.5',
                 scale === key
                   ? 'bg-accent font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -191,7 +191,12 @@ export function DatabaseTimeline({
           onClearQuery={onClearQuery}
         />
       ) : (
-        <div className="flex overflow-hidden rounded-lg border border-border text-sm">
+        <div
+          className={cn(
+            'flex overflow-hidden rounded-lg border border-border text-sm',
+            MOBILE_BLEED_CLASS
+          )}
+        >
           <div className="w-28 shrink-0 border-r border-border sm:w-44">
             <div className="h-12 border-b border-border bg-muted/40" />
             {[...dated.map((item) => item.row), ...undated].map((row) => (
@@ -215,10 +220,7 @@ export function DatabaseTimeline({
               </div>
             ))}
           </div>
-          <div
-            className={cn('min-w-0 flex-1 overflow-x-auto', MOBILE_BLEED_CLASS)}
-            ref={scroller}
-          >
+          <div className="min-w-0 flex-1 overflow-x-auto" ref={scroller}>
             <div className="relative" style={{ width }}>
               <div className="sticky top-0 z-20 h-12 border-b border-border bg-muted">
                 <div className="relative h-6">

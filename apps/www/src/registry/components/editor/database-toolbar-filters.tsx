@@ -47,7 +47,11 @@ import {
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
-import { moveMenuFocusByArrow, OptionTag } from './database-cell';
+import {
+  moveMenuFocusByArrow,
+  OptionTag,
+  stopNonEscapeKeys,
+} from './database-cell';
 import { NO_MOTION } from './database-views';
 
 const OPERATOR_LABELS: Readonly<Record<FilterOperator, string>> = {
@@ -215,7 +219,7 @@ function FilterRulePill({
       >
         <PopoverTrigger asChild>
           <button
-            className="flex items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60"
+            className="flex min-h-10 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-10"
             type="button"
           >
             <span className="max-w-52 truncate">
@@ -226,7 +230,7 @@ function FilterRulePill({
         <PopoverContent
           align="start"
           className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
-          onKeyDown={(event) => event.stopPropagation()}
+          onKeyDown={stopNonEscapeKeys}
         >
           <div className="flex items-center gap-1.5">
             <Select
@@ -444,7 +448,7 @@ function FilterRulePill({
 
           <div className="flex justify-end border-t border-border pt-1.5">
             <button
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-destructive hover:bg-destructive/10"
+              className="inline-flex min-h-10 items-center gap-1 rounded px-2 py-0.5 text-destructive hover:bg-destructive/10 md:min-h-0 pointer-coarse:min-h-10"
               onClick={() => {
                 onOpenChange(false);
                 onRemove();
@@ -459,7 +463,7 @@ function FilterRulePill({
       </Popover>
       <button
         aria-label={`Remove filter on ${property.name}`}
-        className="rounded-r-full pr-1.5 pl-0.5 text-muted-foreground hover:text-foreground"
+        className="inline-flex min-h-10 items-center rounded-r-full pr-2 pl-1 text-muted-foreground hover:text-foreground md:min-h-0 md:pr-1.5 md:pl-0.5 pointer-coarse:min-h-10 pointer-coarse:pr-2 pointer-coarse:pl-1"
         onClick={onRemove}
         type="button"
       >
@@ -686,7 +690,7 @@ export function DatabaseFilterBar({
           <Popover onOpenChange={setSortPillOpen} open={sortPillOpen}>
             <PopoverTrigger asChild>
               <button
-                className="flex items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60"
+                className="flex min-h-10 items-center gap-1 rounded-l-full px-2.5 py-0.5 hover:bg-accent/60 md:min-h-0 pointer-coarse:min-h-10"
                 type="button"
               >
                 {sorts.length === 1 && firstSort ? (
@@ -711,7 +715,7 @@ export function DatabaseFilterBar({
             <PopoverContent
               align="start"
               className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={stopNonEscapeKeys}
             >
               <SortPopoverContent
                 onPatchConfig={onPatchConfig}
@@ -722,7 +726,7 @@ export function DatabaseFilterBar({
           </Popover>
           <button
             aria-label="Clear sorts"
-            className="rounded-r-full pr-1.5 pl-0.5 text-muted-foreground hover:text-foreground"
+            className="inline-flex min-h-10 items-center rounded-r-full pr-2 pl-1 text-muted-foreground hover:text-foreground md:min-h-0 md:pr-1.5 md:pl-0.5 pointer-coarse:min-h-10 pointer-coarse:pr-2 pointer-coarse:pl-1"
             onClick={() => onPatchConfig({ sorts: [] })}
             type="button"
           >
@@ -738,7 +742,7 @@ export function DatabaseFilterBar({
       {filters.length > 1 && (
         <button
           aria-label="Toggle filter match mode"
-          className="rounded border border-border bg-background px-2 py-0.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="min-h-10 rounded border border-border bg-background px-2.5 py-0.5 font-medium text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:px-2 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
           onClick={toggleMode}
           type="button"
         >
@@ -762,7 +766,7 @@ export function DatabaseFilterBar({
         <Popover onOpenChange={setAddOpen} open={addOpen}>
           <PopoverTrigger asChild>
             <button
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              className="inline-flex min-h-10 items-center gap-1 rounded px-2.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 md:min-h-0 md:px-2 pointer-coarse:min-h-10 pointer-coarse:px-2.5"
               disabled={filters.length >= MAX_FILTERS}
               type="button"
             >
@@ -773,7 +777,7 @@ export function DatabaseFilterBar({
           <PopoverContent
             align="start"
             className={cn('w-52 p-1.5 text-xs', NO_MOTION)}
-            onKeyDown={(event) => event.stopPropagation()}
+            onKeyDown={stopNonEscapeKeys}
           >
             <PropertySearchList
               onSelect={(property) => {
@@ -787,7 +791,7 @@ export function DatabaseFilterBar({
       )}
       {filters.length > 0 && (
         <button
-          className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="min-h-10 rounded px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground md:min-h-0 md:px-1.5 pointer-coarse:min-h-10 pointer-coarse:px-2"
           onClick={() => onPatchConfig({ filters: [] })}
           type="button"
         >

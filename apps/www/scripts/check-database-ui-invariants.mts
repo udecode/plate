@@ -126,8 +126,95 @@ export function auditDatabaseUiSource(
   let hasHrefGuard = false;
   let hasEditingGuard = false;
   let hasSwallowPreventDefault = false;
+  let hasCellOverlayVisualViewport = false;
+  let hasCellOverlayVvListener = false;
+
+  const isBareStopPropagationArrow = (expr: ts.Expression): boolean => {
+    if (!ts.isArrowFunction(expr)) return false;
+    const { body } = expr;
+    const call = ts.isCallExpression(body)
+      ? body
+      : ts.isBlock(body) &&
+          body.statements.length === 1 &&
+          ts.isExpressionStatement(body.statements[0]) &&
+          ts.isCallExpression(body.statements[0].expression)
+        ? body.statements[0].expression
+        : null;
+    return Boolean(
+      call &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === 'stopPropagation'
+    );
+  };
 
   const visit = (node: ts.Node) => {
+    // Rule 16: Curated database package barrel (zero export *)
+    if (
+      relPath.endsWith('packages/platejs/src/features/database/lib/index.ts') &&
+      ts.isExportDeclaration(node) &&
+      !node.exportClause
+    ) {
+      violations.push({
+        file: relPath,
+        fix: 'Replace `export *` in packages/platejs/src/features/database/lib/index.ts with explicit curated exports.',
+        invariant: 'no-barrel-export-star',
+        line: lineOf(sf, node.getStart(sf)),
+      });
+    }
+
+    // Rule 15: Single horizontal scroll-fade state owner
+    if (
+      baseName !== 'database-views.tsx' &&
+      ts.isIdentifier(node) &&
+      node.text === 'setCanScrollRight'
+    ) {
+      violations.push({
+        file: relPath,
+        fix: 'Reuse useHorizontalScrollFade from ./database-views instead of rolling custom setCanScrollRight state.',
+        invariant: 'single-scroll-fade-owner',
+        line: lineOf(sf, node.getStart(sf)),
+      });
+    }
+
+    // Rule 10a: TITLE_LEFT in database-table-parts.tsx must be sm:-prefixed
+    if (
+      baseName === 'database-table-parts.tsx' &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'TITLE_LEFT' &&
+      node.initializer &&
+      ts.isStringLiteralLike(node.initializer) &&
+      node.initializer.text.split(/\s+/).some((t) => t.startsWith('left-'))
+    ) {
+      violations.push({
+        file: relPath,
+        fix: 'Prefix TITLE_LEFT with `sm:` (for example `sm:left-15`) so mobile table views do not pin the title column across the viewport.',
+        invariant: 'table-mobile-no-sticky-left',
+        line: lineOf(sf, node.getStart(sf)),
+      });
+    }
+
+    // Rule 13: CellOverlay in database-cell.tsx must clamp and listen to visualViewport
+    if (baseName === 'database-cell.tsx') {
+      if (
+        ts.isPropertyAccessExpression(node) &&
+        node.name.text === 'visualViewport'
+      ) {
+        hasCellOverlayVisualViewport = true;
+      }
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'addEventListener' &&
+        node.arguments.length >= 1 &&
+        ts.isStringLiteralLike(node.arguments[0]) &&
+        node.arguments[0].text === 'resize' &&
+        node.expression.expression.getText(sf).includes('vv')
+      ) {
+        hasCellOverlayVvListener = true;
+      }
+    }
+
     // Rule 6: Import DAG & no inverted imports
     if (
       ts.isImportDeclaration(node) &&
@@ -225,6 +312,74 @@ export function auditDatabaseUiSource(
       const tag = getJsxTagName(node.tagName);
       const classAttr = getAttr(node.attributes, 'className');
       const classes = classAttr ? collectClassStrings(classAttr) : [];
+
+      // Rule 11: No bare onKeyDown={(e) => e.stopPropagation()} swallowing Escape in database-*.tsx
+      const onKeyDownAttr = getAttr(node.attributes, 'onKeyDown');
+      if (
+        onKeyDownAttr?.initializer &&
+        ts.isJsxExpression(onKeyDownAttr.initializer) &&
+        onKeyDownAttr.initializer.expression &&
+        isBareStopPropagationArrow(onKeyDownAttr.initializer.expression)
+      ) {
+        violations.push({
+          file: relPath,
+          fix: 'Use stopNonEscapeKeys from ./database-cell instead of unconditional onKeyDown stopPropagation so Escape bubbles to popovers.',
+          invariant: 'no-unconditional-keydown-stop',
+          line: lineOf(sf, onKeyDownAttr.getStart(sf)),
+        });
+      }
+
+      // Rule 14: No low-contrast text-muted-foreground/<10..69> tokens in database-*.tsx
+      if (
+        classes.some((c) =>
+          c
+            .split(/\s+/)
+            .some((t) => /^text-muted-foreground\/[1-6]\d?$/.test(t))
+        )
+      ) {
+        violations.push({
+          file: relPath,
+          fix: 'Use full text-muted-foreground instead of opacity-dimmed text-muted-foreground/50 or /60.',
+          invariant: 'no-low-contrast-muted-text',
+          line: lineOf(sf, node.getStart(sf)),
+        });
+      }
+
+      // Rule 12: isQuietInline toolbar must stay visible on touch devices
+      if (
+        baseName === 'database.tsx' &&
+        hasToken(classes, 'opacity-0') &&
+        hasToken(classes, 'group-hover/database:opacity-100') &&
+        !hasToken(classes, '[@media(hover:none)]:opacity-100') &&
+        !hasToken(classes, 'pointer-coarse:opacity-100')
+      ) {
+        violations.push({
+          file: relPath,
+          fix: 'Add `[@media(hover:none)]:opacity-100 pointer-coarse:opacity-100` whenever hiding database toolbar controls behind group-hover.',
+          invariant: 'quiet-inline-touch-visible',
+          line: lineOf(sf, node.getStart(sf)),
+        });
+      }
+
+      // Rule 10b: Table <td>/<th> cells must not apply unprefixed horizontal left-* pinning (or bare sticky on <td>)
+      if (
+        (baseName === 'database-table.tsx' ||
+          baseName === 'database-table-parts.tsx') &&
+        (tag === 'td' || tag === 'th')
+      ) {
+        const hasBareLeft = classes.some((c) =>
+          c.split(/\s+/).some((t) => t.startsWith('left-'))
+        );
+        const hasBareStickyOnTd = tag === 'td' && hasToken(classes, 'sticky');
+        if (hasBareLeft || hasBareStickyOnTd) {
+          violations.push({
+            file: relPath,
+            fix: 'Scope horizontal table column pinning to `sm:sticky` and `sm:left-*` (keeping `relative` on <td> and `sticky top-0` on <th>) so phones can scroll horizontally (plate-private#509).',
+            invariant: 'table-mobile-no-sticky-left',
+            line: lineOf(sf, node.getStart(sf)),
+          });
+        }
+      }
 
       // Rule 1: [data-database-table-scroll] must have isolate and never z-50
       if (
@@ -360,6 +515,19 @@ export function auditDatabaseUiSource(
   }
 
   if (
+    baseName === 'database-cell.tsx' &&
+    (!hasCellOverlayVisualViewport || !hasCellOverlayVvListener) &&
+    content.includes('function CellOverlay(')
+  ) {
+    violations.push({
+      file: relPath,
+      fix: 'Clamp CellOverlay against anchor.ownerDocument.defaultView?.visualViewport and subscribe to visualViewport resize/scroll events.',
+      invariant: 'cell-overlay-visual-viewport',
+      line: 1,
+    });
+  }
+
+  if (
     baseName === 'database-board-dnd.ts' &&
     (!hasHrefGuard || !hasEditingGuard || !hasSwallowPreventDefault)
   ) {
@@ -410,6 +578,14 @@ export function runDatabaseUiInvariants(
         ...auditDatabaseUiSource(rel, fs.readFileSync(abs, 'utf-8'))
       );
     }
+  }
+
+  const barrelRel = 'packages/platejs/src/features/database/lib/index.ts';
+  const barrelAbs = path.join(repoRoot, barrelRel);
+  if (fs.existsSync(barrelAbs)) {
+    violations.push(
+      ...auditDatabaseUiSource(barrelRel, fs.readFileSync(barrelAbs, 'utf-8'))
+    );
   }
 
   return violations;

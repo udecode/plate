@@ -65,6 +65,8 @@ export function useDatabaseView({
   const readOnly = useEditorReadOnly();
   const editor = useEditor();
   const path = usePath();
+  const readyId = data.status === 'ready' ? data.database.id : null;
+  const [lastReadyId, setLastReadyId] = useState<string | null>(readyId);
   const [localViewId, setLocalViewId] = useState<string | null>(null);
   const [localOverrides, setLocalOverrides] = useState<
     Record<string, ViewConfig>
@@ -79,6 +81,20 @@ export function useDatabaseView({
   const [pinnedRowIds, setPinnedRowIds] = useState<ReadonlySet<string>>(
     () => new Set()
   );
+
+  if (readyId !== null && readyId !== lastReadyId) {
+    setLastReadyId(readyId);
+    if (lastReadyId !== null) {
+      setLocalViewId(null);
+      setLocalOverrides({});
+      setLocalGroupBy({});
+      setSearchQuery('');
+      setFilterBarCollapsed(false);
+      setEditingFilterId(null);
+      setPendingNewRowId(null);
+      setPinnedRowIds(new Set());
+    }
+  }
 
   const edit = data.status === 'ready' && !readOnly ? data.edit : null;
   const authored = getOptionalAuthoredRead(editor);
@@ -166,7 +182,13 @@ export function useDatabaseView({
     ) {
       setFilterBarCollapsed(false);
     }
-    setPinnedRowIds(new Set());
+    if (
+      patch.filters !== undefined ||
+      patch.filterMode !== undefined ||
+      patch.sorts !== undefined
+    ) {
+      setPinnedRowIds(new Set());
+    }
     if (edit) {
       edit.setView(effectiveView.id, { configPatch: patch });
 
@@ -337,19 +359,23 @@ export function useDatabaseView({
 
     const rowId = createDatabaseKey();
     const title = options?.title !== undefined ? options.title : defaults.title;
+    const addedRow = {
+      cells: mergedCells,
+      rowId,
+      ...(title !== undefined ? { title } : {}),
+    };
 
-    if (
-      edit.write([], {
-        added: [
-          {
-            cells: mergedCells,
-            rowId,
-            ...(title !== undefined ? { title } : {}),
-          },
-        ],
-      })
-    ) {
-      if (options?.afterRowId) {
+    const wrote =
+      options?.afterRowId && edit.writeAndReorder
+        ? edit.writeAndReorder(
+            [],
+            { afterRowId: options.afterRowId, rowId },
+            { added: [addedRow] }
+          )
+        : edit.write([], { added: [addedRow] });
+
+    if (wrote) {
+      if (options?.afterRowId && !edit.writeAndReorder) {
         edit.reorderRows(rowId, options.afterRowId);
       }
       pinRows([rowId]);

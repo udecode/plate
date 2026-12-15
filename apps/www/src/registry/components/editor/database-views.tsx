@@ -150,36 +150,38 @@ export function useHorizontalScrollFade<T extends HTMLElement>(
   refreshKey: string
 ) {
   const scrollRef = useRef<T>(null);
+  const [scrollElement, setScrollElement] = useState<T | null>(null);
   const [setWidthElement, clientWidth] = useElementWidth<T>();
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   const attach = (node: T | null) => {
     scrollRef.current = node;
+    setScrollElement(node);
     setWidthElement(node);
   };
 
   useEffect(() => {
-    const list = scrollRef.current;
-    if (!list) return undefined;
+    if (!scrollElement) return undefined;
 
     const update = () => {
       setCanScrollRight(
-        list.scrollLeft + list.clientWidth < list.scrollWidth - 2
+        scrollElement.scrollLeft + scrollElement.clientWidth <
+          scrollElement.scrollWidth - 2
       );
     };
 
     const frame = window.requestAnimationFrame(update);
-    list.addEventListener('scroll', update, { passive: true });
+    scrollElement.addEventListener('scroll', update, { passive: true });
     window.addEventListener('resize', update, { passive: true });
 
     return () => {
       window.cancelAnimationFrame(frame);
-      list.removeEventListener('scroll', update);
+      scrollElement.removeEventListener('scroll', update);
       window.removeEventListener('resize', update);
     };
-  }, [clientWidth, refreshKey]);
+  }, [clientWidth, refreshKey, scrollElement]);
 
-  return { attach, canScrollRight, scrollRef };
+  return { attach, canScrollRight, clientWidth, scrollElement, scrollRef };
 }
 
 /** Put a freshly added row's title into edit mode once it renders. */

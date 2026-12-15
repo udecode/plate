@@ -145,7 +145,10 @@ const buildRequest = (step: Step): DatabaseReplayRequest => {
     req.replayTag = `${DATABASE_REPLAY_TAG_PREFIX}${step.writeId}`;
     req[undo ? 'trash' : 'restore'] = step.added;
   }
-  if (step.reorder) {
+  if (
+    step.reorder &&
+    !(undo && step.added.some((row) => row.rowId === step.reorder?.rowId))
+  ) {
     req.reorder = {
       afterRowId: undo
         ? step.reorder.beforeAfterRowId
@@ -216,6 +219,13 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
       return timedOutResult;
     };
 
+    let pendingReleased = false;
+    const releasePending = () => {
+      if (pendingReleased) return;
+      pendingReleased = true;
+      bump(cfg.databaseId, -1);
+    };
+
     const runQueued = async (): Promise<T> => {
       if (isTimedOut()) return giveUp();
       if (cfg.prepare) {
@@ -238,19 +248,24 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
         return cfg.skip(errMsg(c) || MSG[c.kind] || '');
       } finally {
         clearTimeout(abortTimer);
+        releasePending();
       }
     };
 
     bump(cfg.databaseId, 1);
+    let queuedSettled = false;
+    const queued = opt.queue(cfg.databaseId, runQueued).finally(() => {
+      queuedSettled = true;
+    });
     try {
       // Arm timeoutMs ahead of opt.queue so timeout beats abortMs on synchronous queues.
       const limit = new Promise<T>((resolve) => {
         timer = setTimeout(() => resolve(giveUp()), timeoutMs);
       });
-      return await Promise.race([limit, opt.queue(cfg.databaseId, runQueued)]);
+      return await Promise.race([limit, queued]);
     } finally {
       clearTimeout(timer);
-      bump(cfg.databaseId, -1);
+      if (!started || queuedSettled) releasePending();
     }
   };
 
@@ -287,7 +302,13 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
               const b =
                 first && !first.value.unanswered ? first.value.before : null;
               if (b === null) return skipStep(MSG.unsaved);
-              step = { ...step, before: b };
+              step = {
+                ...step,
+                before: b,
+                ...(first?.value.reorder
+                  ? { reorder: first.value.reorder }
+                  : { reorder: undefined }),
+              };
               return null;
             }
           : undefined,
@@ -370,12 +391,25 @@ export function createDatabaseHistory(opt: DatabaseHistoryOptions) {
     isReplaying: (databaseId: string) => pending.has(databaseId),
     record: (input: {
       editor: Editor;
-      save: () => Promise<{ old: DatabaseRowValues[] }>;
+      save: () => Promise<{
+        old: DatabaseRowValues[];
+        reorderFailed?: boolean;
+      }>;
       step: Step;
     }) => {
       const rec: Step = { ...input.step, seq: (nextSeq += 1) };
       const firstWrite: Promise<Res<Step>> = input.save().then(
-        ({ old }) => ({ status: 'applied', value: { ...rec, before: old } }),
+        ({ old, reorderFailed }) => {
+          const { reorder, ...rest } = rec;
+          return {
+            status: 'applied',
+            value: {
+              ...rest,
+              before: old,
+              ...(!reorderFailed && reorder ? { reorder } : {}),
+            },
+          };
+        },
         (error: unknown) => {
           const c = opt.classifyError(error);
           return c.kind !== 'error' && c.kind !== 'unanswered'

@@ -53,6 +53,7 @@ import {
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
 
+import { stopNonEscapeKeys } from './database-cell';
 import {
   DatabaseFilterBar,
   PropertySearchList,
@@ -238,7 +239,7 @@ function ViewMenuPopover({
       <FloatingPopoverContent
         align="start"
         className="max-h-[min(36rem,75vh)] w-72 space-y-2 overflow-y-auto p-2 text-sm"
-        onKeyDown={(event) => event.stopPropagation()}
+        onKeyDown={stopNonEscapeKeys}
       >
         <input
           aria-label="View name"
@@ -253,6 +254,7 @@ function ViewMenuPopover({
               onOpenChange(false);
             } else if (event.key === 'Escape') {
               event.preventDefault();
+              event.stopPropagation();
               setNameDraft(view.name ?? '');
               onOpenChange(false);
             }
@@ -589,7 +591,7 @@ export function DatabaseViewTabs({
                 'w-80 max-w-[calc(100vw-2rem)] p-2 text-sm',
                 NO_MOTION
               )}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={stopNonEscapeKeys}
             >
               <p className="px-1 pb-1.5 text-xs text-muted-foreground">
                 Add a view
@@ -734,7 +736,7 @@ export function DatabaseQueryToolbar({
             <PopoverContent
               align="end"
               className={cn('w-52 p-1.5 text-xs', NO_MOTION)}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={stopNonEscapeKeys}
             >
               <PropertySearchList
                 onSelect={(property) => {
@@ -792,7 +794,7 @@ export function DatabaseQueryToolbar({
               <PopoverContent
                 align="end"
                 className={cn('w-56 space-y-0.5 p-1 text-xs', NO_MOTION)}
-                onKeyDown={(event) => event.stopPropagation()}
+                onKeyDown={stopNonEscapeKeys}
               >
                 <p className="px-2 pt-1 pb-1.5 text-muted-foreground">
                   Group by
@@ -858,7 +860,7 @@ export function DatabaseQueryToolbar({
           <PopoverContent
             align="end"
             className={cn('w-72 space-y-2 p-2.5 text-xs', NO_MOTION)}
-            onKeyDown={(event) => event.stopPropagation()}
+            onKeyDown={stopNonEscapeKeys}
           >
             <SortPopoverContent
               onPatchConfig={onPatchConfig}
@@ -896,7 +898,7 @@ export function DatabaseQueryToolbar({
             <PopoverContent
               align="end"
               className={cn('w-60 space-y-1.5 p-2 text-xs', NO_MOTION)}
-              onKeyDown={(event) => event.stopPropagation()}
+              onKeyDown={stopNonEscapeKeys}
             >
               <div className="flex items-center justify-between px-1 text-muted-foreground">
                 <span>Properties</span>
@@ -1031,7 +1033,7 @@ export function DatabaseQueryToolbar({
                     'w-72 max-w-[calc(100vw-2rem)] p-1.5 text-sm',
                     NO_MOTION
                   )}
-                  onKeyDown={(event) => event.stopPropagation()}
+                  onKeyDown={stopNonEscapeKeys}
                 >
                   <TemplatesMenu
                     edit={edit}

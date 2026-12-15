@@ -11,6 +11,7 @@ import type {
   DatabaseReplayRequest,
 } from './databaseHistory';
 import { applySchemaChange } from './databaseSchema';
+import { applySnapshotRowWrite } from './databaseSnapshotMutations';
 import {
   type Cell,
   createDatabaseKey,
@@ -524,40 +525,33 @@ export function createMemoryDatabaseStore(
       }
 
       const now = new Date();
-      let nextRows = current.rows.filter((row) => !trashIds.has(row.id));
-      nextRows = applyRowValues(
-        current.properties,
-        nextRows,
-        validatedUpdates,
-        now
-      );
-      if (validatedRestore.length > 0) {
-        nextRows = appendRows(
-          current.properties,
-          nextRows,
-          validatedRestore,
-          now
-        );
-        for (const restored of validatedRestore) {
-          trashBucket.delete(restored.rowId);
-        }
+      for (const restored of validatedRestore) {
+        trashBucket.delete(restored.rowId);
       }
 
-      const nextSnapshot = { ...current, rows: nextRows };
       const { reorder } = request;
+      const updatedSnapshot = applySnapshotRowWrite(
+        current,
+        {
+          restore: validatedRestore,
+          rows: validatedUpdates,
+          trash: request.trash,
+        },
+        now
+      );
       const canReorder =
         reorder !== undefined &&
-        nextRows.some((row) => row.id === reorder.rowId) &&
+        updatedSnapshot.rows.some((row) => row.id === reorder.rowId) &&
         (reorder.afterRowId === null ||
-          nextRows.some((row) => row.id === reorder.afterRowId));
+          updatedSnapshot.rows.some((row) => row.id === reorder.afterRowId));
       commit(
         canReorder
           ? reorderDatabaseSnapshotRows(
-              nextSnapshot,
+              updatedSnapshot,
               reorder.rowId,
               reorder.afterRowId
             )
-          : nextSnapshot
+          : updatedSnapshot
       );
     },
     setSnapshot: (snapshot) => {

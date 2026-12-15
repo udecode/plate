@@ -449,7 +449,7 @@ export const steps = [
     run: 'pnpm check:database-ui-invariants',
     light: true,
     invariant:
-      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with one arrow-focus owner, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps split modules present across Space and Agent.',
+      'Database UI keeps table scrollers and non-title cells isolated, avoids w-max and opacity-50 footer dimming, scopes horizontal table pinning off mobile (plate-private#509), keeps FloatingPopover inputs Escape-safe and touch-visible, clamps CellOverlay to visualViewport, preserves Gallery/List full-card hit targets, enforces an acyclic database-* import DAG with single arrow-focus and scroll-fade owners, bans export * in platejs/database/lib/index.ts, maps mixed Checkbox state on Base UI without childless SelectValue, bounds Timeline date spans, guards Board link/editing drags, and keeps split modules present across Space and Agent.',
     fix: 'Fix the reported database UI structural invariant or sync Space/Agent and rerun pnpm check:database-ui-invariants',
     affected: (files) =>
       files.some(

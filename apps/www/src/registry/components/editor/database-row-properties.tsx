@@ -130,7 +130,7 @@ export function DatabaseRowProperties({
     >
       {properties.map((property, index) => (
         <div
-          className="flex min-h-8 items-start gap-2"
+          className="flex min-h-10 items-start gap-2 md:min-h-8 pointer-coarse:min-h-10"
           data-property={property.id}
           key={property.id}
         >
@@ -172,7 +172,7 @@ export function DatabaseRowProperties({
       {edit && (
         <AddPropertyMenu edit={edit}>
           <button
-            className="mt-1 flex h-8 w-fit items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="mt-1 flex h-10 w-fit items-center gap-1.5 rounded px-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:h-8 pointer-coarse:h-10"
             type="button"
           >
             <PlusIcon className="size-3.5" />
@@ -338,7 +338,7 @@ function PropertyValue({
               {raw}
             </span>
           ) : (
-            <span className="text-muted-foreground/60">—</span>
+            <span className="text-muted-foreground">—</span>
           )}
         </button>
         {href && (

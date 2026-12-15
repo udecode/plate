@@ -15,6 +15,7 @@ import { type ReactNode, useState } from 'react';
 
 import { cn } from '@/lib/utils';
 
+import { OPTION_DOT_CLASSES } from './database-cell';
 import {
   EmptyRows,
   type LayoutProps,
@@ -79,18 +80,6 @@ const SERIES: readonly OptionColor[] = [
   'red',
   'brown',
 ];
-
-const SWATCH: Record<OptionColor, string> = {
-  blue: 'bg-blue-500 dark:bg-blue-400',
-  brown: 'bg-amber-700 dark:bg-amber-500',
-  gray: 'bg-zinc-400 dark:bg-zinc-500',
-  green: 'bg-emerald-500 dark:bg-emerald-400',
-  orange: 'bg-orange-500 dark:bg-orange-400',
-  pink: 'bg-pink-500 dark:bg-pink-400',
-  purple: 'bg-purple-500 dark:bg-purple-400',
-  red: 'bg-red-500 dark:bg-red-400',
-  yellow: 'bg-yellow-500 dark:bg-yellow-400',
-};
 
 const NUMBER_FORMAT = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 2,
@@ -521,7 +510,7 @@ function DonutChart({
               aria-hidden="true"
               className={cn(
                 'size-2 shrink-0 rounded-full',
-                SWATCH[bucketColor(bucket, index)]
+                OPTION_DOT_CLASSES[bucketColor(bucket, index)]
               )}
             />
             <span className="min-w-0 flex-1 truncate">{bucket.label}</span>
@@ -588,7 +577,7 @@ export function DatabaseChart({
             <button
               aria-checked={chartType === option.type}
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded px-2 text-xs transition-colors [&_svg]:size-3.5',
+                'inline-flex h-10 items-center gap-1 rounded px-2.5 text-xs transition-colors md:h-6 md:px-2 pointer-coarse:h-10 pointer-coarse:px-2.5 [&_svg]:size-3.5',
                 chartType === option.type
                   ? 'bg-accent font-medium text-foreground'
                   : 'text-muted-foreground hover:text-foreground'

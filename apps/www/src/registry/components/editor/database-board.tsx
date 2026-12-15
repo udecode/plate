@@ -1,6 +1,5 @@
 'use client';
 
-import { PlusIcon } from 'lucide-react';
 import {
   type BoardProperty,
   type DatabaseEdit,
@@ -32,6 +31,7 @@ import {
   type AddRow,
   EmptyRows,
   MOBILE_BLEED_CLASS,
+  NewRowButton,
   usePendingTitleEdit,
 } from './database-views';
 
@@ -641,7 +641,7 @@ export function DatabaseBoard({
               {columnRows.length > shown.length && (
                 <button
                   className={cn(
-                    'rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground',
+                    'min-h-10 rounded-md px-1.5 py-1 text-left text-sm text-muted-foreground md:min-h-0 pointer-coarse:min-h-10',
                     !isDragging && 'hover:bg-muted/80'
                   )}
                   onClick={() =>
@@ -656,21 +656,17 @@ export function DatabaseBoard({
                 </button>
               )}
               {edit && onAddRow && (
-                <button
+                <NewRowButton
                   className={cn(
-                    'flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-muted-foreground',
-                    !isDragging && 'hover:bg-muted/80'
+                    'gap-1 px-1.5 py-1',
+                    isDragging ? 'hover:bg-transparent' : 'hover:bg-muted/80'
                   )}
                   onClick={() =>
                     onAddRow({
                       cells: { [groupBy.id]: option ? [option.id] : null },
                     })
                   }
-                  type="button"
-                >
-                  <PlusIcon className="size-4" />
-                  New
-                </button>
+                />
               )}
             </section>
           );
