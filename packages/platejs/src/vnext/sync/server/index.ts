@@ -5,7 +5,7 @@ import {
   type Step,
 } from '../../core';
 import {
-  rebaseStepsOverRemote,
+  transformStepLists,
   validateWireSteps,
   type WireEnvelopeV4,
 } from '../protocol';
@@ -29,12 +29,21 @@ export interface PersistedSyncRoomState {
   readonly value: DocumentValue;
 }
 
+interface ActorCausalBridge {
+  readonly baseRevision: number;
+  readonly clientSeq: number;
+  readonly committedRevision: number;
+  readonly pendingDelta: readonly Step[];
+}
+
 /**
  * DOM-free & React-free authoritative sync server room log.
  * Validates wire envelopes, deduplicates (actorId, clientSeq), enforces CAS on
- * encrypted envelopes, rebases stale plaintext envelopes, and applies steps deterministically.
+ * encrypted envelopes, rebases stale plaintext envelopes (including pipelined
+ * multi-envelope offline queues per actor via inductive causal bridges), and applies steps deterministically.
  */
 export class SyncServerRoom {
+  private readonly actorBridges = new Map<string, ActorCausalBridge>();
   private readonly authorize?: (envelope: WireEnvelopeV4) => boolean;
   private readonly log: WireEnvelopeV4[] = [];
   private revision = 0;
@@ -44,23 +53,34 @@ export class SyncServerRoom {
   constructor(initial: DocumentValue, options?: SyncServerRoomOptions) {
     this.value = cloneValue(initial);
     this.authorize = options?.authorize;
-    if (
+    const snapshotRevision =
       typeof options?.initialRevision === 'number' &&
       Number.isSafeInteger(options.initialRevision) &&
       options.initialRevision >= 0
-    ) {
-      this.revision = options.initialRevision;
-    }
+        ? options.initialRevision
+        : 0;
+    this.revision = snapshotRevision;
     if (options?.initialLog) {
-      for (const env of options.initialLog) {
+      const sortedLog = options.initialLog
+        .slice()
+        .sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
+      for (const env of sortedLog) {
         const cloned = cloneValue(env);
-        this.log.push(cloned);
-        this.seenByActor.set(`${cloned.actorId}:${cloned.clientSeq}`, cloned);
+        const dedupKey = `${cloned.actorId}:${cloned.clientSeq}`;
+        if (this.seenByActor.has(dedupKey)) continue;
+        const envRev = cloned.revision ?? this.revision + 1;
+        // Replay WAL tail entries written after the persisted snapshot revision.
         if (
-          typeof cloned.revision === 'number' &&
-          cloned.revision > this.revision
+          envRev > snapshotRevision &&
+          cloned.encryptedPayload === undefined
         ) {
-          this.revision = cloned.revision;
+          const validSteps = validateWireSteps(cloned.steps);
+          this.value = applyStepsToValue(this.value, validSteps);
+        }
+        this.log.push(cloned);
+        this.seenByActor.set(dedupKey, cloned);
+        if (envRev > this.revision) {
+          this.revision = envRev;
         }
       }
     }
@@ -174,9 +194,9 @@ export class SyncServerRoom {
       };
     }
 
-    let steps: readonly Step[];
+    let rawSteps: readonly Step[];
     try {
-      steps = validateWireSteps(envelope.steps);
+      rawSteps = validateWireSteps(envelope.steps);
     } catch (error) {
       return {
         accepted: false,
@@ -185,11 +205,56 @@ export class SyncServerRoom {
       };
     }
 
-    if (envelope.baseRevision < this.revision) {
-      const intervening = this.log
-        .filter((e) => (e.revision ?? 0) > envelope.baseRevision)
-        .flatMap((e) => e.steps);
-      steps = rebaseStepsOverRemote(steps, intervening, false);
+    // Determine exact intervening steps between this actor's causal base and server HEAD.
+    // For pipelined offline envelopes from the same actor (same baseRevision, monotonic clientSeq),
+    // bridge via the actor's prior transformed pendingDelta so we never double-rebase over own earlier ops.
+    const prevBridge = this.actorBridges.get(envelope.actorId);
+    let interveningSteps: Step[] = [];
+    let hasInterveningE2ee = false;
+
+    if (
+      prevBridge &&
+      envelope.baseRevision === prevBridge.baseRevision &&
+      envelope.clientSeq > prevBridge.clientSeq
+    ) {
+      const afterPrior = this.log.filter(
+        (e) => (e.revision ?? 0) > prevBridge.committedRevision
+      );
+      hasInterveningE2ee = afterPrior.some(
+        (e) => e.encryptedPayload !== undefined
+      );
+      interveningSteps = [
+        ...prevBridge.pendingDelta,
+        ...afterPrior.flatMap((e) => e.steps),
+      ];
+    } else if (envelope.baseRevision < this.revision) {
+      const interveningEntries = this.log.filter(
+        (e) => (e.revision ?? 0) > envelope.baseRevision
+      );
+      hasInterveningE2ee = interveningEntries.some(
+        (e) => e.encryptedPayload !== undefined
+      );
+      interveningSteps = interveningEntries.flatMap((e) => e.steps);
+    }
+
+    if (hasInterveningE2ee) {
+      return {
+        accepted: false,
+        reason: 'e2ee-intervening-envelope',
+        revision: this.revision,
+      };
+    }
+
+    let steps: readonly Step[] = rawSteps;
+    let nextPendingDelta: readonly Step[] = [];
+    if (interveningSteps.length > 0) {
+      const { aPrime, bPrime } = transformStepLists(
+        rawSteps,
+        interveningSteps,
+        false
+      );
+      steps = aPrime;
+      nextPendingDelta = bPrime;
     }
 
     try {
@@ -212,6 +277,12 @@ export class SyncServerRoom {
     };
     this.log.push(committed);
     this.seenByActor.set(dedupKey, committed);
+    this.actorBridges.set(envelope.actorId, {
+      baseRevision: envelope.baseRevision,
+      clientSeq: envelope.clientSeq,
+      committedRevision: this.revision,
+      pendingDelta: nextPendingDelta,
+    });
     return {
       accepted: true,
       committed,
