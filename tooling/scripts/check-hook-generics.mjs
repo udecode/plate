@@ -6,7 +6,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { getPublicEntrypointRuntimeRows } from '../entrypoints/entrypoint-dag.mjs';
+import {
+  entrypointDags,
+  getPublicEntrypointRuntimeRows,
+} from '../entrypoints/entrypoint-dag.mjs';
+import { classifyPackageFile } from '../entrypoints/entrypoint-turbo.mjs';
 import {
   enforceBaseline,
   groupFindings,
@@ -310,17 +314,129 @@ const readCompilerOptions = (repoRoot) => {
   return ts.parseJsonConfigFileContent(config, ts.sys, repoRoot).options;
 };
 
+const affectedEntrypointsForFiles = (repoRoot, allEntrypoints, scopedFiles) => {
+  const reverseDeps = {
+    platejs: new Map(),
+    plitejs: new Map(),
+  };
+  for (const pkg of ['plitejs', 'platejs']) {
+    for (const [ep, meta] of Object.entries(entrypointDags[pkg].entrypoints)) {
+      for (const dep of meta.dependencies ?? []) {
+        if (!reverseDeps[pkg].has(dep)) reverseDeps[pkg].set(dep, new Set());
+        reverseDeps[pkg].get(dep).add(ep);
+      }
+      if (pkg === 'platejs') {
+        for (const ext of meta.externalDependencies ?? []) {
+          const pliteEp =
+            ext === 'plitejs'
+              ? 'root'
+              : ext.startsWith('plitejs/')
+                ? ext.slice('plitejs/'.length)
+                : null;
+          if (!pliteEp) continue;
+          const key = `plitejs:${pliteEp}`;
+          if (!reverseDeps.plitejs.has(key)) {
+            reverseDeps.plitejs.set(key, new Set());
+          }
+          reverseDeps.plitejs.get(key).add(ep);
+        }
+      }
+    }
+  }
+
+  const plateReached = new Set();
+  const pliteReached = new Set();
+  const plateQueue = [];
+  const pliteQueue = [];
+
+  for (const rel of scopedFiles) {
+    const normalized = path
+      .relative(repoRoot, path.resolve(repoRoot, rel))
+      .split(path.sep)
+      .join('/');
+    if (normalized.startsWith('packages/platejs/src/')) {
+      const ep = classifyPackageFile(
+        'platejs',
+        path.join(repoRoot, normalized)
+      );
+      if (!ep) return null;
+      plateQueue.push(ep);
+    } else if (normalized.startsWith('packages/plitejs/src/')) {
+      const ep = classifyPackageFile(
+        'plitejs',
+        path.join(repoRoot, normalized)
+      );
+      if (!ep) return null;
+      pliteQueue.push(ep);
+    }
+  }
+
+  while (pliteQueue.length > 0) {
+    const ep = pliteQueue.pop();
+    if (pliteReached.has(ep)) continue;
+    pliteReached.add(ep);
+    for (const next of reverseDeps.plitejs.get(ep) ?? []) {
+      pliteQueue.push(next);
+    }
+    for (const plateEp of reverseDeps.plitejs.get(`plitejs:${ep}`) ?? []) {
+      plateQueue.push(plateEp);
+    }
+  }
+  while (plateQueue.length > 0) {
+    const ep = plateQueue.pop();
+    if (plateReached.has(ep)) continue;
+    plateReached.add(ep);
+    for (const next of reverseDeps.platejs.get(ep) ?? []) {
+      plateQueue.push(next);
+    }
+  }
+
+  const wanted = new Set([
+    ...[...pliteReached].map((ep) =>
+      ep === 'root' ? 'plitejs' : `plitejs/${ep}`
+    ),
+    ...[...plateReached].map((ep) =>
+      ep === 'root' ? 'platejs' : `platejs/${ep}`
+    ),
+  ]);
+  return allEntrypoints.filter(({ specifier }) => wanted.has(specifier));
+};
+
 const main = () => {
   const repoRoot = path.resolve(import.meta.dirname, '../..');
+  const argv = process.argv.slice(2);
+  let scopedFiles = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--files') {
+      scopedFiles ??= [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        i += 1;
+        scopedFiles.push(argv[i]);
+      }
+    }
+  }
   const compilerOptions = readCompilerOptions(repoRoot);
-  const entrypoints = publicEntrypoints(repoRoot, compilerOptions.paths ?? {});
+  const allEntrypoints = publicEntrypoints(
+    repoRoot,
+    compilerOptions.paths ?? {}
+  );
+  const entrypoints =
+    scopedFiles !== null
+      ? (affectedEntrypointsForFiles(repoRoot, allEntrypoints, scopedFiles) ??
+        allEntrypoints)
+      : allEntrypoints;
+
+  if (scopedFiles !== null && entrypoints.length === 0) {
+    return;
+  }
+
   const { findings, problems } = findHookGenerics({
     compilerOptions,
     entrypoints,
     repoRoot,
   });
 
-  if (entrypoints.length === 0) {
+  if (allEntrypoints.length === 0) {
     problems.push(
       'no public entrypoints found for plitejs or platejs (check tsconfig.json paths and packages/{plitejs,platejs}/package.json exports)'
     );
@@ -332,10 +448,34 @@ const main = () => {
   }
 
   const known = readBaseline(BASELINE)[RULE] ?? {};
+  let foundByRule = { [RULE]: {}, ...groupFindings(findings) };
+
+  if (scopedFiles !== null && entrypoints.length < allEntrypoints.length) {
+    const scopedRelSet = new Set(
+      scopedFiles.map((file) =>
+        path
+          .relative(repoRoot, path.resolve(repoRoot, file))
+          .split(path.sep)
+          .join('/')
+      )
+    );
+    const merged = {};
+    for (const [file, identities] of Object.entries(known)) {
+      if (!scopedRelSet.has(file)) {
+        merged[file] = identities;
+      }
+    }
+    for (const [file, identities] of Object.entries(foundByRule[RULE] ?? {})) {
+      if (identities.length > 0) {
+        merged[file] = identities;
+      }
+    }
+    foundByRule = { [RULE]: merged };
+  }
 
   process.exitCode = enforceBaseline({
     file: BASELINE,
-    found: { [RULE]: {}, ...groupFindings(findings) },
+    found: foundByRule,
     lowerCommand: 'node tooling/scripts/check-hook-generics.mjs',
     mode: process.argv.includes('--check')
       ? 'check'

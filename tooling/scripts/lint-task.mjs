@@ -582,6 +582,49 @@ function main() {
     clean = false;
   }
 
+  const pkgSelectionFiles = rootFiles.filter(
+    (file) =>
+      /^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?tsx?$/u.test(file) &&
+      !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
+  );
+  if (
+    clean &&
+    pkgSelectionFiles.length > 0 &&
+    existsSync(join(root, 'tooling/scripts/check-selection-writes.mjs'))
+  ) {
+    const selResult = spawnSync(
+      process.execPath,
+      [
+        join(root, 'tooling/scripts/check-selection-writes.mjs'),
+        '--files',
+        ...pkgSelectionFiles,
+      ],
+      { cwd: root, stdio: 'inherit' }
+    );
+    if (selResult.status !== 0) clean = false;
+  }
+
+  const pkgHookFiles = pkgSelectionFiles.filter((file) =>
+    /^packages\/(?:plitejs|platejs)\/src\//u.test(file)
+  );
+  if (
+    clean &&
+    pkgHookFiles.length > 0 &&
+    existsSync(join(root, 'tooling/scripts/check-hook-generics.mjs'))
+  ) {
+    const hookResult = spawnSync(
+      process.execPath,
+      [
+        join(root, 'tooling/scripts/check-hook-generics.mjs'),
+        '--check',
+        '--files',
+        ...pkgHookFiles,
+      ],
+      { cwd: root, stdio: 'inherit' }
+    );
+    if (hookResult.status !== 0) clean = false;
+  }
+
   if (!clean) process.exit(1);
   if (linted === 0 && !allowIgnored) {
     console.error(

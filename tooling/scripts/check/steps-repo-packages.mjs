@@ -238,18 +238,28 @@ export const steps = [
   {
     name: 'selection-writes',
     run: 'node tooling/scripts/check-selection-writes.mjs',
+    scopedRun: 'node tooling/scripts/check-selection-writes.mjs --files',
     fix: 'Route native DOM selection writes through writeEditableDOMSelection/clearEditableDOMSelection (plitejs/dom), and reads via readDOMSelectionRange',
     invariant:
       'Package source writes native DOM selection only through editable-scoped gates and reads via readDOMSelectionRange.',
-    affected: (files) =>
-      files.some(
+    affected: (files) => {
+      if (
+        files.some(
+          (file) =>
+            file === 'tooling/scripts/check-selection-writes.mjs' ||
+            file.startsWith('tooling/scripts/selection-writes/') ||
+            /^packages\/(?!test\/)[^/]+\/package\.json$/u.test(file)
+        )
+      ) {
+        return true;
+      }
+      const matched = files.filter(
         (file) =>
-          file === 'tooling/scripts/check-selection-writes.mjs' ||
-          file.startsWith('tooling/scripts/selection-writes/') ||
-          /^packages\/(?!test\/)[^/]+\/package\.json$/u.test(file) ||
-          (/^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
-            !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file))
-      ),
+          /^packages\/(?!test\/)[^/]+\/src\/.+\.[cm]?[jt]sx?$/u.test(file) &&
+          !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
+      );
+      return matched.length > 0 ? matched : [];
+    },
     key: [],
   },
   {
@@ -283,10 +293,32 @@ export const steps = [
   {
     name: 'hook-generics',
     run: 'node tooling/scripts/check-hook-generics.mjs --check',
+    scopedRun: 'node tooling/scripts/check-hook-generics.mjs --check --files',
     fix: 'node tooling/scripts/check-hook-generics.mjs',
     invariant:
       'Exported client hooks and createEditor never require caller-chosen type parameters (infer from arguments/schema instead).',
-    affected: source,
+    affected: (files) => {
+      if (
+        files.some(
+          (file) =>
+            file === 'tooling/scripts/check-hook-generics.mjs' ||
+            file === 'tooling/scripts/check-hook-generics-baseline.json' ||
+            file === 'tooling/scripts/finding-baseline.mjs' ||
+            file.startsWith('tooling/entrypoints/') ||
+            /^packages\/(?:plitejs|platejs)\/(?:package|tsconfig)\.json$/u.test(
+              file
+            )
+        )
+      ) {
+        return true;
+      }
+      const matched = files.filter(
+        (file) =>
+          /^packages\/(?:plitejs|platejs)\/src\/.+\.[cm]?tsx?$/u.test(file) &&
+          !TEST.test(file)
+      );
+      return matched.length > 0 ? matched : [];
+    },
     key: [],
   },
   {

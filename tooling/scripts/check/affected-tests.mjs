@@ -172,6 +172,80 @@ const scriptDirTests = (file) => {
   const scripts = scriptDirImporters.get(file) ?? new Set([file]);
   return [...new Set([...scripts].flatMap((script) => namingTests(script)))];
 };
+const isVersionOnlyPackageJsonText = (before, after) => {
+  if (typeof before !== 'string' || typeof after !== 'string') return false;
+  let prev;
+  let next;
+  try {
+    prev = JSON.parse(before);
+    next = JSON.parse(after);
+  } catch {
+    return false;
+  }
+  if (
+    !prev ||
+    !next ||
+    typeof prev !== 'object' ||
+    typeof next !== 'object' ||
+    Array.isArray(prev) ||
+    Array.isArray(next)
+  ) {
+    return false;
+  }
+  const prevKeys = Object.keys(prev).sort();
+  const nextKeys = Object.keys(next).sort();
+  if (
+    prevKeys.length !== nextKeys.length ||
+    prevKeys.some((k, idx) => k !== nextKeys[idx])
+  ) {
+    return false;
+  }
+  const DEP_FIELDS = new Set([
+    'dependencies',
+    'devDependencies',
+    'optionalDependencies',
+    'peerDependencies',
+  ]);
+  for (const key of prevKeys) {
+    if (key === 'version') continue;
+    if (DEP_FIELDS.has(key)) {
+      const a = prev[key];
+      const b = next[key];
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
+        if (JSON.stringify(a) !== JSON.stringify(b)) return false;
+        continue;
+      }
+      const aKeys = Object.keys(a).sort();
+      const bKeys = Object.keys(b).sort();
+      if (
+        aKeys.length !== bKeys.length ||
+        aKeys.some((k, idx) => k !== bKeys[idx])
+      ) {
+        return false;
+      }
+      for (const dep of aKeys) {
+        if (a[dep] === b[dep]) continue;
+        // Only treat workspace internal version bumps (platejs / plitejs / @platejs/*) as version-only.
+        if (!/^(?:platejs|plitejs|@platejs\/)/u.test(dep)) return false;
+      }
+      continue;
+    }
+    if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) return false;
+  }
+  return true;
+};
+
+export const isVersionOnlyPackageJson = (file, versions) => {
+  if (!/^packages\/[^/]+\/package\.json$/u.test(file) || !versions) {
+    return false;
+  }
+  const pairs = versions(file);
+  if (!Array.isArray(pairs) || pairs.length === 0) return false;
+  return pairs.every(([before, after]) =>
+    isVersionOnlyPackageJsonText(before, after)
+  );
+};
+
 // A test that loads a file through a computed path is missed here, and Local
 // CI's full run catches it on next after landing. Bun ignores the www
 // Playwright specs, so editing one cannot change the tests.
@@ -181,8 +255,8 @@ const scriptDirTests = (file) => {
 const TEST_BUILD_CONFIG = /(?:^|\/)(?:package|tsconfig)\.json$/u;
 const PACKAGE_TURBO_CONFIG = /^packages\/[^/]+\/turbo\.json$/u;
 const reachesTestsDetailCache = new WeakMap();
-export const reachesTestsDetail = (files) => {
-  if (reachesTestsDetailCache.has(files)) {
+export const reachesTestsDetail = (files, versions = null) => {
+  if (!versions && reachesTestsDetailCache.has(files)) {
     return reachesTestsDetailCache.get(files);
   }
   const product = files.filter(
@@ -202,13 +276,20 @@ export const reachesTestsDetail = (files) => {
   const matched = new Set();
   for (const file of product) {
     if (!existsSync(join(root, file))) {
+      // Deleting a test file cannot break unrelated tests unless another test
+      // explicitly mentions it (checked via namingTests).
+      if (TEST.test(file)) {
+        for (const test of namingTests(file)) matched.add(test);
+        continue;
+      }
       const detail = { fallback: 'missing-file', tests: null };
-      reachesTestsDetailCache.set(files, detail);
+      if (!versions) reachesTestsDetailCache.set(files, detail);
       return detail;
     }
     if (TEST_BUILD_CONFIG.test(file)) {
+      if (isVersionOnlyPackageJson(file, versions)) continue;
       const detail = { fallback: 'build-config', tests: null };
-      reachesTestsDetailCache.set(files, detail);
+      if (!versions) reachesTestsDetailCache.set(files, detail);
       return detail;
     }
     const importers = fastTestImporters().get(file);
@@ -244,11 +325,11 @@ export const reachesTestsDetail = (files) => {
     fallback: null,
     tests: [...matched].filter((test) => existsSync(join(root, test))),
   };
-  reachesTestsDetailCache.set(files, detail);
+  if (!versions) reachesTestsDetailCache.set(files, detail);
   return detail;
 };
-export const reachesTests = (files) => {
-  const detail = reachesTestsDetail(files);
+export const reachesTests = (files, _retargeted = [], versions = null) => {
+  const detail = reachesTestsDetail(files, versions);
   return detail.fallback ? true : detail.tests;
 };
 
@@ -319,6 +400,87 @@ const packageTestGraph = () => {
 export const directPackageImporters = (file) => [
   ...(packageTestGraph().reverseEdges.get(file) ?? []),
 ];
+
+const WORKSPACE_REVERSE_IGNORED_PREFIXES = [
+  '.agents/',
+  '.claude/',
+  '.codex/',
+  'apps/www/public/',
+  'apps/www/src/__registry__/',
+  'apps/www/src/components/ui/',
+  'benchmarks/slate-v2/donor/',
+  'content/',
+  'docs/',
+  'private-apps/',
+  'skills/',
+  'tooling/plite/donor/',
+  'tooling/scripts/__fixtures__/load-trace/',
+];
+
+let workspaceReverseCache;
+const workspaceReverseEdges = () => {
+  if (workspaceReverseCache) return workspaceReverseCache;
+  const { edgesOf, real, save } = importGraph();
+  const reverse = new Map();
+  for (const file of trackedFiles(root, { untracked: true })) {
+    if (
+      !/\.[cm]?[jt]sx?$/u.test(file) ||
+      file.endsWith('.d.ts') ||
+      WORKSPACE_REVERSE_IGNORED_PREFIXES.some((prefix) =>
+        file.startsWith(prefix)
+      ) ||
+      /^apps\/www\/src\/registry\/bases\/[^/]+\/ui\//u.test(file)
+    ) {
+      continue;
+    }
+    const abs = join(real, file);
+    if (!existsSync(abs)) continue;
+    for (const dep of edgesOf(abs)) {
+      const depRel = relative(real, dep);
+      if (!reverse.has(depRel)) reverse.set(depRel, new Set());
+      reverse.get(depRel).add(file);
+    }
+  }
+  save();
+  workspaceReverseCache = reverse;
+  return workspaceReverseCache;
+};
+
+/**
+ * Direct importers across the workspace (plus 1 extra hop through non-root
+ * subpath barrels so re-exported type changes still lint their consumers).
+ */
+export const directWorkspaceImporters = (
+  file,
+  { expandBarrels = true, max = 250 } = {}
+) => {
+  const reverse = workspaceReverseEdges();
+  const found = new Set();
+  const barrelFrontier = [];
+  for (const importer of reverse.get(file) ?? []) {
+    found.add(importer);
+    if (found.size > max) {
+      return { importers: [...found], overflow: true };
+    }
+    if (
+      expandBarrels &&
+      PACKAGE_BARREL_RE.test(importer) &&
+      !PACKAGE_ROOT_BARRELS.has(importer)
+    ) {
+      barrelFrontier.push(importer);
+    }
+  }
+  for (const barrel of barrelFrontier) {
+    for (const importer of reverse.get(barrel) ?? []) {
+      if (importer === file) continue;
+      found.add(importer);
+      if (found.size > max) {
+        return { importers: [...found], overflow: true };
+      }
+    }
+  }
+  return { importers: [...found], overflow: false };
+};
 
 export const directPackageTestImporters = (files) => {
   if (!files.some((file) => file.startsWith('packages/'))) return [];

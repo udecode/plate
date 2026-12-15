@@ -25,6 +25,8 @@ import {
 import {
   directPackageImporters,
   directPackageTestImporters,
+  directWorkspaceImporters,
+  isVersionOnlyPackageJson,
   reachesTests,
   reachesTestsDetail,
 } from './affected-tests.mjs';
@@ -33,10 +35,12 @@ export {
   CODE,
   directPackageImporters,
   directPackageTestImporters,
+  directWorkspaceImporters,
   FORMATTER_ONLY,
   formatted,
   inTestSuite,
   isProse,
+  isVersionOnlyPackageJson,
   matches,
   PROSE,
   reachesProduct,

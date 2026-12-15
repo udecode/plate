@@ -158,23 +158,70 @@ const formatFinding = ({ column, file, kind, line, method }) => {
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const rootArgument = process.argv.indexOf('--root');
-  const repoRoot =
-    rootArgument === -1
-      ? path.resolve(import.meta.dirname, '../..')
-      : path.resolve(process.argv[rootArgument + 1]);
+  const argv = process.argv.slice(2);
+  let repoRoot = path.resolve(import.meta.dirname, '../..');
+  let scopedFiles = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--root' && argv[i + 1]) {
+      i += 1;
+      repoRoot = path.resolve(argv[i]);
+    } else if (argv[i] === '--files') {
+      scopedFiles ??= [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+        i += 1;
+        scopedFiles.push(argv[i]);
+      }
+    }
+  }
   const packagesRoot = path.join(repoRoot, 'packages');
-  const listed = readdirSync(packagesRoot, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !TEST_PACKAGES.has(entry.name))
-    .map((entry) => path.join(packagesRoot, entry.name, 'src'))
-    .filter((sourceRoot) => existsSync(sourceRoot))
-    .flatMap(listSourceFiles);
+  const listed =
+    scopedFiles !== null
+      ? [
+          ...new Set(
+            scopedFiles
+              .map((file) => path.resolve(repoRoot, file))
+              .filter((abs) => {
+                const rel = path
+                  .relative(repoRoot, abs)
+                  .split(path.sep)
+                  .join('/');
+                return (
+                  existsSync(abs) &&
+                  /^packages\/(?!test\/)[^/]+\/src\//u.test(rel) &&
+                  (SOURCE_FILE.test(rel) || REFUSED_SCRIPT_FILE.test(rel)) &&
+                  !SKIPPED_FILE.test(rel) &&
+                  !/(?:^|\/)(?:__tests__|test)\//u.test(rel)
+                );
+              })
+          ),
+        ]
+      : readdirSync(packagesRoot, { withFileTypes: true })
+          .filter(
+            (entry) => entry.isDirectory() && !TEST_PACKAGES.has(entry.name)
+          )
+          .map((entry) => path.join(packagesRoot, entry.name, 'src'))
+          .filter((sourceRoot) => existsSync(sourceRoot))
+          .flatMap(listSourceFiles);
   const files = listed.filter((file) => SOURCE_FILE.test(file));
-  const found = findSelectionWrites({
-    files,
-    options: readTsconfig(repoRoot),
-    root: repoRoot,
-  });
+  const scopedRelSet =
+    scopedFiles !== null
+      ? new Set(
+          scopedFiles.map((file) =>
+            path
+              .relative(repoRoot, path.resolve(repoRoot, file))
+              .split(path.sep)
+              .join('/')
+          )
+        )
+      : null;
+  const found =
+    files.length > 0
+      ? findSelectionWrites({
+          files,
+          options: readTsconfig(repoRoot),
+          root: repoRoot,
+        })
+      : [];
   const scripts = listed
     .filter((file) => REFUSED_SCRIPT_FILE.test(file))
     .map(
@@ -186,6 +233,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     .map(formatFinding)
     .concat(scripts);
   const stale = [...EXCEPTIONS, ...WRITER_EXCEPTIONS]
+    .filter((exception) => !scopedRelSet || scopedRelSet.has(exception.file))
     .filter(
       (exception) => !found.some((finding) => finding.exception === exception)
     )

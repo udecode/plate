@@ -21,6 +21,7 @@ import {
 } from './affected.mjs';
 import {
   isPackageCodeOrConfig,
+  lintBaselineAffected,
   lintTypeAwareAffected,
   platejsShardAffected,
   platejsShardCommand,
@@ -44,7 +45,7 @@ export const steps = [
   },
   {
     name: 'lint-type-aware',
-    cores: 2,
+    cores: 4,
     holds: [
       'packages/plitejs/dist',
       'packages/platejs/dist',
@@ -56,8 +57,7 @@ export const steps = [
       'apps/plite/.next',
     ],
     run: 'pnpm lint:type-aware',
-    scopedRun:
-      'pnpm exec oxlint --disable-nested-config --type-aware --threads=2 --report-unused-disable-directives-severity=error',
+    scopedRun: 'node tooling/scripts/lint-type-aware.mjs',
     fix: 'Fix reported Oxlint errors and rerun pnpm lint:type-aware',
     invariant:
       'All Oxlint rules (untyped, plate/*, react-doctor, and type-aware) pass in one pass across workspace files and built declarations.',
@@ -70,10 +70,11 @@ export const steps = [
     name: 'lint-baseline',
     quick: true,
     run: 'node tooling/oxlint/plate-baseline.mjs --check',
+    scopedRun: 'node tooling/oxlint/plate-baseline.mjs --check --files',
     fix: 'pnpm lint:baseline',
     invariant:
       'plate/* Oxlint findings match the shrink-only baseline (fix new findings or run pnpm lint:baseline after clearing existing ones).',
-    affected: source,
+    affected: lintBaselineAffected,
     key: ['date'],
     standaloneLockfiles: true,
   },
@@ -271,6 +272,11 @@ export const steps = [
     cores: shard.cores,
     private: true,
     run: plitejsShardCommand(shard, shard.cores),
+    ...(shard.vitestShard
+      ? {}
+      : {
+          scopedRun: `node tooling/scripts/run-entrypoint-shard.mjs plitejs ${shard.cores}`,
+        }),
     affected: plitejsShardAffected(shard),
     key: [],
   })),
@@ -279,6 +285,7 @@ export const steps = [
     cores: shard.cores,
     private: true,
     run: platejsShardCommand(shard, shard.cores),
+    scopedRun: `node tooling/scripts/run-entrypoint-shard.mjs platejs ${shard.cores}`,
     affected: platejsShardAffected(shard),
     key: [],
   })),

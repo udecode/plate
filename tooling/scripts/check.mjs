@@ -170,7 +170,7 @@ const needs = (files, retargeted, versions) => {
     if (!step.affected) return true;
     if (files.length === 0) return null;
     if ((everything || calls(step)) && !step.onlyAffectedFiles) return true;
-    const hit = step.affected(reached, retargeted);
+    const hit = step.affected(reached, retargeted, versions);
     if (!Array.isArray(hit)) return hit ? true : null;
     return hit.length > 0 ? hit : null;
   };

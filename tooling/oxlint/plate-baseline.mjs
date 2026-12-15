@@ -29,7 +29,7 @@ const NEW_FINDINGS_HELP =
   'New plate/* instances. Fix them, or put an exception on the line: `// oxlint-disable-next-line plate/<rule> -- <reason>; expires <YYYY-MM-DD>; approved <name>`. The baseline never grows.';
 
 const USAGE =
-  'Usage: node tooling/oxlint/plate-baseline.mjs [--check | --init | --lower-changed [--base <rev>] [--half public|private] [--files <path...>] [--root <dir>]]';
+  'Usage: node tooling/oxlint/plate-baseline.mjs [--check [--files <path...>] | --init | --lower-changed [--base <rev>] [--half public|private] [--files <path...>] [--root <dir>]]';
 
 const normalizeRelPath = (root, file) => {
   const rel = path.isAbsolute(file) ? path.relative(root, file) : file;
@@ -117,14 +117,14 @@ export function parseArgs(argv) {
       if (!value) throw new Error(`Missing value for --root.\n${USAGE}`);
       root = path.resolve(value);
     } else if (arg === '--files') {
-      setMode('lower-changed');
+      if (mode !== 'check') setMode('lower-changed');
       files ??= [];
       while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
         i += 1;
         files.push(argv[i]);
       }
     } else if (arg === '--') {
-      setMode('lower-changed');
+      if (mode !== 'check') setMode('lower-changed');
       files ??= [];
       files.push(...argv.slice(i + 1));
       break;
@@ -464,6 +464,82 @@ async function runFull({ mode, root }) {
   return exitCode;
 }
 
+export async function checkChangedBaselines({
+  files = [],
+  root = repoRoot,
+} = {}) {
+  const normalized = [
+    ...new Set(
+      files.map((file) => normalizeRelPath(root, file)).filter(Boolean)
+    ),
+  ];
+  if (normalized.length === 0) return 0;
+
+  const { reportAllEnv, rules } = await loadBaselinedRules();
+  const existing = normalized.filter((file) =>
+    statSync(path.join(root, file), { throwIfNoEntry: false })?.isFile()
+  );
+  const diagnostics =
+    existing.length > 0 ? runOxlint(root, existing, { env: reportAllEnv }) : [];
+  const findings = extractFindings(root, diagnostics, rules);
+  const scopedFoundAll = {
+    ...Object.fromEntries(rules.map((rule) => [rule, {}])),
+    ...groupFindings(findings),
+  };
+
+  const hidden = privatePaths(root, [
+    ...normalized,
+    ...findings.map(({ file }) => file),
+  ]);
+  const touchedPublic = new Set(normalized.filter((file) => !hidden.has(file)));
+  const touchedPrivate = new Set(normalized.filter((file) => hidden.has(file)));
+
+  const halves = [
+    ...(touchedPublic.size > 0
+      ? [
+          {
+            baseline: readBaseline(BASELINE_FILE, root),
+            file: BASELINE_FILE,
+            keep: (file) => !hidden.has(file),
+            touched: touchedPublic,
+          },
+        ]
+      : []),
+    ...(touchedPrivate.size > 0 && hasPrivateHalf(root)
+      ? [
+          {
+            baseline: readBaseline(PRIVATE_BASELINE_FILE, root),
+            file: PRIVATE_BASELINE_FILE,
+            keep: (file) => hidden.has(file),
+            touched: touchedPrivate,
+          },
+        ]
+      : []),
+  ];
+
+  let exitCode = 0;
+  for (const entry of halves) {
+    const halfFound = filterHalf(scopedFoundAll, entry.keep);
+    const mergedFound = mergeScopedFindings(
+      entry.baseline,
+      halfFound,
+      entry.touched,
+      rules
+    );
+    exitCode ||= enforceBaseline({
+      boundFiles: [BASELINE_FILE, PRIVATE_BASELINE_FILE],
+      file: entry.file,
+      found: mergedFound,
+      lowerCommand: 'pnpm lint:baseline',
+      mode: 'check',
+      newFindingsHelp: NEW_FINDINGS_HELP,
+      root,
+      rules,
+    });
+  }
+  return exitCode;
+}
+
 export async function main(argv) {
   let options;
   try {
@@ -475,6 +551,9 @@ export async function main(argv) {
   try {
     if (options.mode === 'lower-changed') {
       return await lowerChangedBaselines(options);
+    }
+    if (options.mode === 'check' && options.files !== null) {
+      return await checkChangedBaselines(options);
     }
     return await runFull(options);
   } catch (error) {
