@@ -23,7 +23,11 @@ let splitPersistedIdCounter = 0;
 
 function allocateSplitId(prevId: string): string {
   splitPersistedIdCounter += 1;
-  return `${prevId}_s${splitPersistedIdCounter}`;
+  const nonce =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().slice(0, 8)
+      : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `${prevId}_s${nonce}_${splitPersistedIdCounter}`;
 }
 
 function normalizeSelectionInput(

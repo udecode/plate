@@ -16,6 +16,16 @@ export function getSelectionForEditable(
   return doc.defaultView?.getSelection?.() ?? doc.getSelection?.() ?? null;
 }
 
+/** Returns a detached clone of the live DOM Selection range for read-only geometry/inspection. */
+export function readEditableDOMSelectionRange(
+  editable: HTMLElement,
+  index = 0
+): Range | null {
+  const domSel = getSelectionForEditable(editable);
+  if (!domSel || index < 0 || index >= domSel.rangeCount) return null;
+  return domSel.getRangeAt(index).cloneRange();
+}
+
 function isValidDOMOffset(node: Node, offset: number): boolean {
   if (!Number.isInteger(offset) || offset < 0) return false;
   const maxOffset =
@@ -129,7 +139,13 @@ export function writeEditableDOMSelection(
     return false;
   }
 
-  if (typeof domSel.setBaseAndExtent === 'function') {
+  if (
+    anchorNode === focusNode &&
+    anchorOffset === focusOffset &&
+    typeof domSel.collapse === 'function'
+  ) {
+    domSel.collapse(anchorNode, anchorOffset);
+  } else if (typeof domSel.setBaseAndExtent === 'function') {
     domSel.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   } else {
     const range = editable.ownerDocument.createRange();

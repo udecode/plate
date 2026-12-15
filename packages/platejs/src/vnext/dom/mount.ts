@@ -1,7 +1,6 @@
-import type { Descendant, Editor, ElementNode, NodeKey, Path } from '../core';
+import type { Descendant, Editor, NodeKey } from '../core';
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { createHighlightDecorationDriver } from './highlights';
-import { defaultElementSpec } from './html-render';
 import { attachInputController } from './input';
 import {
   createLinearSlotView,
@@ -10,79 +9,10 @@ import {
 } from './reconciler';
 import { createToroidalSlotView } from './toroidal';
 import type {
-  DOMSpec,
   DOMSyncTrack,
   MountedEditorHandle,
   MountEditorOptions,
 } from './types';
-
-function buildMergedDOMSpec(
-  editor: Editor,
-  override?: DOMSpec
-): DOMSpec | undefined {
-  const hasEl = Boolean(
-    override?.element || editor.kit.domElementSpecs.size > 0
-  );
-  const hasLeaf = Boolean(override?.leaf || editor.kit.domLeafSpecs.length > 0);
-  if (!hasEl && !hasLeaf) return undefined;
-  return {
-    ...(hasEl
-      ? {
-          element: (el: ElementNode, path: Path) => {
-            if (override?.element) return override.element(el, path);
-            const fromKit = editor.kit.domElementSpecs.get(el.type);
-            if (fromKit) return fromKit(el, path);
-            return defaultElementSpec(el, { schema: editor.kit.schema });
-          },
-        }
-      : {}),
-    ...(hasLeaf
-      ? {
-          leaf: (marks, text, path) => {
-            if (override?.leaf) return override.leaf(marks, text, path);
-            const specs = editor.kit.domLeafSpecs;
-            if (specs.length === 0) return {};
-            if (specs.length === 1) return specs[0](marks, text, path);
-            const mergedAttrs: Record<string, string | undefined> = {};
-            const mergedStyle: Record<string, string | number | undefined> = {};
-            const mergedTags: Array<
-              | string
-              | Readonly<{
-                  readonly attrs?: Readonly<Record<string, string | undefined>>;
-                  readonly className?: string;
-                  readonly style?: Readonly<
-                    Record<string, string | number | undefined>
-                  >;
-                  readonly tag: string;
-                }>
-            > = [];
-            let mergedClass = '';
-            for (const fn of specs) {
-              const s = fn(marks, text, path);
-              if (s.attrs) Object.assign(mergedAttrs, s.attrs);
-              if (s.style) Object.assign(mergedStyle, s.style);
-              if (s.className) {
-                mergedClass = mergedClass
-                  ? `${mergedClass} ${s.className}`
-                  : s.className;
-              }
-              if (s.tags) mergedTags.push(...s.tags);
-            }
-            return {
-              ...(Object.keys(mergedAttrs).length > 0
-                ? { attrs: mergedAttrs }
-                : {}),
-              ...(mergedClass ? { className: mergedClass } : {}),
-              ...(Object.keys(mergedStyle).length > 0
-                ? { style: mergedStyle }
-                : {}),
-              ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
-            };
-          },
-        }
-      : {}),
-  };
-}
 
 /**
  * Zero-React DOM mount entrypoint for `platejs/dom`.
@@ -134,7 +64,7 @@ export function mountEditor(
   }
   applyEditableAttrs(options.attributes);
 
-  const domSpec = buildMergedDOMSpec(editor, options.domSpec);
+  const { domSpec } = options;
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
   const decorationDriver = createHighlightDecorationDriver();
@@ -144,6 +74,7 @@ export function mountEditor(
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
+        kit: () => editor.kit,
         schema: editor.kit.schema,
         viewportHeightPx: options.viewportHeightPx,
       })
@@ -151,7 +82,8 @@ export function mountEditor(
         editable,
         domSpec,
         options.widgetHooks,
-        () => editor.kit.schema
+        () => editor.kit.schema,
+        () => editor.kit
       );
 
   if (slotView.isVirtualized) {
@@ -180,8 +112,11 @@ export function mountEditor(
 
   const autoForeignDisposers = new Map<HTMLElement, () => void>();
   const syncForeignSurfaces = () => {
+    const hasCustomElements = Boolean(
+      domSpec?.element || editor.kit.domElementSpecs.size > 0
+    );
     if (
-      !domSpec?.element &&
+      !hasCustomElements &&
       autoForeignDisposers.size === 0 &&
       foreignSurfaces.entries().length === 0
     ) {
@@ -193,7 +128,7 @@ export function mountEditor(
         autoForeignDisposers.delete(el);
       }
     }
-    if (!domSpec?.element) return;
+    if (!hasCustomElements) return;
     const existingEls = new Set<HTMLElement>(
       foreignSurfaces.entries().map((e) => e.element)
     );
@@ -238,6 +173,7 @@ export function mountEditor(
   );
 
   const unsubViewport = slotView.onViewportChange?.(() => {
+    syncForeignSurfaces();
     syncDecorations();
   });
 
@@ -246,6 +182,7 @@ export function mountEditor(
     inputController.invalidatePendingNativeInsert();
     const track: DOMSyncTrack = {
       node: inputController.getCachedSelectionAnchor(),
+      structural: false,
       written: false,
     };
     const structureChanged = reconcileCommitToDOM(
@@ -257,7 +194,11 @@ export function mountEditor(
       track,
       (blockIdx) => inputController.markDeferredCompositionBlock(blockIdx)
     );
-    if (structureChanged) {
+    if (
+      commit.sessionSwapped ||
+      commit.kitChanged ||
+      track.structural === true
+    ) {
       syncForeignSurfaces();
     }
     if (activeDecorations) {
@@ -285,6 +226,10 @@ export function mountEditor(
       unsubCommit();
       unsubViewport?.();
       decorationDriver.destroy();
+      for (const dispose of autoForeignDisposers.values()) {
+        dispose();
+      }
+      autoForeignDisposers.clear();
       slotView.destroy?.();
       if (!adopt) {
         editable.replaceChildren();
@@ -307,6 +252,7 @@ export function mountEditor(
       if (!destroyed) editable.focus(focusOpts);
     },
     foreignSurfaces,
+    getActiveHoles: () => slotView.getActiveHoles?.() ?? new Map(),
     getBlockElement: (index) => slotView.getBlockElement(index),
     getMountedCount: () => slotView.getMountedCount(),
     getSelection: () => editor.read.selection(),

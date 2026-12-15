@@ -8,6 +8,7 @@ import type {
   PortToken,
   SessionHost,
 } from './ports';
+import type { NodeLiveTracker } from './steps';
 import type { Descendant, DocumentValue, NodeKey, Selection } from './types';
 import { isElementNode } from './types';
 
@@ -24,11 +25,22 @@ export interface DocumentSession {
   readonly value: () => DocumentValue;
 }
 
+/** Internal buffered node tracker whose mutations flush atomically on commit publish. */
+export interface StagedNodeTracker extends NodeLiveTracker {
+  readonly commit: () => void;
+}
+
+const EMPTY_DESTROYED_VALUE: DocumentValue = Object.freeze({
+  children: Object.freeze([]),
+});
+
 /** Internal session state backing live editor mutations and NodeKey tracking. */
 export interface InternalSession extends DocumentSession {
   readonly [SESSION_BRAND]: true;
   readonly anchors: AnchorRegistry;
   readonly capabilityInstances: Map<symbol, CapabilityInstance<unknown>>;
+  readonly copyNodeKey: (prevNode: object, nextNode: object) => void;
+  readonly createStagedTracker: () => StagedNodeTracker;
   destroyed: boolean;
   detached: boolean;
   docVersion: number;
@@ -58,6 +70,7 @@ export interface InternalSession extends DocumentSession {
   selectionVersion: number;
   storedMarks: Readonly<Record<string, unknown>> | null;
   readonly unmarkLiveTree: (node: Descendant) => void;
+  readonly unmarkNode: (node: object) => void;
   valueRef: DocumentValue;
   version: number;
 }
@@ -192,6 +205,66 @@ export function createDocumentSession(
     liveNodes.add(nextNode);
   };
 
+  const copyNodeKey = (prevNode: object, nextNode: object): void => {
+    if (prevNode === nextNode) return;
+    nodeToKey.set(nextNode, getNodeKey(prevNode));
+  };
+
+  const createStagedTracker = (): StagedNodeTracker => {
+    const stagedKeys = new Map<object, NodeKey>();
+    const stagedAdded = new Set<object>();
+    const stagedRemoved = new Set<object>();
+
+    const stageMarkTree = (node: Descendant): void => {
+      stagedRemoved.delete(node);
+      stagedAdded.add(node);
+      if (isElementNode(node)) {
+        for (const child of node.children) stageMarkTree(child);
+      }
+    };
+
+    const stageUnmarkTree = (node: Descendant): void => {
+      stagedAdded.delete(node);
+      stagedRemoved.add(node);
+      if (isElementNode(node)) {
+        for (const child of node.children) stageUnmarkTree(child);
+      }
+    };
+
+    return {
+      commit: () => {
+        for (const [node, key] of stagedKeys) {
+          nodeToKey.set(node, key);
+        }
+        for (const node of stagedRemoved) {
+          liveNodes.delete(node);
+        }
+        for (const node of stagedAdded) {
+          liveNodes.add(node);
+        }
+      },
+      hasNodeKey: (node) => stagedKeys.has(node) || nodeToKey.has(node),
+      isLiveNode: (node) =>
+        stagedAdded.has(node) ||
+        (!stagedRemoved.has(node) && liveNodes.has(node)),
+      markLiveTree: stageMarkTree,
+      preserveNodeKey: (prevNode, nextNode) => {
+        if (prevNode === nextNode) return;
+        const key = stagedKeys.get(prevNode) ?? getNodeKey(prevNode);
+        stagedKeys.set(nextNode, key);
+        stagedAdded.delete(prevNode);
+        stagedRemoved.add(prevNode);
+        stagedRemoved.delete(nextNode);
+        stagedAdded.add(nextNode);
+      },
+      unmarkLiveTree: stageUnmarkTree,
+      unmarkNode: (node) => {
+        stagedAdded.delete(node);
+        stagedRemoved.add(node);
+      },
+    };
+  };
+
   const initialValue = normalizeInitialValue(initial, liveNodes);
 
   // Session-owned indirect host delegate so resumed capabilities always route to the active editor.
@@ -233,6 +306,8 @@ export function createDocumentSession(
     [SESSION_BRAND]: true,
     anchors,
     capabilityInstances: new Map(),
+    copyNodeKey,
+    createStagedTracker,
     destroy: () => {
       if (session.destroyed) return;
       session.destroyed = true;
@@ -243,6 +318,9 @@ export function createDocumentSession(
         runLifecycleHook('onDestroy');
       } finally {
         activeHost = null;
+        session.valueRef = EMPTY_DESTROYED_VALUE;
+        session.selection = null;
+        session.storedMarks = null;
         session.capabilityInstances.clear();
         session.pluginStates.clear();
         session.ports.clear();
@@ -332,6 +410,9 @@ export function createDocumentSession(
     selectionVersion: 0,
     storedMarks: null,
     unmarkLiveTree,
+    unmarkNode: (node: object) => {
+      liveNodes.delete(node);
+    },
     value: () => session.valueRef,
     valueRef: initialValue,
     version: 0,

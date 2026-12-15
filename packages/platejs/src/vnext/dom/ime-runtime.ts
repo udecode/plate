@@ -6,7 +6,7 @@ import {
   pathEquals,
   type Point,
 } from '../core';
-import { getSelectionForEditable } from './selection-writes';
+import { readEditableDOMSelectionRange } from './selection-writes';
 import type { MountedBlockSlotView } from './types';
 
 export interface CompositionLeaseState {
@@ -61,9 +61,8 @@ export function delayAndroidKey(fn: () => void): () => void {
 
 /** Measures the current caret viewport rect for scroll-into-view and bidi positioning. */
 export function getCaretViewportRect(editable: HTMLElement): DOMRect | null {
-  const domSel = getSelectionForEditable(editable);
-  if (!domSel || domSel.rangeCount === 0) return null;
-  const range = domSel.getRangeAt(0);
+  const range = readEditableDOMSelectionRange(editable, 0);
+  if (!range) return null;
   if (!editable.contains(range.startContainer)) return null;
   const rects = range.getClientRects?.();
   if (rects && rects.length > 0) {

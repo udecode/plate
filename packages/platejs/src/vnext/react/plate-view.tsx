@@ -2,7 +2,6 @@ import React, {
   Component,
   Suspense,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,9 +10,11 @@ import React, {
 import { createPortal } from 'react-dom';
 
 import {
+  type CompiledKit,
   type Descendant,
   type Editor,
   type ElementNode,
+  isElementNode,
   type NodeKey,
   renderNodeToHtml,
   sanitizeHtmlFragment,
@@ -123,12 +124,12 @@ const PortalSlot = React.memo(
 PortalSlot.displayName = 'PortalSlot';
 
 function compileWidgetMap(
-  editor: Editor,
+  kit: CompiledKit,
   widgets?: Readonly<
     Record<string, React.ComponentType<WidgetComponentProps<any>>>
   >
 ): ReadonlyMap<string, BoundWidgetConfig<any>> {
-  const kitMap = getBoundWidgetMap(editor.kit);
+  const kitMap = getBoundWidgetMap(kit);
   if (!widgets) return kitMap;
   let hasPropWidgets = false;
   for (const k in widgets) {
@@ -230,6 +231,32 @@ function attachWidgetInteractionListeners(
   };
 }
 
+function restoreEvictedStaticHole(
+  hole: WidgetHoleInfo,
+  cfg: BoundWidgetConfig<any>,
+  evictedKey: NodeKey,
+  containerToKey: WeakMap<Element, NodeKey>,
+  observer: IntersectionObserver | null
+): void {
+  if (!hole.container.isConnected || cfg.eager || !cfg.renderStatic) return;
+  hole.container.innerHTML = sanitizeHtmlFragment(
+    cfg.renderStatic(hole.node, '')
+  );
+  containerToKey.set(hole.container, evictedKey);
+  observer?.observe(hole.container);
+}
+
+function subscribeEditorChanges(
+  editor: Editor,
+  listener: (commit: {
+    readonly docChanged: boolean;
+    readonly kitChanged?: unknown;
+    readonly selectionChanged: boolean;
+  }) => void
+): () => void {
+  return editor.subscribe(listener);
+}
+
 export function PlateView({
   attributes,
   autoFocus,
@@ -253,23 +280,24 @@ export function PlateView({
   const onMountedRef = useRef(onMounted);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const containerToKeyRef = useRef<WeakMap<Element, NodeKey>>(new WeakMap());
+  const activatedKeysRef = useRef<Set<NodeKey>>(new Set());
+  const prevActivatedRef =
+    useRef<ReadonlyMap<NodeKey, HTMLElement>>(EMPTY_ACTIVATED);
+  const widgetsPropRef = useRef(widgets);
 
+  const [kitVersion, setKitVersion] = useState(0);
   const [portalState, setPortalState] = useState<{
     readonly activatedLru: ReadonlyMap<NodeKey, HTMLElement>;
     readonly editor: Editor;
     readonly map: ReadonlyMap<NodeKey, WidgetHoleInfo>;
   }>(() => ({ activatedLru: EMPTY_ACTIVATED, editor, map: EMPTY_HOLES }));
 
+  const activeKit = kitVersion >= 0 ? editor.kit : editor.kit;
   const widgetMap = useMemo(
-    () => compileWidgetMap(editor, widgets),
-    [editor, widgets]
-  );
-  const widgetTypesSet = useMemo(
-    () => (widgetMap.size > 0 ? new Set(widgetMap.keys()) : undefined),
-    [widgetMap]
+    () => compileWidgetMap(activeKit, widgets),
+    [activeKit, widgets]
   );
   const widgetMapRef = useRef(widgetMap);
-  const widgetTypesRef = useRef(widgetTypesSet);
   const mountOptsRef = useRef({
     attributes,
     autoFocus,
@@ -286,8 +314,8 @@ export function PlateView({
   // Sync latest callbacks/maps in layout effect (zero ref writes during render -> React Compiler safe)
   useLayoutEffect(() => {
     onMountedRef.current = onMounted;
+    widgetsPropRef.current = widgets;
     widgetMapRef.current = widgetMap;
-    widgetTypesRef.current = widgetTypesSet;
     mountOptsRef.current = {
       attributes,
       autoFocus,
@@ -340,19 +368,30 @@ export function PlateView({
     });
   }
 
-  const activateKey = useCallback(
+  const activateLazyKey = useCallback(
     (key: NodeKey, container: HTMLElement) => {
+      // Unobserve once active so a future eviction + re-observe fires IntersectionObserver again
+      observerRef.current?.unobserve?.(container);
+      // Clear static fallback HTML outside React state updater so concurrent/StrictMode renders stay pure
+      if (
+        !activatedKeysRef.current.has(key) &&
+        container.childNodes.length > 0
+      ) {
+        container.textContent = '';
+      }
+      activatedKeysRef.current.add(key);
       setPortalState((prevState) => {
         const prev = prevState.activatedLru;
-        if (prev.get(key) === container) return prevState;
-        // Clear static fallback HTML before hydrating portal into container
-        if (container.childNodes.length > 0 && !prev.has(key)) {
-          container.textContent = '';
+        if (prev.get(key) === container) {
+          // Promote to MRU end unless already the most recently used key
+          let lastKey: NodeKey | undefined;
+          for (const k of prev.keys()) lastKey = k;
+          if (lastKey === key) return prevState;
         }
         const next = new Map(prev);
         next.delete(key);
         next.set(key, container);
-        // Evict oldest inactive entries when exceeding LRU cap
+        // Evict oldest inactive lazy portals when exceeding LRU cap
         while (next.size > maxActivePortals) {
           const oldest = next.keys().next().value;
           if (oldest === undefined || oldest === key) break;
@@ -364,10 +403,38 @@ export function PlateView({
     [maxActivePortals]
   );
 
+  // Restore sanitized renderStatic fallback HTML whenever a lazy portal is evicted from the LRU
+  useLayoutEffect(() => {
+    const prev = prevActivatedRef.current;
+    const cur = portalState.activatedLru;
+    activatedKeysRef.current = new Set(cur.keys());
+    if (prev !== cur && prev.size > 0) {
+      for (const [evictedKey] of prev) {
+        if (cur.has(evictedKey)) continue;
+        const hole = portalState.map.get(evictedKey);
+        if (!hole || !hole.container.isConnected) continue;
+        const cfg = widgetMap.get(hole.node.type);
+        if (cfg) {
+          restoreEvictedStaticHole(
+            hole,
+            cfg,
+            evictedKey,
+            containerToKeyRef.current,
+            observerRef.current
+          );
+        }
+      }
+    }
+    prevActivatedRef.current = cur;
+  }, [portalState.activatedLru, portalState.map, widgetMap]);
+
   // React 19 ref callback with cleanup: mounts synchronously on commit (zero blank frame)
   const editableRefCallback = useCallback(
     (el: HTMLDivElement | null) => {
       if (!el) return undefined;
+
+      const getLiveWidgetMap = () =>
+        compileWidgetMap(editor.kit, widgetsPropRef.current);
 
       const IOCtor = (
         globalThis as { IntersectionObserver?: typeof IntersectionObserver }
@@ -380,7 +447,7 @@ export function PlateView({
                   if (!entry.isIntersecting) continue;
                   const key = containerToKeyRef.current.get(entry.target);
                   if (key !== undefined) {
-                    activateKey(key, entry.target as HTMLElement);
+                    activateLazyKey(key, entry.target as HTMLElement);
                   }
                 }
               },
@@ -390,10 +457,12 @@ export function PlateView({
       observerRef.current = io;
 
       const handleHole = (hole: WidgetHoleInfo) => {
-        const cfg = widgetMapRef.current.get(hole.node.type);
-        const isEager = !cfg || cfg.eager === true || !cfg.renderStatic || !io;
-        if (isEager) {
-          activateKey(hole.key, hole.container);
+        const cfg = getLiveWidgetMap().get(hole.node.type);
+        const isLazy = Boolean(cfg && !cfg.eager && cfg.renderStatic);
+        // Eager widgets render directly from activeHoles and never consume LRU slots
+        if (!isLazy) return;
+        if (!io) {
+          activateLazyKey(hole.key, hole.container);
         } else {
           containerToKeyRef.current.set(hole.container, hole.key);
           io.observe(hole.container);
@@ -409,10 +478,13 @@ export function PlateView({
         const rawKey = widgetEl.getAttribute('data-widget-key');
         if (!rawKey) return;
         const key = Number(rawKey) as NodeKey;
+        const nodeType = widgetEl.getAttribute('data-node-type');
+        const cfg = nodeType ? getLiveWidgetMap().get(nodeType) : undefined;
+        if (!cfg || cfg.eager || !cfg.renderStatic) return;
         const portal = widgetEl.querySelector?.(
           '[data-widget-portal="true"]'
         ) as HTMLElement | null;
-        if (portal) activateKey(key, portal);
+        if (portal) activateLazyKey(key, portal);
       };
 
       const detachInteract = attachWidgetInteractionListeners(el, onInteract);
@@ -434,12 +506,18 @@ export function PlateView({
         viewportHeightPx: opts.viewportHeightPx,
         virtualize,
         widgetHooks: {
-          hasWidgets: () => widgetMapRef.current.size > 0,
+          hasWidgets: () => getLiveWidgetMap().size > 0,
           onHoleAdded: (hole) => {
             handleHole(hole);
           },
           onHoleRemoved: (key) => {
+            activatedKeysRef.current.delete(key);
             setPortalState((prevState) => {
+              const prevContainer = prevState.activatedLru.get(key);
+              if (prevContainer) {
+                observerRef.current?.unobserve?.(prevContainer);
+                containerToKeyRef.current.delete(prevContainer);
+              }
               if (!prevState.activatedLru.has(key)) return prevState;
               const next = new Map(prevState.activatedLru);
               next.delete(key);
@@ -487,22 +565,61 @@ export function PlateView({
             });
           },
           renderWidgetStatic: (node, childrenHtml) => {
-            const cfg = widgetMapRef.current.get(node.type);
+            const cfg = getLiveWidgetMap().get(node.type);
             if (!cfg || cfg.eager || !cfg.renderStatic) return undefined;
             return cfg.renderStatic(node, childrenHtml);
           },
-          widgetTypes: () => widgetTypesRef.current,
+          widgetTypes: () => {
+            const live = getLiveWidgetMap();
+            return live.size > 0 ? new Set(live.keys()) : undefined;
+          },
         },
+      });
+
+      const activateLazyWidgetsAtSelection = () => {
+        const sel = editor.read.selection();
+        if (!sel || sel.kind !== 'text' || sel.root !== root) return;
+        const liveMap = getLiveWidgetMap();
+        if (liveMap.size === 0) return;
+        const holes = handle.getActiveHoles?.();
+        if (!holes || holes.size === 0) return;
+        const checkPath = (p: readonly number[]) => {
+          for (let len = 1; len <= p.length; len += 1) {
+            const node = editor.read.node(p.slice(0, len), root);
+            if (!node || !isElementNode(node)) continue;
+            const cfg = liveMap.get(node.type);
+            if (!cfg || cfg.eager || !cfg.renderStatic) continue;
+            const key = editor.read.key(node, root);
+            if (key === null) continue;
+            const hole = holes.get(key);
+            if (hole) activateLazyKey(key, hole.container);
+          }
+        };
+        checkPath(sel.anchor.path);
+        if (sel.focus !== sel.anchor) checkPath(sel.focus.path);
+      };
+
+      activateLazyWidgetsAtSelection();
+      const unsubEditor = subscribeEditorChanges(editor, (commit) => {
+        if (commit.kitChanged) {
+          setKitVersion((v) => v + 1);
+        }
+        if (commit.selectionChanged || commit.docChanged || commit.kitChanged) {
+          activateLazyWidgetsAtSelection();
+        }
       });
 
       handleRef.current = handle;
       onMountedRef.current?.(handle);
 
       return () => {
+        unsubEditor();
         detachInteract();
         io?.disconnect();
         observerRef.current = null;
         handleRef.current = null;
+        activatedKeysRef.current.clear();
+        prevActivatedRef.current = EMPTY_ACTIVATED;
         onMountedRef.current?.(null);
         handle.destroy();
         // Clear holes and activated LRU on StrictMode / unmount cleanup
@@ -513,11 +630,11 @@ export function PlateView({
         });
       };
     },
-    [activateKey, editor, root, scrollContainer, virtualize]
+    [activateLazyKey, editor, root, scrollContainer, virtualize]
   );
 
-  // Reactive prop updates without tearing down or remounting the DOM editor instance.
-  useEffect(() => {
+  // Sync reactive props synchronously before paint (covers simultaneous editor/root + prop changes too)
+  useLayoutEffect(() => {
     handleRef.current?.updateOptions?.({
       attributes,
       className,
@@ -531,14 +648,17 @@ export function PlateView({
     attributes,
     className,
     decorations,
+    editor,
     onSemanticClick,
     placeholder,
     readOnly,
+    root,
     spellCheck,
+    virtualize,
   ]);
 
   const prevWidgetsRef = useRef(widgets);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevWidgetsRef.current !== widgets) {
       prevWidgetsRef.current = widgets;
       handleRef.current?.flush?.();

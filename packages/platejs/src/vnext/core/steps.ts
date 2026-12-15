@@ -3,6 +3,7 @@ import {
   chunkedGet,
   chunkedSet,
   chunkedSplice,
+  chunkedToArray,
   createChunkedDocValue,
   getDocMainChunks,
 } from './chunk-list';
@@ -12,7 +13,6 @@ import {
   getNodeAt,
   isSafeObjectKey,
   pathEquals,
-  pathIsAncestor,
   sameValue,
 } from './clone';
 import type {
@@ -43,6 +43,7 @@ export interface NodeLiveTracker {
   readonly markLiveTree: (node: Descendant) => void;
   readonly preserveNodeKey: (prev: object, next: object) => void;
   readonly unmarkLiveTree: (node: Descendant) => void;
+  readonly unmarkNode?: (node: object) => void;
 }
 
 /** Observer accepted by step application to preserve NodeKeys and track live nodes. */
@@ -533,7 +534,7 @@ function spliceAtPathChunked(
       actualRemoved,
       observer,
       dedupRefs,
-      isTracker(observer) ? undefined : undefined
+      isTracker(observer) ? undefined : chunkedToArray(chunks)
     );
     return chunkedSplice(chunks, index, deleteCount, preparedInsert);
   }
@@ -764,17 +765,12 @@ export function applyStep(
     case 'moveNode': {
       assertValidPath(step.from, false);
       assertValidPath(step.to, false);
-      if (
-        step.fromRoot === step.toRoot &&
-        (pathEquals(step.from, step.to) || pathIsAncestor(step.from, step.to))
-      ) {
-        throw new Error(
-          `Cannot move node [${step.from.join(',')}] into itself or its descendant [${step.to.join(',')}]`
-        );
-      }
       const node = getNodeAtDoc(value, step.from, step.fromRoot);
       if (!node) {
         throw new Error(`Missing node to move at [${step.from.join(',')}]`);
+      }
+      if (step.fromRoot === step.toRoot && pathEquals(step.from, step.to)) {
+        return value;
       }
       const fromParent = step.from.slice(0, -1);
       const fromIndex = step.from[fromParent.length];
@@ -915,6 +911,7 @@ export function applyStep(
           children: [...prevNode.children, ...curNode.children],
         };
         onReplaceNode?.(prevNode, merged);
+        tracker?.unmarkNode?.(curNode);
         return spliceInRoot(
           value,
           step.root,

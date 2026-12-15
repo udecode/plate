@@ -1,7 +1,9 @@
 import {
   type ChunkedList,
+  type CompiledKit,
   type CompiledSchema,
   type Descendant,
+  type ElementNode,
   isElementNode,
   type NodeKey,
 } from '../core';
@@ -49,6 +51,7 @@ export function createToroidalSlotView(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   options?: {
+    readonly kit?: () => CompiledKit;
     readonly overscan?: number;
     readonly schema?: CompiledSchema;
     readonly viewportHeightPx?: number;
@@ -77,10 +80,25 @@ export function createToroidalSlotView(
   const getChildren = (): readonly Descendant[] =>
     childrenProvider ? childrenProvider() : currentChildren;
 
+  let spacerEl: HTMLElement | null = null;
+
   const setMinHeight = (px: number) => {
     const next = `${Math.ceil(px)}px`;
-    if (next !== lastMinHeight) {
-      lastMinHeight = next;
+    if (next === lastMinHeight) return;
+    lastMinHeight = next;
+    // When editable itself is the scroll container (e.g. PlateView maxHeight + overflowY:auto),
+    // use an inner phantom spacer so minHeight never fights maxHeight and blocks scrolling.
+    if (scrollEl === editable) {
+      if (!spacerEl) {
+        spacerEl = doc.createElement('div');
+        spacerEl.setAttribute('data-virtual-spacer', 'true');
+        spacerEl.style.pointerEvents = 'none';
+        spacerEl.style.visibility = 'hidden';
+        spacerEl.style.width = '1px';
+        editable.appendChild(spacerEl);
+      }
+      spacerEl.style.height = next;
+    } else {
       editable.style.minHeight = next;
     }
   };
@@ -104,14 +122,37 @@ export function createToroidalSlotView(
     scrollFix(scrollEl, anchor);
   };
 
+  const indexSlotWidgetModels = (
+    node: Descendant,
+    resolveKey: (n: Descendant) => NodeKey,
+    out: Map<NodeKey, ElementNode>
+  ): void => {
+    if (!isElementNode(node)) return;
+    out.set(resolveKey(node), node);
+    for (const ch of node.children) {
+      indexSlotWidgetModels(ch, resolveKey, out);
+    }
+  };
+
   const registerSlotWidgets = (el: HTMLElement, node: Descendant) => {
     if (!widgetHooks || !lastResolveKey) return;
-    const rawKey = el.getAttribute('data-widget-key');
-    if (rawKey && isElementNode(node)) {
+    const widgetEls: HTMLElement[] = [];
+    if (el.hasAttribute('data-widget-key')) widgetEls.push(el);
+    for (const found of el.querySelectorAll('[data-widget-key]')) {
+      widgetEls.push(found as HTMLElement);
+    }
+    if (widgetEls.length === 0) return;
+    const modelByKey = new Map<NodeKey, ElementNode>();
+    indexSlotWidgetModels(node, lastResolveKey, modelByKey);
+    for (const wEl of widgetEls) {
+      const rawKey = wEl.getAttribute('data-widget-key');
+      if (!rawKey) continue;
       const key = Number(rawKey) as NodeKey;
+      const matched = modelByKey.get(key);
+      if (!matched) continue;
       let portalEl: HTMLElement | null = null;
       let contentDOM: HTMLElement | null = null;
-      for (const sub of el.children as unknown as Iterable<HTMLElement>) {
+      for (const sub of wEl.children as unknown as Iterable<HTMLElement>) {
         if (!portalEl && sub.getAttribute('data-widget-portal') === 'true') {
           portalEl = sub;
         } else if (
@@ -122,10 +163,10 @@ export function createToroidalSlotView(
         }
       }
       const hole: WidgetHoleInfo = {
-        container: portalEl ?? el,
+        container: portalEl ?? wEl,
         contentDOM,
         key,
-        node,
+        node: matched,
       };
       const existed = activeHoles.has(key);
       activeHoles.set(key, hole);
@@ -136,12 +177,17 @@ export function createToroidalSlotView(
 
   const unregisterSlotWidgets = (el: HTMLElement | null) => {
     if (!el || activeHoles.size === 0) return;
-    const rawKey = el.getAttribute('data-widget-key');
-    if (rawKey) {
+    const removeOne = (wEl: Element) => {
+      const rawKey = wEl.getAttribute('data-widget-key');
+      if (!rawKey) return;
       const key = Number(rawKey) as NodeKey;
       if (activeHoles.delete(key)) {
         widgetHooks?.onHoleRemoved?.(key);
       }
+    };
+    if (el.hasAttribute('data-widget-key')) removeOne(el);
+    for (const found of el.querySelectorAll('[data-widget-key]')) {
+      removeOne(found);
     }
   };
 
@@ -172,17 +218,20 @@ export function createToroidalSlotView(
             }
           }
         }
-        if (shrunk) {
-          syncViewport();
-          scrollFix(scrollEl, anchor);
-        } else if (minChanged < Number.POSITIVE_INFINITY) {
+        if (minChanged < Number.POSITIVE_INFINITY) {
           for (const s of slots) {
             if (!s.hidden && s.blockIndex >= minChanged) {
               setSlotY(s, heights.offsetOf(s.blockIndex));
             }
           }
           setMinHeight(heights.totalHeight());
+          // Restore scroll anchor BEFORE syncViewport() can hide offscreen slots (display: none -> top: 0)
           scrollFix(scrollEl, anchor);
+          if (shrunk) {
+            syncViewport();
+          }
+        } else if (shrunk) {
+          syncViewport();
         }
       })
     : null;
@@ -217,6 +266,7 @@ export function createToroidalSlotView(
     node: Descendant
   ) => {
     unregisterSlotWidgets(slot.blockEl);
+    const activeKit = options?.kit?.();
     const blockEl = createBlockElementFromHtml(
       doc,
       node,
@@ -224,7 +274,8 @@ export function createToroidalSlotView(
       domSpec,
       widgetHooks,
       lastResolveKey,
-      options?.schema
+      activeKit?.schema ?? options?.schema,
+      activeKit
     );
     slot.wrapper.replaceChildren(blockEl);
     slot.blockEl = blockEl;
@@ -319,6 +370,16 @@ export function createToroidalSlotView(
       }
       for (const k of activeHoles.keys()) widgetHooks?.onHoleRemoved?.(k);
       activeHoles.clear();
+      for (const s of slots) {
+        s.wrapper.replaceChildren();
+        s.wrapper.remove();
+      }
+      if (spacerEl) {
+        spacerEl.remove();
+        spacerEl = null;
+      }
+      editable.style.minHeight = '';
+      lastMinHeight = '';
       viewportListeners.clear();
       blockToSlot.clear();
       wrapperToSlot.clear();

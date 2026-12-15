@@ -64,6 +64,12 @@ export const EXCEPTIONS = [
     reason:
       'Editable-scoped DOM selection write gate for Zero-Bridge platejs vNext.',
   },
+  {
+    file: 'packages/platejs/src/vnext/dom/selection-writes.ts',
+    fn: 'readEditableDOMSelectionRange',
+    reason:
+      'Hands vNext DOM readers a detached clone of the live DOM selection range.',
+  },
 ];
 
 export const RAW_WRITERS = new Set(['changeDOMSelection']);

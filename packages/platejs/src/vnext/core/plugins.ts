@@ -254,6 +254,19 @@ function resolveCapabilities<TOptions>(
 }
 
 const HANDLE_LINEAGE = new WeakMap<AnyPluginHandle, symbol>();
+const HANDLE_PARENT = new WeakMap<AnyPluginHandle, AnyPluginHandle>();
+
+function isDescendantHandle(
+  candidate: AnyPluginHandle,
+  ancestor: AnyPluginHandle
+): boolean {
+  let cur = HANDLE_PARENT.get(candidate);
+  while (cur) {
+    if (cur === ancestor) return true;
+    cur = HANDLE_PARENT.get(cur);
+  }
+  return false;
+}
 
 /** Returns the nominal lineage symbol identifying a plugin handle family. */
 export function getPluginLineage(handle: AnyPluginHandle): symbol {
@@ -440,7 +453,9 @@ function createPluginHandle<
               })
             : undefined,
       };
-      return createPluginHandle(mergedSpec, lineage);
+      const extended = createPluginHandle(mergedSpec, lineage);
+      HANDLE_PARENT.set(extended, handle);
+      return extended;
     },
     key: spec.key,
     of: (editor) =>
@@ -533,9 +548,11 @@ function collectPlugins(
         // Dependencies never clobber an already-registered top-level plugin handle or its options.
         continue;
       }
-      // Upgrade base handle when an extended handle with the same key appears later in top-level inputs.
-      const upgradedHandle =
-        handle !== existing.handle ? handle : existing.handle;
+      // Never downgrade an already-registered descendant extension handle back to its base ancestor.
+      const keepExisting =
+        handle === existing.handle ||
+        isDescendantHandle(existing.handle, handle);
+      const upgradedHandle = keepExisting ? existing.handle : handle;
       const baseOpts =
         upgradedHandle !== existing.handle
           ? mergeDefinedOptions(

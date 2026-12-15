@@ -1,4 +1,5 @@
 import {
+  type CompiledKit,
   type CompiledSchema,
   defaultElementSpec,
   type Descendant,
@@ -54,7 +55,8 @@ export function renderNodeHtml(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
-  schema?: CompiledSchema
+  schema?: CompiledSchema,
+  kit?: CompiledKit
 ): string {
   const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
@@ -65,10 +67,11 @@ export function renderNodeHtml(
       includeEditorAttrs: true,
       isWidgetElement:
         widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+      kit,
       renderWidgetStatic: widgetHooks?.renderWidgetStatic,
       resolveKey,
       sanitizeCustomHtml: sanitizeHtmlFragment,
-      schema,
+      schema: schema ?? kit?.schema,
       widgetTypes,
     },
     false,
@@ -82,7 +85,8 @@ export function renderNodesBatchHtml(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
-  schema?: CompiledSchema
+  schema?: CompiledSchema,
+  kit?: CompiledKit
 ): string {
   const widgetTypes = widgetHooks?.widgetTypes?.();
   const renderOpts = {
@@ -90,10 +94,11 @@ export function renderNodesBatchHtml(
     includeEditorAttrs: true,
     isWidgetElement:
       widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
+    kit,
     renderWidgetStatic: widgetHooks?.renderWidgetStatic,
     resolveKey,
     sanitizeCustomHtml: sanitizeHtmlFragment,
-    schema,
+    schema: schema ?? kit?.schema,
     widgetTypes,
   };
   const sharedPath: number[] = [0];
@@ -117,10 +122,14 @@ export function renderNodesBatchHtml(
 export function hydrateNewBlockElement(
   el: EditorDomElement,
   node: Descendant,
-  blockIndex: number,
+  blockIndex: number | undefined,
   resolveKey?: (node: Descendant) => NodeKey
 ): EditorDomElement {
-  el.__edBlockIdx = blockIndex;
+  if (blockIndex !== undefined) {
+    el.__edBlockIdx = blockIndex;
+  } else {
+    el.__edBlockIdx = undefined;
+  }
   el.__edNode = node;
   if (resolveKey) el.__edKey = resolveKey(node);
   if (
@@ -135,25 +144,38 @@ export function hydrateNewBlockElement(
   return el;
 }
 
+export function parseHtmlElements(doc: Document, html: string): HTMLElement[] {
+  const tpl = doc.createElement('template');
+  if ('content' in tpl && tpl.content) {
+    tpl.innerHTML = html;
+    return Array.from(tpl.content.children) as HTMLElement[];
+  }
+  const fallback = doc.createElement('div');
+  fallback.innerHTML = html;
+  return Array.from(fallback.children) as HTMLElement[];
+}
+
 export function createBlockElementFromHtml(
   doc: Document,
   node: Descendant,
-  blockIndex: number,
+  blockIndex: number | undefined,
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
-  schema?: CompiledSchema
+  schema?: CompiledSchema,
+  kit?: CompiledKit,
+  path?: Path
 ): EditorDomElement {
-  const tpl = doc.createElement('div');
-  tpl.innerHTML = renderNodeHtml(
+  const html = renderNodeHtml(
     node,
-    [blockIndex],
+    path ?? (blockIndex !== undefined ? [blockIndex] : []),
     domSpec,
     widgetHooks,
     resolveKey,
-    schema
+    schema,
+    kit
   );
-  const el = (tpl.firstElementChild ??
-    doc.createElement('p')) as EditorDomElement;
+  const parsed = parseHtmlElements(doc, html);
+  const el = (parsed[0] ?? doc.createElement('p')) as EditorDomElement;
   return hydrateNewBlockElement(el, node, blockIndex, resolveKey);
 }

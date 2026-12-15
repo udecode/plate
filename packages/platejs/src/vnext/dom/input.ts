@@ -11,13 +11,17 @@ import {
   pathCompare,
   pathEquals,
   type Point,
+  type TextNode,
   type TextSelection,
   type Transaction,
 } from '../core';
 import {
   createCompositionLease,
+  delayAndroidKey,
+  ensureSelectionVisible,
   handleBeforeInputIme,
   isComposingKeyEvent,
+  scheduleFlushSoon,
 } from './ime-runtime';
 import { toDOMPoint } from './reconciler';
 import {
@@ -148,7 +152,8 @@ function findLastLeafPoint(node: Descendant, prefix: Path): Point {
 
 function findEnclosingBlockEl(
   editable: HTMLElement,
-  node: Node | null
+  node: Node | null,
+  hintIdx?: number
 ): EditorDomElement | null {
   let cur: Node | null = node;
   let directChild: EditorDomElement | null = null;
@@ -158,7 +163,13 @@ function findEnclosingBlockEl(
       if (el.parentNode === editable) {
         directChild = el;
       }
+      const isTopLevelEl =
+        el.parentNode === editable ||
+        (el.parentNode instanceof Element &&
+          el.parentNode.getAttribute('data-virtual-slot') === 'true' &&
+          el.parentNode.parentNode === editable);
       if (
+        isTopLevelEl &&
         typeof el.__edBlockIdx === 'number' &&
         (el.parentNode !== editable ||
           editable.children[el.__edBlockIdx] === el)
@@ -170,11 +181,53 @@ function findEnclosingBlockEl(
   }
   if (directChild) {
     const kids = editable.children;
-    for (let i = 0; i < kids.length; i += 1) {
-      if (kids[i] === directChild) {
-        directChild.__edBlockIdx = i;
+    const len = kids.length;
+    if (typeof hintIdx === 'number' && hintIdx >= 0 && hintIdx < len) {
+      if (kids[hintIdx] === directChild) {
+        directChild.__edBlockIdx = hintIdx;
         return directChild;
       }
+      if (hintIdx > 0 && kids[hintIdx - 1] === directChild) {
+        directChild.__edBlockIdx = hintIdx - 1;
+        return directChild;
+      }
+      if (hintIdx + 1 < len && kids[hintIdx + 1] === directChild) {
+        directChild.__edBlockIdx = hintIdx + 1;
+        return directChild;
+      }
+    }
+    let prev: Element | null = directChild.previousElementSibling;
+    for (let step = 1; step <= 8 && prev; step += 1) {
+      const idx = (prev as EditorDomElement).__edBlockIdx;
+      if (typeof idx === 'number' && kids[idx + step] === directChild) {
+        directChild.__edBlockIdx = idx + step;
+        return directChild;
+      }
+      prev = prev.previousElementSibling;
+    }
+    let next: Element | null = directChild.nextElementSibling;
+    for (let step = 1; step <= 8 && next; step += 1) {
+      const idx = (next as EditorDomElement).__edBlockIdx;
+      if (typeof idx === 'number' && kids[idx - step] === directChild) {
+        directChild.__edBlockIdx = idx - step;
+        return directChild;
+      }
+      next = next.nextElementSibling;
+    }
+    // Bidirectional scan from both ends so end-of-10k-block lookups hit in O(1)
+    let lo = 0;
+    let hi = len - 1;
+    while (lo <= hi) {
+      if (kids[lo] === directChild) {
+        directChild.__edBlockIdx = lo;
+        return directChild;
+      }
+      if (kids[hi] === directChild) {
+        directChild.__edBlockIdx = hi;
+        return directChild;
+      }
+      lo += 1;
+      hi -= 1;
     }
   }
   return null;
@@ -184,10 +237,11 @@ function fromDOMPoint(
   editable: HTMLElement,
   getBlock: (index: number) => Descendant | null,
   node: Node | null,
-  offset: number
+  offset: number,
+  hintIdx?: number
 ): Point | null {
   if (!node || !editable.contains(node)) return null;
-  const blockEl = findEnclosingBlockEl(editable, node);
+  const blockEl = findEnclosingBlockEl(editable, node, hintIdx);
   if (!blockEl || typeof blockEl.__edBlockIdx !== 'number') return null;
   const blockIdx = blockEl.__edBlockIdx;
   const blockNode = getBlock(blockIdx);
@@ -403,8 +457,8 @@ function deleteSelectedRange(
     }
   }
 
-  // 4. Join the two remaining adjacent element branches under LCA when both are non-void elements
-  //    (never join a text leaf with an inline element or vice versa).
+  // 4. Join the two remaining adjacent element branches under LCA when both are compatible
+  //    (never join container blocks with text-leaf blocks, e.g. blockquote + paragraph).
   const nextToBranchIdx = fromBranchIdx + 1;
   const leftBranch = getCurNode([...lcaPath, fromBranchIdx]);
   const rightBranch = getCurNode([...lcaPath, nextToBranchIdx]);
@@ -414,7 +468,20 @@ function deleteSelectedRange(
     isElementNode(leftBranch) &&
     isElementNode(rightBranch)
   ) {
-    tx.joinNodes([...lcaPath, nextToBranchIdx], root);
+    const leftHasElementKids = leftBranch.children.some(isElementNode);
+    const rightHasElementKids = rightBranch.children.some(isElementNode);
+    const leftAllText =
+      leftBranch.children.length > 0 && leftBranch.children.every(isTextNode);
+    const rightAllText =
+      rightBranch.children.length > 0 && rightBranch.children.every(isTextNode);
+    const compatible =
+      (leftAllText && rightAllText) ||
+      (leftHasElementKids &&
+        rightHasElementKids &&
+        leftBranch.type === rightBranch.type);
+    if (compatible) {
+      tx.joinNodes([...lcaPath, nextToBranchIdx], root);
+    }
   }
 
   return from;
@@ -613,17 +680,22 @@ export function attachInputController(
     domSelectionState.focusNode = domSel.focusNode;
     domSelectionState.focusOffset = domSel.focusOffset;
 
+    const selHint = editor.read.selection();
+    const hintIdx =
+      selHint?.kind === 'text' ? selHint.anchor.path[0] : undefined;
     const anchor = fromDOMPoint(
       editable,
       getBlock,
       domSel.anchorNode,
-      domSel.anchorOffset
+      domSel.anchorOffset,
+      hintIdx
     );
     const focus = fromDOMPoint(
       editable,
       getBlock,
       domSel.focusNode,
-      domSel.focusOffset
+      domSel.focusOffset,
+      anchor?.path[0] ?? hintIdx
     );
     if (!anchor || !focus) return;
 
@@ -701,7 +773,22 @@ export function attachInputController(
     }
   };
 
+  let destroyed = false;
+  let cancelImeFlush: (() => void) | null = null;
+  let cancelAndroidKey: (() => void) | null = null;
+  const isAndroid =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+
+  const getSelectionHintIdx = (): number | undefined => {
+    const sel = editor.read.selection();
+    return sel?.kind === 'text' ? sel.anchor.path[0] : undefined;
+  };
+
   const onCompositionEnd = (rawEvent: Event) => {
+    cancelImeFlush?.();
+    cancelImeFlush = null;
+    cancelAndroidKey?.();
+    cancelAndroidKey = null;
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
@@ -801,7 +888,13 @@ export function attachInputController(
     if (!parentEl) return false;
     const beforeData = tn.data;
     if (beforeData.length === 0) return false;
-    const pt = fromDOMPoint(editable, getBlock, tn, domSel.anchorOffset);
+    const pt = fromDOMPoint(
+      editable,
+      getBlock,
+      tn,
+      domSel.anchorOffset,
+      getSelectionHintIdx()
+    );
     if (!pt || pt.path.length < 2) return false;
     const modelLeaf = editor.read.node(pt.path, root);
     if (!modelLeaf || !isTextNode(modelLeaf) || modelLeaf.text !== beforeData) {
@@ -812,8 +905,7 @@ export function attachInputController(
       beforeData,
       boundEpoch: curSession.epoch,
       boundSession: curSession,
-      expectedAfter:
-        beforeData.slice(0, pt.offset) + text + beforeData.slice(pt.offset),
+      expectedAfter: '',
       merge,
       offset: pt.offset,
       origin,
@@ -849,7 +941,6 @@ export function attachInputController(
     }
     const {
       beforeData,
-      expectedAfter,
       merge,
       offset,
       origin,
@@ -861,8 +952,15 @@ export function attachInputController(
     const parentIntact =
       textNode.isConnected &&
       (textNode.parentNode?.childNodes.length ?? 0) === parentChildCount;
+    const actualData = textNode.data;
+    const matchesExpected =
+      parentIntact &&
+      actualData.length === beforeData.length + text.length &&
+      actualData.startsWith(text, offset) &&
+      actualData.slice(0, offset) === beforeData.slice(0, offset) &&
+      actualData.slice(offset + text.length) === beforeData.slice(offset);
 
-    if (parentIntact && textNode.data === expectedAfter) {
+    if (matchesExpected) {
       const caretAfter: Point = { offset: offset + text.length, path };
       committingNativeInsert = true;
       let committed = null;
@@ -976,7 +1074,8 @@ export function attachInputController(
       handleBeforeInputIme(event, compLease, {
         editable,
         editor,
-        fromDOMPoint: (n, off) => fromDOMPoint(editable, getBlock, n, off),
+        fromDOMPoint: (n, off) =>
+          fromDOMPoint(editable, getBlock, n, off, getSelectionHintIdx()),
         getActiveTextPoint,
         resyncBlock,
         root,
@@ -984,6 +1083,15 @@ export function attachInputController(
         syncSelectionToDOM: () => syncSelectionToDOM(),
       })
     ) {
+      if (event.inputType === 'deleteCompositionText') {
+        cancelImeFlush?.();
+        cancelImeFlush = scheduleFlushSoon(() => {
+          cancelImeFlush = null;
+          if (!destroyed && compLease.active) {
+            compLease.deferredResync = true;
+          }
+        });
+      }
       return;
     }
     if (compLease.active) return;
@@ -1001,16 +1109,54 @@ export function attachInputController(
       if (!isRange && !basePt) return;
       const inserted = event.data;
       let caretAfter: Point = basePt ?? { offset: 0, path: [0, 0] };
+      const storedMarks = editor.read.marks();
       const committed = editor.tx(
         (tx) => {
           const pt = isRange
             ? deleteSelectedRange(tx, activeSel, root)
             : (basePt as Point);
+          if (storedMarks !== null) {
+            const nextLeaf: Record<string, unknown> = { text: inserted };
+            for (const [k, v] of Object.entries(storedMarks)) {
+              if (k !== 'text' && v !== undefined && v !== false) {
+                nextLeaf[k] = v;
+              }
+            }
+            const leaf = getNodeAtDoc(tx.getValue(), pt.path, root);
+            const parentPath = pt.path.slice(0, -1);
+            const leafIdx = pt.path.at(-1) ?? 0;
+            let insertIdx = leafIdx;
+            if (leaf && isTextNode(leaf)) {
+              if (leaf.text.length === 0) {
+                tx.removeNodes(parentPath, leafIdx, 1, root);
+              } else if (pt.offset === 0) {
+                insertIdx = leafIdx;
+              } else if (pt.offset >= leaf.text.length) {
+                insertIdx = leafIdx + 1;
+              } else {
+                tx.splitLeaf(pt.path, pt.offset, root);
+                insertIdx = leafIdx + 1;
+              }
+            }
+            tx.insertNodes(
+              parentPath,
+              insertIdx,
+              [nextLeaf as unknown as TextNode],
+              root
+            );
+            tx.setStoredMarks(null);
+            caretAfter = {
+              offset: inserted.length,
+              path: [...parentPath, insertIdx],
+            };
+            commitCollapsedSelection(tx, caretAfter);
+            return;
+          }
           tx.insertText(pt.path, pt.offset, inserted, root);
           caretAfter = { offset: pt.offset + inserted.length, path: pt.path };
           commitCollapsedSelection(tx, caretAfter);
         },
-        { merge: !isRange, origin: 'input:insertText' }
+        { merge: !isRange && storedMarks === null, origin: 'input:insertText' }
       );
       if (!committed) return;
       runInputRules(caretAfter);
@@ -1285,7 +1431,7 @@ export function attachInputController(
             ? deleteSelectedRange(tx, activeSel, root)
             : (basePt as Point);
           const parentPath = pt.path.slice(0, -1);
-          const parentNode = editor.read.node(parentPath, root);
+          const parentNode = getNodeAtDoc(tx.getValue(), parentPath, root);
           const isInsideInline =
             parentNode &&
             isElementNode(parentNode) &&
@@ -1300,6 +1446,14 @@ export function attachInputController(
               ...blockPath.slice(0, -1),
               (blockPath.at(-1) ?? 0) + 1,
             ];
+            const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
+            if (
+              nextBlock &&
+              isElementNode(nextBlock) &&
+              nextBlock.children.length === 0
+            ) {
+              tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
+            }
             commitCollapsedSelection(tx, {
               offset: 0,
               path: [...nextBlockPath, 0],
@@ -1312,11 +1466,22 @@ export function attachInputController(
             ...blockPath.slice(0, -1),
             (blockPath.at(-1) ?? 0) + 1,
           ];
+          const nextBlock = getNodeAtDoc(tx.getValue(), nextBlockPath, root);
+          if (
+            nextBlock &&
+            isElementNode(nextBlock) &&
+            nextBlock.children.length === 0
+          ) {
+            tx.insertNodes(nextBlockPath, 0, [{ text: '' }], root);
+          }
           const nextPt: Point = { offset: 0, path: [...nextBlockPath, 0] };
           commitCollapsedSelection(tx, nextPt);
         },
         { merge: false, origin: 'input:insertParagraph' }
       );
+      if (options.scrollContainer) {
+        ensureSelectionVisible(editable, options.scrollContainer);
+      }
       return;
     }
 
@@ -1348,7 +1513,25 @@ export function attachInputController(
   const onKeyDown = (rawEvent: Event) => {
     if (readOnly) return;
     const event = rawEvent as KeyboardEvent;
-    if (isComposingKeyEvent(event, compLease.active)) return;
+    if (isComposingKeyEvent(event, compLease.active)) {
+      if (
+        isAndroid &&
+        (event.key === 'Enter' ||
+          event.key === 'Backspace' ||
+          event.key === 'Unidentified' ||
+          Reflect.get(event, 'keyCode') === 229)
+      ) {
+        cancelAndroidKey?.();
+        cancelAndroidKey = delayAndroidKey(() => {
+          cancelAndroidKey = null;
+          if (!destroyed && compLease.deferredResync && !compLease.active) {
+            compLease.deferredResync = false;
+            resyncBlock(compLease.blockIndex);
+          }
+        });
+      }
+      return;
+    }
     if (isForeignOrIsolatedTarget(editable, foreignSurfaces, rawEvent.target)) {
       return;
     }
@@ -1470,6 +1653,7 @@ export function attachInputController(
     if (dragRuntimeLoading) return;
     dragRuntimeLoading = true;
     void import('./drag-runtime').then((mod) => {
+      if (destroyed) return;
       dragRuntimeHandle = mod.attachDragRuntime(editable, editor, {
         isReadOnly: () => readOnly,
         root,
@@ -1521,6 +1705,11 @@ export function attachInputController(
 
   return {
     destroy: () => {
+      destroyed = true;
+      cancelImeFlush?.();
+      cancelImeFlush = null;
+      cancelAndroidKey?.();
+      cancelAndroidKey = null;
       dragRuntimeHandle?.destroy();
       dragRuntimeHandle = null;
       editable.removeEventListener('blur', onBlur);

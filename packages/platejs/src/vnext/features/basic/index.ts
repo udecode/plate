@@ -2,8 +2,10 @@ import {
   type Descendant,
   definePlugin,
   type Editor,
+  getNodeAtDoc,
   isElementNode,
   isTextNode,
+  mapPath,
   type Path,
   pathCompare,
   pathEquals,
@@ -19,26 +21,36 @@ function comparePoints(a: Point, b: Point): -1 | 0 | 1 {
   return 0;
 }
 
-function collectLeafPathsInRange(
-  children: readonly Descendant[],
+function collectLeafPathsInBlockRange(
+  getBlock: (index: number) => Descendant | null,
   startPath: Path,
-  endPath: Path
+  endPath: Path,
+  excludeStart: boolean,
+  excludeEnd: boolean
 ): Path[] {
+  const firstBlock = startPath[0] ?? 0;
+  const lastBlock = endPath[0] ?? firstBlock;
   const out: Path[] = [];
-  const walk = (list: readonly Descendant[], prefix: Path) => {
-    for (let i = 0; i < list.length; i += 1) {
-      const node = list[i];
-      const p = [...prefix, i];
-      if (isTextNode(node)) {
-        if (pathCompare(p, startPath) >= 0 && pathCompare(p, endPath) <= 0) {
-          out.push(p);
-        }
-      } else if (isElementNode(node)) {
-        walk(node.children, p);
+  const walk = (node: Descendant, p: Path) => {
+    if (isTextNode(node)) {
+      const cmpStart = pathCompare(p, startPath);
+      const cmpEnd = pathCompare(p, endPath);
+      if (cmpStart < 0 || cmpEnd > 0) return;
+      if (excludeStart && cmpStart === 0) return;
+      if (excludeEnd && cmpEnd === 0) return;
+      out.push(p);
+      return;
+    }
+    if (isElementNode(node)) {
+      for (let i = 0; i < node.children.length; i += 1) {
+        walk(node.children[i], [...p, i]);
       }
     }
   };
-  walk(children, []);
+  for (let bi = firstBlock; bi <= lastBlock; bi += 1) {
+    const block = getBlock(bi);
+    if (block) walk(block, [bi]);
+  }
   return out;
 }
 
@@ -51,19 +63,34 @@ function toggleMarkAt(ed: Editor, mark: string): void {
   const start = backward ? sel.focus : sel.anchor;
   const end = backward ? sel.anchor : sel.focus;
 
-  // Collapsed selection: toggle stored marks for upcoming typing.
+  // Collapsed selection: toggle stored marks for upcoming typing while preserving sibling marks.
   if (cmp === 0) {
     const leaf = ed.read.node(start.path, sel.root);
     const curMarks = ed.read.marks();
-    const active =
-      curMarks !== null && Object.hasOwn(curMarks, mark)
-        ? Boolean(curMarks[mark])
-        : Boolean(leaf && isTextNode(leaf) && leaf[mark]);
-    const nextMarks: Record<string, unknown> = { ...curMarks };
-    if (active) delete nextMarks[mark];
-    else nextMarks[mark] = true;
+    const leafMarks: Record<string, unknown> = {};
+    if (leaf && isTextNode(leaf)) {
+      for (const [k, v] of Object.entries(leaf)) {
+        if (k !== 'text' && v !== undefined && v !== false) {
+          leafMarks[k] = v;
+        }
+      }
+    }
+    const baseMarks: Record<string, unknown> =
+      curMarks !== null ? { ...curMarks } : { ...leafMarks };
+    const active = Object.hasOwn(baseMarks, mark)
+      ? Boolean(baseMarks[mark])
+      : Boolean(leafMarks[mark]);
+    if (active) {
+      if (leafMarks[mark]) {
+        baseMarks[mark] = false;
+      } else {
+        delete baseMarks[mark];
+      }
+    } else {
+      baseMarks[mark] = true;
+    }
     ed.tx((tx) => {
-      tx.setStoredMarks(Object.keys(nextMarks).length > 0 ? nextMarks : null);
+      tx.setStoredMarks(Object.keys(baseMarks).length > 0 ? baseMarks : null);
     });
     return;
   }
@@ -99,29 +126,37 @@ function toggleMarkAt(ed: Editor, mark: string): void {
     return;
   }
 
-  // Multi-leaf range: split boundary leaves cleanly, toggle marks, and restore valid range selection.
-  const leafPaths = collectLeafPathsInRange(
-    ed.read.children(sel.root),
+  // Multi-leaf range: O(selected blocks) traversal, split partial boundary leaves, exclude zero-length boundary slices.
+  const startLeaf = ed.read.node(start.path, sel.root);
+  const endLeaf = ed.read.node(end.path, sel.root);
+  const excludeStart = Boolean(
+    startLeaf && isTextNode(startLeaf) && start.offset >= startLeaf.text.length
+  );
+  const excludeEnd = end.offset === 0;
+  const leafPaths = collectLeafPathsInBlockRange(
+    (bi) => ed.read.blockAt(bi, sel.root),
     start.path,
-    end.path
+    end.path,
+    excludeStart,
+    excludeEnd
   );
   if (leafPaths.length === 0) return;
   const firstLeaf = ed.read.node(leafPaths[0], sel.root);
   if (!firstLeaf || !isTextNode(firstLeaf)) return;
   const active = Boolean(firstLeaf[mark]);
   const nextVal = active ? undefined : true;
-  const endLeaf = ed.read.node(end.path, sel.root);
-  const splitEnd =
+  const splitEnd = Boolean(
     endLeaf &&
     isTextNode(endLeaf) &&
     end.offset > 0 &&
-    end.offset < endLeaf.text.length;
-  const startLeaf = ed.read.node(start.path, sel.root);
-  const splitStart =
+    end.offset < endLeaf.text.length
+  );
+  const splitStart = Boolean(
     startLeaf &&
     isTextNode(startLeaf) &&
     start.offset > 0 &&
-    start.offset < startLeaf.text.length;
+    start.offset < startLeaf.text.length
+  );
 
   ed.tx((tx) => {
     if (splitEnd) {
@@ -133,25 +168,26 @@ function toggleMarkAt(ed: Editor, mark: string): void {
     const nextStartPath: Path = splitStart
       ? [...start.path.slice(0, -1), (start.path.at(-1) ?? 0) + 1]
       : start.path;
-    const sameParent = pathEquals(
-      start.path.slice(0, -1),
-      end.path.slice(0, -1)
-    );
-    const nextEndPath: Path =
-      splitStart && sameParent
-        ? [...end.path.slice(0, -1), (end.path.at(-1) ?? 0) + 1]
-        : end.path;
+    const nextEndPath: Path = splitStart
+      ? (mapPath(
+          end.path,
+          {
+            kind: 'splitNode',
+            path: start.path,
+            position: start.offset,
+            props: {},
+            ...(sel.root !== undefined ? { root: sel.root } : {}),
+          },
+          sel.root
+        ) ?? end.path)
+      : end.path;
     const val = tx.getValue();
-    const list =
-      sel.root === undefined
-        ? val.children
-        : val.roots && Object.hasOwn(val.roots, sel.root)
-          ? val.roots[sel.root]
-          : [];
-    const updatedLeaves = collectLeafPathsInRange(
-      list,
+    const updatedLeaves = collectLeafPathsInBlockRange(
+      (bi) => getNodeAtDoc(val, [bi], sel.root),
       nextStartPath,
-      nextEndPath
+      nextEndPath,
+      excludeStart,
+      excludeEnd
     );
     for (const lp of updatedLeaves) {
       tx.setLeafMarks(lp, { [mark]: nextVal }, sel.root);

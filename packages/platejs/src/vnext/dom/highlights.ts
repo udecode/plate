@@ -107,7 +107,18 @@ function flushGlobalHighlightName(name: string): void {
     reg.delete(name);
     return;
   }
-  const hl = new HighlightCtor(...merged);
+  let hl: CSSHighlightLike;
+  try {
+    hl = new HighlightCtor();
+    const addFn = (hl as { add?: (r: StaticRange) => void }).add;
+    if (typeof addFn === 'function') {
+      for (const r of merged) addFn.call(hl, r);
+    } else {
+      hl = new HighlightCtor(...merged);
+    }
+  } catch {
+    hl = new HighlightCtor(...merged);
+  }
   if (maxPriority !== 0) {
     hl.priority = maxPriority;
   }
@@ -125,6 +136,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
   const ownerId = Symbol('platejs.vnext.highlight-owner');
   const activeNames = new Set<string>();
   const localRangesByName = new Map<string, readonly StaticRange[]>();
+  let lastEditable: HTMLElement | null = null;
 
   return {
     destroy: () => {
@@ -137,6 +149,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       }
       activeNames.clear();
       localRangesByName.clear();
+      lastEditable = null;
     },
     highlightsAtPoint: (
       x: number,
@@ -152,8 +165,17 @@ export function createHighlightDecorationDriver(): DecorationDriver {
               ? HIGHLIGHT_NAME_BY_OBJ.get(hit.highlight)
               : undefined;
           if (!name || !activeNames.has(name)) continue;
+          const ownRanges = localRangesByName.get(name);
+          const ownSet = ownRanges ? new Set<AbstractRange>(ownRanges) : null;
           for (const range of hit.ranges) {
-            out.push({ name, range });
+            const belongsHere =
+              (ownSet !== null && ownSet.has(range)) ||
+              (lastEditable !== null &&
+                range.startContainer !== null &&
+                lastEditable.contains(range.startContainer));
+            if (belongsHere) {
+              out.push({ name, range });
+            }
           }
         }
         return out;
@@ -190,6 +212,7 @@ export function createHighlightDecorationDriver(): DecorationDriver {
       return out;
     },
     sync: (editable, ranges, toDOMPoint) => {
+      lastEditable = editable;
       registerHighlightProperties(editable.ownerDocument);
       const reg = getHighlightRegistry();
       const HighlightCtor = getHighlightCtor();
@@ -268,10 +291,21 @@ export function createHighlightDecorationDriver(): DecorationDriver {
           owners = new Map();
           GLOBAL_HIGHLIGHT_OWNERS.set(name, owners);
         }
+        const prevEntry = owners.get(ownerId);
         owners.set(ownerId, group);
-        localRangesByName.set(name, group.ranges);
-        flushGlobalHighlightName(name);
-        activeNames.add(name);
+        try {
+          flushGlobalHighlightName(name);
+          localRangesByName.set(name, group.ranges);
+          activeNames.add(name);
+        } catch (error) {
+          if (prevEntry) {
+            owners.set(ownerId, prevEntry);
+          } else {
+            owners.delete(ownerId);
+            if (owners.size === 0) GLOBAL_HIGHLIGHT_OWNERS.delete(name);
+          }
+          throw error;
+        }
       }
     },
   };

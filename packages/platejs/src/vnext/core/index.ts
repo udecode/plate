@@ -3,6 +3,7 @@ export * from './chunk-list';
 export * from './clone';
 export * from './editor';
 export * from './html';
+export * from './html-parse';
 export * from './plugins';
 export * from './ports';
 export * from './schema';

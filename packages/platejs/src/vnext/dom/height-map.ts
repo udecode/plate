@@ -2,6 +2,7 @@ import { type Descendant, isElementNode, isTextNode } from '../core';
 
 const LEAF_TARGET = 32;
 const LEAF_MAX = 64;
+const BRANCH_MAX = 12;
 
 function clampHeight(h: number): number {
   return typeof h === 'number' && Number.isFinite(h) && h >= 0 ? h : 0;
@@ -9,11 +10,13 @@ function clampHeight(h: number): number {
 
 interface HeightNode {
   count: number;
+  depth: number;
   height: number;
   isLeaf: boolean;
 }
 
 interface HeightLeaf extends HeightNode {
+  depth: 0;
   isLeaf: true;
   values: number[];
 }
@@ -28,7 +31,7 @@ type HeightTreeNode = HeightBranch | HeightLeaf;
 function makeLeaf(values: number[]): HeightLeaf {
   let height = 0;
   for (const v of values) height += v;
-  return { count: values.length, height, isLeaf: true, values };
+  return { count: values.length, depth: 0, height, isLeaf: true, values };
 }
 
 function makeBranch(children: HeightTreeNode[]): HeightBranch {
@@ -38,7 +41,8 @@ function makeBranch(children: HeightTreeNode[]): HeightBranch {
     count += child.count;
     height += child.height;
   }
-  return { children, count, height, isLeaf: false };
+  const depth = (children[0]?.depth ?? 0) + 1;
+  return { children, count, depth, height, isLeaf: false };
 }
 
 function buildBalancedFromLeaves(leaves: HeightLeaf[]): HeightTreeNode | null {
@@ -74,14 +78,10 @@ function buildFromHeights(heights: readonly number[]): HeightTreeNode | null {
   return buildBalancedFromLeaves(leaves);
 }
 
-function treeHeightDepth(node: HeightTreeNode | null): number {
-  let d = 0;
-  let cur = node;
-  while (cur && !cur.isLeaf) {
-    d += 1;
-    cur = cur.children[0] ?? null;
-  }
-  return d;
+function wrapUniform(kids: HeightTreeNode[]): HeightTreeNode | null {
+  if (kids.length === 0) return null;
+  if (kids.length === 1) return kids[0];
+  return makeBranch(kids);
 }
 
 function splitTree(
@@ -101,6 +101,8 @@ function splitTree(
   let rem = index;
   const leftKids: HeightTreeNode[] = [];
   const rightKids: HeightTreeNode[] = [];
+  let midLeft: HeightTreeNode | null = null;
+  let midRight: HeightTreeNode | null = null;
   for (const child of node.children) {
     if (rem <= 0) {
       rightKids.push(child);
@@ -108,19 +110,15 @@ function splitTree(
       leftKids.push(child);
       rem -= child.count;
     } else {
-      const [l, r] = splitTree(child, rem);
-      if (l) leftKids.push(l);
-      if (r) rightKids.push(r);
+      [midLeft, midRight] = splitTree(child, rem);
       rem = 0;
     }
   }
-  return [wrapKids(leftKids), wrapKids(rightKids)];
-}
-
-function wrapKids(kids: HeightTreeNode[]): HeightTreeNode | null {
-  if (kids.length === 0) return null;
-  if (kids.length === 1) return kids[0];
-  return makeBranch(kids);
+  // Combine via joinTrees so every branch keeps strictly uniform child depths
+  return [
+    joinTrees(wrapUniform(leftKids), midLeft),
+    joinTrees(midRight, wrapUniform(rightKids)),
+  ];
 }
 
 function joinTrees(
@@ -129,8 +127,8 @@ function joinTrees(
 ): HeightTreeNode | null {
   if (!left) return right;
   if (!right) return left;
-  const dl = treeHeightDepth(left);
-  const dr = treeHeightDepth(right);
+  const dl = left.depth;
+  const dr = right.depth;
   if (dl === dr) {
     if (left.isLeaf && right.isLeaf && left.count + right.count <= LEAF_MAX) {
       return makeLeaf([...left.values, ...right.values]);
@@ -138,7 +136,7 @@ function joinTrees(
     if (
       !left.isLeaf &&
       !right.isLeaf &&
-      left.children.length + right.children.length <= 12
+      left.children.length + right.children.length <= BRANCH_MAX
     ) {
       return makeBranch([...left.children, ...right.children]);
     }
@@ -149,7 +147,7 @@ function joinTrees(
     const kids = branch.children.slice();
     const merged = joinTrees(kids.at(-1) ?? null, right);
     if (!merged) return splitOverflowBranch(kids);
-    if (!merged.isLeaf && treeHeightDepth(merged) === dl) {
+    if (!merged.isLeaf && merged.depth === dl) {
       kids.splice(kids.length - 1, 1, ...merged.children);
     } else {
       kids[kids.length - 1] = merged;
@@ -160,7 +158,7 @@ function joinTrees(
   const kids = branch.children.slice();
   const merged = joinTrees(left, kids[0] ?? null);
   if (!merged) return splitOverflowBranch(kids);
-  if (!merged.isLeaf && treeHeightDepth(merged) === dr) {
+  if (!merged.isLeaf && merged.depth === dr) {
     kids.splice(0, 1, ...merged.children);
   } else {
     kids[0] = merged;
@@ -169,7 +167,7 @@ function joinTrees(
 }
 
 function splitOverflowBranch(kids: HeightTreeNode[]): HeightTreeNode {
-  if (kids.length <= 12) return makeBranch(kids);
+  if (kids.length <= BRANCH_MAX) return makeBranch(kids);
   const mid = kids.length >>> 1;
   return makeBranch([
     makeBranch(kids.slice(0, mid)),
@@ -250,17 +248,25 @@ export class HeightMap {
     const delta = height - cur.values[rem];
     if (Math.abs(delta) < 0.01) return;
     cur.values[rem] = height;
-    cur.height += delta;
+    // Recompute exact sums bottom-up to prevent cumulative IEEE-754 float drift
+    let leafSum = 0;
+    for (const v of cur.values) {
+      leafSum += v;
+    }
+    cur.height = leafSum;
     for (let i = path.length - 1; i >= 0; i -= 1) {
-      path[i].height += delta;
+      let branchSum = 0;
+      for (const kid of path[i].children) branchSum += kid.height;
+      path[i].height = branchSum;
     }
   }
 
   offsetOf(index: number): number {
     let cur = this.root;
-    if (!cur || index <= 0) return 0;
-    if (index >= cur.count) return cur.height;
-    let rem = index;
+    if (!cur || !Number.isFinite(index) || index <= 0) return 0;
+    const clamped = Math.floor(index);
+    if (clamped >= cur.count) return cur.height;
+    let rem = clamped;
     let sum = 0;
     while (!cur.isLeaf) {
       const kids: HeightTreeNode[] = cur.children;
@@ -355,9 +361,16 @@ export function scrollFix(
   scrollEl: HTMLElement | null,
   anchor: ScrollAnchor | null
 ): void {
-  if (!scrollEl || !anchor || !anchor.element.isConnected) return;
+  if (
+    !scrollEl ||
+    !anchor ||
+    !anchor.element.isConnected ||
+    anchor.element.style.display === 'none'
+  ) {
+    return;
+  }
   const rect = anchor.element.getBoundingClientRect?.();
-  if (!rect) return;
+  if (!rect || (rect.height <= 0 && rect.top === 0)) return;
   const rawDelta = rect.top - anchor.viewportTop;
   const snapped = Math.round(rawDelta * anchor.dpr) / anchor.dpr;
   if (Math.abs(snapped) < 0.5 / anchor.dpr) return;

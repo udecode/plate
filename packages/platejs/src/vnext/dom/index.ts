@@ -1,4 +1,3 @@
-export * from './fenwick';
 export * from './foreign-surface';
 export * from './height-map';
 export * from './highlights';

@@ -8,8 +8,12 @@ import {
 
 const SKIP_RAW_HTML_TAGS = new Set([
   'iframe',
+  'math',
+  'noembed',
+  'noframes',
   'noscript',
   'object',
+  'plaintext',
   'script',
   'style',
   'svg',
@@ -26,6 +30,7 @@ export function sanitizeHtmlFragment(html: string): string {
   let i = 0;
   const n = html.length;
   let skipRawTag: string | null = null;
+  const openStack: string[] = [];
 
   while (i < n) {
     const lt = html.indexOf('<', i);
@@ -90,23 +95,31 @@ export function sanitizeHtmlFragment(html: string): string {
       continue;
     }
     const rawAttrSlice = html.slice(attrStart, endTag);
-    const isSelfClose = rawAttrSlice.trimEnd().endsWith('/');
     i = endTag + 1;
 
+    if (skipRawTag !== null) {
+      if (isClose && tag === skipRawTag) {
+        skipRawTag = null;
+      }
+      continue;
+    }
     if (SKIP_RAW_HTML_TAGS.has(tag)) {
-      if (isClose) {
-        if (skipRawTag === tag) skipRawTag = null;
-      } else if (!isSelfClose) {
+      if (!isClose) {
         skipRawTag = tag;
       }
       continue;
     }
-    if (skipRawTag !== null) continue;
     if (!SAFE_HTML_TAGS.has(tag)) continue;
     if (isClose) {
-      if (!VOID_TAGS.has(tag)) out += `</${tag}>`;
+      if (VOID_TAGS.has(tag)) continue;
+      const matchIdx = openStack.lastIndexOf(tag);
+      if (matchIdx === -1) continue;
+      while (openStack.length > matchIdx) {
+        out += `</${openStack.pop()}>`;
+      }
       continue;
     }
+    const isSelfClose = rawAttrSlice.trimEnd().endsWith('/');
     let aPos = 0;
     const aLen = rawAttrSlice.length;
     while (aPos < aLen) {
@@ -144,6 +157,16 @@ export function sanitizeHtmlFragment(html: string): string {
       attrs[k] = decodeHtmlEntities(val);
     }
     out += `<${tag}${serializeAttrs(attrs)}>`;
+    if (!VOID_TAGS.has(tag)) {
+      if (isSelfClose) {
+        out += `</${tag}>`;
+      } else {
+        openStack.push(tag);
+      }
+    }
+  }
+  while (openStack.length > 0) {
+    out += `</${openStack.pop()}>`;
   }
   return out;
 }

@@ -113,7 +113,7 @@ const decodeNumericEntity = (raw: string, radix: number): string => {
 export function decodeHtmlEntities(raw: string): string {
   if (!raw.includes('&')) return raw;
   return raw.replace(
-    /&(?:#x([0-9a-fA-F]{1,8});?|#([0-9]{1,8});?|([a-zA-Z][a-zA-Z0-9]{1,15});)/g,
+    /&(?:#[xX]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([a-zA-Z][a-zA-Z0-9]{1,15});)/g,
     (
       full,
       hex: string | undefined,
@@ -144,7 +144,13 @@ const isSafeUrlCandidate = (candidate: string): boolean => {
   if (candidate.startsWith('\\')) return false;
   const schemeMatch = URL_SCHEME_RE.exec(candidate);
   if (schemeMatch) {
-    return ALLOWED_URL_SCHEMES.has(schemeMatch[1].toLowerCase());
+    const scheme = schemeMatch[1].toLowerCase();
+    if (!ALLOWED_URL_SCHEMES.has(scheme)) return false;
+    if (scheme === 'http' || scheme === 'https') {
+      const rest = candidate.slice(schemeMatch[0].length);
+      if (!rest.startsWith('//') || rest.length <= 2) return false;
+    }
+    return true;
   }
   if (
     candidate.startsWith('/') ||
@@ -170,8 +176,14 @@ export function sanitizeUrl(raw: string): string | null {
   if (trimmed.length === 0) return null;
   if (!isSafeUrlCandidate(trimmed)) return null;
   if (trimmed.includes('&')) {
-    const decoded = decodeHtmlEntities(trimmed).trim();
+    let decoded = decodeHtmlEntities(trimmed).trim();
+    if (decoded.includes('&')) {
+      decoded = decodeHtmlEntities(decoded).trim();
+    }
     if (!isSafeUrlCandidate(decoded)) return null;
+    const firstSep = decoded.search(/[/?#]/);
+    const head = firstSep === -1 ? decoded : decoded.slice(0, firstSep);
+    if (head.includes('&')) return null;
   }
   return trimmed;
 }
@@ -351,13 +363,23 @@ const sanitizePingAttr = (raw: string): string | null => {
   return safeParts.join(' ');
 };
 
-/** Serializes sanitized HTML attributes, classes, styles, and protected attrs. */
-export function serializeAttrs(
+/** Resolved sanitized attribute map, className, and inline style produced by resolveSanitizedAttrs. */
+export interface ResolvedSanitizedAttrs {
+  readonly attrs: ReadonlyMap<
+    string,
+    { readonly name: string; readonly value: string }
+  >;
+  readonly className: string;
+  readonly style: string;
+}
+
+/** Resolves sanitized attributes, merged className, and merged style for both HTML serialization and live DOM patching. */
+export function resolveSanitizedAttrs(
   attrs: Readonly<Record<string, string | undefined>> | undefined,
   className?: string,
   style?: Readonly<Record<string, string | number | undefined>>,
   protectedAttrs?: Readonly<Record<string, string | undefined>>
-): string {
+): ResolvedSanitizedAttrs {
   const emitted = new Map<string, { readonly name: string; value: string }>();
 
   let mergedClass = className ?? '';
@@ -423,14 +445,40 @@ export function serializeAttrs(
     }
   }
 
+  return { attrs: emitted, className: mergedClass, style: mergedStyle };
+}
+
+/** Returns true for internal editor/widget/reserved attribute names that DOM patching must never strip. */
+export function isProtectedEditorAttr(attrName: string): boolean {
+  const lower = attrName.toLowerCase();
+  return (
+    isReservedInternalAttr(lower) ||
+    lower === 'data-align' ||
+    lower === 'data-indent'
+  );
+}
+
+/** Serializes sanitized HTML attributes, classes, styles, and protected attrs. */
+export function serializeAttrs(
+  attrs: Readonly<Record<string, string | undefined>> | undefined,
+  className?: string,
+  style?: Readonly<Record<string, string | number | undefined>>,
+  protectedAttrs?: Readonly<Record<string, string | undefined>>
+): string {
+  const resolved = resolveSanitizedAttrs(
+    attrs,
+    className,
+    style,
+    protectedAttrs
+  );
   let out = '';
-  if (mergedClass) {
-    out += ` class="${escapeHtmlAttr(mergedClass)}"`;
+  if (resolved.className) {
+    out += ` class="${escapeHtmlAttr(resolved.className)}"`;
   }
-  if (mergedStyle) {
-    out += ` style="${escapeHtmlAttr(mergedStyle)}"`;
+  if (resolved.style) {
+    out += ` style="${escapeHtmlAttr(resolved.style)}"`;
   }
-  for (const entry of emitted.values()) {
+  for (const entry of resolved.attrs.values()) {
     out += ` ${entry.name}="${escapeHtmlAttr(entry.value)}"`;
   }
   return out;
@@ -758,23 +806,26 @@ export function renderLeafToHtml(
   return inner;
 }
 
-const SIMPLE_BLOCK_TAGS: Readonly<Record<string, string>> = {
-  blockquote: 'blockquote',
-  code_block: 'pre',
-  h1: 'h1',
-  h2: 'h2',
-  h3: 'h3',
-  h4: 'h4',
-  h5: 'h5',
-  h6: 'h6',
-  li: 'li',
-  ol: 'ol',
-  p: 'p',
-  paragraph: 'p',
-  table: 'table',
-  tr: 'tr',
-  ul: 'ul',
-};
+const SIMPLE_BLOCK_TAGS: Readonly<Record<string, string>> = Object.assign(
+  Object.create(null) as Record<string, string>,
+  {
+    blockquote: 'blockquote',
+    code_block: 'pre',
+    h1: 'h1',
+    h2: 'h2',
+    h3: 'h3',
+    h4: 'h4',
+    h5: 'h5',
+    h6: 'h6',
+    li: 'li',
+    ol: 'ol',
+    p: 'p',
+    paragraph: 'p',
+    table: 'table',
+    tr: 'tr',
+    ul: 'ul',
+  }
+);
 
 /** Renders a document node subtree into sanitized HTML for DOM or static output. */
 export function renderNodeToHtml(
@@ -805,8 +856,9 @@ export function renderNodeToHtml(
   }
 
   const schema = options.schema ?? options.kit?.schema;
-  const customElementFn =
-    options.domSpec?.element ?? options.kit?.domElementSpecs.get(el.type);
+  const overrideElementFn = options.domSpec?.element;
+  const kitElementFn = options.kit?.domElementSpecs.get(el.type);
+  const customElementFn = overrideElementFn ?? kitElementFn;
   const isWidgetByType = options.widgetTypes
     ? options.widgetTypes.has(el.type)
     : undefined;
@@ -818,16 +870,37 @@ export function renderNodeToHtml(
     options.kit?.domLeafSpecs.length
   );
 
-  // Fast path: standard block element with no custom domSpec/widget hooks (O(1) widgetTypes check eliminates one-widget cliff)
+  let evaluatedKitSpec: DOMElementSpecHint | undefined;
+  const isTrivialKitSpec = (() => {
+    if (overrideElementFn) return false;
+    if (!kitElementFn) return true;
+    evaluatedKitSpec = kitElementFn(el, path);
+    return (
+      !evaluatedKitSpec.attrs &&
+      !evaluatedKitSpec.className &&
+      !evaluatedKitSpec.style &&
+      !evaluatedKitSpec.foreignSurface &&
+      !evaluatedKitSpec.widget &&
+      !evaluatedKitSpec.void &&
+      evaluatedKitSpec.tag ===
+        (Object.hasOwn(SIMPLE_BLOCK_TAGS, el.type)
+          ? SIMPLE_BLOCK_TAGS[el.type]
+          : undefined)
+    );
+  })();
+
+  // Fast path: standard block element with no custom attrs/hooks (O(1) widgetTypes + trivial ParagraphPlugin spec)
   if (
     includeEditorAttrs &&
-    !customElementFn &&
+    isTrivialKitSpec &&
     (isWidgetByType === undefined
       ? !options.isWidgetElement
       : !isWidgetByType) &&
     !schema?.isVoid(el.type)
   ) {
-    const fastTag = SIMPLE_BLOCK_TAGS[el.type];
+    const fastTag = Object.hasOwn(SIMPLE_BLOCK_TAGS, el.type)
+      ? SIMPLE_BLOCK_TAGS[el.type]
+      : undefined;
     if (fastTag && el.align === undefined && el.indent === undefined) {
       const kids = el.children;
       const len = kids.length;
@@ -876,9 +949,11 @@ export function renderNodeToHtml(
     }
   }
 
-  const spec = customElementFn
-    ? customElementFn(el, path)
-    : defaultElementSpec(el, { insideInline, schema });
+  const spec =
+    evaluatedKitSpec ??
+    (customElementFn
+      ? customElementFn(el, path)
+      : defaultElementSpec(el, { insideInline, schema }));
 
   const fallbackTag =
     insideInline || schema?.isInline(el.type) ? 'span' : 'div';

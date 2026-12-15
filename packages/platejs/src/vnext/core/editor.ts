@@ -245,6 +245,7 @@ export function createEditor(
   let deliveringCommit = false;
   const pendingDeliveries: Array<{
     readonly commit: Commit;
+    readonly skipCapabilities?: boolean;
     readonly targetSession: InternalSession;
   }> = [];
 
@@ -351,7 +352,7 @@ export function createEditor(
     preserveProjectedNodeKeys(
       rawValue.children,
       view.children,
-      session.preserveNodeKey
+      session.copyNodeKey
     );
     if (rawValue.roots && view.roots) {
       const viewRoots = view.roots;
@@ -363,7 +364,7 @@ export function createEditor(
           preserveProjectedNodeKeys(
             rawValue.roots[rKey],
             viewRoots[rKey],
-            session.preserveNodeKey
+            session.copyNodeKey
           );
         }
       }
@@ -417,11 +418,12 @@ export function createEditor(
 
   const deliverOneCommit = (
     targetSession: InternalSession,
-    commit: Commit
+    commit: Commit,
+    skipCapabilities = false
   ): void => {
     let firstError: unknown;
     let hasError = false;
-    if ((activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
+    if (!skipCapabilities && (activeKit.hookMask & HOOK_ON_COMMIT) !== 0) {
       const caps = getOrderedCapabilities();
       for (const cap of caps) {
         if ((cap.hookMask & HOOK_ON_COMMIT) === 0) continue;
@@ -450,10 +452,11 @@ export function createEditor(
 
   const deliverCommit = (
     targetSession: InternalSession,
-    commit: Commit
+    commit: Commit,
+    skipCapabilities = false
   ): void => {
     if (deliveringCommit) {
-      pendingDeliveries.push({ commit, targetSession });
+      pendingDeliveries.push({ commit, skipCapabilities, targetSession });
       return;
     }
     deliveringCommit = true;
@@ -461,7 +464,7 @@ export function createEditor(
     let hasError = false;
     try {
       try {
-        deliverOneCommit(targetSession, commit);
+        deliverOneCommit(targetSession, commit, skipCapabilities);
       } catch (error) {
         hasError = true;
         firstError = error;
@@ -471,7 +474,11 @@ export function createEditor(
         const next = pendingDeliveries.shift();
         if (!next) break;
         try {
-          deliverOneCommit(next.targetSession, next.commit);
+          deliverOneCommit(
+            next.targetSession,
+            next.commit,
+            next.skipCapabilities
+          );
         } catch (error) {
           if (!hasError) {
             hasError = true;
@@ -623,7 +630,9 @@ export function createEditor(
       throw new Error('Nested editor.applySteps() calls are not allowed');
     }
     const targetSession = session;
+    const stagedTracker = targetSession.createStagedTracker();
     inCommitLock = true;
+    let didCommit = false;
     try {
       const beforeValue = targetSession.valueRef;
       const beforeSel = targetSession.selection;
@@ -634,7 +643,7 @@ export function createEditor(
         if (step.kind === 'setSelection') {
           curSel = step.next;
         } else {
-          curValue = applyStep(curValue, step, targetSession);
+          curValue = applyStep(curValue, step, stagedTracker);
           curSel = mapSelection(curSel, step);
         }
       }
@@ -649,11 +658,13 @@ export function createEditor(
         steps,
         meta,
         () => {
+          stagedTracker.commit();
+          didCommit = true;
           inCommitLock = false;
         }
       );
     } catch (error) {
-      abortCapabilities(targetSession);
+      if (!didCommit) abortCapabilities(targetSession);
       throw error;
     } finally {
       inCommitLock = false;
@@ -669,6 +680,7 @@ export function createEditor(
       throw new Error('Nested editor.tx() calls are not allowed');
     }
     const targetSession = session;
+    const stagedTracker = targetSession.createStagedTracker();
     inCommitLock = true;
     const beforeValue = targetSession.valueRef;
     const beforeSel = targetSession.selection;
@@ -677,13 +689,14 @@ export function createEditor(
       beforeSel,
       beforeStoredMarks: targetSession.storedMarks,
       beforeValue,
-      onReplaceNode: targetSession,
+      onReplaceNode: stagedTracker,
       projectForRead:
         (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
           ? (val) => viewToDocumentValue(projectReadView(val))
           : undefined,
     });
 
+    let didCommit = false;
     try {
       if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
         const caps = getOrderedCapabilities();
@@ -722,11 +735,13 @@ export function createEditor(
         runner.getSteps(),
         meta,
         () => {
+          stagedTracker.commit();
+          didCommit = true;
           inCommitLock = false;
         }
       );
     } catch (error) {
-      abortCapabilities(targetSession);
+      if (!didCommit) abortCapabilities(targetSession);
       throw error;
     } finally {
       runner.seal();
@@ -940,32 +955,33 @@ export function createEditor(
       }
       for (const entry of activeKit.pluginsOrdered) {
         const prevEntry = prevKit.pluginsByKey.get(entry.key);
-        if (
-          entry.handle.spec.node &&
-          (!prevEntry || prevEntry.handle !== entry.handle)
-        ) {
-          affectedSet.add(entry.handle.spec.node.type ?? entry.key);
+        if (!prevEntry || prevEntry.handle !== entry.handle) {
+          affectedSet.add(entry.handle.spec.node?.type ?? entry.key);
         }
       }
       const hasNewLeafSpecs =
         activeKit.domLeafSpecs.length !== prevKit.domLeafSpecs.length ||
         activeKit.domLeafSpecs.some((fn, i) => prevKit.domLeafSpecs[i] !== fn);
 
-      notifyListeners({
-        after: session.valueRef,
-        before: session.valueRef,
-        docChanged: false,
-        kitChanged: {
-          affectedNodeTypes: [...affectedSet],
-          ...(hasNewLeafSpecs ? { hasNewLeafSpecs: true } : {}),
+      deliverCommit(
+        session,
+        {
+          after: session.valueRef,
+          before: session.valueRef,
+          docChanged: false,
+          kitChanged: {
+            affectedNodeTypes: [...affectedSet],
+            ...(hasNewLeafSpecs ? { hasNewLeafSpecs: true } : {}),
+          },
+          meta: { origin: 'kit:attach', save: false },
+          selectionAfter: session.selection,
+          selectionBefore: session.selection,
+          selectionChanged: false,
+          steps: [],
+          version: session.version,
         },
-        meta: { origin: 'kit:attach', save: false },
-        selectionAfter: session.selection,
-        selectionBefore: session.selection,
-        selectionChanged: false,
-        steps: [],
-        version: session.version,
-      });
+        true
+      );
     },
     createAnchor: (point, root) => session.anchors.createPoint(point, root),
     createRangeAnchor: (anchor, focus, root) =>
@@ -975,10 +991,15 @@ export function createEditor(
       destroyed = true;
       cachedReadView = null;
       cachedDocValue = null;
+      cachedReadSession = null;
+      cachedReadKit = null;
+      lastCommitRef = null;
       listeners.clear();
       pluginAccessCache.clear();
       pendingDeliveries.length = 0;
-      session.destroy();
+      if (!session.detached && session.getActiveHost() === sessionHost) {
+        session.destroy();
+      }
     },
     getPort: (token) => session.getPort(token),
     getSession: () => session,
@@ -1062,7 +1083,7 @@ export function createEditor(
         version: session.version,
       };
       lastCommitRef = swapCommit;
-      notifyListeners(swapCommit);
+      deliverCommit(session, swapCommit, true);
       if (detachErr !== undefined) throw detachErr;
       return prev;
     },
