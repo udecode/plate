@@ -14,6 +14,60 @@ export const useCopyPathnameToClipboard = () => {
   };
 };
 
+const legacyCopyToClipboard = (value: string): boolean => {
+  if (typeof document === 'undefined' || !document.body) {
+    return false;
+  }
+
+  const active =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  const textArea = document.createElement('textarea');
+  textArea.value = value;
+  textArea.setAttribute('readonly', '');
+  textArea.style.position = 'fixed';
+  textArea.style.top = '-9999px';
+  textArea.style.opacity = '0';
+  textArea.style.pointerEvents = 'none';
+
+  document.body.append(textArea);
+  textArea.focus();
+  textArea.select();
+  textArea.setSelectionRange(0, value.length);
+
+  let hasCopied = false;
+
+  try {
+    // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Clipboard API rejection still needs this compatibility fallback for older or restricted browsers.
+    hasCopied = document.execCommand('copy');
+  } catch {
+    hasCopied = false;
+  } finally {
+    textArea.remove();
+    active?.focus({ preventScroll: true });
+  }
+
+  return hasCopied;
+};
+
+export async function writeTextToClipboard(value: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !value) {
+    return false;
+  }
+
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      return legacyCopyToClipboard(value);
+    }
+  }
+
+  return legacyCopyToClipboard(value);
+}
+
 export const useCopyToClipboard = ({
   timeout = 2000,
 }: {
@@ -52,46 +106,37 @@ export const useCopyToClipboard = ({
       value: string,
       { data, tooltip }: { data?: ExternalToast; tooltip?: string } = {}
     ) => {
-      if (typeof window === 'undefined' || !navigator.clipboard?.writeText) {
-        return;
-      }
-      if (!value) {
+      if (typeof window === 'undefined' || !value) {
         return;
       }
 
       copyIdRef.current += 1;
       const id = copyIdRef.current;
 
-      void navigator.clipboard
-        .writeText(value)
-        .then(() => {
-          if (!mountedRef.current || copyIdRef.current !== id) {
-            return;
-          }
+      void writeTextToClipboard(value).then((copied) => {
+        if (!mountedRef.current || copyIdRef.current !== id) {
+          return;
+        }
 
-          clearTimer();
-          setIsCopied(true);
+        if (!copied) {
+          toast.error('Failed to copy', data);
+          return;
+        }
 
-          timerRef.current = setTimeout(() => {
-            timerRef.current = null;
-            if (mountedRef.current && copyIdRef.current === id) {
-              setIsCopied(false);
-            }
-          }, timeout);
+        clearTimer();
+        setIsCopied(true);
 
-          if (tooltip) {
-            toast.success(tooltip, data);
+        timerRef.current = setTimeout(() => {
+          timerRef.current = null;
+          if (mountedRef.current && copyIdRef.current === id) {
+            setIsCopied(false);
           }
-        })
-        .catch(() => {
-          if (!mountedRef.current || copyIdRef.current !== id) {
-            return;
-          }
+        }, timeout);
 
-          if (tooltip) {
-            toast.error('Failed to copy', data);
-          }
-        });
+        if (tooltip) {
+          toast.success(tooltip, data);
+        }
+      });
     },
     [clearTimer, timeout]
   );

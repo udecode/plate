@@ -791,19 +791,33 @@ export function PricingPageClient({
           data-agent-prompt-cta
         >
           <Button
-            className="h-7 gap-1.5 px-2.5 text-xs shadow-none"
+            className="inline-grid h-7 px-2.5 text-xs shadow-none"
             data-copy-prompt-button
             size="sm"
             type="button"
             variant="outline"
             onClick={() => copyToClipboard(BUY_VS_BUILD_AGENT_PROMPT)}
           >
-            {isCopied ? (
-              <CheckIcon aria-hidden className="size-3.5" />
-            ) : (
+            <span
+              aria-hidden={isCopied || undefined}
+              className={cn(
+                'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+                isCopied && 'invisible'
+              )}
+            >
               <BotIcon aria-hidden className="size-3.5" />
-            )}
-            {isCopied ? t.askAiCopied : t.askAi}
+              {t.askAi}
+            </span>
+            <span
+              aria-hidden={!isCopied || undefined}
+              className={cn(
+                'col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5',
+                !isCopied && 'invisible'
+              )}
+            >
+              <CheckIcon aria-hidden className="size-3.5" />
+              {t.askAiCopied}
+            </span>
           </Button>
           <span aria-hidden className="h-4 w-px bg-border" />
           <Link

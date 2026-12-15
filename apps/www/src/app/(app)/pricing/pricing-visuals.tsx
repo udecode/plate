@@ -280,9 +280,10 @@ export function VerifyCheckRun({ locale }: { locale: VisualLocale }) {
       className="flex h-full flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 font-mono text-xs leading-5 text-zinc-400"
       data-slot="verify-check-run"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 px-3 py-2">
-        <span className="truncate text-zinc-200">
-          $ npx @platejs/cli@beta verify --format sarif
+      <div className="flex flex-col items-start gap-2 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
+        <span className="max-w-full min-w-0 text-zinc-200 sm:truncate">
+          $ npx @platejs/cli@beta verify{' '}
+          <span className="whitespace-nowrap">--format sarif</span>
         </span>
         <button
           aria-pressed={regression}

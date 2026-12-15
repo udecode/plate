@@ -13,6 +13,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { writeTextToClipboard } from '@/hooks/use-copy-to-clipboard';
 import { type Event, trackEvent } from '@/lib/events';
 import { cn } from '@/lib/utils';
 import type { NpmCommands } from '@/types/unist';
@@ -22,54 +23,8 @@ import { Icons } from './icons';
 const codeCopyButtonClassName =
   'relative z-10 size-7 bg-code text-code-foreground/70 hover:bg-muted hover:text-code-foreground focus-visible:text-code-foreground [&_svg]:!size-3.5';
 
-function legacyCopyToClipboard(value: string) {
-  if (!document.body) {
-    return false;
-  }
-
-  const textArea = document.createElement('textarea');
-  textArea.value = value;
-  textArea.setAttribute('readonly', '');
-  textArea.style.position = 'fixed';
-  textArea.style.opacity = '0';
-  textArea.style.pointerEvents = 'none';
-
-  document.body.appendChild(textArea);
-  textArea.focus();
-  textArea.select();
-  textArea.setSelectionRange(0, value.length);
-
-  let hasCopied = false;
-
-  try {
-    // oxlint-disable-next-line typescript/no-deprecated -- [P1 local-invariant] Clipboard API rejection still needs this compatibility fallback for older or restricted browsers.
-    hasCopied = document.execCommand('copy');
-  } catch {
-    hasCopied = false;
-  }
-
-  textArea.remove();
-
-  return hasCopied;
-}
-
 export async function copyToClipboardWithMeta(value: string, event?: Event) {
-  if (typeof window === 'undefined' || !value) {
-    return false;
-  }
-
-  let hasCopied = false;
-
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      hasCopied = true;
-    } catch {
-      hasCopied = legacyCopyToClipboard(value);
-    }
-  } else {
-    hasCopied = legacyCopyToClipboard(value);
-  }
+  const hasCopied = await writeTextToClipboard(value);
 
   if (!hasCopied) {
     return false;
