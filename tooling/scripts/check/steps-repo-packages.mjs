@@ -310,7 +310,9 @@ export const steps = [
         (file) =>
           /^packages\/(?:plitejs|platejs)\/src\/.+\.[cm]?[jt]sx?$/u.test(
             file
-          ) && !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
+          ) &&
+          !file.startsWith('packages/platejs/src/vnext/') &&
+          !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
       ),
     key: [],
   },

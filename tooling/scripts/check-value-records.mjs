@@ -24,10 +24,19 @@ const ts = require('@typescript/typescript6');
 const ATTACHES = new Set(['showValueRecords', 'withValueRecords']);
 const TEST_FILE_RE =
   /(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\.[cm]?[jt]sx?$/u;
+// packages/platejs/src/vnext stores records directly on DocumentValue JSON
+// with no WeakMap side-table, and check-vnext-dag bans plitejs imports.
 const CHECKED_CONFIGS = [
   { configPath: 'packages/plitejs/tsconfig.json', prefix: 'src/' },
-  { configPath: 'packages/platejs/tsconfig.json', prefix: 'src/' },
+  {
+    configPath: 'packages/platejs/tsconfig.json',
+    excludePrefixes: ['src/vnext/'],
+    prefix: 'src/',
+  },
 ];
+
+const isExcluded = (relative, excludePrefixes = []) =>
+  excludePrefixes.some((excluded) => relative.startsWith(excluded));
 
 // A document value's `children` is its content and its `records` an optional
 // field, unlike a transaction, whose `children` reads and `records` writes.
@@ -191,7 +200,11 @@ const scanProgram = (program, targets, onlyFiles = null) => {
     let match = null;
     for (const target of targets) {
       const relative = toPosix(path.relative(target.root, file.fileName));
-      if (relative.startsWith(target.prefix) && !TEST_FILE_RE.test(relative)) {
+      if (
+        relative.startsWith(target.prefix) &&
+        !TEST_FILE_RE.test(relative) &&
+        !isExcluded(relative, target.excludePrefixes)
+      ) {
         match = { relative, target };
         break;
       }
@@ -236,18 +249,24 @@ const scanProgram = (program, targets, onlyFiles = null) => {
 };
 
 const prepareConfigs = (configs) => {
-  const parsed = configs.map(({ configPath, prefix = 'src/' }) => ({
-    ...parseConfig(configPath),
-    label: toPosix(path.dirname(configPath)),
-    prefix,
-  }));
+  const parsed = configs.map(
+    ({ configPath, excludePrefixes = [], prefix = 'src/' }) => ({
+      ...parseConfig(configPath),
+      excludePrefixes,
+      label: toPosix(path.dirname(configPath)),
+      prefix,
+    })
+  );
   const files = [
     ...new Set(
-      parsed.flatMap(({ config, root }) =>
-        config.fileNames.filter(
-          (fileName) =>
-            !TEST_FILE_RE.test(toPosix(path.relative(root, fileName)))
-        )
+      parsed.flatMap(({ config, excludePrefixes, root }) =>
+        config.fileNames.filter((fileName) => {
+          const relative = toPosix(path.relative(root, fileName));
+          return (
+            !TEST_FILE_RE.test(relative) &&
+            !isExcluded(relative, excludePrefixes)
+          );
+        })
       )
     ),
   ];
@@ -257,7 +276,8 @@ const prepareConfigs = (configs) => {
     skipDefaultLibCheck: true,
     skipLibCheck: true,
   };
-  const targets = parsed.map(({ label, prefix, root }) => ({
+  const targets = parsed.map(({ excludePrefixes, label, prefix, root }) => ({
+    excludePrefixes,
     label,
     prefix,
     root,
@@ -267,11 +287,18 @@ const prepareConfigs = (configs) => {
 };
 
 /** Each non-test spread or rest under `prefix` that drops a document value's records. */
-export const findValueSpreads = (configPath, prefix = 'src/') => {
+export const findValueSpreads = (
+  configPath,
+  prefix = 'src/',
+  excludePrefixes = []
+) => {
   const { config, root } = parseConfig(configPath);
-  const files = config.fileNames.filter(
-    (fileName) => !TEST_FILE_RE.test(toPosix(path.relative(root, fileName)))
-  );
+  const files = config.fileNames.filter((fileName) => {
+    const relative = toPosix(path.relative(root, fileName));
+    return (
+      !TEST_FILE_RE.test(relative) && !isExcluded(relative, excludePrefixes)
+    );
+  });
   const program = ts.createProgram(files, {
     ...config.options,
     skipDefaultLibCheck: true,
@@ -279,7 +306,12 @@ export const findValueSpreads = (configPath, prefix = 'src/') => {
   });
 
   return scanProgram(program, [
-    { label: toPosix(path.dirname(configPath)), prefix, root },
+    {
+      excludePrefixes,
+      label: toPosix(path.dirname(configPath)),
+      prefix,
+      root,
+    },
   ]).map(({ file, kind, line }) => ({ file, kind, line }));
 };
 
