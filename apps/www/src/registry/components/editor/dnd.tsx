@@ -358,7 +358,7 @@ export function BlockMenuSearch({
         <input
           ref={inputRef}
           aria-label="Search actions"
-          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 [@media(pointer:coarse)]:text-base"
+          className="h-7 w-full rounded-md border border-border/80 bg-muted/40 px-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring [@media(pointer:coarse)]:text-base"
           placeholder="Search actions..."
           type="text"
           value={query}
