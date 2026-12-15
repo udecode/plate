@@ -32,7 +32,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/agent-skills-tasks-demo',
     description:
-      'Self-hosted Cloudflare Worker pack unifying live agent artifact workspaces with turn checkpoints and rewind, D1 or Postgres project instructions and searchable memory with Incognito mode and thread branching, and user-authored agent skills, scheduled tasks, Always Ask approvals, and an encrypted connector vault.',
+      'Self-hosted Cloudflare Worker for live agent artifact workspaces with turn checkpoints and rewind. Includes D1 or Postgres project memory with Incognito mode and thread branching, user-authored skills, scheduled tasks, Always Ask approvals, and an encrypted connector vault.',
     docHref: '/docs/pro/slices/agent-runtime',
     files: [
       '@lib/agent-runtime/agent-automations-client.ts',
@@ -84,7 +84,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/agent-starter-demo',
     description:
-      'Production Next.js 16 + AI SDK v7 agent workspace starter with D1 or Postgres persistence, Upstash rate limiting, fail-closed auth, real-time sync tokens, multi-question human approvals, and an upgrade generator.',
+      'Next.js 16 and AI SDK v7 agent workspace starter with D1 or Postgres persistence, Upstash rate limiting, and fail-closed auth. Includes real-time sync tokens, multi-question human approvals, and an upgrade generator.',
     docHref: '/docs/pro/slices/agent-starter',
     files: [
       '@lib/agent-starter/starter-topology.ts',
@@ -136,7 +136,7 @@ export const PRO_SLICES = [
   {
     category: 'collaboration',
     description:
-      'Hibernatable Cloudflare Durable Object document room with SQLite storage, debounced D1 projection, signed room tokens, an MCP endpoint, zero-knowledge E2EE blind relay, Workspace Shape partial sync, Ink handwriting AI review loop, and fail-closed realtime comment sync.',
+      'Hibernatable Cloudflare Durable Object document room with SQLite storage, debounced D1 projection, and signed room tokens. Includes an MCP endpoint, zero-knowledge E2EE blind relay, Workspace Shape partial sync, Ink handwriting AI review, and fail-closed realtime comment sync.',
     docHref: '/docs/pro/slices/collab-do',
     files: [
       '@lib/sync/document-room.ts',
@@ -175,7 +175,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/smart-chip-demo',
     description:
-      'External integrations pack pairing live smart-chip OAuth connectors (GitHub, Linear, HubSpot, and Salesforce with guarded write-back and verified webhooks) with a batch workspace migrator for Notion, Confluence, GitBook, and Mintlify with R2 asset re-hosting.',
+      'Live smart-chip OAuth connectors for GitHub, Linear, HubSpot, and Salesforce with guarded write-back and verified webhooks. Includes a batch workspace migrator for Notion, Confluence, GitBook, and Mintlify with R2 asset re-hosting.',
     docHref: '/docs/pro/slices/connectors',
     files: [
       '@lib/connectors/smart-chip-connectors.ts',
@@ -201,7 +201,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/records-demo',
     description:
-      'Structured data pack combining 12 views (table, board, cards, list, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map), an exact-decimal formula engine, AI Autofill, linked views, CSV/XLSX table I/O, and supertag .base JSON1 queries with cursor pagination on Cloudflare D1.',
+      'Structured records with 12 views (table, board, cards, list, timeline, calendar, gallery, pivot, chart, dashboard, feed, and map) and an exact-decimal formula engine. Includes AI Autofill, linked views, CSV/XLSX table I/O, and supertag .base JSON1 queries with cursor pagination on Cloudflare D1.',
     docHref: '/docs/pro/slices/database-block',
     files: [
       '@lib/database/autofill-views-worker.ts',
@@ -275,7 +275,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/deep-research-demo',
     description:
-      'Self-hosted Cloudflare Worker + D1/Cron Deep Research engine with editable plans, Effort/Persistent budget caps, BYO Tavily, Exa, Brave, Firecrawl, and MCP search adapters, SSRF-checked fetches, verified Plate citations, and fail-closed Business egress hooks.',
+      'Self-hosted Cloudflare Worker with D1 and Cron for resumable Deep Research, editable plans, and Effort/Persistent budget caps. Supports BYO Tavily, Exa, Brave, Firecrawl, and MCP search adapters, SSRF-checked fetches, verified Plate citations, and fail-closed Business egress hooks.',
     docHref: '/docs/pro/slices/deep-research',
     files: [
       '@lib/deep-research/worker-http.ts',
@@ -306,7 +306,7 @@ export const PRO_SLICES = [
     category: 'collaboration',
     demoHref: '/blocks/doc-share-demo',
     description:
-      'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, server-enforced export blocks, comment tasks, named version history, two-doc compare, and a Paper/Space client.',
+      'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, and server-enforced export blocks. Includes comment tasks, named version history, two-doc compare, and a Paper/Space client.',
     docHref: '/docs/pro/slices/doc-share',
     files: [
       '@lib/doc-share/worker-http.ts',
@@ -332,7 +332,7 @@ export const PRO_SLICES = [
     category: 'publishing',
     demoHref: '/blocks/doc-audio-demo',
     description:
-      'Voice and audio pack pairing botless browser and Electron meeting capture (zero-retention R2 audio Worker with grounded EmailPress and Deck follow-ups) with per-audience narrated audio, 2-speaker Audio Overviews, paragraph-synced captions, and BYOK TTS streaming.',
+      'Botless browser and Electron meeting capture on a zero-retention R2 audio Worker with grounded EmailPress and Deck follow-ups. Also generates per-audience narrated audio, 2-speaker Audio Overviews, paragraph-synced captions, and BYOK TTS streams.',
     docHref: '/docs/pro/slices/doc-voice',
     files: [
       '@lib/doc-voice/audio-capture-adapters.ts',
@@ -364,7 +364,7 @@ export const PRO_SLICES = [
     category: 'publishing',
     demoHref: '/blocks/emailpress-demo',
     description:
-      'Publishing pack unifying /llms.txt, Markdown, print HTML, Typst, and Gotenberg/Browser Rendering PDF export, BibTeX/CSL-JSON multi-target citations, org Building Blocks with dropdown presets and style transfer, and EmailPress dual web/email newsletter publishing.',
+      'Export documents to /llms.txt, Markdown, print HTML, Typst, and Gotenberg or Browser Rendering PDF with BibTeX and CSL-JSON citations. Includes org Building Blocks with dropdown presets and style transfer, plus EmailPress dual web and email newsletter publishing.',
     docHref: '/docs/pro/slices/docs-press',
     files: [
       '@lib/press/citation-compiler.ts',
@@ -411,7 +411,7 @@ export const PRO_SLICES = [
     category: 'governance',
     demoHref: '/blocks/approvals-demo',
     description:
-      'Document governance pack combining lock-invariant CODEOWNERS quorum approvals and freshness checks, revision-pinned stop-step procedures, evasion-resistant compliance guardrails (Vale, LanguageTool, and grounded LLM checks), and freeze-time locked templates with CSV mail-merge.',
+      'Lock-invariant CODEOWNERS quorum approvals, freshness checks, and revision-pinned stop-step procedures. Includes evasion-resistant compliance guardrails (Vale, LanguageTool, and grounded LLM checks) and freeze-time locked templates with CSV mail-merge.',
     docHref: '/docs/pro/slices/governance',
     files: [
       '@lib/governance/approval-worker.ts',
@@ -443,7 +443,7 @@ export const PRO_SLICES = [
     category: 'governance',
     demoHref: '/blocks/playbook-demo',
     description:
-      'Legal review pack combining audience document projection, PII detection, and counterparty sub-rooms, versioned clause playbooks with stripped-DOCX re-anchoring and SHA-256 redline receipts, and Word .docx tracked-change intake and review helpers.',
+      'Audience document projection, PII detection, and counterparty sub-rooms for legal review. Includes versioned clause playbooks with stripped-DOCX re-anchoring, SHA-256 redline receipts, and Word .docx tracked-change intake and review helpers.',
     docHref: '/docs/pro/slices/legal-redlines',
     files: [
       '@lib/legal-redlines/disclosure-redaction.ts',
@@ -472,7 +472,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/live-explainer-demo',
     description:
-      '47 curated Plate-styled components, a zero-JS server renderer, a Worker for streamed specs, vision, and explainer packs, conflict-safe actions, and Records, Board, and MCP bindings.',
+      '47 Plate-styled components with a zero-JS server renderer and a Worker for streamed specs, vision, and explainer packs. Includes conflict-safe actions plus Records, Board, and MCP bindings.',
     docHref: '/docs/pro/slices/live-blocks',
     files: [
       '@lib/live-blocks/live-blocks-catalog.ts',
@@ -545,7 +545,7 @@ export const PRO_SLICES = [
   {
     category: 'workspace',
     description:
-      '16 runnable Playwright browser proof suites (17 shipped files including guide) covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent memory and branching, agent automations, deep research, local sync, supertags, migrator, and mobile viewports.',
+      '16 runnable Playwright browser proof suites (17 shipped files including guide) covering typing, IME composition, slash menus, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, and mobile viewports. Also tests document audio, agent memory and branching, automations, deep research, local sync, supertags, and migration.',
     docHref: '/docs/pro/slices/playwright-suite',
     files: [
       '~/tests/e2e/agent-automations-proof-suite.ts',
@@ -578,7 +578,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/vault-bridge-workbench-demo',
     description:
-      'Local-first vault and Git pack uniting the 16-tool multi-vault MCP server and ACP bridge with CloudSafe memory search, source-span .md/.mdx GitHub/GitLab sync, multi-doc branch review inbox with MCP hooks, and zero-knowledge E2EE vault backup with M-of-N recovery CLI.',
+      '16-tool multi-vault MCP server and ACP bridge with CloudSafe memory search and source-span .md/.mdx GitHub and GitLab sync. Includes a multi-doc branch review inbox with MCP hooks and zero-knowledge E2EE vault backup with an M-of-N recovery CLI.',
     docHref: '/docs/pro/slices/vault-git',
     files: [
       '@lib/vault-git/worker-http.ts',
@@ -639,7 +639,7 @@ export const PRO_SLICES = [
     category: 'workspace',
     demoHref: '/blocks/context-chips-demo',
     description:
-      'Workspace AI pack combining docked companion chat, scheduled AI tasks and AI Block refreshes with per-page Share-modal agent access, multi-source @ context registries, server-side mention expansion with untrusted-data framing, and a parameterized command runner.',
+      'Docked companion chat, scheduled AI tasks, and AI Block refreshes with per-page Share-modal agent access. Includes multi-source @ context registries, server-side mention expansion with untrusted-data framing, and a parameterized command runner.',
     docHref: '/docs/pro/slices/workspace-ai',
     files: [
       '@lib/workspace-ai/composer-worker.ts',
@@ -681,7 +681,7 @@ export const PRO_SLICES = [
     category: 'collaboration',
     demoHref: '/blocks/synced-block-demo',
     description:
-      'Cross-document graph pack unifying two-way synced blocks and Loop components with Durable Object fan-out, a location-only D1 backlink index with cycle-bounded transclusion and citation drift scanning, and 3-level nested document tabs with multi-tab Markdown and /llms.txt export.',
+      'Two-way synced blocks and Loop components with Durable Object fan-out, plus a location-only D1 backlink index with cycle-bounded transclusion and citation drift scanning. Includes 3-level nested document tabs with multi-tab Markdown and /llms.txt export.',
     docHref: '/docs/pro/slices/workspace-graph',
     files: [
       '@lib/workspace-graph/synced-block.ts',

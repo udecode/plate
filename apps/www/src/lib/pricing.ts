@@ -110,15 +110,15 @@ export const SPACE_NATIVE_PREVIEW_SCOPE = {
       '桌面端（apps/desktop，Electron 45.7）：封装已部署 Space 网页端的轻量壳应用，提供原生菜单、多窗口支持、自定义 macOS 标题栏、@electron/fuses 安全加固配置与 space:// 深度链接。',
     ],
     en: [
-      'Mobile (apps/mobile, Expo SDK 58): offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, + block-insert sheet, nested subpage tree, mobile Ask AI, and native formatting toolbar (bold, italic, underline, code, H1/H2, bulleted list, to-do list, quote, link, undo/redo, haptics).',
+      'Mobile (apps/mobile, Expo SDK 58): offline SQLite storage, Better Auth OAuth/email sign-in, Face ID lock, live Durable Object sync, bundled offline Plate WebView editor, + block-insert sheet, nested subpage tree with breadcrumbs and drag-free Move to sheet, tablet split-view, mobile Ask AI, native Comments & Suggestions drawer, and native formatting toolbar (bold, italic, underline, code, H1/H2, bulleted list, to-do list, quote, link, undo/redo, haptics).',
       'Desktop (apps/desktop, Electron 45.7): thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links.',
     ],
   },
   inProgress: {
     cn: ['移动端评论与修订建议审阅', 'iPad 分屏视图与键盘光标偏移细节打磨'],
     en: [
-      'Mobile Comments/Suggestions review',
-      'iPad split-view and keyboard caret inset polish',
+      'Mobile to-do checkbox hit targets and Android WebView accessibility labels',
+      'Native drag-and-drop page reordering (drag-free Move to sheet ships today) and custom native background sync or speech modules outside Expo SDK 58',
     ],
   },
 } as const;
@@ -254,7 +254,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
           '1 org (unlimited devs & own apps, no OEM redistribution) with perpetual fallback on installed code',
       },
     ],
-    description: `Three web app templates (Plate Space, Paper, and Plate Agent), ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills, plus Space desktop and mobile companions in early preview.`,
+    description: `Three web app templates (Plate Space, Paper, and Plate Agent), ${PRO_SLICE_COUNT} source packs, and ${PRO_SKILL_COUNT} deploy and upgrade skills, plus Space desktop and mobile companions in Early preview.`,
     id: 'pro',
     name: 'Pro',
     priceLabel: '$1,490/yr',
@@ -762,7 +762,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'One Pro or Business license covers a single legal entity with unlimited internal developers and unlimited internal or own SaaS apps (self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee). Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
+      'One Pro or Business license covers a single legal entity with unlimited internal developers and unlimited internal or own SaaS apps. Self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee. Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end customers, and multi-entity corporations need Enterprise / OEM.',
     question: 'What does 1 organization cover, and when do we need OEM?',
   },
   {

@@ -429,7 +429,7 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       [
         cell('yes', 'MIT oplog', {
           cn: 'platejs/sync/local：无锁 IndexedDB、OPFS 与 SQLite 适配器、因果操作日志、浅快照与三路冷合并',
-          en: 'platejs/sync/local: lock-free IndexedDB, OPFS, and SQLite adapters, causal oplog, shallow snapshots, and cold three-way merge',
+          en: 'platejs/sync/local ships lock-free IndexedDB, OPFS, and SQLite adapters, a causal oplog, shallow snapshots, and cold three-way merge',
         }),
         cell('partial', 'y-indexeddb', {
           cn: '浏览器离线存储依赖第三方 y-indexeddb（基于 Yjs）；Hocuspocus SQLite 仅用于服务端',
@@ -480,7 +480,7 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       [
         cell('yes', 'MIT graph', {
           cn: 'platejs/workspace：按需句柄与 LRU 回收、反向链接与环检测图谱、增量索引、多文档原子事务与 Shape 部分同步',
-          en: 'platejs/workspace: lazy handles with LRU eviction, backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
+          en: 'platejs/workspace provides lazy handles with LRU eviction, a backlink and cycle graph, incremental indexes, atomic multi-doc transactions, and Shape partial sync',
         }),
         no,
         no,
@@ -498,7 +498,7 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       [
         cell('yes', 'MIT FTS5', {
           cn: 'platejs/workspace/query：可重建 SQLite 缓存、BM25 全文检索、JSON1 生成列、游标分页、记录聚合与零 COOP/COEP Worker RPC',
-          en: 'platejs/workspace/query: disposable SQLite cache with BM25 full-text search, JSON1 generated columns, keyset pagination, record rollups, and zero-COOP/COEP Worker RPC',
+          en: 'platejs/workspace/query maintains a disposable SQLite cache with BM25 full-text search, JSON1 generated columns, keyset pagination, record rollups, and zero-COOP/COEP Worker RPC',
         }),
         no,
         no,
@@ -546,7 +546,7 @@ export const EDITOR_WORKSPACE_COMPARISON_GROUP: EditorComparisonGroup = {
       [
         cell('yes', 'MIT blobs', {
           cn: 'platejs/workspace/blobs：超过 64 KiB 脱离 CRDT 的 blob:<sha256> 句柄、流式 SHA-256 校验、安全 MIME 嗅探、可选端到端加密与失败关闭垃圾回收',
-          en: 'platejs/workspace/blobs: blob:<sha256> handles offloaded from CRDT above 64 KiB, streaming SHA-256 verification, safe MIME sniffing, optional E2EE, and fail-closed GC',
+          en: 'platejs/workspace/blobs offloads binaries above 64 KiB to blob:<sha256> handles with streaming SHA-256 verification, safe MIME sniffing, optional E2EE, and fail-closed GC',
         }),
         cell('partial', 'Upload hook', {
           cn: '通过上传回调插入外部 URL，无内容寻址对象存储或 CRDT 卸载',
@@ -628,7 +628,7 @@ export const EDITOR_PRICING_ROWS: readonly EditorPricingRow[] = [
     metering: cell('yes', 'Flat'),
     paidEntry: cell('paid', '$195/mo', {
       cn: 'Business $195/月 ($2,340/年)，XL 商业授权：AI、多栏、PDF/DOCX/ODT/Email 导出',
-      en: 'Business $195/mo ($2,340/yr) for the commercial XL license: AI, multi-column, PDF/DOCX/ODT/Email export',
+      en: 'Business $195/mo ($2,340/yr) for the commercial XL license covering AI, multi-column, and PDF/DOCX/ODT/Email export',
     }),
   },
   {

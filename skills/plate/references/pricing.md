@@ -16,9 +16,10 @@ Flat rate per legal entity (unlimited devs and own apps; no monthly plan; perpet
 
 - **Flagship web templates (3, Available now):** Plate Space (TanStack Start on Cloudflare Workers, D1, and Durable Object sync), Paper, and Plate Agent (clone and own).
 - **Space desktop & mobile companions (Early preview, included in the Space monorepo):**
-  - **Mobile (`apps/mobile`, Expo SDK 58):** Offline SQLite and Durable Object sync, Better Auth sign-in with Face ID lock, bundled offline Plate WebView editor, `+` block-insert sheet, nested subpage tree, mobile Ask AI, and native formatting toolbar with haptics.
+  - **Mobile (`apps/mobile`, Expo SDK 58):** Offline SQLite and Durable Object sync, Better Auth with Face ID lock, bundled Plate WebView editor, tablet split-view, `+` block-insert sheet, Ask AI, and native formatting toolbar with haptics.
+  - **Mobile review & page organization:** Native Comments & Suggestions drawer (view, reply, resolve comments; accept or reject tracked suggestions), nested subpage tree with breadcrumbs, and drag-free `Move to` sheet.
   - **Desktop (`apps/desktop`, Electron 45.7):** Thin wrapper around your deployed Space web app with native menus, multi-window support, custom macOS titlebar, `@electron/fuses`, and `space://` deep links.
-  - **In progress (not yet native):** Mobile Comments/Suggestions review, iPad split-view, and keyboard caret inset polish.
+  - **In progress (not yet native):** Mobile to-do checkbox hit targets and Android WebView accessibility labels, native drag-and-drop page reordering (drag-free `Move to` ships today), and custom native background sync or speech modules outside Expo SDK 58.
   - **Buyer-owned:** Bundle IDs, Apple/Google/Windows code signing and notarization, EAS `projectId` and App Store submission, and `electron-updater` release feed.
 - **4 Pro skills:** `plate-deploy-cloudflare` (18 pack-aligned Worker deploy scripts), `plate-deploy-expo` (wires `@plate-pro/mobile-sync` into your own Expo app with buyer-owned EAS credentials and signing), `plate-deploy-vercel`, and `plate-upgrade` (3-way `plate sync` upgrades).
 

@@ -55,7 +55,7 @@ export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
     cloneCommand: 'git clone https://github.com/plate-plus/space.git',
     demoHref: 'https://space.platejs.org',
     description:
-      'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview desktop (Electron 45.7 thin wrapper with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links) and mobile (Expo SDK 58 companion with offline SQLite, Better Auth, Face ID lock, Durable Object sync, bundled offline Plate WebView editor, block-insert sheet, nested subpage tree, and Ask AI) apps with buyer-owned signing, EAS, and updater feeds.',
+      'TanStack Start collaborative web workspace on Cloudflare Workers with D1 storage and Durable Object sync. The monorepo also includes Early preview desktop (Electron 45.7 wrapper with native menus, multi-window support, custom macOS titlebar, @electron/fuses, and space:// deep links) and mobile (Expo SDK 58 companion with offline SQLite, Better Auth, Face ID lock, Durable Object sync, bundled Plate WebView editor, block-insert sheet, tablet split-view, nested subpage tree with drag-free Move to sheet, Ask AI, and Comments & Suggestions drawer) apps with buyer-owned signing, EAS, and updater feeds.',
     docsHref: '/docs/pro/templates',
     name: 'space',
     repoUrl: 'https://github.com/plate-plus/space',

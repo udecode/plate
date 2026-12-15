@@ -152,7 +152,7 @@ export const COPY = {
     errSignOut: 'Could not sign out. Please retry.',
     expect200: 'Expect 200 with your org and active tier.',
     googleManagerNote:
-      'No GitHub account needed for you. Invite your developers by username.',
+      'You do not need a GitHub account. Invite developers by GitHub username.',
     googleUnavailable: 'Google sign-in is not enabled on api.platejs.org yet.',
     heading: 'Account',
     invite: 'Invite',
@@ -171,7 +171,7 @@ export const COPY = {
     keyScopeVerifyShort: 'CI verify only',
     keysHeading: 'Org API keys & 60-second setup',
     keysLead:
-      'Authenticate the private registries and plate verify. Stored hashed, shown once.',
+      'Authenticate private registries and plate verify. Keys are hashed at rest and shown once.',
     lastUsed: 'Last used',
     linkGitHub: 'Link GitHub',
     linkingGitHub: 'Redirecting to GitHub...',
@@ -200,7 +200,7 @@ export const COPY = {
     signingOut: 'Signing out...',
     soloDev: '1 developer seat',
     soloNote:
-      'Founding Plus Personal covers 1 developer seat: your linked GitHub account. Upgrade to Pro for unlimited org developers.',
+      'Founding Plus Personal covers 1 developer seat using your linked GitHub account. Upgrade to Pro for unlimited org developers.',
     steps: { install: 'Install', key: 'Create key', setup: 'Copy setup' },
     upgradeBusinessLoyalty: 'Upgrade to Business (20% off)',
     upgradeProCredit: 'Upgrade to Pro org ($299 off Year 1)',
