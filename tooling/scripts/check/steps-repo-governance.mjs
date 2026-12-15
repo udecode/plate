@@ -1,0 +1,357 @@
+import { TEST, touches } from './affected.mjs';
+
+export const steps = [
+  {
+    name: 'registry-icons',
+    land: true,
+    run: 'node apps/www/scripts/check-registry-icons.mts',
+    fix: 'Render every Lucide icon as a direct JSX element present in all icon libraries (or map it in apps/www/scripts/icon-names.mts)',
+    invariant:
+      'Every registry Lucide icon is a JSX element mapped across all supported icon libraries.',
+    affected: touches(
+      'apps/www/scripts/check-registry-icons.mts',
+      'apps/www/scripts/icon-names.mts',
+      'apps/www/scripts/lucide-icons.mts',
+      'apps/www/scripts/registry-imports.mts',
+      'apps/www/src/lib/registry-icon-placeholder.ts',
+      'apps/www/src/registry/'
+    ),
+    key: [],
+  },
+  {
+    name: 'ui-slop',
+    land: true,
+    run: 'node tooling/scripts/check-ui-slop.mjs',
+    fix: "Replace sparkle/wand icons with <PlateAiIcon /> from '@/registry/components/editor/plate-ai-icon', square curved single-side borders (e.g. rounded-r-md rounded-l-none border-l-2), add whitespace-break-spaces break-words on <EditorContent disableDefaultStyles> or direct platejs/static <EditorStatic> mounts, gate leading-separator truncate spans with a container query or shrink-0, and move {props.children} outside flex/grid gap-* or space-* pill/card containers in inline/void EditorElements",
+    invariant:
+      'Plate and template UI avoid curved single-side border hooks, generic sparkle/wand AI icon slop, <EditorContent disableDefaultStyles> / direct platejs/static <EditorStatic> mounts that drop preserved whitespace, unguarded leading-separator truncate spans that collapse to orphan `·…` stubs, and void EditorElement children placed directly inside flex/grid gap-* or space-* containers.',
+    affected: touches(
+      'apps/www/src/',
+      'apps/plite/src/',
+      'private-apps/space/src/',
+      'private-apps/space/apps/web/src/',
+      'private-apps/paper/src/',
+      'private-apps/agent/src/',
+      'tooling/scripts/check-ui-slop.mjs',
+      'tooling/scripts/check-ui-slop-void-flex.mjs',
+      'tooling/scripts/check-ui-slop.test.mjs',
+      'tooling/scripts/private-files.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'demo-craft',
+    land: true,
+    run: 'node tooling/scripts/check-demo-craft.mjs --check',
+    fix: 'node tooling/scripts/check-demo-craft.mjs',
+    invariant:
+      'Registry and preview demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, >300-line bloat, ignored iframeHeight metadata, or hardcoded heights exceeding their /blocks frame.',
+    affected: (files) =>
+      touches(
+        'apps/www/src/components/',
+        'apps/www/src/registry/examples/',
+        'apps/www/src/previews/',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+        'apps/www/src/app/(app)/account/account-catalog-business.ts',
+        'apps/www/src/app/(app)/blocks/blocks-catalog.ts',
+        'apps/www/src/app/(app)/blocks/block-preview-frame.tsx',
+        'apps/www/src/lib/block-frame-height.ts',
+        'apps/www/src/registry/registry-blocks.ts',
+        'apps/www/src/registry/registry-examples.ts',
+        'private-apps/pro-workbench/src/',
+        'tooling/scripts/check-demo-craft.mjs',
+        'tooling/scripts/check-demo-craft-catalog.mjs',
+        'tooling/scripts/check-demo-craft-baseline.json',
+        'tooling/scripts/finding-baseline.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          (file.startsWith('content/docs/') &&
+            file.endsWith('.mdx') &&
+            !file.endsWith('.cn.mdx')) ||
+          ((file.startsWith('apps/www/tests/browser/') ||
+            file.startsWith('api/pro/registry/playwright-suite/')) &&
+            (file.endsWith('.ts') || file.endsWith('.tsx')))
+      ),
+    key: [],
+  },
+  {
+    name: 'plate-brand',
+    land: true,
+    run: 'node tooling/scripts/check-plate-brand.mjs',
+    fix: 'Remove leaked Plite/v2 codenames, internal blueprints, jargon, or writing-check slop from the flagged public Plate surface',
+    invariant:
+      'Public Plate surfaces keep clean Plate/Space/Paper branding, no internal blueprints or jargon, concise commercial bullets, and writing-check compliance.',
+    affected: touches(
+      'apps/www/src/app/(app)/page.tsx',
+      'apps/www/src/app/(app)/_components/',
+      'apps/www/src/app/(app)/pricing',
+      'apps/www/src/app/(app)/account',
+      'apps/www/src/app/(app)/blocks/',
+      'apps/www/src/app/(app)/terms/',
+      'apps/www/src/app/(app)/privacy/',
+      'apps/www/src/app/(view)/create-preview/',
+      'apps/www/src/app/cn/page.tsx',
+      'apps/www/src/app/cn/pricing',
+      'apps/www/src/app/cn/account',
+      'apps/www/src/components/plate-pro-icon.tsx',
+      'apps/www/src/lib/docs-markdown.ts',
+      'apps/www/src/lib/editor-comparison.ts',
+      'apps/www/src/lib/editor-comparison-data.ts',
+      'apps/www/src/lib/pricing.ts',
+      'apps/www/src/lib/setup-prompts.ts',
+      'apps/www/src/registry/examples/',
+      'content/docs/',
+      'private-apps/agent/',
+      'private-apps/paper/',
+      'private-apps/space/',
+      'skills/plate/',
+      'tooling/scripts/check-plate-brand.mjs',
+      'tooling/scripts/generate-template-logos.mjs',
+      'tooling/scripts/private-files.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'registry-changelog',
+    land: true,
+    run: 'node tooling/scripts/generate-ui-changelog-entries.mjs --check',
+    write: 'node tooling/scripts/generate-ui-changelog-entries.mjs --write',
+    invariant:
+      'Generated registry changelog artifacts match .changeset/ and apps/www/src/registry/.',
+    affected: touches(
+      '.changeset/',
+      'apps/www/src/generated/release-index.json',
+      'apps/www/src/registry/',
+      'oxfmt.config.ts',
+      'tooling/scripts/generate-ui-changelog-entries.mjs',
+      'tooling/scripts/ui-changelog/'
+    ),
+    ignoredReads: [
+      'apps/www/src/registry/changelog/components.json',
+      'apps/www/src/registry/changelog/index.json',
+    ],
+    key: [],
+  },
+  {
+    name: 'mathml-tex-symbols',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/mathml-tex-symbols.mjs --check',
+    write: 'node tooling/scripts/mathml-tex-symbols.mjs',
+    invariant:
+      'Generated mathmlTexSymbols.internal.ts matches KaTeX symbol fixtures.',
+    affected: touches(
+      'packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts',
+      'packages/platejs/src/math/lib/__fixtures__/katex-supported-tex.json',
+      'packages/platejs/package.json',
+      'oxfmt.config.ts'
+    ),
+    key: [],
+  },
+  {
+    name: 'skill-mirrors',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/sync-resources.mjs --check',
+    fix: 'pnpm run prepare',
+    invariant:
+      'Symlinked .claude/skills/ stay synced with .agents/skills/ and have valid relative links.',
+    affected: touches(
+      '.agents/skills/',
+      '.claude/skills/',
+      'skills-lock.json',
+      'tooling/scripts/sync-resources.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'surface-budget',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/ceo/check-surface-budget.mjs --land',
+    fix: 'Remove new plitejs/internal bridges, move new *-engine.ts registry engines to platejs/plitejs, remove unsafe runtime internals probes, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
+    invariant:
+      'plitejs/internal bridges, *-engine.ts registry engines, unsafe internals probes, and undisposed done substrate hacks only shrink.',
+    affected: (files) =>
+      touches(
+        'business/src/',
+        'packages/plitejs/package.json',
+        'packages/platejs/package.json',
+        'apps/www/src/registry/',
+        'private-apps/',
+        'docs/plans/topics/plite-substrate.md',
+        'tooling/scripts/'
+      )(files) || files.some((file) => /^packages\/[^/]+\/src\//u.test(file)),
+    key: [],
+  },
+  {
+    name: 'prod-guard',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-prod-guard.mjs',
+    fix: 'Fix the reported prod-guard invariant above (or add an expiring allowlist entry in .prod-guard.json) and rerun node tooling/scripts/check-prod-guard.mjs',
+    invariant:
+      'Deployed apps, Workers, auth/billing/legal configs, packages, migrations, headers, secrets, and GitHub workflows satisfy static prod-guard invariants (<300ms).',
+    affected: (files) =>
+      touches(
+        '.agents/skills/prod-guard/',
+        '.gitignore',
+        '.prod-guard.json',
+        '.github/actions/',
+        '.github/workflows/',
+        'README.md',
+        'SECURITY.md',
+        'api/',
+        'apps/plite/next.config',
+        'apps/plite/src/',
+        'apps/www/next.config',
+        'apps/www/public/.well-known/security.txt',
+        'apps/www/src/app/robots.ts',
+        'apps/www/vercel.json',
+        'apps/www/wrangler.',
+        'business/',
+        'content/docs/license.mdx',
+        'packages/plitejs/THIRD_PARTY_NOTICES.md',
+        'packages/plitejs/src/core/preserve-remote-guard.ts',
+        'packages/plitejs/src/sync/cloudflare/blind-relay-storage.ts',
+        'packages/plitejs/src/sync/wire/protocol.ts',
+        'plate-verify/',
+        'private-apps/',
+        'tooling/scripts/ceo/go-live-sensors.mjs',
+        'tooling/scripts/check-prod-guard.mjs',
+        'vercel.json',
+        'wrangler.'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^packages\/(?:cli|platejs|plitejs|test)\/(?:LICENSE|package\.json)$/u.test(
+            file
+          ) ||
+          (file.startsWith('apps/www/src/') &&
+            !file.startsWith('apps/www/src/__tests__/') &&
+            !TEST.test(file))
+      ),
+    key: [],
+  },
+  {
+    name: 'agent-contracts',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-agent-contracts.mjs',
+    fix: 'Fix the reported agent contract violation above (run pnpm run prepare to sync .claude/skills symlinks) and rerun node tooling/scripts/check-agent-contracts.mjs',
+    invariant:
+      'Agent rule/playbook/skill size budgets, models sheet, hooks, skill index, formal-checks sections, CEO queue, parity backlog, and buyer release-channel contracts pass.',
+    affected: (files) =>
+      touches(
+        'AGENTS.md',
+        'CODING_STANDARDS.md',
+        '.agents/hooks.json',
+        '.agents/playbooks/',
+        '.agents/pstack.json',
+        '.agents/pstack/',
+        '.agents/skills/',
+        '.changeset/pre.json',
+        '.claude/pstack-models.md',
+        '.claude/settings.json',
+        '.codex/hooks.json',
+        'api/wrangler.jsonc',
+        'apps/www/scripts/',
+        'apps/www/source.config.ts',
+        'apps/www/src/app/(app)/account/account-catalog.ts',
+        'apps/www/src/app/(app)/account/account-catalog-pro.ts',
+        'apps/www/src/app/(app)/account/account-catalog-business.ts',
+        'apps/www/src/app/api/',
+        'apps/www/src/components/',
+        'apps/www/src/lib/pricing.ts',
+        'content/docs/',
+        'docs/development/agent-skills.md',
+        'docs/development/formal-checks.md',
+        'docs/development/plate-workflow.md',
+        'docs/editor-audits/index.json',
+        'docs/editor-behavior/scenarios/',
+        'docs/editor-issue-harvester/',
+        'docs/editor-test-harvester/',
+        'docs/plans/topics/ceo-queue.json',
+        'docs/plans/topics/product-radar.map.json',
+        'docs/sync/shadcn/deltas.json',
+        'docs/sync/shadcn/status.json',
+        'skills/plate/',
+        'tooling/scripts/ceo/',
+        'tooling/scripts/check-agent-contracts',
+        'tooling/scripts/check-land-speed.mjs',
+        'tooling/scripts/check-prose-budget.mjs',
+        'tooling/scripts/land-speed-baseline.json',
+        'tooling/scripts/prose-budget-baseline.json',
+        'tooling/scripts/fix-red-first.mjs',
+        'tooling/scripts/notify.mjs',
+        'tooling/scripts/playtest.mjs',
+        'tooling/scripts/private-files.mjs',
+        'tooling/scripts/radar/radar.mjs',
+        'tooling/scripts/registry-copies.mjs',
+        'tooling/scripts/release-channel.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^docs\/plans\/topics\/[^/]+-parity\.md$/u.test(file) ||
+          /^private-apps\/(?:agent|paper|space)\/tooling\/sync-manifest\.json$/u.test(
+            file
+          ) ||
+          /^private-apps\/(?:agent|paper|space)\/(?:apps\/web\/)?package\.json$/u.test(
+            file
+          ) ||
+          /^private-apps\/(?:agent|paper|space)\/(?:apps\/web\/)?src\/.*\.(?:css|tsx?)$/u.test(
+            file
+          )
+      ),
+    key: [],
+  },
+  {
+    name: 'removed-api-teaching',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-removed-api-teaching.mjs',
+    fix: 'Replace or delete references to removed Plate APIs/entrypoints in the flagged source or docs files',
+    invariant:
+      'No live source, docs, or skills teach removed or renamed Plate APIs or entrypoints.',
+    key: [],
+  },
+  {
+    name: 'third-party-notices',
+    land: true,
+    quick: true,
+    run: 'node tooling/scripts/third-party-notices.mjs',
+    fix: 'Update THIRD_PARTY_NOTICES.md or package.json license metadata for the flagged package',
+    invariant:
+      'Packages with third-party notices declare required license and notice metadata.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'tooling/scripts/third-party-notices.mjs' ||
+          file === 'tooling/scripts/private-files.mjs' ||
+          /^packages\/[^/]+\/(?:src\/|package\.json$|THIRD_PARTY_NOTICES\.md$)/u.test(
+            file
+          )
+      ),
+    key: [],
+  },
+  {
+    name: 'triage',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/triage.mjs check',
+    fix: 'Fix the triage config in .agents/pstack.json and rerun node tooling/scripts/triage.mjs check',
+    invariant: 'Triage policy configuration in .agents/pstack.json is valid.',
+    affected: touches('.agents/pstack.json'),
+    key: [],
+  },
+  {
+    name: 'private',
+    land: true,
+    run: 'node tooling/scripts/git-private.mjs check',
+    fix: 'Run the git rm --cached or node tooling/scripts/git-private.mjs command printed above',
+    invariant:
+      'Public and plate-private repositories track disjoint file sets matching .gitprivate.',
+  },
+];

@@ -4,21 +4,49 @@
 //   node tooling/scripts/mathml-tex-symbols.mjs --fixture <KaTeX checkout>
 //                                                          rewrite the supported-TeX fixture
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
+import {
+  BY_TEXT,
+  entryPath,
+  report,
+  writeTable,
+} from './mathml-tex-symbols-emit.mjs';
+import {
+  chainTo,
+  isInvisibleOperator,
+  isLeaf,
+  isPublic,
+  isSpace,
+  isToken,
+  katex,
+  readDelimiters,
+  readFunctions,
+  readMacros,
+  readSymbols,
+  render,
+  renderHtml,
+  root,
+  serialize,
+  shortestRepeatingUnit,
+  signature,
+  TAIL,
+  textContent,
+  textOf,
+  withoutTail,
+  wrapperChain,
+} from './mathml-tex-symbols-katex.mjs';
+
 const TABLE = 'packages/platejs/src/math/lib/mathmlTexSymbols.internal.ts';
 const FIXTURE =
   'packages/platejs/src/math/lib/__fixtures__/katex-supported-tex.json';
-
-const require = createRequire(path.join(root, 'packages/platejs/package.json'));
-const katex = require('katex');
-const katexSource = (file) =>
-  readFileSync(require.resolve(`katex/src/${file}`), 'utf-8');
+const GENERATOR_FILES = [
+  fileURLToPath(import.meta.url),
+  fileURLToPath(new URL('mathml-tex-symbols-katex.mjs', import.meta.url)),
+  fileURLToPath(new URL('mathml-tex-symbols-emit.mjs', import.meta.url)),
+];
 
 const formatted = (file, content) => {
   const result = spawnSync(
@@ -66,351 +94,6 @@ const writeFixture = (checkout) => {
     formatted(FIXTURE, JSON.stringify(fixture, null, 2))
   );
   console.log(`Wrote ${samples.size} samples to ${FIXTURE}.`);
-};
-
-const decodeLiteral = (body) =>
-  body.replaceAll(/\\(u\{[\da-f]+\}|u[\da-f]{4}|.)/giu, (_, escape) =>
-    escape.length > 1
-      ? String.fromCodePoint(
-          Number.parseInt(escape.replaceAll(/[u{}]/gu, ''), 16)
-        )
-      : escape
-  );
-const LITERAL = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'`;
-const literals = (text) =>
-  [...text.matchAll(new RegExp(LITERAL, 'gu'))].map((match) =>
-    decodeLiteral(match[0].slice(1, -1))
-  );
-
-const defineSymbolCall = new RegExp(
-  String.raw`^defineSymbol\((math|text), (?:main|ams), \w+, (null|${LITERAL}|\w+), (${LITERAL}|\w+)(, true)?\);`,
-  'u'
-);
-
-const readSymbols = () => {
-  const strings = new Map();
-  const symbols = [];
-  let loop = null;
-  for (const [index, line] of katexSource('symbols.js').split('\n').entries()) {
-    const constant = /^(?:export )?const (\w+) = "([^"]*)";/u.exec(line);
-    if (constant) strings.set(constant[1], decodeLiteral(constant[2]));
-    const loopHead =
-      /^for \(let i = 0; i < (\w+)(?:\.length)?; i\+\+\) \{/u.exec(line);
-    if (loopHead) loop = strings.get(loopHead[1]) ?? null;
-    if (line === '}') loop = null;
-    if (!line.includes('defineSymbol(') || line.includes('function')) continue;
-    const call = defineSymbolCall.exec(line.trim());
-    if (!call) {
-      throw new Error(
-        `symbols.js:${index + 1} has a shape this script cannot read: ${line}`
-      );
-    }
-    const [, mode, replace, name, accept] = call;
-    if (name === 'ch' && replace === 'ch' && loop) {
-      for (const ch of loop) {
-        symbols.push({ accept: false, mode, name: ch, replace: ch });
-      }
-    } else if (/^["']/u.test(name)) {
-      symbols.push({
-        accept: Boolean(accept),
-        mode,
-        name: decodeLiteral(name.slice(1, -1)),
-        replace: /^["']/u.test(replace)
-          ? decodeLiteral(replace.slice(1, -1))
-          : null,
-      });
-    } else if (name !== 'wideChar' && name !== 'ch') {
-      throw new Error(
-        `symbols.js:${index + 1} names a symbol this script cannot read: ${line}`
-      );
-    }
-  }
-  return symbols;
-};
-
-const ARRAY = String.raw`\[((?:\s|//[^\n]*|,|${LITERAL})*)\]`;
-const NAMES_ARRAY = new RegExp(
-  String.raw`define(Function|Environment)\(\{[^]*?names:\s*(?:${ARRAY}|(\w+))`,
-  'gu'
-);
-
-const readFunctions = () => {
-  const files = [
-    ...[...katexSource('functions.js').matchAll(/import "\.\/(\w+\/\w+)";/gu)],
-    ...[
-      ...katexSource('environments.js').matchAll(/import "\.\/(\w+\/\w+)";/gu),
-    ],
-  ].map((match) => `${match[1]}.js`);
-  const functions = [];
-  const environments = [];
-  for (const file of files) {
-    const text = katexSource(file);
-    const blocks = [...text.matchAll(NAMES_ARRAY)];
-    if (blocks.length !== (text.match(/names:/gu) ?? []).length) {
-      throw new Error(`${file} has a names list this script cannot read.`);
-    }
-    for (const [, kind, list, variable] of blocks) {
-      const names =
-        list ??
-        new RegExp(String.raw`const ${variable} = ${ARRAY};`, 'u').exec(
-          text
-        )[1];
-      for (const name of literals(names)) {
-        (kind === 'Function' ? functions : environments).push({ file, name });
-      }
-    }
-  }
-  return { environments, functions };
-};
-
-const readMacros = () => {
-  const text = katexSource('macros.js');
-  const names = [
-    ...text.matchAll(/^defineMacro\(\s*"((?:[^"\\]|\\.)*)"/gmu),
-  ].map((match) => decodeLiteral(match[1]));
-  if (names.length !== (text.match(/^defineMacro\(/gmu) ?? []).length) {
-    throw new Error(
-      'macros.js has a defineMacro call this script cannot read.'
-    );
-  }
-  return names;
-};
-
-const readDelimiters = () =>
-  literals(
-    /const delimiters = \[([^]*?)\];/u.exec(
-      katexSource('functions/delimsizing.js')
-    )[1]
-  );
-
-const isPublic = (name) =>
-  !name.includes('@') &&
-  /^(?:\\(?:[A-Za-z]+|[ -~])|[!-[\]-~]|--|---|``|'')$/u.test(name);
-
-const ENTITIES = { amp: '&', gt: '>', lt: '<', quot: '"', '#x27': "'" };
-const decodeEntities = (text) =>
-  text.replaceAll(/&(amp|gt|lt|quot|#x27);/gu, (_, name) => ENTITIES[name]);
-
-const parseMarkup = (markup) => {
-  const top = { children: [] };
-  const stack = [top];
-  for (const [, close, tag, attributes, selfClose, text] of markup.matchAll(
-    /<(\/?)([a-z-]+)((?:\s+[\w:-]+\s*=\s*"[^"]*")*)\s*(\/?)>|([^<]+)/gu
-  )) {
-    const parent = stack.at(-1);
-    if (text !== undefined) {
-      parent.children.push(decodeEntities(text));
-    } else if (close) {
-      stack.pop();
-    } else {
-      const node = {
-        attributes: [...attributes.matchAll(/([\w:-]+)\s*=\s*"([^"]*)"/gu)]
-          .map((match) => [match[1], decodeEntities(match[2])])
-          .toSorted(([a], [b]) => (a < b ? -1 : 1)),
-        children: [],
-        tag,
-      };
-      parent.children.push(node);
-      if (!selfClose) stack.push(node);
-    }
-  }
-  return top.children;
-};
-
-const signature = (node) =>
-  [
-    node.tag,
-    ...node.attributes.map(([name, value]) => `${name}="${value}"`),
-  ].join(' ');
-const serialize = (nodes) =>
-  nodes
-    .map((node) =>
-      typeof node === 'string'
-        ? JSON.stringify(node)
-        : `<${signature(node)}>${serialize(node.children)}</${node.tag}>`
-    )
-    .join('');
-const textOf = (node) => node.children.join('');
-const textContent = (node) =>
-  typeof node === 'string' ? node : node.children.map(textContent).join('');
-const isLeaf = (node) =>
-  typeof node !== 'string' &&
-  node.children.every((child) => typeof child === 'string');
-
-const quiet = (render) => {
-  // \show, \message and \errmessage print through the console.
-  const { error, log, warn } = console;
-  console.error = () => {};
-  console.log = () => {};
-  console.warn = () => {};
-  try {
-    return render();
-  } catch {
-    return null;
-  } finally {
-    Object.assign(console, { error, log, warn });
-  }
-};
-
-const render = (tex, displayMode = false) =>
-  quiet(() => {
-    const [span] = parseMarkup(
-      katex.renderToString(tex, {
-        displayMode,
-        output: 'mathml',
-        strict: 'ignore',
-        throwOnError: true,
-      })
-    );
-    const [semantics] = span.children[0].children;
-    const [body] = semantics.children;
-    return body.tag === 'mrow' ? body.children : [body];
-  });
-const FONT_SHORTHAND =
-  /^(?:(?:normal|italic|oblique|small-caps|bold|bolder|lighter|\d{3})\s+)*([\d.]+\w*)(?:\/\S+)?\s+(.+)$/u;
-const firstFamily = (value) =>
-  value
-    .split(',')[0]
-    .trim()
-    .replaceAll(/^["']|["']$/gu, '');
-
-const readInertClasses = () => {
-  const css = readFileSync(
-    require.resolve('katex/dist/katex.css'),
-    'utf-8'
-  ).replaceAll(/\/\*[^]*?\*\//gu, '');
-  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
-    .map(([, selectors, body]) => ({
-      declarations: body
-        .split(';')
-        .map((declaration) => declaration.split(':').map((part) => part.trim()))
-        .filter(([property, value]) => property && value),
-      selectors: selectors.split(',').map((selector) => selector.trim()),
-    }))
-    .filter(({ selectors }) => !selectors[0].startsWith('@'));
-  const base = new Map();
-  for (const { declarations, selectors } of rules) {
-    if (!selectors.includes('.katex')) continue;
-    for (const [property, value] of declarations) {
-      const font = property === 'font' && FONT_SHORTHAND.exec(value);
-      if (font) {
-        base.set('font-family', firstFamily(font[2]));
-        for (const longhand of ['font-style', 'font-variant', 'font-weight']) {
-          base.set(longhand, 'normal');
-        }
-      } else {
-        base.set(property, value);
-      }
-    }
-  }
-  const repeatsBase = (declarations) =>
-    declarations.every(([property, value]) =>
-      property === 'font-family'
-        ? base.get(property) === firstFamily(value)
-        : base.get(property) === value
-    );
-  const drawing = new Set();
-  for (const { declarations, selectors } of rules) {
-    for (const selector of selectors) {
-      const own = /^\.katex \.([\w-]+)$/u.exec(selector)?.[1];
-      for (const [, name] of selector.matchAll(/\.([\w-]+)/gu)) {
-        if (name !== own || !repeatsBase(declarations)) drawing.add(name);
-      }
-    }
-  }
-  return (name) => !drawing.has(name);
-};
-let isInertClass;
-const drawnClasses = (html) => {
-  isInertClass ??= readInertClasses();
-  return html.replaceAll(/ class="([^"]*)"/gu, (_, classes) => {
-    const kept = classes.split(' ').filter((name) => !isInertClass(name));
-    return kept.length === 0 ? '' : ` class="${kept.join(' ')}"`;
-  });
-};
-
-const renderHtml = (tex, displayMode) =>
-  quiet(() =>
-    drawnClasses(
-      katex.renderToString(tex, {
-        displayMode,
-        output: 'html',
-        strict: 'ignore',
-        throwOnError: true,
-      })
-    )
-  );
-
-const TOKEN_TAGS = new Set(['mi', 'mn', 'mo', 'ms', 'mtext']);
-const SPACE_TEXT = /^[\s​-‏⁠-⁤﻿]*$/u;
-const isInvisibleOperator = (node) =>
-  node.tag === 'mo' && isLeaf(node) && /^[⁡-⁤]$/u.test(textOf(node));
-const isSpace = (node) =>
-  isLeaf(node) &&
-  (node.tag === 'mspace' ||
-    (node.tag === 'mtext' && SPACE_TEXT.test(textOf(node))));
-const isToken = (node) =>
-  isLeaf(node) &&
-  TOKEN_TAGS.has(node.tag) &&
-  textOf(node) !== '' &&
-  !isSpace(node);
-
-const chainTo = (nodes, contents) => {
-  if (contents.includes(serialize(nodes))) return [];
-  if (nodes.length !== 1 || typeof nodes[0] === 'string') return null;
-  const rest = chainTo(nodes[0].children, contents);
-  return rest && [signature(nodes[0]), ...rest];
-};
-
-/**
- * KaTeX groups an argument of several nodes in a bare `mrow` and writes one
- * node alone, so that `mrow` belongs to the argument, not to the wrapper.
- */
-const wrapperChain = (nodes, contents) => {
-  const chain = chainTo(nodes, contents);
-  return chain?.at(-1) === 'mrow' ? chain.slice(0, -1) : chain;
-};
-
-// Every argument template ends with a letter and a digit, so a switch such as
-// `\bf`, which also restyles what follows, never reads as a one-argument command.
-const TAIL = 'z1';
-let tail;
-const withoutTail = (nodes) => {
-  tail ??= render(TAIL);
-  return nodes && serialize(nodes.slice(-tail.length)) === serialize(tail)
-    ? nodes.slice(0, -tail.length)
-    : null;
-};
-
-const shortestRepeatingUnit = (value) => {
-  const items = value.split(' ');
-  const size = items.findIndex(
-    (_, length) =>
-      length > 0 && items.every((item, index) => item === items[index % length])
-  );
-  return size === -1 ? value : items.slice(0, size).join(' ');
-};
-
-const FAMILY_NOTES = {
-  accents:
-    'Accent marks by `<outer>><mark>` signature, then by the mark text; the base is the outer element first child.',
-  classes:
-    'Wrappers whose outer element is `mo`, by signature chain; the argument is what the innermost one holds.',
-  delimiterSizes:
-    '`mo` signatures that `\\big`, `\\left` and their kin write around a delimiter.',
-  delimiters:
-    'Delimiter names by the `mo` text a sized or middle delimiter writes.',
-  enclosures: 'Wrappers whose outer element is `menclose`, by signature chain.',
-  environments: 'Environments by name.',
-  fonts:
-    'Font commands by the signature of the token they write, read with the token text as the argument.',
-  padding:
-    'Wrappers whose outer element is `mpadded` or `mphantom`, by signature chain.',
-  sizes:
-    'Switches such as `\\large` or `\\displaystyle` by the `mstyle` chain they open.',
-  spaces: 'Spaces by signature, then by text, empty for `mspace`.',
-  tokens:
-    'Tokens by signature, then by text. KaTeX writes an invisible operator after some, such as `\\sin`, which the table leaves out.',
 };
 
 const buildTable = () => {
@@ -841,241 +524,19 @@ const buildTable = () => {
   };
 };
 
-const PRINTABLE = /^[\p{L}\p{N}\p{P}\p{S}]$/u;
-const quote = (text) =>
-  `'${[...text]
-    .map((ch) => {
-      if (ch === "'" || ch === '\\') return `\\${ch}`;
-      if (ch === ' ' || PRINTABLE.test(ch)) return ch;
-      const code = ch.codePointAt(0).toString(16).toUpperCase();
-      return code.length > 4 ? `\\u{${code}}` : `\\u${code.padStart(4, '0')}`;
-    })
-    .join('')}'`;
-
-const TABLE_HELPER = 'withoutPrototype';
-const object = (body) => `${TABLE_HELPER}({\n${body}\n})`;
-const sorted = (map) =>
-  [...map].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-const record = (map, value) =>
-  object(
-    sorted(map)
-      .map(([key, item]) => `${quote(key)}: ${value(item)},`)
-      .join('\n')
-  );
-const list = (items) => `[${items.map(quote).join(', ')}]`;
-const pick = (item) => (typeof item === 'string' ? quote(item) : list(item));
-const byText = (map) => record(map, (inner) => record(inner, pick));
-const environment = (entry) =>
-  object(
-    `argument: ${quote(entry.argument)}, cell: ${quote(entry.cell)}, close: ${quote(entry.close)}, display: ${entry.display}, glue: [${list(entry.glue[0])}, ${list(entry.glue[1])}], leads: ${entry.leads}, open: ${quote(entry.open)}, others: ${list(entry.others)}, table: ${quote(entry.table)}`
-  );
-
-const EXPORTS = [
-  ['tokens', 'MATHML_TEX_TOKENS', 'MathmlTexModes<MathmlTexByText>'],
-  ['spaces', 'MATHML_TEX_SPACES', 'MathmlTexModes<MathmlTexByText>'],
-  ['accents', 'MATHML_TEX_ACCENTS', 'MathmlTexModes<MathmlTexByText>'],
-  ['fonts', 'MATHML_TEX_FONTS', 'MathmlTexBySignature'],
-  ['sizes', 'MATHML_TEX_SIZES', 'MathmlTexBySignature'],
-  ['classes', 'MATHML_TEX_CLASSES', 'MathmlTexBySignature'],
-  ['enclosures', 'MATHML_TEX_ENCLOSURES', 'MathmlTexBySignature'],
-  ['padding', 'MATHML_TEX_PADDING', 'MathmlTexBySignature'],
-  ['delimiterSizes', 'MATHML_TEX_DELIMITER_SIZES', 'MathmlTexBySignature'],
-  [
-    'delimiters',
-    'MATHML_TEX_DELIMITERS',
-    'Readonly<Record<string, MathmlTexPick>>',
-  ],
-  [
-    'environments',
-    'MATHML_TEX_ENVIRONMENTS',
-    'Readonly<Record<MathmlTexName, MathmlTexEnvironment>>',
-  ],
-];
-const BY_TEXT = new Set(['accents', 'spaces', 'tokens']);
-
-const tableNames = (families) =>
-  Object.entries(families).flatMap(([family, modes]) =>
-    [modes.math, modes.text].flatMap((entries) =>
-      [...entries].flatMap(([key, item]) => {
-        if (family === 'environments') return [key, ...item.others];
-        return (item instanceof Map ? [...item.values()] : [item]).flat();
-      })
-    )
-  );
-
-const writeTable = ({
-  arrowLabel,
-  asciiItself,
-  families,
-  operators,
-  styleScales,
-  symbols,
-}) => {
-  const bad = tableNames(families).find((name) => name.includes('@'));
-  if (bad) {
-    throw new Error(`The table would write ${bad}, which KaTeX keeps private.`);
-  }
-  const hash = createHash('sha256')
-    .update(readFileSync(fileURLToPath(import.meta.url)))
-    .digest('hex')
-    .slice(0, 16);
-  const of = (family, mode) => families[family]?.[mode] ?? new Map();
-  const value = (family) => {
-    if (BY_TEXT.has(family)) {
-      return object(
-        `math: ${byText(of(family, 'math'))},\ntext: ${byText(of(family, 'text'))},`
-      );
-    }
-    return record(
-      of(family, 'math'),
-      family === 'environments' ? environment : pick
-    );
-  };
-  const constants = EXPORTS.map(
-    ([family, name, type]) =>
-      `/** ${FAMILY_NOTES[family]} */\nexport const ${name}: ${type} = ${value(family)};`
-  ).join('\n\n');
-  const symbolTexts = record(symbols, list);
-  const limits = record(operators, String);
-  return `// Generated by tooling/scripts/mathml-tex-symbols.mjs from KaTeX ${katex.version}. Run it to update this file.
-// Generator sha256: ${hash}
-
-/**
- * An element as KaTeX writes it: its tag, then each attribute as \`name="value"\`
- * in name order, joined by spaces, such as \`mo stretchy="false"\`. A chain joins
- * nested elements with \`>\`, outermost first. Values listed per column, such as
- * \`columnalign\`, are cut to their shortest repeating unit.
- */
-export type MathmlSignature = string;
-
-/** TeX that KaTeX reads, such as \`\\sum\` or \`(\`. Never holds \`@\`. */
-export type MathmlTexName = string;
-
-/**
- * The name an entry writes. When other names write the same MathML but KaTeX
- * draws them differently, such as \`\\mathcal\` and \`\\mathscr\`, it lists the
- * name the table picks first and then those other names.
- */
-export type MathmlTexPick =
-  | MathmlTexName
-  | readonly [pick: MathmlTexName, ...others: MathmlTexName[]];
-
-export type MathmlTexByText = Readonly<
-  Record<MathmlSignature, Readonly<Record<string, MathmlTexPick>>>
->;
-
-export type MathmlTexBySignature = Readonly<Record<MathmlSignature, MathmlTexPick>>;
-
-/** Entries for math mode, and for text mode inside \`\\text\`. */
-export type MathmlTexModes<T> = { readonly math: T; readonly text: T };
-
-export type MathmlTexEnvironment = {
-  /** \`columns\` for a column spec such as \`{cc}\`, \`pairs\` for a column-pair count. */
-  readonly argument: '' | 'columns' | 'pairs';
-  /** The chain from a content \`mtd\` down to the cell's content. */
-  readonly cell: MathmlSignature;
-  /** The fence text after the table, empty when none. */
-  readonly close: string;
-  /** Whether KaTeX renders it only in display mode. */
-  readonly display: boolean;
-  /** Signatures of the empty cells KaTeX writes before and after each row's content. */
-  readonly glue: readonly [
-    before: readonly MathmlSignature[],
-    after: readonly MathmlSignature[],
-  ];
-  /**
-   * Whether KaTeX starts each even column's content with an empty group, as
-   * \`align\` does, which TeX for that column leaves out.
-   */
-  readonly leads: boolean;
-  /** The fence text before the table, empty when none. */
-  readonly open: string;
-  /** Environments that write the same MathML but that KaTeX draws differently. */
-  readonly others: readonly MathmlTexName[];
-  /** The chain from the outermost element down to the \`mtable\`. */
-  readonly table: MathmlSignature;
-};
-
-export const ${TABLE_HELPER} = <T extends object>(entries: T): T =>
-  Object.assign(Object.create(null) as object, entries);
-
-${constants}
-
-/**
- * The math tokens that \`katex/src/symbols.js\` defines, as the signature and
- * text of their \`MATHML_TEX_TOKENS.math\` entries. A token with no exact entry
- * falls back to one of these with the same text.
- */
-export const MATHML_TEX_SYMBOLS: Readonly<Record<MathmlSignature, readonly string[]>> = ${symbolTexts};
-
-/**
- * The printable ASCII characters that KaTeX renders alone in math mode as one
- * \`mi\`, \`mo\` or \`mn\`, so the character itself is TeX for that token.
- */
-export const MATHML_TEX_ASCII_ITSELF = ${quote(asciiItself.join(''))};
-
-/**
- * The names that take \`\\limits\`, each with whether KaTeX sets its scripts
- * under and over it in display style.
- */
-export const MATHML_TEX_OPERATORS: Readonly<Record<MathmlTexName, boolean>> = ${limits};
-
-/** Arrows such as \`\\xrightarrow\` by the signature and text of the arrow they draw. */
-export const MATHML_TEX_ARROWS: MathmlTexByText = ${byText(of('arrows', 'math'))};
-
-export const MATHML_TEX_ARROW_LABEL_SIGNATURE = ${quote(arrowLabel)};
-
-export const MATHML_TEX_STYLE_EM_SCALES: Readonly<Record<MathmlTexName, number>> = ${record(styleScales, String)};
-`;
-};
-
-const entryPath = (lines, at) => {
-  const indent = (line) => /^ */u.exec(line)[0].length;
-  const keys = [lines[at].trim()];
-  let depth = indent(lines[at]);
-  for (let index = at - 1; index >= 0 && depth > 0; index--) {
-    if (lines[index].trim() !== '' && indent(lines[index]) < depth) {
-      depth = indent(lines[index]);
-      keys.unshift(lines[index].trim().replace(/\s*[{[]$/u, ''));
-    }
-  }
-  return keys.join(' > ');
-};
-
-const report = (built) => {
-  const counts = {};
-  for (const [family, modes] of Object.entries(built.families)) {
-    for (const mode of ['math', 'text']) {
-      const entries = [...modes[mode].values()];
-      const size = entries.reduce(
-        (sum, item) => sum + (item instanceof Map ? item.size : 1),
-        0
-      );
-      if (size > 0) counts[`${family}.${mode}`] = size;
-    }
-  }
-  counts.asciiItself = built.asciiItself.length;
-  counts.symbols = [...built.symbols.values()].flat().length;
-  return {
-    ambiguous: built.ambiguous,
-    asciiNotItself: Array.from({ length: 94 }, (_, index) =>
-      String.fromCodePoint(0x21 + index)
-    ).filter((ch) => !built.asciiItself.includes(ch)),
-    counts,
-    failed: built.failed,
-    namesWithAt: tableNames(built.families).filter((name) =>
-      name.includes('@')
-    ),
-    unclassified: built.unclassified,
-  };
-};
-
 const args = process.argv.slice(2);
 if (args[0] === '--fixture') {
   writeFixture(path.resolve(args[1]));
 } else {
   const built = buildTable();
-  const content = formatted(TABLE, writeTable(built));
+  const content = formatted(
+    TABLE,
+    writeTable({
+      ...built,
+      generatorFiles: GENERATOR_FILES,
+      katexVersion: katex.version,
+    })
+  );
   if (args.includes('--check')) {
     const current = readFileSync(path.join(root, TABLE), 'utf-8').split('\n');
     const expected = content.split('\n');
