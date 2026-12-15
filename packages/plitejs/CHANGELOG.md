@@ -1,5 +1,18 @@
 # plite
 
+## 54.0.0-beta.76
+
+### Patch Changes
+
+- [`90cad6a`](https://github.com/udecode/plate/commit/90cad6a67109173bde700dcde4b162577a2cd32f) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix blank-area clicks between multiple editors under `hydrateRoot(document)` in React Editable
+
+- [`deae3af`](https://github.com/udecode/plate/commit/deae3af9c003acd73b61b021d317a1035e572d6d) by [@zbeyens](https://github.com/zbeyens) –
+  - Fix `EditorLens` views over `authored` previews (`accepted` and `proposed`) so reads, visibility checks, cross-view coordinate translation, and reactive index selectors stay in sync with the active preview lane
+  - Fix combined `elements.where` and `text.mask` lens coordinate mapping, lifting, and range confinement across nested blocks, merged text leaves, and multi-stage composed lenses
+  - Fix `can()` dry-run cache isolation, `stateFields: 'passthrough'` commit delivery, and Editable cross-document projected-drag cleanup and shrunk `visualViewport` reveal
+
 ## 54.0.0-beta.75
 
 ### Patch Changes

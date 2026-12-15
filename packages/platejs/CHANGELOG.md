@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.76
+
+### Patch Changes
+
+- [`a533187`](https://github.com/udecode/plate/commit/a533187b025b03b935eac52cb2bbf13267f0c612) by [@zbeyens](https://github.com/zbeyens) – Add headless flat-list workspace sidebar tree projection, roving focus, recursive expand/collapse, recents/favorites projection, persisted sidebar store, row interaction, and sortable list DnD controllers to `platejs/workspace` and `platejs/workspace/react`
+
 ## 54.0.0-beta.75
 
 ### Patch Changes
