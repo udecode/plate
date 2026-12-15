@@ -496,19 +496,19 @@ export function PageSetupDialogContent({
   return (
     <DialogContent
       className={cn(
-        'flex max-h-[min(85dvh,740px)] flex-col gap-4 overflow-hidden sm:max-w-[500px]',
+        'flex max-h-[min(85dvh,760px)] flex-col gap-0 overflow-hidden p-4 sm:max-w-[528px] sm:p-6',
         className
       )}
       data-slot="page-setup-dialog"
     >
-      <DialogHeader className="shrink-0">
+      <DialogHeader className="-mx-4 shrink-0 border-b px-4 pb-4 sm:-mx-6 sm:px-6">
         <DialogTitle>Page setup</DialogTitle>
         <DialogDescription>
           Configure layout, margins, page color, and document chrome.
         </DialogDescription>
       </DialogHeader>
 
-      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 py-4">
         <Tabs
           className="flex-col gap-0"
           value={form.mode}
@@ -723,31 +723,6 @@ export function PageSetupDialogContent({
               {watermarkRow}
               {lineNumbersRow}
             </div>
-
-            {editor && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  disabled={disabled}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                  onClick={handleInsertSectionBreak}
-                >
-                  <ScissorsIcon />
-                  Insert section break
-                </Button>
-                <Button
-                  disabled={disabled}
-                  size="xs"
-                  type="button"
-                  variant="outline"
-                  onClick={handleRefreshFields}
-                >
-                  <RefreshCwIcon />
-                  Refresh fields
-                </Button>
-              </div>
-            )}
           </TabsContent>
 
           <TabsContent className="space-y-4 pt-4" value="pageless">
@@ -807,23 +782,51 @@ export function PageSetupDialogContent({
         </Tabs>
       </div>
 
-      <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2">
-        <Button
-          disabled={saving}
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-        >
-          Cancel
-        </Button>
-        <Button
-          disabled={disabled}
-          type="button"
-          variant="default"
-          onClick={() => void handleApply()}
-        >
-          {saving ? 'Saving…' : 'OK'}
-        </Button>
+      <DialogFooter className="-mx-4 -mb-4 shrink-0 flex-row flex-wrap items-center gap-2 border-t px-4 py-4 sm:-mx-6 sm:-mb-6 sm:px-6">
+        {editor && form.mode === 'paged' && (
+          <div className="-ml-2.5 flex flex-wrap items-center gap-1 text-muted-foreground">
+            <Button
+              className="max-sm:h-9"
+              disabled={disabled}
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={handleInsertSectionBreak}
+            >
+              <ScissorsIcon />
+              Insert section break
+            </Button>
+            <Button
+              className="max-sm:h-9"
+              disabled={disabled}
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={handleRefreshFields}
+            >
+              <RefreshCwIcon />
+              Refresh fields
+            </Button>
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+            disabled={saving}
+            type="button"
+            variant="outline"
+            onClick={onCancel}
+          >
+            Cancel
+          </Button>
+          <Button
+            disabled={disabled}
+            type="button"
+            variant="default"
+            onClick={() => void handleApply()}
+          >
+            {saving ? 'Saving…' : 'OK'}
+          </Button>
+        </div>
       </DialogFooter>
     </DialogContent>
   );

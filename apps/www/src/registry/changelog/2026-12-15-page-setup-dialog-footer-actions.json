@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-15-page-setup-dialog-footer-actions",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-15-page-setup-dialog-footer-actions.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-15",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Move PageSetupDialog utility actions into a bordered footer so all desktop controls fit without clipping",
+  "targets": [
+    {
+      "name": "page-setup-dialog",
+      "files": [
+        "apps/www/src/registry/components/editor/page-setup-dialog.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-15-page-setup-dialog-move-pagesetupdialog-utility-actions-f80aa0fe",
+      "kind": "fix",
+      "summary": "Move PageSetupDialog utility actions into a bordered footer so all desktop controls fit without clipping",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-setup-dialog"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-15",
+          "entry": "2026-12-15-page-setup-dialog-footer-actions",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
