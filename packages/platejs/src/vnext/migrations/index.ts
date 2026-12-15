@@ -7,7 +7,9 @@ import {
   isSafeObjectKey,
   isTextNode,
   type Path,
+  sameValue,
   type Step,
+  type TextNode,
 } from '../core';
 import {
   applyV4StepsToDocument,
@@ -31,13 +33,14 @@ export {
 export interface DocumentSchemaIdentity {
   readonly fingerprint?: string;
   readonly id: string;
+  readonly kind?: 'named';
   readonly unknown?: 'preserve' | 'reject';
   readonly version: number;
 }
 
 export interface PersistedDocumentEnvelope {
   readonly document: DocumentValue;
-  readonly schema?: DocumentSchemaIdentity;
+  readonly schema?: DocumentSchemaIdentity & { readonly kind: 'named' };
   readonly selection?: unknown;
 }
 
@@ -53,6 +56,7 @@ export interface DocumentMigrationContext {
   readonly from: number;
   readonly legacy: Readonly<Record<string, unknown>>;
   readonly target: Readonly<{
+    readonly plugins?: readonly unknown[];
     readonly schema?: DocumentSchemaIdentity;
   }>;
   readonly to: number;
@@ -81,6 +85,7 @@ export type NumberedMigrationStepMap = Readonly<
 export interface DocumentMigrationPlan<T = DocumentValue> {
   readonly id?: string;
   readonly latestVersion: number;
+  readonly plugins?: readonly unknown[];
   readonly schema?: DocumentSchemaIdentity;
   readonly steps: ReadonlyArray<MigrationStep<T>>;
   readonly stepsByTarget: Readonly<Record<number, DocumentMigrationFn>>;
@@ -113,6 +118,10 @@ export function defineDocumentMigrations<T = DocumentValue>(
   const schema =
     !Array.isArray(input) && input && typeof input === 'object'
       ? (input as { schema?: DocumentSchemaIdentity }).schema
+      : undefined;
+  const plugins =
+    !Array.isArray(input) && input && typeof input === 'object'
+      ? (input as { plugins?: readonly unknown[] }).plugins
       : undefined;
 
   if (
@@ -166,7 +175,7 @@ export function defineDocumentMigrations<T = DocumentValue>(
             document: docValue,
             from: fromVersion,
             legacy: {},
-            target: { schema },
+            target: { ...(plugins ? { plugins } : {}), schema },
             to: toVersion,
           });
           return res.document as unknown as T;
@@ -175,10 +184,21 @@ export function defineDocumentMigrations<T = DocumentValue>(
       });
     }
 
+    if (
+      schema?.version !== undefined &&
+      entries.length > 0 &&
+      maxTarget !== schema.version
+    ) {
+      throw new Error(
+        `Migration highest step version ${maxTarget} does not match schema version ${schema.version}`
+      );
+    }
+
     const latestVersion = schema?.version ?? maxTarget;
     return {
       ...(schema?.id ? { id: schema.id } : {}),
       latestVersion,
+      ...(plugins ? { plugins } : {}),
       ...(schema ? { schema } : {}),
       steps,
       stepsByTarget,
@@ -221,7 +241,6 @@ export function defineDocumentMigrations<T = DocumentValue>(
     if (step.toVersion > latestVersion) latestVersion = step.toVersion;
   }
 
-  // Validate contiguous chain with no gaps between adjacent defined steps
   for (let i = 0; i < sorted.length - 1; i += 1) {
     if (sorted[i].toVersion !== sorted[i + 1].fromVersion) {
       throw new Error(
@@ -233,6 +252,7 @@ export function defineDocumentMigrations<T = DocumentValue>(
   return {
     ...(schema?.id ? { id: schema.id } : {}),
     latestVersion,
+    ...(plugins ? { plugins } : {}),
     ...(schema ? { schema } : {}),
     steps: sorted,
     stepsByTarget,
@@ -279,10 +299,22 @@ function extractLegacyFields(
   return legacy;
 }
 
+function buildNamedSchema(
+  schema: DocumentSchemaIdentity | undefined,
+  version: number
+): (DocumentSchemaIdentity & { readonly kind: 'named' }) | undefined {
+  if (!schema) return undefined;
+  return {
+    ...schema,
+    kind: 'named',
+    version,
+  };
+}
+
 /**
  * Runs a document migration plan over a stored document or envelope.
  * Supports both Space/Paper options signature (`migrateDocument(stored, { migrations, source })`)
- * returning `.output` and the positional 3-argument signature (`migrateDocument(doc, version, plan)`).
+ * returning `.output` (with `schema.kind: 'named'`) and the positional 3-argument signature.
  */
 export function migrateDocument<T = DocumentValue>(
   doc: unknown,
@@ -325,9 +357,7 @@ export function migrateDocument<T = DocumentValue>(
     }
 
     const docVal = unwrapPersistedDoc(cur);
-    const outSchema: DocumentSchemaIdentity | undefined = plan.schema
-      ? { ...plan.schema, version }
-      : undefined;
+    const outSchema = buildNamedSchema(plan.schema, version);
     return {
       applied,
       doc: cur,
@@ -414,7 +444,10 @@ export function migrateDocument<T = DocumentValue>(
         document: curDoc,
         from: version,
         legacy,
-        target: { schema: plan.schema },
+        target: {
+          ...(plan.plugins ? { plugins: plan.plugins } : {}),
+          schema: plan.schema,
+        },
         to: nextTarget,
       });
       if (!res || typeof res !== 'object' || !res.document) {
@@ -455,9 +488,7 @@ export function migrateDocument<T = DocumentValue>(
     applied.push(version);
   }
 
-  const outSchema: DocumentSchemaIdentity | undefined = plan.schema
-    ? { ...plan.schema, version }
-    : undefined;
+  const outSchema = buildNamedSchema(plan.schema, version);
   const output: PersistedDocumentEnvelope = {
     document: curDoc,
     ...(outSchema ? { schema: outSchema } : {}),
@@ -494,7 +525,27 @@ const V54_TYPE_MAP: Readonly<Record<string, string>> = {
 const V53_HEADING_RE = /^h([1-6])$/;
 const V53_RETIRED_MARKS = new Set(['ai', 'rawHtml']);
 
-function migrateV54Nodes(nodes: readonly Descendant[]): Descendant[] {
+function targetPrefersCamelCodeBlock(plugins?: readonly unknown[]): boolean {
+  if (!plugins) return false;
+  for (const plugin of plugins) {
+    if (!plugin || typeof plugin !== 'object') continue;
+    const p = plugin as Record<string, unknown>;
+    if (
+      p.key === 'codeBlock' ||
+      (p.node &&
+        typeof p.node === 'object' &&
+        (p.node as Record<string, unknown>).type === 'codeBlock')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function migrateV54Nodes(
+  nodes: readonly Descendant[],
+  camelCodeBlock = false
+): Descendant[] {
   if (!Array.isArray(nodes)) {
     return [{ children: [{ text: '' }], type: 'paragraph' }];
   }
@@ -515,14 +566,34 @@ function migrateV54Nodes(nodes: readonly Descendant[]): Descendant[] {
       if (cloned.level === undefined) {
         cloned.level = Number(headingMatch[1]);
       }
+    } else if (rawType === 'code_block' && camelCodeBlock) {
+      mappedType = 'codeBlock';
     } else if (Object.hasOwn(V54_TYPE_MAP, rawType)) {
       mappedType = V54_TYPE_MAP[rawType];
       if (rawType === 'th' && cloned.header === undefined) {
         cloned.header = true;
       }
     }
+    if (mappedType === 'mention') {
+      if (
+        Object.hasOwn(cloned, 'value') &&
+        !Object.hasOwn(cloned, 'label') &&
+        typeof cloned.value === 'string'
+      ) {
+        cloned.label = cloned.value;
+        delete cloned.value;
+      }
+      if (
+        Object.hasOwn(cloned, 'key') &&
+        !Object.hasOwn(cloned, 'ref') &&
+        typeof cloned.key === 'string'
+      ) {
+        cloned.ref = cloned.key;
+        delete cloned.key;
+      }
+    }
     const nextChildren = isElementNode(node)
-      ? migrateV54Nodes(node.children)
+      ? migrateV54Nodes(node.children, camelCodeBlock)
       : [{ text: '' }];
     return {
       ...cloned,
@@ -605,7 +676,8 @@ function extractPendingV4Changes(
 
 function normalizeV54Document(
   doc: DocumentValue,
-  includeVNextFormatMeta: boolean
+  includeVNextFormatMeta: boolean,
+  camelCodeBlock = false
 ): DocumentValue {
   const nextRoots: Record<string, readonly Descendant[]> = {};
   let rootCount = 0;
@@ -614,13 +686,16 @@ function normalizeV54Document(
       if (!isSafeObjectKey(rootName) || !Object.hasOwn(doc.roots, rootName)) {
         continue;
       }
-      nextRoots[rootName] = migrateV54Nodes(doc.roots[rootName]);
+      nextRoots[rootName] = migrateV54Nodes(
+        doc.roots[rootName],
+        camelCodeBlock
+      );
       rootCount += 1;
     }
   }
 
   return {
-    children: migrateV54Nodes(doc.children),
+    children: migrateV54Nodes(doc.children, camelCodeBlock),
     ...(includeVNextFormatMeta
       ? {
           meta: {
@@ -662,7 +737,17 @@ export function migrateV54(
     pendingChanges.length > 0
       ? replayV4ChangesOnDocument(baseDoc, pendingChanges)
       : baseDoc;
-  const migratedDoc = normalizeV54Document(replayedDoc, false);
+  const targetPlugins =
+    input &&
+    typeof input === 'object' &&
+    !Array.isArray(input) &&
+    'target' in input &&
+    input.target &&
+    typeof input.target === 'object'
+      ? (input.target as { plugins?: readonly unknown[] }).plugins
+      : undefined;
+  const camelCodeBlock = targetPrefersCamelCodeBlock(targetPlugins);
+  const migratedDoc = normalizeV54Document(replayedDoc, false, camelCodeBlock);
 
   if (
     input &&
@@ -690,8 +775,242 @@ export function migrateV54ToVNext(legacyDoc: MigrateV54Input): DocumentValue {
   return normalizeV54Document(document, true);
 }
 
+// Legacy v53 comment mark extractor matching Space's platejs/migrations contract
+export interface LegacyCommentRange {
+  readonly anchor: { readonly offset: number; readonly path: Path };
+  readonly focus: { readonly offset: number; readonly path: Path };
+}
+
+export type LegacyCommentReportRow =
+  | Readonly<{ code: 'anonymous-comment'; path: Path }>
+  | Readonly<{ code: 'draft-only'; path: Path }>
+  | Readonly<{
+      code: 'invalid-range';
+      id: string;
+      path: Path;
+      reason:
+        | 'caption-text'
+        | 'empty-text'
+        | 'non-boolean-mark'
+        | 'non-text-node';
+    }>
+  | Readonly<{ code: 'missing-thread'; id: string }>
+  | Readonly<{ code: 'orphan-id'; id: string; path: Path }>
+  | Readonly<{
+      code: 'split-group';
+      id: string;
+      ranges: readonly LegacyCommentRange[];
+    }>;
+
+export interface ExtractLegacyCommentRangesOptions {
+  readonly threadIds?: readonly string[] | ReadonlySet<string>;
+}
+
+export interface ExtractLegacyCommentRangesResult {
+  readonly document: readonly Descendant[];
+  readonly ranges: Readonly<Record<string, LegacyCommentRange>>;
+  readonly report: readonly LegacyCommentReportRow[];
+}
+
+const COMMENT_PREFIX = 'comment_';
+const DRAFT_KEY = 'comment_draft';
+const TRANSIENT_KEY = 'commentTransient';
+const V53_VOID_TYPES = new Set([
+  'audio',
+  'code_drawing',
+  'date',
+  'emoji_input',
+  'equation',
+  'excalidraw',
+  'file',
+  'footnoteInput',
+  'footnoteReference',
+  'hr',
+  'img',
+  'inline_equation',
+  'media_embed',
+  'mention',
+  'mention_input',
+  'placeholder',
+  'slash_input',
+  'tag',
+  'toc',
+  'video',
+]);
+
+function isLegacyCommentProperty(key: string): boolean {
+  return (
+    key === 'comment' || key === TRANSIENT_KEY || key.startsWith(COMMENT_PREFIX)
+  );
+}
+
+/**
+ * Extracts legacy v53 comment marks (`comment`, `comment_<id>`, `comment_draft`) from a document,
+ * returning sanitized nodes, per-thread ranges, and a diagnostic report.
+ */
+export function extractLegacyCommentRanges(
+  document: readonly Descendant[],
+  options: ExtractLegacyCommentRangesOptions = {}
+): ExtractLegacyCommentRangesResult {
+  const report: LegacyCommentReportRow[] = [];
+  const firstSeenIds: string[] = [];
+  const seenIds = new Set<string>();
+  const segments: Array<{
+    readonly id: string;
+    readonly path: Path;
+    readonly textLength: number;
+    readonly visibleAfter: number;
+    readonly visibleBefore: number;
+  }> = [];
+  let visibleTextCount = 0;
+
+  const recordId = (id: string) => {
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    firstSeenIds.push(id);
+  };
+
+  const sanitizeNode = (
+    node: Descendant,
+    path: Path,
+    insideVoid: boolean,
+    inCaption = false
+  ): Descendant => {
+    const rec = node as unknown as Readonly<Record<string, unknown>>;
+    const idEntries = Object.entries(rec).filter(
+      ([k]) => k.startsWith(COMMENT_PREFIX) && k !== DRAFT_KEY
+    );
+    const validIds: string[] = [];
+    for (const [k, v] of idEntries) {
+      const id = k.slice(COMMENT_PREFIX.length);
+      if (v !== true) {
+        if (v !== false && v !== undefined) {
+          report.push({
+            code: 'invalid-range',
+            id,
+            path,
+            reason: 'non-boolean-mark',
+          });
+        }
+        continue;
+      }
+      recordId(id);
+      validIds.push(id);
+    }
+
+    const text = typeof rec.text === 'string' ? rec.text : null;
+    const hasBaseMark = rec.comment === true;
+    const hasDraftMark = rec[DRAFT_KEY] === true;
+
+    if (text !== null) {
+      const visibleBefore = visibleTextCount;
+      if (!insideVoid && !inCaption && text.length > 0) visibleTextCount += 1;
+      if (hasBaseMark && validIds.length === 0) {
+        report.push({
+          code: hasDraftMark ? 'draft-only' : 'anonymous-comment',
+          path,
+        });
+      }
+      for (const id of validIds) {
+        if (!hasBaseMark) report.push({ code: 'orphan-id', id, path });
+        if (inCaption || text.length === 0) {
+          report.push({
+            code: 'invalid-range',
+            id,
+            path,
+            reason: inCaption ? 'caption-text' : 'empty-text',
+          });
+          continue;
+        }
+        segments.push({
+          id,
+          path,
+          textLength: text.length,
+          visibleAfter: visibleTextCount,
+          visibleBefore,
+        });
+      }
+    } else {
+      for (const id of validIds) {
+        report.push({
+          code: 'invalid-range',
+          id,
+          path,
+          reason: 'non-text-node',
+        });
+      }
+    }
+
+    const sanitized: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (!isLegacyCommentProperty(k)) sanitized[k] = v;
+    }
+
+    if (Array.isArray(rec.caption)) {
+      sanitized.caption = (rec.caption as readonly Descendant[]).map((c, idx) =>
+        sanitizeNode(c, [...path, idx], true, true)
+      );
+    }
+    if (isElementNode(node)) {
+      const childVoid = insideVoid || V53_VOID_TYPES.has(node.type);
+      sanitized.children = node.children.map((c, idx) =>
+        sanitizeNode(c, [...path, idx], childVoid, inCaption)
+      );
+    }
+    return sanitized as unknown as Descendant;
+  };
+
+  const sanitizedDoc = document.map((node, idx) =>
+    sanitizeNode(node, [idx], false)
+  );
+
+  const threadIdSet = options.threadIds
+    ? new Set(options.threadIds)
+    : undefined;
+  const ranges: Record<string, LegacyCommentRange> = {};
+
+  for (const id of firstSeenIds) {
+    if (threadIdSet && !threadIdSet.has(id)) {
+      report.push({ code: 'missing-thread', id });
+    }
+    const idSegs = segments.filter((s) => s.id === id);
+    if (idSegs.length === 0) continue;
+
+    const groups: LegacyCommentRange[] = [];
+    let curStart = idSegs[0];
+    let curEnd = idSegs[0];
+    for (let i = 1; i < idSegs.length; i += 1) {
+      const seg = idSegs[i];
+      if (seg.visibleBefore !== curEnd.visibleAfter) {
+        groups.push({
+          anchor: { offset: 0, path: curStart.path },
+          focus: { offset: curEnd.textLength, path: curEnd.path },
+        });
+        curStart = seg;
+      }
+      curEnd = seg;
+    }
+    groups.push({
+      anchor: { offset: 0, path: curStart.path },
+      focus: { offset: curEnd.textLength, path: curEnd.path },
+    });
+
+    if (groups.length > 1) {
+      report.push({ code: 'split-group', id, ranges: groups });
+    }
+    ranges[id] = groups[0];
+  }
+
+  return {
+    document: sanitizedDoc,
+    ranges,
+    report,
+  };
+}
+
 export interface LegacySyncLogOp {
   readonly action?: 'drop' | 'patch' | 'put';
+  readonly add?: Readonly<Record<string, readonly unknown[]>>;
   readonly at?: number;
   readonly delta?: V4RecordPropDelta;
   readonly id?: string;
@@ -714,6 +1033,7 @@ export interface LegacySyncLogOp {
   readonly props?: Readonly<Record<string, unknown>>;
   readonly record?: Readonly<Record<string, unknown>>;
   readonly recordSet?: string;
+  readonly remove?: Readonly<Record<string, readonly unknown[]>>;
   readonly removed?: string | readonly Descendant[];
   readonly root?: string;
   readonly set?: Readonly<Record<string, unknown>>;
@@ -756,6 +1076,7 @@ function findNodePathById(
   if (inMain) return inMain;
   if (doc.roots) {
     for (const [rootName, nodes] of Object.entries(doc.roots)) {
+      if (!Object.hasOwn(doc.roots, rootName)) continue;
       const found = walk(nodes, [], rootName);
       if (found) return found;
     }
@@ -763,21 +1084,32 @@ function findNodePathById(
   return null;
 }
 
+function textMarksOf(node: TextNode): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(node)) {
+    if (k === 'text') continue;
+    out[k] = node[k];
+  }
+  return out;
+}
+
 function resolveTextLeafInElement(
   el: ElementNode,
   elPath: Path,
   flatOffset: number
 ): {
+  readonly leaf: TextNode;
   readonly leafOffset: number;
   readonly leafPath: Path;
   readonly leafText: string;
-} {
+} | null {
   let cursor = 0;
   for (let i = 0; i < el.children.length; i += 1) {
     const child = el.children[i];
     if (isTextNode(child)) {
       if (flatOffset <= cursor + child.text.length) {
         return {
+          leaf: child,
           leafOffset: flatOffset - cursor,
           leafPath: [...elPath, i],
           leafText: child.text,
@@ -788,20 +1120,54 @@ function resolveTextLeafInElement(
       cursor += 1;
     }
   }
-  const lastIdx = Math.max(0, el.children.length - 1);
-  const last = el.children[lastIdx];
-  const lastText = last && isTextNode(last) ? last.text : '';
+  return null;
+}
+
+function replaceElementChildrenStep(
+  beforeEl: ElementNode,
+  afterEl: ElementNode,
+  path: Path,
+  root?: string
+): Step {
   return {
-    leafOffset: lastText.length,
-    leafPath: [...elPath, lastIdx],
-    leafText: lastText,
+    index: 0,
+    insert: cloneValue(afterEl.children),
+    kind: 'spliceChildren',
+    path,
+    removed: cloneValue(beforeEl.children),
+    ...(root !== undefined ? { root } : {}),
   };
 }
 
+function rootChildrenOf(
+  doc: DocumentValue,
+  root: string | undefined
+): readonly Descendant[] {
+  if (root === undefined || root === 'main') return doc.children;
+  if (doc.roots && Object.hasOwn(doc.roots, root)) {
+    return doc.roots[root];
+  }
+  throw new Error(`Missing root "${root}"`);
+}
+
+function nodeAtDocPath(
+  doc: DocumentValue,
+  path: Path,
+  root: string | undefined
+): Descendant | null {
+  if (path.length === 0) return null;
+  let cur: Descendant | undefined = rootChildrenOf(doc, root)[path[0]];
+  for (let i = 1; i < path.length; i += 1) {
+    if (!cur || !isElementNode(cur)) return null;
+    cur = cur.children[path[i]];
+  }
+  return cur ?? null;
+}
+
 /**
- * Migrates legacy v54 sync-log step records (both kernel steps and real v4 ops)
+ * Migrates legacy v54 sync-log step records (both kernel steps and all 14 real v4 ops)
  * into canonical vNext Steps. When real v4 ID-addressed ops are present, pass `baseDoc`
- * so node IDs and V4Places resolve accurately without guessing [0,0].
+ * so node IDs and V4Places resolve accurately without guessing [0,0] or silently dropping ops.
  */
 export function migrateSyncLogV54ToVNext(
   legacyOps: readonly LegacySyncLogOp[],
@@ -810,14 +1176,21 @@ export function migrateSyncLogV54ToVNext(
   const out: Step[] = [];
   let curDoc = baseDoc ? cloneValue(baseDoc) : undefined;
 
+  const requireBaseDoc = (tag: string): DocumentValue => {
+    if (!curDoc) {
+      throw new Error(
+        `v4 ${tag} op requires baseDoc to resolve target node IDs accurately`
+      );
+    }
+    return curDoc;
+  };
+
   for (const op of legacyOps) {
     const tag = op.kind ?? op.op ?? '';
     const insPayload = op.inserted ?? op.insert;
 
     if (tag === 'text-splice' || tag === 'spliceText') {
-      if (!op.path) {
-        throw new Error(`Legacy ${tag} op missing required path`);
-      }
+      if (!op.path) throw new Error(`Legacy ${tag} op missing required path`);
       out.push({
         insert: typeof insPayload === 'string' ? insPayload : '',
         kind: 'spliceText',
@@ -828,24 +1201,45 @@ export function migrateSyncLogV54ToVNext(
       });
     } else if (tag === 'insert_text') {
       if (op.target && curDoc) {
-        const loc = findNodePathById(curDoc, op.target);
-        if (!loc) {
+        const beforeLoc = findNodePathById(curDoc, op.target);
+        if (!beforeLoc) {
           throw new Error(`Missing v4 insert_text target "${op.target}"`);
         }
+        const nextDoc = applyV4StepsToDocument(curDoc, [
+          op as unknown as V4Step,
+        ]);
+        const afterLoc = findNodePathById(nextDoc, op.target);
         const resolved = resolveTextLeafInElement(
-          loc.node,
-          loc.path,
+          beforeLoc.node,
+          beforeLoc.path,
           op.offset ?? 0
         );
-        out.push({
-          insert: typeof op.text === 'string' ? op.text : '',
-          kind: 'spliceText',
-          offset: resolved.leafOffset,
-          path: resolved.leafPath,
-          removed: '',
-          ...(loc.root !== undefined ? { root: loc.root } : {}),
-        });
-        curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
+        const targetMarks = op.marks ?? {};
+        if (
+          resolved &&
+          sameValue(textMarksOf(resolved.leaf), targetMarks) &&
+          afterLoc &&
+          afterLoc.node.children.length === beforeLoc.node.children.length
+        ) {
+          out.push({
+            insert: typeof op.text === 'string' ? op.text : '',
+            kind: 'spliceText',
+            offset: resolved.leafOffset,
+            path: resolved.leafPath,
+            removed: '',
+            ...(beforeLoc.root !== undefined ? { root: beforeLoc.root } : {}),
+          });
+        } else if (afterLoc) {
+          out.push(
+            replaceElementChildrenStep(
+              beforeLoc.node,
+              afterLoc.node,
+              beforeLoc.path,
+              beforeLoc.root
+            )
+          );
+        }
+        curDoc = nextDoc;
       } else if (op.path) {
         out.push({
           insert: typeof op.text === 'string' ? op.text : '',
@@ -862,33 +1256,71 @@ export function migrateSyncLogV54ToVNext(
       }
     } else if (tag === 'delete_text' || tag === 'remove_text') {
       if (op.target && curDoc) {
-        const loc = findNodePathById(curDoc, op.target);
-        if (!loc) {
+        const beforeLoc = findNodePathById(curDoc, op.target);
+        if (!beforeLoc) {
           throw new Error(`Missing v4 ${tag} target "${op.target}"`);
         }
-        const resolved = resolveTextLeafInElement(
-          loc.node,
-          loc.path,
-          op.offset ?? 0
-        );
         const delLen =
           typeof op.length === 'number'
             ? op.length
             : typeof op.text === 'string'
               ? op.text.length
               : 0;
-        out.push({
-          insert: '',
-          kind: 'spliceText',
-          offset: resolved.leafOffset,
-          path: resolved.leafPath,
-          removed: resolved.leafText.slice(
-            resolved.leafOffset,
-            resolved.leafOffset + delLen
-          ),
-          ...(loc.root !== undefined ? { root: loc.root } : {}),
-        });
-        curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
+        const v4Del: V4Step = {
+          length: delLen,
+          offset: op.offset ?? 0,
+          op: 'delete_text',
+          target: op.target,
+        };
+        const nextDoc = applyV4StepsToDocument(curDoc, [v4Del]);
+        const afterLoc = findNodePathById(nextDoc, op.target);
+        const resolved = resolveTextLeafInElement(
+          beforeLoc.node,
+          beforeLoc.path,
+          op.offset ?? 0
+        );
+        // Use single spliceText ONLY when the entire deletion fits cleanly inside one leaf without merging/dropping leaves.
+        if (
+          resolved &&
+          resolved.leafOffset + delLen <= resolved.leafText.length &&
+          afterLoc &&
+          afterLoc.node.children.length === beforeLoc.node.children.length &&
+          sameValue(
+            afterLoc.node.children.map((c, idx) =>
+              idx === resolved.leafPath.at(-1)
+                ? {
+                    ...resolved.leaf,
+                    text:
+                      resolved.leafText.slice(0, resolved.leafOffset) +
+                      resolved.leafText.slice(resolved.leafOffset + delLen),
+                  }
+                : c
+            ),
+            afterLoc.node.children
+          )
+        ) {
+          out.push({
+            insert: '',
+            kind: 'spliceText',
+            offset: resolved.leafOffset,
+            path: resolved.leafPath,
+            removed: resolved.leafText.slice(
+              resolved.leafOffset,
+              resolved.leafOffset + delLen
+            ),
+            ...(beforeLoc.root !== undefined ? { root: beforeLoc.root } : {}),
+          });
+        } else if (afterLoc) {
+          out.push(
+            replaceElementChildrenStep(
+              beforeLoc.node,
+              afterLoc.node,
+              beforeLoc.path,
+              beforeLoc.root
+            )
+          );
+        }
+        curDoc = nextDoc;
       } else if (op.path) {
         out.push({
           insert: '',
@@ -903,6 +1335,29 @@ export function migrateSyncLogV54ToVNext(
           `v4 ${tag} op requires baseDoc to resolve target id or explicit path`
         );
       }
+    } else if (tag === 'format_text') {
+      const doc = requireBaseDoc('format_text');
+      if (!op.target) throw new Error('v4 format_text op missing target');
+      const beforeLoc = findNodePathById(doc, op.target);
+      if (!beforeLoc) {
+        throw new Error(`Missing v4 format_text target "${op.target}"`);
+      }
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterLoc = findNodePathById(nextDoc, op.target);
+      if (
+        afterLoc &&
+        !sameValue(beforeLoc.node.children, afterLoc.node.children)
+      ) {
+        out.push(
+          replaceElementChildrenStep(
+            beforeLoc.node,
+            afterLoc.node,
+            beforeLoc.path,
+            beforeLoc.root
+          )
+        );
+      }
+      curDoc = nextDoc;
     } else if (tag === 'child-splice' || tag === 'spliceChildren') {
       out.push({
         index: op.index ?? 0,
@@ -925,8 +1380,9 @@ export function migrateSyncLogV54ToVNext(
         if (curDoc) {
           curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
         }
-      } else if (op.to && 'id' in op.to && 'index' in op.to && curDoc) {
-        const parentLoc = findNodePathById(curDoc, op.to.id);
+      } else if (op.to && 'id' in op.to && 'index' in op.to) {
+        const doc = requireBaseDoc('insert_node');
+        const parentLoc = findNodePathById(doc, op.to.id);
         if (!parentLoc) {
           throw new Error(`Missing v4 insert_node destination "${op.to.id}"`);
         }
@@ -938,7 +1394,26 @@ export function migrateSyncLogV54ToVNext(
           removed: [],
           ...(parentLoc.root !== undefined ? { root: parentLoc.root } : {}),
         });
-        curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
+        curDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      } else if (op.to && 'id' in op.to && 'offset' in op.to) {
+        const doc = requireBaseDoc('insert_node');
+        const parentLoc = findNodePathById(doc, op.to.id);
+        if (!parentLoc) {
+          throw new Error(`Missing v4 insert_node destination "${op.to.id}"`);
+        }
+        const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+        const afterLoc = findNodePathById(nextDoc, op.to.id);
+        if (afterLoc) {
+          out.push(
+            replaceElementChildrenStep(
+              parentLoc.node,
+              afterLoc.node,
+              parentLoc.path,
+              parentLoc.root
+            )
+          );
+        }
+        curDoc = nextDoc;
       } else if (op.path) {
         const idx = op.path.at(-1) ?? 0;
         out.push({
@@ -958,16 +1433,39 @@ export function migrateSyncLogV54ToVNext(
       if (op.id && curDoc) {
         const loc = findNodePathById(curDoc, op.id);
         if (!loc) throw new Error(`Missing v4 remove_node target "${op.id}"`);
-        const idx = loc.path.at(-1) ?? 0;
-        out.push({
-          index: idx,
-          insert: [],
-          kind: 'spliceChildren',
-          path: loc.path.slice(0, -1),
-          removed: migrateV54Nodes([loc.node]),
-          ...(loc.root !== undefined ? { root: loc.root } : {}),
-        });
-        curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
+        const nextDoc = applyV4StepsToDocument(curDoc, [
+          op as unknown as V4Step,
+        ]);
+        const parentPath = loc.path.slice(0, -1);
+        if (parentPath.length === 0) {
+          out.push({
+            index: loc.path[0],
+            insert: [],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [cloneValue(loc.node)],
+            ...(loc.root !== undefined ? { root: loc.root } : {}),
+          });
+        } else {
+          const beforeParent = nodeAtDocPath(curDoc, parentPath, loc.root);
+          const afterParent = nodeAtDocPath(nextDoc, parentPath, loc.root);
+          if (
+            beforeParent &&
+            afterParent &&
+            isElementNode(beforeParent) &&
+            isElementNode(afterParent)
+          ) {
+            out.push(
+              replaceElementChildrenStep(
+                beforeParent,
+                afterParent,
+                parentPath,
+                loc.root
+              )
+            );
+          }
+        }
+        curDoc = nextDoc;
       } else if (op.path && op.node) {
         const idx = op.path.at(-1) ?? 0;
         out.push({
@@ -983,6 +1481,223 @@ export function migrateSyncLogV54ToVNext(
           'v4 remove_node op requires baseDoc to resolve target id or explicit path + node'
         );
       }
+    } else if (tag === 'move_node') {
+      const doc = requireBaseDoc('move_node');
+      if (!op.id || !op.to) {
+        throw new Error('v4 move_node op requires id and to');
+      }
+      const beforeLoc = findNodePathById(doc, op.id);
+      if (!beforeLoc) throw new Error(`Missing v4 move_node target "${op.id}"`);
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterLoc = findNodePathById(nextDoc, op.id);
+      if (!afterLoc) throw new Error(`Lost moved v4 node "${op.id}"`);
+      if ('offset' in op.to) {
+        // Inline move mutates text streams in source and/or destination parent.
+        const srcParentPath = beforeLoc.path.slice(0, -1);
+        const dstParentPath = afterLoc.path.slice(0, -1);
+        const beforeSrc =
+          srcParentPath.length > 0
+            ? nodeAtDocPath(doc, srcParentPath, beforeLoc.root)
+            : null;
+        const afterSrc =
+          srcParentPath.length > 0
+            ? nodeAtDocPath(nextDoc, srcParentPath, beforeLoc.root)
+            : null;
+        if (
+          beforeSrc &&
+          afterSrc &&
+          isElementNode(beforeSrc) &&
+          isElementNode(afterSrc) &&
+          !sameValue(beforeSrc.children, afterSrc.children)
+        ) {
+          out.push(
+            replaceElementChildrenStep(
+              beforeSrc,
+              afterSrc,
+              srcParentPath,
+              beforeLoc.root
+            )
+          );
+        }
+        if (
+          !(
+            beforeLoc.root === afterLoc.root &&
+            srcParentPath.length === dstParentPath.length &&
+            srcParentPath.every((v, i) => v === dstParentPath[i])
+          )
+        ) {
+          const beforeDst =
+            dstParentPath.length > 0
+              ? nodeAtDocPath(doc, dstParentPath, afterLoc.root)
+              : null;
+          const afterDst =
+            dstParentPath.length > 0
+              ? nodeAtDocPath(nextDoc, dstParentPath, afterLoc.root)
+              : null;
+          if (
+            beforeDst &&
+            afterDst &&
+            isElementNode(beforeDst) &&
+            isElementNode(afterDst)
+          ) {
+            out.push(
+              replaceElementChildrenStep(
+                beforeDst,
+                afterDst,
+                dstParentPath,
+                afterLoc.root
+              )
+            );
+          }
+        }
+      } else {
+        out.push({
+          from: beforeLoc.path,
+          ...(beforeLoc.root !== undefined ? { fromRoot: beforeLoc.root } : {}),
+          kind: 'moveNode',
+          to: afterLoc.path,
+          ...(afterLoc.root !== undefined ? { toRoot: afterLoc.root } : {}),
+        });
+      }
+      curDoc = nextDoc;
+    } else if (tag === 'split_node') {
+      const doc = requireBaseDoc('split_node');
+      if (!op.id || !op.newId) {
+        throw new Error('v4 split_node op requires id and newId');
+      }
+      const beforeLoc = findNodePathById(doc, op.id);
+      if (!beforeLoc) {
+        throw new Error(`Missing v4 split_node target "${op.id}"`);
+      }
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterLeft = findNodePathById(nextDoc, op.id);
+      const afterRight = findNodePathById(nextDoc, op.newId);
+      if (afterLeft && afterRight) {
+        const parentPath = beforeLoc.path.slice(0, -1);
+        const beforeParent =
+          parentPath.length > 0
+            ? nodeAtDocPath(doc, parentPath, beforeLoc.root)
+            : null;
+        const afterParent =
+          parentPath.length > 0
+            ? nodeAtDocPath(nextDoc, parentPath, beforeLoc.root)
+            : null;
+        if (
+          beforeParent &&
+          afterParent &&
+          isElementNode(beforeParent) &&
+          isElementNode(afterParent)
+        ) {
+          out.push(
+            replaceElementChildrenStep(
+              beforeParent,
+              afterParent,
+              parentPath,
+              beforeLoc.root
+            )
+          );
+        } else {
+          out.push({
+            index: beforeLoc.path[0],
+            insert: [cloneValue(afterLeft.node), cloneValue(afterRight.node)],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [cloneValue(beforeLoc.node)],
+            ...(beforeLoc.root !== undefined ? { root: beforeLoc.root } : {}),
+          });
+        }
+      }
+      curDoc = nextDoc;
+    } else if (tag === 'join_nodes') {
+      const doc = requireBaseDoc('join_nodes');
+      if (!op.target || !op.source) {
+        throw new Error('v4 join_nodes op requires target and source');
+      }
+      const targetLoc = findNodePathById(doc, op.target);
+      const sourceLoc = findNodePathById(doc, op.source);
+      if (!targetLoc || !sourceLoc) {
+        throw new Error(
+          `Missing v4 join_nodes target "${op.target}" or source "${op.source}"`
+        );
+      }
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterTarget = findNodePathById(nextDoc, op.target);
+      if (afterTarget) {
+        const parentPath = targetLoc.path.slice(0, -1);
+        const beforeParent =
+          parentPath.length > 0
+            ? nodeAtDocPath(doc, parentPath, targetLoc.root)
+            : null;
+        const afterParent =
+          parentPath.length > 0
+            ? nodeAtDocPath(nextDoc, parentPath, targetLoc.root)
+            : null;
+        if (
+          beforeParent &&
+          afterParent &&
+          isElementNode(beforeParent) &&
+          isElementNode(afterParent)
+        ) {
+          out.push(
+            replaceElementChildrenStep(
+              beforeParent,
+              afterParent,
+              parentPath,
+              targetLoc.root
+            )
+          );
+        } else {
+          out.push({
+            index: targetLoc.path[0],
+            insert: [cloneValue(afterTarget.node)],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [cloneValue(targetLoc.node), cloneValue(sourceLoc.node)],
+            ...(targetLoc.root !== undefined ? { root: targetLoc.root } : {}),
+          });
+        }
+      }
+      curDoc = nextDoc;
+    } else if (tag === 'wrap_inline') {
+      const doc = requireBaseDoc('wrap_inline');
+      if (!op.target) throw new Error('v4 wrap_inline op missing target');
+      const beforeLoc = findNodePathById(doc, op.target);
+      if (!beforeLoc) {
+        throw new Error(`Missing v4 wrap_inline target "${op.target}"`);
+      }
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterLoc = findNodePathById(nextDoc, op.target);
+      if (afterLoc) {
+        out.push(
+          replaceElementChildrenStep(
+            beforeLoc.node,
+            afterLoc.node,
+            beforeLoc.path,
+            beforeLoc.root
+          )
+        );
+      }
+      curDoc = nextDoc;
+    } else if (tag === 'unwrap_inline') {
+      const doc = requireBaseDoc('unwrap_inline');
+      if (!op.parent) throw new Error('v4 unwrap_inline op missing parent');
+      const beforeLoc = findNodePathById(doc, op.parent);
+      if (!beforeLoc) {
+        throw new Error(`Missing v4 unwrap_inline parent "${op.parent}"`);
+      }
+      const nextDoc = applyV4StepsToDocument(doc, [op as unknown as V4Step]);
+      const afterLoc = findNodePathById(nextDoc, op.parent);
+      if (afterLoc) {
+        out.push(
+          replaceElementChildrenStep(
+            beforeLoc.node,
+            afterLoc.node,
+            beforeLoc.path,
+            beforeLoc.root
+          )
+        );
+      }
+      curDoc = nextDoc;
     } else if (
       tag === 'node-props' ||
       tag === 'setProps' ||
@@ -990,31 +1705,42 @@ export function migrateSyncLogV54ToVNext(
       tag === 'set_props'
     ) {
       if (op.id && curDoc) {
-        const loc = findNodePathById(curDoc, op.id);
-        if (!loc) throw new Error(`Missing v4 set_props target "${op.id}"`);
-        const nextProps: Record<string, unknown> = {
-          ...(op.set ? cloneValue(op.set) : {}),
-        };
-        const prevProps: Record<string, unknown> = {};
-        for (const k of Object.keys(nextProps)) {
-          if (Object.hasOwn(loc.node, k)) {
-            prevProps[k] = cloneValue(loc.node[k]);
-          }
+        const beforeLoc = findNodePathById(curDoc, op.id);
+        if (!beforeLoc) {
+          throw new Error(`Missing v4 set_props target "${op.id}"`);
         }
-        for (const k of op.unset ?? []) {
-          if (Object.hasOwn(loc.node, k)) {
-            prevProps[k] = cloneValue(loc.node[k]);
+        const nextDoc = applyV4StepsToDocument(curDoc, [
+          op as unknown as V4Step,
+        ]);
+        const afterLoc = findNodePathById(nextDoc, op.id);
+        if (afterLoc) {
+          const allKeys = new Set([
+            ...Object.keys(beforeLoc.node),
+            ...Object.keys(afterLoc.node),
+          ]);
+          const prevProps: Record<string, unknown> = {};
+          const nextProps: Record<string, unknown> = {};
+          for (const k of allKeys) {
+            if (k === 'children') continue;
+            const bHas = Object.hasOwn(beforeLoc.node, k);
+            const aHas = Object.hasOwn(afterLoc.node, k);
+            if (
+              !sameValue(beforeLoc.node[k], afterLoc.node[k]) ||
+              bHas !== aHas
+            ) {
+              if (bHas) prevProps[k] = cloneValue(beforeLoc.node[k]);
+              nextProps[k] = aHas ? cloneValue(afterLoc.node[k]) : undefined;
+            }
           }
-          nextProps[k] = undefined;
+          out.push({
+            kind: 'setProps',
+            next: nextProps,
+            path: beforeLoc.path,
+            prev: prevProps,
+            ...(beforeLoc.root !== undefined ? { root: beforeLoc.root } : {}),
+          });
         }
-        out.push({
-          kind: 'setProps',
-          next: nextProps,
-          path: loc.path,
-          prev: prevProps,
-          ...(loc.root !== undefined ? { root: loc.root } : {}),
-        });
-        curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
+        curDoc = nextDoc;
       } else if (op.path) {
         out.push({
           kind: 'setProps',
@@ -1036,24 +1762,29 @@ export function migrateSyncLogV54ToVNext(
         );
       }
     } else if (tag === 'patch_record' && op.recordSet && op.id) {
-      const prevRec = curDoc?.records?.[op.recordSet]?.[op.id];
-      const nextRec =
-        op.action === 'drop'
-          ? undefined
-          : op.action === 'put'
-            ? cloneValue(op.record)
-            : undefined;
+      const prevRec =
+        curDoc?.records &&
+        Object.hasOwn(curDoc.records, op.recordSet) &&
+        Object.hasOwn(curDoc.records[op.recordSet], op.id)
+          ? curDoc.records[op.recordSet][op.id]
+          : undefined;
       if (curDoc) {
         curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
       }
+      const nextRec = curDoc
+        ? curDoc.records &&
+          Object.hasOwn(curDoc.records, op.recordSet) &&
+          Object.hasOwn(curDoc.records[op.recordSet], op.id)
+          ? cloneValue(curDoc.records[op.recordSet][op.id])
+          : undefined
+        : op.action === 'put'
+          ? cloneValue(op.record)
+          : undefined;
       out.push({
         collection: op.recordSet,
         id: op.id,
         kind: 'recordOp',
-        next:
-          op.action === 'patch' && curDoc
-            ? cloneValue(curDoc.records?.[op.recordSet]?.[op.id])
-            : nextRec,
+        next: nextRec,
         prev: prevRec !== undefined ? cloneValue(prevRec) : undefined,
       });
     } else if (tag === 'create_root' && op.root) {
@@ -1075,6 +1806,8 @@ export function migrateSyncLogV54ToVNext(
       if (curDoc) {
         curDoc = applyV4StepsToDocument(curDoc, [op as unknown as V4Step]);
       }
+    } else {
+      throw new Error(`Unsupported legacy sync log op "${tag}"`);
     }
   }
   return out;

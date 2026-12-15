@@ -643,16 +643,22 @@ function applySingleV4Step(state: MutableV4Doc, step: V4Step): void {
         );
       }
       if (step.text.length === 0) return;
-      const marks: Record<string, unknown> = step.marks
-        ? cloneValue(step.marks)
-        : offset > 0 && stream.units[offset - 1]?.kind === 'char'
-          ? cloneValue(
-              (stream.units[offset - 1] as { marks: Record<string, unknown> })
-                .marks
-            )
-          : offset === 0 && stream.units.length === 0 && stream.emptyLeafMarks
-            ? cloneValue(stream.emptyLeafMarks)
-            : {};
+      const marks: Record<string, unknown> = {};
+      if (step.marks !== undefined) {
+        if (
+          !step.marks ||
+          typeof step.marks !== 'object' ||
+          Array.isArray(step.marks)
+        ) {
+          throw new Error('Invalid v4 insert_text: marks must be an object');
+        }
+        for (const [key, value] of Object.entries(step.marks)) {
+          const safeKey = assertSafePropKey(key, 'mark key');
+          if (value !== undefined) {
+            marks[safeKey] = cloneValue(value);
+          }
+        }
+      }
       const inserted: TextUnit[] = [];
       for (let i = 0; i < step.text.length; i += 1) {
         inserted.push({
@@ -1122,11 +1128,126 @@ function applySingleV4Step(state: MutableV4Doc, step: V4Step): void {
 
     case 'patch_record': {
       const recordSet = assertSafeKey(step.recordSet, 'recordSet');
+      if (recordSet === 'record-meta' || recordSet.startsWith('authored-')) {
+        throw new Error(
+          `Invalid v4 patch_record: recordSet "${recordSet}" is reserved`
+        );
+      }
       const id = assertNonEmptyId(step.id, 'record id');
+      const writeId = assertNonEmptyId(step.writeId, 'writeId');
+      if (writeId.includes('\u0000')) {
+        throw new Error(
+          'Invalid v4 patch_record: writeId cannot contain NUL characters'
+        );
+      }
       if (step.action === 'put') {
+        if (
+          !step.record ||
+          typeof step.record !== 'object' ||
+          Array.isArray(step.record)
+        ) {
+          throw new Error(
+            'Invalid v4 patch_record put: record must be an object'
+          );
+        }
+        const recordKeys = Object.keys(step.record);
+        for (const key of recordKeys) {
+          assertSafeKey(key, 'record field key');
+        }
+        if (
+          recordSet === 'shared-state' &&
+          (recordKeys.length !== 1 ||
+            recordKeys[0] !== 'value' ||
+            step.record.value === undefined)
+        ) {
+          throw new Error(
+            'Invalid v4 patch_record put on shared-state: record must contain only { value }'
+          );
+        }
+        if (step.fieldWriteIds !== undefined) {
+          if (
+            !step.fieldWriteIds ||
+            typeof step.fieldWriteIds !== 'object' ||
+            Array.isArray(step.fieldWriteIds)
+          ) {
+            throw new Error(
+              'Invalid v4 patch_record put: fieldWriteIds must be an object'
+            );
+          }
+          for (const [key, value] of Object.entries(step.fieldWriteIds)) {
+            assertSafeKey(key, 'fieldWriteIds key');
+            const fw = assertNonEmptyId(value, `fieldWriteIds.${key}`);
+            if (fw.includes('\u0000')) {
+              throw new Error(
+                `Invalid v4 patch_record put: fieldWriteIds.${key} cannot contain NUL characters`
+              );
+            }
+          }
+        }
         if (!state.records[recordSet]) state.records[recordSet] = {};
         state.records[recordSet][id] = cloneValue(step.record);
       } else if (step.action === 'patch') {
+        if (recordSet === 'shared-state') {
+          throw new Error(
+            'Invalid v4 patch_record: shared-state does not allow action "patch"; use "put" or "drop"'
+          );
+        }
+        if (
+          !step.delta ||
+          typeof step.delta !== 'object' ||
+          Array.isArray(step.delta)
+        ) {
+          throw new Error(
+            'Invalid v4 patch_record patch: delta must be an object'
+          );
+        }
+        if (step.delta.increment !== undefined) {
+          if (
+            !step.delta.increment ||
+            typeof step.delta.increment !== 'object' ||
+            Array.isArray(step.delta.increment)
+          ) {
+            throw new Error(
+              'Invalid v4 patch_record delta: increment must be an object'
+            );
+          }
+          for (const [key, value] of Object.entries(step.delta.increment)) {
+            assertSafeKey(key, 'patch_record.delta.increment key');
+            if (
+              typeof value !== 'number' ||
+              !Number.isSafeInteger(value) ||
+              value === 0
+            ) {
+              throw new Error(
+                `Invalid v4 patch_record delta increment.${key}: expected non-zero safe integer`
+              );
+            }
+          }
+        }
+        const seenDeltaKeys = new Set<string>();
+        const registerDeltaKey = (key: string) => {
+          if (seenDeltaKeys.has(key)) {
+            throw new Error(
+              `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses`
+            );
+          }
+          seenDeltaKeys.add(key);
+        };
+        for (const key of Object.keys(step.delta.set ?? {})) {
+          registerDeltaKey(key);
+        }
+        for (const key of step.delta.unset ?? []) {
+          registerDeltaKey(key);
+        }
+        for (const key of Object.keys(step.delta.add ?? {})) {
+          registerDeltaKey(key);
+        }
+        for (const key of Object.keys(step.delta.remove ?? {})) {
+          registerDeltaKey(key);
+        }
+        for (const key of Object.keys(step.delta.increment ?? {})) {
+          registerDeltaKey(key);
+        }
         if (!state.records[recordSet]) state.records[recordSet] = {};
         const cur = state.records[recordSet][id];
         const base =

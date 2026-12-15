@@ -30,6 +30,7 @@ import { ParagraphPlugin } from '../../packages/platejs/src/vnext/features/basic
 import {
   applyV4StepsToDocument,
   defineDocumentMigrations,
+  extractLegacyCommentRanges,
   migrateDocument,
   migrateSyncLogV54ToVNext,
   migrateV54,
@@ -1011,6 +1012,221 @@ const syncConvergenceTests: Array<
       }
     },
   ],
+  [
+    'Adversarial #1: ack-before-remote under B-first admission buffers rev 2 until rev 1 arrives and converges identically',
+    () => {
+      const init: DocumentValue = { children: [p('Z')] };
+      const room = new SyncServerRoom(init);
+      const alice = makeClient(init, { actorId: 'alice' });
+      const bob = makeClient(init, { actorId: 'bob' });
+
+      alice.editor.tx((tx) => tx.insertNodes([], 0, [p('A_HEAD')]));
+      bob.editor.tx((tx) => tx.insertText([0, 0], 0, 'B'));
+
+      const envA = must(alice.sync.flushOutbound()[0], 'envA');
+      const envB = must(bob.sync.flushOutbound()[0], 'envB');
+
+      const commitB = room.admit(envB);
+      const commitA = room.admit(envA);
+      assert.ok(
+        commitB.accepted && commitB.committed && commitB.revision === 1
+      );
+      assert.ok(
+        commitA.accepted && commitA.committed && commitA.revision === 2
+      );
+
+      alice.sync.acknowledgeServerEnvelope(commitA.committed);
+      alice.sync.applyRemoteEnvelope(commitB.committed);
+
+      bob.sync.acknowledgeServerEnvelope(commitB.committed);
+      bob.sync.applyRemoteEnvelope(commitA.committed);
+
+      const expected = textOf(room.getSnapshot().value);
+      assert.equal(expected, 'A_HEAD\nBZ');
+      assert.equal(textOf(alice.editor.read.value()), expected);
+      assert.equal(textOf(bob.editor.read.value()), expected);
+      assert.deepEqual(alice.editor.read.value(), room.getSnapshot().value);
+      assert.deepEqual(bob.editor.read.value(), room.getSnapshot().value);
+    },
+  ],
+  [
+    'Adversarial #2: full pairwise structural OT TP-1 across moveNode/joinNodes/splitNode vs spliceChildren and mutual moveNode cycles',
+    () => {
+      const assertTp1 = (
+        label: string,
+        init: DocumentValue,
+        stepsA: readonly Step[],
+        stepsB: readonly Step[]
+      ) => {
+        let lastDoc: DocumentValue = init;
+        for (const aWins of [true, false]) {
+          const pair = transformStepLists(stepsA, stepsB, aWins);
+          const docAB = applyStepsToValue(
+            applyStepsToValue(init, stepsA),
+            pair.bPrime
+          );
+          const docBA = applyStepsToValue(
+            applyStepsToValue(init, stepsB),
+            pair.aPrime
+          );
+          assert.deepEqual(
+            docAB,
+            docBA,
+            `${label} (aWins=${aWins}) violated TP-1: AB=${JSON.stringify(docAB)} vs BA=${JSON.stringify(docBA)}`
+          );
+          lastDoc = docAB;
+        }
+        return lastDoc;
+      };
+
+      const doc2a = assertTp1(
+        'moveNode vs insert sibling',
+        { children: [p('A'), p('B'), p('C')] },
+        [{ from: [0], kind: 'moveNode', to: [2] }],
+        [
+          {
+            index: 1,
+            insert: [p('X')],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [],
+          },
+        ]
+      );
+      assert.equal(textOf(doc2a), 'X\nB\nC\nA');
+
+      const doc2b = assertTp1(
+        'moveNode vs remove moved node',
+        { children: [p('A'), p('B'), p('C')] },
+        [{ from: [0], kind: 'moveNode', to: [2] }],
+        [
+          {
+            index: 0,
+            insert: [],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [p('A')],
+          },
+        ]
+      );
+      assert.equal(textOf(doc2b), 'B\nC');
+
+      const doc2c = assertTp1(
+        'joinNodes vs insert middle sibling',
+        { children: [p('one'), p('two')] },
+        [
+          {
+            kind: 'joinNodes',
+            path: [1],
+            position: 1,
+            prevProps: { type: 'paragraph' },
+          },
+        ],
+        [
+          {
+            index: 1,
+            insert: [p('MID')],
+            kind: 'spliceChildren',
+            path: [],
+            removed: [],
+          },
+        ]
+      );
+      assert.equal(textOf(doc2c), 'onetwo\nMID');
+
+      const containerInit: DocumentValue = {
+        children: [
+          {
+            children: [p('c0'), p('c1')],
+            type: 'blockquote',
+          },
+        ],
+      };
+      assertTp1(
+        'splitNode vs container spliceChildren',
+        containerInit,
+        [
+          {
+            kind: 'splitNode',
+            path: [0],
+            position: 1,
+            props: { type: 'blockquote' },
+          },
+        ],
+        [
+          {
+            index: 0,
+            insert: [p('pre')],
+            kind: 'spliceChildren',
+            path: [0],
+            removed: [],
+          },
+        ]
+      );
+
+      // 2e: mutual moveNode cycles (2-container and 3-container, post-removal coordinates)
+      const cycleInit2: DocumentValue = {
+        children: [
+          { children: [p('a0')], type: 'blockquote' },
+          { children: [p('b0')], type: 'blockquote' },
+        ],
+      };
+      assertTp1(
+        'mutual moveNode 2-container cycle',
+        cycleInit2,
+        [{ from: [0], kind: 'moveNode', to: [0, 0] }],
+        [{ from: [1], kind: 'moveNode', to: [0, 0] }]
+      );
+
+      const cycleInit3: DocumentValue = {
+        children: [
+          { children: [p('a0')], type: 'blockquote' },
+          { children: [p('mid')], type: 'blockquote' },
+          { children: [p('c0')], type: 'blockquote' },
+        ],
+      };
+      assertTp1(
+        'mutual moveNode 3-container cycle',
+        cycleInit3,
+        [{ from: [0], kind: 'moveNode', to: [1, 0] }],
+        [{ from: [2], kind: 'moveNode', to: [0, 0] }]
+      );
+      assertTp1(
+        'nested non-cycle moveNode ([0]->[1,0] vs [1]->[0,0])',
+        cycleInit3,
+        [{ from: [0], kind: 'moveNode', to: [1, 0] }],
+        [{ from: [1], kind: 'moveNode', to: [0, 0] }]
+      );
+    },
+  ],
+  [
+    'Adversarial #4: selectiveUndoForActor succeeds cleanly after concurrent remote-before-ack',
+    () => {
+      const init: DocumentValue = { children: [p('Z')] };
+      const room = new SyncServerRoom(init);
+      const alice = makeClient(init, { actorId: 'alice' });
+      const bob = makeClient(init, { actorId: 'bob' });
+
+      alice.editor.tx((tx) => tx.insertText([0, 0], 0, 'A'));
+      bob.editor.tx((tx) => tx.insertText([0, 0], 0, 'BB'));
+
+      const envA = must(alice.sync.flushOutbound()[0], 'envA');
+      const envB = must(bob.sync.flushOutbound()[0], 'envB');
+
+      const commitB = room.admit(envB);
+      const commitA = room.admit(envA);
+      assert.ok(commitB.accepted && commitB.committed);
+      assert.ok(commitA.accepted && commitA.committed);
+
+      alice.sync.applyRemoteEnvelope(commitB.committed);
+      alice.sync.acknowledgeServerEnvelope(commitA.committed);
+      assert.equal(textOf(alice.editor.read.value()), 'BBAZ');
+
+      const undone = alice.sync.selectiveUndoForActor('alice');
+      assert.equal(undone, true);
+      assert.equal(textOf(alice.editor.read.value()), 'BBZ');
+    },
+  ],
 ];
 
 // Suite 2: migrationsV54SpacePaper
@@ -1538,6 +1754,7 @@ const migrationsTests: Array<readonly [string, () => void | Promise<void>]> = [
         res.applied,
         [54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65]
       );
+      assert.equal(res.output.schema?.kind, 'named');
       assert.equal(res.output.schema?.id, 'space');
       assert.equal(res.output.schema?.version, 65);
       const kids = res.output.document.children as Array<
@@ -1600,6 +1817,7 @@ const migrationsTests: Array<readonly [string, () => void | Promise<void>]> = [
         { migrations: paperMigrations, source: 'current' }
       );
       assert.deepEqual(rawRes.applied, []);
+      assert.equal(rawRes.output.schema?.kind, 'named');
       assert.equal(rawRes.output.schema?.id, 'paper');
       assert.equal(rawRes.output.schema?.version, 12);
       assert.equal(textOf(rawRes.output.document), 'Paper current');
@@ -1747,6 +1965,341 @@ const migrationsTests: Array<readonly [string, () => void | Promise<void>]> = [
       assert.equal(res.migrated, true);
       assert.equal(res.version, 2);
       assert.equal(textOf(res.output.document), 'v1\nv2');
+    },
+  ],
+  [
+    'Adversarial #5: migrateSyncLogV54ToVNext lowers ALL 14 real v4 ops faithfully including multi-leaf delete_text, set_props add/remove, inline insert_node, and rejects unknown ops',
+    () => {
+      const baseDoc: DocumentValue = {
+        children: [
+          {
+            children: [{ text: 'Hello ' }, { bold: true, text: 'World' }],
+            id: 'p1',
+            tags: ['a', 'b'],
+            type: 'paragraph',
+          },
+          {
+            children: [{ text: 'Second block' }],
+            id: 'p2',
+            type: 'paragraph',
+          },
+          {
+            children: [{ text: 'Third block' }],
+            id: 'p3',
+            type: 'paragraph',
+          },
+        ],
+      };
+
+      const v4Steps: V4Step[] = [
+        { length: 4, offset: 4, op: 'delete_text', target: 'p1' },
+        { offset: 4, op: 'insert_text', target: 'p1', text: 'o ' },
+        {
+          marks: { italic: true },
+          offset: 0,
+          op: 'insert_text',
+          target: 'p2',
+          text: '>>',
+        },
+        {
+          length: 4,
+          offset: 0,
+          op: 'format_text',
+          set: { underline: true },
+          target: 'p1',
+        },
+        {
+          add: { tags: ['c'] },
+          id: 'p1',
+          op: 'set_props',
+          remove: { tags: ['a'] },
+          set: { align: 'right' },
+        },
+        {
+          node: {
+            children: [{ text: '@alice' }],
+            id: 'm1',
+            type: 'mention',
+          },
+          op: 'insert_node',
+          to: { id: 'p2', offset: 2 },
+        },
+        {
+          length: 6,
+          node: {
+            children: [],
+            id: 'lnk1',
+            type: 'link',
+            url: 'https://platejs.org',
+          },
+          offset: 3,
+          op: 'wrap_inline',
+          target: 'p2',
+        },
+        { id: 'lnk1', op: 'unwrap_inline', parent: 'p2' },
+        { at: 5, id: 'p3', newId: 'p3b', op: 'split_node' },
+        { op: 'join_nodes', source: 'p3b', target: 'p3' },
+        { id: 'p3', op: 'move_node', to: { index: 0, root: 'main' } },
+        {
+          node: { children: [{ text: 'Temp' }], id: 'tmp1', type: 'paragraph' },
+          op: 'insert_node',
+          to: { index: 3, root: 'main' },
+        },
+        { id: 'tmp1', op: 'remove_node' },
+        { op: 'create_root', root: 'footnotes' },
+        { op: 'delete_root', root: 'footnotes' },
+        {
+          action: 'put',
+          id: 'c1',
+          op: 'patch_record',
+          record: { body: 'ok' },
+          recordSet: 'comments',
+          writeId: 'w1',
+        },
+      ];
+
+      const expected = applyV4StepsToDocument(baseDoc, v4Steps);
+      const lowered = migrateSyncLogV54ToVNext(v4Steps, baseDoc);
+      const actual = applyStepsToValue(baseDoc, lowered);
+
+      assert.deepEqual(actual, expected);
+      assert.equal(textOf({ children: [actual.children[1]] }), 'Hello rld');
+
+      assert.throws(() =>
+        migrateSyncLogV54ToVNext([{ op: 'bogus_v4_op' }], baseDoc)
+      );
+    },
+  ],
+  [
+    'Adversarial #6: v4-replay plain insert_text uses {} marks, rejects unsafe mark keys, and enforces reserved recordSet guards',
+    () => {
+      const boldDoc: DocumentValue = {
+        children: [
+          { children: [{ bold: true, text: 'Hi' }], id: 'p1', type: 'p' },
+        ],
+      };
+      const out = applyV4StepsToDocument(boldDoc, [
+        { offset: 2, op: 'insert_text', target: 'p1', text: '!' },
+      ]);
+      const p1 = out.children[0] as {
+        children: Array<Record<string, unknown>>;
+      };
+      assert.deepEqual(p1.children, [
+        { bold: true, text: 'Hi' },
+        { text: '!' },
+      ]);
+
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            marks: { text: 'hack' },
+            offset: 2,
+            op: 'insert_text',
+            target: 'p1',
+            text: 'x',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            marks: JSON.parse('{"__proto__":true}'),
+            offset: 2,
+            op: 'insert_text',
+            target: 'p1',
+            text: 'x',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'put',
+            id: 'r1',
+            op: 'patch_record',
+            record: { a: 1 },
+            recordSet: 'record-meta',
+            writeId: 'w1',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'put',
+            id: 'r1',
+            op: 'patch_record',
+            record: { a: 1 },
+            recordSet: 'authored-alice',
+            writeId: 'w1',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'patch',
+            delta: { set: { value: 1 } },
+            id: 'r1',
+            op: 'patch_record',
+            recordSet: 'shared-state',
+            writeId: 'w1',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'put',
+            id: 'r1',
+            op: 'patch_record',
+            record: { extra: 1, value: 2 },
+            recordSet: 'shared-state',
+            writeId: 'w1',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'put',
+            id: 'r1',
+            op: 'patch_record',
+            record: { a: 1 },
+            recordSet: 'comments',
+            writeId: 'bad\u0000id',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'patch',
+            delta: { increment: { count: 0 } },
+            id: 'r1',
+            op: 'patch_record',
+            recordSet: 'comments',
+            writeId: 'w1',
+          },
+        ])
+      );
+      assert.throws(() =>
+        applyV4StepsToDocument(boldDoc, [
+          {
+            action: 'patch',
+            delta: { set: { x: 1 }, unset: ['x'] },
+            id: 'r1',
+            op: 'patch_record',
+            recordSet: 'comments',
+            writeId: 'w1',
+          },
+        ])
+      );
+    },
+  ],
+  [
+    'Adversarial #7: Space/Paper loader compatibility (schema.kind="named", plugins/version check, extractLegacyCommentRanges, mention/codeBlock/footnoteReference/roots)',
+    () => {
+      assert.throws(
+        () =>
+          defineDocumentMigrations({
+            schema: { id: 'space', version: 60 },
+            steps: { 54: migrateV54, 55: ({ document }) => ({ document }) },
+          }),
+        /version/i
+      );
+
+      const CodeBlockPlugin = definePlugin({ key: 'codeBlock' });
+      const plan = defineDocumentMigrations({
+        plugins: [ParagraphPlugin, CodeBlockPlugin],
+        schema: { id: 'space', version: 55 },
+        steps: {
+          54: migrateV54,
+          55: ({ document }) => ({ document }),
+        },
+      });
+
+      const spaceDoc = {
+        document: {
+          children: [
+            {
+              children: [
+                { text: 'Hi ' },
+                {
+                  children: [{ text: '' }],
+                  key: 'user:42',
+                  type: 'mention',
+                  value: 'Alice',
+                },
+                {
+                  comment: true,
+                  comment_c1: true,
+                  text: ' commented text',
+                },
+              ],
+              id: 'b1',
+              type: 'p',
+            },
+            {
+              children: [{ text: 'const x = 1;' }],
+              id: 'cb1',
+              type: 'code_block',
+            },
+          ],
+          roots: {
+            footnotes: [
+              {
+                children: [
+                  {
+                    children: [{ text: '1' }],
+                    type: 'footnoteReference',
+                  },
+                ],
+                id: 'fn1',
+                type: 'p',
+              },
+            ],
+          },
+        },
+        schema: { id: 'space', version: 53 },
+      };
+
+      const res = migrateDocument(spaceDoc, { migrations: plan });
+      assert.equal(res.output.schema?.kind, 'named');
+      assert.equal(res.output.schema?.id, 'space');
+      assert.equal(res.output.schema?.version, 55);
+
+      const kids = res.output.document.children as Array<
+        Record<string, unknown>
+      >;
+      assert.equal(kids[0].type, 'paragraph');
+      const p1Children = kids[0].children as Array<Record<string, unknown>>;
+      assert.equal(p1Children[1].type, 'mention');
+      assert.equal(p1Children[1].label, 'Alice');
+      assert.equal(p1Children[1].ref, 'user:42');
+      assert.equal(p1Children[1].value, undefined);
+      assert.equal(p1Children[1].key, undefined);
+      assert.equal(kids[1].type, 'codeBlock');
+
+      const fnRoot = res.output.document.roots?.footnotes as Array<
+        Record<string, unknown>
+      >;
+      assert.equal(fnRoot[0].type, 'paragraph');
+
+      const extracted = extractLegacyCommentRanges(
+        res.output.document.children
+      );
+      assert.ok(extracted.ranges.c1);
+      assert.deepEqual(extracted.ranges.c1.anchor, { offset: 0, path: [0, 2] });
+      assert.deepEqual(extracted.ranges.c1.focus, { offset: 15, path: [0, 2] });
+      assert.equal(extracted.report.length, 0);
+      const cleanLeaves = (
+        extracted.document[0] as {
+          children: Array<Record<string, unknown>>;
+        }
+      ).children;
+      assert.equal(cleanLeaves[2].comment, undefined);
+      assert.equal(cleanLeaves[2].comment_c1, undefined);
     },
   ],
 ];
@@ -2174,6 +2727,50 @@ const durableStorageTests: Array<
       assert.equal(got2.length, 1);
       c1.close();
       c2.close();
+    },
+  ],
+  [
+    'Adversarial #3: SyncServerRoom crash/hibernation recovery preserves actorBridges for pipelined offline queues',
+    () => {
+      const init: DocumentValue = { children: [p('')] };
+      const room1 = new SyncServerRoom(init);
+      const alice = makeClient(init, { actorId: 'alice' });
+      const bob = makeClient(init, { actorId: 'bob' });
+
+      alice.editor.tx((tx) => tx.insertText([0, 0], 0, 'AAA'));
+      alice.editor.tx((tx) => tx.insertText([0, 0], 3, 'BBB'));
+      const [eA1, eA2] = alice.sync.flushOutbound();
+      assert.ok(eA1 && eA2);
+
+      bob.editor.tx((tx) => tx.insertText([0, 0], 0, 'X'));
+      const eB1 = must(bob.sync.flushOutbound()[0], 'eB1');
+
+      const cB1 = room1.admit(eB1);
+      const cA1 = room1.admit(eA1);
+      assert.ok(cB1.accepted && cB1.revision === 1);
+      assert.ok(cA1.accepted && cA1.revision === 2);
+
+      const persisted = room1.getSnapshot();
+      const persistedLog = room1.getEnvelopesSince(0);
+      const room2 = new SyncServerRoom(persisted.value, {
+        initialLog: persistedLog,
+        initialRevision: persisted.revision,
+      });
+
+      const cA2 = room2.admit(eA2);
+      assert.ok(
+        cA2.accepted && cA2.committed && cA2.revision === 3,
+        `Restarted room failed to admit pipelined eA2: ${cA2.reason}`
+      );
+
+      for (const env of room2.getEnvelopesSince(0)) {
+        alice.sync.applyRemoteEnvelope(env);
+        bob.sync.applyRemoteEnvelope(env);
+      }
+      const finalSnap = room2.getSnapshot().value;
+      assert.equal(textOf(finalSnap), 'XAAABBB');
+      assert.deepEqual(alice.editor.read.value(), finalSnap);
+      assert.deepEqual(bob.editor.read.value(), finalSnap);
     },
   ],
 ];
@@ -3051,6 +3648,863 @@ const causalE2eeTests: Array<readonly [string, () => void | Promise<void>]> = [
           );
         }
       }
+    },
+  ],
+  [
+    'Adversarial #8a: 4-device multi-epoch unwrap succeeds when a different admin signs ep1 over surviving internal node',
+    async () => {
+      const [devA, devB, devC, devD] = await Promise.all([
+        makeSimDevice('A'),
+        makeSimDevice('B'),
+        makeSimDevice('C'),
+        makeSimDevice('D'),
+      ]);
+      const members0: RatchetEpochMember[] = [
+        {
+          agreementPublicKey: devA.agreementPublicKey,
+          deviceId: 'A',
+          leafIndex: 0,
+          role: 'admin',
+          signingPublicKey: devA.signingPublicKey,
+        },
+        {
+          agreementPublicKey: devB.agreementPublicKey,
+          deviceId: 'B',
+          leafIndex: 1,
+          role: 'edit',
+          signingPublicKey: devB.signingPublicKey,
+        },
+        {
+          agreementPublicKey: devC.agreementPublicKey,
+          deviceId: 'C',
+          leafIndex: 2,
+          role: 'admin',
+          signingPublicKey: devC.signingPublicKey,
+        },
+        {
+          agreementPublicKey: devD.agreementPublicKey,
+          deviceId: 'D',
+          leafIndex: 3,
+          role: 'edit',
+          signingPublicKey: devD.signingPublicKey,
+        },
+      ];
+
+      const ep0 = await createSignedEpoch({
+        depth: 0,
+        members: members0,
+        ops: members0.map((m) => ({ kind: 'add', member: m })),
+        parentEpochIds: [],
+        parentTrees: [],
+        signer: devA,
+      });
+
+      const members1 = members0.filter((m) => m.deviceId !== 'D');
+      const ep1 = await createSignedEpoch({
+        depth: 1,
+        members: members1,
+        ops: [{ deviceId: 'D', kind: 'revoke' }],
+        parentEpochIds: [ep0.epoch.epochId],
+        parentTrees: [ep0.tree],
+        revokedDeviceIds: ['D'],
+        signer: devC,
+      });
+
+      const expectedFp1 = await epochKeyFingerprint(ep1.epochKey);
+      const epochsById = new Map<string, RatchetEpochLike>([
+        [ep0.epoch.epochId, ep0.epoch],
+        [ep1.epoch.epochId, ep1.epoch],
+      ]);
+      const treesByEpochId = new Map<string, ReconstructedRatchetTree>([
+        [ep0.epoch.epochId, ep0.tree],
+        [ep1.epoch.epochId, ep1.tree],
+      ]);
+
+      for (const dev of [devA, devB, devC]) {
+        const secrets = new Map<string, Uint8Array>();
+        await unwrapRatchetEpochKey({
+          agreementPrivateKey: dev.agreementKeyPair.privateKey,
+          deviceId: dev.deviceId,
+          epoch: ep0.epoch,
+          outNodeSecrets: secrets,
+          tree: ep0.tree,
+        });
+        const k1 = await unwrapRatchetEpochKey({
+          agreementPrivateKey: dev.agreementKeyPair.privateKey,
+          deviceId: dev.deviceId,
+          epoch: ep1.epoch,
+          outNodeSecrets: secrets,
+          priorNodeSecrets: secrets,
+          tree: ep1.tree,
+        });
+        assert.equal(
+          await epochKeyFingerprint(k1),
+          expectedFp1,
+          `Stateful multi-epoch unwrap mismatch for ${dev.deviceId}`
+        );
+
+        const k1Stateless = await unwrapRatchetEpochKey({
+          agreementPrivateKey: dev.agreementKeyPair.privateKey,
+          deviceId: dev.deviceId,
+          epoch: ep1.epoch,
+          epochsById,
+          tree: ep1.tree,
+          treesByEpochId,
+        });
+        assert.equal(
+          await epochKeyFingerprint(k1Stateless),
+          expectedFp1,
+          `Stateless multi-epoch unwrap mismatch for ${dev.deviceId}`
+        );
+      }
+
+      await assert.rejects(() =>
+        unwrapRatchetEpochKey({
+          agreementPrivateKey: devD.agreementKeyPair.privateKey,
+          deviceId: 'D',
+          epoch: ep1.epoch,
+          epochsById,
+          tree: ep1.tree,
+          treesByEpochId,
+        })
+      );
+    },
+  ],
+  [
+    'Adversarial #8b: 64-device warm Merkle digest gate (<=30) + 500-device churn+merge O(log N) work-count gate (<=48 wraps)',
+    async () => {
+      const measureDigestsAndEncrypts = async <T>(
+        fn: () => Promise<T>
+      ): Promise<{
+        readonly digests: number;
+        readonly encrypts: number;
+        readonly result: T;
+      }> => {
+        const { subtle } = crypto;
+        const origDigest = subtle.digest.bind(subtle);
+        const origEncrypt = subtle.encrypt.bind(subtle);
+        let digests = 0;
+        let encrypts = 0;
+        subtle.digest = (...args: Parameters<SubtleCrypto['digest']>) => {
+          digests += 1;
+          return origDigest(...args);
+        };
+        subtle.encrypt = (...args: Parameters<SubtleCrypto['encrypt']>) => {
+          encrypts += 1;
+          return origEncrypt(...args);
+        };
+        try {
+          const result = await fn();
+          return { digests, encrypts, result };
+        } finally {
+          subtle.digest = origDigest;
+          subtle.encrypt = origEncrypt;
+        }
+      };
+
+      const makeDevicePool = async (n: number): Promise<SimDevice[]> => {
+        const out: SimDevice[] = [];
+        for (let i = 0; i < n; i += 1) {
+          out.push(await makeSimDevice(`dev-${String(i).padStart(4, '0')}`));
+        }
+        return out;
+      };
+
+      {
+        const devs64 = await makeDevicePool(64);
+        const members64: RatchetEpochMember[] = devs64.map((d, i) => ({
+          agreementPublicKey: d.agreementPublicKey,
+          deviceId: d.deviceId,
+          leafIndex: i,
+          role: i < 2 ? 'admin' : 'edit',
+          signingPublicKey: d.signingPublicKey,
+        }));
+        const hashCache = new Map<string, string>();
+        const built0 = await buildRatchetTreeUpdate({
+          depth: 0,
+          docId: 'doc-64',
+          epochId: 'ep0-64',
+          hashCache,
+          members: members64,
+          parentEpochIds: [],
+          parentTrees: [],
+          revokedOrExcludedDeviceIds: [],
+          signerDeviceId: devs64[0].deviceId,
+          spaceId: 'space-64',
+        });
+        const ep0: RatchetEpochLike = {
+          depth: 0,
+          docId: 'doc-64',
+          epochId: 'ep0-64',
+          membersHash: await computeMembersHash(members64),
+          ops: [],
+          parentEpochIds: [],
+          revokedDeviceIds: [],
+          signerDeviceId: devs64[0].deviceId,
+          spaceId: 'space-64',
+          tree: built0.update,
+        };
+        const v0 = await verifyAndApplyRatchetTreeUpdate({
+          epoch: ep0,
+          hashCache,
+          members: members64,
+          parentTrees: [],
+          revokedOrExcludedDeviceIds: [],
+        });
+        assert.equal(v0.ok, true);
+        if (!v0.ok) throw new Error(v0.message);
+
+        const membersNext = members64.filter((m) => m.leafIndex !== 63);
+        await buildRatchetTreeUpdate({
+          depth: 1,
+          docId: 'doc-64',
+          epochId: 'ep1-64',
+          hashCache,
+          members: membersNext,
+          parentEpochIds: ['ep0-64'],
+          parentTrees: [v0.tree],
+          revokedOrExcludedDeviceIds: [devs64[63].deviceId],
+          signerDeviceId: devs64[1].deviceId,
+          spaceId: 'space-64',
+        });
+        const membersNext2 = membersNext.filter((m) => m.leafIndex !== 62);
+        const { digests: warmDigests2 } = await measureDigestsAndEncrypts(() =>
+          buildRatchetTreeUpdate({
+            depth: 2,
+            docId: 'doc-64',
+            epochId: 'ep2-64',
+            hashCache,
+            members: membersNext2,
+            parentEpochIds: ['ep0-64'],
+            parentTrees: [v0.tree],
+            revokedOrExcludedDeviceIds: [
+              devs64[63].deviceId,
+              devs64[62].deviceId,
+            ],
+            signerDeviceId: devs64[1].deviceId,
+            spaceId: 'space-64',
+          })
+        );
+        assert.ok(
+          warmDigests2 <= 30,
+          `Warm 64-device update exploded to ${warmDigests2} SHA-256 digests (expected <= 30)`
+        );
+      }
+
+      const N = 500;
+      const pool = await makeDevicePool(N + 2);
+      const initialMembers: RatchetEpochMember[] = pool
+        .slice(0, N)
+        .map((d, i) => ({
+          agreementPublicKey: d.agreementPublicKey,
+          deviceId: d.deviceId,
+          leafIndex: i,
+          role: i < 2 ? 'admin' : 'edit',
+          signingPublicKey: d.signingPublicKey,
+        }));
+      const byId = new Map(pool.map((d) => [d.deviceId, d]));
+      const hashCache500 = new Map<string, string>();
+      const epochsById = new Map<string, RatchetEpochLike>();
+      const treesByEpochId = new Map<string, ReconstructedRatchetTree>();
+
+      const buildAndVerify = async (opts: {
+        readonly depth: number;
+        readonly id: string;
+        readonly members: readonly RatchetEpochMember[];
+        readonly parentEpochIds: readonly string[];
+        readonly parentTrees: readonly ReconstructedRatchetTree[];
+        readonly revoked: readonly string[];
+        readonly signerId: string;
+      }) => {
+        const built = await buildRatchetTreeUpdate({
+          depth: opts.depth,
+          docId: 'doc-500',
+          epochId: opts.id,
+          hashCache: hashCache500,
+          members: opts.members,
+          parentEpochIds: opts.parentEpochIds,
+          parentTrees: opts.parentTrees,
+          revokedOrExcludedDeviceIds: opts.revoked,
+          signerDeviceId: opts.signerId,
+          spaceId: 'space-500',
+        });
+        const epoch: RatchetEpochLike = {
+          depth: opts.depth,
+          docId: 'doc-500',
+          epochId: opts.id,
+          membersHash: await computeMembersHash(opts.members),
+          ops: [],
+          parentEpochIds: opts.parentEpochIds,
+          revokedDeviceIds: opts.revoked,
+          signerDeviceId: opts.signerId,
+          spaceId: 'space-500',
+          tree: built.update,
+        };
+        const v = await verifyAndApplyRatchetTreeUpdate({
+          epoch,
+          hashCache: hashCache500,
+          members: opts.members,
+          parentTrees: opts.parentTrees,
+          revokedOrExcludedDeviceIds: opts.revoked,
+        });
+        assert.equal(v.ok, true, v.ok ? '' : v.message);
+        if (!v.ok) throw new Error(v.message);
+        epochsById.set(opts.id, epoch);
+        treesByEpochId.set(opts.id, v.tree);
+        return { epoch, epochKey: built.epochKey, tree: v.tree };
+      };
+
+      const gen = await buildAndVerify({
+        depth: 0,
+        id: 'ep-gen-500',
+        members: initialMembers,
+        parentEpochIds: [],
+        parentTrees: [],
+        revoked: [],
+        signerId: pool[0].deviceId,
+      });
+
+      const victimA = initialMembers[10];
+      const addA = pool[N];
+      const membersA = [
+        ...initialMembers.filter((m) => m.leafIndex !== 10),
+        {
+          agreementPublicKey: addA.agreementPublicKey,
+          deviceId: addA.deviceId,
+          leafIndex: 10,
+          role: 'edit' as const,
+          signingPublicKey: addA.signingPublicKey,
+        },
+      ].sort((a, b) => a.leafIndex - b.leafIndex);
+
+      const brA = await buildAndVerify({
+        depth: 1,
+        id: 'ep-brA-500',
+        members: membersA,
+        parentEpochIds: [gen.epoch.epochId],
+        parentTrees: [gen.tree],
+        revoked: [victimA.deviceId],
+        signerId: pool[0].deviceId,
+      });
+
+      const victimB = initialMembers[400];
+      const addB = pool[N + 1];
+      const membersB = [
+        ...initialMembers.filter((m) => m.leafIndex !== 400),
+        {
+          agreementPublicKey: addB.agreementPublicKey,
+          deviceId: addB.deviceId,
+          leafIndex: 400,
+          role: 'edit' as const,
+          signingPublicKey: addB.signingPublicKey,
+        },
+      ].sort((a, b) => a.leafIndex - b.leafIndex);
+
+      const brB = await buildAndVerify({
+        depth: 1,
+        id: 'ep-brB-500',
+        members: membersB,
+        parentEpochIds: [gen.epoch.epochId],
+        parentTrees: [gen.tree],
+        revoked: [victimB.deviceId],
+        signerId: pool[1].deviceId,
+      });
+
+      const mergedMembers = [
+        ...initialMembers.filter(
+          (m) => m.leafIndex !== 10 && m.leafIndex !== 400
+        ),
+        {
+          agreementPublicKey: addA.agreementPublicKey,
+          deviceId: addA.deviceId,
+          leafIndex: 10,
+          role: 'edit' as const,
+          signingPublicKey: addA.signingPublicKey,
+        },
+        {
+          agreementPublicKey: addB.agreementPublicKey,
+          deviceId: addB.deviceId,
+          leafIndex: 400,
+          role: 'edit' as const,
+          signingPublicKey: addB.signingPublicKey,
+        },
+      ].sort((a, b) => a.leafIndex - b.leafIndex);
+
+      const {
+        digests: mergeDigests,
+        encrypts: mergeEncrypts,
+        result: mergeBuilt,
+      } = await measureDigestsAndEncrypts(() =>
+        buildRatchetTreeUpdate({
+          depth: 2,
+          docId: 'doc-500',
+          epochId: 'ep-merge-500',
+          hashCache: hashCache500,
+          members: mergedMembers,
+          parentEpochIds: [brA.epoch.epochId, brB.epoch.epochId],
+          parentTrees: [brA.tree, brB.tree],
+          revokedOrExcludedDeviceIds: [victimA.deviceId, victimB.deviceId],
+          signerDeviceId: pool[0].deviceId,
+          spaceId: 'space-500',
+        })
+      );
+
+      const treeHeight = Math.log2(mergeBuilt.update.capacity);
+      const mergeWraps = mergeBuilt.update.path.reduce(
+        (sum, entry) => sum + entry.ciphertexts.length,
+        0
+      );
+      assert.ok(
+        mergeWraps <= 48,
+        `500-device 2-admin merge exploded to ${mergeWraps} wraps (expected O(log N) <= 48)`
+      );
+      assert.equal(mergeEncrypts, mergeWraps);
+      assert.ok(
+        mergeBuilt.update.path.length <= 3 * treeHeight,
+        `500-device merge path length ${mergeBuilt.update.path.length} exceeded ${3 * treeHeight}`
+      );
+      assert.ok(
+        mergeDigests <= 5 * treeHeight + 10,
+        `500-device merge SHA-256 digests ${mergeDigests} exceeded O(log N) bound (${5 * treeHeight + 10})`
+      );
+
+      const mergeEpoch: RatchetEpochLike = {
+        depth: 2,
+        docId: 'doc-500',
+        epochId: 'ep-merge-500',
+        membersHash: await computeMembersHash(mergedMembers),
+        ops: [],
+        parentEpochIds: [brA.epoch.epochId, brB.epoch.epochId],
+        revokedDeviceIds: [victimA.deviceId, victimB.deviceId],
+        signerDeviceId: pool[0].deviceId,
+        spaceId: 'space-500',
+        tree: mergeBuilt.update,
+      };
+      const vMerge = await verifyAndApplyRatchetTreeUpdate({
+        epoch: mergeEpoch,
+        hashCache: hashCache500,
+        members: mergedMembers,
+        parentTrees: [brA.tree, brB.tree],
+        revokedOrExcludedDeviceIds: [victimA.deviceId, victimB.deviceId],
+      });
+      assert.equal(vMerge.ok, true, vMerge.ok ? '' : vMerge.message);
+      if (!vMerge.ok) throw new Error(vMerge.message);
+      epochsById.set(mergeEpoch.epochId, mergeEpoch);
+      treesByEpochId.set(mergeEpoch.epochId, vMerge.tree);
+
+      const expectedMergedFp = await epochKeyFingerprint(mergeBuilt.epochKey);
+      const sampleIds = [
+        pool[0].deviceId,
+        pool[1].deviceId,
+        addA.deviceId,
+        addB.deviceId,
+        pool[250].deviceId,
+        pool[N - 1].deviceId,
+      ];
+      for (const id of sampleIds) {
+        const dev = must(byId.get(id), `sample device ${id}`);
+        const k = await unwrapRatchetEpochKey({
+          agreementPrivateKey: dev.agreementKeyPair.privateKey,
+          deviceId: id,
+          epoch: mergeEpoch,
+          epochsById,
+          tree: vMerge.tree,
+          treesByEpochId,
+        });
+        assert.equal(await epochKeyFingerprint(k), expectedMergedFp);
+      }
+      await assert.rejects(() =>
+        unwrapRatchetEpochKey({
+          agreementPrivateKey: must(byId.get(victimA.deviceId), 'victimA')
+            .agreementKeyPair.privateKey,
+          deviceId: victimA.deviceId,
+          epoch: mergeEpoch,
+          epochsById,
+          tree: vMerge.tree,
+          treesByEpochId,
+        })
+      );
+    },
+  ],
+  [
+    'Adversarial #9a: concurrent set-role admin downgrade excludes compromised founder branch and attacker',
+    async () => {
+      const [founder, junior, attacker] = await Promise.all([
+        makeSimDevice('founder'),
+        makeSimDevice('junior'),
+        makeSimDevice('attacker'),
+      ]);
+      const epochs = new Map<string, RatchetEpochLike>();
+      epochs.set(
+        'g0',
+        makeMockDagEpoch({
+          depth: 0,
+          id: 'g0',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: founder.agreementPublicKey,
+                deviceId: 'founder',
+                role: 'admin',
+                signingPublicKey: founder.signingPublicKey,
+              },
+            },
+          ],
+          parents: [],
+          signer: 'founder',
+        })
+      );
+      epochs.set(
+        'e1',
+        makeMockDagEpoch({
+          depth: 1,
+          id: 'e1',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: junior.agreementPublicKey,
+                deviceId: 'junior',
+                role: 'admin',
+                signingPublicKey: junior.signingPublicKey,
+              },
+            },
+          ],
+          parents: ['g0'],
+          signer: 'founder',
+        })
+      );
+      epochs.set(
+        'e-downgrade',
+        makeMockDagEpoch({
+          depth: 2,
+          id: 'e-downgrade',
+          ops: [{ deviceId: 'founder', kind: 'set-role', role: 'read' }],
+          parents: ['e1'],
+          signer: 'junior',
+        })
+      );
+      epochs.set(
+        'e-compromised',
+        makeMockDagEpoch({
+          depth: 2,
+          id: 'e-compromised',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: attacker.agreementPublicKey,
+                deviceId: 'attacker',
+                role: 'admin',
+                signingPublicKey: attacker.signingPublicKey,
+              },
+            },
+          ],
+          parents: ['e1'],
+          signer: 'founder',
+        })
+      );
+
+      const res = resolveCausalAuthorityDag({
+        epochsById: epochs,
+        tipEpochIds: ['e-downgrade', 'e-compromised'],
+      });
+      const ids = res.members.map((m) => m.deviceId);
+      assert.equal(ids.includes('attacker'), false);
+      assert.equal(res.excludedEpochIds.has('e-compromised'), true);
+      const founderMember = res.members.find((m) => m.deviceId === 'founder');
+      assert.equal(founderMember?.role, 'read');
+    },
+  ],
+  [
+    'Adversarial #9b: sequential causal revoke -> re-add -> revoke resolves cleanly to [B]',
+    async () => {
+      const [devA, devB] = await Promise.all([
+        makeSimDevice('A'),
+        makeSimDevice('B'),
+      ]);
+      const epochs = new Map<string, RatchetEpochLike>();
+      epochs.set(
+        'g0',
+        makeMockDagEpoch({
+          depth: 0,
+          id: 'g0',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: devA.agreementPublicKey,
+                deviceId: 'A',
+                role: 'admin',
+                signingPublicKey: devA.signingPublicKey,
+              },
+            },
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: devB.agreementPublicKey,
+                deviceId: 'B',
+                role: 'admin',
+                signingPublicKey: devB.signingPublicKey,
+              },
+            },
+          ],
+          parents: [],
+          signer: 'A',
+        })
+      );
+      epochs.set(
+        'e1-rev-b',
+        makeMockDagEpoch({
+          depth: 1,
+          id: 'e1-rev-b',
+          ops: [{ deviceId: 'B', kind: 'revoke' }],
+          parents: ['g0'],
+          signer: 'A',
+        })
+      );
+      epochs.set(
+        'e2-readd-b',
+        makeMockDagEpoch({
+          depth: 2,
+          id: 'e2-readd-b',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: devB.agreementPublicKey,
+                deviceId: 'B',
+                role: 'admin',
+                signingPublicKey: devB.signingPublicKey,
+              },
+            },
+          ],
+          parents: ['e1-rev-b'],
+          signer: 'A',
+        })
+      );
+      epochs.set(
+        'e3-rev-a',
+        makeMockDagEpoch({
+          depth: 3,
+          id: 'e3-rev-a',
+          ops: [{ deviceId: 'A', kind: 'revoke' }],
+          parents: ['e2-readd-b'],
+          signer: 'B',
+        })
+      );
+
+      const res = resolveCausalAuthorityDag({
+        epochsById: epochs,
+        tipEpochIds: ['e3-rev-a'],
+      });
+      assert.deepEqual(
+        res.members.map((m) => m.deviceId),
+        ['B']
+      );
+      assert.deepEqual(res.revokedDeviceIds, ['A']);
+    },
+  ],
+  [
+    'Adversarial #9c: ungrindable SHA-256 seniority tiebreak and non-inheritance of pre-revocation founder seniority',
+    async () => {
+      const [founder, junior, aLow, aHigh] = await Promise.all([
+        makeSimDevice('founder'),
+        makeSimDevice('junior'),
+        makeSimDevice('0000-grind'),
+        makeSimDevice('zzzz-peer'),
+      ]);
+
+      const epochs1 = new Map<string, RatchetEpochLike>();
+      epochs1.set(
+        'g0',
+        makeMockDagEpoch({
+          depth: 0,
+          id: 'g0',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: founder.agreementPublicKey,
+                deviceId: 'founder',
+                role: 'admin',
+                signingPublicKey: founder.signingPublicKey,
+              },
+            },
+          ],
+          parents: [],
+          signer: 'founder',
+        })
+      );
+      epochs1.set(
+        'e1',
+        makeMockDagEpoch({
+          depth: 1,
+          id: 'e1',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: junior.agreementPublicKey,
+                deviceId: 'junior',
+                role: 'admin',
+                signingPublicKey: junior.signingPublicKey,
+              },
+            },
+          ],
+          parents: ['g0'],
+          signer: 'founder',
+        })
+      );
+      epochs1.set(
+        'e2-rev-founder',
+        makeMockDagEpoch({
+          depth: 2,
+          id: 'e2-rev-founder',
+          ops: [{ deviceId: 'founder', kind: 'revoke' }],
+          parents: ['e1'],
+          signer: 'junior',
+        })
+      );
+      epochs1.set(
+        'e3-readd-founder',
+        makeMockDagEpoch({
+          depth: 3,
+          id: 'e3-readd-founder',
+          ops: [
+            {
+              kind: 'add',
+              member: {
+                agreementPublicKey: founder.agreementPublicKey,
+                deviceId: 'founder',
+                role: 'admin',
+                signingPublicKey: founder.signingPublicKey,
+              },
+            },
+          ],
+          parents: ['e2-rev-founder'],
+          signer: 'junior',
+        })
+      );
+      epochs1.set(
+        'e4-f-rev-j',
+        makeMockDagEpoch({
+          depth: 4,
+          id: 'e4-f-rev-j',
+          ops: [{ deviceId: 'junior', kind: 'revoke' }],
+          parents: ['e3-readd-founder'],
+          signer: 'founder',
+        })
+      );
+      epochs1.set(
+        'e4-j-rev-f',
+        makeMockDagEpoch({
+          depth: 4,
+          id: 'e4-j-rev-f',
+          ops: [{ deviceId: 'founder', kind: 'revoke' }],
+          parents: ['e3-readd-founder'],
+          signer: 'junior',
+        })
+      );
+
+      const res1 = resolveCausalAuthorityDag({
+        epochsById: epochs1,
+        tipEpochIds: ['e4-f-rev-j', 'e4-j-rev-f'],
+      });
+      assert.deepEqual(
+        res1.members.map((m) => m.deviceId),
+        ['junior']
+      );
+
+      const winners = new Set<string>();
+      for (let i = 0; i < 20; i += 1) {
+        const gid = `gen-${i}`;
+        const ep = new Map<string, RatchetEpochLike>();
+        ep.set(
+          gid,
+          makeMockDagEpoch({
+            depth: 0,
+            id: gid,
+            ops: [
+              {
+                kind: 'add',
+                member: {
+                  agreementPublicKey: founder.agreementPublicKey,
+                  deviceId: 'founder',
+                  role: 'admin',
+                  signingPublicKey: founder.signingPublicKey,
+                },
+              },
+            ],
+            parents: [],
+            signer: 'founder',
+          })
+        );
+        ep.set(
+          'grant',
+          makeMockDagEpoch({
+            depth: 1,
+            id: 'grant',
+            ops: [
+              {
+                kind: 'add',
+                member: {
+                  agreementPublicKey: aLow.agreementPublicKey,
+                  deviceId: '0000-grind',
+                  role: 'admin',
+                  signingPublicKey: aLow.signingPublicKey,
+                },
+              },
+              {
+                kind: 'add',
+                member: {
+                  agreementPublicKey: aHigh.agreementPublicKey,
+                  deviceId: 'zzzz-peer',
+                  role: 'admin',
+                  signingPublicKey: aHigh.signingPublicKey,
+                },
+              },
+            ],
+            parents: [gid],
+            signer: 'founder',
+          })
+        );
+        ep.set(
+          'rev-high',
+          makeMockDagEpoch({
+            depth: 2,
+            id: 'rev-high',
+            ops: [{ deviceId: 'zzzz-peer', kind: 'revoke' }],
+            parents: ['grant'],
+            signer: '0000-grind',
+          })
+        );
+        ep.set(
+          'rev-low',
+          makeMockDagEpoch({
+            depth: 2,
+            id: 'rev-low',
+            ops: [{ deviceId: '0000-grind', kind: 'revoke' }],
+            parents: ['grant'],
+            signer: 'zzzz-peer',
+          })
+        );
+        const r = resolveCausalAuthorityDag({
+          epochsById: ep,
+          tipEpochIds: ['rev-high', 'rev-low'],
+        });
+        const survived = r.members
+          .map((m) => m.deviceId)
+          .filter((id) => id !== 'founder');
+        assert.equal(survived.length, 1);
+        winners.add(survived[0]);
+      }
+      assert.equal(
+        winners.size,
+        2,
+        `Ungrindable SHA-256 tiebreak should pick both peers across 20 genesis IDs, got ${[...winners].join(',')}`
+      );
     },
   ],
 ];

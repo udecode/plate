@@ -48,8 +48,15 @@ export interface SyncOptions {
   readonly readOnly?: boolean;
 }
 
+interface BufferedServerEnvelope {
+  readonly cipher?: E2EECipher;
+  readonly envelope: WireEnvelopeV4;
+  readonly isAck: boolean;
+}
+
 export interface SyncState {
   readonly actorId: string;
+  readonly bufferedEnvelopes: Map<number, BufferedServerEnvelope>;
   readonly committedLog: WireEnvelopeV4[];
   nextClientSeq: number;
   readonly pendingOutbound: WireEnvelopeV4[];
@@ -114,6 +121,7 @@ export function createSyncCapability(
       }
       const state: SyncState = {
         actorId,
+        bufferedEnvelopes: new Map(),
         committedLog,
         nextClientSeq: restored?.nextClientSeq ?? 1,
         pendingOutbound,
@@ -129,7 +137,7 @@ export function createSyncCapability(
         readonly seq: number;
       } | null = null;
 
-      const acknowledgeServerEnvelope = (env: WireEnvelopeV4): void => {
+      const processAckNow = (env: WireEnvelopeV4): void => {
         const key = envelopeDedupKey(env);
         state.revision = Math.max(
           state.revision,
@@ -141,7 +149,6 @@ export function createSyncCapability(
         );
         if (idx !== -1) {
           state.pendingOutbound.splice(idx, 1);
-          // Remaining local edits built on top of this acked edit now target the acknowledged revision.
           for (let i = 0; i < state.pendingOutbound.length; i += 1) {
             const pending = state.pendingOutbound[i];
             if (pending.baseRevision < state.revision) {
@@ -152,14 +159,127 @@ export function createSyncCapability(
             }
           }
         }
-        const logIdx = state.committedLog.findIndex(
+        // Preserve local applied coordinate space in committedLog for selective undo;
+        // only record if not already present (never overwrite earlier local steps with server-rebased steps).
+        const alreadyLogged = state.committedLog.some(
           (e) => e.actorId === env.actorId && e.clientSeq === env.clientSeq
         );
-        if (logIdx === -1) {
+        if (!alreadyLogged) {
           state.committedLog.push(cloneValue(env));
-        } else {
-          state.committedLog[logIdx] = cloneValue(env);
         }
+      };
+
+      const processRemoteNow = (
+        env: WireEnvelopeV4,
+        cipherOverride?: E2EECipher
+      ): Commit | null => {
+        const key = envelopeDedupKey(env);
+        if (state.seenKeys.has(key)) {
+          return null;
+        }
+        const ownPendingIdx = state.pendingOutbound.findIndex(
+          (p) => p.actorId === env.actorId && p.clientSeq === env.clientSeq
+        );
+        if (ownPendingIdx !== -1) {
+          processAckNow(env);
+          return null;
+        }
+
+        const activeCipher = cipherOverride ?? options.cipher;
+        const steps = unpackWireV4(env, activeCipher);
+
+        // Server-committed remote envelopes always precede unacked local pending envelopes
+        // in canonical admission order, so remote wins ties against local pending.
+        let curRemoteSteps: Step[] = steps.slice();
+        const rebasedPendingSteps: Step[][] = [];
+        for (const pending of state.pendingOutbound) {
+          const pendingSteps = unpackWireV4(pending, activeCipher);
+          const { aPrime, bPrime } = transformStepLists(
+            curRemoteSteps,
+            pendingSteps,
+            true
+          );
+          curRemoteSteps = aPrime;
+          rebasedPendingSteps.push(bPrime);
+        }
+
+        let commit: Commit | null = null;
+        if (curRemoteSteps.length > 0) {
+          applyingTrustedRemote = true;
+          try {
+            commit = host.applySteps(curRemoteSteps, {
+              origin: 'sync:remote',
+              save: false,
+              userId: env.actorId,
+            });
+          } finally {
+            applyingTrustedRemote = false;
+          }
+          if (!commit) return null;
+        }
+
+        state.revision = Math.max(
+          state.revision,
+          env.revision ?? state.revision + 1
+        );
+        state.seenKeys.add(key);
+
+        if (state.pendingOutbound.length > 0) {
+          const nextPending: WireEnvelopeV4[] = [];
+          for (let i = 0; i < state.pendingOutbound.length; i += 1) {
+            const p = state.pendingOutbound[i];
+            nextPending.push(
+              projectToWireV4(
+                rebasedPendingSteps[i],
+                p.actorId,
+                state.revision,
+                p.clientSeq,
+                activeCipher
+              )
+            );
+          }
+          state.pendingOutbound.splice(
+            0,
+            state.pendingOutbound.length,
+            ...nextPending
+          );
+        }
+
+        state.committedLog.push({ ...cloneValue(env), steps: curRemoteSteps });
+        return commit;
+      };
+
+      const drainBuffered = (): Commit | null => {
+        let lastCommit: Commit | null = null;
+        while (state.bufferedEnvelopes.has(state.revision + 1)) {
+          const nextRev = state.revision + 1;
+          const buffered = state.bufferedEnvelopes.get(nextRev);
+          state.bufferedEnvelopes.delete(nextRev);
+          if (!buffered) break;
+          if (buffered.isAck) {
+            processAckNow(buffered.envelope);
+          } else {
+            const c = processRemoteNow(buffered.envelope, buffered.cipher);
+            if (c) lastCommit = c;
+          }
+        }
+        return lastCommit;
+      };
+
+      const acknowledgeServerEnvelope = (env: WireEnvelopeV4): void => {
+        const key = envelopeDedupKey(env);
+        if (state.seenKeys.has(key)) return;
+        // Strict contiguous revision ordering: buffer future acks until all preceding server revisions arrive
+        // so unacked local pending envelopes are not dropped before rebasing earlier remote commits.
+        if (env.revision !== undefined && env.revision > state.revision + 1) {
+          state.bufferedEnvelopes.set(env.revision, {
+            envelope: cloneValue(env),
+            isAck: true,
+          });
+          return;
+        }
+        processAckNow(env);
+        drainBuffered();
       };
 
       const api: SyncControllerApi = {
@@ -169,80 +289,25 @@ export function createSyncCapability(
           if (state.seenKeys.has(key)) {
             return null;
           }
-          // If the server broadcasts our own unacked envelope back, treat it as an ack rather than re-applying.
-          const ownPendingIdx = state.pendingOutbound.findIndex(
+          // Validate/decrypt eagerly so invalid cipher or tampered payloads fail immediately even if out-of-order.
+          const ownPending = state.pendingOutbound.some(
             (p) => p.actorId === env.actorId && p.clientSeq === env.clientSeq
           );
-          if (ownPendingIdx !== -1) {
-            acknowledgeServerEnvelope(env);
+          if (!ownPending) {
+            const activeCipher = cipherOverride ?? options.cipher;
+            unpackWireV4(env, activeCipher);
+          }
+          if (env.revision !== undefined && env.revision > state.revision + 1) {
+            state.bufferedEnvelopes.set(env.revision, {
+              cipher: cipherOverride,
+              envelope: cloneValue(env),
+              isAck: ownPending,
+            });
             return null;
           }
-
-          const activeCipher = cipherOverride ?? options.cipher;
-          const steps = unpackWireV4(env, activeCipher);
-
-          // Server-committed remote envelopes always precede unacked local pending envelopes
-          // in canonical admission order, so remote wins ties against local pending.
-          let curRemoteSteps: Step[] = steps.slice();
-          const rebasedPendingSteps: Step[][] = [];
-          for (const pending of state.pendingOutbound) {
-            const pendingSteps = unpackWireV4(pending, activeCipher);
-            const { aPrime, bPrime } = transformStepLists(
-              curRemoteSteps,
-              pendingSteps,
-              true
-            );
-            curRemoteSteps = aPrime;
-            rebasedPendingSteps.push(bPrime);
-          }
-
-          let commit: Commit | null = null;
-          if (curRemoteSteps.length > 0) {
-            applyingTrustedRemote = true;
-            try {
-              commit = host.applySteps(curRemoteSteps, {
-                origin: 'sync:remote',
-                save: false,
-                userId: env.actorId,
-              });
-            } finally {
-              applyingTrustedRemote = false;
-            }
-            if (!commit) return null;
-          }
-
-          state.revision = Math.max(
-            state.revision,
-            env.revision ?? state.revision + 1
-          );
-          state.seenKeys.add(key);
-
-          if (state.pendingOutbound.length > 0) {
-            const nextPending: WireEnvelopeV4[] = [];
-            for (let i = 0; i < state.pendingOutbound.length; i += 1) {
-              const p = state.pendingOutbound[i];
-              nextPending.push(
-                projectToWireV4(
-                  rebasedPendingSteps[i],
-                  p.actorId,
-                  state.revision,
-                  p.clientSeq,
-                  activeCipher
-                )
-              );
-            }
-            state.pendingOutbound.splice(
-              0,
-              state.pendingOutbound.length,
-              ...nextPending
-            );
-          }
-
-          state.committedLog.push({
-            ...cloneValue(env),
-            steps: curRemoteSteps,
-          });
-          return commit;
+          const commit = processRemoteNow(env, cipherOverride);
+          const drained = drainBuffered();
+          return commit ?? drained;
         },
         flushOutbound: () => cloneValue(state.pendingOutbound),
         getPersistedState: () => ({

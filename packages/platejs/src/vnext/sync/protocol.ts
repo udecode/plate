@@ -2,6 +2,7 @@ import {
   applyStep,
   cloneValue,
   type Descendant,
+  invertStep,
   isSafeObjectKey,
   mapPath,
   type Path,
@@ -14,6 +15,8 @@ import {
 export interface WireEnvelopeV4 {
   readonly actorId: string;
   readonly baseRevision: number;
+  readonly bridgeDelta?: readonly Step[];
+  readonly clientBaseRevision?: number;
   readonly clientSeq: number;
   readonly encryptedPayload?: string;
   readonly revision?: number;
@@ -268,6 +271,7 @@ export function unpackWireV4(
 type SpliceChildrenStep = Extract<Step, { kind: 'spliceChildren' }>;
 type MoveNodeStep = Extract<Step, { kind: 'moveNode' }>;
 type SplitNodeStep = Extract<Step, { kind: 'splitNode' }>;
+type JoinNodesStep = Extract<Step, { kind: 'joinNodes' }>;
 type SpliceTextStep = Extract<Step, { kind: 'spliceText' }>;
 
 function rightSiblingPath(path: Path): Path {
@@ -294,6 +298,74 @@ function isImmediateLeftSibling(left: Path, right: Path): boolean {
     rightLast !== undefined &&
     leftLast + 1 === rightLast
   );
+}
+
+function hasPathPrefix(path: Path, prefix: Path): boolean {
+  if (path.length <= prefix.length) return false;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (path[i] !== prefix[i]) return false;
+  }
+  return true;
+}
+
+/** Converts a path in post-removal state (after removing `removedPath`) back to pre-removal S coordinates. */
+function unmapSingleRemoval(
+  path: Path,
+  pathRoot: string | undefined,
+  removedPath: Path,
+  removedRoot: string | undefined
+): Path {
+  if (pathRoot !== removedRoot || removedPath.length === 0) return path;
+  const remParent = removedPath.slice(0, -1);
+  const remIdx = removedPath[remParent.length];
+  if (hasPathPrefix(path, remParent) && path[remParent.length] >= remIdx) {
+    const next = path.slice();
+    next[remParent.length] += 1;
+    return next;
+  }
+  return path;
+}
+
+/** Converts a path in pre-removal state S into post-removal state (after removing `removedPath`). */
+function mapSingleRemoval(
+  path: Path,
+  pathRoot: string | undefined,
+  removedPath: Path,
+  removedRoot: string | undefined
+): Path {
+  if (pathRoot !== removedRoot || removedPath.length === 0) return path;
+  const remParent = removedPath.slice(0, -1);
+  const remIdx = removedPath[remParent.length];
+  if (hasPathPrefix(path, remParent) && path[remParent.length] > remIdx) {
+    const next = path.slice();
+    next[remParent.length] -= 1;
+    return next;
+  }
+  return path;
+}
+
+/** Expresses a moveNode's `(toParent, toIndex)` in pre-move S coordinates (before removing `move.from`). */
+function moveTargetInS(move: MoveNodeStep): {
+  readonly gapIndex: number;
+  readonly parent: Path;
+} {
+  const fromParent = move.from.slice(0, -1);
+  const fromIdx = move.from[fromParent.length];
+  const toParentPost = move.to.slice(0, -1);
+  const toIdxPost = move.to[toParentPost.length];
+  const parentInS = unmapSingleRemoval(
+    toParentPost,
+    move.toRoot,
+    move.from,
+    move.fromRoot
+  );
+  const gapIndex =
+    move.fromRoot === move.toRoot &&
+    pathEquals(fromParent, parentInS) &&
+    toIdxPost > fromIdx
+      ? toIdxPost + 1
+      : toIdxPost;
+  return { gapIndex, parent: parentInS };
 }
 
 function transformChildrenSplice(
@@ -505,7 +577,6 @@ function transformPatchPair(
 
   for (const key of aKeys) {
     if (bKeys.has(key)) {
-      // Later-admitted op (!winsTie) wins LWW on colliding keys so both sides converge.
       if (!aWinsTie) {
         if (Object.hasOwn(aNext, key)) aNextOut[key] = aNext[key];
         aPrevOut[key] = Object.hasOwn(bNext, key) ? bNext[key] : undefined;
@@ -542,66 +613,65 @@ function mapMoveTargetAcrossMove(
   a: MoveNodeStep,
   b: MoveNodeStep,
   aPrimeFrom: Path,
+  aPrimeFromRoot: string | undefined,
   aWinsTie: boolean
-): Path {
-  const aFromParent = a.from.slice(0, -1);
-  const aFromIdx = a.from[aFromParent.length];
-  const aToParent = a.to.slice(0, -1);
-  const aToIdx = a.to[aToParent.length];
+): { readonly to: Path; readonly toRoot: string | undefined } {
+  const aInS = moveTargetInS(a);
+  const bInS = moveTargetInS(b);
 
-  // Express a's target insertion gap in pre-move state S before removing a.from.
-  const gapParent: Path = aToParent;
-  const origGapA =
-    a.fromRoot === a.toRoot &&
-    pathEquals(aFromParent, aToParent) &&
-    aToIdx > aFromIdx
-      ? aToIdx + 1
-      : aToIdx;
-  let gapIdx = origGapA;
-
-  // Map gapParent across b.
+  // Map aInS.parent across b (in S coordinates).
   const mappedParent =
-    gapParent.length === 0
+    aInS.parent.length === 0
       ? []
-      : (mapPath(gapParent, b, a.toRoot) ?? gapParent);
+      : (mapPath(aInS.parent, b, a.toRoot) ?? aInS.parent);
+  const mappedToRoot =
+    aInS.parent.length > 0 &&
+    a.toRoot === b.fromRoot &&
+    (pathEquals(aInS.parent, b.from) || pathIsAncestor(b.from, aInS.parent))
+      ? b.toRoot
+      : a.toRoot;
+
+  let gapIdx = aInS.gapIndex;
   const bFromParent = b.from.slice(0, -1);
   const bFromIdx = b.from[bFromParent.length];
-  const bToParent = b.to.slice(0, -1);
-  const bToIdx = b.to[bToParent.length];
-  const origGapB =
-    b.fromRoot === b.toRoot &&
-    pathEquals(bFromParent, bToParent) &&
-    bToIdx > bFromIdx
-      ? bToIdx + 1
-      : bToIdx;
 
-  // Adjust gapIdx across b's removal then insertion using S-space gap order to prevent false collisions.
   if (
     b.fromRoot === a.toRoot &&
-    pathEquals(bFromParent, gapParent) &&
-    bFromIdx < origGapA
+    pathEquals(bFromParent, aInS.parent) &&
+    bFromIdx < aInS.gapIndex
   ) {
     gapIdx -= 1;
   }
-  if (b.toRoot === a.toRoot && pathEquals(bToParent, mappedParent)) {
-    const bTargetGapInS = pathEquals(bToParent, gapParent) ? origGapB : bToIdx;
-    if (bTargetGapInS < origGapA || (bTargetGapInS === origGapA && !aWinsTie)) {
-      gapIdx += 1;
-    }
+  if (
+    b.toRoot === a.toRoot &&
+    pathEquals(bInS.parent, aInS.parent) &&
+    (bInS.gapIndex < aInS.gapIndex ||
+      (bInS.gapIndex === aInS.gapIndex && !aWinsTie))
+  ) {
+    gapIdx += 1;
   }
 
-  // Convert gap in post-b state back to post-removal of aPrimeFrom.
+  // Convert (mappedParent, gapIdx) in post-b state to post-removal of aPrimeFrom.
+  const finalParent = mapSingleRemoval(
+    mappedParent,
+    mappedToRoot,
+    aPrimeFrom,
+    aPrimeFromRoot
+  );
   const aPrimeFromParent = aPrimeFrom.slice(0, -1);
   const aPrimeFromIdx = aPrimeFrom[aPrimeFromParent.length];
   if (
-    a.fromRoot === a.toRoot &&
+    aPrimeFromRoot === mappedToRoot &&
     pathEquals(aPrimeFromParent, mappedParent) &&
     aPrimeFromIdx < gapIdx
   ) {
     gapIdx -= 1;
   }
 
-  return [...mappedParent, Math.max(0, gapIdx)];
+  return {
+    to: [...finalParent, Math.max(0, gapIdx)],
+    toRoot: mappedToRoot,
+  };
 }
 
 function transformSpliceTextAgainstSplit(
@@ -641,7 +711,6 @@ function transformSpliceTextAgainstSplit(
     };
   }
 
-  // textStep deletes across split position (tStart <= pos < tEnd)
   const leftRemovedLen = pos - tStart;
   const rightRemovedLen = tEnd - pos;
   const nextText: SpliceTextStep[] = [];
@@ -668,6 +737,424 @@ function transformSpliceTextAgainstSplit(
   return {
     splitPrime: [{ ...splitStep, position: tStart + textStep.insert.length }],
     textPrime: nextText,
+  };
+}
+
+function transformSpliceChildrenAgainstMove(
+  splice: SpliceChildrenStep,
+  move: MoveNodeStep,
+  spliceWinsTie: boolean
+): { readonly movePrime: Step[]; readonly splicePrime: Step[] } {
+  const moveNoop =
+    move.fromRoot === move.toRoot && pathEquals(move.from, move.to);
+  if (moveNoop) {
+    return { movePrime: [], splicePrime: [splice] };
+  }
+
+  const rootField = splice.root !== undefined ? { root: splice.root } : {};
+  const mInS = moveTargetInS(move);
+  const moveFromParent = move.from.slice(0, -1);
+  const moveFromIdx = move.from[moveFromParent.length];
+
+  // Case 1: move.from is inside splice's removed range (deletion wins over move).
+  const remIdx = isInsideRemovedRange(move.from, move.fromRoot, splice);
+  if (remIdx !== -1) {
+    const isExactMoved = move.from.length === splice.path.length + 1;
+    if (isExactMoved) {
+      // On post-move tree: move already extracted splice.removed[remIdx] and placed it at move.to.
+      // Splice must remove the remaining items + remove the moved item from its new location!
+      const movedNode = splice.removed[remIdx];
+      const remainingRemoved = [
+        ...splice.removed.slice(0, remIdx),
+        ...splice.removed.slice(remIdx + 1),
+      ];
+      const spStart = splice.index;
+      const moveToParent = move.to.slice(0, -1);
+      const moveToIdx = move.to[moveToParent.length];
+
+      const outSplice: Step[] = [];
+      // First delete the moved node from its destination in post-move state.
+      outSplice.push({
+        index: moveToIdx,
+        insert: [],
+        kind: 'spliceChildren',
+        path: moveToParent,
+        removed: [movedNode],
+        ...(move.toRoot !== undefined ? { root: move.toRoot } : {}),
+      });
+      // After removing movedNode from moveToParent, the tree matches post-removal of move.from!
+      if (remainingRemoved.length > 0 || splice.insert.length > 0) {
+        outSplice.push({
+          index: spStart,
+          insert: splice.insert,
+          kind: 'spliceChildren',
+          path: splice.path,
+          removed: remainingRemoved,
+          ...rootField,
+        });
+      }
+      return { movePrime: [], splicePrime: outSplice };
+    }
+
+    // move.from is a strict descendant inside splice.removed[remIdx]: undo move then apply splice.
+    return {
+      movePrime: [],
+      splicePrime: [invertStep(move), splice],
+    };
+  }
+
+  // Case 2: move's target parent is inside splice's removed range (destination deleted -> drop move).
+  if (
+    mInS.parent.length > 0 &&
+    isInsideRemovedRange(mInS.parent, move.toRoot, splice) !== -1
+  ) {
+    return {
+      movePrime: [],
+      splicePrime: [invertStep(move), splice],
+    };
+  }
+
+  // Case 3: General non-overlapping spliceChildren vs moveNode.
+  // 3a. Transform move across splice.
+  const nextMoveFrom = mapPath(move.from, splice, move.fromRoot);
+  if (!nextMoveFrom) {
+    return { movePrime: [], splicePrime: [invertStep(move), splice] };
+  }
+  const nextMoveToParentInPostSplice =
+    mInS.parent.length === 0
+      ? []
+      : (mapPath(mInS.parent, splice, move.toRoot) ?? mInS.parent);
+  let nextGap = mInS.gapIndex;
+  if (move.toRoot === splice.root && pathEquals(mInS.parent, splice.path)) {
+    const spStart = splice.index;
+    const spEnd = splice.index + splice.removed.length;
+    if (mInS.gapIndex < spStart) {
+      nextGap = mInS.gapIndex;
+    } else if (mInS.gapIndex > spEnd) {
+      nextGap = mInS.gapIndex - splice.removed.length + splice.insert.length;
+    } else if (mInS.gapIndex === spStart && splice.removed.length === 0) {
+      nextGap = spliceWinsTie ? spStart + splice.insert.length : spStart;
+    } else {
+      nextGap = spliceWinsTie ? spStart + splice.insert.length : spStart;
+    }
+  }
+  const finalMoveToParent = mapSingleRemoval(
+    nextMoveToParentInPostSplice,
+    move.toRoot,
+    nextMoveFrom,
+    move.fromRoot
+  );
+  const nextMoveFromParent = nextMoveFrom.slice(0, -1);
+  const nextMoveFromIdx = nextMoveFrom[nextMoveFromParent.length];
+  if (
+    move.fromRoot === move.toRoot &&
+    pathEquals(nextMoveFromParent, nextMoveToParentInPostSplice) &&
+    nextMoveFromIdx < nextGap
+  ) {
+    nextGap -= 1;
+  }
+  const movePrime: MoveNodeStep = {
+    from: nextMoveFrom,
+    ...(move.fromRoot !== undefined ? { fromRoot: move.fromRoot } : {}),
+    kind: 'moveNode',
+    to: [...finalMoveToParent, Math.max(0, nextGap)],
+    ...(move.toRoot !== undefined ? { toRoot: move.toRoot } : {}),
+  };
+
+  // 3b. Transform splice across move.
+  const mappedSplicePath =
+    splice.path.length === 0
+      ? []
+      : (mapPath(splice.path, move, splice.root) ?? splice.path);
+  const mappedSpliceRoot =
+    splice.path.length > 0 &&
+    splice.root === move.fromRoot &&
+    (pathEquals(splice.path, move.from) ||
+      pathIsAncestor(move.from, splice.path))
+      ? move.toRoot
+      : splice.root;
+  const outRootField =
+    mappedSpliceRoot !== undefined ? { root: mappedSpliceRoot } : {};
+
+  let nextSpliceIdx = splice.index;
+  const spEnd = splice.index + splice.removed.length;
+
+  // Check if move inserted a node strictly inside splice's removed range (split splice into two).
+  if (
+    move.toRoot === splice.root &&
+    pathEquals(mInS.parent, splice.path) &&
+    mInS.gapIndex > splice.index &&
+    mInS.gapIndex < spEnd
+  ) {
+    const leftLen = mInS.gapIndex - splice.index;
+    const rightLen = spEnd - mInS.gapIndex;
+    let baseIdx = splice.index;
+    if (
+      move.fromRoot === splice.root &&
+      pathEquals(moveFromParent, splice.path) &&
+      moveFromIdx < splice.index
+    ) {
+      baseIdx -= 1;
+    }
+    const splicePrime: Step[] = [];
+    if (spliceWinsTie) {
+      splicePrime.push({
+        index: baseIdx,
+        insert: splice.insert,
+        kind: 'spliceChildren',
+        path: mappedSplicePath,
+        removed: splice.removed.slice(0, leftLen),
+        ...outRootField,
+      });
+      splicePrime.push({
+        index: baseIdx + splice.insert.length + 1,
+        insert: [],
+        kind: 'spliceChildren',
+        path: mappedSplicePath,
+        removed: splice.removed.slice(leftLen, leftLen + rightLen),
+        ...outRootField,
+      });
+    } else {
+      splicePrime.push({
+        index: baseIdx,
+        insert: [],
+        kind: 'spliceChildren',
+        path: mappedSplicePath,
+        removed: splice.removed.slice(0, leftLen),
+        ...outRootField,
+      });
+      splicePrime.push({
+        index: baseIdx + 1,
+        insert: splice.insert,
+        kind: 'spliceChildren',
+        path: mappedSplicePath,
+        removed: splice.removed.slice(leftLen, leftLen + rightLen),
+        ...outRootField,
+      });
+    }
+    return { movePrime: [movePrime], splicePrime };
+  }
+
+  if (
+    move.fromRoot === splice.root &&
+    pathEquals(moveFromParent, splice.path) &&
+    moveFromIdx < splice.index
+  ) {
+    nextSpliceIdx -= 1;
+  }
+  if (
+    move.toRoot === splice.root &&
+    pathEquals(mInS.parent, splice.path) &&
+    (mInS.gapIndex < splice.index ||
+      (mInS.gapIndex === splice.index &&
+        (splice.removed.length > 0 || !spliceWinsTie)))
+  ) {
+    nextSpliceIdx += 1;
+  }
+
+  return {
+    movePrime: [movePrime],
+    splicePrime: [
+      {
+        index: Math.max(0, nextSpliceIdx),
+        insert: splice.insert,
+        kind: 'spliceChildren',
+        path: mappedSplicePath,
+        removed: splice.removed,
+        ...outRootField,
+      },
+    ],
+  };
+}
+
+function transformSpliceChildrenAgainstSplit(
+  splice: SpliceChildrenStep,
+  split: SplitNodeStep,
+  spliceWinsTie: boolean
+): { readonly splicePrime: Step[]; readonly splitPrime: Step[] } {
+  const rootField = splice.root !== undefined ? { root: splice.root } : {};
+  const splitParent = split.path.slice(0, -1);
+  const splitIdx = split.path[splitParent.length];
+
+  // Case 1: splice operates directly on split's children (container split!).
+  if (pathEquals(splice.path, split.path)) {
+    const spStart = splice.index;
+    const spEnd = splice.index + splice.removed.length;
+    const pos = split.position;
+    const delta = splice.insert.length - splice.removed.length;
+
+    if (
+      spEnd < pos ||
+      (spEnd === pos && (splice.removed.length > 0 || spliceWinsTie))
+    ) {
+      return {
+        splicePrime: [splice],
+        splitPrime: [{ ...split, position: pos + delta }],
+      };
+    }
+    if (spStart > pos || (spStart === pos && splice.removed.length === 0)) {
+      return {
+        splicePrime: [
+          {
+            ...splice,
+            index: spStart - pos,
+            path: rightSiblingPath(splice.path),
+          },
+        ],
+        splitPrime: [split],
+      };
+    }
+    // Deletion spans across split position (spStart <= pos < spEnd)
+    const leftLen = pos - spStart;
+    const rightLen = spEnd - pos;
+    const nextSplice: Step[] = [];
+    if (leftLen > 0 || splice.insert.length > 0) {
+      nextSplice.push({
+        index: spStart,
+        insert: splice.insert,
+        kind: 'spliceChildren',
+        path: splice.path,
+        removed: splice.removed.slice(0, leftLen),
+        ...rootField,
+      });
+    }
+    if (rightLen > 0) {
+      nextSplice.push({
+        index: 0,
+        insert: [],
+        kind: 'spliceChildren',
+        path: rightSiblingPath(splice.path),
+        removed: splice.removed.slice(leftLen),
+        ...rootField,
+      });
+    }
+    return {
+      splicePrime: nextSplice,
+      splitPrime: [{ ...split, position: spStart + splice.insert.length }],
+    };
+  }
+
+  // Case 2: splice operates on split's parent list.
+  if (pathEquals(splice.path, splitParent)) {
+    const spStart = splice.index;
+    const spEnd = splice.index + splice.removed.length;
+    if (spEnd <= splitIdx) {
+      const nextSplitPath = split.path.slice();
+      nextSplitPath[splitParent.length] =
+        splitIdx - splice.removed.length + splice.insert.length;
+      return {
+        splicePrime: [splice],
+        splitPrime: [{ ...split, path: nextSplitPath }],
+      };
+    }
+    if (spStart > splitIdx) {
+      return {
+        splicePrime: [{ ...splice, index: spStart + 1 }],
+        splitPrime: [split],
+      };
+    }
+    // Splice removes the split node itself: undo split then apply splice.
+    return {
+      splicePrime: [invertStep(split), splice],
+      splitPrime: [],
+    };
+  }
+
+  // Case 3: unrelated paths -> standard path mapping.
+  return {
+    splicePrime: transformSingleStepOverRemote(splice, split),
+    splitPrime: transformSingleStepOverRemote(split, splice),
+  };
+}
+
+function transformSpliceChildrenAgainstJoin(
+  splice: SpliceChildrenStep,
+  join: JoinNodesStep
+): { readonly joinPrime: Step[]; readonly splicePrime: Step[] } {
+  const joinParent = join.path.slice(0, -1);
+  const joinIdx = join.path[joinParent.length];
+  const leftPath = leftSiblingPath(join.path);
+
+  // Case 1: splice operates inside the left joined element -> shifts join.position!
+  if (pathEquals(splice.path, leftPath)) {
+    const delta = splice.insert.length - splice.removed.length;
+    return {
+      joinPrime: [{ ...join, position: join.position + delta }],
+      splicePrime: [splice],
+    };
+  }
+
+  // Case 2: splice operates inside the right joined element -> moves into leftPath + join.position!
+  if (pathEquals(splice.path, join.path)) {
+    return {
+      joinPrime: [join],
+      splicePrime: [
+        {
+          ...splice,
+          index: splice.index + join.position,
+          path: leftPath,
+        },
+      ],
+    };
+  }
+
+  // Case 3: splice operates on join's parent list!
+  if (pathEquals(splice.path, joinParent)) {
+    const spStart = splice.index;
+    const spEnd = splice.index + splice.removed.length;
+    const rootField = join.root !== undefined ? { root: join.root } : {};
+
+    // Strictly before left sibling (joinIdx - 1)
+    if (spEnd <= joinIdx - 1) {
+      const nextJoinPath = join.path.slice();
+      nextJoinPath[joinParent.length] =
+        joinIdx - splice.removed.length + splice.insert.length;
+      return {
+        joinPrime: [{ ...join, path: nextJoinPath }],
+        splicePrime: [splice],
+      };
+    }
+    // Strictly after right sibling (joinIdx)
+    if (spStart >= joinIdx + 1) {
+      return {
+        joinPrime: [join],
+        splicePrime: [{ ...splice, index: spStart - 1 }],
+      };
+    }
+    // Pure insertion RIGHT BETWEEN left sibling (joinIdx - 1) and right sibling (joinIdx)!
+    if (spStart === joinIdx && splice.removed.length === 0) {
+      if (splice.insert.length === 0) {
+        return { joinPrime: [join], splicePrime: [splice] };
+      }
+      // After splice inserts `k` nodes at joinIdx, right sibling is at joinIdx + k.
+      // Move right sibling back next to left sibling, then join them!
+      const movedRightFrom = [...joinParent, joinIdx + splice.insert.length];
+      const movedRightTo = [...joinParent, joinIdx];
+      return {
+        joinPrime: [
+          {
+            from: movedRightFrom,
+            ...(join.root !== undefined ? { fromRoot: join.root } : {}),
+            kind: 'moveNode',
+            to: movedRightTo,
+            ...(join.root !== undefined ? { toRoot: join.root } : {}),
+          },
+          { ...join, path: movedRightTo, ...rootField },
+        ],
+        splicePrime: [{ ...splice, index: joinIdx }],
+      };
+    }
+    // Splice deletes one or both of the joined siblings: undo join then apply splice.
+    return {
+      joinPrime: [],
+      splicePrime: [invertStep(join), splice],
+    };
+  }
+
+  // Case 4: unrelated paths -> standard path mapping.
+  return {
+    joinPrime: transformSingleStepOverRemote(join, splice),
+    splicePrime: transformSingleStepOverRemote(splice, join),
   };
 }
 
@@ -731,31 +1218,35 @@ function transformSingleStepOverRemote(step: Step, remote: Step): Step[] {
     case 'moveNode': {
       const nextFrom = mapPath(step.from, remote, step.fromRoot);
       if (nextFrom === null) return [];
-      const fromParent = step.to.slice(0, -1);
-      const toIdx = step.to[fromParent.length];
-      let nextTo: Path | null = null;
-      if (remote.kind === 'spliceChildren' && remote.root === step.toRoot) {
-        if (pathEquals(fromParent, remote.path)) {
-          let adjusted = toIdx;
-          if (remote.index <= adjusted) {
-            adjusted = Math.max(
-              remote.index,
-              adjusted + remote.insert.length - remote.removed.length
-            );
-          }
-          nextTo = [...fromParent, adjusted];
-        } else if (fromParent.length > 0) {
-          const mappedParent = mapPath(fromParent, remote, step.toRoot);
-          if (mappedParent === null) return [];
-          nextTo = [...mappedParent, toIdx];
-        } else {
-          nextTo = step.to;
-        }
-      } else {
-        nextTo = mapPath(step.to, remote, step.toRoot);
-        if (nextTo === null) return [];
+      const mInS = moveTargetInS(step);
+      const mappedToParent =
+        mInS.parent.length === 0
+          ? []
+          : mapPath(mInS.parent, remote, step.toRoot);
+      if (mappedToParent === null) return [];
+      const finalParent = mapSingleRemoval(
+        mappedToParent,
+        step.toRoot,
+        nextFrom,
+        step.fromRoot
+      );
+      let nextIdx = mInS.gapIndex;
+      const nextFromParent = nextFrom.slice(0, -1);
+      const nextFromIdx = nextFrom[nextFromParent.length];
+      if (
+        step.fromRoot === step.toRoot &&
+        pathEquals(nextFromParent, mappedToParent) &&
+        nextFromIdx < nextIdx
+      ) {
+        nextIdx -= 1;
       }
-      return [{ ...step, from: nextFrom, to: nextTo }];
+      return [
+        {
+          ...step,
+          from: nextFrom,
+          to: [...finalParent, Math.max(0, nextIdx)],
+        },
+      ];
     }
     default: {
       return [step];
@@ -826,7 +1317,53 @@ function transformStepPair(
     };
   }
 
-  // 3. Descendant step inside a node removed by spliceChildren
+  // 3. spliceChildren vs moveNode
+  if (a.kind === 'spliceChildren' && b.kind === 'moveNode') {
+    const res = transformSpliceChildrenAgainstMove(a, b, aWinsTie);
+    return { aPrime: res.splicePrime, bPrime: res.movePrime };
+  }
+  if (a.kind === 'moveNode' && b.kind === 'spliceChildren') {
+    const res = transformSpliceChildrenAgainstMove(b, a, !aWinsTie);
+    return { aPrime: res.movePrime, bPrime: res.splicePrime };
+  }
+
+  // 4. spliceChildren vs splitNode (same root)
+  if (
+    a.kind === 'spliceChildren' &&
+    b.kind === 'splitNode' &&
+    a.root === b.root
+  ) {
+    const res = transformSpliceChildrenAgainstSplit(a, b, aWinsTie);
+    return { aPrime: res.splicePrime, bPrime: res.splitPrime };
+  }
+  if (
+    a.kind === 'splitNode' &&
+    b.kind === 'spliceChildren' &&
+    a.root === b.root
+  ) {
+    const res = transformSpliceChildrenAgainstSplit(b, a, !aWinsTie);
+    return { aPrime: res.splitPrime, bPrime: res.splicePrime };
+  }
+
+  // 5. spliceChildren vs joinNodes (same root)
+  if (
+    a.kind === 'spliceChildren' &&
+    b.kind === 'joinNodes' &&
+    a.root === b.root
+  ) {
+    const res = transformSpliceChildrenAgainstJoin(a, b);
+    return { aPrime: res.splicePrime, bPrime: res.joinPrime };
+  }
+  if (
+    a.kind === 'joinNodes' &&
+    b.kind === 'spliceChildren' &&
+    a.root === b.root
+  ) {
+    const res = transformSpliceChildrenAgainstJoin(b, a);
+    return { aPrime: res.joinPrime, bPrime: res.splicePrime };
+  }
+
+  // 6. Descendant step inside a node removed by spliceChildren
   if (b.kind === 'spliceChildren' && b.removed.length > 0) {
     const aTarget = getStepTargetPath(a);
     if (aTarget) {
@@ -864,7 +1401,7 @@ function transformStepPair(
     }
   }
 
-  // 4. spliceText vs splitNode (same root, same path)
+  // 7. spliceText vs splitNode (same root, same path)
   if (
     a.kind === 'spliceText' &&
     b.kind === 'splitNode' &&
@@ -884,7 +1421,7 @@ function transformStepPair(
     return { aPrime: res.splitPrime, bPrime: res.textPrime };
   }
 
-  // 5. spliceText vs joinNodes (same root, on joined right leaf or left leaf)
+  // 8. spliceText vs joinNodes (same root, on joined right leaf or left leaf)
   if (a.kind === 'spliceText' && b.kind === 'joinNodes' && a.root === b.root) {
     if (pathEquals(a.path, b.path)) {
       return {
@@ -928,7 +1465,7 @@ function transformStepPair(
     }
   }
 
-  // 6. splitNode vs splitNode (same root, same path)
+  // 9. splitNode vs splitNode (same root, same path)
   if (
     a.kind === 'splitNode' &&
     b.kind === 'splitNode' &&
@@ -959,7 +1496,7 @@ function transformStepPair(
     };
   }
 
-  // 7. joinNodes vs joinNodes (same root)
+  // 10. joinNodes vs joinNodes (same root)
   if (a.kind === 'joinNodes' && b.kind === 'joinNodes' && a.root === b.root) {
     if (pathEquals(a.path, b.path)) {
       return { aPrime: [], bPrime: [] };
@@ -990,7 +1527,7 @@ function transformStepPair(
     }
   }
 
-  // 8. splitNode vs joinNodes (same root, adjacent or same path)
+  // 11. splitNode vs joinNodes (same root, adjacent or same path)
   if (a.kind === 'splitNode' && b.kind === 'joinNodes' && a.root === b.root) {
     if (isImmediateLeftSibling(a.path, b.path)) {
       return {
@@ -1044,7 +1581,7 @@ function transformStepPair(
     }
   }
 
-  // 9. moveNode vs moveNode
+  // 12. moveNode vs moveNode (including nested moves and mutual cycles)
   if (a.kind === 'moveNode' && b.kind === 'moveNode') {
     const aNoop = a.fromRoot === a.toRoot && pathEquals(a.from, a.to);
     const bNoop = b.fromRoot === b.toRoot && pathEquals(b.from, b.to);
@@ -1080,6 +1617,29 @@ function transformStepPair(
         ],
       };
     }
+
+    // Mutual cycle detection: a moves into b's subtree AND b moves into a's subtree!
+    const aInS = moveTargetInS(a);
+    const bInS = moveTargetInS(b);
+    const aIntoB =
+      a.toRoot === b.fromRoot &&
+      (pathEquals(aInS.parent, b.from) || pathIsAncestor(b.from, aInS.parent));
+    const bIntoA =
+      b.toRoot === a.fromRoot &&
+      (pathEquals(bInS.parent, a.from) || pathIsAncestor(a.from, bInS.parent));
+    if (aIntoB && bIntoA) {
+      if (aWinsTie) {
+        return {
+          aPrime: [invertStep(b), a],
+          bPrime: [],
+        };
+      }
+      return {
+        aPrime: [],
+        bPrime: [invertStep(a), b],
+      };
+    }
+
     const aFrom = mapPath(a.from, b, a.fromRoot);
     const bFrom = mapPath(b.from, a, b.fromRoot);
     if (!aFrom || !bFrom) {
@@ -1088,15 +1648,40 @@ function transformStepPair(
         bPrime: bFrom ? [{ ...b, from: bFrom }] : [],
       };
     }
-    const aTo = mapMoveTargetAcrossMove(a, b, aFrom, aWinsTie);
-    const bTo = mapMoveTargetAcrossMove(b, a, bFrom, !aWinsTie);
+    const aFromRoot =
+      a.fromRoot === b.fromRoot && pathIsAncestor(b.from, a.from)
+        ? b.toRoot
+        : a.fromRoot;
+    const bFromRoot =
+      b.fromRoot === a.fromRoot && pathIsAncestor(a.from, b.from)
+        ? a.toRoot
+        : b.fromRoot;
+
+    const aTarget = mapMoveTargetAcrossMove(a, b, aFrom, aFromRoot, aWinsTie);
+    const bTarget = mapMoveTargetAcrossMove(b, a, bFrom, bFromRoot, !aWinsTie);
     return {
-      aPrime: [{ ...a, from: aFrom, to: aTo }],
-      bPrime: [{ ...b, from: bFrom, to: bTo }],
+      aPrime: [
+        {
+          from: aFrom,
+          ...(aFromRoot !== undefined ? { fromRoot: aFromRoot } : {}),
+          kind: 'moveNode',
+          to: aTarget.to,
+          ...(aTarget.toRoot !== undefined ? { toRoot: aTarget.toRoot } : {}),
+        },
+      ],
+      bPrime: [
+        {
+          from: bFrom,
+          ...(bFromRoot !== undefined ? { fromRoot: bFromRoot } : {}),
+          kind: 'moveNode',
+          to: bTarget.to,
+          ...(bTarget.toRoot !== undefined ? { toRoot: bTarget.toRoot } : {}),
+        },
+      ],
     };
   }
 
-  // 10. recordOp vs recordOp (same collection, same id -> later writer wins LWW)
+  // 13. recordOp vs recordOp (same collection, same id -> later writer wins LWW)
   if (
     a.kind === 'recordOp' &&
     b.kind === 'recordOp' &&
@@ -1115,7 +1700,7 @@ function transformStepPair(
     };
   }
 
-  // 11. setProps / setLeafMarks / setMeta on same target -> per-key LWW
+  // 14. setProps / setLeafMarks / setMeta on same target -> per-key LWW
   if (
     a.kind === 'setProps' &&
     b.kind === 'setProps' &&
@@ -1166,7 +1751,7 @@ function transformStepPair(
     };
   }
 
-  // 12. rootOp vs rootOp on same root
+  // 15. rootOp vs rootOp on same root
   if (
     a.kind === 'rootOp' &&
     b.kind === 'rootOp' &&
@@ -1178,7 +1763,7 @@ function transformStepPair(
       : { aPrime: [], bPrime: [{ ...b, prev: a.next }] };
   }
 
-  // 13. General independent structural path mapping
+  // 16. General independent structural path mapping
   return {
     aPrime: transformSingleStepOverRemote(a, b),
     bPrime: transformSingleStepOverRemote(b, a),
@@ -1188,8 +1773,7 @@ function transformStepPair(
 /**
  * Symmetric 2D OT transform of two concurrent step sequences from the same base state.
  * Preserves TP-1: apply(apply(S, bSteps), aPrime) === apply(apply(S, aSteps), bPrime).
- * When `aWinsTie` is true, `aSteps` is ordered before `bSteps` on ties (e.g. already-committed
- * server steps `aSteps` against unacked local pending steps `bSteps`).
+ * When `aWinsTie` is true, `aSteps` is ordered before `bSteps` on ties.
  */
 export function transformStepLists(
   aSteps: readonly Step[],

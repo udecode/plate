@@ -40,7 +40,7 @@ interface ActorCausalBridge {
  * DOM-free & React-free authoritative sync server room log.
  * Validates wire envelopes, deduplicates (actorId, clientSeq), enforces CAS on
  * encrypted envelopes, rebases stale plaintext envelopes (including pipelined
- * multi-envelope offline queues per actor via inductive causal bridges), and applies steps deterministically.
+ * multi-envelope offline queues per actor via durable causal bridges), and applies steps deterministically.
  */
 export class SyncServerRoom {
   private readonly actorBridges = new Map<string, ActorCausalBridge>();
@@ -79,6 +79,19 @@ export class SyncServerRoom {
         }
         this.log.push(cloned);
         this.seenByActor.set(dedupKey, cloned);
+        // Restore durable per-actor causal bridge so pipelined offline queues survive crash/restart.
+        if (cloned.encryptedPayload === undefined) {
+          const origBase = cloned.clientBaseRevision ?? cloned.baseRevision;
+          const delta = cloned.bridgeDelta
+            ? validateWireSteps(cloned.bridgeDelta)
+            : [];
+          this.actorBridges.set(cloned.actorId, {
+            baseRevision: origBase,
+            clientSeq: cloned.clientSeq,
+            committedRevision: envRev,
+            pendingDelta: cloneValue(delta),
+          });
+        }
         if (envRev > this.revision) {
           this.revision = envRev;
         }
@@ -206,8 +219,6 @@ export class SyncServerRoom {
     }
 
     // Determine exact intervening steps between this actor's causal base and server HEAD.
-    // For pipelined offline envelopes from the same actor (same baseRevision, monotonic clientSeq),
-    // bridge via the actor's prior transformed pendingDelta so we never double-rebase over own earlier ops.
     const prevBridge = this.actorBridges.get(envelope.actorId);
     let interveningSteps: Step[] = [];
     let hasInterveningE2ee = false;
@@ -272,6 +283,10 @@ export class SyncServerRoom {
     const committed: WireEnvelopeV4 = {
       ...envelope,
       baseRevision: admittedBaseRevision,
+      ...(nextPendingDelta.length > 0
+        ? { bridgeDelta: cloneValue(nextPendingDelta) }
+        : {}),
+      clientBaseRevision: envelope.baseRevision,
       revision: this.revision,
       steps: cloneValue(steps),
     };
