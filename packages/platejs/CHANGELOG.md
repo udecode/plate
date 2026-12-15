@@ -1,5 +1,26 @@
 # platejs
 
+## 54.0.0-beta.78
+
+### Patch Changes
+
+- [`9672a7c`](https://github.com/udecode/plate/commit/9672a7c8969776bba80802179be4f6ddfaa9e31c) by [@zbeyens](https://github.com/zbeyens) – Add the `initials` field kind and structural field-preservation helpers (`extractFieldManifest`, `assertPreservedFieldIds`, `FieldManifestEntry`, and `FieldPreservationViolation`) to `platejs/field`.
+
+- [`12d6e78`](https://github.com/udecode/plate/commit/12d6e78d7c0be266cb03c025218f1394b81b3d20) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `.rels`-only VBA macro and ActiveX quarantine detection and preserve single-row and single-column DOCX tables in `platejs/workspace/migrator`
+  - Remove unused internal helper and constant exports from `platejs/workspace/migrator` (`readMigrationArchiveSafe`, `parseStrictFrontmatterLocal`, `classifyFrontmatterCloudSafeStrict`, `emitStrictFrontmatter`, `sanitizeMigratedSegment`, `sanitizeMigratedVaultPath`, `resolveMigrationLimits`, `decodeHtmlXmlEntities`, `normalizeUrlForCheck`, `scanMigrationXmlSafe`, `isDangerousCsvFormulaCell`, `sanitizeCsvExportCell`, `parseCsvTable`, `redactDlpText`, `DEFAULT_MIGRATION_LIMITS`, `HARD_MAX_ZIP_NESTING_DEPTH`, `DEFAULT_MIGRATION_DLP_DETECTORS`, and `DEFAULT_MIGRATION_CLOUD_SAFE_POLICY`)
+
+- [`dc831b9`](https://github.com/udecode/plate/commit/dc831b97ef1bdd647060fad5eff0e9b02212fdd6) by [@zbeyens](https://github.com/zbeyens) – Infer `useWorkspaceAiSession` stream event, connector, and turn request types from arguments instead of requiring explicit type parameters.
+
+- [`8ed01a6`](https://github.com/udecode/plate/commit/8ed01a665c9d1113a331d6262541df0996a0723b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `markdownToPlainText`, `citationSnippet`, `clipCitationSnippet`, `createCitationSources`, and citation matching helpers to `platejs/ai`, stripping Plate custom MDX tags (`<ai_block>`, `<database>`, `<synced_block>`, `<callout>`, `<column_group>`, `<toc>`, `<file>`, `<bookmark>`) and deduplicating repeated page citations.
+
+- [`cb02abc`](https://github.com/udecode/plate/commit/cb02abc1f74d89b0ee32f029153c6eecffa83696) by [@zbeyens](https://github.com/zbeyens) – Add headless Workspace AI external-store session runtime (`createWorkspaceAiSessionRuntime`, `useWorkspaceAiSession`, `readWorkspaceAiEditorSnapshot`) to `platejs/ai/workspace`, `platejs/ai/react`, and `platejs/ai`, and headless notification inbox triage controller (`createWorkspaceInboxController`, `useWorkspaceInbox`, optimistic list patchers, keyboard triage helpers, and comment reply request helpers) to `platejs/workspace` and `platejs/workspace/react`.
+
+- [`51b4391`](https://github.com/udecode/plate/commit/51b4391e66070e8f1ebb7a4ee18eed06f023aa89) by [@zbeyens](https://github.com/zbeyens) – Add `executeWorkspaceVersionRestore` to `platejs/workspace` for settled snapshot restore orchestration with reversible undo/redo history actions.
+
 ## 54.0.0-beta.77
 
 ### Patch Changes

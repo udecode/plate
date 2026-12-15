@@ -1,5 +1,17 @@
 # plite
 
+## 54.0.0-beta.78
+
+### Patch Changes
+
+- [`b4c203a`](https://github.com/udecode/plate/commit/b4c203ae74633bec54c699f83e36a498379bcadc) by [@zbeyens](https://github.com/zbeyens) – Preserve whole-word and whole-number token boundaries when generating inline text diff sections in `plitejs/diff`.
+
+- [`93e7e42`](https://github.com/udecode/plate/commit/93e7e420d9a88eeec96dad08dff20808be4ed67d) by [@zbeyens](https://github.com/zbeyens) – Fix Android Gboard `Control+Z` chord rollback at history `maxDepth`, prevent dropped edits during dirty DOM node-map commits, and guard vanished-path diff flushes while preserving pending marks.
+
+- [`045b50b`](https://github.com/udecode/plate/commit/045b50bce2aa75523022b80e4d7c2f25d27e39cd) by [@zbeyens](https://github.com/zbeyens) – Preserve concurrent paragraph-start split bias on merge undo across sync server and client rebases.
+
+- [`1eb7c86`](https://github.com/udecode/plate/commit/1eb7c86457ffe1d23866eaf1d55d74567ad3a15a) by [@zbeyens](https://github.com/zbeyens) – Fix mobile soft-keyboard caret reveal missing the first viewport shrink in `resizes-content` mode
+
 ## 54.0.0-beta.77
 
 ## 54.0.0-beta.76

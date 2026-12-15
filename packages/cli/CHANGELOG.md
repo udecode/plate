@@ -1,5 +1,11 @@
 # @platejs/cli
 
+## 54.0.0-beta.78
+
+### Patch Changes
+
+- [`8b0c8a9`](https://github.com/udecode/plate/commit/8b0c8a9cbe1695e12e7faaa65db06dd9b78e4659) by [@zbeyens](https://github.com/zbeyens) – Match untouched files whose leading license or header comments were stripped by `shadcn add` during `plate sync`, preventing false review conflicts and seeding clean sync state.
+
 ## 54.0.0-beta.77
 
 ## 54.0.0-beta.76
