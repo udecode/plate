@@ -6,6 +6,8 @@ const TOOLING_OPS_CI_SCRIPTS = new Set([
   'triage.test.mjs',
 ]);
 
+const TOOLING_OPS_CI_PREFIXES = ['dispatch.', 'local-ci.', 'triage.'];
+
 const TOOLING_OPS_SCRIPTS = new Set([
   'notify.test.mjs',
   'prompt-ff.test.mjs',
@@ -16,15 +18,31 @@ const TOOLING_OPS_SCRIPTS = new Set([
   'sweep-pass.test.mjs',
 ]);
 
-const isToolingOpsCiFile = (file) =>
-  file.startsWith('tooling/scripts/') &&
-  TOOLING_OPS_CI_SCRIPTS.has(file.slice('tooling/scripts/'.length));
+const TOOLING_OPS_PREFIXES = ['notify.', 'review-ledger.'];
 
-const isToolingOpsFile = (file) =>
-  file.startsWith('.agents/') ||
-  file.startsWith('tooling/device/') ||
-  (file.startsWith('tooling/scripts/') &&
-    TOOLING_OPS_SCRIPTS.has(file.slice('tooling/scripts/'.length)));
+const isToolingOpsCiFile = (file) => {
+  if (!file.startsWith('tooling/scripts/')) return false;
+  const rel = file.slice('tooling/scripts/'.length);
+  if (TOOLING_OPS_CI_SCRIPTS.has(rel)) return true;
+  if (rel.startsWith('dispatch.loops.')) return false;
+  return (
+    rel.endsWith('.test.mjs') &&
+    TOOLING_OPS_CI_PREFIXES.some((prefix) => rel.startsWith(prefix))
+  );
+};
+
+const isToolingOpsFile = (file) => {
+  if (file.startsWith('.agents/') || file.startsWith('tooling/device/')) {
+    return true;
+  }
+  if (!file.startsWith('tooling/scripts/')) return false;
+  const rel = file.slice('tooling/scripts/'.length);
+  return (
+    TOOLING_OPS_SCRIPTS.has(rel) ||
+    (rel.endsWith('.test.mjs') &&
+      TOOLING_OPS_PREFIXES.some((prefix) => rel.startsWith(prefix)))
+  );
+};
 
 export const TEST_SLOW_SHARDS = Object.freeze([
   Object.freeze({

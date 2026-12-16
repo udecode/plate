@@ -129,7 +129,6 @@ export const steps = [
   },
   {
     name: 'test',
-    land: true,
     cores: 4,
     holds: ['apps/www/.source'],
     private: true,
