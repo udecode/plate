@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.83
+
+### Patch Changes
+
+- [`24a7756`](https://github.com/udecode/plate/commit/24a77564c956d70ebb39b7afa7d80a3c0a57f59b) by [@zbeyens](https://github.com/zbeyens) – Apply model-level `pageBreakBefore`, `keepWithNext`, `keepLinesTogether`, `columnBreakBefore`, and `columnSpan` hints from `PageFlowSource` during virtualized pagination layout so unmounted blocks paginate accurately before scrolling.
+
 ## 54.0.0-beta.82
 
 ## 54.0.0-beta.81
