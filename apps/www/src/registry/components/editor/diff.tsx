@@ -91,6 +91,80 @@ const liveBlockDiffClassName = [
   '[&_[data-slot=live-block][data-diff-tone=insert]_[data-slot=live-block-diff-header]]:bg-[color-mix(in_oklab,var(--editor-insert)_8%,transparent)]',
 ].join(' ');
 
+// Unify code-diff insert/delete fills on a 10% tint over the code-block surface
+// and darken/lighten `--syntax-*` tokens on tinted rows so every token stays >=4.5:1 WCAG AA.
+const codeDiffInsertTint =
+  'bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]';
+const codeDiffDeleteTint =
+  'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]';
+
+const codeDiffSyntaxClassName = [
+  '[--syntax-keyword:#a61d2e]',
+  '[--syntax-constant:#0049a3]',
+  '[--syntax-built-in:#8a3c00]',
+  '[--syntax-bullet:#665008]',
+  '[--syntax-comment:#525b64]',
+  '[--syntax-tag:#16652c]',
+  '[--syntax-string:#032f62]',
+  '[--syntax-section:#0049a3]',
+  '[--syntax-title:#5c31ab]',
+  'dark:[--syntax-keyword:#ff8a80]',
+  'dark:[--syntax-constant:#8ec0ff]',
+  'dark:[--syntax-built-in:#e3a56b]',
+  'dark:[--syntax-bullet:#c9b05a]',
+  'dark:[--syntax-comment:#a0abb5]',
+  'dark:[--syntax-tag:#62d17a]',
+  'dark:[--syntax-string:#7dbbff]',
+  'dark:[--syntax-section:#8ec0ff]',
+  'dark:[--syntax-title:#c5a6ff]',
+].join(' ');
+
+const inlineCodeDiffClassName = [
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-keyword:#a61d2e]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-constant:#0049a3]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-built-in:#8a3c00]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-bullet:#665008]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-comment:#525b64]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-tag:#16652c]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-string:#032f62]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-section:#0049a3]',
+  '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-title:#5c31ab]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-keyword:#ff8a80]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-constant:#8ec0ff]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-built-in:#e3a56b]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-bullet:#c9b05a]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-comment:#a0abb5]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-tag:#62d17a]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-string:#7dbbff]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-section:#8ec0ff]',
+  'dark:[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-title:#c5a6ff]',
+].join(' ');
+
+const splitCodeDiffClassName = [
+  '[&_pre_[data-diff-side=after][data-diff-kind=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_pre_[data-diff-side=before][data-diff-kind=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-keyword:#a61d2e]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-constant:#0049a3]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-built-in:#8a3c00]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-bullet:#665008]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-comment:#525b64]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-tag:#16652c]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-string:#032f62]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-section:#0049a3]',
+  '[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-title:#5c31ab]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-keyword:#ff8a80]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-constant:#8ec0ff]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-built-in:#e3a56b]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-bullet:#c9b05a]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-comment:#a0abb5]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-tag:#62d17a]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-string:#7dbbff]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-section:#8ec0ff]',
+  'dark:[&_:is([data-diff-kind=insert],[data-diff-kind=delete],[data-diff-block-kind=insert],[data-diff-block-kind=delete])]:[--syntax-title:#c5a6ff]',
+].join(' ');
+
 export const inlineDiffClassName = [
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
   '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-editor-insert/22',
@@ -196,6 +270,7 @@ export const inlineDiffClassName = [
   '[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-900',
   'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:bg-amber-950/70',
   'dark:[&_[data-editor-node=element]:not([data-editor-inline])[data-editor-void=true]:not(:has([data-slot=live-block]))[data-diff-change-kind=edit]]:before:text-amber-200',
+  inlineCodeDiffClassName,
   liveBlockDiffClassName,
   urlChangeClassName,
 ].join(' ');
@@ -245,6 +320,7 @@ const splitDiffClassName = [
   '[&_[data-diff-code-split]_pre_code>[data-editor-dom-coverage-boundary]]:block',
   '[&_[data-diff-code-split]_[aria-label="Disable_line_wrap"]]:hidden!',
   '[&_[data-diff-code-split]_[aria-label="Wrap_lines"]]:hidden!',
+  splitCodeDiffClassName,
 ].join(' ');
 
 const splitDiffVoidClassName = [
@@ -2393,32 +2469,30 @@ const useCodeHighlightState = (
 };
 
 const codeRowTint = {
-  after: { modify: 'bg-editor-insert/8', whole: 'bg-editor-insert/12' },
-  before: { modify: 'bg-editor-delete/8', whole: 'bg-editor-delete/12' },
+  after: codeDiffInsertTint,
+  before: codeDiffDeleteTint,
 } as const;
 
 // Solid opaque backgrounds so horizontally scrolled code never bleeds behind
 // the sticky line-number and +/- gutter.
 const codeGutterBg = {
   after: {
-    modify:
-      'bg-[color-mix(in_oklab,var(--editor-insert)_10%,var(--background))]',
+    changed: codeDiffInsertTint,
     unchanged: 'bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]',
-    whole:
-      'bg-[color-mix(in_oklab,var(--editor-insert)_14%,var(--background))]',
   },
   before: {
-    modify:
-      'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,var(--background))]',
+    changed: codeDiffDeleteTint,
     unchanged: 'bg-[color-mix(in_oklab,var(--muted)_50%,var(--background))]',
-    whole:
-      'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_14%,var(--background))]',
   },
 } as const;
 
+// Opaque 18% word-change fill so intra-line emphasis never stacks alpha on top
+// of the 10% row tint and keeps every syntax token >=4.5:1 WCAG AA.
 const codeChangeMark = {
-  after: 'bg-editor-insert/24!',
-  before: 'bg-editor-delete/24!',
+  after:
+    'bg-[color-mix(in_oklab,var(--editor-insert)_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]!',
+  before:
+    'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]!',
 } as const;
 
 const codeDiffRangesOf = (
@@ -2616,11 +2690,7 @@ function SplitCodeBlockLines({
         ? emptyLineDiffOf(line, ranges)
         : undefined;
 
-    const gutterVariant = !changed
-      ? 'unchanged'
-      : row.kind === 'modify'
-        ? 'modify'
-        : 'whole';
+    const gutterVariant = changed ? 'changed' : 'unchanged';
 
     return (
       <span
@@ -2628,8 +2698,8 @@ function SplitCodeBlockLines({
         className={cn(
           'flex min-w-full',
           layout.wrap ? 'min-h-5 w-full items-start' : 'h-5 w-max items-center',
-          changed &&
-            codeRowTint[pane][row.kind === 'modify' ? 'modify' : 'whole']
+          changed && codeRowTint[pane],
+          changed && codeDiffSyntaxClassName
         )}
         data-diff-code-row-kind={row.kind}
         data-slot="diff-code-row"
