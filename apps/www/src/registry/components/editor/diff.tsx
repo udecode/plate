@@ -2475,11 +2475,12 @@ const codeGutterBg = {
 } as const;
 
 // Opaque 18% word-change fill so intra-line emphasis never stacks alpha on top
-// of the 10% row tint and keeps every syntax token >=4.5:1 WCAG AA. Deleted
-// words also strike through, so the change never relies on color alone.
+// of the 10% row tint and keeps every syntax token >=4.5:1 WCAG AA. Inserted
+// words underline and deleted words strike through, so neither relies on color
+// alone across Unified and Split.
 const codeChangeMark = {
   after:
-    'bg-[color-mix(in_oklab,var(--editor-insert)_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]!',
+    'bg-[color-mix(in_oklab,var(--editor-insert)_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]! underline decoration-emerald-800 dark:decoration-emerald-300 decoration-[1.5px] underline-offset-2',
   before:
     'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]! line-through decoration-rose-900/75 dark:decoration-rose-300/75',
 } as const;
@@ -2620,11 +2621,13 @@ const emptyLineDiffOf = (
  * facing the other pane's unmatched line.
  */
 function CodeDiffLineRow({
+  dualLineNumbers = false,
   pane,
   ranges,
   row,
   tokens,
 }: {
+  dualLineNumbers?: boolean;
   pane: DiffPane;
   ranges: readonly CodeDiffRange[];
   row: SplitCodeRow;
@@ -2657,6 +2660,11 @@ function CodeDiffLineRow({
 
   const changed = row.kind !== 'unchanged';
   const sign = changed ? (pane === 'before' ? '-' : '+') : '';
+  const beforeLineNumber =
+    !changed || pane === 'before' ? row.before?.lineNumber : undefined;
+  const afterLineNumber =
+    !changed || pane === 'after' ? row.after?.lineNumber : undefined;
+  const lineNumberTone = changed ? 'text-foreground/75' : 'text-foreground/65';
   const emptyDiff =
     changed && line.text.length === 0
       ? emptyLineDiffOf(line, ranges)
@@ -2681,13 +2689,32 @@ function CodeDiffLineRow({
         )}
         data-slot="diff-code-gutter"
       >
-        <span
-          className={cn(
-            'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
-            changed ? 'text-foreground/75' : 'text-foreground/65'
-          )}
-          data-line-number={line.lineNumber}
-        />
+        {dualLineNumbers ? (
+          <>
+            <span
+              className={cn(
+                'w-7 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number-before)] sm:w-8',
+                lineNumberTone
+              )}
+              data-line-number-before={beforeLineNumber}
+            />
+            <span
+              className={cn(
+                'w-7 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)] sm:w-8',
+                lineNumberTone
+              )}
+              data-line-number={afterLineNumber}
+            />
+          </>
+        ) : (
+          <span
+            className={cn(
+              'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
+              lineNumberTone
+            )}
+            data-line-number={line.lineNumber}
+          />
+        )}
         <span
           className={cn(
             'w-3.5 shrink-0 text-center text-xs leading-5 font-bold before:content-[attr(data-line-sign)]',
@@ -2785,9 +2812,9 @@ function SplitCodeBlockLines({
 }
 
 /**
- * Renders a changed code block in the Unified view as one row per unchanged,
- * deleted or inserted line, and a modified line as its `-` row stacked over
- * its `+` row.
+ * Renders a changed code block in the Unified view with separate old/new line
+ * number columns, ordering deletions before additions within each contiguous
+ * changed run so both number columns stay strictly monotonic.
  */
 function UnifiedCodeBlockLines({
   editor,
@@ -2807,24 +2834,37 @@ function UnifiedCodeBlockLines({
     [language, layout.text, lowlight]
   );
 
-  return layout.rows.flatMap((row) => {
-    const panes: readonly DiffPane[] =
-      row.kind === 'modify'
-        ? diffPanes
-        : row.kind === 'delete'
-          ? ['before']
-          : ['after'];
+  const entries: Array<Readonly<{ pane: DiffPane; row: SplitCodeRow }>> = [];
+  let deletedRun: Array<Readonly<{ pane: DiffPane; row: SplitCodeRow }>> = [];
+  let insertedRun: Array<Readonly<{ pane: DiffPane; row: SplitCodeRow }>> = [];
 
-    return panes.map((pane) => (
-      <CodeDiffLineRow
-        key={`${codeRowKeyOf(row)}:${pane}`}
-        pane={pane}
-        ranges={layout.ranges[pane]}
-        row={row}
-        tokens={tokens[pane]}
-      />
-    ));
-  });
+  const flushRun = () => {
+    entries.push(...deletedRun, ...insertedRun);
+    deletedRun = [];
+    insertedRun = [];
+  };
+
+  for (const row of layout.rows) {
+    if (row.kind === 'unchanged') {
+      flushRun();
+      entries.push({ pane: 'after', row });
+    } else {
+      if (row.before) deletedRun.push({ pane: 'before', row });
+      if (row.after) insertedRun.push({ pane: 'after', row });
+    }
+  }
+  flushRun();
+
+  return entries.map(({ pane, row }) => (
+    <CodeDiffLineRow
+      key={`${codeRowKeyOf(row)}:${pane}`}
+      dualLineNumbers
+      pane={pane}
+      ranges={layout.ranges[pane]}
+      row={row}
+      tokens={tokens[pane]}
+    />
+  ));
 }
 
 // One instance per preview editor, told its comparison once it exists.
