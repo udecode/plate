@@ -55,6 +55,7 @@ import {
   ItalicPlugin,
   TextAlignPlugin,
   UnderlinePlugin,
+  useComposedRef,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
@@ -114,7 +115,10 @@ import {
 } from '@/registry/components/editor/toolbar';
 import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
-import { createSharedResizeObserver } from '@/registry/lib/resize-observer';
+import {
+  createSharedResizeObserver,
+  observeResize,
+} from '@/registry/lib/resize-observer';
 
 import {
   ColorDropdownMenuItems,
@@ -203,6 +207,49 @@ const LOCKED_CELL_ICON_IMAGE =
 
 const LOCKED_CELL_ICON_CLASS =
   'pe-6 md:pe-6 bg-[length:12px_12px] bg-[position:right_4px_top_4px] rtl:bg-[position:left_4px_top_4px] bg-no-repeat';
+
+const TABLE_TOOLBAR_BUTTON_CLASS =
+  'size-10 min-h-10 min-w-10 touch-manipulation px-0 md:size-auto md:h-7 md:min-h-0 md:min-w-7 md:px-2.5 pointer-coarse:size-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-0';
+
+const TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS =
+  'h-10 min-h-10 min-w-10 touch-manipulation px-2 md:h-7 md:min-h-0 md:min-w-7 md:px-2 pointer-coarse:h-10 pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:px-2';
+
+const TABLE_TOOLBAR_GROUP_CLASS =
+  '[&>div]:gap-0.5 md:[&>div]:gap-0 pointer-coarse:[&>div]:gap-0.5';
+
+const EMPTY_SCROLL_FADE_MASK = 0;
+
+function readHorizontalScrollFadeMask(element: HTMLDivElement | null) {
+  if (!element) return EMPTY_SCROLL_FADE_MASK;
+  const left = element.scrollLeft > 1 ? 1 : 0;
+  const right =
+    element.scrollWidth - element.clientWidth - element.scrollLeft > 1 ? 2 : 0;
+
+  return left | right;
+}
+
+function useHorizontalScrollFades(element: HTMLDivElement | null) {
+  const mask = React.useSyncExternalStore(
+    React.useCallback(
+      (onStoreChange) => {
+        if (!element) return () => {};
+
+        element.addEventListener('scroll', onStoreChange, { passive: true });
+        const stopResize = observeResize(element, onStoreChange);
+
+        return () => {
+          element.removeEventListener('scroll', onStoreChange);
+          stopResize();
+        };
+      },
+      [element]
+    ),
+    () => readHorizontalScrollFadeMask(element),
+    () => EMPTY_SCROLL_FADE_MASK
+  );
+
+  return { left: (mask & 1) !== 0, right: (mask & 2) !== 0 };
+}
 
 function TableFloatingToolbarBase({
   authoredPreview,
@@ -308,9 +355,10 @@ function TableMultiCellFormattingGroup() {
     ALIGN_ITEMS.find((item) => item.value === alignValue) ?? ALIGN_ITEMS[0];
 
   return (
-    <ToolbarGroup>
+    <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
       {hasBold && (
         <ToolbarButton
+          className={TABLE_TOOLBAR_BUTTON_CLASS}
           pressed={boldActive}
           tooltip="Bold"
           onClick={() => {
@@ -323,6 +371,7 @@ function TableMultiCellFormattingGroup() {
       )}
       {hasItalic && (
         <ToolbarButton
+          className={TABLE_TOOLBAR_BUTTON_CLASS}
           pressed={italicActive}
           tooltip="Italic"
           onClick={() => {
@@ -335,6 +384,7 @@ function TableMultiCellFormattingGroup() {
       )}
       {hasUnderline && (
         <ToolbarButton
+          className={TABLE_TOOLBAR_BUTTON_CLASS}
           pressed={underlineActive}
           tooltip="Underline"
           onClick={() => {
@@ -348,7 +398,11 @@ function TableMultiCellFormattingGroup() {
       {hasAlign && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger>
-            <ToolbarButton tooltip="Align" isDropdown>
+            <ToolbarButton
+              className={TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS}
+              tooltip="Align"
+              isDropdown
+            >
               {currentAlign.icon}
             </ToolbarButton>
           </DropdownMenuTrigger>
@@ -533,6 +587,7 @@ function TableCellLockButton({ tableNodeKey }: { tableNodeKey: NodeKey }) {
     <ToolbarButton
       aria-keyshortcuts={lockShortcut?.ariaKeyShortcuts}
       aria-label={baseLabel}
+      className={TABLE_TOOLBAR_BUTTON_CLASS}
       disabled={disabled}
       pressed={snapshot.allOwnLocked}
       tooltip={tooltip}
@@ -569,6 +624,10 @@ function TableFloatingToolbarContent({
 }) {
   const editor = useEditor();
   const toolbar = useTableToolbarState({ singleCell, tableNodeKey });
+  const [scrollElement, setScrollElement] =
+    React.useState<HTMLDivElement | null>(null);
+  const toolbarRef = useComposedRef(barRef, setScrollElement);
+  const scrollFades = useHorizontalScrollFades(scrollElement);
 
   if (!toolbar.element) return null;
 
@@ -583,201 +642,230 @@ function TableFloatingToolbarContent({
       contentEditable={false}
       {...props}
     >
-      <Toolbar
-        ref={barRef}
-        className="no-scrollbar flex w-auto max-w-[80vw] flex-row overflow-x-auto rounded-md border bg-popover p-1 shadow-md print:hidden"
-        contentEditable={false}
-        onOverlayOpenChange={onOverlayOpenChange}
-      >
-        {!singleCell && !lockState.selectionContentLocked && (
-          <TableMultiCellFormattingGroup />
-        )}
-        <ToolbarGroup>
-          {toolbar.canFormatCell && (
-            <ColorDropdownMenu tooltip="Background color">
-              <PaintBucketIcon />
-            </ColorDropdownMenu>
-          )}
-          {toolbar.canMerge && (
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.merge();
-                editor.api.dom.focus();
-              }}
-              tooltip="Merge cells"
-            >
-              <CombineIcon />
-            </ToolbarButton>
-          )}
-          {toolbar.canUnmerge && (
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.split();
-                editor.api.dom.focus();
-              }}
-              tooltip="Unmerge cells"
-            >
-              <UngroupIcon />
-            </ToolbarButton>
-          )}
-          {toolbar.canSplitCell && (
-            <TableSplitCellDropdownMenu
-              columnsLocked={!toolbar.canSplitColumns}
-              rowsLocked={!toolbar.canSplitRows}
-            />
-          )}
-
-          {toolbar.canFormatCell && (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger>
-                <ToolbarButton tooltip="Cell borders">
-                  <Grid2X2Icon />
-                </ToolbarButton>
-              </DropdownMenuTrigger>
-
-              <DropdownMenuPortal>
-                <TableBordersDropdownMenuContent
-                  lockState={lockState}
-                  rtl={rtl}
-                />
-              </DropdownMenuPortal>
-            </DropdownMenu>
-          )}
-
-          {toolbar.canFormatCell && <TableVerticalAlignDropdownMenu />}
-
+      <div className="relative flex w-auto max-w-[calc(100vw-1.5rem)] items-center overflow-hidden rounded-md border bg-popover shadow-md sm:max-w-[80vw] print:hidden">
+        <Toolbar
+          ref={toolbarRef}
+          className="no-scrollbar flex w-auto max-w-full flex-row overflow-x-auto p-1"
+          contentEditable={false}
+          onOverlayOpenChange={onOverlayOpenChange}
+        >
           {!singleCell && !lockState.selectionContentLocked && (
-            <ToolbarButton
-              onClick={() => {
-                editor.plugin(TablePlugin).update.clearCells();
-                editor.api.dom.focus();
-              }}
-              tooltip="Clear cells"
-            >
-              <EraserIcon />
-            </ToolbarButton>
+            <TableMultiCellFormattingGroup />
           )}
-
-          {singleCell && toolbar.canDeleteTable && (
-            <ToolbarGroup>
+          <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
+            {toolbar.canFormatCell && (
+              <ColorDropdownMenu tooltip="Background color">
+                <PaintBucketIcon />
+              </ColorDropdownMenu>
+            )}
+            {toolbar.canMerge && (
               <ToolbarButton
+                className={TABLE_TOOLBAR_BUTTON_CLASS}
                 onClick={() => {
-                  runSingleCellAction(() => {
-                    editor.plugin(TablePlugin).update.remove({ at: element });
-                  });
+                  editor.plugin(TablePlugin).update.merge();
+                  editor.api.dom.focus();
                 }}
-                tooltip="Delete table"
+                tooltip="Merge cells"
               >
-                <Trash2Icon />
+                <CombineIcon />
               </ToolbarButton>
-            </ToolbarGroup>
-          )}
-        </ToolbarGroup>
+            )}
+            {toolbar.canUnmerge && (
+              <ToolbarButton
+                className={TABLE_TOOLBAR_BUTTON_CLASS}
+                onClick={() => {
+                  editor.plugin(TablePlugin).update.split();
+                  editor.api.dom.focus();
+                }}
+                tooltip="Unmerge cells"
+              >
+                <UngroupIcon />
+              </ToolbarButton>
+            )}
+            {toolbar.canSplitCell && (
+              <TableSplitCellDropdownMenu
+                columnsLocked={!toolbar.canSplitColumns}
+                rowsLocked={!toolbar.canSplitRows}
+              />
+            )}
 
-        {singleCell &&
-          (toolbar.canInsertRowBefore ||
-            toolbar.canInsertRowAfter ||
-            toolbar.canDeleteRow) && (
-            <ToolbarGroup>
-              {toolbar.canInsertRowBefore && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor
-                        .plugin(TablePlugin)
-                        .update.insertRow({ before: true });
-                    });
-                  }}
-                  tooltip="Insert row before"
-                >
-                  <ArrowUp />
-                </ToolbarButton>
-              )}
-              {toolbar.canInsertRowAfter && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor.plugin(TablePlugin).update.insertRow();
-                    });
-                  }}
-                  tooltip="Insert row after"
-                >
-                  <ArrowDown />
-                </ToolbarButton>
-              )}
-              {toolbar.canDeleteRow && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor.plugin(TablePlugin).update.removeRow();
-                    });
-                  }}
-                  tooltip="Delete row"
-                >
-                  <XIcon />
-                </ToolbarButton>
-              )}
-            </ToolbarGroup>
-          )}
+            {toolbar.canFormatCell && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger>
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    tooltip="Cell borders"
+                  >
+                    <Grid2X2Icon />
+                  </ToolbarButton>
+                </DropdownMenuTrigger>
 
-        {singleCell &&
-          (toolbar.canInsertColBefore ||
-            toolbar.canInsertColAfter ||
-            toolbar.canDeleteCol) && (
-            <ToolbarGroup>
-              {toolbar.canInsertColBefore && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor
-                        .plugin(TablePlugin)
-                        .update.insertColumn({ before: true });
-                    });
-                  }}
-                  tooltip="Insert column before"
-                >
-                  {rtl ? <ArrowRight /> : <ArrowLeft />}
-                </ToolbarButton>
-              )}
-              {toolbar.canInsertColAfter && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor.plugin(TablePlugin).update.insertColumn();
-                    });
-                  }}
-                  tooltip="Insert column after"
-                >
-                  {rtl ? <ArrowLeft /> : <ArrowRight />}
-                </ToolbarButton>
-              )}
-              {toolbar.canDeleteCol && (
-                <ToolbarButton
-                  onClick={() => {
-                    runSingleCellAction(() => {
-                      editor.plugin(TablePlugin).update.removeColumn();
-                    });
-                  }}
-                  tooltip="Delete column"
-                >
-                  <XIcon />
-                </ToolbarButton>
-              )}
-            </ToolbarGroup>
-          )}
+                <DropdownMenuPortal>
+                  <TableBordersDropdownMenuContent
+                    lockState={lockState}
+                    rtl={rtl}
+                  />
+                </DropdownMenuPortal>
+              </DropdownMenu>
+            )}
 
-        <ToolbarGroup>
-          {editor.plugin(BaseLockPlugin).installed && !toolbar.isDisabled && (
-            <TableCellLockButton tableNodeKey={tableNodeKey} />
-          )}
-          <TableOptionsDropdownMenu
-            copied={toolbar.copied}
-            copy={toolbar.copy}
-            element={element}
-            gridLocked={toolbar.gridLocked || lockState.tableLocked}
+            {toolbar.canFormatCell && <TableVerticalAlignDropdownMenu />}
+
+            {!singleCell && !lockState.selectionContentLocked && (
+              <ToolbarButton
+                className={TABLE_TOOLBAR_BUTTON_CLASS}
+                onClick={() => {
+                  editor.plugin(TablePlugin).update.clearCells();
+                  editor.api.dom.focus();
+                }}
+                tooltip="Clear cells"
+              >
+                <EraserIcon />
+              </ToolbarButton>
+            )}
+
+            {singleCell && toolbar.canDeleteTable && (
+              <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
+                <ToolbarButton
+                  className={TABLE_TOOLBAR_BUTTON_CLASS}
+                  onClick={() => {
+                    runSingleCellAction(() => {
+                      editor.plugin(TablePlugin).update.remove({ at: element });
+                    });
+                  }}
+                  tooltip="Delete table"
+                >
+                  <Trash2Icon />
+                </ToolbarButton>
+              </ToolbarGroup>
+            )}
+          </ToolbarGroup>
+
+          {singleCell &&
+            (toolbar.canInsertRowBefore ||
+              toolbar.canInsertRowAfter ||
+              toolbar.canDeleteRow) && (
+              <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
+                {toolbar.canInsertRowBefore && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor
+                          .plugin(TablePlugin)
+                          .update.insertRow({ before: true });
+                      });
+                    }}
+                    tooltip="Insert row before"
+                  >
+                    <ArrowUp />
+                  </ToolbarButton>
+                )}
+                {toolbar.canInsertRowAfter && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor.plugin(TablePlugin).update.insertRow();
+                      });
+                    }}
+                    tooltip="Insert row after"
+                  >
+                    <ArrowDown />
+                  </ToolbarButton>
+                )}
+                {toolbar.canDeleteRow && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor.plugin(TablePlugin).update.removeRow();
+                      });
+                    }}
+                    tooltip="Delete row"
+                  >
+                    <XIcon />
+                  </ToolbarButton>
+                )}
+              </ToolbarGroup>
+            )}
+
+          {singleCell &&
+            (toolbar.canInsertColBefore ||
+              toolbar.canInsertColAfter ||
+              toolbar.canDeleteCol) && (
+              <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
+                {toolbar.canInsertColBefore && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor
+                          .plugin(TablePlugin)
+                          .update.insertColumn({ before: true });
+                      });
+                    }}
+                    tooltip="Insert column before"
+                  >
+                    {rtl ? <ArrowRight /> : <ArrowLeft />}
+                  </ToolbarButton>
+                )}
+                {toolbar.canInsertColAfter && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor.plugin(TablePlugin).update.insertColumn();
+                      });
+                    }}
+                    tooltip="Insert column after"
+                  >
+                    {rtl ? <ArrowLeft /> : <ArrowRight />}
+                  </ToolbarButton>
+                )}
+                {toolbar.canDeleteCol && (
+                  <ToolbarButton
+                    className={TABLE_TOOLBAR_BUTTON_CLASS}
+                    onClick={() => {
+                      runSingleCellAction(() => {
+                        editor.plugin(TablePlugin).update.removeColumn();
+                      });
+                    }}
+                    tooltip="Delete column"
+                  >
+                    <XIcon />
+                  </ToolbarButton>
+                )}
+              </ToolbarGroup>
+            )}
+
+          <ToolbarGroup className={TABLE_TOOLBAR_GROUP_CLASS}>
+            {editor.plugin(BaseLockPlugin).installed && !toolbar.isDisabled && (
+              <TableCellLockButton tableNodeKey={tableNodeKey} />
+            )}
+            <TableOptionsDropdownMenu
+              copied={toolbar.copied}
+              copy={toolbar.copy}
+              element={element}
+              gridLocked={toolbar.gridLocked || lockState.tableLocked}
+            />
+          </ToolbarGroup>
+        </Toolbar>
+        {scrollFades.left && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-7 bg-linear-to-r from-popover via-popover/85 to-transparent"
+            data-table-toolbar-fade="left"
           />
-        </ToolbarGroup>
-      </Toolbar>
+        )}
+        {scrollFades.right && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7 bg-linear-to-l from-popover via-popover/85 to-transparent"
+            data-table-toolbar-fade="right"
+          />
+        )}
+      </div>
     </FloatingPopoverContent>
   );
 }
@@ -931,7 +1019,11 @@ function TableSplitCellDropdownMenu({
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger>
-        <ToolbarButton tooltip="Split cell" isDropdown>
+        <ToolbarButton
+          className={TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS}
+          tooltip="Split cell"
+          isDropdown
+        >
           <SquareSplitHorizontalIcon />
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -986,7 +1078,11 @@ function TableVerticalAlignDropdownMenu() {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton tooltip="Vertical align" isDropdown>
+        <ToolbarButton
+          className={TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS}
+          tooltip="Vertical align"
+          isDropdown
+        >
           {current.icon}
         </ToolbarButton>
       </DropdownMenuTrigger>
@@ -1055,6 +1151,7 @@ function TableOptionsDropdownMenu({
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger>
         <ToolbarButton
+          className={TABLE_TOOLBAR_DROPDOWN_BUTTON_CLASS}
           tooltip={copied ? 'Copied!' : 'Table options'}
           isDropdown
         >
@@ -1356,7 +1453,9 @@ function ColorDropdownMenu({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger>
-        <ToolbarButton tooltip={tooltip}>{children}</ToolbarButton>
+        <ToolbarButton className={TABLE_TOOLBAR_BUTTON_CLASS} tooltip={tooltip}>
+          {children}
+        </ToolbarButton>
       </DropdownMenuTrigger>
 
       <DropdownMenuContent

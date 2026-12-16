@@ -930,10 +930,10 @@ export function SyncedBlockElement(
         'mt-4 mb-3',
         status === 'ready' && [
           'group/synced-block relative rounded-md border-2 transition-colors',
-          isStructured ? 'p-1.5' : 'px-2.5 py-1',
+          isStructured ? 'p-1.5' : 'px-2.5 py-1.5',
           hostsOpen || accessOpen
             ? 'border-destructive/65 bg-destructive/[0.02]'
-            : 'border-amber-700/20 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/25',
+            : 'border-amber-800/45 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/40',
         ]
       )}
       data-slot="synced-block"
@@ -977,14 +977,14 @@ export function SyncedBlockElement(
             ref={attachChromeSurface}
             aria-label="Synced block actions"
             className={cn(
-              'absolute right-0 bottom-full left-0 z-20 pb-1 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none motion-reduce:transition-none',
+              'z-20 transition-opacity duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] select-none motion-reduce:transition-none sm:absolute sm:top-1.5 sm:right-1.5 sm:max-w-[calc(100%-0.75rem)]',
               showToolbar
-                ? 'pointer-events-auto opacity-100'
-                : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/synced-block:pointer-events-auto group-hover/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:opacity-100'
+                ? 'pointer-events-auto opacity-100 max-sm:mb-1.5 max-sm:block'
+                : 'pointer-events-none opacity-0 focus-within:pointer-events-auto focus-within:opacity-100 group-hover/synced-block:pointer-events-auto group-hover/synced-block:opacity-100 max-sm:mb-1.5 max-sm:hidden max-sm:group-focus-within/synced-block:pointer-events-auto max-sm:group-focus-within/synced-block:block max-sm:group-focus-within/synced-block:opacity-100 max-sm:group-data-[editor-selected=true]/synced-block:pointer-events-auto max-sm:group-data-[editor-selected=true]/synced-block:block max-sm:group-data-[editor-selected=true]/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-focus-within/synced-block:opacity-100 [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:pointer-events-auto [@media(hover:none),(pointer:coarse)]:group-data-[editor-selected=true]/synced-block:opacity-100'
             )}
             role="toolbar"
           >
-            <div className="flex flex-wrap items-center justify-between gap-1 rounded-md border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs text-muted-foreground shadow-xs backdrop-blur-xs">
+            <div className="inline-flex max-w-full flex-wrap items-center justify-between gap-1 rounded-sm border border-border/80 bg-popover/95 px-1.5 py-0.5 text-xs text-muted-foreground shadow-xs backdrop-blur-xs max-sm:flex">
               <div className="flex min-w-0 flex-wrap items-center gap-1">
                 <RefreshCwIcon
                   aria-hidden="true"
@@ -1043,7 +1043,7 @@ export function SyncedBlockElement(
                     </Button>
                     {hostsOpen && (
                       <div
-                        className="absolute top-full left-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md"
+                        className="absolute top-full left-0 z-30 mt-1 w-56 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-md sm:right-0 sm:left-auto"
                         data-slot="synced-hosts-popover"
                       >
                         <div className="px-1.5 pt-0.5 pb-1.5 font-medium text-muted-foreground tabular-nums">
@@ -1098,7 +1098,7 @@ export function SyncedBlockElement(
                     </Button>
                     {accessOpen && (
                       <div
-                        className="absolute top-full left-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md"
+                        className="absolute top-full left-0 z-30 mt-1 w-48 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-popover p-2 text-xs text-popover-foreground shadow-md sm:right-0 sm:left-auto"
                         data-slot="synced-access-popover"
                       >
                         <div className="mb-1 font-medium text-muted-foreground">
