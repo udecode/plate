@@ -364,6 +364,9 @@ function ShareMembersSection({
   const visibleMembers = seededActorMember ? [seededActorMember] : active;
   const ownerCount = visibleMembers.filter((m) => m.role === 'owner').length;
   const canManage = isManager(actor.role);
+  const hasRemovableMembers =
+    canManage &&
+    visibleMembers.some((m) => !(m.role === 'owner' && ownerCount <= 1));
 
   const mutate = async (
     input: {
@@ -538,7 +541,7 @@ function ShareMembersSection({
                       <span className="shrink-0 pl-2 text-xs font-medium text-muted-foreground">
                         {DOC_SHARE_ROLE_LABELS[member.role]}
                       </span>
-                      {canManage && (
+                      {hasRemovableMembers && (
                         <span aria-hidden className="size-8 shrink-0" />
                       )}
                     </>

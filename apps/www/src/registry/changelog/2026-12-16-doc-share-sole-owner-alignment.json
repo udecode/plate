@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-16-doc-share-sole-owner-alignment",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-16-doc-share-sole-owner-alignment.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-16",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Align sole-owner role label flush right in DocumentShareDialog when no removable members exist",
+  "targets": [
+    {
+      "name": "doc-share",
+      "files": ["apps/www/src/registry/components/editor/doc-share-dialog.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-16-doc-share-align-sole-owner-role-aafb218d",
+      "kind": "fix",
+      "summary": "Align sole-owner role label flush right in DocumentShareDialog when no removable members exist",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["doc-share"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-doc-share-sole-owner-alignment",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
