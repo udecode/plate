@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.83
+
+### Patch Changes
+
+- [`24a7756`](https://github.com/udecode/plate/commit/24a77564c956d70ebb39b7afa7d80a3c0a57f59b) by [@zbeyens](https://github.com/zbeyens) – Contribute block flow flags (`pageBreakBefore`, `keepWithNext`, `keepLinesTogether`) from `BasePageFlowPlugin` into `PaginationPlugin` so virtualized paged documents compute exact page counts on initial mount.
+
 ## 54.0.0-beta.82
 
 ### Patch Changes
