@@ -110,6 +110,7 @@ const nextCli = path.join(path.dirname(nextPackagePath), 'dist', 'bin', 'next');
 
 let activeChild = null;
 let serverChild = null;
+let stoppingServer = false;
 let terminatingSignal = null;
 const abortController = new AbortController();
 
@@ -414,6 +415,7 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
     );
   }
 
+  const requestedHost = process.env.PLAYWRIGHT_HOST ?? '127.0.0.1';
   const requestedPort = process.env.PLAYWRIGHT_PORT ?? '0';
   const serverEnv = {
     ...process.env,
@@ -428,11 +430,13 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
     delete serverEnv.PORT;
   }
 
-  // Let next dev bind port 0 directly so the OS assigns a free port atomically
-  // without a probe-and-release EADDRINUSE race.
+  // Bind IPv4 loopback directly on port 0 so the OS assigns an unused port
+  // atomically without macOS wildcard-`::` collisions against `127.0.0.1`
+  // listeners (where Node/Chromium reach `::1` while Firefox hits `127.0.0.1`
+  // and fails with NS_ERROR_NET_RESET).
   const child = spawn(
     process.execPath,
-    [nextCli, 'dev', '--port', requestedPort],
+    [nextCli, 'dev', '--hostname', requestedHost, '--port', requestedPort],
     {
       cwd: appRoot,
       detached: process.platform !== 'win32',
@@ -487,6 +491,7 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
     }
   });
 
+  let serverReady = false;
   let serverExited = false;
   let serverExitReason = null;
   const serverAbort = new AbortController();
@@ -494,6 +499,11 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
     abortController.signal,
     serverAbort.signal,
   ]);
+  const formatStartupError = (message) => {
+    const logs = recentOutput.join('\n');
+
+    return new Error(logs ? `${message}\n${logs}` : message);
+  };
   const serverExitPromise = new Promise((resolve) => {
     child.once('error', (error) => {
       serverExited = true;
@@ -506,16 +516,13 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
       serverExitReason = signal
         ? `Next dev server exited on signal ${signal}`
         : `Next dev server exited with code ${code ?? 1}`;
+      if (serverReady && !terminatingSignal && !stoppingServer) {
+        console.error(formatStartupError(serverExitReason).message);
+      }
       serverAbort.abort();
       resolve();
     });
   });
-
-  const formatStartupError = (message) => {
-    const logs = recentOutput.join('\n');
-
-    return new Error(logs ? `${message}\n${logs}` : message);
-  };
 
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   let timeoutId;
@@ -559,7 +566,6 @@ const startManagedServer = async (distDirName, prewarmTargetRoutes) => {
 
   const baseURL = firstEvent.url;
   const readyURL = new URL('/api/plite/ready', baseURL);
-  let serverReady = false;
 
   while (Date.now() < deadline) {
     if (terminatingSignal || serverExited) break;
@@ -722,6 +728,7 @@ try {
     console.error(error);
   }
 } finally {
+  stoppingServer = true;
   await stopServer(serverChild);
   serverChild = null;
 
