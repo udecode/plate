@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-16-vault-bridge-workbench-header-wrap",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-16-vault-bridge-workbench-header-wrap.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-16",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Wrap Vault Bridge Workbench header actions on narrow viewports",
+  "targets": [
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-16-vault-bridge-workbench-wrap-header-actions-narrow-07294a5f",
+      "kind": "fix",
+      "summary": "Wrap Vault Bridge Workbench header actions on narrow viewports",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["vault-bridge-workbench"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-vault-bridge-workbench-header-wrap",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

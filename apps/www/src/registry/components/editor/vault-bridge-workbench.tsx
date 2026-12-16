@@ -1020,7 +1020,7 @@ export function VaultBridgeWorkbench({
           />
           {lease?.holderLabel ?? 'Folder lock'}
         </Badge>
-        <div className="ms-auto flex items-center gap-0.5">
+        <div className="ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-0.5">
           {notice && (
             <span className="px-1 text-xs text-muted-foreground" role="status">
               {notice}
@@ -1282,7 +1282,7 @@ export function VaultBridgeWorkbench({
                 ) : (
                   <span>on disk</span>
                 )}
-                <span className="ms-auto flex items-center gap-1.5">
+                <span className="ms-auto flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
                   <Badge
                     className="font-normal text-muted-foreground"
                     data-block-id-tags={blockIds}
