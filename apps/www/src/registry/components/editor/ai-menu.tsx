@@ -882,7 +882,7 @@ export function AIMenu() {
   const card = (
     <Command
       className={cn(
-        'w-full rounded-xl border border-border/80 bg-popover',
+        'w-full rounded-xl border border-input bg-popover',
         inlineHost ? 'shadow-md' : 'shadow-lg',
         !value &&
           canSubmit &&
@@ -1011,7 +1011,7 @@ export function AIMenu() {
         </div>
       ) : (
         <div
-          className="flex items-center gap-2 border-b px-3 py-1"
+          className="flex items-center gap-2 border-b border-input px-3 py-1"
           data-slot="ai-menu-prompt"
         >
           <PlateAiIcon
