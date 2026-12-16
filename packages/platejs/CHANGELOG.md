@@ -1,5 +1,11 @@
 # platejs
 
+## 54.0.0-beta.84
+
+### Patch Changes
+
+- [`80ade14`](https://github.com/udecode/plate/commit/80ade14433c487cf6b14f795e20c2c05845ebfd0) by [@zbeyens](https://github.com/zbeyens) – Remove top-level `await` from `platejs/markdown` optional peer loading so browser bundles stay synchronous ESM modules on iOS Safari while preserving lazy optional-peer error reporting in Node.js.
+
 ## 54.0.0-beta.83
 
 ### Patch Changes
