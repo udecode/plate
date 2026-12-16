@@ -1042,6 +1042,89 @@ export const resolveCollapsedRangeRect = (
   return isUsableScrollRect(rect) ? rect : null;
 };
 
+const findEnclosingBlockVoid = (element: Element): Element | null => {
+  for (
+    let el: Element | null = element;
+    el;
+    el = getFlatTreeParentElement(el)
+  ) {
+    if (el.getAttribute?.('data-editor-void') === 'true') {
+      return el.getAttribute('data-editor-inline') === 'true' ? null : el;
+    }
+    if (
+      el.hasAttribute?.('data-editor-root') ||
+      el.getAttribute?.('contenteditable') === 'true'
+    ) {
+      return null;
+    }
+  }
+
+  return null;
+};
+
+const getNearestVerticalScrollBox = (element: Element): ScrollRect | null => {
+  const doc = element.ownerDocument;
+  const scrollingElement = doc?.scrollingElement ?? doc?.documentElement;
+
+  if (!doc || !scrollingElement) return null;
+
+  const win = doc.defaultView;
+  const viewportBox = win
+    ? getVisibleViewportBox(win, scrollingElement, MARGIN)
+    : null;
+  const hasViewportBox = Boolean(
+    viewportBox && viewportBox.bottom > viewportBox.top
+  );
+
+  for (
+    let el = getFlatTreeParentElement(element);
+    el;
+    el = getFlatTreeParentElement(el)
+  ) {
+    if (el === scrollingElement) break;
+
+    const style = getElementStyle(el);
+
+    if (canScroll(el, style, 'y', true)) {
+      const scale = getElementScale(el, el.getBoundingClientRect());
+      const own = getScrollContainerBox(el, style, scale, MARGIN);
+
+      if (own.bottom <= own.top) return null;
+
+      return hasViewportBox && viewportBox
+        ? {
+            bottom: Math.min(own.bottom, viewportBox.bottom),
+            left: Math.max(own.left, viewportBox.left),
+            right: Math.min(own.right, viewportBox.right),
+            top: Math.max(own.top, viewportBox.top),
+          }
+        : own;
+    }
+
+    if (style?.position === 'fixed') {
+      return hasViewportBox ? viewportBox : null;
+    }
+  }
+
+  return hasViewportBox ? viewportBox : null;
+};
+
+export const isElementIntersectingScrollViewport = (
+  element: Element
+): boolean => {
+  if (typeof element.getBoundingClientRect !== 'function') return false;
+
+  const rect = element.getBoundingClientRect();
+
+  if (!isUsableScrollRect(rect)) return false;
+
+  const box = getNearestVerticalScrollBox(element);
+
+  if (!box || box.bottom <= box.top) return false;
+
+  return rect.bottom > box.top && rect.top < box.bottom;
+};
+
 export const scrollDOMRangeFocusIntoViewIfNeeded = (
   domRange: DOMRange,
   isBackward = false
@@ -1053,6 +1136,52 @@ export const scrollDOMRangeFocusIntoViewIfNeeded = (
   const leafEl = isDOMElement(container) ? container : container.parentElement;
 
   if (!leafEl) return;
+
+  const blockVoidEl = findEnclosingBlockVoid(leafEl);
+
+  if (blockVoidEl && typeof blockVoidEl.getBoundingClientRect === 'function') {
+    const voidRect = blockVoidEl.getBoundingClientRect();
+
+    if (!isUsableScrollRect(voidRect)) return;
+
+    const scrollBox = getNearestVerticalScrollBox(blockVoidEl);
+
+    if (scrollBox && scrollBox.bottom > scrollBox.top) {
+      const boxHeight = scrollBox.bottom - scrollBox.top;
+
+      if (voidRect.height > boxHeight) {
+        if (
+          voidRect.bottom > scrollBox.top &&
+          voidRect.top < scrollBox.bottom
+        ) {
+          return;
+        }
+
+        const clampedRect: ScrollRect =
+          voidRect.top >= scrollBox.bottom
+            ? {
+                ...toScrollRect(voidRect),
+                bottom: voidRect.top + boxHeight,
+              }
+            : {
+                ...toScrollRect(voidRect),
+                top: voidRect.bottom - boxHeight,
+              };
+
+        scrollRectIntoView({
+          rect: clampedRect,
+          startElement: blockVoidEl,
+        });
+        return;
+      }
+    }
+
+    scrollRectIntoView({
+      rect: toScrollRect(voidRect),
+      startElement: blockVoidEl,
+    });
+    return;
+  }
 
   // jsdom's Range has no getBoundingClientRect.
   if (typeof focusRange.getBoundingClientRect !== 'function') return;

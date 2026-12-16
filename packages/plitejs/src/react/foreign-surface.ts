@@ -35,6 +35,7 @@ import {
   type SyncEpoch,
 } from '../dom';
 import {
+  isElementIntersectingScrollViewport,
   registerNestedEditorSurface,
   resolveWritingAxesInRoot,
 } from '../dom/internal';
@@ -243,7 +244,8 @@ const exitSurfaceToRuntime = (
   at: NodeTarget | undefined,
   fallbackNodeKey: NodeKey | null,
   direction: ForeignSurfaceExitDirection,
-  onExit?: (direction: ForeignSurfaceExitDirection) => boolean | void
+  onExit?: (direction: ForeignSurfaceExitDirection) => boolean | void,
+  host?: HTMLElement | null
 ): boolean => {
   if (onExit?.(direction) === true) {
     return true;
@@ -255,10 +257,25 @@ const exitSurfaceToRuntime = (
   if (!path) return false;
 
   const { editor } = runtime;
+  const surfaceElement =
+    host ??
+    (() => {
+      const node = editor.read.nodes.get(path)?.[0];
+
+      return node ? editor.api.dom.resolveDOMNode(node) : null;
+    })();
+  const surfaceIntersectsViewport = Boolean(
+    surfaceElement && isElementIntersectingScrollViewport(surfaceElement)
+  );
   let moved = false;
+  let preserveScroll = false;
 
   editor.update((tx) => {
     if (direction === 'block') {
+      if (surfaceIntersectsViewport) {
+        tx.tags.add('skip-scroll-into-view');
+        preserveScroll = true;
+      }
       tx.selection.set(SelectionApi.nodes([path], { mode: 'block' }));
       moved = true;
       return;
@@ -279,12 +296,19 @@ const exitSurfaceToRuntime = (
       return;
     }
 
+    if (surfaceIntersectsViewport) {
+      tx.tags.add('skip-scroll-into-view');
+      preserveScroll = true;
+    }
     tx.selection.set(SelectionApi.nodes([path], { mode: 'block' }));
     moved = true;
   });
 
   if (moved) {
-    focusPliteEditable(editor);
+    focusPliteEditable(
+      editor,
+      preserveScroll ? { preventScroll: true } : undefined
+    );
   }
 
   return moved;
@@ -456,7 +480,8 @@ export const useForeignSurface = (
         optionsRef.current?.at,
         inheritedNodeKey,
         direction,
-        optionsRef.current?.onExit
+        optionsRef.current?.onExit,
+        hostRef.current
       );
     },
     [inheritedNodeKey, runtime]
@@ -849,7 +874,8 @@ export const createNestedEditorSurfaceController = ({
           undefined,
           hostNodeKey,
           edgeDirection,
-          options.onExit
+          options.onExit,
+          childRoot
         )
       ) {
         // native-override: opt-in nested editor edge arrow exits across boundary before child caret handler swallows it
@@ -908,7 +934,8 @@ export const createNestedEditorSurfaceController = ({
         undefined,
         hostNodeKey,
         exitMode,
-        options?.onExit
+        options?.onExit,
+        childRoot
       )
     ) {
       // native-override: opt-in nested editor Escape exits back to enclosing parent block
@@ -934,7 +961,8 @@ export const createNestedEditorSurfaceController = ({
           undefined,
           hostNodeKey,
           direction,
-          options.onExit
+          options.onExit,
+          childRoot
         )
       ) {
         // native-override: opt-in nested editor Tab moves selection into enclosing parent editor

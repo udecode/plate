@@ -122,6 +122,7 @@ export {
 } from '../plugin/dom-text-display';
 export {
   getVisibleViewportBox,
+  isElementIntersectingScrollViewport,
   resolveCollapsedRangeRect,
   scrollDOMRangeFocusIntoViewIfNeeded,
 } from '../plugin/dom-scroll-into-view';

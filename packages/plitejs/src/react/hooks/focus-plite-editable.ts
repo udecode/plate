@@ -44,6 +44,10 @@ import {
 
 type EditableFocusRequest = () => boolean;
 
+export type FocusPliteEditableOptions = Readonly<{
+  preventScroll?: boolean;
+}>;
+
 const createEditableFocusRequest = <
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
@@ -227,7 +231,8 @@ const focusPliteEditableForRequest = <
   TPlugins extends readonly unknown[] = readonly [],
 >(
   editor: ReactRuntimeEditor<V, TPlugins>,
-  request: EditableFocusRequest | null
+  request: EditableFocusRequest | null,
+  options?: FocusPliteEditableOptions
 ) => {
   if (!ownsEditableFocusRequest(request)) return;
 
@@ -241,6 +246,9 @@ const focusPliteEditableForRequest = <
     return;
   }
 
+  const focusOptions = options?.preventScroll
+    ? { preventScroll: true }
+    : undefined;
   const activeBeforeFocus = element ? focusedElementOnPage(element) : null;
   let focusAttempted = false;
   const markFocusAttempted = () => {
@@ -252,7 +260,7 @@ const focusPliteEditableForRequest = <
     once: true,
   });
   try {
-    editor.api.dom.focus();
+    editor.api.dom.focus(focusOptions);
   } finally {
     element?.removeEventListener('focus', markFocusAttempted, {
       capture: true,
@@ -272,7 +280,7 @@ const focusPliteEditableForRequest = <
   ) {
     element.focus({ preventScroll: true });
     if (!syncPreferredModelSelectionToDOM(editor, element)) {
-      editor.api.dom.focus();
+      editor.api.dom.focus(focusOptions);
     }
   }
 };
@@ -281,9 +289,14 @@ export const focusPliteEditable = <
   V extends Value = Value,
   TPlugins extends readonly unknown[] = readonly [],
 >(
-  editor: ReactRuntimeEditor<V, TPlugins>
+  editor: ReactRuntimeEditor<V, TPlugins>,
+  options?: FocusPliteEditableOptions
 ) => {
-  focusPliteEditableForRequest(editor, createEditableFocusRequest(editor));
+  focusPliteEditableForRequest(
+    editor,
+    createEditableFocusRequest(editor),
+    options
+  );
 };
 
 export const focusPliteEditableAfterEventFrame = <

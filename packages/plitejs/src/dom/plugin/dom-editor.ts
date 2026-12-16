@@ -430,7 +430,7 @@ export interface DOMApi {
    * stays shown. Inside an open update or read, such a root's editable takes
    * focus instead.
    */
-  focus: (options?: { retries?: number }) => void;
+  focus: (options?: { preventScroll?: boolean; retries?: number }) => void;
   /**
    * The host window of the mounted Editable of the view this editor's calls run
    * in, or null when no view is mounted.
@@ -657,7 +657,7 @@ export interface DOMEditorInterface {
    */
   focus: <V extends Value, TPlugins extends readonly unknown[]>(
     editor: DOMEditor<V, TPlugins>,
-    options?: { retries?: number }
+    options?: { preventScroll?: boolean; retries?: number }
   ) => void;
 
   /**
@@ -1976,7 +1976,7 @@ const DOMEditorImpl: DOMEditorInterface = {
         cancelSchedule();
         cancelRetry();
         if (superseded() || placedSince(editor, generation)) return;
-        DOMEditorImpl.focus(editor, { retries: retries - 1 });
+        DOMEditorImpl.focus(editor, { ...options, retries: retries - 1 });
       };
       const cleanTarget =
         dirtyTarget && IS_NODE_MAP_DIRTY.get(dirtyTarget)
