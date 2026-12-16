@@ -1,8 +1,31 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-import { makeRunner } from './beta-release.mjs';
+const resolveRoot = () =>
+  spawnSync('git', ['rev-parse', '--show-toplevel'], {
+    encoding: 'utf-8',
+  }).stdout.trim() || process.cwd();
+
+function makeRunner(cwd = resolveRoot()) {
+  const sh = (command, args) =>
+    spawnSync(command, args, {
+      cwd,
+      encoding: 'utf-8',
+      maxBuffer: 64 << 20,
+    });
+  const out = (command, args) => {
+    const result = sh(command, args);
+    if (result.status !== 0) {
+      throw new Error(
+        `${command} ${args.join(' ')}: ${(result.stderr || result.stdout).trim().split('\n')[0]}`
+      );
+    }
+    return result.stdout.trim();
+  };
+  return { out, sh };
+}
 
 const USAGE = `Usage: node tooling/scripts/close-released-issues.mjs --version <version> [--repo <owner/repo>] [--ref <git-ref>] [--dry-run]`;
 

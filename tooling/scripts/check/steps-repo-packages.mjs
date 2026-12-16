@@ -12,9 +12,27 @@ export const steps = [
     invariant:
       'platejs vNext enforces a unidirectional Layer 0 to 4 import DAG, sideEffects: false, DOM/React-free core/static/history closures, and zero import edges between legacy plitejs/platejs and vnext.',
     affected: touches(
-      'packages/platejs/src/vnext/',
+      'packages/platejs/src/',
+      'packages/plitejs/src/',
       'packages/platejs/package.json',
       'tooling/scripts/check-vnext-dag.mjs'
+    ),
+    key: [],
+  },
+  {
+    name: 'vnext-behavioral',
+    run: 'node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
+    fix: 'Fix vNext golden behavioral parity, P0 regressions, or nominal PluginHandle TS7056/TS2589 type regressions and rerun node tooling/scripts/verify-golden-behavioral.mjs && node tooling/scripts/verify-vnext-types.mjs',
+    invariant:
+      'platejs vNext passes deterministic golden behavioral parity (vnext vs legacy + P0 regressions) and 100/1000-plugin nominal declaration emit without TS7056/TS2589.',
+    affected: touches(
+      'packages/platejs/src/vnext/',
+      'packages/plitejs/src/',
+      'packages/platejs/package.json',
+      'config/plite-source-aliases.ts',
+      'tooling/scripts/golden-behavioral/',
+      'tooling/scripts/verify-golden-behavioral.mjs',
+      'tooling/scripts/verify-vnext-types.mjs'
     ),
     key: [],
   },

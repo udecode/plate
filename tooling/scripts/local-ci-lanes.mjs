@@ -135,6 +135,7 @@ const PACKAGES_STEPS = new Set([
   'ink-invariants',
   'interchange-invariants',
   'knip',
+  'vnext-behavioral',
   'vnext-dag',
   'lens-invariants',
   'link-invariants',
