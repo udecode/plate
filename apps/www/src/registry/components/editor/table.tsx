@@ -113,7 +113,10 @@ import {
   ToolbarGroup,
   ToolbarMenuGroup,
 } from '@/registry/components/editor/toolbar';
-import { useFloatingToolbarVisibility } from '@/registry/components/editor/toolbar-overlay';
+import {
+  useCoarsePointer,
+  useFloatingToolbarVisibility,
+} from '@/registry/components/editor/toolbar-overlay';
 import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 import {
   createSharedResizeObserver,
@@ -281,6 +284,8 @@ function TableFloatingToolbarBase({
     allowReadOnly: true,
     focusMode: 'focused',
   });
+  // Touch docks the keyboard toolbar at the viewport bottom, so the table toolbar sits above the table instead of stacking on it.
+  const touch = useCoarsePointer(wrapperEl?.ownerDocument);
   const { isOpen, showContent, singleCell } = useTableFloatingToolbar({
     barRef,
     handleMenuOpen,
@@ -329,6 +334,7 @@ function TableFloatingToolbarBase({
             {...props}
             barRef={barRef}
             onOverlayOpenChange={onOverlayOpenChange}
+            side={touch ? 'top' : props.side}
             singleCell={singleCell}
             tableNodeKey={tableNodeKey}
           />
@@ -2032,9 +2038,10 @@ function ActiveTableSurfaceView({
                 {...extendRowProps}
                 aria-label="Add row"
                 className={cn(
-                  'pointer-events-auto absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
+                  'pointer-events-auto absolute -bottom-6 start-4 end-0 z-30 flex h-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-x-0 before:-top-1.25 before:h-1.25',
                   'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
-                  'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                  // Touch reaches row insertion through the table toolbar's 40px buttons.
+                  'opacity-0 focus-visible:opacity-100 pointer-coarse:hidden [@media(hover:none)]:hidden',
                   controls.extendPreview?.axis === 'row' &&
                     'border-ring bg-accent opacity-100'
                 )}
@@ -2063,10 +2070,10 @@ function ActiveTableSurfaceView({
                     {...extendColProps}
                     aria-label="Add column"
                     className={cn(
-                      'pointer-events-auto absolute -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground/70 transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
+                      'pointer-events-auto absolute -end-6 z-30 flex w-5 items-center justify-center rounded-md border border-transparent bg-muted/50 text-muted-foreground transition-[opacity,background-color,color] duration-100 select-none before:absolute before:inset-y-0 before:-start-1.25 before:w-1.25',
                       slice === null && 'top-0 bottom-0',
                       'cursor-pointer touch-none hover:border-border/80 hover:bg-accent hover:text-foreground',
-                      'opacity-0 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+                      'opacity-0 focus-visible:opacity-100 pointer-coarse:hidden [@media(hover:none)]:hidden',
                       controls.extendPreview?.axis === 'column' &&
                         'border-ring bg-accent opacity-100'
                     )}

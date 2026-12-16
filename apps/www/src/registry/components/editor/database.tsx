@@ -20,6 +20,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
+import { cn } from '@/lib/utils';
+
 import { DatabaseBoard } from './database-board';
 import { DatabaseCalendar } from './database-calendar';
 import { isTyping } from './database-cell';
@@ -433,7 +435,11 @@ export function DatabaseElement(
               </div>
             )}
             <div
-              className={`mb-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-1.5 ${MOBILE_BLEED_CLASS} max-sm:flex-col max-sm:items-stretch`}
+              className={cn(
+                'mb-1.5 flex flex-wrap items-center justify-between gap-2 pb-1.5 max-sm:flex-col max-sm:items-stretch',
+                effectiveView.layout !== 'table' && 'border-b border-border',
+                MOBILE_BLEED_CLASS
+              )}
             >
               <DatabaseViewTabs
                 activeView={effectiveView}

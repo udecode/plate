@@ -480,7 +480,7 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                   message.role === 'user' ? (
                     <div
                       className={cn(
-                        'group/user flex min-w-0 flex-col items-end gap-1 self-end',
+                        'group/user relative flex min-w-0 flex-col items-end gap-1 self-end pointer-fine:mb-2',
                         editingMessageId === message.id ? 'w-full' : 'ms-10'
                       )}
                       data-workspace-ai-message="user"
@@ -516,7 +516,10 @@ export function WorkspaceAiDrawer(props: WorkspaceAiDrawerProps) {
                         </div>
                       )}
                       {editingMessageId !== message.id && (
-                        <div className="-me-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/user:opacity-100 group-hover/user:opacity-100 [@media(pointer:coarse)]:opacity-100">
+                        <div
+                          className="-me-1.5 flex items-center gap-0.5 opacity-0 transition-opacity group-focus-within/user:opacity-100 group-hover/user:opacity-100 pointer-fine:pointer-events-none pointer-fine:absolute pointer-fine:end-0 pointer-fine:top-full pointer-fine:z-10 pointer-fine:pt-0.5 pointer-fine:group-focus-within/user:pointer-events-auto pointer-fine:group-hover/user:pointer-events-auto [@media(pointer:coarse)]:opacity-100"
+                          data-workspace-ai-user-actions=""
+                        >
                           <Button
                             className="text-muted-foreground"
                             data-workspace-ai-user-copy=""

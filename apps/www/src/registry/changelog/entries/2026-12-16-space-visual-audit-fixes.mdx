@@ -1,0 +1,30 @@
+---
+id: 2026-12-16-space-visual-audit-fixes
+date: 2026-12-16
+status: draft
+kind: fix
+summary: 'Fix database, table, code block, synced block, and Workspace AI visual and touch defects'
+change: { 'type': 'source', 'date': '2026-12-16', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-16-database-autofill-slot-open-target-divider-fade-overlay-5b1e9c27","kind":"fix","migrationNotes":[]} -->
+
+- **`database`**: Reserve a trailing slot so the AI autofill button never covers cell text, give the touch row Open button a 40px hit area, start the table divider at the grid header so it ends where the grid ends, show the right scroll fade only when columns are clipped, and hide editor hover chrome while a toolbar or filter bar popover is open.
+
+<!-- entry: {"id":"2026-12-16-table-toolbar-touch-placement-insert-strips-8c2d4f61","kind":"fix","migrationNotes":[]} -->
+
+- **`table`**, **`floating-toolbar`**: Place the table toolbar above the table on touch so it no longer stacks on the keyboard toolbar, pad the keyboard toolbar from the screen edges, hide the 20px add row and add column strips on touch, and raise their plus icon contrast.
+
+<!-- entry: {"id":"2026-12-16-code-block-touch-controls-3a7e0b95","kind":"fix","migrationNotes":[]} -->
+
+- **`code-block-container`**: Size code block header controls to 36px with a 4px gap on coarse pointers, and keep them in their own row instead of over the first code line.
+
+<!-- entry: {"id":"2026-12-16-synced-block-composer-outline-contrast-e41f7d08","kind":"fix","migrationNotes":[]} -->
+
+- **`synced-block`**, **`workspace-ai-drawer`**: Raise the synced block border and the focused Workspace AI composer outline above 3:1 contrast, and move hover-only prompt actions out of flow on fine pointers so they reserve no hidden space.
+
+<!-- entry: {"id":"2026-12-16-prompt-cite-glue-inline-citations-9f6c2a13","kind":"fix","migrationNotes":[]} -->
+
+- **`prompt-editor`**: Keep inline citation chips on the same line as the word they cite.

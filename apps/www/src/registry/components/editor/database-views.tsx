@@ -167,10 +167,14 @@ export function useHorizontalScrollFade<T extends HTMLElement>(
     if (!scrollElement) return undefined;
 
     const update = () => {
+      // Trailing edge-bleed padding is scrollable but empty; only clipped content earns the fade.
+      const paddingEnd =
+        Number.parseFloat(getComputedStyle(scrollElement).paddingRight) || 0;
+
       setCanScrollLeft(scrollElement.scrollLeft > 1);
       setCanScrollRight(
         scrollElement.scrollLeft + scrollElement.clientWidth <
-          scrollElement.scrollWidth - 2
+          scrollElement.scrollWidth - paddingEnd - 2
       );
     };
 

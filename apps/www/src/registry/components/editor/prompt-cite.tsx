@@ -1290,9 +1290,11 @@ export function parseInlineCitationHref(href: string): number | null {
 const CODE_FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
 const LINK_DEFINITION_RE = /^\s{0,3}\[(\d+)\]:/;
 const INLINE_CODE_RE = /(`+)[\s\S]*?(?<!`)\1(?!`)/g;
-// `[1]` or `[1, 2]`, neither escaped nor already a link. Reference links
-// (`[text][1]`) are skipped through their `[1]: url` definitions.
-const INLINE_CITE_MARKER_RE = /(?<!\\)\[(\d+(?:\s*,\s*\d+)*)\](?!\()/g;
+// `[1]` or `[1, 2]` with its leading spaces, neither escaped nor already a
+// link. Reference links (`[text][1]`) are skipped through their `[1]: url`
+// definitions.
+const INLINE_CITE_MARKER_RE = /([ \t]*)(?<!\\)\[(\d+(?:\s*,\s*\d+)*)\](?!\()/g;
+const NO_BREAK_SPACE = '\u00A0';
 
 /**
  * Turns bare `[1]` and `[1, 2]` markers into `prompt-cite-ref://` links so a
@@ -1317,20 +1319,29 @@ export function linkifyInlineCitations(
 
     return index >= 1 && index <= count && !defined.has(value);
   };
+  // No-break spaces keep a chip on the line of the word it cites instead of wrapping alone.
   const linkText = (text: string) =>
-    text.replace(INLINE_CITE_MARKER_RE, (match, list: string) => {
-      const values = list.split(',').map((part) => part.trim());
+    text.replace(
+      INLINE_CITE_MARKER_RE,
+      (match, space: string, list: string, offset: number) => {
+        const values = list.split(',').map((part) => part.trim());
 
-      return values.some(citable)
-        ? values
+        if (!values.some(citable)) return match;
+
+        const lead = space && offset > 0 ? NO_BREAK_SPACE : space;
+
+        return (
+          lead +
+          values
             .map((value) =>
               citable(value)
                 ? `[${Number(value)}](${PROMPT_INLINE_CITE_HREF_PREFIX}${Number(value)})`
                 : `[${value}]`
             )
-            .join(' ')
-        : match;
-    });
+            .join(NO_BREAK_SPACE)
+        );
+      }
+    );
   let fence: string | null = null;
 
   return lines

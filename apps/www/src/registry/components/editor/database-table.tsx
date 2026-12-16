@@ -1220,7 +1220,7 @@ export function DatabaseTable({
       <th
         {...pickGridCellAriaProps(gridWindow.getCellProps(0, colIndex))}
         className={cn(
-          'group/col sticky top-0 border-b border-border bg-background px-2 py-1.5 text-left font-normal',
+          'group/col sticky top-0 border-y border-border bg-background px-2 py-1.5 text-left font-normal',
           isValue
             ? 'z-20'
             : cn(
@@ -1716,7 +1716,7 @@ export function DatabaseTable({
                   return property ? header(property, colSeg.index) : null;
                 })}
                 {edit && (
-                  <th className="sticky top-0 z-20 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
+                  <th className="sticky top-0 z-20 min-w-10 border-y border-border bg-background px-1 text-left font-normal">
                     <AddPropertyMenu edit={edit}>
                       <button
                         aria-label="Add a property"

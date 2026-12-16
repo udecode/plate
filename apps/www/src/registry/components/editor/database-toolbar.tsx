@@ -39,6 +39,7 @@ import {
   type ViewConfigPatch,
   viewDisplayName,
 } from 'platejs/database';
+import { useEditorOverlay } from 'platejs/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
@@ -691,6 +692,10 @@ export function DatabaseQueryToolbar({
   const sortOpen = menus.sort;
   const propsOpen = menus.props;
   const searchOpen = menus.search;
+
+  useEditorOverlay(
+    menus.filter || menus.group || menus.props || menus.sort || menus.templates
+  );
 
   const setMenu = (menu: ToolbarMenu, open: boolean) => {
     const next = { ...menusRef.current, [menu]: open };

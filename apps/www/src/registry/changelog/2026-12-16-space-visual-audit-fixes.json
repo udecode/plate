@@ -1,0 +1,192 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-16-space-visual-audit-fixes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-16-space-visual-audit-fixes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-16",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix database, table, code block, synced block, and Workspace AI visual and touch defects",
+  "targets": [
+    {
+      "name": "database",
+      "files": [
+        "apps/www/src/registry/components/editor/database-autofill.tsx",
+        "apps/www/src/registry/components/editor/database-board-dnd.ts",
+        "apps/www/src/registry/components/editor/database-board.tsx",
+        "apps/www/src/registry/components/editor/database-calendar.tsx",
+        "apps/www/src/registry/components/editor/database-cell.tsx",
+        "apps/www/src/registry/components/editor/database-chart.tsx",
+        "apps/www/src/registry/components/editor/database-gallery.tsx",
+        "apps/www/src/registry/components/editor/database-list.tsx",
+        "apps/www/src/registry/components/editor/database-pickers.tsx",
+        "apps/www/src/registry/components/editor/database-row-properties.tsx",
+        "apps/www/src/registry/components/editor/database-static.tsx",
+        "apps/www/src/registry/components/editor/database-table-parts.tsx",
+        "apps/www/src/registry/components/editor/database-table.tsx",
+        "apps/www/src/registry/components/editor/database-timeline.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar-filters.tsx",
+        "apps/www/src/registry/components/editor/database-toolbar.tsx",
+        "apps/www/src/registry/components/editor/database-views.tsx",
+        "apps/www/src/registry/components/editor/database.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "floating-toolbar",
+      "files": ["apps/www/src/registry/components/editor/floating-toolbar.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "synced-block",
+      "files": [
+        "apps/www/src/registry/components/editor/synced-block-plugin.ts",
+        "apps/www/src/registry/components/editor/synced-block-static.tsx",
+        "apps/www/src/registry/components/editor/synced-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-composer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-controls.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-controller.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer-model.ts",
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-header.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-panels.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-reply.tsx",
+        "apps/www/src/registry/components/editor/workspace-ai-tools-views.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "prompt-editor",
+      "files": [
+        "apps/www/src/registry/components/editor/prompt-cite.tsx",
+        "apps/www/src/registry/components/editor/prompt-editor.tsx",
+        "apps/www/src/registry/components/editor/prompt-markdown-reveal.ts",
+        "apps/www/src/registry/components/editor/prompt-message.ts",
+        "apps/www/src/registry/components/editor/prompt-queue.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-16-database-autofill-slot-open-target-divider-fade-overlay-5b1e9c27",
+      "kind": "fix",
+      "summary": "Reserve a trailing slot so the AI autofill button never covers cell text, give the touch row Open button a 40px hit area, start the table divider at the grid header so it ends where the grid ends, show the right scroll fade only when columns are clipped, and hide editor hover chrome while a toolbar or filter bar popover is open.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["database"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-space-visual-audit-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-16-table-toolbar-touch-placement-insert-strips-8c2d4f61",
+      "kind": "fix",
+      "summary": "Place the table toolbar above the table on touch so it no longer stacks on the keyboard toolbar, pad the keyboard toolbar from the screen edges, hide the 20px add row and add column strips on touch, and raise their plus icon contrast.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "floating-toolbar"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-space-visual-audit-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-16-code-block-touch-controls-3a7e0b95",
+      "kind": "fix",
+      "summary": "Size code block header controls to 36px with a 4px gap on coarse pointers, and keep them in their own row instead of over the first code line.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-container"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-space-visual-audit-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-16-synced-block-composer-outline-contrast-e41f7d08",
+      "kind": "fix",
+      "summary": "Raise the synced block border and the focused Workspace AI composer outline above 3:1 contrast, and move hover-only prompt actions out of flow on fine pointers so they reserve no hidden space.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["synced-block", "workspace-ai-drawer"],
+      "source": {
+        "line": 26,
+        "row": 4,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-space-visual-audit-fixes",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-16-prompt-cite-glue-inline-citations-9f6c2a13",
+      "kind": "fix",
+      "summary": "Keep inline citation chips on the same line as the word they cite.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["prompt-editor"],
+      "source": {
+        "line": 30,
+        "row": 5,
+        "legacyRelease": {
+          "date": "2026-12-16",
+          "entry": "2026-12-16-space-visual-audit-fixes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

@@ -932,8 +932,8 @@ export function SyncedBlockElement(
           'group/synced-block relative rounded-md border-2 transition-colors',
           isStructured ? 'p-1.5' : 'px-2.5 py-1.5',
           hostsOpen || accessOpen
-            ? 'border-destructive/65 bg-destructive/[0.02]'
-            : 'border-amber-800/45 focus-within:border-destructive/65 hover:border-destructive/65 data-[editor-selected=true]:border-destructive/65 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/40',
+            ? 'border-destructive/75 bg-destructive/[0.02]'
+            : 'border-amber-800/70 focus-within:border-destructive/75 hover:border-destructive/75 data-[editor-selected=true]:border-destructive/75 data-[editor-selected=true]:bg-destructive/[0.02] dark:border-amber-400/50',
         ]
       )}
       data-slot="synced-block"

@@ -509,12 +509,14 @@ function TitleCell({
       )}
       {row.canOpen && !(edit && editing) && (
         <button
-          className="pointer-events-none absolute top-1/2 right-0 -translate-y-1/2 rounded border border-border bg-background px-1.5 text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-accent focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:opacity-100"
+          className="group/open pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center text-xs text-muted-foreground opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:static [@media(hover:none)]:-my-1.5 [@media(hover:none)]:min-h-10 [@media(hover:none)]:shrink-0 [@media(hover:none)]:translate-y-0 [@media(hover:none)]:ps-1 [@media(hover:none)]:opacity-100"
           onClick={() => openPage(row.id)}
           tabIndex={-1}
           type="button"
         >
-          Open
+          <span className="rounded border border-border bg-background px-1.5 group-hover/open:bg-accent [@media(hover:none)]:py-0.5">
+            Open
+          </span>
         </button>
       )}
     </div>
@@ -637,11 +639,13 @@ function TableCell({
 
   return (
     <>
-      {value}
+      <div className="min-w-0 pe-6" data-autofill-value="">
+        {value}
+      </div>
       <AutofillButton
         busy={busy}
         className={cn(
-          'absolute top-1.5 right-2 z-10 bg-background',
+          'absolute top-1.5 right-2 z-10',
           busy
             ? 'opacity-100'
             : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
