@@ -275,6 +275,7 @@ export const toolingReach = (file) => {
       } else if (
         !reach.product &&
         hit !== 'package.json' &&
+        !isPrivateApp(hit) &&
         (CODE.test(hit) || BUILD_CONFIG.test(hit))
       ) {
         reach.product = first ? named(hit) : carriesTypes(hit);
