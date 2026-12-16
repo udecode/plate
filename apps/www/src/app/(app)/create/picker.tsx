@@ -17,7 +17,7 @@ const itemClassName =
   "relative flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-popover-foreground outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-40 data-highlighted:bg-accent data-highlighted:text-accent-foreground pointer-coarse:min-h-11 pointer-coarse:gap-3 pointer-coarse:pl-3 pointer-coarse:text-base [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 const contentClassName =
-  'cn-menu-target dark no-scrollbar max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/95 p-1 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none dark:bg-neutral-900/95';
+  'cn-menu-target dark no-scrollbar fixed max-h-(--available-height) w-56 max-w-[calc(var(--available-width)-(--spacing(3)))] min-w-40 origin-(--transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-neutral-950/95 p-1 text-neutral-100 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl outline-none dark:bg-neutral-900/95';
 
 export function Picker(props: React.ComponentProps<typeof MenuPrimitive.Menu>) {
   return <MenuPrimitive.Menu {...props} />;

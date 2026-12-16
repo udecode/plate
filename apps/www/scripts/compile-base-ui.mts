@@ -28,6 +28,18 @@ const GPU_TRANSITION_BY_FILE: Record<string, string> = {
 const DEFAULT_GPU_TRANSITION =
   'transition-[color,background-color,border-color,box-shadow]';
 
+const UI_SDK_FLOATING_POPUP_MARKERS = [
+  'cn-context-menu-content',
+  'cn-dropdown-menu-content',
+  'cn-hover-card-content',
+  'cn-popover-content',
+  'cn-select-content',
+  'cn-tooltip-content',
+] as const;
+
+const UI_SDK_SELECT_RELATIVE_PATTERN =
+  /\brelative (?=max-h-\(--available-height\))/g;
+
 // Strip unmapped/install-only `cn-*` markers (like empty Nova hooks or
 // `cn-font-heading`) from string literals after `transformStyle` expands all
 // mapped markers.
@@ -79,11 +91,25 @@ export async function compileBaseUi(
   const baseStyleMap = styleMaps[styleName];
   // `@ui-sdk/react/command` keeps `CommandEmpty` mounted as an empty live region
   // while items match; hide it while empty so `py-6` does not reserve a blank gap.
+  // Inline top-layer `@ui-sdk` popups mount inside their trigger's layout parent
+  // before `showPopover()` runs; `fixed` keeps them out of flex flow so WebKit
+  // never caches an inflated preferred width on `shrink-0` ancestors.
   const styleMap =
-    base === 'ui-sdk' && baseStyleMap['cn-command-empty']
+    base === 'ui-sdk'
       ? {
           ...baseStyleMap,
-          'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
+          ...(baseStyleMap['cn-command-empty']
+            ? {
+                'cn-command-empty': `${baseStyleMap['cn-command-empty']} empty:hidden`,
+              }
+            : {}),
+          ...Object.fromEntries(
+            UI_SDK_FLOATING_POPUP_MARKERS.flatMap((marker) =>
+              baseStyleMap[marker]
+                ? [[marker, `fixed ${baseStyleMap[marker]}`]]
+                : []
+            )
+          ),
         }
       : baseStyleMap;
 
@@ -94,7 +120,10 @@ export async function compileBaseUi(
 
   for (const fileName of entries) {
     const source = await fs.readFile(path.join(uiDir, fileName), 'utf-8');
-    let styled = source;
+    let styled =
+      base === 'ui-sdk' && fileName === 'select.tsx'
+        ? source.replaceAll(UI_SDK_SELECT_RELATIVE_PATTERN, '')
+        : source;
 
     // Upstream deduplicates a marker within one pass; loop until fixed point.
     for (let pass = 0; pass < 8; pass += 1) {

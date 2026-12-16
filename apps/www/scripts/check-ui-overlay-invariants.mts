@@ -75,6 +75,33 @@ const UI_SDK_PORTALED_MENU_TAGS = new Set([
   'ShadcnDropdownMenuSubContent',
 ]);
 
+const UI_SDK_FLOATING_POPUP_FILES = new Set([
+  'apps/www/src/app/(app)/create/picker.tsx',
+  'private-apps/agent/src/components/ui/context-menu.tsx',
+  'private-apps/agent/src/components/ui/dropdown-menu.tsx',
+  'private-apps/agent/src/components/ui/popover.tsx',
+  'private-apps/agent/src/components/ui/select.tsx',
+  'private-apps/agent/src/components/ui/tooltip.tsx',
+  'private-apps/paper/src/components/ui/select.tsx',
+  'private-apps/paper/src/registry/ui/context-menu.tsx',
+  'private-apps/paper/src/registry/ui/dropdown-menu.tsx',
+  'private-apps/paper/src/registry/ui/hover-card.tsx',
+  'private-apps/paper/src/registry/ui/popover.tsx',
+  'private-apps/paper/src/registry/ui/select.tsx',
+  'private-apps/paper/src/registry/ui/tooltip.tsx',
+  'private-apps/space/src/components/ui/select.tsx',
+  'private-apps/space/src/registry/ui/context-menu.tsx',
+  'private-apps/space/src/registry/ui/dropdown-menu.tsx',
+  'private-apps/space/src/registry/ui/hover-card.tsx',
+  'private-apps/space/src/registry/ui/popover.tsx',
+  'private-apps/space/src/registry/ui/select.tsx',
+  'private-apps/space/src/registry/ui/tooltip.tsx',
+]);
+
+const UI_SDK_FLOATING_POPUP_TAG_RE =
+  /^(?:PopoverContentPrimitive|HoverCardContentPrimitive|MenuPrimitive\.Menu(?:Sub)?Content|SelectPrimitive\.SelectContent|TooltipPrimitive\.TooltipContent)$/u;
+const FIXED_CLASS_TOKEN_RE = /['"`][^'"`]*\bfixed\b[^'"`]*['"`]/u;
+
 const UNIFIED_PORTAL_OVERLAY_FILES = new Set([
   'apps/www/src/registry/components/editor/floating-popover.tsx',
   'apps/www/src/registry/components/editor/floating-toolbar.tsx',
@@ -427,6 +454,7 @@ function isExplicitlyTargetedFile(normalized: string): boolean {
     FLOATING_TOOLBAR_YIELD_FILES.has(normalized) ||
     UI_SDK_MENU_PORTAL_FILES.has(normalized) ||
     UI_SDK_TOOLTIP_PORTAL_FILES.has(normalized) ||
+    UI_SDK_FLOATING_POPUP_FILES.has(normalized) ||
     DROPDOWN_DISABLED_CLOSE_FILES.has(normalized) ||
     MENU_CLOSE_FOCUS_FILES.has(normalized) ||
     RADIX_CLOSE_FOCUS_FILES.has(normalized) ||
@@ -1447,6 +1475,34 @@ export function checkUiOverlaySource(
     }
 
     if (
+      UI_SDK_FLOATING_POPUP_FILES.has(normalized) &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      UI_SDK_FLOATING_POPUP_TAG_RE.test(node.tagName.getText(sourceFile))
+    ) {
+      const classNameAttr = node.attributes.properties.find(
+        (attr) =>
+          ts.isJsxAttribute(attr) &&
+          ts.isIdentifier(attr.name) &&
+          attr.name.text === 'className'
+      );
+      const classNameText = classNameAttr?.getText(sourceFile) ?? '';
+      const resolvesFixedConst =
+        classNameText.includes('contentClassName') &&
+        /const\s+contentClassName\s*=\s*['"`][^'"`]*\bfixed\b/u.test(
+          sourceText
+        );
+
+      if (!FIXED_CLASS_TOKEN_RE.test(classNameText) && !resolvesFixedConst) {
+        violations.push({
+          file: normalized,
+          fix: `Include fixed in <${node.tagName.getText(sourceFile)}> className (or !inline && 'fixed' when inline is supported) so inline top-layer @ui-sdk popups stay out of flex flow before showPopover() and never trigger WebKit's cached preferred-width collapse [plate-private#525].`,
+          invariant: 'ui-sdk-floating-popup-fixed',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
       TOOLTIP_POINTER_EVENTS_NONE_FILES.has(normalized) &&
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       TOOLTIP_CONTENT_TAG_RE.test(node.tagName.getText(sourceFile))
@@ -1862,6 +1918,7 @@ function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   pushIfExists(EXTRA_SUGGESTION_THREAD_CALLER_FILES);
   pushIfExists(FIXED_TOOLBAR_BLOCK_FILES);
   pushIfExists(LINK_INVARIANT_FILES);
+  pushIfExists(UI_SDK_FLOATING_POPUP_FILES);
 
   return [...new Set(files)].toSorted((a, b) => a.localeCompare(b));
 }
