@@ -92,6 +92,7 @@
     "fix-command-dispatch-and-transpose",
     "fix-explainer-diagram-latex",
     "fix-ink-void-box-clip",
+    "fix-markdown-peers-top-level-await",
     "fix-merged-table-cell-caret",
     "fix-plate-context-ssr-hydration",
     "fix-plugin-injection-domspec-parity",
