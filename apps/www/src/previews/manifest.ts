@@ -125,6 +125,17 @@ export const APP_PREVIEW_MANIFEST: Readonly<
     name: 'pengpt-demo',
     title: 'Handwriting-back (PenGPT)',
   },
+  'scrubbable-formatting-demo': {
+    containerClassName: 'h-dvh',
+    description:
+      'Press and drag B, I, U, or Align directly over a live Plate document to scrub continuous variable font weight, forward or reverse slant, underline heft, and 2D alignment plus leading with one-step undo.',
+    files: [
+      'previews/scrubbable-formatting/scrubbable-formatting-demo.tsx',
+      'previews/scrubbable-formatting/scrubbable-formatting-engine.ts',
+    ],
+    name: 'scrubbable-formatting-demo',
+    title: 'Scrubbable formatting controls',
+  },
   'sql-notebook-demo': {
     containerClassName: 'h-dvh',
     description:

@@ -317,6 +317,17 @@ const CONCEPT_DEMOS: ReadonlyArray<Block & { tier: 'Demo'; topic: DemoTopic }> =
     {
       category: 'demos',
       description:
+        'Press and drag B, I, U, or Align to dial continuous font weight, forward/reverse slant, underline heft, and 2D alignment plus leading with 1-step Plate undo.',
+      docHref: '/docs/basic-styles',
+      previewHeight: 'compact',
+      slug: 'scrubbable-formatting-demo',
+      tier: 'Demo',
+      title: 'Scrubbable formatting controls',
+      topic: 'docs',
+    },
+    {
+      category: 'demos',
+      description:
         'Drop a CSV or Parquet file into Markdown and scrub filter pills to re-query 50,000 rows in browser DuckDB-WASM with live reactive charts and zero server.',
       docHref: '/docs/code-block',
       slug: 'sql-notebook-demo',
