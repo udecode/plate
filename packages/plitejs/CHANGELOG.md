@@ -1,5 +1,12 @@
 # plite
 
+## 54.0.0-beta.86
+
+### Patch Changes
+
+- [`481a30a`](https://github.com/udecode/plate/commit/481a30a52444e8cc6b676cd4169794820ddde3a1) by [@zbeyens](https://github.com/zbeyens) –
+  - Preserve viewport scroll position when exiting an intersecting foreign surface on `Escape` or selecting an intersecting tall block void
+
 ## 54.0.0-beta.85
 
 ## 54.0.0-beta.84

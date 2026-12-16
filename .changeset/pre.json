@@ -785,6 +785,7 @@
     "plitejs-flatten-ssr-react-depth",
     "plitejs-flow-pagination-introspector",
     "plitejs-foreign-surface-bridge",
+    "plitejs-foreign-surface-escape-prevent-scroll",
     "plitejs-geometry-unification",
     "plitejs-grid-selection-editable-gates-and-native-row-gaps",
     "plitejs-grid-selection-keydown-and-mirror",
