@@ -97,7 +97,7 @@ function safeBlockGuard(
   }
 }
 
-function blockHasMaskedText(
+export function blockHasMaskedText(
   definition: LensDefinition,
   block: Descendant | undefined
 ): boolean {
@@ -204,37 +204,39 @@ function checkRecordStep(
   step: Extract<Step, { readonly kind: 'recordOp' }>,
   lensName: string
 ): CommitAdmission | null {
-  // Block suggesting-mode exfiltration of hidden/denied/masked content via records.suggestions.
-  if (
-    step.collection === 'suggestions' &&
-    step.next !== undefined &&
-    isPlainRecord(step.next) &&
-    Array.isArray(step.next.path)
-  ) {
-    const sugRoot =
-      typeof step.next.root === 'string' ? step.next.root : undefined;
-    const sugRootName = sugRoot ?? 'main';
-    if (!isRootAllowed(definition, sugRootName)) {
-      return {
-        allow: false,
-        reason: `lens-suggestion-root-denied:${lensName}:${sugRootName}`,
-      };
-    }
-    const blocks = getRootBlocksByOptRoot(curDoc, sugRoot);
-    const blockIdx = step.next.path[0];
-    if (typeof blockIdx === 'number') {
-      const selected = computeSelectedIndices(definition, blocks, sugRootName);
-      if (selected && !selected.has(blockIdx)) {
+  // Block suggesting-mode exfiltration/tampering of hidden/denied/masked content via records.suggestions.
+  if (step.collection === 'suggestions') {
+    const sugTargets = [step.next, curDoc.records?.suggestions?.[step.id]];
+    for (const sug of sugTargets) {
+      if (!sug || !isPlainRecord(sug) || !Array.isArray(sug.path)) continue;
+      const sugRoot = typeof sug.root === 'string' ? sug.root : undefined;
+      const sugRootName = sugRoot ?? 'main';
+      if (!isRootAllowed(definition, sugRootName)) {
         return {
           allow: false,
-          reason: `lens-suggestion-block-hidden:${lensName}`,
+          reason: `lens-suggestion-root-denied:${lensName}:${sugRootName}`,
         };
       }
-      if (blockHasMaskedText(definition, blocks[blockIdx])) {
-        return {
-          allow: false,
-          reason: `lens-suggestion-masked-block:${lensName}`,
-        };
+      const blocks = getRootBlocksByOptRoot(curDoc, sugRoot);
+      const blockIdx = sug.path[0];
+      if (typeof blockIdx === 'number') {
+        const selected = computeSelectedIndices(
+          definition,
+          blocks,
+          sugRootName
+        );
+        if (selected && !selected.has(blockIdx)) {
+          return {
+            allow: false,
+            reason: `lens-suggestion-block-hidden:${lensName}`,
+          };
+        }
+        if (blockHasMaskedText(definition, blocks[blockIdx])) {
+          return {
+            allow: false,
+            reason: `lens-suggestion-masked-block:${lensName}`,
+          };
+        }
       }
     }
   }
@@ -300,20 +302,22 @@ function checkRecordStep(
         };
       }
     }
-    if (handle.spec.fields && step.next !== undefined) {
-      if (!isPlainRecord(step.next)) {
-        return {
-          allow: false,
-          reason: `lens-record-field-denied:${lensName}:${step.collection}`,
-        };
-      }
+    if (handle.spec.fields) {
       const allowed = new Set(handle.spec.fields);
-      for (const key of Object.keys(step.next)) {
-        if (!allowed.has(key)) {
+      if (step.next !== undefined) {
+        if (!isPlainRecord(step.next)) {
           return {
             allow: false,
-            reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
+            reason: `lens-record-field-denied:${lensName}:${step.collection}`,
           };
+        }
+        for (const key of Object.keys(step.next)) {
+          if (!allowed.has(key)) {
+            return {
+              allow: false,
+              reason: `lens-record-field-denied:${lensName}:${step.collection}:${key}`,
+            };
+          }
         }
       }
       if (isPlainRecord(existing)) {
@@ -491,6 +495,16 @@ export function evaluateLensWriteAdmission(params: {
         typeof fromIdx === 'number' ? fromBlocks[fromIdx] : undefined;
 
       const fromSel = computeSelectedIndices(definition, fromBlocks, fromName);
+      if (
+        !hasExplicitBlockGuards &&
+        !definition.allowWrite &&
+        (definition.text?.mask !== undefined ||
+          definition.blocks !== undefined ||
+          (typeof definition.projectNodes === 'function' &&
+            projectNodes(fromBlocks, fromName).length !== fromBlocks.length))
+      ) {
+        return { allow: false, reason: `lens-filtered-write:${lensName}` };
+      }
       if (fromSel && typeof fromIdx === 'number' && !fromSel.has(fromIdx)) {
         return { allow: false, reason: `lens-hidden-block-write:${lensName}` };
       }
@@ -519,11 +533,23 @@ export function evaluateLensWriteAdmission(params: {
           };
         }
       } else {
-        const destIdx = step.to[0];
+        const rawDestIdx = step.to[0];
+        const origDestIdx =
+          typeof rawDestIdx === 'number' &&
+          fromName === toName &&
+          step.from.length === 1 &&
+          typeof fromIdx === 'number' &&
+          fromIdx <= rawDestIdx
+            ? rawDestIdx + 1
+            : rawDestIdx;
         const destBlock =
-          typeof destIdx === 'number' ? toBlocks[destIdx] : undefined;
+          typeof origDestIdx === 'number' ? toBlocks[origDestIdx] : undefined;
         const toSel = computeSelectedIndices(definition, toBlocks, toName);
-        if (toSel && typeof destIdx === 'number' && !toSel.has(destIdx)) {
+        if (
+          toSel &&
+          typeof origDestIdx === 'number' &&
+          !toSel.has(origDestIdx)
+        ) {
           return {
             allow: false,
             reason: `lens-hidden-block-write:${lensName}`,

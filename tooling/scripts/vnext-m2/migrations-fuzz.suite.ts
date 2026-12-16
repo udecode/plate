@@ -369,7 +369,7 @@ export const migrationsFuzzTests: SuiteCases = [
         schema: { id: 'doc', version: 2 },
         steps: {
           2: ({ document }) => ({
-            document: { ...document, bogusExtra: 1 } as DocumentValue,
+            document: { ...document, bogusExtra: 1 },
           }),
         },
       });

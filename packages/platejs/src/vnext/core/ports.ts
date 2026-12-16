@@ -123,6 +123,44 @@ export interface CodecRegistryPortApi {
   ) => void;
 }
 
+/** Mounted DOM host contract registered by `platejs/dom` (`mountEditor`) without Layer 0 cycles. */
+export interface DOMHostPortApi {
+  readonly blur: () => void;
+  readonly editable: () => unknown;
+  readonly findEventRange: (event: unknown) => unknown;
+  readonly focus: (options?: Record<string, unknown>) => boolean;
+  readonly isComposing: () => boolean;
+  readonly isFocused: () => boolean;
+  readonly isReadOnly: () => boolean;
+  readonly resolveDOMNode: (node: unknown) => unknown;
+  readonly resolveDOMPoint: (point: unknown) => unknown;
+  readonly resolveDOMRange: (range: unknown) => unknown;
+  readonly resolveEventRange: (event: unknown) => unknown;
+  readonly resolveNode: (domNode: unknown) => unknown;
+  readonly resolvePoint: (domNode: unknown, offset: number) => unknown;
+  readonly resolveRange: (domRange: unknown) => unknown;
+  readonly resolveRangeRect: (range: unknown) => unknown;
+  readonly resolveWindow: () => unknown;
+  readonly reveal: (target?: unknown) => boolean;
+  readonly root: () => unknown;
+  readonly scroll: () => unknown;
+  readonly scrollIntoView: (target?: unknown) => () => void;
+  readonly select: (target: unknown) => void;
+  readonly toDOMNode: (node: unknown) => unknown;
+  readonly toDOMRange: (range: unknown) => unknown;
+  readonly toEditorRange: (domRange: unknown) => unknown;
+  readonly toNode: (domNode: unknown) => unknown;
+  readonly toPath: (domNode: unknown) => readonly number[] | null;
+}
+
+/** HTML codec contract optionally registered by `platejs/html` without bloating bare `createEditor()`. */
+export interface HtmlCodecPortApi {
+  readonly parse: (html: string) => ReadonlyArray<import('./types').Descendant>;
+  readonly serialize: (
+    nodes: ReadonlyArray<import('./types').Descendant>
+  ) => string;
+}
+
 /** Port token exposing authored suggestion mode and projection policy. */
 export const AuthoredPolicyPort =
   createPortToken<AuthoredPolicyPortApi>('AuthoredPolicyPort');
@@ -135,6 +173,10 @@ export const HistoryReplayPort =
 /** Port token for looking up and registering interchange codecs. */
 export const CodecRegistryPort =
   createPortToken<CodecRegistryPortApi>('CodecRegistryPort');
+/** Port token registered by mounted DOM hosts (`mountEditor` / `PlateView`). */
+export const DOMHostPort = createPortToken<DOMHostPortApi>('DOMHostPort');
+/** Port token optionally registered by `HtmlPlugin` for full HTML parsing & serialization. */
+export const HtmlCodecPort = createPortToken<HtmlCodecPortApi>('HtmlCodecPort');
 
 // Deterministic ~30-LOC work counter hook replacing legacy platejs/telemetry.
 /** Callback invoked with counter name and delta for deterministic work budgets. */
@@ -145,6 +187,16 @@ interface WorkHookEntry {
 }
 
 const workHookStack: WorkHookEntry[] = [];
+const coreWorkCounts = new Map<string, number>();
+
+/** Snapshot of deterministic core work counters. */
+export interface CoreWorkSnapshot {
+  readonly commitPublishes: number;
+  readonly commitVetoes: number;
+  readonly counters: Readonly<Record<string, number>>;
+  readonly selectorVisits: number;
+  readonly subscriberVisits: number;
+}
 
 /** Installs a work counter hook (or scoped mute when null) and returns an order-independent disposer. */
 export function setWorkCounterHook(hook: WorkCounterHook | null): () => void {
@@ -161,10 +213,24 @@ export function setWorkCounterHook(hook: WorkCounterHook | null): () => void {
 
 /** Records a deterministic work increment when a work counter hook is active. */
 export function countWork(counter: string, delta = 1): void {
+  coreWorkCounts.set(counter, (coreWorkCounts.get(counter) ?? 0) + delta);
   const active = workHookStack.at(-1)?.fn;
   if (active !== undefined && active !== null) {
     active(counter, delta);
   }
+}
+
+/** Reads deterministic core work counters for perf probes and board diagnostics. */
+export function readCoreWork(): CoreWorkSnapshot {
+  const counters: Record<string, number> = {};
+  for (const [k, v] of coreWorkCounts) counters[k] = v;
+  return {
+    commitPublishes: counters['commit.publish'] ?? 0,
+    commitVetoes: counters['commit.veto'] ?? 0,
+    counters,
+    selectorVisits: counters['selector.visit'] ?? 0,
+    subscriberVisits: counters['subscriber.visit'] ?? 0,
+  };
 }
 
 /** Structural lens port consumed by sync/server and workspace/server without Layer 3 cycles. */

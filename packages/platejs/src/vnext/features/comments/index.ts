@@ -10,6 +10,7 @@ import {
   type Path,
   type Point,
   type Range,
+  sameValue,
   type Selection,
   SelectionApi,
 } from '../../core';
@@ -310,7 +311,9 @@ export type CommentCommand =
       previous: CommentThread;
     };
 
-export type CommentCommandDecision = { code: string; ok: false } | { ok: true };
+export type CommentCommandDecision =
+  | { code: string; ok: false; reason?: string }
+  | { ok: true };
 
 export type CommentCommandContext = {
   actorId: string;
@@ -975,55 +978,242 @@ export function parseCommentCommand(
   }
 }
 
+function rejectComment(code: string, reason = code): CommentCommandDecision {
+  return { code, ok: false, reason };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSameCommentMessage(a: CommentMessage, b: CommentMessage): boolean {
+  return (
+    a.id === b.id &&
+    a.userId === b.userId &&
+    a.createdAt === b.createdAt &&
+    a.editedAt === b.editedAt &&
+    sameValue(a.body, b.body)
+  );
+}
+
+function isSameCommentThread(a: CommentThread, b: CommentThread): boolean {
+  return (
+    a.id === b.id &&
+    a.userId === b.userId &&
+    a.createdAt === b.createdAt &&
+    sameValue(a.resolution, b.resolution) &&
+    sameValue(a.target, b.target) &&
+    a.messages.length === b.messages.length &&
+    a.messages.every((msg, idx) => isSameCommentMessage(msg, b.messages[idx]))
+  );
+}
+
+function isSelfReactionOnlyDiff(
+  prevData: CommentData | undefined,
+  nextData: CommentData | undefined,
+  actorId: string
+): boolean {
+  const prevObj = isPlainRecord(prevData) ? prevData : {};
+  const nextObj = isPlainRecord(nextData) ? nextData : {};
+  const keys = new Set([...Object.keys(prevObj), ...Object.keys(nextObj)]);
+  for (const key of keys) {
+    if (key === 'reactions') continue;
+    if (!sameValue(prevObj[key], nextObj[key])) return false;
+  }
+  const prevReactions = isPlainRecord(prevObj.reactions)
+    ? prevObj.reactions
+    : {};
+  const nextReactions = isPlainRecord(nextObj.reactions)
+    ? nextObj.reactions
+    : {};
+  const emojiKeys = new Set([
+    ...Object.keys(prevReactions),
+    ...Object.keys(nextReactions),
+  ]);
+  for (const emoji of emojiKeys) {
+    const prevList = Array.isArray(prevReactions[emoji])
+      ? (prevReactions[emoji] as unknown[])
+      : [];
+    const nextList = Array.isArray(nextReactions[emoji])
+      ? (nextReactions[emoji] as unknown[])
+      : [];
+    if (
+      !prevList.every((v) => typeof v === 'string') ||
+      !nextList.every((v) => typeof v === 'string')
+    ) {
+      return false;
+    }
+    const prevOthers = prevList.filter((u) => u !== actorId);
+    const nextOthers = nextList.filter((u) => u !== actorId);
+    if (!sameValue(prevOthers, nextOthers)) return false;
+  }
+  return true;
+}
+
 export function decideCommentCommand(
   command: CommentCommand,
   context?: CommentCommandContext
 ): CommentCommandDecision {
-  if (!context) return { ok: true };
-  if (!context.canWrite) return { code: 'forbidden', ok: false };
-  const isValidBody = context.isValidBody ?? isPlainCommentBody;
+  if (!context) {
+    return rejectComment(
+      'missing-context',
+      'Command authorization context is required'
+    );
+  }
+  const {
+    actorId,
+    canCreateMessage,
+    canSpeakFor,
+    canWrite,
+    current,
+    isOwner,
+    isValidBody = isPlainCommentBody,
+  } = context;
+  if (!actorId || typeof actorId !== 'string' || !canWrite) {
+    return rejectComment('forbidden');
+  }
+
+  const speaksFor = (thread: CommentThread, message: CommentMessage): boolean =>
+    message.userId === actorId ||
+    Boolean(canSpeakFor?.(thread, message, actorId));
+
   switch (command.kind) {
     case 'create': {
-      if (context.current) return { code: 'thread-exists', ok: false };
-      const first = command.thread.messages[0];
-      if (!first || !isValidBody(first.body)) {
-        return { code: 'invalid', ok: false };
+      const { thread } = command;
+      if (current) return rejectComment('thread-exists');
+      const first = thread.messages[0];
+      if (
+        !first ||
+        thread.messages.length !== 1 ||
+        first.userId !== thread.userId ||
+        !(
+          first.userId === actorId ||
+          canCreateMessage?.(first, actorId, { kind: 'create', thread })
+        ) ||
+        !isValidBody(first.body)
+      ) {
+        return rejectComment('invalid');
       }
       return { ok: true };
     }
     case 'reply': {
-      if (!context.current) return { code: 'thread-missing', ok: false };
-      if (context.current.resolution) {
-        return { code: 'thread-resolved', ok: false };
+      if (!current) return rejectComment('thread-missing');
+      if (current.resolution) return rejectComment('thread-resolved');
+      if (
+        current.messages.some((message) => message.id === command.message.id)
+      ) {
+        return rejectComment('message-exists');
       }
-      if (!isValidBody(command.message.body)) {
-        return { code: 'invalid', ok: false };
+      if (
+        !(
+          command.message.userId === actorId ||
+          canCreateMessage?.(command.message, actorId, {
+            kind: 'reply',
+            thread: current,
+          })
+        ) ||
+        !isValidBody(command.message.body)
+      ) {
+        return rejectComment('invalid');
       }
       return { ok: true };
     }
     case 'edit': {
-      if (!context.current) return { code: 'message-missing', ok: false };
-      if (!isValidBody(command.message.body)) {
-        return { code: 'invalid', ok: false };
+      const stored = current?.messages.find(
+        (message) => message.id === command.previous.id
+      );
+      if (!current || !stored) return rejectComment('message-missing');
+      if (!speaksFor(current, stored)) return rejectComment('forbidden');
+      if (!isSameCommentMessage(stored, command.previous)) {
+        return rejectComment('stale');
       }
+      if (!isValidBody(command.message.body)) return rejectComment('invalid');
       return { ok: true };
     }
     case 'resolve':
-    case 'reopen':
-    case 'removeThread':
-    case 'setThreadData': {
-      return context.current
-        ? { ok: true }
-        : { code: 'thread-missing', ok: false };
+    case 'reopen': {
+      if (!current) return rejectComment('thread-missing');
+      if (
+        (current.resolution === null) !==
+        (command.previous.resolution === null)
+      ) {
+        return rejectComment('stale');
+      }
+      return { ok: true };
     }
-    case 'removeMessage':
+    case 'removeMessage': {
+      const stored = current?.messages.find(
+        (message) => message.id === command.previous.id
+      );
+      if (!current || !stored) return rejectComment('message-missing');
+      if (!(speaksFor(current, stored) || isOwner)) {
+        return rejectComment('forbidden');
+      }
+      if (!isSameCommentMessage(stored, command.previous)) {
+        return rejectComment('stale');
+      }
+      if (current.messages.length < 2) return rejectComment('stale');
+      return { ok: true };
+    }
+    case 'removeThread': {
+      if (!current) return rejectComment('thread-missing');
+      const first = current.messages[0];
+      const isLastMessageAuthor =
+        current.messages.length === 1 && first?.userId === actorId;
+      if (
+        current.userId !== actorId &&
+        !(first && canSpeakFor?.(current, first, actorId)) &&
+        !isLastMessageAuthor &&
+        !isOwner
+      ) {
+        return rejectComment('forbidden');
+      }
+      if (!isSameCommentThread(current, command.previous)) {
+        return rejectComment('stale');
+      }
+      return { ok: true };
+    }
     case 'setMessageData': {
-      return context.current
-        ? { ok: true }
-        : { code: 'message-missing', ok: false };
+      const stored = current?.messages.find(
+        (message) => message.id === command.previous.id
+      );
+      if (!current || !stored) return rejectComment('message-missing');
+      if (command.data !== undefined && !isPlainRecord(command.data)) {
+        return rejectComment('invalid');
+      }
+      if (
+        !speaksFor(current, stored) &&
+        !isSelfReactionOnlyDiff(command.previous.data, command.data, actorId)
+      ) {
+        return rejectComment('forbidden');
+      }
+      if (
+        !isSameCommentMessage(stored, command.previous) ||
+        !sameValue(stored.data ?? null, command.previous.data ?? null)
+      ) {
+        return rejectComment('stale');
+      }
+      return { ok: true };
+    }
+    case 'setThreadData': {
+      if (!current) return rejectComment('thread-missing');
+      if (command.data !== undefined && !isPlainRecord(command.data)) {
+        return rejectComment('invalid');
+      }
+      const first = current.messages[0];
+      if (
+        current.userId !== actorId &&
+        !(first && canSpeakFor?.(current, first, actorId))
+      ) {
+        return rejectComment('forbidden');
+      }
+      if (!sameValue(current.data ?? null, command.previous.data ?? null)) {
+        return rejectComment('stale');
+      }
+      return { ok: true };
     }
     default: {
-      return { code: 'invalid', ok: false };
+      return rejectComment('invalid');
     }
   }
 }

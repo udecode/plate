@@ -24,6 +24,7 @@ import type {
   RecordLensSpec,
 } from './types';
 import {
+  blockHasMaskedText,
   computeSelectedIndices,
   evaluateLensWriteAdmission,
   isRootAllowed,
@@ -375,30 +376,60 @@ export function defineLens(definition: LensDefinition): EditorLens {
                 selRoot
               );
               if (selIdx !== null) {
-                if (
-                  nextSelection.kind === 'text' &&
-                  (!selIdx.has(nextSelection.anchor.path[0]) ||
-                    !selIdx.has(nextSelection.focus.path[0]))
-                ) {
-                  nextSelection = null;
-                } else if (nextSelection.kind === 'multi-range') {
-                  const visibleRanges = nextSelection.ranges.filter(
-                    (r) =>
-                      selIdx.has(r.anchor.path[0]) &&
-                      selIdx.has(r.focus.path[0])
-                  );
-                  if (visibleRanges.length === 0) {
-                    nextSelection = null;
-                  } else if (
-                    visibleRanges.length !== nextSelection.ranges.length
-                  ) {
-                    nextSelection = { ...nextSelection, ranges: visibleRanges };
+                const oldToNew = new Map<number, number>();
+                let nextNewIdx = 0;
+                for (let rawI = 0; rawI < rawBlocks.length; rawI += 1) {
+                  if (selIdx.has(rawI)) {
+                    oldToNew.set(rawI, nextNewIdx);
+                    nextNewIdx += 1;
                   }
-                } else if (
-                  nextSelection.kind === 'grid' &&
-                  !selIdx.has(nextSelection.tablePath[0])
-                ) {
-                  nextSelection = null;
+                }
+                const remapPath = (p: readonly number[]): number[] | null => {
+                  if (p.length === 0) return [];
+                  const mapped = oldToNew.get(p[0]);
+                  if (mapped === undefined) return null;
+                  return mapped === p[0] ? [...p] : [mapped, ...p.slice(1)];
+                };
+                if (nextSelection.kind === 'text') {
+                  const aPath = remapPath(nextSelection.anchor.path);
+                  const fPath = remapPath(nextSelection.focus.path);
+                  nextSelection =
+                    aPath && fPath
+                      ? {
+                          ...nextSelection,
+                          anchor: { ...nextSelection.anchor, path: aPath },
+                          focus: { ...nextSelection.focus, path: fPath },
+                        }
+                      : null;
+                } else if (nextSelection.kind === 'multi-range') {
+                  const visibleRanges = [];
+                  for (const r of nextSelection.ranges) {
+                    const aPath = remapPath(r.anchor.path);
+                    const fPath = remapPath(r.focus.path);
+                    if (aPath && fPath) {
+                      visibleRanges.push({
+                        anchor: { ...r.anchor, path: aPath },
+                        focus: { ...r.focus, path: fPath },
+                      });
+                    }
+                  }
+                  nextSelection =
+                    visibleRanges.length === 0
+                      ? null
+                      : { ...nextSelection, ranges: visibleRanges };
+                } else if (nextSelection.kind === 'grid') {
+                  const tPath = remapPath(nextSelection.tablePath);
+                  nextSelection = tPath
+                    ? { ...nextSelection, tablePath: tPath }
+                    : null;
+                } else if (nextSelection.kind === 'node') {
+                  const mappedPaths = nextSelection.paths
+                    .map((p) => remapPath(p))
+                    .filter((p): p is number[] => p !== null);
+                  nextSelection =
+                    mappedPaths.length === 0
+                      ? null
+                      : { ...nextSelection, paths: mappedPaths };
                 }
               }
             }
@@ -519,6 +550,18 @@ export function createSensitivityLens(options: {
         Record<string, Readonly<Record<string, unknown>>>
       >,
     readOnly,
-    ...(readOnly ? {} : { text: { mask: maskFn, replacement } }),
+    ...(readOnly
+      ? {}
+      : {
+          blocks: {
+            canInsert: (block) =>
+              !blockHasMaskedText({ text: { mask: maskFn } }, block),
+            canRemove: (block) =>
+              !blockHasMaskedText({ text: { mask: maskFn } }, block),
+            writable: (block) =>
+              !blockHasMaskedText({ text: { mask: maskFn } }, block),
+          },
+          text: { mask: maskFn, replacement },
+        }),
   });
 }

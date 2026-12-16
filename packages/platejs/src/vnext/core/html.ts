@@ -348,21 +348,6 @@ export function serializeStyle(
   return out;
 }
 
-const sanitizePingAttr = (raw: string): string | null => {
-  const parts = raw
-    .trim()
-    .split(/\s+/)
-    .filter((p) => p.length > 0);
-  if (parts.length === 0) return null;
-  const safeParts: string[] = [];
-  for (const p of parts) {
-    const safe = sanitizeUrl(p);
-    if (safe === null) return null;
-    safeParts.push(safe);
-  }
-  return safeParts.join(' ');
-};
-
 /** Resolved sanitized attribute map, className, and inline style produced by resolveSanitizedAttrs. */
 export interface ResolvedSanitizedAttrs {
   readonly attrs: ReadonlyMap<
@@ -392,7 +377,15 @@ export function resolveSanitizedAttrs(
       if (
         lower.startsWith('on') ||
         !SAFE_ATTR_NAME_RE.test(k) ||
-        isReservedInternalAttr(lower)
+        isReservedInternalAttr(lower) ||
+        lower === 'ping' ||
+        lower === 'download' ||
+        lower === 'popover' ||
+        lower === 'popovertarget' ||
+        lower === 'popovertargetaction' ||
+        lower === 'srcdoc' ||
+        lower === 'formaction' ||
+        lower === 'xlink:href'
       ) {
         continue;
       }
@@ -409,12 +402,6 @@ export function resolveSanitizedAttrs(
         const safeSrcset = sanitizeSrcset(v);
         if (safeSrcset === null) continue;
         emitted.set(lower, { name: lower, value: safeSrcset });
-        continue;
-      }
-      if (lower === 'ping') {
-        const safePing = sanitizePingAttr(v);
-        if (safePing === null) continue;
-        emitted.set(lower, { name: lower, value: safePing });
         continue;
       }
       if (URL_ATTRS.has(lower)) {

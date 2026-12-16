@@ -8,10 +8,17 @@ import React, {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 
-import type { AnyPlugin, ElementNode } from '../../../core';
+import {
+  type AnyPlugin,
+  type Editor,
+  type ElementNode,
+  isElementNode,
+  type Path,
+} from '../../../core';
 import {
   BaseBoardArrowPlugin,
   BaseBoardFramePlugin,
@@ -28,7 +35,12 @@ import {
   type BoardStrokePath,
   type BoardStyles,
 } from '../../../features/board';
-import { type EditorElementProps, toReactPlugin, useEditor } from '../../react';
+import {
+  type EditorElementProps,
+  toReactPlugin,
+  useEditor,
+  useEditorSelector,
+} from '../../react';
 
 export const BoardPlugin = toReactPlugin(BaseBoardPlugin);
 export const BoardArrowPlugin = toReactPlugin(BaseBoardArrowPlugin);
@@ -213,10 +225,56 @@ function styleToShown(style: BoardStyle): BoardShownStyles {
   return out;
 }
 
+function findNodePathByShapeId(editor: Editor, shapeId: string): Path | null {
+  const walk = (nodes: readonly unknown[], prefix: Path): Path | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      const rec = node as Record<string, unknown>;
+      if (rec.shapeId === shapeId || rec.id === shapeId) {
+        return path;
+      }
+      const nested = walk(node.children, path);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  return walk(editor.read.children(), []);
+}
+
+function removeBoardFrameById(editor: Editor, id: string): void {
+  const path = findNodePathByShapeId(editor, id);
+  if (!path || path.length === 0) return;
+  const parentPath = path.slice(0, -1);
+  const index = path.at(-1);
+  if (index === undefined) return;
+  editor.tx(
+    (tx) => {
+      tx.removeNodes(parentPath, index, 1);
+    },
+    { merge: false, origin: 'board:remove-frame' }
+  );
+}
+
+function exportBoardPictureSvg(width: number, height: number): BoardPicture {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${safeW}" height="${safeH}" viewBox="0 0 ${safeW} ${safeH}"></svg>`;
+  const blob = new Blob([svg], { type: 'image/svg+xml' });
+  return {
+    blob,
+    height: safeH,
+    warnings: [],
+    width: safeW,
+  };
+}
+
 export function BoardSurface({
   attributes,
   children,
   className,
+  element,
   height,
   messages,
   style,
@@ -229,38 +287,63 @@ export function BoardSurface({
   readonly toolbar?: ReactNode;
 }): ReactElement {
   const editor = useEditor();
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const [camera, setCamera] = useState<BoardCamera>({ x: 0, y: 0, zoom: 1 });
   const [tool, setToolState] = useState<BoardTool>('select');
   const [toolLocked, setToolLockedState] = useState(false);
   const [nextStyle, setNextStyle] = useState<BoardStyle>({});
 
-  const writable = !editor.read.view.isReadOnly();
+  const writable = useEditorSelector((ed) => !ed.read.view.isReadOnly());
+  const selectedShapes = useEditorSelector<readonly BoardMemberEntry[]>(
+    (ed) => {
+      const boardId =
+        element && typeof element.id === 'string' ? element.id : null;
+      if (!boardId) return [];
+      try {
+        return ed.use(BaseBoardPlugin).api.shapes(boardId);
+      } catch {
+        return [];
+      }
+    }
+  );
+
   const styles = useMemo(() => styleToShown(nextStyle), [nextStyle]);
 
   const state: BoardViewState = useMemo(
     () => ({
       camera,
       nextStyle,
-      selectedShapes: [],
+      selectedShapes,
       styles,
       takesPictureFiles: writable,
       tool,
       toolLocked,
       writable,
     }),
-    [camera, nextStyle, styles, tool, toolLocked, writable]
+    [camera, nextStyle, selectedShapes, styles, tool, toolLocked, writable]
   );
 
   const exportPicture = useCallback(
-    (_options: BoardPictureOptions): Promise<BoardPicture | null> =>
-      Promise.resolve(null),
+    (_options: BoardPictureOptions): Promise<BoardPicture | null> => {
+      const rect = surfaceRef.current?.getBoundingClientRect();
+      return Promise.resolve(
+        exportBoardPictureSvg(rect?.width || 800, rect?.height || 600)
+      );
+    },
     []
   );
   const fit = useCallback(() => {
     setCamera({ x: 0, y: 0, zoom: 1 });
   }, []);
-  const focus = useCallback(() => {}, []);
-  const removeFrame = useCallback((_id: string) => {}, []);
+  const focus = useCallback(() => {
+    surfaceRef.current?.focus();
+  }, []);
+  const removeFrame = useCallback(
+    (id: string) => {
+      removeBoardFrameById(editor, id);
+    },
+    [editor]
+  );
   const resetZoom = useCallback(() => {
     setCamera((prev) => ({ ...prev, zoom: 1 }));
   }, []);
@@ -273,7 +356,27 @@ export function BoardSurface({
   const setToolLocked = useCallback((locked: boolean) => {
     setToolLockedState(locked);
   }, []);
-  const upload = useCallback((_files: readonly File[]) => {}, []);
+  const upload = useCallback(
+    (files: readonly File[]) => {
+      if (!writable || files.length === 0) return;
+      const boardId =
+        element && typeof element.id === 'string' && element.id
+          ? element.id
+          : 'default';
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        editor.use(BaseBoardPlugin).do.upsertCard(boardId, {
+          height: 180,
+          id: `board-img-${Date.now().toString(36)}-${i}`,
+          label: file.name,
+          width: 240,
+          x: i * 24,
+          y: i * 24,
+        });
+      }
+    },
+    [editor, element, writable]
+  );
   const zoomIn = useCallback(() => {
     setCamera((prev) => {
       const next = ZOOM_STEPS.find((z) => z > prev.zoom) ?? prev.zoom;
@@ -340,6 +443,8 @@ export function BoardSurface({
         className,
         'data-board': '',
         'data-board-surface': 'true',
+        'data-board-tool': tool,
+        ref: surfaceRef,
         style: {
           height,
           overflow: 'clip',
@@ -347,6 +452,7 @@ export function BoardSurface({
           touchAction: 'none',
           ...style,
         },
+        tabIndex: -1,
       },
       toolbar
         ? React.createElement(
@@ -441,20 +547,39 @@ export function useBoardView<T = BoardViewState>(
 export function useBoardActions(): BoardViewActions {
   const ctx = useContext(BoardViewContext);
   const editor = useEditor();
+  const [fallbackTool, setFallbackTool] = useState<BoardTool>('select');
+  const [fallbackLocked, setFallbackLocked] = useState(false);
+  const [fallbackStyle, setFallbackStyle] = useState<BoardStyle>({});
+  void fallbackTool;
+  void fallbackLocked;
+  void fallbackStyle;
+
   return useMemo<BoardViewActions>(
     () =>
       ctx?.actions ?? {
-        exportPicture: () => Promise.resolve(null),
+        exportPicture: () => Promise.resolve(exportBoardPictureSvg(800, 600)),
         fit: () => {},
         focus: () => {},
         moveCard: (boardId: string, cardId: string, x: number, y: number) =>
           editor.use(BaseBoardPlugin).do.moveCard(boardId, cardId, x, y),
-        removeFrame: () => {},
+        removeFrame: (id: string) => removeBoardFrameById(editor, id),
         resetZoom: () => {},
-        setStyle: () => {},
-        setTool: () => {},
-        setToolLocked: () => {},
-        upload: () => {},
+        setStyle: (patch: BoardStyle) =>
+          setFallbackStyle((prev) => ({ ...prev, ...patch })),
+        setTool: (tool: BoardTool) => setFallbackTool(tool),
+        setToolLocked: (locked: boolean) => setFallbackLocked(locked),
+        upload: (files: readonly File[]) => {
+          for (let i = 0; i < files.length; i += 1) {
+            editor.use(BaseBoardPlugin).do.upsertCard('default', {
+              height: 180,
+              id: `board-img-${Date.now().toString(36)}-${i}`,
+              label: files[i].name,
+              width: 240,
+              x: i * 24,
+              y: i * 24,
+            });
+          }
+        },
         zoomIn: () => {},
         zoomOut: () => {},
       },

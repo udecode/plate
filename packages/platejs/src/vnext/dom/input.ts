@@ -11,6 +11,7 @@ import {
   pathCompare,
   pathEquals,
   type Point,
+  renderNodeToHtml,
   type TextNode,
   type TextSelection,
   type Transaction,
@@ -1999,4 +2000,77 @@ export function attachInputController(
       onSemanticClick = handler;
     },
   };
+}
+
+/** Policy controlling how non-rendered or hidden blocks participate in clipboard copy. */
+export type DOMCoverageCopyPolicy = 'exclude' | 'model';
+
+/** Policy controlling how non-rendered or hidden blocks participate in DOM selection. */
+export type DOMCoverageSelectionPolicy = 'materialize' | 'model' | 'skip';
+
+/** Named DataTransfer format bundle descriptor for clipboard import/export plugins. */
+export interface DataTransferFormatsDescriptor<TFormat = unknown> {
+  readonly formats: readonly TFormat[];
+  readonly key: string;
+}
+
+/** Creates a named DataTransfer format descriptor. */
+export function dataTransferFormats<TFormat = unknown>(
+  key: string,
+  formats: readonly TFormat[]
+): DataTransferFormatsDescriptor<TFormat> {
+  return Object.freeze({ formats: [...formats], key });
+}
+
+function collectTransferPlainText(nodes: readonly Descendant[]): string {
+  const walk = (n: Descendant): string =>
+    isElementNode(n) ? n.children.map(walk).join('') : n.text;
+  return nodes.map(walk).join('\n');
+}
+
+/**
+ * Writes a serialized document fragment or ContentSlice into a DOM DataTransfer
+ * across `application/x-editor-fragment`, `text/html`, and `text/plain`.
+ */
+export function writeDataTransferFragment(
+  editor: Editor,
+  dataTransfer: DataTransfer,
+  sliceOrNodes:
+    | readonly Descendant[]
+    | {
+        readonly content?: readonly Descendant[];
+        readonly fragment?: readonly Descendant[];
+        readonly toJSON?: () => unknown;
+      },
+  options?: Readonly<{ readonly mimeType?: string }>
+): void {
+  const sliceObj = Array.isArray(sliceOrNodes)
+    ? null
+    : (sliceOrNodes as {
+        readonly content?: readonly Descendant[];
+        readonly fragment?: readonly Descendant[];
+        readonly toJSON?: () => unknown;
+      });
+  const payload =
+    sliceObj && typeof sliceObj.toJSON === 'function'
+      ? sliceObj.toJSON()
+      : sliceOrNodes;
+  const nodes: readonly Descendant[] = Array.isArray(sliceOrNodes)
+    ? (sliceOrNodes as readonly Descendant[])
+    : Array.isArray(sliceObj?.content)
+      ? sliceObj.content
+      : Array.isArray(sliceObj?.fragment)
+        ? sliceObj.fragment
+        : [];
+  const mime = options?.mimeType ?? 'application/x-editor-fragment';
+  try {
+    dataTransfer.setData(mime, JSON.stringify(payload));
+  } catch {
+    // Ignore non-serializable custom payloads.
+  }
+  const html = nodes
+    .map((node, i) => renderNodeToHtml(node, [i], editor.kit))
+    .join('');
+  dataTransfer.setData('text/html', html);
+  dataTransfer.setData('text/plain', collectTransferPlainText(nodes));
 }

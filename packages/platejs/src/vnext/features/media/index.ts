@@ -1,8 +1,12 @@
 import {
+  type CapabilitySlot,
   definePlugin,
   type Descendant,
   type ElementNode,
   escapeHtmlAttr,
+  getNodeAtDoc,
+  HOOK_BEFORE_COMMIT,
+  isElementNode,
   type PluginInputRule,
   pluginNodeType,
 } from '../../core';
@@ -147,86 +151,271 @@ export type MediaGuardPluginState = {
   rehostImage: MediaGuardImageRehoster | null;
 };
 
-export function parseMediaEmbedUrl(url: string): ParsedMediaEmbed | undefined {
+const YOUTUBE_HOSTS = new Set([
+  'm.youtube.com',
+  'music.youtube.com',
+  'www.youtube-nocookie.com',
+  'www.youtube.com',
+  'youtube-nocookie.com',
+  'youtube.com',
+]);
+const YOUTU_BE_HOSTS = new Set(['www.youtu.be', 'youtu.be']);
+const VIMEO_HOSTS = new Set(['player.vimeo.com', 'vimeo.com', 'www.vimeo.com']);
+const DAILYMOTION_HOSTS = new Set([
+  'dailymotion.com',
+  'geo.dailymotion.com',
+  'www.dailymotion.com',
+]);
+const DAI_LY_HOSTS = new Set(['dai.ly', 'www.dai.ly']);
+const COUB_HOSTS = new Set(['coub.com', 'www.coub.com']);
+const YOUKU_HOSTS = new Set([
+  'player.youku.com',
+  'v.youku.com',
+  'www.youku.com',
+  'youku.com',
+]);
+const TWITTER_HOSTS = new Set([
+  'mobile.twitter.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'www.x.com',
+  'x.com',
+]);
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,}$/;
+const DIGITS_RE = /^\d+$/;
+const ALNUM_RE = /^[A-Za-z0-9]+$/;
+const YOUKU_ID_RE = /^[A-Za-z0-9=_-]+$/;
+const HANDLE_RE = /^[A-Za-z0-9_]+$/;
+
+function splitPathSegments(pathname: string): string[] {
+  return pathname.split('/').filter((segment) => segment.length > 0);
+}
+
+export function parseMediaEmbedUrl(url: string): ParsedMediaEmbed | null {
   const safe = sanitizeInterchangeUrl(url);
-  if (!safe) return undefined;
+  if (!safe) return null;
 
-  const yt =
-    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/.exec(
-      safe
-    );
-  if (yt) {
-    return {
-      id: yt[1],
-      kind: 'video',
-      provider: 'youtube',
-      sourceUrl: safe,
-      url: `https://www.youtube.com/embed/${yt[1]}`,
-    };
+  let parsed: URL;
+  try {
+    parsed = new URL(safe);
+  } catch {
+    return null;
   }
 
-  const vimeo = /vimeo\.com\/(?:video\/)?(\d+)/.exec(safe);
-  if (vimeo) {
-    return {
-      id: vimeo[1],
-      kind: 'video',
-      provider: 'vimeo',
-      sourceUrl: safe,
-      url: `https://player.vimeo.com/video/${vimeo[1]}`,
-    };
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
   }
 
-  const dm =
-    /(?:dailymotion\.com\/(?:video|embed\/video)\/|dai\.ly\/)([A-Za-z0-9]+)/.exec(
-      safe
-    );
-  if (dm) {
-    return {
-      id: dm[1],
-      kind: 'video',
-      provider: 'dailymotion',
-      sourceUrl: safe,
-      url: `https://www.dailymotion.com/embed/video/${dm[1]}`,
-    };
+  const host = parsed.hostname.toLowerCase();
+  const segments = splitPathSegments(parsed.pathname);
+
+  if (YOUTUBE_HOSTS.has(host)) {
+    let id: string | null = null;
+    if (segments[0] === 'watch') {
+      const v = parsed.searchParams.get('v');
+      if (v && YOUTUBE_ID_RE.test(v)) id = v;
+    } else if (
+      (segments[0] === 'embed' ||
+        segments[0] === 'shorts' ||
+        segments[0] === 'live' ||
+        segments[0] === 'v') &&
+      segments[1] &&
+      YOUTUBE_ID_RE.test(segments[1])
+    ) {
+      id = segments[1];
+    }
+    if (id) {
+      return {
+        id,
+        kind: 'video',
+        provider: 'youtube',
+        sourceUrl: safe,
+        url: `https://www.youtube.com/embed/${id}`,
+      };
+    }
+    return null;
   }
 
-  const coub = /coub\.com\/(?:view|embed)\/([A-Za-z0-9]+)/.exec(safe);
-  if (coub) {
-    return {
-      id: coub[1],
-      kind: 'video',
-      provider: 'coub',
-      sourceUrl: safe,
-      url: `https://coub.com/embed/${coub[1]}`,
-    };
+  if (YOUTU_BE_HOSTS.has(host)) {
+    const id = segments[0];
+    if (id && YOUTUBE_ID_RE.test(id)) {
+      return {
+        id,
+        kind: 'video',
+        provider: 'youtube',
+        sourceUrl: safe,
+        url: `https://www.youtube.com/embed/${id}`,
+      };
+    }
+    return null;
   }
 
-  const youku = /youku\.com\/(?:v_show\/id_|embed\/)([A-Za-z0-9=]+)/.exec(safe);
-  if (youku) {
-    return {
-      id: youku[1],
-      kind: 'video',
-      provider: 'youku',
-      sourceUrl: safe,
-      url: `https://player.youku.com/embed/${youku[1]}`,
-    };
+  if (VIMEO_HOSTS.has(host)) {
+    let id: string | null = null;
+    if (host === 'player.vimeo.com') {
+      if (
+        segments[0] === 'video' &&
+        segments[1] &&
+        DIGITS_RE.test(segments[1])
+      ) {
+        id = segments[1];
+      }
+    } else if (segments[0] && DIGITS_RE.test(segments[0])) {
+      id = segments[0];
+    } else if (
+      segments[0] === 'video' &&
+      segments[1] &&
+      DIGITS_RE.test(segments[1])
+    ) {
+      id = segments[1];
+    } else if (
+      segments[0] === 'channels' &&
+      segments[2] &&
+      DIGITS_RE.test(segments[2])
+    ) {
+      id = segments[2];
+    } else if (
+      segments[0] === 'groups' &&
+      segments[2] === 'videos' &&
+      segments[3] &&
+      DIGITS_RE.test(segments[3])
+    ) {
+      id = segments[3];
+    }
+    if (id) {
+      const hashParam = parsed.searchParams.get('h');
+      const embedUrl =
+        hashParam && ALNUM_RE.test(hashParam)
+          ? `https://player.vimeo.com/video/${id}?h=${hashParam}`
+          : `https://player.vimeo.com/video/${id}`;
+      return {
+        id,
+        kind: 'video',
+        provider: 'vimeo',
+        sourceUrl: safe,
+        url: embedUrl,
+      };
+    }
+    return null;
   }
 
-  const tw =
-    /(?:twitter|x)\.com\/(?:#!\/)?(?:i\/web|\w+)\/status(?:es)?\/(\d+)/.exec(
-      safe
-    );
-  if (tw) {
-    return {
-      id: tw[1],
-      kind: 'tweet',
-      provider: 'twitter',
-      sourceUrl: safe,
-      url: safe,
-    };
+  if (DAILYMOTION_HOSTS.has(host)) {
+    let rawId: string | undefined;
+    if (segments[0] === 'video' && segments[1]) {
+      rawId = segments[1];
+    } else if (
+      segments[0] === 'embed' &&
+      segments[1] === 'video' &&
+      segments[2]
+    ) {
+      rawId = segments[2];
+    }
+    const id = rawId?.split('_')[0];
+    if (id && ALNUM_RE.test(id)) {
+      return {
+        id,
+        kind: 'video',
+        provider: 'dailymotion',
+        sourceUrl: safe,
+        url: `https://www.dailymotion.com/embed/video/${id}`,
+      };
+    }
+    return null;
   }
 
-  return undefined;
+  if (DAI_LY_HOSTS.has(host)) {
+    const id = segments[0];
+    if (id && ALNUM_RE.test(id)) {
+      return {
+        id,
+        kind: 'video',
+        provider: 'dailymotion',
+        sourceUrl: safe,
+        url: `https://www.dailymotion.com/embed/video/${id}`,
+      };
+    }
+    return null;
+  }
+
+  if (COUB_HOSTS.has(host)) {
+    if (
+      (segments[0] === 'view' || segments[0] === 'embed') &&
+      segments[1] &&
+      ALNUM_RE.test(segments[1])
+    ) {
+      return {
+        id: segments[1],
+        kind: 'video',
+        provider: 'coub',
+        sourceUrl: safe,
+        url: `https://coub.com/embed/${segments[1]}`,
+      };
+    }
+    return null;
+  }
+
+  if (YOUKU_HOSTS.has(host)) {
+    let id: string | null = null;
+    if (segments[0] === 'v_show' && segments[1]?.startsWith('id_')) {
+      const candidate = segments[1].slice(3).replace(/\.html$/i, '');
+      if (YOUKU_ID_RE.test(candidate)) id = candidate;
+    } else if (
+      segments[0] === 'embed' &&
+      segments[1] &&
+      YOUKU_ID_RE.test(segments[1])
+    ) {
+      id = segments[1];
+    }
+    if (id) {
+      return {
+        id,
+        kind: 'video',
+        provider: 'youku',
+        sourceUrl: safe,
+        url: `https://player.youku.com/embed/${id}`,
+      };
+    }
+    return null;
+  }
+
+  if (TWITTER_HOSTS.has(host)) {
+    const tweetSegments =
+      segments.length === 0 && parsed.hash.startsWith('#!/')
+        ? splitPathSegments(parsed.hash.slice(2))
+        : segments;
+    let id: string | null = null;
+    if (
+      tweetSegments[0] === 'i' &&
+      tweetSegments[1] === 'web' &&
+      (tweetSegments[2] === 'status' || tweetSegments[2] === 'statuses') &&
+      tweetSegments[3] &&
+      DIGITS_RE.test(tweetSegments[3])
+    ) {
+      id = tweetSegments[3];
+    } else if (
+      tweetSegments[0] &&
+      HANDLE_RE.test(tweetSegments[0]) &&
+      (tweetSegments[1] === 'status' || tweetSegments[1] === 'statuses') &&
+      tweetSegments[2] &&
+      DIGITS_RE.test(tweetSegments[2])
+    ) {
+      id = tweetSegments[2];
+    }
+    if (id) {
+      return {
+        id,
+        kind: 'tweet',
+        provider: 'twitter',
+        sourceUrl: safe,
+        url: safe,
+      };
+    }
+    return null;
+  }
+
+  return null;
 }
 
 export interface AutoImageRuleOptions {
@@ -348,18 +537,147 @@ export type MediaEmbedElement = ElementNode & {
 };
 
 export interface MediaGuardPluginOptions {
+  readonly canRehostImage?: ((url: string) => boolean) | null;
   readonly initialState?: Partial<MediaGuardPluginState>;
+  readonly isAllowedUrl?: ((url: string) => boolean) | null;
+  readonly maxRemoteImports?: number;
+  readonly onReject?: ((rejection: MediaGuardRejection) => void) | null;
+  readonly rehostImage?: MediaGuardImageRehoster | null;
+}
+
+export type MediaGuardUrlValidation =
+  | Readonly<{ allowed: true }>
+  | Readonly<{
+      allowed: false;
+      reason: 'not-allowed';
+      urls: readonly string[];
+    }>;
+
+const MEDIA_ELEMENT_TYPES = new Set([
+  'audio',
+  'file',
+  'image',
+  'img',
+  'media_embed',
+  'video',
+]);
+
+const MEDIA_GUARD_CAPABILITY_ID = Symbol.for('platejs.vnext.mediaGuard');
+
+function resolveMediaGuardPolicy(options: MediaGuardPluginOptions): {
+  readonly isAllowedUrl: ((url: string) => boolean) | null;
+  readonly onReject: ((rejection: MediaGuardRejection) => void) | null;
+} {
+  return {
+    isAllowedUrl:
+      options.isAllowedUrl ?? options.initialState?.isAllowedUrl ?? null,
+    onReject: options.onReject ?? options.initialState?.onReject ?? null,
+  };
+}
+
+function checkMediaUrl(
+  url: string,
+  isAllowedUrl: ((url: string) => boolean) | null
+): MediaGuardUrlValidation {
+  const safe = sanitizeInterchangeUrl(url);
+  if (!safe) {
+    return { allowed: false, reason: 'not-allowed', urls: [url] };
+  }
+  if (isAllowedUrl && !isAllowedUrl(safe)) {
+    return { allowed: false, reason: 'not-allowed', urls: [url] };
+  }
+  return { allowed: true };
+}
+
+function collectMediaUrlsFromNodes(
+  nodes: readonly Descendant[],
+  out: string[]
+): void {
+  for (const node of nodes) {
+    if (!isElementNode(node)) continue;
+    if (MEDIA_ELEMENT_TYPES.has(node.type)) {
+      const rec = node as Readonly<Record<string, unknown>>;
+      if (typeof rec.url === 'string') out.push(rec.url);
+      if (typeof rec.src === 'string') out.push(rec.src);
+      if (typeof rec.sourceUrl === 'string') out.push(rec.sourceUrl);
+    }
+    if (node.children.length > 0) {
+      collectMediaUrlsFromNodes(node.children, out);
+    }
+  }
+}
+
+function createMediaGuardCapability(
+  options: MediaGuardPluginOptions
+): CapabilitySlot<Record<string, never>> {
+  const { isAllowedUrl, onReject } = resolveMediaGuardPolicy(options);
+  return {
+    createSessionState: () => ({
+      beforeCommit: (draft) => {
+        const urlsToCheck: string[] = [];
+        for (const step of draft.steps) {
+          if (step.kind === 'spliceChildren' && step.insert.length > 0) {
+            collectMediaUrlsFromNodes(step.insert, urlsToCheck);
+          } else if (step.kind === 'setProps') {
+            const target =
+              getNodeAtDoc(draft.after, step.path, step.root) ??
+              getNodeAtDoc(draft.before, step.path, step.root);
+            const nextType =
+              typeof step.next.type === 'string'
+                ? step.next.type
+                : target && isElementNode(target)
+                  ? target.type
+                  : undefined;
+            if (nextType && MEDIA_ELEMENT_TYPES.has(nextType)) {
+              if (typeof step.next.url === 'string') {
+                urlsToCheck.push(step.next.url);
+              }
+              if (typeof step.next.src === 'string') {
+                urlsToCheck.push(step.next.src);
+              }
+              if (typeof step.next.sourceUrl === 'string') {
+                urlsToCheck.push(step.next.sourceUrl);
+              }
+            }
+          } else if (
+            step.kind === 'rootOp' &&
+            step.op === 'create' &&
+            step.next
+          ) {
+            collectMediaUrlsFromNodes(step.next, urlsToCheck);
+          }
+        }
+        if (urlsToCheck.length === 0) return { allow: true };
+        const rejected: string[] = [];
+        for (const u of urlsToCheck) {
+          const verdict = checkMediaUrl(u, isAllowedUrl);
+          if (!verdict.allowed) rejected.push(u);
+        }
+        if (rejected.length > 0) {
+          onReject?.({ reason: 'not-allowed', urls: rejected });
+          return { allow: false, reason: 'media-url-not-allowed' };
+        }
+        return { allow: true };
+      },
+      state: {},
+    }),
+    hookMask: HOOK_BEFORE_COMMIT,
+    id: MEDIA_GUARD_CAPABILITY_ID,
+    priority: 10,
+  };
 }
 
 const DEFAULT_MEDIA_GUARD_OPTIONS: MediaGuardPluginOptions = {};
 
 export const MediaGuardPlugin = definePlugin({
-  api: () => ({
-    validateUrl: (url: string): MediaGuardRejection | null =>
-      sanitizeInterchangeUrl(url)
-        ? null
-        : { reason: 'not-allowed', urls: [url] },
-  }),
+  api: ({ options }) => {
+    const { isAllowedUrl } = resolveMediaGuardPolicy(options);
+    return {
+      validateUrl: (url: string): MediaGuardUrlValidation =>
+        checkMediaUrl(url, isAllowedUrl),
+    };
+  },
+  capabilities: (options) => [createMediaGuardCapability(options)],
   key: 'media_guard',
   options: DEFAULT_MEDIA_GUARD_OPTIONS,
 });

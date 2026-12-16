@@ -1,5 +1,5 @@
 import type { Descendant, DocumentValue, Editor } from '../../core';
-import { exportDocxXml } from '../runtime';
+import { exportDocxXml, projectDocxDocument } from '../runtime';
 import type {
   DocxComment,
   DocxCommentAuthor,
@@ -11,6 +11,7 @@ import type {
   DocxSource,
   DocxWarningDiagnostic,
 } from '../types';
+import { createZipArchive } from '../zip';
 
 export type {
   DocxComment,
@@ -259,6 +260,41 @@ export type ExportedDocxComments = Readonly<{
 const DOCX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+const OPC_CONTENT_TYPES_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+  '<Default Extension="xml" ContentType="application/xml"/>' +
+  '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+  '</Types>';
+
+const OPC_ROOT_RELS_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+  '</Relationships>';
+
+const OPC_DOC_RELS_XML =
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
+
+const UTF8_ENCODER = new TextEncoder();
+
+function buildOpcDocxBytes(documentXml: string): Uint8Array {
+  return createZipArchive([
+    {
+      data: UTF8_ENCODER.encode(OPC_CONTENT_TYPES_XML),
+      name: '[Content_Types].xml',
+    },
+    { data: UTF8_ENCODER.encode(OPC_ROOT_RELS_XML), name: '_rels/.rels' },
+    {
+      data: UTF8_ENCODER.encode(OPC_DOC_RELS_XML),
+      name: 'word/_rels/document.xml.rels',
+    },
+    { data: UTF8_ENCODER.encode(documentXml), name: 'word/document.xml' },
+  ]);
+}
+
 function isLiveEditor(value: unknown): value is Editor {
   return (
     typeof value === 'object' &&
@@ -303,9 +339,12 @@ export function exportDocx(
   const target: DocumentValue | readonly Descendant[] = isLiveEditor(source)
     ? source.read.value()
     : source;
-  const xml = exportDocxXml(target);
-  const bytes = new TextEncoder().encode(xml);
-  const blob = new Blob([bytes], { type: DOCX_MIME_TYPE });
+  const projected = projectDocxDocument(target, options?.projection);
+  const xml = exportDocxXml(projected);
+  const bytes = buildOpcDocxBytes(xml);
+  const blobPart = new Uint8Array(bytes.byteLength);
+  blobPart.set(bytes);
+  const blob = new Blob([blobPart], { type: DOCX_MIME_TYPE });
 
   return Promise.resolve(
     Object.freeze({

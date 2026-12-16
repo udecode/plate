@@ -54,6 +54,7 @@ function normalizeKeyToken(token: string): string {
       return '+';
     }
     default: {
+      if (low.startsWith('key') && low.length === 4) return low.slice(3);
       return low.startsWith('digit') && low.length === 6 ? low.slice(5) : low;
     }
   }

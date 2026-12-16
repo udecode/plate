@@ -171,35 +171,66 @@ export interface PluginSpec<
   TState extends object = Record<string, never>,
 > {
   readonly __nodeType?: TNode;
+  readonly activate?: (ctx: Record<string, unknown>) => unknown;
   readonly afterPublish?: (ctx: Record<string, unknown>) => void;
   readonly api?: (ctx: PluginContext<TOptions, TState>) => TApi;
   readonly capabilities?: PluginCapabilitiesInput<TOptions>;
   readonly commands?: (ctx: PluginContext<TOptions, TState>) => TCommands;
-  readonly corrections?: readonly any[];
-  readonly decorate?: (
-    node: Descendant,
-    path: Path,
-    ctx: PluginContext<TOptions, TState>
-  ) => readonly PluginDecorationRange[];
+  readonly component?: unknown;
+  readonly corrections?: readonly unknown[];
+  readonly decorate?:
+    | ((
+        node: Descendant,
+        path: Path,
+        ctx: PluginContext<TOptions, TState>
+      ) => readonly PluginDecorationRange[])
+    | Record<string, unknown>;
   readonly dependencies?: readonly AnyPlugin[];
   readonly dom?: PluginDOMConfig;
-  readonly effects?: (ctx: Record<string, unknown>) => any;
-  readonly formats?: Readonly<Record<string, CodecEntry>>;
+  readonly effects?: (ctx: Record<string, unknown>) => unknown;
+  readonly formats?:
+    | ((ctx: Record<string, unknown>) => unknown)
+    | Readonly<Record<string, CodecEntry>>;
+  readonly initialState?:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>);
+  readonly initialViewState?:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>);
   readonly inject?: Record<string, unknown>;
   readonly inputRules?: readonly PluginInputRule[];
+  readonly invariants?: readonly unknown[];
   readonly key: TKey;
   readonly node?: Omit<NodeSchema, 'type'> & { readonly type?: string };
+  readonly nodeProps?: unknown;
+  readonly normalize?: unknown;
+  readonly on?: Readonly<Record<string, unknown>>;
   readonly options?: TOptions;
+  readonly placeholder?: unknown;
+  readonly read?: (ctx: Record<string, unknown>) => Record<string, unknown>;
+  readonly readMiddleware?: unknown;
+  readonly reads?: unknown;
+  readonly render?: Readonly<Record<string, unknown>>;
   readonly renderStatic?: (
     node: ElementNode | TextNode,
     childrenHtml: string,
     options: TOptions
   ) => string;
-  readonly rules?: Readonly<Record<string, unknown>>;
+  readonly rules?: Readonly<Record<string, unknown>> | readonly unknown[];
+  readonly schema?: unknown;
   readonly shortcuts?: Readonly<
-    Record<string, PluginShortcutBinding<TOptions, TState>>
+    Record<
+      string,
+      PluginShortcutBinding<TOptions, TState> | Record<string, unknown>
+    >
   >;
+  readonly slots?: Readonly<Record<string, unknown>>;
   readonly stateFields?: () => TState;
+  readonly targetPlugins?: readonly unknown[];
+  readonly update?: (ctx: Record<string, unknown>) => Record<string, unknown>;
+  readonly viewState?:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>);
 }
 
 /** Resolved per-editor options, commands, API, and state store for a plugin. */
@@ -529,7 +560,7 @@ export type ConfigureOptions<TOptions> = [TOptions[keyof TOptions]] extends [
   never,
 ]
   ? PluginConfigureExtras
-  : Partial<TOptions> & PluginConfigureExtras;
+  : Partial<TOptions> & Omit<PluginConfigureExtras, keyof TOptions>;
 
 /** Plugin handle paired with explicit option overrides from handle.configure. */
 export interface ConfiguredPlugin<THandle extends AnyPluginHandle> {
@@ -656,30 +687,73 @@ function resolveCapabilities<TOptions>(
 
 const VALID_PLUGIN_SPEC_KEYS = new Set<string>([
   '__nodeType',
+  'activate',
+  'afterPublish',
   'api',
   'capabilities',
   'commands',
+  'component',
+  'corrections',
   'decorate',
   'dependencies',
   'dom',
+  'effects',
   'formats',
+  'initialState',
+  'initialViewState',
+  'inject',
   'inputRules',
+  'invariants',
   'key',
   'node',
+  'nodeProps',
+  'normalize',
+  'on',
   'options',
+  'placeholder',
+  'read',
+  'readMiddleware',
+  'reads',
+  'render',
   'renderStatic',
   'rules',
+  'schema',
   'shortcuts',
+  'slots',
   'stateFields',
+  'targetPlugins',
+  'update',
+  'viewState',
 ]);
 
-const VALID_SHORTCUT_SPEC_KEYS = new Set<string>(['handler', 'readOnly']);
-const SHORTCUT_MODIFIERS: Readonly<Record<string, 'Alt' | 'Mod' | 'Shift'>> = {
+const VALID_SHORTCUT_SPEC_KEYS = new Set<string>([
+  'handler',
+  'keys',
+  'preventDefault',
+  'priority',
+  'readOnly',
+]);
+const SHORTCUT_MODIFIERS: Readonly<
+  Record<string, 'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>
+> = {
   alt: 'Alt',
+  cmd: 'Meta',
+  command: 'Meta',
+  control: 'Ctrl',
+  ctrl: 'Ctrl',
+  meta: 'Meta',
   mod: 'Mod',
+  opt: 'Alt',
+  option: 'Alt',
   shift: 'Shift',
 };
-const SHORTCUT_MODIFIER_ORDER = ['Mod', 'Alt', 'Shift'] as const;
+const SHORTCUT_MODIFIER_ORDER = [
+  'Mod',
+  'Meta',
+  'Ctrl',
+  'Alt',
+  'Shift',
+] as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -723,7 +797,7 @@ export function normalizeShortcutCombo(
       `Plugin "${pluginKey}" has malformed shortcut combo "${combo}"`
     );
   }
-  const mods = new Set<'Alt' | 'Mod' | 'Shift'>();
+  const mods = new Set<'Alt' | 'Ctrl' | 'Meta' | 'Mod' | 'Shift'>();
   let keyPart: string | null = null;
   for (let i = 0; i < parts.length; i += 1) {
     const raw = parts[i];
@@ -757,10 +831,66 @@ export function normalizeShortcutCombo(
   return [...ordered, keyPart].join('+');
 }
 
+function extractShortcutEntries<TOptions, TState extends object>(
+  shortcuts: Readonly<Record<string, unknown>> | undefined,
+  pluginKey: string
+): Array<{
+  readonly combo: string;
+  readonly handler: PluginShortcutHandler<TOptions, TState>;
+  readonly readOnly: boolean;
+}> {
+  if (!shortcuts || !isPlainObject(shortcuts)) return [];
+  const entries: Array<{
+    readonly combo: string;
+    readonly handler: PluginShortcutHandler<TOptions, TState>;
+    readonly readOnly: boolean;
+  }> = [];
+  for (const [rawKey, binding] of Object.entries(shortcuts)) {
+    if (binding === null || binding === undefined) continue;
+    if (typeof binding === 'function') {
+      entries.push({
+        combo: normalizeShortcutCombo(rawKey, pluginKey),
+        handler: binding as PluginShortcutHandler<TOptions, TState>,
+        readOnly: false,
+      });
+      continue;
+    }
+    if (!isPlainObject(binding)) continue;
+    const rawKeys = binding.keys;
+    if (rawKeys === null) continue;
+    const combos: string[] =
+      typeof rawKeys === 'string'
+        ? [rawKeys]
+        : Array.isArray(rawKeys)
+          ? rawKeys.filter((k): k is string => typeof k === 'string')
+          : [rawKey];
+    const handler: PluginShortcutHandler<TOptions, TState> =
+      typeof binding.handler === 'function'
+        ? (binding.handler as PluginShortcutHandler<TOptions, TState>)
+        : (ctx) => {
+            const pluginInst = ctx.editor.plugin({ key: pluginKey });
+            const cmd =
+              (pluginInst.commands as Record<string, unknown>)[rawKey] ??
+              (pluginInst.update as unknown as Record<string, unknown>)[rawKey];
+            if (typeof cmd === 'function') {
+              return (cmd as () => boolean | void)();
+            }
+            return false;
+          };
+    const readOnly = binding.readOnly === true;
+    for (const c of combos) {
+      entries.push({
+        combo: normalizeShortcutCombo(c, pluginKey),
+        handler,
+        readOnly,
+      });
+    }
+  }
+  return entries;
+}
+
 function normalizeShortcutsMap<TOptions, TState extends object>(
-  shortcuts:
-    | Readonly<Record<string, PluginShortcutBinding<TOptions, TState>>>
-    | undefined,
+  shortcuts: Readonly<Record<string, unknown>> | undefined,
   pluginKey: string
 ): Record<string, PluginShortcutBinding<TOptions, TState>> | undefined {
   if (!shortcuts) return undefined;
@@ -768,8 +898,13 @@ function normalizeShortcutsMap<TOptions, TState extends object>(
     string,
     PluginShortcutBinding<TOptions, TState>
   > = {};
-  for (const [combo, binding] of Object.entries(shortcuts)) {
-    normalized[normalizeShortcutCombo(combo, pluginKey)] = binding;
+  for (const item of extractShortcutEntries<TOptions, TState>(
+    shortcuts,
+    pluginKey
+  )) {
+    normalized[item.combo] = item.readOnly
+      ? { handler: item.handler, readOnly: true }
+      : item.handler;
   }
   return normalized;
 }
@@ -780,37 +915,62 @@ function assertValidShortcuts(shortcuts: unknown, pluginKey: string): void {
     throw new TypeError(`Plugin "${pluginKey}" shortcuts must be an object`);
   }
   const seenCombos = new Set<string>();
-  for (const combo of Object.keys(shortcuts)) {
-    const canonical = normalizeShortcutCombo(combo, pluginKey);
-    if (seenCombos.has(canonical)) {
-      throw new TypeError(
-        `Plugin "${pluginKey}" has duplicate shortcut combo "${canonical}"`
-      );
+  for (const rawKey of Object.keys(shortcuts)) {
+    const entry = shortcuts[rawKey];
+    if (entry === null || entry === undefined) continue;
+    if (typeof entry === 'function') {
+      const canonical = normalizeShortcutCombo(rawKey, pluginKey);
+      if (seenCombos.has(canonical)) {
+        throw new TypeError(
+          `Plugin "${pluginKey}" has duplicate shortcut combo "${canonical}"`
+        );
+      }
+      seenCombos.add(canonical);
+      continue;
     }
-    seenCombos.add(canonical);
-    const entry = shortcuts[combo];
-    if (typeof entry === 'function') continue;
     if (!isPlainObject(entry)) {
       throw new TypeError(
-        `Plugin "${pluginKey}" shortcut "${combo}" must be a function or { handler, readOnly? }`
+        `Plugin "${pluginKey}" shortcut "${rawKey}" must be a function or { handler?, keys?, readOnly? }`
       );
     }
     for (const k of Object.keys(entry)) {
       if (!VALID_SHORTCUT_SPEC_KEYS.has(k)) {
         throw new TypeError(
-          `Unknown shortcut key "${k}" on plugin "${pluginKey}" shortcut "${combo}"`
+          `Unknown shortcut key "${k}" on plugin "${pluginKey}" shortcut "${rawKey}"`
         );
       }
     }
-    if (typeof entry.handler !== 'function') {
+    const hasKeys = 'keys' in entry;
+    if (!hasKeys && typeof entry.handler !== 'function') {
       throw new TypeError(
-        `Plugin "${pluginKey}" shortcut "${combo}" requires a handler function`
+        `Plugin "${pluginKey}" shortcut "${rawKey}" requires a handler function`
+      );
+    }
+    if (entry.handler !== undefined && typeof entry.handler !== 'function') {
+      throw new TypeError(
+        `Plugin "${pluginKey}" shortcut "${rawKey}" handler must be a function`
       );
     }
     if (entry.readOnly !== undefined && typeof entry.readOnly !== 'boolean') {
       throw new TypeError(
-        `Plugin "${pluginKey}" shortcut "${combo}" readOnly must be a boolean`
+        `Plugin "${pluginKey}" shortcut "${rawKey}" readOnly must be a boolean`
       );
+    }
+    if (entry.keys === null) continue;
+    const rawCombos: string[] =
+      typeof entry.keys === 'string'
+        ? [entry.keys]
+        : Array.isArray(entry.keys)
+          ? entry.keys.filter((k): k is string => typeof k === 'string')
+          : [rawKey];
+    for (const c of rawCombos) {
+      const canonical = normalizeShortcutCombo(c, pluginKey);
+      if (seenCombos.has(canonical)) {
+        throw new TypeError(
+          `Plugin "${pluginKey}" has duplicate shortcut combo "${canonical}"`
+        );
+      }
+      seenCombos.add(canonical);
     }
   }
 }
@@ -849,15 +1009,43 @@ function assertClosedPluginSpec(
 
 const HANDLE_LINEAGE = new WeakMap<AnyPluginHandle, symbol>();
 const HANDLE_PARENT = new WeakMap<AnyPluginHandle, AnyPluginHandle>();
+const HANDLE_EXTEND_FNS = new WeakMap<
+  AnyPluginHandle,
+  ReadonlyArray<(ctx: any) => PluginExtendResult>
+>();
+
+function unwrapBaseHandle(handle: AnyPluginHandle): AnyPluginHandle {
+  let cur: AnyPluginHandle = handle;
+  while (true) {
+    const { base } = cur as { readonly base?: AnyPluginHandle };
+    if (!base || base === cur) break;
+    cur = base;
+  }
+  return cur;
+}
+
+/** Returns registered function-form .extend((ctx) => ...) thunks in inheritance order. */
+export function getPluginExtendFns(
+  handle: AnyPluginHandle
+): ReadonlyArray<(ctx: any) => PluginExtendResult> {
+  const direct = HANDLE_EXTEND_FNS.get(handle);
+  if (direct && direct.length > 0) return direct;
+  const unwrapped = unwrapBaseHandle(handle);
+  return HANDLE_EXTEND_FNS.get(unwrapped) ?? [];
+}
 
 function isDescendantHandle(
   candidate: AnyPluginHandle,
   ancestor: AnyPluginHandle
 ): boolean {
-  let cur = HANDLE_PARENT.get(candidate);
+  const target = unwrapBaseHandle(ancestor);
+  let cur: AnyPluginHandle | undefined = unwrapBaseHandle(candidate);
+  if (cur === target && candidate !== ancestor) return true;
+  cur = HANDLE_PARENT.get(cur);
   while (cur) {
-    if (cur === ancestor) return true;
-    cur = HANDLE_PARENT.get(cur);
+    const unwrapped = unwrapBaseHandle(cur);
+    if (cur === ancestor || unwrapped === target) return true;
+    cur = HANDLE_PARENT.get(unwrapped);
   }
   return false;
 }
@@ -866,14 +1054,21 @@ function isDescendantHandle(
 export function getPluginParent(
   handle: AnyPluginHandle
 ): AnyPluginHandle | undefined {
-  return HANDLE_PARENT.get(handle);
+  return (
+    HANDLE_PARENT.get(handle) ?? HANDLE_PARENT.get(unwrapBaseHandle(handle))
+  );
 }
 
 /** Returns the nominal lineage symbol identifying a plugin handle family. */
 export function getPluginLineage(handle: AnyPluginHandle): symbol {
   let id = HANDLE_LINEAGE.get(handle);
   if (!id) {
-    id = Symbol(handle.key);
+    const unwrapped = unwrapBaseHandle(handle);
+    if (unwrapped !== handle) {
+      id = getPluginLineage(unwrapped);
+    } else {
+      id = Symbol(handle.key);
+    }
     HANDLE_LINEAGE.set(handle, id);
   }
   return id;
@@ -969,7 +1164,11 @@ function createPluginHandle<
         | PluginExtendResult
     ) => {
       if (typeof ext === 'function') {
-        return handle as unknown as PluginHandle<
+        const extended = createPluginHandle({ ...spec }, lineage);
+        HANDLE_PARENT.set(extended, handle);
+        const prevFns = HANDLE_EXTEND_FNS.get(handle) ?? [];
+        HANDLE_EXTEND_FNS.set(extended, [...prevFns, ext]);
+        return extended as unknown as PluginHandle<
           TKey,
           TOptions & TExtOptions,
           TNode,
@@ -1046,14 +1245,14 @@ function createPluginHandle<
             : undefined,
         decorate:
           specExt.decorate ??
-          (baseDecorate
+          (typeof baseDecorate === 'function'
             ? (node, path, ctx) =>
                 baseDecorate(
                   node,
                   path,
                   ctx as unknown as PluginContext<TOptions, TState>
                 )
-            : undefined),
+            : baseDecorate),
         dependencies:
           spec.dependencies || specExt.dependencies
             ? [...(spec.dependencies ?? []), ...(specExt.dependencies ?? [])]
@@ -1061,9 +1260,16 @@ function createPluginHandle<
         dom:
           spec.dom || specExt.dom ? { ...spec.dom, ...specExt.dom } : undefined,
         formats:
-          spec.formats || specExt.formats
-            ? { ...spec.formats, ...specExt.formats }
-            : undefined,
+          typeof specExt.formats === 'function'
+            ? specExt.formats
+            : spec.formats || specExt.formats
+              ? {
+                  ...(typeof spec.formats === 'object' ? spec.formats : {}),
+                  ...(typeof specExt.formats === 'object'
+                    ? specExt.formats
+                    : {}),
+                }
+              : undefined,
         inputRules:
           spec.inputRules || specExt.inputRules
             ? [...(spec.inputRules ?? []), ...(specExt.inputRules ?? [])]
@@ -1087,18 +1293,26 @@ function createPluginHandle<
                 baseRenderStatic(node, childrenHtml, opts)
             : undefined),
         rules:
-          spec.rules || specExt.rules
-            ? { ...spec.rules, ...specExt.rules }
-            : undefined,
+          Array.isArray(spec.rules) || Array.isArray(specExt.rules)
+            ? [
+                ...(Array.isArray(spec.rules) ? spec.rules : []),
+                ...(Array.isArray(specExt.rules) ? specExt.rules : []),
+              ]
+            : spec.rules || specExt.rules
+              ? Object.assign({}, spec.rules, specExt.rules)
+              : undefined,
         shortcuts:
           spec.shortcuts || specExt.shortcuts
-            ? ({
-                ...normalizeShortcutsMap(spec.shortcuts, spec.key),
-                ...normalizeShortcutsMap(specExt.shortcuts, spec.key),
-              } as Record<
-                string,
-                PluginShortcutBinding<MergedOpts, MergedState>
-              >)
+            ? {
+                ...normalizeShortcutsMap<MergedOpts, MergedState>(
+                  spec.shortcuts,
+                  spec.key
+                ),
+                ...normalizeShortcutsMap<MergedOpts, MergedState>(
+                  specExt.shortcuts,
+                  spec.key
+                ),
+              }
             : undefined,
         stateFields:
           spec.stateFields || specExt.stateFields
@@ -1112,6 +1326,10 @@ function createPluginHandle<
       };
       const extended = createPluginHandle(mergedSpec, lineage);
       HANDLE_PARENT.set(extended, handle);
+      const prevFns = HANDLE_EXTEND_FNS.get(handle);
+      if (prevFns && prevFns.length > 0) {
+        HANDLE_EXTEND_FNS.set(extended, prevFns);
+      }
       return extended;
     },
     key: spec.key,
@@ -1141,6 +1359,7 @@ export interface CompiledPluginEntry {
 export interface CompiledKit {
   readonly capabilities: ReadonlyArray<CapabilitySlot<any, any>>;
   readonly codecs: ReadonlyMap<string, ReadonlyMap<string, CodecEntry>>;
+  readonly components: ReadonlyMap<string, unknown>;
   readonly domElementSpecs: ReadonlyMap<
     string,
     NonNullable<PluginDOMConfig['element']>
@@ -1281,6 +1500,7 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
     NonNullable<PluginDOMConfig['element']>
   >();
   const domLeafSpecs: Array<NonNullable<PluginDOMConfig['leaf']>> = [];
+  const components = new Map<string, unknown>();
   const inputRules: PluginInputRule[] = [];
   const codecs = new Map<string, Map<string, CodecEntry>>();
   const renderStaticByType = new Map<
@@ -1301,9 +1521,40 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
 
   let hookMask = 0;
 
+  const pushInputRules = (rawRules: unknown): void => {
+    if (!Array.isArray(rawRules)) return;
+    for (const rule of rawRules) {
+      if (Array.isArray(rule)) {
+        for (const inner of rule) {
+          if (inner && typeof inner === 'object') {
+            inputRules.push(inner as PluginInputRule);
+          }
+        }
+      } else if (rule && typeof rule === 'object') {
+        inputRules.push(rule as PluginInputRule);
+      }
+    }
+  };
+
+  const pushShortcuts = (
+    rawShortcuts: Readonly<Record<string, unknown>> | undefined,
+    pluginKey: string
+  ): void => {
+    for (const item of extractShortcutEntries(rawShortcuts, pluginKey)) {
+      const list = shortcuts.get(item.combo) ?? [];
+      list.push({
+        handler: item.handler,
+        pluginKey,
+        readOnly: item.readOnly,
+      });
+      shortcuts.set(item.combo, list);
+    }
+  };
+
   for (const entry of pluginsOrdered) {
     const { spec } = entry.handle;
     const nodeType = spec.node?.type ?? spec.key;
+    const opts = entry.options;
 
     if (spec.node) {
       const prevOwner = nodeTypeOwners.get(nodeType);
@@ -1316,7 +1567,7 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
       schemaDefs.push({ ...spec.node, type: nodeType });
     }
     if (spec.capabilities) {
-      const caps = resolveCapabilities(spec.capabilities, entry.options);
+      const caps = resolveCapabilities(spec.capabilities, opts);
       for (const cap of caps) {
         if (!seenCaps.has(cap.id)) {
           seenCaps.add(cap.id);
@@ -1325,16 +1576,31 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
         }
       }
     }
-    if (spec.dom?.element) {
-      domElementSpecs.set(nodeType, spec.dom.element);
+    const configuredDom = opts.dom as PluginDOMConfig | undefined;
+    const elSpec = configuredDom?.element ?? spec.dom?.element;
+    if (elSpec) {
+      domElementSpecs.set(nodeType, elSpec);
     }
     if (spec.dom?.leaf) {
       domLeafSpecs.push(spec.dom.leaf);
     }
-    if (spec.inputRules) {
-      for (const rule of spec.inputRules) inputRules.push(rule);
+    if (configuredDom?.leaf) {
+      domLeafSpecs.push(configuredDom.leaf);
     }
-    if (spec.formats) {
+    const resolvedComponent =
+      opts.component ??
+      (opts.render as Record<string, unknown> | undefined)?.node ??
+      spec.component ??
+      spec.render?.node;
+    if (resolvedComponent !== undefined) {
+      components.set(nodeType, resolvedComponent);
+      if (entry.key !== nodeType) {
+        components.set(entry.key, resolvedComponent);
+      }
+    }
+    pushInputRules(spec.inputRules);
+    pushInputRules(opts.inputRules);
+    if (spec.formats && typeof spec.formats === 'object') {
       for (const [format, codec] of Object.entries(spec.formats)) {
         let byType = codecs.get(format);
         if (!byType) {
@@ -1344,32 +1610,20 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
         byType.set(nodeType, codec);
       }
     }
-    if (spec.renderStatic) {
+    const renderStatic =
+      (opts.renderStatic as PluginSpec<any, any>['renderStatic'] | undefined) ??
+      spec.renderStatic;
+    if (renderStatic) {
       renderStaticByType.set(nodeType, {
-        options: entry.options,
-        render: spec.renderStatic,
+        options: opts,
+        render: renderStatic,
       });
     }
-    if (spec.shortcuts) {
-      for (const [rawCombo, binding] of Object.entries(spec.shortcuts)) {
-        const combo = normalizeShortcutCombo(rawCombo, entry.key);
-        const list = shortcuts.get(combo) ?? [];
-        if (typeof binding === 'function') {
-          list.push({
-            handler: binding,
-            pluginKey: entry.key,
-            readOnly: false,
-          });
-        } else {
-          list.push({
-            handler: binding.handler,
-            pluginKey: entry.key,
-            readOnly: binding.readOnly === true,
-          });
-        }
-        shortcuts.set(combo, list);
-      }
-    }
+    pushShortcuts(spec.shortcuts, entry.key);
+    pushShortcuts(
+      opts.shortcuts as Readonly<Record<string, unknown>> | undefined,
+      entry.key
+    );
   }
 
   capabilities.sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0));
@@ -1377,6 +1631,7 @@ export function createKit(plugins: readonly AnyPlugin[]): CompiledKit {
   return Object.freeze({
     capabilities,
     codecs,
+    components,
     domElementSpecs,
     domLeafSpecs,
     hookMask,

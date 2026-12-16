@@ -282,6 +282,21 @@ export function mapSelection(
     if (tablePath === selection.tablePath) return selection;
     return { ...selection, tablePath };
   }
+  if (selection.kind === 'node') {
+    let changed = false;
+    const mappedPaths: Path[] = [];
+    for (const p of selection.paths) {
+      const nextP = mapPath(p, step, selection.root ?? undefined);
+      if (nextP) {
+        if (nextP !== p) changed = true;
+        mappedPaths.push(nextP);
+      } else {
+        changed = true;
+      }
+    }
+    if (mappedPaths.length === 0) return null;
+    return changed ? { ...selection, paths: mappedPaths } : selection;
+  }
   return selection;
 }
 

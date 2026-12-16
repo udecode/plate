@@ -295,9 +295,9 @@ export const featureCodecsTests: SuiteCases = [
       );
       basicMod.BoldPlugin.of(ed).do.toggle();
       assert(
-        (ed.read.value().children[0] as ElementNode).children.some(
-          (c) => 'bold' in c && c.bold === true
-        ),
+        ed.read
+          .value()
+          .children[0].children.some((c) => 'bold' in c && c.bold === true),
         'basic BoldPlugin.toggleBold failed'
       );
 
@@ -428,7 +428,7 @@ export const featureCodecsTests: SuiteCases = [
           },
         ])
       );
-      const tBefore = ed.read.value().children[tableIdx] as ElementNode;
+      const tBefore = ed.read.value().children[tableIdx];
       assert(
         tableMod.TablePlugin.of(ed).api.getMap(tBefore).height === 2,
         'table TableMap.get failed'
@@ -439,7 +439,7 @@ export const featureCodecsTests: SuiteCases = [
       );
       assert(
         tableMod.TablePlugin.of(ed).api.getMap(
-          ed.read.value().children[tableIdx] as ElementNode
+          ed.read.value().children[tableIdx]
         ).height === 1,
         'table deleteRow did not shrink table'
       );

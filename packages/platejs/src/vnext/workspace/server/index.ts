@@ -71,7 +71,9 @@ export { createWorkspaceSocketCodec, memoryWorkspaceStorage };
 
 export function loopbackWorkspaceTransport<TEditor = unknown>(
   server: WorkspaceSyncServer<TEditor>,
-  request: WorkspaceAuthRequest = { actor: 'local' }
+  request: WorkspaceAuthRequest & { readonly grant?: WorkspaceGrant } = {
+    actor: 'local',
+  }
 ): import('../client').WorkspaceTransport {
   return {
     close: () => {},
@@ -87,8 +89,26 @@ export function loopbackWorkspaceTransport<TEditor = unknown>(
       };
     },
     fetchDoc: async (docId) => {
-      const entry = await server.getDocument(docId);
-      return entry?.document ?? null;
+      if (request.grant) {
+        const entry = await server.getDocument(docId, request.grant);
+        return entry?.document ?? null;
+      }
+      let result: DocumentValue | null = null;
+      const reqId = `loopback_fetch_${docId}_${Date.now()}`;
+      const peer = server.connect(request, {
+        onClose: () => {},
+        onMessage: (msg) => {
+          if (msg.type === 'doc-snapshot' && msg.requestId === reqId) {
+            result = (msg.document as DocumentValue | undefined) ?? null;
+          }
+        },
+      });
+      try {
+        await peer.send({ docId, requestId: reqId, type: 'doc-open' });
+      } finally {
+        peer.close();
+      }
+      return result;
     },
   };
 }
@@ -419,11 +439,29 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     projectionKey,
   });
 
+  const projectSummaryForGrantAndLens = (
+    grant: WorkspaceGrant,
+    rawSummary: DocSummary,
+    doc?: DocumentValue
+  ): DocSummary | null => {
+    const projected = projectSummaryForGrant(grant, rawSummary);
+    if (!projected) return null;
+    const redacted = redactSummaryWithLens(
+      rawSummary.id,
+      projected,
+      rawSummary,
+      doc,
+      grant
+    );
+    return redacted ? redacted.summary : null;
+  };
+
   const broadcastMutation = (
     docId: DocId,
     op: 'delete' | 'upsert',
     summary: DocSummary | undefined,
-    entrySeq: number
+    entrySeq: number,
+    doc?: DocumentValue
   ): void => {
     for (const peer of peers.values()) {
       if (peer.closed || !peer.authorized) continue;
@@ -435,7 +473,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         const wasVisible = sub.visibleIds.has(docId);
         const projected =
           op === 'upsert' && summary
-            ? projectSummaryForGrant(peer.grant, summary)
+            ? projectSummaryForGrantAndLens(peer.grant, summary, doc)
             : null;
         const matches =
           projected !== null && evaluateShapeFilter(projected, sub.shape.where);
@@ -491,29 +529,16 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     const allEntries = await listAllEntries();
     for (const item of allEntries) {
       if (visible.size >= limit) break;
-      const projected = projectSummaryForGrant(grant, item.summary);
+      const projected = projectSummaryForGrantAndLens(
+        grant,
+        item.summary,
+        item.entry.document
+      );
       if (!projected) continue;
       if (!evaluateShapeFilter(projected, shape.where)) continue;
       visible.add(projected.id);
     }
     return visible;
-  };
-
-  const projectSummaryForGrantAndLens = (
-    grant: WorkspaceGrant,
-    rawSummary: DocSummary,
-    doc?: DocumentValue
-  ): DocSummary | null => {
-    const projected = projectSummaryForGrant(grant, rawSummary);
-    if (!projected) return null;
-    const redacted = redactSummaryWithLens(
-      rawSummary.id,
-      projected,
-      rawSummary,
-      doc,
-      grant
-    );
-    return redacted ? redacted.summary : null;
   };
 
   const computeSyncShapeFromEntries = (
@@ -859,7 +884,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         ...(prevSummary ? { prevSummary } : {}),
         summary,
       });
-      broadcastMutation(docId, 'upsert', summary, entrySeq);
+      broadcastMutation(docId, 'upsert', summary, entrySeq, docVal);
       return cloneValue(entry);
     });
 

@@ -333,28 +333,391 @@ export function createMultiTabCoordinator(
   };
 }
 
+export interface WebSocketLike {
+  addEventListener: (
+    type: 'close' | 'error' | 'message' | 'open',
+    listener: (event: unknown) => void
+  ) => void;
+  close: (code?: number, reason?: string) => void;
+  readonly readyState: number;
+  removeEventListener?: (
+    type: 'close' | 'error' | 'message' | 'open',
+    listener: (event: unknown) => void
+  ) => void;
+  send: (data: string) => void;
+}
+
+export type WebSocketConstructorLike = new (
+  url: string,
+  protocols?: string | string[]
+) => WebSocketLike;
+
 export interface WebSocketTransportOptions {
   readonly getToken?: () => Promise<SyncTokenResult | string> | string;
+  readonly maxReconnectDelayMs?: number;
+  readonly protocols?: string | readonly string[];
+  readonly reconnectDelayMs?: number;
   readonly url: string;
+  readonly WebSocket?: WebSocketConstructorLike;
+}
+
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
+const DEFAULT_RECONNECT_DELAY_MS = 500;
+const DEFAULT_MAX_RECONNECT_DELAY_MS = 15_000;
+
+function isWireEnvelopeCandidate(value: unknown): value is WireEnvelopeV4 {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    rec.version === 4 &&
+    typeof rec.actorId === 'string' &&
+    typeof rec.clientSeq === 'number'
+  );
+}
+
+function decodeInboundFrame(raw: unknown): WireEnvelopeV4 | null {
+  let text: string | null = null;
+  if (typeof raw === 'string') {
+    text = raw;
+  } else if (raw instanceof Uint8Array) {
+    text = new TextDecoder().decode(raw);
+  } else if (raw instanceof ArrayBuffer) {
+    text = new TextDecoder().decode(new Uint8Array(raw));
+  }
+  if (text === null) {
+    if (isWireEnvelopeCandidate(raw)) return raw;
+    if (
+      typeof raw === 'object' &&
+      raw !== null &&
+      'envelope' in raw &&
+      isWireEnvelopeCandidate((raw as { envelope?: unknown }).envelope)
+    ) {
+      return (raw as { envelope: WireEnvelopeV4 }).envelope;
+    }
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isWireEnvelopeCandidate(parsed)) return parsed;
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'envelope' in parsed &&
+      isWireEnvelopeCandidate((parsed as { envelope?: unknown }).envelope)
+    ) {
+      return (parsed as { envelope: WireEnvelopeV4 }).envelope;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function appendTokenToUrl(baseUrl: string, token: string): string {
+  if (!token) return baseUrl;
+  try {
+    const parsed = new URL(baseUrl);
+    parsed.searchParams.set('token', token);
+    return parsed.toString();
+  } catch {
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    return `${baseUrl}${sep}token=${encodeURIComponent(token)}`;
+  }
+}
+
+interface QueuedFrame {
+  readonly env: WireEnvelopeV4;
+  readonly reject: (error: Error) => void;
+  readonly resolve: (value: {
+    readonly accepted: true;
+    readonly bytes: number;
+  }) => void;
 }
 
 export function webSocketTransport(
   options: WebSocketTransportOptions
-): SyncTransport & { readonly url: string } {
-  let status: SyncStatus = {
+): SyncTransport & {
+  readonly close: () => void;
+  readonly subscribeStatus: (listener: () => void) => () => void;
+  readonly url: string;
+} {
+  let status: SyncStatus = Object.freeze({
     connection: 'offline',
     stalled: false,
     unsent: 0,
     version: null,
-  };
+  });
   const listeners = new Set<(env: WireEnvelopeV4) => void>();
+  const statusListeners = new Set<() => void>();
+  const queue: QueuedFrame[] = [];
+  let socket: WebSocketLike | null = null;
+  let detachSocketListeners: (() => void) | null = null;
+  let manualClose = false;
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let connectGeneration = 0;
+
+  const baseDelay = Math.max(
+    50,
+    options.reconnectDelayMs ?? DEFAULT_RECONNECT_DELAY_MS
+  );
+  const maxDelay = Math.max(
+    baseDelay,
+    options.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_DELAY_MS
+  );
+
+  const setStatus = (next: Partial<SyncStatus>) => {
+    status = Object.freeze({
+      ...status,
+      ...next,
+      unsent: queue.length,
+    });
+    for (const listener of [...statusListeners]) {
+      listener();
+    }
+  };
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      globalThis.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const rejectQueue = (reason: string) => {
+    if (queue.length === 0) return;
+    const pending = queue.splice(0);
+    for (const item of pending) {
+      item.reject(new Error(reason));
+    }
+  };
+
+  const flushQueue = (ws: WebSocketLike) => {
+    while (queue.length > 0 && ws.readyState === WS_OPEN) {
+      const next = queue.shift();
+      if (!next) break;
+      try {
+        const serialized = JSON.stringify(next.env);
+        ws.send(serialized);
+        next.resolve({ accepted: true, bytes: serialized.length });
+      } catch (error) {
+        next.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    }
+    setStatus({ unsent: queue.length });
+  };
+
+  const scheduleReconnect = () => {
+    if (manualClose || reconnectTimer !== null) return;
+    const delay = Math.min(
+      maxDelay,
+      baseDelay * 2 ** Math.min(reconnectAttempt, 10)
+    );
+    reconnectAttempt += 1;
+    reconnectTimer = globalThis.setTimeout(() => {
+      reconnectTimer = null;
+      if (!manualClose) {
+        connect();
+      }
+    }, delay);
+  };
+
+  const resolveWsConstructor = (): WebSocketConstructorLike | null => {
+    if (options.WebSocket) return options.WebSocket;
+    if (typeof WebSocket === 'function') {
+      return WebSocket;
+    }
+    return null;
+  };
+
+  const openSocket = (resolvedUrl: string, generation: number) => {
+    if (manualClose || generation !== connectGeneration) return;
+    const WsCtor = resolveWsConstructor();
+    if (!WsCtor) {
+      rejectQueue('WebSocket is not available in this runtime');
+      setStatus({
+        connection: 'stopped',
+        stalled: true,
+        stoppedReason: 'open-failed',
+      });
+      return;
+    }
+
+    const protocols: string | string[] | undefined =
+      options.protocols === undefined
+        ? undefined
+        : typeof options.protocols === 'string'
+          ? options.protocols
+          : [...options.protocols];
+
+    let ws: WebSocketLike;
+    try {
+      ws = protocols
+        ? new WsCtor(resolvedUrl, protocols)
+        : new WsCtor(resolvedUrl);
+    } catch (error) {
+      rejectQueue(
+        error instanceof Error ? error.message : 'Failed to open WebSocket'
+      );
+      setStatus({
+        connection: 'stopped',
+        stalled: true,
+        stoppedReason: 'open-failed',
+      });
+      return;
+    }
+
+    socket = ws;
+
+    const handleOpen = () => {
+      if (socket !== ws || manualClose) return;
+      reconnectAttempt = 0;
+      setStatus({
+        connection: 'connected',
+        stalled: false,
+        stoppedReason: undefined,
+      });
+      flushQueue(ws);
+    };
+
+    const handleMessage = (event: unknown) => {
+      if (socket !== ws) return;
+      const data =
+        typeof event === 'object' && event !== null && 'data' in event
+          ? (event as { readonly data: unknown }).data
+          : event;
+      const env = decodeInboundFrame(data);
+      if (!env) return;
+      if (typeof env.revision === 'number') {
+        setStatus({ version: env.revision });
+      }
+      for (const listener of [...listeners]) {
+        listener(env);
+      }
+    };
+
+    const handleError = () => {
+      if (socket !== ws || manualClose) return;
+      setStatus({ stalled: true });
+    };
+
+    const handleClose = () => {
+      if (socket !== ws) return;
+      detachSocketListeners?.();
+      detachSocketListeners = null;
+      socket = null;
+      if (manualClose) {
+        rejectQueue('WebSocket transport disconnected');
+        setStatus({
+          connection: 'offline',
+          stalled: false,
+          stoppedReason: 'manual',
+        });
+        return;
+      }
+      rejectQueue(
+        'WebSocket connection closed before frame could be delivered'
+      );
+      setStatus({
+        connection: 'offline',
+        stalled: true,
+        stoppedReason: 'closed',
+      });
+      scheduleReconnect();
+    };
+
+    ws.addEventListener('open', handleOpen);
+    ws.addEventListener('message', handleMessage);
+    ws.addEventListener('error', handleError);
+    ws.addEventListener('close', handleClose);
+    detachSocketListeners = () => {
+      ws.removeEventListener?.('open', handleOpen);
+      ws.removeEventListener?.('message', handleMessage);
+      ws.removeEventListener?.('error', handleError);
+      ws.removeEventListener?.('close', handleClose);
+    };
+
+    if (ws.readyState === WS_OPEN) {
+      reconnectAttempt = 0;
+      setStatus({
+        connection: 'connected',
+        stalled: false,
+        stoppedReason: undefined,
+      });
+      flushQueue(ws);
+    }
+  };
+
+  const connect = () => {
+    manualClose = false;
+    clearReconnectTimer();
+    if (
+      socket &&
+      (socket.readyState === WS_CONNECTING || socket.readyState === WS_OPEN)
+    ) {
+      return;
+    }
+    const generation = connectGeneration + 1;
+    connectGeneration = generation;
+    setStatus({
+      connection: 'connecting',
+      stalled: false,
+      stoppedReason: undefined,
+    });
+
+    if (!options.getToken) {
+      openSocket(options.url, generation);
+      return;
+    }
+
+    Promise.resolve(options.getToken())
+      .then((result) => {
+        const token = typeof result === 'string' ? result : result.token;
+        openSocket(appendTokenToUrl(options.url, token), generation);
+      })
+      .catch((error: unknown) => {
+        if (generation !== connectGeneration || manualClose) return;
+        rejectQueue(
+          error instanceof Error
+            ? error.message
+            : 'Failed to resolve sync token'
+        );
+        setStatus({
+          connection: 'stopped',
+          stalled: true,
+          stoppedReason: 'auth',
+        });
+      });
+  };
+
+  const disconnect = () => {
+    manualClose = true;
+    connectGeneration += 1;
+    clearReconnectTimer();
+    const active = socket;
+    socket = null;
+    detachSocketListeners?.();
+    detachSocketListeners = null;
+    if (active) {
+      try {
+        active.close(1000, 'disconnect');
+      } catch {
+        // Ignore close errors on already-closing sockets.
+      }
+    }
+    rejectQueue('WebSocket transport disconnected');
+    setStatus({
+      connection: 'offline',
+      stalled: false,
+      stoppedReason: 'manual',
+    });
+  };
+
   return {
-    connect: () => {
-      status = { ...status, connection: 'connected' };
-    },
-    disconnect: () => {
-      status = { ...status, connection: 'offline' };
-    },
+    close: disconnect,
+    connect,
+    disconnect,
     getStatus: () => status,
     onEnvelope: (listener: (env: WireEnvelopeV4) => void) => {
       listeners.add(listener);
@@ -362,7 +725,39 @@ export function webSocketTransport(
         listeners.delete(listener);
       };
     },
-    send: (_env: WireEnvelopeV4) => Promise.resolve({ accepted: true }),
+    send: (env: WireEnvelopeV4) => {
+      if (manualClose || status.connection === 'stopped') {
+        return Promise.reject(
+          new Error(
+            `WebSocket transport cannot send while ${status.connection}`
+          )
+        );
+      }
+      if (socket && socket.readyState === WS_OPEN) {
+        try {
+          const serialized = JSON.stringify(env);
+          socket.send(serialized);
+          return Promise.resolve({ accepted: true, bytes: serialized.length });
+        } catch (error) {
+          return Promise.reject(
+            error instanceof Error ? error : new Error(String(error))
+          );
+        }
+      }
+      return new Promise((resolve, reject) => {
+        queue.push({ env, reject, resolve });
+        setStatus({ unsent: queue.length });
+        if (status.connection === 'offline') {
+          connect();
+        }
+      });
+    },
+    subscribeStatus: (listener: () => void) => {
+      statusListeners.add(listener);
+      return () => {
+        statusListeners.delete(listener);
+      };
+    },
     url: options.url,
   };
 }

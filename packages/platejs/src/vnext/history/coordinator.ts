@@ -29,9 +29,9 @@ export function createHistoryCoordinator(): HistoryCoordinator {
   const scopes = new Map<string, HistoryReplayPortApi>();
   let activeScopeId: string | null = null;
   const resolveActive = (): [string, HistoryReplayPortApi] | null => {
-    if (activeScopeId) {
+    if (activeScopeId !== null) {
       const active = scopes.get(activeScopeId);
-      if (active) return [activeScopeId, active];
+      return active ? [activeScopeId, active] : null;
     }
     const first = scopes.entries().next().value;
     return first ?? null;

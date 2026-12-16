@@ -6,6 +6,7 @@ import {
   type EditorLensPort,
   isSafeObjectKey,
   sameValue,
+  sanitizeUrl,
 } from '../core';
 import {
   createPlateDocProjection,
@@ -568,11 +569,12 @@ export function createWorkspace<TEditor = Editor>(
     graph,
     importCold: (idOrUrl, document, importOpts) => {
       const docId = normalizeDocIdInput(idOrUrl);
+      const safeDocument = sanitizeImportDocument(document);
       rev += 1;
       seq += 1;
-      const summary = toSummary(docId, importOpts?.summary, document);
+      const summary = toSummary(docId, importOpts?.summary, safeDocument);
       summaries.set(docId, summary);
-      store.openDocument(docId, document, summary.title);
+      store.openDocument(docId, safeDocument, summary.title);
       notifyHandle(docId);
       return Promise.resolve(summary);
     },
@@ -1343,8 +1345,90 @@ export function resolveWorkspaceVersionSelection(
   return versionIds[0] ?? null;
 }
 
+const IMPORT_URL_PROP_KEYS = new Set([
+  'action',
+  'cite',
+  'formaction',
+  'href',
+  'poster',
+  'sourceurl',
+  'src',
+  'url',
+  'xlink:href',
+  'xlinkhref',
+]);
+
+const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
+  'dangerouslysetinnerhtml',
+  'innerhtml',
+  'outerhtml',
+  'srcdoc',
+]);
+
+const INLINE_EVENT_KEY_RE = /^on[a-z]/i;
+const DANGEROUS_SCHEME_RE =
+  /^(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/i;
+
+function hasDangerousScheme(raw: string): boolean {
+  let start = 0;
+  while (start < raw.length && raw.charCodeAt(start) <= 0x20) {
+    start += 1;
+  }
+  return DANGEROUS_SCHEME_RE.test(raw.slice(start));
+}
+
+function sanitizeImportUrlValue(raw: string): string | null {
+  if (isDocUrl(raw)) return raw;
+  return sanitizeUrl(raw);
+}
+
+function sanitizeImportValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) return undefined;
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    const arr: unknown[] = [];
+    for (const item of value) {
+      arr.push(sanitizeImportValue(item, seen));
+    }
+    return arr;
+  }
+
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (!isSafeObjectKey(key)) continue;
+    const lowerKey = key.toLowerCase();
+    if (
+      INLINE_EVENT_KEY_RE.test(key) ||
+      IMPORT_FORBIDDEN_ATTR_KEYS.has(lowerKey)
+    ) {
+      continue;
+    }
+    const rawVal = record[key];
+    if (typeof rawVal === 'string') {
+      if (IMPORT_URL_PROP_KEYS.has(lowerKey)) {
+        const safe = sanitizeImportUrlValue(rawVal);
+        if (safe !== null) out[key] = safe;
+        continue;
+      }
+      if (lowerKey !== 'text' && hasDangerousScheme(rawVal)) {
+        continue;
+      }
+      out[key] = rawVal;
+      continue;
+    }
+    out[key] = sanitizeImportValue(rawVal, seen);
+  }
+  return out;
+}
+
 export function sanitizeImportDocument(doc: DocumentValue): DocumentValue {
-  return cloneValue(doc);
+  const cloned = cloneValue(doc);
+  return sanitizeImportValue(cloned, new WeakSet()) as DocumentValue;
 }
 
 export function shouldCloseWorkspaceRightPanelOnDocumentChange(

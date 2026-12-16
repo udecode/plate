@@ -651,6 +651,15 @@ export const platejsEntrypointDag = {
         []
       )
     ),
+    'vnext/docx/export': headless(
+      privateDirectory('vnext/docx/export', ['vnext/core', 'vnext/docx'], [])
+    ),
+    'vnext/docx/import': headless(
+      privateDirectory('vnext/docx/import', ['vnext/core', 'vnext/docx'], [])
+    ),
+    'vnext/docx/paste': headless(
+      privateDirectory('vnext/docx/paste', ['vnext/core', 'vnext/docx'], [])
+    ),
     'vnext/dom': client(privateDirectory('vnext/dom', ['vnext/core'], [])),
     'vnext/features/ai': headless(
       privateDirectory(
@@ -761,6 +770,12 @@ export const platejsEntrypointDag = {
     'vnext/html': headless(
       privateDirectory('vnext/html', ['vnext/core', 'vnext/interchange'], [])
     ),
+    'vnext/html/parse5': headless(
+      privateDirectory('vnext/html/parse5', ['vnext/html/server'], [])
+    ),
+    'vnext/html/server': headless(
+      privateDirectory('vnext/html/server', ['vnext/html'], [])
+    ),
     'vnext/interchange': headless(
       privateDirectory('vnext/interchange', ['vnext/core'], [])
     ),
@@ -793,51 +808,310 @@ export const platejsEntrypointDag = {
     'vnext/static': headless(
       privateDirectory('vnext/static', ['vnext/core'], [])
     ),
-    'vnext/subpaths': client(
+    'vnext/subpaths/ai/react': client(
       privateDirectory(
-        'vnext/subpaths',
+        'vnext/subpaths/ai/react',
+        ['vnext/core', 'vnext/features/ai', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/authored/react': client(
+      privateDirectory(
+        'vnext/subpaths/authored/react',
+        ['vnext/authored', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/board/react': client(
+      privateDirectory(
+        'vnext/subpaths/board/react',
+        ['vnext/core', 'vnext/features/board', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/callout/react': client(
+      privateDirectory(
+        'vnext/subpaths/callout/react',
+        ['vnext/features/callout', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/code-block-codemirror/react': client(
+      privateDirectory('vnext/subpaths/code-block-codemirror/react', [], [])
+    ),
+    'vnext/subpaths/column/react': client(
+      privateDirectory(
+        'vnext/subpaths/column/react',
+        ['vnext/features/column', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/combobox/react': client(
+      privateDirectory(
+        'vnext/subpaths/combobox/react',
+        ['vnext/core', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/comments/react': client(
+      privateDirectory(
+        'vnext/subpaths/comments/react',
+        ['vnext/core', 'vnext/features/comments', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/context': headless(
+      privateDirectory('vnext/subpaths/context', ['vnext/core'], [])
+    ),
+    'vnext/subpaths/database/react': client(
+      privateDirectory(
+        'vnext/subpaths/database/react',
+        ['vnext/features/database', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/date/react': client(
+      privateDirectory(
+        'vnext/subpaths/date/react',
+        ['vnext/features/date', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/details/react': client(
+      privateDirectory(
+        'vnext/subpaths/details/react',
+        ['vnext/features/details', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/dnd/react': client(
+      privateDirectory(
+        'vnext/subpaths/dnd/react',
         [
-          'vnext/authored',
           'vnext/core',
           'vnext/dom',
-          'vnext/features/ai',
-          'vnext/features/basic',
-          'vnext/features/board',
-          'vnext/features/callout',
-          'vnext/features/column',
-          'vnext/features/comments',
-          'vnext/features/database',
-          'vnext/features/date',
-          'vnext/features/details',
           'vnext/features/dnd',
-          'vnext/features/field',
+          'vnext/subpaths/react',
+        ],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/field/react': client(
+      privateDirectory(
+        'vnext/subpaths/field/react',
+        ['vnext/features/field', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/footnote/react': client(
+      privateDirectory(
+        'vnext/subpaths/footnote/react',
+        [
+          'vnext/core',
           'vnext/features/footnote',
-          'vnext/features/ink',
-          'vnext/features/lock',
-          'vnext/features/math',
-          'vnext/features/media',
-          'vnext/features/mention',
-          'vnext/features/non-printing',
-          'vnext/features/table',
-          'vnext/features/toc',
-          'vnext/features/upload',
+          'vnext/pagination',
+          'vnext/subpaths/react',
+        ],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/format-painter/react': client(
+      privateDirectory(
+        'vnext/subpaths/format-painter/react',
+        ['vnext/core', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/hyperscript': headless(
+      privateDirectory('vnext/subpaths/hyperscript', ['vnext/core'], [])
+    ),
+    'vnext/subpaths/ink/react': client(
+      privateDirectory(
+        'vnext/subpaths/ink/react',
+        ['vnext/features/ink', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/lock/react': client(
+      privateDirectory(
+        'vnext/subpaths/lock/react',
+        ['vnext/features/lock', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/markdown': headless(
+      privateDirectory('vnext/subpaths/markdown', ['vnext/markdown'], [])
+    ),
+    'vnext/subpaths/markdown/react': client(
+      privateDirectory(
+        'vnext/subpaths/markdown/react',
+        ['vnext/markdown', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/math/react': client(
+      privateDirectory(
+        'vnext/subpaths/math/react',
+        ['vnext/features/math', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/media/react': client(
+      privateDirectory(
+        'vnext/subpaths/media/react',
+        ['vnext/core', 'vnext/features/media', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/mention/react': client(
+      privateDirectory(
+        'vnext/subpaths/mention/react',
+        ['vnext/features/mention', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/non-printing/react': client(
+      privateDirectory(
+        'vnext/subpaths/non-printing/react',
+        ['vnext/features/non-printing', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/page-chrome': headless(
+      privateDirectory('vnext/subpaths/page-chrome', ['vnext/pagination'], [])
+    ),
+    'vnext/subpaths/pagination/react': client(
+      privateDirectory(
+        'vnext/subpaths/pagination/react',
+        ['vnext/core', 'vnext/pagination', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/react': client(
+      privateDirectory(
+        'vnext/subpaths/react',
+        [
+          'vnext/core',
+          'vnext/dom',
+          'vnext/react',
+          'vnext/static',
+          'vnext/subpaths/root',
+        ],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/react/virtualized': client(
+      privateDirectory(
+        'vnext/subpaths/react/virtualized',
+        ['vnext/core', 'vnext/dom'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/resizable/react': client(
+      privateDirectory(
+        'vnext/subpaths/resizable/react',
+        ['vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/root': headless(
+      privateDirectory(
+        'vnext/subpaths/root',
+        [
+          'vnext/core',
+          'vnext/features/basic',
           'vnext/history',
           'vnext/html',
           'vnext/interchange',
           'vnext/lens',
-          'vnext/markdown',
+        ],
+        []
+      )
+    ),
+    'vnext/subpaths/sync/react': client(
+      privateDirectory(
+        'vnext/subpaths/sync/react',
+        ['vnext/core', 'vnext/subpaths/react', 'vnext/sync'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/tabbable/react': client(
+      privateDirectory(
+        'vnext/subpaths/tabbable/react',
+        ['vnext/core', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/table/react': client(
+      privateDirectory(
+        'vnext/subpaths/table/react',
+        ['vnext/core', 'vnext/features/table', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/testing': headless(
+      privateDirectory(
+        'vnext/subpaths/testing',
+        ['vnext/core', 'vnext/subpaths/hyperscript'],
+        []
+      )
+    ),
+    'vnext/subpaths/toc/react': client(
+      privateDirectory(
+        'vnext/subpaths/toc/react',
+        [
+          'vnext/core',
+          'vnext/features/toc',
           'vnext/outline',
           'vnext/pagination',
-          'vnext/react',
-          'vnext/static',
-          'vnext/sync',
-          'vnext/timeline',
-          'vnext/workspace',
+          'vnext/subpaths/react',
         ],
         [],
-        {
-          peerDependencies: ['react', 'react-dom'],
-        }
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/upload/react': client(
+      privateDirectory(
+        'vnext/subpaths/upload/react',
+        ['vnext/core', 'vnext/features/upload', 'vnext/subpaths/react'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
+      )
+    ),
+    'vnext/subpaths/workspace/react': client(
+      privateDirectory(
+        'vnext/subpaths/workspace/react',
+        ['vnext/core', 'vnext/subpaths/react', 'vnext/workspace'],
+        [],
+        { peerDependencies: ['react', 'react-dom'] }
       )
     ),
     'vnext/sync': headless(
@@ -909,6 +1183,9 @@ export const platejsEntrypointDag = {
       'vnext/diagnostics',
       'vnext/diff',
       'vnext/docx',
+      'vnext/docx/export',
+      'vnext/docx/import',
+      'vnext/docx/paste',
       'vnext/dom',
       'vnext/features/ai',
       'vnext/features/basic',
@@ -937,6 +1214,8 @@ export const platejsEntrypointDag = {
       'vnext/features/upload',
       'vnext/history',
       'vnext/html',
+      'vnext/html/parse5',
+      'vnext/html/server',
       'vnext/interchange',
       'vnext/lens',
       'vnext/markdown',
@@ -947,7 +1226,44 @@ export const platejsEntrypointDag = {
       'vnext/search',
       'vnext/spatial',
       'vnext/static',
-      'vnext/subpaths',
+      'vnext/subpaths/ai/react',
+      'vnext/subpaths/authored/react',
+      'vnext/subpaths/board/react',
+      'vnext/subpaths/callout/react',
+      'vnext/subpaths/code-block-codemirror/react',
+      'vnext/subpaths/column/react',
+      'vnext/subpaths/combobox/react',
+      'vnext/subpaths/comments/react',
+      'vnext/subpaths/context',
+      'vnext/subpaths/database/react',
+      'vnext/subpaths/date/react',
+      'vnext/subpaths/details/react',
+      'vnext/subpaths/dnd/react',
+      'vnext/subpaths/field/react',
+      'vnext/subpaths/footnote/react',
+      'vnext/subpaths/format-painter/react',
+      'vnext/subpaths/hyperscript',
+      'vnext/subpaths/ink/react',
+      'vnext/subpaths/lock/react',
+      'vnext/subpaths/markdown',
+      'vnext/subpaths/markdown/react',
+      'vnext/subpaths/math/react',
+      'vnext/subpaths/media/react',
+      'vnext/subpaths/mention/react',
+      'vnext/subpaths/non-printing/react',
+      'vnext/subpaths/page-chrome',
+      'vnext/subpaths/pagination/react',
+      'vnext/subpaths/react',
+      'vnext/subpaths/react/virtualized',
+      'vnext/subpaths/resizable/react',
+      'vnext/subpaths/root',
+      'vnext/subpaths/sync/react',
+      'vnext/subpaths/tabbable/react',
+      'vnext/subpaths/table/react',
+      'vnext/subpaths/testing',
+      'vnext/subpaths/toc/react',
+      'vnext/subpaths/upload/react',
+      'vnext/subpaths/workspace/react',
       'vnext/sync',
       'vnext/template',
       'vnext/timeline',

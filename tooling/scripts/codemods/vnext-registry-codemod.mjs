@@ -41,6 +41,17 @@ export const LEGACY_SYMBOL_RENAMES = Object.freeze({
   usePlateEditor: 'useCreateEditor',
 });
 
+export const LEGACY_LOCAL_ALIAS_RENAMES = Object.freeze({
+  ContentRootPortalView: 'PlateViewNode',
+  PlateContent: 'PlateViewNode',
+  PlateContentProps: 'PlateViewNodeProps',
+  PlateElement: 'EditorElementNode',
+  PlateElementProps: 'EditorElementNodeProps',
+  PlateLeaf: 'EditorLeafNode',
+  PlateLeafProps: 'EditorLeafNodeProps',
+  usePlateEditor: 'useCreateEditorFn',
+});
+
 const STRIPPED_IMPORTS = new Set(['withPlite']);
 
 export function rewriteModuleSpecifier(spec) {
@@ -166,6 +177,40 @@ function collectBlockDecls(stmts, out) {
   }
 }
 
+function collectAllIdentifiers(root) {
+  const names = new Set();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (node.type === 'Identifier' || node.type === 'JSXIdentifier') {
+      names.add(node.name);
+    }
+    for (const key of Object.keys(node)) {
+      if (SKIP_CHILD_KEYS.has(key)) continue;
+      walk(node[key]);
+    }
+  };
+  walk(root);
+  return names;
+}
+
+function pickUniqueLocalName(baseName, usedIdentifiers) {
+  if (!usedIdentifiers.has(baseName)) {
+    usedIdentifiers.add(baseName);
+    return baseName;
+  }
+  let idx = 2;
+  while (usedIdentifiers.has(`${baseName}${idx}`)) {
+    idx += 1;
+  }
+  const candidate = `${baseName}${idx}`;
+  usedIdentifiers.add(candidate);
+  return candidate;
+}
+
 function applyEdits(source, edits) {
   if (edits.length === 0) return source;
   const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
@@ -191,7 +236,13 @@ export function transformSource(
     );
   }
 
-  const ast = parseSourceAst(parser, source, filePath);
+  const parseFilePath = filePath.endsWith('.cts')
+    ? `${filePath.slice(0, -4)}.ts`
+    : filePath.endsWith('.jsx')
+      ? `${filePath.slice(0, -4)}.tsx`
+      : filePath;
+  const ast = parseSourceAst(parser, source, parseFilePath);
+  const usedIdentifiers = collectAllIdentifiers(ast.program);
   const edits = [];
   const localRenames = new Map();
   const strippedLocals = new Set();
@@ -261,7 +312,23 @@ export function transformSource(
           if (importedName === localName) {
             nextLocal = renamed;
             localRenames.set(localName, renamed);
+          } else if (LEGACY_LOCAL_ALIAS_RENAMES[localName]) {
+            nextLocal = pickUniqueLocalName(
+              LEGACY_LOCAL_ALIAS_RENAMES[localName],
+              usedIdentifiers
+            );
+            localRenames.set(localName, nextLocal);
           }
+        } else if (
+          importedName !== localName &&
+          LEGACY_LOCAL_ALIAS_RENAMES[localName]
+        ) {
+          nextLocal = pickUniqueLocalName(
+            LEGACY_LOCAL_ALIAS_RENAMES[localName],
+            usedIdentifiers
+          );
+          importChanged = true;
+          localRenames.set(localName, nextLocal);
         }
 
         const dedupeKey = `${nextImported}::${nextLocal}`;
@@ -374,15 +441,48 @@ export function transformSource(
         node.arguments?.length >= 1
       ) {
         const inner = node.arguments[0];
+        const ATOMIC_INNER = new Set([
+          'ArrayExpression',
+          'BooleanLiteral',
+          'CallExpression',
+          'Identifier',
+          'MemberExpression',
+          'NullLiteral',
+          'NumericLiteral',
+          'ObjectExpression',
+          'OptionalCallExpression',
+          'OptionalMemberExpression',
+          'ParenthesizedExpression',
+          'StringLiteral',
+          'TemplateLiteral',
+          'ThisExpression',
+        ]);
+        const NEEDS_PARENS_PARENT = new Set([
+          'AwaitExpression',
+          'BinaryExpression',
+          'CallExpression',
+          'LogicalExpression',
+          'MemberExpression',
+          'NewExpression',
+          'OptionalCallExpression',
+          'OptionalMemberExpression',
+          'TaggedTemplateExpression',
+          'UnaryExpression',
+          'UpdateExpression',
+        ]);
+        const wrapParens =
+          parent &&
+          NEEDS_PARENS_PARENT.has(parent.type) &&
+          !ATOMIC_INNER.has(inner.type);
         edits.push({
           end: inner.start,
           start: node.start,
-          text: '',
+          text: wrapParens ? '(' : '',
         });
         edits.push({
           end: node.end,
           start: inner.end,
-          text: '',
+          text: wrapParens ? ')' : '',
         });
         visit(inner, node, 'arguments');
         return;
@@ -477,6 +577,10 @@ export function transformSource(
 
     const createsScope =
       node.type === 'BlockStatement' ||
+      node.type === 'ForStatement' ||
+      node.type === 'ForInStatement' ||
+      node.type === 'ForOfStatement' ||
+      node.type === 'SwitchStatement' ||
       node.type === 'FunctionDeclaration' ||
       node.type === 'FunctionExpression' ||
       node.type === 'ArrowFunctionExpression' ||
@@ -490,6 +594,27 @@ export function transformSource(
         collectBlockDecls(node.body, nextScope);
       }
       if (
+        node.type === 'ForStatement' &&
+        node.init?.type === 'VariableDeclaration'
+      ) {
+        for (const decl of node.init.declarations ?? []) {
+          collectPatternNames(decl.id, nextScope);
+        }
+      }
+      if (
+        (node.type === 'ForInStatement' || node.type === 'ForOfStatement') &&
+        node.left?.type === 'VariableDeclaration'
+      ) {
+        for (const decl of node.left.declarations ?? []) {
+          collectPatternNames(decl.id, nextScope);
+        }
+      }
+      if (node.type === 'SwitchStatement') {
+        for (const sc of node.cases ?? []) {
+          collectBlockDecls(sc.consequent, nextScope);
+        }
+      }
+      if (
         node.type === 'FunctionDeclaration' ||
         node.type === 'FunctionExpression' ||
         node.type === 'ArrowFunctionExpression' ||
@@ -498,6 +623,10 @@ export function transformSource(
       ) {
         if (node.id?.type === 'Identifier') nextScope.add(node.id.name);
         for (const p of node.params ?? []) collectPatternNames(p, nextScope);
+        for (const tp of node.typeParameters?.params ?? []) {
+          if (typeof tp.name === 'string') nextScope.add(tp.name);
+          else if (tp.name?.type === 'Identifier') nextScope.add(tp.name.name);
+        }
       }
       if (node.type === 'CatchClause' && node.param) {
         collectPatternNames(node.param, nextScope);

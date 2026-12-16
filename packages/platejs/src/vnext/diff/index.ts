@@ -85,6 +85,31 @@ export function diffDocumentBlocks(
         }
       }
     }
+    const flushRegion = (
+      removedRun: DiffHunk[],
+      addedRun: DiffHunk[]
+    ): void => {
+      const pairs = Math.min(removedRun.length, addedRun.length);
+      for (let p = 0; p < pairs; p += 1) {
+        hunks.push({
+          afterIndex: addedRun[p].afterIndex,
+          afterNode: addedRun[p].afterNode,
+          beforeIndex: removedRun[p].beforeIndex,
+          beforeNode: removedRun[p].beforeNode,
+          kind: 'modified',
+        });
+      }
+      for (let p = pairs; p < removedRun.length; p += 1) {
+        hunks.push(removedRun[p]);
+      }
+      for (let p = pairs; p < addedRun.length; p += 1) {
+        hunks.push(addedRun[p]);
+      }
+      removedRun.length = 0;
+      addedRun.length = 0;
+    };
+    const removedRun: DiffHunk[] = [];
+    const addedRun: DiffHunk[] = [];
     let i = 0;
     let j = 0;
     while (i < bLen || j < aLen) {
@@ -93,13 +118,14 @@ export function diffDocumentBlocks(
         j < aLen &&
         sameValue(before[prefix + i], after[prefix + j])
       ) {
+        flushRegion(removedRun, addedRun);
         i += 1;
         j += 1;
       } else if (
         j < aLen &&
         (i === bLen || dp[i * stride + (j + 1)] >= dp[(i + 1) * stride + j])
       ) {
-        hunks.push({
+        addedRun.push({
           afterIndex: prefix + j,
           afterNode: after[prefix + j],
           beforeIndex: prefix + i,
@@ -107,7 +133,7 @@ export function diffDocumentBlocks(
         });
         j += 1;
       } else {
-        hunks.push({
+        removedRun.push({
           afterIndex: prefix + j,
           beforeIndex: prefix + i,
           beforeNode: before[prefix + i],
@@ -116,44 +142,8 @@ export function diffDocumentBlocks(
         i += 1;
       }
     }
-    // Coalesce adjacent removed+added (or added+removed) pairs at same position into modified hunks
-    const coalesced: DiffHunk[] = [];
-    for (let k = 0; k < hunks.length; k += 1) {
-      const cur = hunks[k];
-      const nxt = hunks[k + 1];
-      if (
-        nxt &&
-        cur.kind === 'removed' &&
-        nxt.kind === 'added' &&
-        cur.afterIndex === nxt.afterIndex
-      ) {
-        coalesced.push({
-          afterIndex: nxt.afterIndex,
-          afterNode: nxt.afterNode,
-          beforeIndex: cur.beforeIndex,
-          beforeNode: cur.beforeNode,
-          kind: 'modified',
-        });
-        k += 1;
-      } else if (
-        nxt &&
-        cur.kind === 'added' &&
-        nxt.kind === 'removed' &&
-        cur.beforeIndex === nxt.beforeIndex
-      ) {
-        coalesced.push({
-          afterIndex: cur.afterIndex,
-          afterNode: cur.afterNode,
-          beforeIndex: nxt.beforeIndex,
-          beforeNode: nxt.beforeNode,
-          kind: 'modified',
-        });
-        k += 1;
-      } else {
-        coalesced.push(cur);
-      }
-    }
-    return coalesced;
+    flushRegion(removedRun, addedRun);
+    return hunks;
   }
 
   const max = Math.max(bLen, aLen);
@@ -854,9 +844,65 @@ export function prepareDiff<
     return Object.freeze({ kind: 'blocked', reason: 'selection' });
   }
   const isEmpty = selectedIds.length === 0 || comparison.change.empty;
-  const targetDoc = isEmpty
-    ? comparison.before.document
-    : comparison.after.document;
+  let targetDoc: ComparisonDocument<V>;
+  if (isEmpty) {
+    targetDoc = comparison.before.document;
+  } else if (selectedIds.length === comparison.changes.length) {
+    targetDoc = comparison.after.document;
+  } else {
+    const selectedSet = new Set(selectedIds);
+    const beforeChildren = comparison.before.document.children;
+    const afterChildren = comparison.after.document.children;
+    const nextChildren: Descendant[] = beforeChildren.map((n) => cloneValue(n));
+    const beforeRoots = comparison.before.document.roots ?? {};
+    const afterRoots = comparison.after.document.roots ?? {};
+    const nextRoots: Record<string, readonly Descendant[]> = {};
+    for (const [k, v] of Object.entries(beforeRoots)) {
+      nextRoots[k] = v.map((n) => cloneValue(n));
+    }
+
+    // Apply selected main-root block edits in reverse before-index order so indices remain valid.
+    const mainChanges = comparison.changes
+      .filter((c) => selectedSet.has(c.id))
+      .filter((c) => (c.before[0]?.root ?? c.after[0]?.root ?? null) === null)
+      .sort((a, b) => {
+        const aPos = a.before[0]?.from ?? a.after[0]?.from ?? 0;
+        const bPos = b.before[0]?.from ?? b.after[0]?.from ?? 0;
+        return bPos - aPos;
+      });
+    for (const change of mainChanges) {
+      const bSpan = change.before[0];
+      const aSpan = change.after[0];
+      const delStart = bSpan
+        ? bSpan.from
+        : Math.min(aSpan?.from ?? nextChildren.length, nextChildren.length);
+      const delCount = bSpan ? Math.max(0, bSpan.to - bSpan.from) : 0;
+      const inserted = aSpan
+        ? afterChildren.slice(aSpan.from, aSpan.to).map((n) => cloneValue(n))
+        : [];
+      nextChildren.splice(delStart, delCount, ...inserted);
+    }
+
+    // Apply selected named-root changes.
+    for (const change of comparison.changes) {
+      if (!selectedSet.has(change.id)) continue;
+      const rootName = change.before[0]?.root ?? change.after[0]?.root ?? null;
+      if (!rootName) continue;
+      if (change.after.length > 0 && Object.hasOwn(afterRoots, rootName)) {
+        nextRoots[rootName] = afterRoots[rootName].map((n) => cloneValue(n));
+      } else if (change.before.length > 0 && change.after.length === 0) {
+        delete nextRoots[rootName];
+      }
+    }
+
+    targetDoc = Object.freeze({
+      ...comparison.before.document,
+      children: Object.freeze(nextChildren) as unknown as V,
+      ...(Object.keys(nextRoots).length > 0
+        ? { roots: Object.freeze(nextRoots) }
+        : {}),
+    });
+  }
   const diff = createPreparedDiffHandle<V>(
     comparison.before,
     targetDoc,
@@ -891,10 +937,33 @@ export function applyDiff<
   }
   const nextChildren = payload.after.children.map((n) => cloneValue(n));
   const curLen = editor.read.blockCount();
-  editor.tx((tx) => {
+  const prevRoots = liveValue.roots ?? {};
+  const nextRoots = payload.after.roots ?? {};
+  const commit = editor.tx((tx) => {
     if (curLen > 0) tx.removeNodes([], 0, curLen);
     if (nextChildren.length > 0) tx.insertNodes([], 0, nextChildren);
+    for (const rootName of Object.keys(prevRoots)) {
+      if (!Object.hasOwn(nextRoots, rootName)) {
+        tx.deleteRoot(rootName);
+      }
+    }
+    for (const [rootName, nodes] of Object.entries(nextRoots)) {
+      const prevRoot = Object.hasOwn(prevRoots, rootName)
+        ? prevRoots[rootName]
+        : undefined;
+      if (!sameValue(prevRoot, nodes)) {
+        tx.createRoot(
+          rootName,
+          nodes.map((n) => cloneValue(n))
+        );
+      }
+    }
   });
+  if (!commit) {
+    return Promise.resolve(
+      Object.freeze({ kind: 'blocked', reason: 'write-policy' })
+    );
+  }
   return Promise.resolve(Object.freeze({ kind: 'applied' }));
 }
 

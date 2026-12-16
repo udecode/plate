@@ -1,6 +1,6 @@
 import { AnchorRegistry } from './anchors';
 import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
-import { cloneValue } from './clone';
+import { cloneValue, isSafeObjectKey } from './clone';
 import type { StateStore } from './plugins';
 import type {
   CapabilityInstance,
@@ -59,19 +59,23 @@ export interface InternalSession extends DocumentSession {
     replaceExisting?: boolean
   ) => void;
   readonly pluginStates: Map<symbol, StateStore<any>>;
+  readonly pluginViewStores: Map<symbol, StateStore<Record<string, unknown>>>;
   readonly ports: Map<symbol, unknown>;
   readonly preserveNodeKey: (prevNode: object, nextNode: object) => void;
   readEpoch: number;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
+  readonly replacePort: <T>(token: PortToken<T>, impl: T) => void;
   readonly resume: (
     slots: readonly CapabilitySlot[],
     host: SessionHost
   ) => void;
   selection: Selection | null;
   selectionVersion: number;
+  readonly stateFields: Map<object, unknown>;
   storedMarks: Readonly<Record<string, unknown>> | null;
   readonly unmarkLiveTree: (node: Descendant) => void;
   readonly unmarkNode: (node: object) => void;
+  readonly unregisterPort: <T>(token: PortToken<T>, expectedImpl?: T) => void;
   valueRef: DocumentValue;
   version: number;
 }
@@ -103,7 +107,7 @@ function cloneDocNodesFast(
       } else {
         const copy: Record<string, unknown> = {};
         for (const key of keys) {
-          if (key === 'children') continue;
+          if (key === 'children' || !isSafeObjectKey(key)) continue;
           const v = n[key];
           copy[key] = v !== null && typeof v === 'object' ? cloneValue(v) : v;
         }
@@ -146,6 +150,8 @@ export function normalizeInitialValue(
   if (v.roots) {
     clonedRoots = {};
     for (const [rk, rv] of Object.entries(v.roots)) {
+      if (!isSafeObjectKey(rk) || rk === 'main') continue;
+      if (!Array.isArray(rv)) continue;
       clonedRoots[rk] = cloneDocNodesFast(rv, liveNodes);
     }
   }
@@ -420,6 +426,8 @@ export function createDocumentSession(
         session.storedMarks = null;
         session.capabilityInstances.clear();
         session.pluginStates.clear();
+        session.pluginViewStores.clear();
+        session.stateFields.clear();
         session.ports.clear();
         portOwners.clear();
         liveKeyOwners.clear();
@@ -485,11 +493,16 @@ export function createDocumentSession(
       }
     },
     pluginStates: new Map(),
+    pluginViewStores: new Map(),
     ports: new Map(),
     preserveNodeKey,
     readEpoch: 0,
     registerPort: <T>(token: PortToken<T>, impl: T) => {
       registerOwnedPort(null, token, impl);
+    },
+    replacePort: <T>(token: PortToken<T>, impl: T) => {
+      session.ports.set(token.id, impl);
+      portOwners.delete(token.id);
     },
     resume: (slots, host) => {
       if (session.destroyed) {
@@ -519,6 +532,7 @@ export function createDocumentSession(
     },
     selection: null,
     selectionVersion: 0,
+    stateFields: new Map(),
     storedMarks: null,
     unmarkLiveTree,
     unmarkNode: (node: object) => {
@@ -527,6 +541,16 @@ export function createDocumentSession(
       if (k !== undefined && liveKeyOwners.get(k) === node) {
         liveKeyOwners.delete(k);
       }
+    },
+    unregisterPort: <T>(token: PortToken<T>, expectedImpl?: T) => {
+      if (
+        expectedImpl !== undefined &&
+        session.ports.get(token.id) !== expectedImpl
+      ) {
+        return;
+      }
+      session.ports.delete(token.id);
+      portOwners.delete(token.id);
     },
     value: () => session.valueRef,
     valueRef: initialValue,

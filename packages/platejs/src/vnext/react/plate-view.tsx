@@ -40,7 +40,14 @@ export interface PlateViewProps {
   readonly className?: string;
   readonly decorations?: (editor: Editor) => readonly HighlightRange[];
   readonly domSpec?: DOMSpec;
+  readonly editableRef?: React.Ref<HTMLDivElement>;
   readonly maxActivePortals?: number;
+  readonly onBlur?: React.FocusEventHandler<HTMLDivElement>;
+  readonly onDragLeave?: React.DragEventHandler<HTMLDivElement>;
+  readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
+  readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
+  readonly onFocus?: React.FocusEventHandler<HTMLDivElement>;
+  readonly onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   readonly onMounted?: (handle: MountedEditorHandle | null) => void;
   readonly onSemanticClick?: MountEditorOptions['onSemanticClick'];
   readonly placeholder?: string;
@@ -48,6 +55,7 @@ export interface PlateViewProps {
   readonly root?: string;
   readonly scrollContainer?: HTMLElement | null;
   readonly spellCheck?: boolean;
+  readonly style?: React.CSSProperties;
   readonly viewportHeightPx?: number;
   readonly virtualize?: boolean;
   readonly widgets?: Readonly<
@@ -269,7 +277,14 @@ export function PlateView({
   className,
   decorations,
   domSpec,
+  editableRef,
   maxActivePortals = 128,
+  onBlur,
+  onDragLeave,
+  onDragOver,
+  onDrop,
+  onFocus,
+  onKeyDown,
   onMounted,
   onSemanticClick,
   placeholder,
@@ -277,12 +292,14 @@ export function PlateView({
   root,
   scrollContainer,
   spellCheck,
+  style,
   viewportHeightPx,
   virtualize = false,
   widgets,
 }: PlateViewProps): React.ReactElement {
   const editor = useEditor();
   const handleRef = useRef<MountedEditorHandle | null>(null);
+  const editableRefProp = useRef(editableRef);
   const onMountedRef = useRef(onMounted);
   const observerRef = useRef<IntersectionObserver | null>(null);
   const observedContainersRef = useRef<Set<Element>>(new Set());
@@ -322,6 +339,7 @@ export function PlateView({
 
   // Sync latest callbacks/maps in layout effect (zero ref writes during render -> React Compiler safe)
   useLayoutEffect(() => {
+    editableRefProp.current = editableRef;
     onMountedRef.current = onMounted;
     widgetsPropRef.current = widgets;
     widgetMapRef.current = widgetMap;
@@ -464,6 +482,12 @@ export function PlateView({
   // React 19 ref callback with cleanup: mounts synchronously on commit (zero blank frame)
   const editableRefCallback = useCallback(
     (el: HTMLDivElement | null) => {
+      const extRef = editableRefProp.current;
+      if (typeof extRef === 'function') {
+        extRef(el);
+      } else if (extRef && typeof extRef === 'object') {
+        extRef.current = el;
+      }
       if (!el) return undefined;
 
       let cachedLiveKit: CompiledKit | null = null;
@@ -685,6 +709,12 @@ export function PlateView({
       onMountedRef.current?.(handle);
 
       return () => {
+        const curExtRef = editableRefProp.current;
+        if (typeof curExtRef === 'function') {
+          curExtRef(null);
+        } else if (curExtRef && typeof curExtRef === 'object') {
+          curExtRef.current = null;
+        }
         unsubEditor();
         detachInteract();
         clearObservedContainers();
@@ -757,10 +787,21 @@ export function PlateView({
     );
   }
 
+  const mergedStyle: React.CSSProperties | undefined =
+    virtualize && !scrollContainer
+      ? {
+          maxHeight: `${viewportHeightPx ?? 600}px`,
+          overflowY: 'auto',
+          position: 'relative',
+          ...style,
+        }
+      : style;
+
   return React.createElement(
     React.Fragment,
     null,
     React.createElement('div', {
+      ...attributes,
       'aria-multiline': 'true',
       className,
       contentEditable: readOnly ? 'false' : 'true',
@@ -768,17 +809,16 @@ export function PlateView({
       dangerouslySetInnerHTML: frozenMarkup.markup,
       'data-editor-root': root ?? 'main',
       'data-placeholder': placeholder,
+      onBlur,
+      onDragLeave,
+      onDragOver,
+      onDrop,
+      onFocus,
+      onKeyDown,
       ref: editableRefCallback,
       role: 'textbox',
       spellCheck,
-      style:
-        virtualize && !scrollContainer
-          ? {
-              maxHeight: `${viewportHeightPx ?? 600}px`,
-              overflowY: 'auto',
-              position: 'relative',
-            }
-          : undefined,
+      style: mergedStyle,
       suppressHydrationWarning: true,
     }),
     ...portals

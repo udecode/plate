@@ -10,6 +10,7 @@ import React, {
 } from 'react';
 
 import type { Editor, NodeKey as CoreNodeKey, Path } from '../../../core';
+import { HeightMap } from '../../../dom/height-map';
 
 /** Track key accepted by 2D virtualized grids (core numeric NodeKey or stable string key). */
 export type GridTrackKey = CoreNodeKey | string;
@@ -400,11 +401,57 @@ const DEFAULT_ROW_HEIGHT = 36;
 const DEFAULT_COL_WIDTH = 120;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 const DEFAULT_VIEWPORT_WIDTH = 960;
+const MAX_MEASURED_CACHE_SIZE = 2048;
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 let nextSyntheticGridId = 1;
+
+class BoundedSizeCache<K> {
+  private readonly entries = new Map<K, number>();
+
+  readonly maxSize: number;
+
+  constructor(maxSize = MAX_MEASURED_CACHE_SIZE) {
+    this.maxSize = Math.max(1, maxSize);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(key: K): number | undefined {
+    const val = this.entries.get(key);
+    if (val === undefined) return undefined;
+    this.entries.delete(key);
+    this.entries.set(key, val);
+    return val;
+  }
+
+  set(key: K, value: number): boolean {
+    const prev = this.entries.get(key);
+    if (prev === value) return false;
+    if (prev !== undefined) {
+      this.entries.delete(key);
+    } else if (this.entries.size >= this.maxSize) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(key, value);
+    return true;
+  }
+
+  prune(validKeys: ReadonlySet<K>): void {
+    for (const key of this.entries.keys()) {
+      if (!validKeys.has(key)) this.entries.delete(key);
+    }
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
 
 function buildAxisTracks(
   tracks: readonly GridTrackInput[] | undefined,
@@ -435,49 +482,34 @@ function buildAxisTracks(
   return out;
 }
 
-function buildOffsets(
+function buildAxisHeightMap(
   tracks: readonly AxisTrack[],
   usePaged: boolean
-): readonly number[] {
-  const offsets: number[] = new Array(tracks.length + 1);
-  let cursor = 0;
+): HeightMap {
+  const hm = new HeightMap(tracks.length);
+  if (tracks.length === 0) return hm;
+  const sizes = new Array<number>(tracks.length);
   for (let i = 0; i < tracks.length; i += 1) {
-    if (usePaged) cursor += tracks[i].pageBreakPush;
-    offsets[i] = cursor;
-    cursor += tracks[i].size;
+    sizes[i] = tracks[i].size + (usePaged ? tracks[i].pageBreakPush : 0);
   }
-  offsets[tracks.length] = cursor;
-  return offsets;
+  hm.reset(sizes);
+  return hm;
 }
 
-function findIndexAtOffset(
-  offsets: readonly number[],
+function trackStartOffset(
+  hm: HeightMap,
   tracks: readonly AxisTrack[],
-  coord: number
+  index: number,
+  usePaged: boolean
 ): number {
-  const n = tracks.length;
-  if (n === 0) return -1;
-  const clamped = Math.max(0, coord);
-  let lo = 0;
-  let hi = n - 1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const start = offsets[mid];
-    const end = start + tracks[mid].size;
-    if (clamped < start) {
-      hi = mid - 1;
-    } else if (clamped >= end && mid < n - 1) {
-      lo = mid + 1;
-    } else {
-      return mid;
-    }
-  }
-  return Math.max(0, Math.min(n - 1, lo));
+  const base = hm.offsetOf(index);
+  if (!usePaged || index < 0 || index >= tracks.length) return base;
+  return base + tracks[index].pageBreakPush;
 }
 
 function computeVisibleRange(
   tracks: readonly AxisTrack[],
-  offsets: readonly number[],
+  hm: HeightMap,
   pinned: number,
   scroll: number,
   viewportSize: number,
@@ -487,17 +519,14 @@ function computeVisibleRange(
   if (total === 0 || pinned >= total) {
     return { end: -1, start: 0 };
   }
-  const pinnedOffset = pinned > 0 ? offsets[pinned] : 0;
+  const pinnedOffset = pinned > 0 ? hm.offsetOf(pinned) : 0;
   const bodyViewport = Math.max(1, viewportSize - pinnedOffset);
   const viewStart = pinnedOffset + Math.max(0, scroll);
   const viewEnd = viewStart + bodyViewport;
-  const rawStart = Math.max(
-    pinned,
-    findIndexAtOffset(offsets, tracks, viewStart)
-  );
+  const rawStart = Math.max(pinned, hm.indexAt(viewStart));
   const rawEnd = Math.max(
     rawStart,
-    findIndexAtOffset(offsets, tracks, Math.max(viewStart, viewEnd - 1))
+    hm.indexAt(Math.max(viewStart, viewEnd - 1))
   );
   return {
     end: Math.min(total - 1, rawEnd + Math.max(0, overscan)),
@@ -507,7 +536,7 @@ function computeVisibleRange(
 
 function buildSegments(
   tracks: readonly AxisTrack[],
-  offsets: readonly number[],
+  hm: HeightMap,
   mountedIndices: readonly number[],
   usePaged: boolean
 ): {
@@ -517,6 +546,7 @@ function buildSegments(
   const segments: GridTrackSegment[] = [];
   const missingRanges: GridMissingRange[] = [];
   const total = tracks.length;
+  const totalExtent = hm.totalHeight();
   let cursor = 0;
 
   for (const idx of mountedIndices) {
@@ -524,8 +554,8 @@ function buildSegments(
     if (idx > cursor) {
       const start = cursor;
       const end = idx - 1;
-      const offset = offsets[start];
-      const size = Math.max(0, offsets[idx] - offset);
+      const offset = hm.offsetOf(start);
+      const size = Math.max(0, hm.offsetOf(idx) - offset);
       const missing: GridMissingRange = Object.freeze({
         end,
         offset,
@@ -543,7 +573,7 @@ function buildSegments(
         kind: 'mounted' as const,
         pageBreakPush: usePaged ? track.pageBreakPush : 0,
         size: track.size,
-        start: offsets[idx],
+        start: trackStartOffset(hm, tracks, idx, usePaged),
       })
     );
     cursor = idx + 1;
@@ -552,8 +582,8 @@ function buildSegments(
   if (cursor < total) {
     const start = cursor;
     const end = total - 1;
-    const offset = offsets[start];
-    const size = Math.max(0, offsets[total] - offset);
+    const offset = hm.offsetOf(start);
+    const size = Math.max(0, totalExtent - offset);
     const missing: GridMissingRange = Object.freeze({
       end,
       offset,
@@ -584,12 +614,12 @@ function createGridWindowMapInstance(
   const colCount = colTracks.length;
   const pinnedRows = Math.max(0, Math.min(rowCount, requestedPinnedRows));
   const pinnedCols = Math.max(0, Math.min(colCount, requestedPinnedCols));
-  const rowOffsets = buildOffsets(rowTracks, pagedRows);
-  const colOffsets = buildOffsets(colTracks, false);
-  const totalHeight = rowOffsets[rowCount] ?? 0;
-  const totalWidth = colOffsets[colCount] ?? 0;
-  const pinnedHeight = pinnedRows > 0 ? (rowOffsets[pinnedRows] ?? 0) : 0;
-  const pinnedWidth = pinnedCols > 0 ? (colOffsets[pinnedCols] ?? 0) : 0;
+  const rowHeightMap = buildAxisHeightMap(rowTracks, pagedRows);
+  const colWidthMap = buildAxisHeightMap(colTracks, false);
+  const totalHeight = rowHeightMap.totalHeight();
+  const totalWidth = colWidthMap.totalHeight();
+  const pinnedHeight = pinnedRows > 0 ? rowHeightMap.offsetOf(pinnedRows) : 0;
+  const pinnedWidth = pinnedCols > 0 ? colWidthMap.offsetOf(pinnedCols) : 0;
 
   const findSpan = (row: number, col: number): GridCellSpan | null => {
     for (const span of spans) {
@@ -621,10 +651,10 @@ function createGridWindowMapInstance(
     const originCol = span ? span.col : col;
     const rowSpan = span ? Math.min(span.rowSpan, rowCount - originRow) : 1;
     const colSpan = span ? Math.min(span.colSpan, colCount - originCol) : 1;
-    const top = rowOffsets[originRow];
-    const bottom = rowOffsets[originRow + rowSpan];
-    const left = colOffsets[originCol];
-    const right = colOffsets[originCol + colSpan];
+    const top = trackStartOffset(rowHeightMap, rowTracks, originRow, pagedRows);
+    const bottom = rowHeightMap.offsetOf(originRow + rowSpan);
+    const left = colWidthMap.offsetOf(originCol);
+    const right = colWidthMap.offsetOf(originCol + colSpan);
     return Object.freeze({
       bottom,
       col: originCol,
@@ -642,9 +672,9 @@ function createGridWindowMapInstance(
 
   const cellAtPoint = (x: number, y: number): GridCellCoord | null => {
     if (rowCount === 0 || colCount === 0) return null;
-    const row = findIndexAtOffset(rowOffsets, rowTracks, y);
-    const col = findIndexAtOffset(colOffsets, colTracks, x);
-    if (row < 0 || col < 0) return null;
+    const row = rowHeightMap.indexAt(Math.max(0, y));
+    const col = colWidthMap.indexAt(Math.max(0, x));
+    if (row < 0 || col < 0 || row >= rowCount || col >= colCount) return null;
     const span = findSpan(row, col);
     return Object.freeze({
       col: span ? span.col : col,
@@ -710,7 +740,7 @@ function createGridWindowMapInstance(
   const computeWindow = (viewport: GridViewportInput): GridWindowSnapshot => {
     const rowRange = computeVisibleRange(
       rowTracks,
-      rowOffsets,
+      rowHeightMap,
       pinnedRows,
       viewport.scrollTop,
       viewport.viewportHeight,
@@ -718,7 +748,7 @@ function createGridWindowMapInstance(
     );
     const colRange = computeVisibleRange(
       colTracks,
-      colOffsets,
+      colWidthMap,
       pinnedCols,
       viewport.scrollLeft,
       viewport.viewportWidth,
@@ -765,11 +795,11 @@ function createGridWindowMapInstance(
     );
     const rowSegs = buildSegments(
       rowTracks,
-      rowOffsets,
+      rowHeightMap,
       mountedRows,
       pagedRows
     );
-    const colSegs = buildSegments(colTracks, colOffsets, mountedCols, false);
+    const colSegs = buildSegments(colTracks, colWidthMap, mountedCols, false);
 
     const spanningCells: GridSpanIntersection[] = [];
     for (const span of spans) {
@@ -1105,19 +1135,41 @@ export function useGridWindow(
     [controlledActiveCell, onActiveCellChange]
   );
 
-  const measuredRowsRef = useRef<Map<GridTrackKey, number>>(new Map());
-  const measuredColsRef = useRef<Map<GridTrackKey, number>>(new Map());
+  const measuredRowsRef = useRef<BoundedSizeCache<GridTrackKey> | null>(null);
+  const measuredColsRef = useRef<BoundedSizeCache<GridTrackKey> | null>(null);
   const [measureVersion, setMeasureVersion] = useState(0);
 
+  useEffect(() => {
+    if (rows && measuredRowsRef.current) {
+      measuredRowsRef.current.prune(new Set(rows.map((r) => r.key)));
+    }
+  }, [rows]);
+
+  useEffect(() => {
+    if (cols && measuredColsRef.current) {
+      measuredColsRef.current.prune(new Set(cols.map((c) => c.key)));
+    }
+  }, [cols]);
+
+  useEffect(
+    () => () => {
+      measuredRowsRef.current?.clear();
+      measuredColsRef.current?.clear();
+    },
+    []
+  );
+
   const map = useMemo<GridWindowMap>(() => {
+    const rowCache = measuredRowsRef.current;
+    const colCache = measuredColsRef.current;
     const resolvedRows = rows?.map((r) => {
-      const measured = measuredRowsRef.current.get(r.key);
+      const measured = rowCache?.get(r.key);
       return measured !== undefined
         ? { ...r, measured: true, size: measured }
         : r;
     });
     const resolvedCols = cols?.map((c) => {
-      const measured = measuredColsRef.current.get(c.key);
+      const measured = colCache?.get(c.key);
       return measured !== undefined
         ? { ...c, measured: true, size: measured }
         : c;
@@ -1287,8 +1339,10 @@ export function useGridWindow(
   const measureRow = useCallback(
     (_row: number, expectedKey: GridTrackKey, height: number) => {
       if (!Number.isFinite(height) || height <= 0) return;
-      if (measuredRowsRef.current.get(expectedKey) === height) return;
-      measuredRowsRef.current.set(expectedKey, height);
+      measuredRowsRef.current ??= new BoundedSizeCache<GridTrackKey>(
+        MAX_MEASURED_CACHE_SIZE
+      );
+      if (!measuredRowsRef.current.set(expectedKey, height)) return;
       setMeasureVersion((v) => v + 1);
     },
     []
@@ -1297,8 +1351,10 @@ export function useGridWindow(
   const measureCol = useCallback(
     (_col: number, expectedKey: GridTrackKey, width: number) => {
       if (!Number.isFinite(width) || width <= 0) return;
-      if (measuredColsRef.current.get(expectedKey) === width) return;
-      measuredColsRef.current.set(expectedKey, width);
+      measuredColsRef.current ??= new BoundedSizeCache<GridTrackKey>(
+        MAX_MEASURED_CACHE_SIZE
+      );
+      if (!measuredColsRef.current.set(expectedKey, width)) return;
       setMeasureVersion((v) => v + 1);
     },
     []
@@ -1464,7 +1520,7 @@ export function useGridWindow(
   );
 }
 
-/** Headless sparse height-map viewport controller. */
+/** Headless sparse height-map viewport controller backed by `HeightMap` (O(log N) scroll/measure). */
 export function createSparseHeightMapViewport(
   options: SparseHeightMapViewportOptions
 ): SparseHeightMapViewportController {
@@ -1473,7 +1529,8 @@ export function createSparseHeightMapViewport(
     1,
     options.estimatedBlockSize ?? source.defaultBlockHeight ?? 32
   );
-  const measured = new Map<number, number>();
+  const heightMap = new HeightMap();
+  const measured = new BoundedSizeCache<number>(MAX_MEASURED_CACHE_SIZE);
   const listeners = new Set<() => void>();
   let scrollTop = 0;
   let viewportHeight = fallbackHeight * 16;
@@ -1486,8 +1543,35 @@ export function createSparseHeightMapViewport(
     return source.defaultBlockHeight ?? fallbackHeight;
   };
 
-  const computeState = (): SparseHeightMapViewportState => {
+  const syncHeightMap = () => {
     const totalCount = Math.max(0, source.totalCount);
+    const prevCount = heightMap.length;
+    if (totalCount === 0) {
+      if (prevCount > 0) heightMap.reset([]);
+      measured.clear();
+      return;
+    }
+    if (prevCount === 0) {
+      const initial = new Array<number>(totalCount);
+      for (let i = 0; i < totalCount; i += 1) initial[i] = heightOf(i);
+      heightMap.reset(initial);
+      return;
+    }
+    if (totalCount > prevCount) {
+      const added = new Array<number>(totalCount - prevCount);
+      for (let i = prevCount; i < totalCount; i += 1) {
+        added[i - prevCount] = heightOf(i);
+      }
+      heightMap.splice(prevCount, 0, added);
+      return;
+    }
+    if (totalCount < prevCount) {
+      heightMap.splice(totalCount, prevCount - totalCount, []);
+    }
+  };
+
+  const computeState = (): SparseHeightMapViewportState => {
+    const totalCount = heightMap.length;
     if (totalCount === 0) {
       return Object.freeze({
         bottomSpacerHeight: 0,
@@ -1498,31 +1582,24 @@ export function createSparseHeightMapViewport(
         totalHeight: 0,
       });
     }
-    const offsets: number[] = new Array(totalCount + 1);
-    let y = 0;
-    for (let i = 0; i < totalCount; i += 1) {
-      offsets[i] = y;
-      y += heightOf(i);
-    }
-    offsets[totalCount] = y;
-    const totalHeight = y;
+    const totalHeight = heightMap.totalHeight();
     const clampedTop = Math.max(0, Math.min(totalHeight, scrollTop));
     const visibleBottom = Math.min(
       totalHeight,
       clampedTop + Math.max(1, viewportHeight)
     );
-    let rawStart = 0;
-    while (rawStart < totalCount - 1 && offsets[rawStart + 1] <= clampedTop) {
-      rawStart += 1;
-    }
-    let rawEnd = rawStart;
-    while (rawEnd < totalCount - 1 && offsets[rawEnd + 1] < visibleBottom) {
-      rawEnd += 1;
-    }
+    const rawStart = heightMap.indexAt(clampedTop);
+    const rawEnd = Math.max(
+      rawStart,
+      heightMap.indexAt(Math.max(clampedTop, visibleBottom - 1))
+    );
     const startIndex = Math.max(0, rawStart - overscan);
     const endIndex = Math.min(totalCount - 1, rawEnd + overscan);
-    const topSpacerHeight = offsets[startIndex];
-    const bottomSpacerHeight = Math.max(0, totalHeight - offsets[endIndex + 1]);
+    const topSpacerHeight = heightMap.offsetOf(startIndex);
+    const bottomSpacerHeight = Math.max(
+      0,
+      totalHeight - heightMap.offsetOf(endIndex + 1)
+    );
     return Object.freeze({
       bottomSpacerHeight,
       endIndex,
@@ -1533,6 +1610,7 @@ export function createSparseHeightMapViewport(
     });
   };
 
+  syncHeightMap();
   let current = computeState();
 
   const emit = (next: SparseHeightMapViewportState) => {
@@ -1562,6 +1640,7 @@ export function createSparseHeightMapViewport(
   const attach = () => {
     if (sourceUnsub !== null) return;
     sourceUnsub = source.subscribe(() => {
+      syncHeightMap();
       emit(computeState());
     });
   };
@@ -1589,27 +1668,29 @@ export function createSparseHeightMapViewport(
     destroy: () => {
       detach();
       listeners.clear();
+      measured.clear();
+      heightMap.reset([]);
     },
-    getHeightMap: () => null,
+    getHeightMap: () => heightMap,
     measureBlock: (index, height) => {
       if (
         !Number.isInteger(index) ||
         index < 0 ||
+        index >= heightMap.length ||
         !Number.isFinite(height) ||
         height <= 0
       ) {
         return;
       }
-      measured.set(index, height);
+      if (!measured.set(index, height)) return;
+      heightMap.setHeight(index, height);
       emit(computeState());
     },
     scrollToIndex: (index) => {
-      const clamped = Math.max(
-        0,
-        Math.min(source.totalCount - 1, Math.floor(index))
-      );
-      let y = 0;
-      for (let i = 0; i < clamped; i += 1) y += heightOf(i);
+      const totalCount = heightMap.length;
+      if (totalCount === 0) return 0;
+      const clamped = Math.max(0, Math.min(totalCount - 1, Math.floor(index)));
+      const y = heightMap.offsetOf(clamped);
       scrollTop = y;
       emit(computeState());
       return y;
@@ -1634,6 +1715,7 @@ export function createSparseHeightMapViewport(
       };
     },
     syncFromSource: () => {
+      syncHeightMap();
       const next = computeState();
       emit(next);
       return next;
@@ -1658,6 +1740,13 @@ export function useSparseHeightMapViewport(
         source: options.source,
       }),
     [options.estimatedBlockSize, options.overscan, options.source]
+  );
+
+  useEffect(
+    () => () => {
+      controller.destroy();
+    },
+    [controller]
   );
 
   const snap = useSyncExternalStore(

@@ -98,9 +98,23 @@ function flushGlobalHighlightName(name: string): void {
   if (!HighlightCtor) return;
   const merged: StaticRange[] = [];
   let maxPriority = 0;
-  for (const entry of owners.values()) {
+  for (const [id, entry] of [...owners.entries()]) {
+    let anyConnected = false;
+    for (const r of entry.ranges) {
+      const startConn = (r.startContainer as { isConnected?: boolean } | null)
+        ?.isConnected;
+      const endConn = (r.endContainer as { isConnected?: boolean } | null)
+        ?.isConnected;
+      if (startConn !== false && endConn !== false) {
+        anyConnected = true;
+        merged.push(r);
+      }
+    }
+    if (!anyConnected) {
+      owners.delete(id);
+      continue;
+    }
     if (entry.priority > maxPriority) maxPriority = entry.priority;
-    for (const r of entry.ranges) merged.push(r);
   }
   if (merged.length === 0) {
     GLOBAL_HIGHLIGHT_OWNERS.delete(name);

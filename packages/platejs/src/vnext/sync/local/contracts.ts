@@ -1,8 +1,14 @@
 import { type DocumentValue, type Editor, definePlugin } from '../../core';
 import {
+  type CausalAuthorityResolution,
+  resolveCausalAuthorityDag,
+} from './authority-dag';
+import {
+  encodeInjectiveFields,
   fromBase64Url,
   getSubtle,
-  sha256Hex,
+  isAllZero,
+  sha256HexFields,
   signEd25519,
   toBase64Url,
   toBytes,
@@ -10,12 +16,22 @@ import {
   UTF8_ENCODER,
   verifyEd25519,
 } from './crypto';
-import type {
-  E2eeMemberRole,
-  EpochMembershipOp,
-  RatchetConflictResolution,
-  RatchetTreeUpdatePayload,
+import {
+  computeMembersHash,
+  type E2eeMemberRole,
+  type EpochMembershipOp,
+  type RatchetConflictResolution,
+  type RatchetEpochLike,
+  type RatchetEpochMember,
+  type RatchetTreeUpdatePayload,
+  type ReconstructedRatchetTree,
+  signRatchetEpoch,
 } from './ratchet-geometry';
+import {
+  buildRatchetTreeUpdate,
+  unwrapRatchetEpochKey,
+  verifyAndApplyRatchetTreeUpdate,
+} from './ratchet-tree';
 
 export type StorageKey = readonly string[];
 
@@ -487,11 +503,22 @@ export interface LocalSyncPluginOptions {
   readonly storage: StorageAdapter;
 }
 
+export interface LocalSyncConflict {
+  readonly base?: unknown;
+  readonly id: string;
+  readonly kind: 'property' | 'record' | 'root' | 'structure' | 'text-overlap';
+  readonly local?: unknown;
+  readonly path: readonly number[];
+  readonly remote?: unknown;
+  readonly summary?: string;
+  readonly [key: string]: unknown;
+}
+
 export interface LocalSyncApi {
   readonly compact: (
     options?: OplogCompactOptions
   ) => Promise<OplogCompactResult>;
-  readonly conflicts: () => readonly any[];
+  readonly conflicts: () => readonly LocalSyncConflict[];
   readonly export: (mode: OplogExportMode) => Promise<Uint8Array>;
   readonly flush: () => Promise<void>;
   readonly frontiers: () => Frontiers;
@@ -560,10 +587,326 @@ export function memoryStorageAdapter(): StorageAdapter {
   };
 }
 
+interface IndexedDbEventTargetLike {
+  readonly addEventListener: (
+    type: string,
+    listener: () => void,
+    options?: { readonly once?: boolean }
+  ) => void;
+}
+
+interface IndexedDbRequestLike<T = unknown> extends IndexedDbEventTargetLike {
+  readonly error: unknown;
+  readonly result: T;
+}
+
+type IndexedDbOpenRequestLike = IndexedDbRequestLike<IndexedDbDatabaseLike>;
+
+interface IndexedDbCursorLike {
+  readonly continue: () => void;
+  readonly delete?: () => IndexedDbRequestLike<undefined>;
+  readonly key: unknown;
+  readonly value: unknown;
+}
+
+interface IndexedDbObjectStoreLike {
+  readonly delete: (key: string) => IndexedDbRequestLike<undefined>;
+  readonly get: (key: string) => IndexedDbRequestLike;
+  readonly openCursor: () => IndexedDbRequestLike<IndexedDbCursorLike | null>;
+  readonly put: (value: unknown, key: string) => IndexedDbRequestLike;
+}
+
+interface IndexedDbTransactionLike extends IndexedDbEventTargetLike {
+  readonly error: unknown;
+  readonly objectStore: (name: string) => IndexedDbObjectStoreLike;
+}
+
+interface IndexedDbDatabaseLike {
+  readonly createObjectStore: (name: string) => IndexedDbObjectStoreLike;
+  readonly objectStoreNames: { readonly contains: (name: string) => boolean };
+  readonly transaction: (
+    storeName: string,
+    mode: 'readonly' | 'readwrite'
+  ) => IndexedDbTransactionLike;
+}
+
+interface IndexedDbFactoryLike {
+  readonly open: (name: string, version?: number) => IndexedDbOpenRequestLike;
+}
+
+interface StoredIdbRecord {
+  readonly data: Uint8Array;
+  readonly key: readonly string[];
+}
+
+function getIndexedDbFactory(): IndexedDbFactoryLike | null {
+  if (typeof indexedDB === 'undefined' || !indexedDB) return null;
+  if (typeof indexedDB.open !== 'function') return null;
+  return indexedDB;
+}
+
+function toIdbError(error: unknown, fallback: string): Error {
+  return error instanceof Error ? error : new Error(fallback);
+}
+
+function extractStoredRecord(value: unknown): StoredIdbRecord | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const candidate = value as { data?: unknown; key?: unknown };
+  if (!Array.isArray(candidate.key)) return null;
+  if (!candidate.key.every((part) => typeof part === 'string')) return null;
+  if (candidate.data instanceof Uint8Array) {
+    return {
+      data: new Uint8Array(candidate.data),
+      key: Object.freeze([...candidate.key]),
+    };
+  }
+  if (ArrayBuffer.isView(candidate.data)) {
+    return {
+      data: new Uint8Array(
+        candidate.data.buffer.slice(
+          candidate.data.byteOffset,
+          candidate.data.byteOffset + candidate.data.byteLength
+        )
+      ),
+      key: Object.freeze([...candidate.key]),
+    };
+  }
+  if (candidate.data instanceof ArrayBuffer) {
+    return {
+      data: new Uint8Array(candidate.data.slice(0)),
+      key: Object.freeze([...candidate.key]),
+    };
+  }
+  return null;
+}
+
 export function indexedDbStorageAdapter(
-  _options?: string | Readonly<{ dbName?: string; storeName?: string }>
+  options?: string | Readonly<{ dbName?: string; storeName?: string }>
 ): StorageAdapter {
-  return memoryStorageAdapter();
+  const factory = getIndexedDbFactory();
+  if (!factory) {
+    return memoryStorageAdapter();
+  }
+
+  const dbName =
+    typeof options === 'string' ? options : (options?.dbName ?? 'local-sync');
+  const storeName =
+    typeof options === 'object' && options !== null
+      ? (options.storeName ?? 'kv')
+      : 'kv';
+
+  let dbPromise: Promise<IndexedDbDatabaseLike> | null = null;
+  const openDb = (): Promise<IndexedDbDatabaseLike> => {
+    if (!dbPromise) {
+      dbPromise = new Promise<IndexedDbDatabaseLike>((resolve, reject) => {
+        const req = factory.open(dbName, 1);
+        req.addEventListener(
+          'upgradeneeded',
+          () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(storeName)) {
+              db.createObjectStore(storeName);
+            }
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'success',
+          () => {
+            resolve(req.result);
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'error',
+          () => {
+            dbPromise = null;
+            reject(
+              toIdbError(req.error, `Failed to open IndexedDB "${dbName}".`)
+            );
+          },
+          { once: true }
+        );
+      });
+    }
+    return dbPromise;
+  };
+
+  return {
+    load: async (key) => {
+      const db = await openDb();
+      return new Promise<Uint8Array | null>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const req = store.get(encodeKeyTuple(key));
+        req.addEventListener(
+          'success',
+          () => {
+            const rec = extractStoredRecord(req.result);
+            resolve(rec ? rec.data : null);
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(req.error, 'IndexedDB load failed.'));
+          },
+          { once: true }
+        );
+        tx.addEventListener(
+          'abort',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB load aborted.'));
+          },
+          { once: true }
+        );
+      });
+    },
+    loadRange: async (keyPrefix) => {
+      const db = await openDb();
+      return new Promise<readonly StorageChunk[]>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const req = store.openCursor();
+        const out: StorageChunk[] = [];
+        req.addEventListener('success', () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve(out);
+            return;
+          }
+          const rec = extractStoredRecord(cursor.value);
+          if (rec && isPrefixOf(keyPrefix, rec.key)) {
+            out.push({ data: rec.data, key: rec.key });
+          }
+          cursor.continue();
+        });
+        req.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(req.error, 'IndexedDB loadRange failed.'));
+          },
+          { once: true }
+        );
+        tx.addEventListener(
+          'abort',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB loadRange aborted.'));
+          },
+          { once: true }
+        );
+      });
+    },
+    remove: async (key) => {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
+        const req = store.delete(encodeKeyTuple(key));
+        tx.addEventListener('complete', () => resolve(), { once: true });
+        tx.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB remove failed.'));
+          },
+          { once: true }
+        );
+        tx.addEventListener(
+          'abort',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB remove aborted.'));
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(req.error, 'IndexedDB remove request failed.'));
+          },
+          { once: true }
+        );
+      });
+    },
+    removeRange: async (keyPrefix) => {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
+        const req = store.openCursor();
+        req.addEventListener('success', () => {
+          const cursor = req.result;
+          if (!cursor) return;
+          const rec = extractStoredRecord(cursor.value);
+          if (rec && isPrefixOf(keyPrefix, rec.key)) {
+            if (typeof cursor.delete === 'function') {
+              cursor.delete();
+            } else if (typeof cursor.key === 'string') {
+              store.delete(cursor.key);
+            }
+          }
+          cursor.continue();
+        });
+        tx.addEventListener('complete', () => resolve(), { once: true });
+        tx.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB removeRange failed.'));
+          },
+          { once: true }
+        );
+        tx.addEventListener(
+          'abort',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB removeRange aborted.'));
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'error',
+          () => {
+            reject(
+              toIdbError(req.error, 'IndexedDB removeRange request failed.')
+            );
+          },
+          { once: true }
+        );
+      });
+    },
+    save: async (key, data) => {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
+        const req = store.put(
+          { data: new Uint8Array(data), key: [...key] },
+          encodeKeyTuple(key)
+        );
+        tx.addEventListener('complete', () => resolve(), { once: true });
+        tx.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB save failed.'));
+          },
+          { once: true }
+        );
+        tx.addEventListener(
+          'abort',
+          () => {
+            reject(toIdbError(tx.error, 'IndexedDB save aborted.'));
+          },
+          { once: true }
+        );
+        req.addEventListener(
+          'error',
+          () => {
+            reject(toIdbError(req.error, 'IndexedDB save request failed.'));
+          },
+          { once: true }
+        );
+      });
+    },
+  };
 }
 
 export function coordinatedStorageAdapter(
@@ -623,18 +966,70 @@ export async function generateDeviceIdentity(
   });
 }
 
-const EPOCH_KEY_CACHE = new Map<KeyEpochId, Uint8Array<ArrayBuffer>>();
+const DOMAIN_EPOCH_ID = 'local-sync-epoch-id-v2';
+const DOMAIN_ENVELOPE_AAD_V1 = 'local-sync-envelope-v1';
+const DOMAIN_ENVELOPE_AAD_V2 = 'local-sync-envelope-v2';
+const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
 
-async function importEpochKey(
-  raw: Uint8Array<ArrayBuffer>
-): Promise<CryptoKey> {
-  return getSubtle().importKey('raw', raw, { name: 'AES-GCM' }, true, [
-    'encrypt',
-    'decrypt',
-  ]);
+interface VerifiedGraphInternals {
+  readonly genesisEpochId: KeyEpochId;
+  readonly ratchetById: ReadonlyMap<KeyEpochId, RatchetEpochLike>;
+  readonly treesByEpochId: ReadonlyMap<KeyEpochId, ReconstructedRatchetTree>;
 }
 
-function emptyRatchetTreeUpdate(): RatchetTreeUpdatePayload {
+/** Public-only ratchet tree cache keyed by VerifiedKeyEpochGraph (zero secret material). */
+const VERIFIED_GRAPH_INTERNALS = new WeakMap<
+  VerifiedKeyEpochGraph,
+  VerifiedGraphInternals
+>();
+
+function compareEpochIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function toE2eeEpochMember(member: RatchetEpochMember): E2eeEpochMember {
+  return Object.freeze({
+    agreementPublicKey: member.agreementPublicKey,
+    algorithm: 'ed25519-x25519' as const,
+    deviceId: member.deviceId,
+    leafIndex: member.leafIndex,
+    role: member.role,
+    signingPublicKey: member.signingPublicKey,
+  });
+}
+
+function toRatchetEpochLike(record: KeyEpochRecord): RatchetEpochLike {
+  return {
+    conflictResolutions: record.conflictResolutions,
+    depth: record.depth,
+    docId: record.docId,
+    epochId: record.epochId,
+    membersHash: record.membersHash,
+    ops: record.ops,
+    parentEpochIds: record.parentEpochIds,
+    revokedDeviceIds: record.revokedDeviceIds,
+    signature: record.sig,
+    signerDeviceId: record.signerDeviceId,
+    spaceId: record.spaceId,
+    tree: record.tree,
+  };
+}
+
+function computeRevokedOrExcludedDeviceIds(
+  epochRevokedDeviceIds: readonly string[],
+  resolution: CausalAuthorityResolution,
+  epochsById: ReadonlyMap<string, RatchetEpochLike>
+): readonly string[] {
+  const out = new Set<string>(epochRevokedDeviceIds);
+  for (const id of resolution.revokedDeviceIds) out.add(id);
+  for (const excludedId of resolution.excludedEpochIds) {
+    const ep = epochsById.get(excludedId);
+    if (ep) out.add(ep.signerDeviceId);
+  }
+  return [...out].sort(compareEpochIds);
+}
+
+function buildSyntheticTreePlaceholder(): RatchetTreeUpdatePayload {
   return {
     activeRootIndex: 0,
     capacity: 1,
@@ -653,17 +1048,10 @@ export async function createGenesisKeyEpoch(
     spaceId: string;
   }>
 ): Promise<KeyEpochResult> {
-  const rawKey = new Uint8Array(new ArrayBuffer(32));
-  globalThis.crypto.getRandomValues(rawKey);
-  const members: E2eeEpochMember[] = options.members.map((m, leafIndex) => ({
-    agreementPublicKey: m.agreementPublicKey,
-    algorithm: 'ed25519-x25519' as const,
-    deviceId: m.deviceId,
-    leafIndex,
-    role: m.role,
-    signingPublicKey: m.signingPublicKey,
-  }));
-  const ops: EpochMembershipOp[] = members.map((m) => ({
+  if (options.members.length === 0) {
+    throw new Error('createGenesisKeyEpoch requires at least one member.');
+  }
+  const ops: EpochMembershipOp[] = options.members.map((m) => ({
     kind: 'add' as const,
     member: {
       agreementPublicKey: m.agreementPublicKey,
@@ -672,37 +1060,86 @@ export async function createGenesisKeyEpoch(
       signingPublicKey: m.signingPublicKey,
     },
   }));
-  const membersHash = await sha256Hex(
-    toBytes(UTF8_ENCODER.encode(JSON.stringify(members)))
-  );
-  const unsigned = {
-    createdAt: options.createdAt ?? Date.now(),
+  const syntheticId = '__genesis_candidate__';
+  const syntheticGenesis: RatchetEpochLike = {
     depth: 0,
     docId: options.docId,
-    membersHash,
+    epochId: syntheticId,
+    membersHash: '',
     ops,
-    parentEpochIds: [] as readonly KeyEpochId[],
-    revokedDeviceIds: [] as readonly string[],
+    parentEpochIds: [],
+    revokedDeviceIds: [],
     signerDeviceId: options.adminIdentity.deviceId,
     spaceId: options.spaceId,
-    tree: emptyRatchetTreeUpdate(),
-    version: 2 as const,
+    tree: buildSyntheticTreePlaceholder(),
   };
-  const epochId = await sha256Hex(
-    toBytes(UTF8_ENCODER.encode(JSON.stringify(unsigned)))
-  );
-  const sig = await signEd25519(
-    options.adminIdentity.signingKeyPair.privateKey,
-    toBytes(UTF8_ENCODER.encode(epochId))
+  const resolution = await resolveCausalAuthorityDag({
+    epochsById: new Map([[syntheticId, syntheticGenesis]]),
+    tipEpochIds: [syntheticId],
+    trustedGenesisEpochId: syntheticId,
+  });
+  const members: readonly E2eeEpochMember[] =
+    resolution.members.map(toE2eeEpochMember);
+  const [membersHash, built] = await Promise.all([
+    computeMembersHash(resolution.members),
+    buildRatchetTreeUpdate({
+      depth: 0,
+      docId: options.docId,
+      members: resolution.members,
+      parentEpochIds: [],
+      parentTrees: [],
+      revokedOrExcludedDeviceIds: [],
+      signerDeviceId: options.adminIdentity.deviceId,
+      spaceId: options.spaceId,
+    }),
+  ]);
+  const createdAt = options.createdAt ?? Date.now();
+  const epochId = await sha256HexFields([
+    DOMAIN_EPOCH_ID,
+    options.spaceId,
+    options.docId,
+    '0',
+    options.adminIdentity.deviceId,
+    membersHash,
+    built.update.treeHash,
+    String(createdAt),
+  ]);
+  const unsignedLike: RatchetEpochLike = {
+    depth: 0,
+    docId: options.docId,
+    epochId,
+    membersHash,
+    ops,
+    parentEpochIds: [],
+    revokedDeviceIds: [],
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: options.spaceId,
+    tree: built.update,
+  };
+  const sig = await signRatchetEpoch(
+    unsignedLike,
+    options.adminIdentity.signingKeyPair.privateKey
   );
   const epochRecord: KeyEpochRecord = Object.freeze({
-    ...unsigned,
+    createdAt,
+    depth: 0,
+    docId: options.docId,
     epochId,
+    membersHash,
+    ops,
+    parentEpochIds: Object.freeze([]),
+    revokedDeviceIds: Object.freeze([]),
     sig,
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: options.spaceId,
+    tree: built.update,
+    version: 2 as const,
   });
-  EPOCH_KEY_CACHE.set(epochId, rawKey);
-  const epochKey = await importEpochKey(rawKey);
-  return Object.freeze({ epochKey, epochRecord, members });
+  return Object.freeze({
+    epochKey: built.epochKey,
+    epochRecord,
+    members,
+  });
 }
 
 export async function rotateKeyEpoch(
@@ -711,8 +1148,10 @@ export async function rotateKeyEpoch(
     adminIdentity: DeviceIdentity;
     checkpointEnvelopeId?: string;
     createdAt?: number;
+    currentMembers?: readonly E2eeEpochMember[];
     parentEpochIds?: readonly KeyEpochId[];
-    previousEpochs: readonly KeyEpochRecord[];
+    previousEpoch?: KeyEpochRecord;
+    previousEpochs?: readonly KeyEpochRecord[];
     revokeDeviceIds?: readonly string[];
     revokedCutoff?: VersionVector;
     rotateLeafKeys?: Readonly<Record<string, string>>;
@@ -720,28 +1159,57 @@ export async function rotateKeyEpoch(
     updateRoles?: Readonly<Record<string, E2eeMemberRole>>;
   }>
 ): Promise<KeyEpochResult> {
-  const prev = options.previousEpochs.at(-1);
-  if (!prev) {
+  const prevRecords =
+    options.previousEpochs && options.previousEpochs.length > 0
+      ? options.previousEpochs
+      : options.previousEpoch
+        ? [options.previousEpoch]
+        : [];
+  const samplePrev = prevRecords.at(-1);
+  if (!samplePrev) {
     throw new Error('rotateKeyEpoch requires at least one previous epoch.');
   }
-  const rawKey = new Uint8Array(new ArrayBuffer(32));
-  globalThis.crypto.getRandomValues(rawKey);
-  const memberMap = new Map<string, E2eeMemberInput>();
-  for (const ep of options.previousEpochs) {
-    for (const op of ep.ops) {
-      if (op.kind === 'add') {
-        memberMap.set(op.member.deviceId, op.member);
-      } else if (op.kind === 'revoke') {
-        memberMap.delete(op.deviceId);
-      } else if (op.kind === 'set-role') {
-        const cur = memberMap.get(op.deviceId);
-        if (cur) memberMap.set(op.deviceId, { ...cur, role: op.role });
-      }
-    }
+
+  const verifiedPrev = await verifyKeyEpochGraph(
+    prevRecords,
+    options.trustedGenesisEpochId
+      ? {
+          docId: samplePrev.docId,
+          spaceId: samplePrev.spaceId,
+          trustedGenesisEpochId: options.trustedGenesisEpochId,
+        }
+      : undefined
+  );
+  if (!verifiedPrev.ok) {
+    throw new Error(
+      `Cannot rotate invalid epoch graph: ${verifiedPrev.message}`
+    );
   }
+  const prevInternals = VERIFIED_GRAPH_INTERNALS.get(verifiedPrev);
+  if (!prevInternals) {
+    throw new Error('Missing verified ratchet trees for previous epochs.');
+  }
+
+  const parentEpochIds: readonly KeyEpochId[] =
+    options.parentEpochIds && options.parentEpochIds.length > 0
+      ? [...new Set(options.parentEpochIds)]
+      : verifiedPrev.heads.map((h) => h.epochId);
+
+  const parentTrees: ReconstructedRatchetTree[] = [];
+  let maxParentDepth = -1;
+  for (const pid of parentEpochIds) {
+    const parentEpoch = prevInternals.ratchetById.get(pid);
+    const parentTree = prevInternals.treesByEpochId.get(pid);
+    if (!parentEpoch || !parentTree) {
+      throw new Error(`Unknown parent epoch "${pid}" in rotateKeyEpoch.`);
+    }
+    if (parentEpoch.depth > maxParentDepth) maxParentDepth = parentEpoch.depth;
+    parentTrees.push(parentTree);
+  }
+  const depth = maxParentDepth + 1;
+
   const ops: EpochMembershipOp[] = [];
   for (const added of options.addMembers ?? []) {
-    memberMap.set(added.deviceId, added);
     ops.push({
       kind: 'add',
       member: {
@@ -752,87 +1220,137 @@ export async function rotateKeyEpoch(
       },
     });
   }
-  const revokedDeviceIds = [...(options.revokeDeviceIds ?? [])];
-  for (const id of revokedDeviceIds) {
-    memberMap.delete(id);
-    ops.push({ deviceId: id, kind: 'revoke' });
+  for (const [deviceId, role] of Object.entries(options.updateRoles ?? {})) {
+    ops.push({ deviceId, kind: 'set-role', role });
   }
-  const members: E2eeEpochMember[] = [...memberMap.values()].map((m, idx) => ({
-    agreementPublicKey: m.agreementPublicKey,
-    algorithm: 'ed25519-x25519' as const,
-    deviceId: m.deviceId,
-    leafIndex: idx,
-    role: m.role,
-    signingPublicKey: m.signingPublicKey,
-  }));
-  const membersHash = await sha256Hex(
-    toBytes(UTF8_ENCODER.encode(JSON.stringify(members)))
+  for (const [deviceId, agreementPublicKey] of Object.entries(
+    options.rotateLeafKeys ?? {}
+  )) {
+    ops.push({ agreementPublicKey, deviceId, kind: 'rotate-leaf-key' });
+  }
+  const revokedDeviceIds = [...(options.revokeDeviceIds ?? [])];
+  for (const deviceId of revokedDeviceIds) {
+    ops.push({ deviceId, kind: 'revoke' });
+  }
+
+  const candidateId = '__rotate_candidate__';
+  const candidateEpoch: RatchetEpochLike = {
+    depth,
+    docId: samplePrev.docId,
+    epochId: candidateId,
+    membersHash: '',
+    ops,
+    parentEpochIds,
+    revokedDeviceIds,
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: samplePrev.spaceId,
+    tree: buildSyntheticTreePlaceholder(),
+  };
+  const candidateEpochsById = new Map<string, RatchetEpochLike>(
+    prevInternals.ratchetById
   );
-  const parentEpochIds = options.parentEpochIds ?? [prev.epochId];
-  const unsigned = {
-    ...(options.checkpointEnvelopeId
-      ? { checkpointEnvelopeId: options.checkpointEnvelopeId }
-      : {}),
-    createdAt: options.createdAt ?? Date.now(),
-    depth: prev.depth + 1,
-    docId: prev.docId,
+  candidateEpochsById.set(candidateId, candidateEpoch);
+
+  const resolution = await resolveCausalAuthorityDag({
+    epochsById: candidateEpochsById,
+    tipEpochIds: [candidateId],
+    trustedGenesisEpochId: prevInternals.genesisEpochId,
+  });
+  if (resolution.excludedEpochIds.has(candidateId)) {
+    throw new Error(
+      `Signer "${options.adminIdentity.deviceId}" is not authorized to rotate epoch.`
+    );
+  }
+
+  const members: readonly E2eeEpochMember[] =
+    resolution.members.map(toE2eeEpochMember);
+  const revokedOrExcludedDeviceIds = computeRevokedOrExcludedDeviceIds(
+    revokedDeviceIds,
+    resolution,
+    candidateEpochsById
+  );
+
+  const [membersHash, built] = await Promise.all([
+    computeMembersHash(resolution.members),
+    buildRatchetTreeUpdate({
+      depth,
+      docId: samplePrev.docId,
+      members: resolution.members,
+      parentEpochIds,
+      parentTrees,
+      revokedOrExcludedDeviceIds,
+      signerDeviceId: options.adminIdentity.deviceId,
+      spaceId: samplePrev.spaceId,
+    }),
+  ]);
+
+  const createdAt = options.createdAt ?? Date.now();
+  const epochId = await sha256HexFields([
+    DOMAIN_EPOCH_ID,
+    samplePrev.spaceId,
+    samplePrev.docId,
+    String(depth),
+    options.adminIdentity.deviceId,
+    membersHash,
+    built.update.treeHash,
+    String(createdAt),
+    ...parentEpochIds.slice().sort(compareEpochIds),
+  ]);
+
+  const conflictResolutions: readonly EpochConflictResolution[] =
+    resolution.conflictResolutions.map((c) => ({
+      deviceId: c.deviceId,
+      kind: c.kind,
+      winningEpochId: c.winningEpochId,
+    }));
+
+  const unsignedLike: RatchetEpochLike = {
+    ...(conflictResolutions.length > 0 ? { conflictResolutions } : {}),
+    depth,
+    docId: samplePrev.docId,
+    epochId,
     membersHash,
     ops,
     parentEpochIds,
-    ...(options.revokedCutoff ? { revokedCutoff: options.revokedCutoff } : {}),
     revokedDeviceIds,
     signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: prev.spaceId,
-    tree: emptyRatchetTreeUpdate(),
-    version: 2 as const,
+    spaceId: samplePrev.spaceId,
+    tree: built.update,
   };
-  const epochId = await sha256Hex(
-    toBytes(UTF8_ENCODER.encode(JSON.stringify(unsigned)))
+  const sig = await signRatchetEpoch(
+    unsignedLike,
+    options.adminIdentity.signingKeyPair.privateKey
   );
-  const sig = await signEd25519(
-    options.adminIdentity.signingKeyPair.privateKey,
-    toBytes(UTF8_ENCODER.encode(epochId))
-  );
+
   const epochRecord: KeyEpochRecord = Object.freeze({
-    ...unsigned,
+    ...(options.checkpointEnvelopeId
+      ? { checkpointEnvelopeId: options.checkpointEnvelopeId }
+      : {}),
+    ...(conflictResolutions.length > 0 ? { conflictResolutions } : {}),
+    createdAt,
+    depth,
+    docId: samplePrev.docId,
     epochId,
+    membersHash,
+    ops,
+    parentEpochIds: Object.freeze([...parentEpochIds]),
+    ...(options.revokedCutoff ? { revokedCutoff: options.revokedCutoff } : {}),
+    revokedDeviceIds: Object.freeze(revokedDeviceIds),
     sig,
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: samplePrev.spaceId,
+    tree: built.update,
+    version: 2 as const,
   });
-  EPOCH_KEY_CACHE.set(epochId, rawKey);
-  const epochKey = await importEpochKey(rawKey);
-  return Object.freeze({ epochKey, epochRecord, members });
+
+  return Object.freeze({
+    epochKey: built.epochKey,
+    epochRecord,
+    members,
+  });
 }
 
-function materializeMembersForGraph(
-  epochs: readonly KeyEpochRecord[]
-): Map<KeyEpochId, readonly E2eeEpochMember[]> {
-  const byId = new Map<KeyEpochId, readonly E2eeEpochMember[]>();
-  const active = new Map<string, E2eeMemberInput>();
-  for (const ep of epochs) {
-    for (const op of ep.ops) {
-      if (op.kind === 'add') {
-        active.set(op.member.deviceId, op.member);
-      } else if (op.kind === 'revoke') {
-        active.delete(op.deviceId);
-      } else if (op.kind === 'set-role') {
-        const cur = active.get(op.deviceId);
-        if (cur) active.set(op.deviceId, { ...cur, role: op.role });
-      }
-    }
-    const members: E2eeEpochMember[] = [...active.values()].map((m, idx) => ({
-      agreementPublicKey: m.agreementPublicKey,
-      algorithm: 'ed25519-x25519' as const,
-      deviceId: m.deviceId,
-      leafIndex: idx,
-      role: m.role,
-      signingPublicKey: m.signingPublicKey,
-    }));
-    byId.set(ep.epochId, members);
-  }
-  return byId;
-}
-
-export function verifyKeyEpochGraph(
+export async function verifyKeyEpochGraph(
   records: readonly KeyEpochRecord[],
   options?: Readonly<{
     docId: string;
@@ -841,71 +1359,264 @@ export function verifyKeyEpochGraph(
   }>
 ): Promise<VerifyKeyEpochGraphResult> {
   if (records.length === 0) {
-    return Promise.resolve(
-      Object.freeze({
-        message: 'Empty key epoch graph.',
-        ok: false as const,
-        reason: 'invalid' as const,
-      })
-    );
+    return Object.freeze({
+      message: 'Empty key epoch graph.',
+      ok: false as const,
+      reason: 'invalid' as const,
+    });
   }
+
+  const invalid = (
+    message: string,
+    failedEpochId?: KeyEpochId
+  ): VerifyKeyEpochGraphResult =>
+    Object.freeze({
+      ...(failedEpochId !== undefined ? { failedEpochId } : {}),
+      message,
+      ok: false as const,
+      reason: 'invalid' as const,
+    });
+
   const byId = new Map<KeyEpochId, KeyEpochRecord>();
+  const expectedSpaceId = options?.spaceId ?? records[0]?.spaceId;
+  const expectedDocId = options?.docId ?? records[0]?.docId;
+
   for (const ep of records) {
     if (
-      options &&
-      (ep.docId !== options.docId || ep.spaceId !== options.spaceId)
+      !ep ||
+      typeof ep.epochId !== 'string' ||
+      ep.epochId.length === 0 ||
+      typeof ep.sig !== 'string' ||
+      ep.sig.length === 0 ||
+      ep.version !== 2 ||
+      !ep.tree ||
+      typeof ep.tree !== 'object' ||
+      !Array.isArray(ep.parentEpochIds) ||
+      !Array.isArray(ep.ops)
     ) {
-      return Promise.resolve(
-        Object.freeze({
-          failedEpochId: ep.epochId,
-          message: `Epoch ${ep.epochId} does not match expected space/doc.`,
-          ok: false as const,
-          reason: 'invalid' as const,
-        })
+      return invalid('Malformed key epoch record.', ep?.epochId);
+    }
+    if (ep.docId !== expectedDocId || ep.spaceId !== expectedSpaceId) {
+      return invalid(
+        `Epoch ${ep.epochId} does not match expected space/doc.`,
+        ep.epochId
       );
+    }
+    if (byId.has(ep.epochId)) {
+      return invalid(`Duplicate epochId "${ep.epochId}" in graph.`, ep.epochId);
     }
     byId.set(ep.epochId, ep);
   }
-  if (options && !byId.has(options.trustedGenesisEpochId)) {
-    return Promise.resolve(
-      Object.freeze({
-        message: `Missing trusted genesis epoch ${options.trustedGenesisEpochId}.`,
-        ok: false as const,
-        reason: 'invalid' as const,
-      })
+
+  const genesisCandidates = [...byId.values()].filter(
+    (ep) => ep.parentEpochIds.length === 0
+  );
+  if (genesisCandidates.length !== 1 || genesisCandidates[0].depth !== 0) {
+    return invalid(
+      'Key epoch graph must have exactly one depth-0 genesis epoch.',
+      genesisCandidates[0]?.epochId
     );
   }
-  const sorted = [...byId.values()].sort((a, b) => a.depth - b.depth);
-  const membersByEpochId = materializeMembersForGraph(sorted);
+  const genesis = genesisCandidates[0];
+  if (
+    options?.trustedGenesisEpochId !== undefined &&
+    genesis.epochId !== options.trustedGenesisEpochId
+  ) {
+    return invalid(
+      `Missing or untrusted genesis epoch "${options.trustedGenesisEpochId}".`,
+      genesis.epochId
+    );
+  }
+
+  const sorted = [...byId.values()].sort((a, b) =>
+    a.depth !== b.depth
+      ? a.depth - b.depth
+      : compareEpochIds(a.epochId, b.epochId)
+  );
+
+  for (const ep of sorted) {
+    if (ep.epochId === genesis.epochId) continue;
+    const seenParents = new Set<string>();
+    let maxParentDepth = -1;
+    for (const pid of ep.parentEpochIds) {
+      if (seenParents.has(pid)) {
+        return invalid(
+          `Duplicate parent epoch "${pid}" on "${ep.epochId}".`,
+          ep.epochId
+        );
+      }
+      seenParents.add(pid);
+      const parent = byId.get(pid);
+      if (!parent) {
+        return invalid(
+          `Epoch "${ep.epochId}" references missing parent "${pid}".`,
+          ep.epochId
+        );
+      }
+      if (parent.depth >= ep.depth) {
+        return invalid(
+          `Epoch "${ep.epochId}" depth ${ep.depth} must exceed parent "${pid}" depth ${parent.depth}.`,
+          ep.epochId
+        );
+      }
+      if (parent.depth > maxParentDepth) maxParentDepth = parent.depth;
+    }
+    if (ep.depth !== maxParentDepth + 1) {
+      return invalid(
+        `Epoch "${ep.epochId}" has invalid depth ${ep.depth}; expected ${maxParentDepth + 1}.`,
+        ep.epochId
+      );
+    }
+  }
+
+  const ratchetById = new Map<KeyEpochId, RatchetEpochLike>();
+  for (const ep of sorted) {
+    ratchetById.set(ep.epochId, toRatchetEpochLike(ep));
+  }
+
+  const hashCache = new Map<string, string>();
+  const treesByEpochId = new Map<KeyEpochId, ReconstructedRatchetTree>();
+  const membersByEpochId = new Map<KeyEpochId, readonly E2eeEpochMember[]>();
+
+  for (const ep of sorted) {
+    const ratchetEp = ratchetById.get(ep.epochId);
+    if (!ratchetEp) {
+      return invalid(`Missing epoch "${ep.epochId}".`, ep.epochId);
+    }
+    let epResolution: CausalAuthorityResolution;
+    try {
+      epResolution = await resolveCausalAuthorityDag({
+        epochsById: ratchetById,
+        tipEpochIds: [ep.epochId],
+        trustedGenesisEpochId: genesis.epochId,
+      });
+    } catch (error) {
+      return invalid(
+        error instanceof Error
+          ? error.message
+          : 'Causal authority DAG resolution failed.',
+        ep.epochId
+      );
+    }
+
+    if (epResolution.excludedEpochIds.has(ep.epochId)) {
+      return invalid(
+        `Epoch "${ep.epochId}" signer "${ep.signerDeviceId}" is not authorized.`,
+        ep.epochId
+      );
+    }
+
+    const parentTrees: ReconstructedRatchetTree[] = [];
+    for (const pid of ep.parentEpochIds) {
+      const parentTree = treesByEpochId.get(pid);
+      if (!parentTree) {
+        return invalid(
+          `Missing verified parent tree "${pid}" for "${ep.epochId}".`,
+          ep.epochId
+        );
+      }
+      parentTrees.push(parentTree);
+    }
+
+    const revokedOrExcludedDeviceIds = computeRevokedOrExcludedDeviceIds(
+      ep.revokedDeviceIds,
+      epResolution,
+      ratchetById
+    );
+    let treeResult: Awaited<ReturnType<typeof verifyAndApplyRatchetTreeUpdate>>;
+    try {
+      treeResult = await verifyAndApplyRatchetTreeUpdate({
+        epoch: ratchetEp,
+        hashCache,
+        members: epResolution.members,
+        parentTrees,
+        requireSignature: true,
+        revokedOrExcludedDeviceIds,
+      });
+    } catch (error) {
+      return invalid(
+        error instanceof Error
+          ? error.message
+          : 'Ratchet tree verification failed.',
+        ep.epochId
+      );
+    }
+
+    if (!treeResult.ok) {
+      return invalid(treeResult.message, ep.epochId);
+    }
+    treesByEpochId.set(ep.epochId, treeResult.tree);
+    membersByEpochId.set(
+      ep.epochId,
+      Object.freeze(epResolution.members.map(toE2eeEpochMember))
+    );
+  }
+
   const parentSet = new Set<KeyEpochId>();
   for (const ep of sorted) {
     for (const p of ep.parentEpochIds) parentSet.add(p);
   }
   const heads = sorted.filter((ep) => !parentSet.has(ep.epochId));
-  const latestEpoch = heads.at(-1) ?? sorted.at(-1);
-  if (!latestEpoch) {
-    return Promise.resolve(
-      Object.freeze({
-        message: 'Empty key epoch graph.',
-        ok: false as const,
-        reason: 'invalid' as const,
-      })
+  if (heads.length === 0) {
+    return invalid('Key epoch graph contains no valid heads.');
+  }
+
+  let fullResolution: CausalAuthorityResolution;
+  try {
+    fullResolution = await resolveCausalAuthorityDag({
+      epochsById: ratchetById,
+      tipEpochIds: heads.map((h) => h.epochId),
+      trustedGenesisEpochId: genesis.epochId,
+    });
+  } catch (error) {
+    return invalid(
+      error instanceof Error
+        ? error.message
+        : 'Causal authority DAG resolution failed.'
     );
   }
-  return Promise.resolve(
-    Object.freeze({
-      conflictResolutions: [],
-      convergedMembers: membersByEpochId.get(latestEpoch.epochId) ?? [],
-      epochs: sorted,
-      excludedEpochIds: new Set<KeyEpochId>(),
-      hasConcurrentHeads: heads.length > 1,
-      heads,
-      latestEpoch,
-      membersByEpochId,
-      ok: true as const,
-      safeWriteHead: heads.length === 1 ? latestEpoch : null,
-    })
+
+  const activeHeads = heads.filter(
+    (h) => !fullResolution.excludedEpochIds.has(h.epochId)
   );
+  const effectiveHeads = activeHeads.length > 0 ? activeHeads : heads;
+  const latestEpoch = effectiveHeads.at(-1) ?? sorted.at(-1);
+  if (!latestEpoch) {
+    return invalid('Empty key epoch graph.');
+  }
+
+  const conflictResolutions: readonly EpochConflictResolution[] = Object.freeze(
+    fullResolution.conflictResolutions.map((c) =>
+      Object.freeze({
+        deviceId: c.deviceId,
+        kind: c.kind,
+        winningEpochId: c.winningEpochId,
+      })
+    )
+  );
+
+  const verifiedGraph: VerifiedKeyEpochGraph = Object.freeze({
+    conflictResolutions,
+    convergedMembers: Object.freeze(
+      fullResolution.members.map(toE2eeEpochMember)
+    ),
+    epochs: Object.freeze(sorted),
+    excludedEpochIds: fullResolution.excludedEpochIds,
+    hasConcurrentHeads: effectiveHeads.length > 1,
+    heads: Object.freeze(effectiveHeads),
+    latestEpoch,
+    membersByEpochId,
+    ok: true as const,
+    safeWriteHead: effectiveHeads.length === 1 ? latestEpoch : null,
+  });
+
+  VERIFIED_GRAPH_INTERNALS.set(verifiedGraph, {
+    genesisEpochId: genesis.epochId,
+    ratchetById,
+    treesByEpochId,
+  });
+
+  return verifiedGraph;
 }
 
 export async function unwrapEpochKey(
@@ -919,30 +1630,157 @@ export async function unwrapEpochKey(
   | Readonly<{ epochKey: CryptoKey; ok: true; role: E2eeMemberRole }>
   | Readonly<{ ok: false; reason: 'invalid-ciphertext' | 'key-unavailable' }>
 > {
-  const membersMap =
-    options.verifiedGraph?.membersByEpochId ??
-    materializeMembersForGraph(options.epochs ?? [epochRecord]);
-  const members = membersMap.get(epochRecord.epochId) ?? [];
+  if (
+    !identity ||
+    typeof identity.deviceId !== 'string' ||
+    !identity.agreementKeyPair?.privateKey
+  ) {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'key-unavailable' as const,
+    });
+  }
+
+  let { verifiedGraph } = options;
+  let internals = verifiedGraph
+    ? VERIFIED_GRAPH_INTERNALS.get(verifiedGraph)
+    : undefined;
+
+  if (!verifiedGraph || !internals) {
+    const baseEpochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
+    const sourceEpochs = baseEpochs.some(
+      (e) => e.epochId === epochRecord.epochId
+    )
+      ? baseEpochs
+      : [...baseEpochs, epochRecord];
+    const verified = await verifyKeyEpochGraph(sourceEpochs);
+    if (!verified.ok) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'key-unavailable' as const,
+      });
+    }
+    verifiedGraph = verified;
+    internals = VERIFIED_GRAPH_INTERNALS.get(verified);
+  }
+
+  if (!internals) {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'key-unavailable' as const,
+    });
+  }
+
+  const members = verifiedGraph.membersByEpochId.get(epochRecord.epochId) ?? [];
   const member = members.find((m) => m.deviceId === identity.deviceId);
-  if (!member) {
+  const tree = internals.treesByEpochId.get(epochRecord.epochId);
+  const ratchetEpoch = internals.ratchetById.get(epochRecord.epochId);
+  if (!member || !tree || !ratchetEpoch) {
     return Object.freeze({
       ok: false as const,
       reason: 'key-unavailable' as const,
     });
   }
-  const raw = EPOCH_KEY_CACHE.get(epochRecord.epochId);
-  if (!raw) {
+
+  try {
+    const epochKey = await unwrapRatchetEpochKey({
+      agreementPrivateKey: identity.agreementKeyPair.privateKey,
+      deviceId: identity.deviceId,
+      epoch: ratchetEpoch,
+      epochsById: internals.ratchetById,
+      tree,
+      treesByEpochId: internals.treesByEpochId,
+    });
+    return Object.freeze({
+      epochKey,
+      ok: true as const,
+      role: member.role,
+    });
+  } catch {
     return Object.freeze({
       ok: false as const,
-      reason: 'key-unavailable' as const,
+      reason: 'invalid-ciphertext' as const,
     });
   }
-  const epochKey = await importEpochKey(raw);
-  return Object.freeze({
-    epochKey,
-    ok: true as const,
-    role: member.role,
-  });
+}
+
+function buildEnvelopeAad(params: {
+  readonly dekId?: string;
+  readonly docId: string;
+  readonly epochId: KeyEpochId;
+  readonly kind: EnvelopeKind;
+  readonly retentionBucket?: string;
+  readonly spaceId: string;
+  readonly version: 1 | 2;
+  readonly writerDeviceId: string;
+}): Uint8Array<ArrayBuffer> {
+  if (params.version === 2) {
+    return encodeInjectiveFields([
+      DOMAIN_ENVELOPE_AAD_V2,
+      params.spaceId,
+      params.docId,
+      params.epochId,
+      params.kind,
+      params.writerDeviceId,
+      params.retentionBucket ?? '',
+      params.dekId ?? '',
+    ]);
+  }
+  return encodeInjectiveFields([
+    DOMAIN_ENVELOPE_AAD_V1,
+    params.spaceId,
+    params.docId,
+    params.epochId,
+    params.kind,
+    params.writerDeviceId,
+  ]);
+}
+
+function buildEnvelopeSigData(params: {
+  readonly ciphertext: string;
+  readonly dekId?: string;
+  readonly docId: string;
+  readonly epochId: KeyEpochId;
+  readonly iv: string;
+  readonly kind: EnvelopeKind;
+  readonly retentionBucket?: string;
+  readonly salt: string;
+  readonly spaceId: string;
+  readonly version: 1 | 2;
+  readonly writerDeviceId: string;
+}): Uint8Array<ArrayBuffer> {
+  return encodeInjectiveFields([
+    DOMAIN_ENVELOPE_SIG,
+    String(params.version),
+    params.spaceId,
+    params.docId,
+    params.epochId,
+    params.kind,
+    params.writerDeviceId,
+    params.retentionBucket ?? '',
+    params.dekId ?? '',
+    params.salt,
+    params.iv,
+    params.ciphertext,
+  ]);
+}
+
+async function resolveEnvelopeAesKey(
+  key: CryptoKey,
+  info: Uint8Array<ArrayBuffer>,
+  salt: Uint8Array<ArrayBuffer>,
+  usage: 'decrypt' | 'encrypt'
+): Promise<CryptoKey> {
+  if (key.algorithm.name === 'HKDF') {
+    return getSubtle().deriveKey(
+      { hash: 'SHA-256', info, name: 'HKDF', salt },
+      key,
+      { length: 256, name: 'AES-GCM' },
+      false,
+      [usage]
+    );
+  }
+  return key;
 }
 
 export async function encryptEnvelope(
@@ -966,22 +1804,48 @@ export async function encryptEnvelope(
   const salt = new Uint8Array(new ArrayBuffer(16));
   globalThis.crypto.getRandomValues(iv);
   globalThis.crypto.getRandomValues(salt);
-  const aad = toBytes(
-    UTF8_ENCODER.encode(
-      `${options.spaceId}:${options.docId}:${options.epochRecord.epochId}:${options.kind}:${options.identity.deviceId}`
-    )
-  );
-  const cipherKey = options.dek?.dekKey ?? options.epochKey;
+  if (isAllZero(salt)) salt[0] = 1;
+
+  const version = options.dek ? 2 : 1;
+  const aad = buildEnvelopeAad({
+    dekId: options.dek?.dekId,
+    docId: options.docId,
+    epochId: options.epochRecord.epochId,
+    kind: options.kind,
+    retentionBucket: options.dek?.retentionBucket,
+    spaceId: options.spaceId,
+    version,
+    writerDeviceId: options.identity.deviceId,
+  });
+
+  const baseKey = options.dek?.dekKey ?? options.epochKey;
+  const aesKey = await resolveEnvelopeAesKey(baseKey, aad, salt, 'encrypt');
   const cipher = await getSubtle().encrypt(
     { additionalData: aad, iv, name: 'AES-GCM' },
-    cipherKey,
+    aesKey,
     toBytes(options.plaintext)
   );
   const ciphertext = toBase64Url(new Uint8Array(cipher));
+  const ivB64 = toBase64Url(iv);
+  const saltB64 = toBase64Url(salt);
+
   const sig = await signEd25519(
     options.identity.signingKeyPair.privateKey,
-    toBytes(UTF8_ENCODER.encode(`${options.epochRecord.epochId}:${ciphertext}`))
+    buildEnvelopeSigData({
+      ciphertext,
+      dekId: options.dek?.dekId,
+      docId: options.docId,
+      epochId: options.epochRecord.epochId,
+      iv: ivB64,
+      kind: options.kind,
+      retentionBucket: options.dek?.retentionBucket,
+      salt: saltB64,
+      spaceId: options.spaceId,
+      version,
+      writerDeviceId: options.identity.deviceId,
+    })
   );
+
   if (options.dek) {
     return Object.freeze({
       algorithm: 'aes-256-gcm+hkdf+ed25519' as const,
@@ -989,10 +1853,10 @@ export async function encryptEnvelope(
       dekId: options.dek.dekId,
       docId: options.docId,
       epochId: options.epochRecord.epochId,
-      iv: toBase64Url(iv),
+      iv: ivB64,
       kind: options.kind,
       retentionBucket: options.dek.retentionBucket,
-      salt: toBase64Url(salt),
+      salt: saltB64,
       sig,
       spaceId: options.spaceId,
       version: 2 as const,
@@ -1004,9 +1868,9 @@ export async function encryptEnvelope(
     ciphertext,
     docId: options.docId,
     epochId: options.epochRecord.epochId,
-    iv: toBase64Url(iv),
+    iv: ivB64,
     kind: options.kind,
-    salt: toBase64Url(salt),
+    salt: saltB64,
     sig,
     spaceId: options.spaceId,
     version: 1 as const,
@@ -1053,18 +1917,49 @@ export async function decryptEnvelope(
       reason: 'unauthorized' as const,
     });
   }
-  const epochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
-  const epoch = epochs.find((e) => e.epochId === envelope.epochId);
+  if (envelope.version !== 1 && envelope.version !== 2) {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'unsupported-version' as const,
+    });
+  }
+
+  let { verifiedGraph } = options;
+  if (!verifiedGraph || !VERIFIED_GRAPH_INTERNALS.has(verifiedGraph)) {
+    const sourceEpochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
+    if (sourceEpochs.length === 0) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'key-pending' as const,
+      });
+    }
+    const verified = await verifyKeyEpochGraph(sourceEpochs);
+    if (!verified.ok) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'unauthorized' as const,
+      });
+    }
+    verifiedGraph = verified;
+  }
+
+  const epoch = verifiedGraph.epochs.find(
+    (e) => e.epochId === envelope.epochId
+  );
   if (!epoch) {
     return Object.freeze({
       ok: false as const,
       reason: 'key-pending' as const,
     });
   }
-  const membersMap =
-    options.verifiedGraph?.membersByEpochId ??
-    materializeMembersForGraph(epochs);
-  const members = membersMap.get(epoch.epochId) ?? [];
+  if (verifiedGraph.excludedEpochIds.has(epoch.epochId)) {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'unauthorized' as const,
+    });
+  }
+
+  const members = verifiedGraph.membersByEpochId.get(epoch.epochId) ?? [];
   const writer = members.find((m) => m.deviceId === envelope.writerDeviceId);
   if (!writer || writer.role === 'read') {
     return Object.freeze({
@@ -1072,10 +1967,47 @@ export async function decryptEnvelope(
       reason: 'unauthorized' as const,
     });
   }
+
+  let iv: Uint8Array<ArrayBuffer>;
+  let salt: Uint8Array<ArrayBuffer>;
+  let rawCiphertext: Uint8Array<ArrayBuffer>;
+  try {
+    iv = fromBase64Url(envelope.iv);
+    salt = fromBase64Url(envelope.salt);
+    rawCiphertext = fromBase64Url(envelope.ciphertext);
+  } catch {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'invalid-ciphertext' as const,
+    });
+  }
+  if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
+    return Object.freeze({
+      ok: false as const,
+      reason: 'invalid-ciphertext' as const,
+    });
+  }
+
+  const dekId = envelope.version === 2 ? envelope.dekId : undefined;
+  const retentionBucket =
+    envelope.version === 2 ? envelope.retentionBucket : undefined;
+
   const sigValid = await verifyEd25519(
     writer.signingPublicKey,
     envelope.sig,
-    toBytes(UTF8_ENCODER.encode(`${envelope.epochId}:${envelope.ciphertext}`))
+    buildEnvelopeSigData({
+      ciphertext: envelope.ciphertext,
+      dekId,
+      docId: envelope.docId,
+      epochId: envelope.epochId,
+      iv: envelope.iv,
+      kind: envelope.kind,
+      retentionBucket,
+      salt: envelope.salt,
+      spaceId: envelope.spaceId,
+      version: envelope.version,
+      writerDeviceId: envelope.writerDeviceId,
+    })
   );
   if (!sigValid) {
     return Object.freeze({
@@ -1083,9 +2015,9 @@ export async function decryptEnvelope(
       reason: 'invalid-signature' as const,
     });
   }
+
   const unwrapped = await unwrapEpochKey(epoch, options.identity, {
-    epochs,
-    verifiedGraph: options.verifiedGraph,
+    verifiedGraph,
   });
   if (!unwrapped.ok) {
     return Object.freeze({
@@ -1093,32 +2025,72 @@ export async function decryptEnvelope(
       reason: unwrapped.reason,
     });
   }
-  const aad = toBytes(
-    UTF8_ENCODER.encode(
-      `${envelope.spaceId}:${envelope.docId}:${envelope.epochId}:${envelope.kind}:${envelope.writerDeviceId}`
-    )
-  );
+
+  let baseKey: CryptoKey;
+  if (envelope.version === 2) {
+    if (!options.resolveDek) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'unauthorized' as const,
+      });
+    }
+    const resolvedDek = await options.resolveDek(
+      envelope.epochId,
+      envelope.retentionBucket,
+      envelope.dekId
+    );
+    if (!resolvedDek) {
+      return Object.freeze({
+        ok: false as const,
+        reason: 'crypto-shredded' as const,
+      });
+    }
+    baseKey = resolvedDek;
+  } else {
+    baseKey = unwrapped.epochKey;
+  }
+
+  const aad = buildEnvelopeAad({
+    dekId,
+    docId: envelope.docId,
+    epochId: envelope.epochId,
+    kind: envelope.kind,
+    retentionBucket,
+    spaceId: envelope.spaceId,
+    version: envelope.version,
+    writerDeviceId: envelope.writerDeviceId,
+  });
+
   try {
+    const aesKey = await resolveEnvelopeAesKey(baseKey, aad, salt, 'decrypt');
     const plain = await getSubtle().decrypt(
       {
         additionalData: aad,
-        iv: fromBase64Url(envelope.iv),
+        iv,
         name: 'AES-GCM',
       },
-      unwrapped.epochKey,
-      fromBase64Url(envelope.ciphertext)
+      aesKey,
+      rawCiphertext
     );
-    const heads = options.verifiedGraph?.heads ?? [epoch];
+    const epochLag = Math.max(0, verifiedGraph.latestEpoch.depth - epoch.depth);
+    const writerAuthorizedAtHead = verifiedGraph.convergedMembers.some(
+      (m) => m.deviceId === writer.deviceId && m.role !== 'read'
+    );
+    const status: EnvelopeLagStatus =
+      !writerAuthorizedAtHead && epoch.revokedCutoff
+        ? 'revoked-cutoff'
+        : verifiedGraph.hasConcurrentHeads
+          ? 'concurrent-branch'
+          : epochLag > 0
+            ? 'lagging'
+            : 'current';
     const audit: EnvelopeAuditMetadata = {
       epochDepth: epoch.depth,
       epochId: epoch.epochId,
-      epochLag: Math.max(
-        0,
-        (options.verifiedGraph?.latestEpoch.depth ?? epoch.depth) - epoch.depth
-      ),
-      headEpochIds: heads.map((h) => h.epochId),
-      status: 'current',
-      writerAuthorizedAtHead: true,
+      epochLag,
+      headEpochIds: verifiedGraph.heads.map((h) => h.epochId),
+      status,
+      writerAuthorizedAtHead,
       writerDeviceId: envelope.writerDeviceId,
     };
     return Object.freeze({
@@ -1240,114 +2212,459 @@ export function loopbackBlindRelayTransport(
   return Object.freeze(transport);
 }
 
+interface StoredOplogFrame {
+  readonly doc: DocumentValue;
+  readonly frontiers: Frontiers;
+  readonly kind: 'snapshot' | 'update';
+  readonly peer: PeerId;
+  readonly seq: number;
+  readonly versionVector: VersionVector;
+}
+
+function isEncryptedEnvelopeLike(value: unknown): value is EncryptedEnvelope {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    rec.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
+    typeof rec.ciphertext === 'string' &&
+    typeof rec.docId === 'string' &&
+    typeof rec.epochId === 'string' &&
+    typeof rec.iv === 'string' &&
+    typeof rec.sig === 'string' &&
+    typeof rec.spaceId === 'string'
+  );
+}
+
+function isDocumentValueLike(value: unknown): value is DocumentValue {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Array.isArray((value as { children?: unknown }).children)
+  );
+}
+
+function isStoredOplogFrame(value: unknown): value is StoredOplogFrame {
+  if (typeof value !== 'object' || value === null) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    (rec.kind === 'snapshot' || rec.kind === 'update') &&
+    isDocumentValueLike(rec.doc)
+  );
+}
+
+function mergeVersionVectors(
+  target: Record<string, number>,
+  incoming?: VersionVector
+): void {
+  if (!incoming) return;
+  for (const [peerKey, seq] of Object.entries(incoming)) {
+    if (typeof seq === 'number' && Number.isFinite(seq)) {
+      const prev = target[peerKey] ?? 0;
+      if (seq > prev) target[peerKey] = seq;
+    }
+  }
+}
+
 export function createLocalOplog(options: CreateLocalOplogOptions): LocalOplog {
-  let currentDoc: DocumentValue = options.initialValue ?? {
-    children: [{ children: [{ text: '' }], type: 'p' }],
-  };
-  let counter = 0;
+  const storage = options.storage ?? memoryStorageAdapter();
+  const ns = options.namespace ?? 'oplog';
+  const { docId } = options;
   const peer = options.peerId ?? 'local';
+  let currentDoc: DocumentValue = options.initialValue ??
+    options.editor?.read.value() ?? {
+      children: [{ children: [{ text: '' }], type: 'p' }],
+    };
+  let counter = 0;
+  let destroyed = false;
   const vv: Record<string, number> = {};
+  const epochs: KeyEpochRecord[] = options.e2ee
+    ? [...options.e2ee.initialEpochs]
+    : [];
+
+  const snapshotKey: StorageKey = [ns, docId, 'snapshot'];
+  const opsPrefix: StorageKey = [ns, docId, 'ops'];
+
+  const buildFrontiers = (): Frontiers =>
+    Object.entries(vv)
+      .filter(([, seq]) => seq > 0)
+      .map(([p, seq]) => ({ counter: seq, peer: p }));
+
+  const encodeFrameBytes = async (
+    kind: 'snapshot' | 'update'
+  ): Promise<Uint8Array> => {
+    const frame: StoredOplogFrame = {
+      doc: currentDoc,
+      frontiers: buildFrontiers(),
+      kind,
+      peer,
+      seq: counter,
+      versionVector: { ...vv },
+    };
+    const plainBytes = UTF8_ENCODER.encode(JSON.stringify(frame));
+    if (!options.e2ee || epochs.length === 0) {
+      return plainBytes;
+    }
+    const verified = await verifyKeyEpochGraph(epochs, {
+      docId,
+      spaceId: options.e2ee.spaceId,
+      trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+    });
+    const fallbackEpoch = epochs.at(-1);
+    const targetEpoch = verified.ok ? verified.latestEpoch : fallbackEpoch;
+    if (!targetEpoch) {
+      return plainBytes;
+    }
+    const unwrapped = await unwrapEpochKey(targetEpoch, options.e2ee.identity, {
+      epochs,
+      ...(verified.ok ? { verifiedGraph: verified } : {}),
+    });
+    if (!unwrapped.ok) {
+      return plainBytes;
+    }
+    const envelope = await encryptEnvelope({
+      docId,
+      epochKey: unwrapped.epochKey,
+      epochRecord: targetEpoch,
+      identity: options.e2ee.identity,
+      kind: kind === 'snapshot' ? 'snap' : 'inc',
+      plaintext: plainBytes,
+      spaceId: options.e2ee.spaceId,
+    });
+    return UTF8_ENCODER.encode(JSON.stringify(envelope));
+  };
+
+  const decodePayloadBytes = async (
+    payload: Uint8Array
+  ): Promise<
+    | Readonly<{ doc: DocumentValue; ok: true; versionVector?: VersionVector }>
+    | Readonly<{ message: string; ok: false }>
+  > => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(UTF8_DECODER.decode(payload));
+    } catch {
+      return { message: 'Malformed oplog payload encoding.', ok: false };
+    }
+
+    if (isEncryptedEnvelopeLike(parsed)) {
+      if (!options.e2ee) {
+        return {
+          message: 'Received encrypted oplog envelope without E2EE config.',
+          ok: false,
+        };
+      }
+      const verified = await verifyKeyEpochGraph(epochs, {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      });
+      const decrypted = await decryptEnvelope({
+        envelope: parsed,
+        epochs,
+        expectedDocId: docId,
+        expectedSpaceId: options.e2ee.spaceId,
+        identity: options.e2ee.identity,
+        ...(verified.ok ? { verifiedGraph: verified } : {}),
+      });
+      if (!decrypted.ok) {
+        return {
+          message: `Failed to decrypt oplog envelope: ${decrypted.reason}`,
+          ok: false,
+        };
+      }
+      return decodePayloadBytes(decrypted.plaintext);
+    }
+
+    if (isStoredOplogFrame(parsed)) {
+      return {
+        doc: parsed.doc,
+        ok: true,
+        versionVector: parsed.versionVector,
+      };
+    }
+
+    if (isDocumentValueLike(parsed)) {
+      return { doc: parsed, ok: true };
+    }
+
+    return { message: 'Unsupported oplog payload structure.', ok: false };
+  };
+
+  const unsubscribeEditor = options.editor
+    ? options.editor.subscribe(() => {
+        if (destroyed || !options.editor) return;
+        currentDoc = options.editor.read.value();
+        counter += 1;
+        vv[peer] = counter;
+      })
+    : null;
 
   return {
-    compact: (compactOptions) =>
-      Promise.resolve({
-        frontiers: counter > 0 ? [{ counter, peer }] : [],
-        removedKeys: [],
+    compact: async (compactOptions) => {
+      const snapBytes = await encodeFrameBytes('snapshot');
+      await storage.save(snapshotKey, snapBytes);
+      const existingOps = await storage.loadRange(opsPrefix);
+      const removedKeys: StorageKey[] = [];
+      for (const chunk of existingOps) {
+        await storage.remove(chunk.key);
+        removedKeys.push(chunk.key);
+      }
+      return {
+        frontiers: buildFrontiers(),
+        removedKeys,
         shallow: compactOptions?.shallow ?? false,
-        snapshotKey: ['oplog', options.docId, 'snapshot'],
-      }),
-    destroy: () => {},
+        snapshotKey,
+      };
+    },
+    destroy: () => {
+      destroyed = true;
+      unsubscribeEditor?.();
+    },
     document: () => currentDoc,
-    export: () =>
-      Promise.resolve(UTF8_ENCODER.encode(JSON.stringify(currentDoc))),
-    flush: () => Promise.resolve(),
-    frontiers: () => (counter > 0 ? [{ counter, peer }] : []),
-    importBatch: (payloads) => {
-      let appliedCount = 0;
-      for (const payload of payloads) {
+    export: async (mode) => {
+      if (options.editor) {
+        currentDoc = options.editor.read.value();
+      }
+      const kind =
+        mode.mode === 'snapshot' || mode.mode === 'shallow-snapshot'
+          ? 'snapshot'
+          : 'update';
+      return encodeFrameBytes(kind);
+    },
+    flush: async () => {
+      if (destroyed) return;
+      if (options.editor) {
+        currentDoc = options.editor.read.value();
+      }
+      counter += 1;
+      vv[peer] = counter;
+      const bytes = await encodeFrameBytes('update');
+      await storage.save([...opsPrefix, `${peer}:${counter}`], bytes);
+      if (options.e2ee?.relay) {
         try {
-          const parsed = JSON.parse(
-            UTF8_DECODER.decode(payload)
-          ) as DocumentValue;
-          if (parsed && Array.isArray(parsed.children)) {
-            currentDoc = parsed;
-            counter += 1;
-            vv[peer] = counter;
-            appliedCount += 1;
+          const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
+          if (isEncryptedEnvelopeLike(parsed)) {
+            await options.e2ee.relay.publishEnvelope(parsed);
           }
         } catch {
-          // Ignore non-JSON payloads in compat stub.
+          // Relay publish skipped when payload is unencrypted.
         }
       }
-      return Promise.resolve({
+    },
+    frontiers: () => buildFrontiers(),
+    importBatch: async (payloads) => {
+      let appliedCount = 0;
+      let firstError: string | null = null;
+      for (const payload of payloads) {
+        const decoded = await decodePayloadBytes(payload);
+        if (!decoded.ok) {
+          firstError ??= decoded.message;
+          continue;
+        }
+        currentDoc = decoded.doc;
+        counter += 1;
+        vv[peer] = Math.max(vv[peer] ?? 0, counter);
+        mergeVersionVectors(vv, decoded.versionVector);
+        appliedCount += 1;
+        await storage.save(
+          [...opsPrefix, `${peer}:${counter}`],
+          await encodeFrameBytes('update')
+        );
+      }
+      if (appliedCount === 0 && firstError !== null) {
+        return {
+          message: firstError,
+          status: 'invalid' as const,
+        };
+      }
+      return {
         appliedCount,
         document: currentDoc,
-        frontiers: counter > 0 ? [{ counter, peer }] : [],
+        frontiers: buildFrontiers(),
         pendingCount: 0,
         status: appliedCount > 0 ? ('imported' as const) : ('noop' as const),
         versionVector: { ...vv },
-      });
+      };
     },
     versionVector: () => ({ ...vv }),
   };
 }
 
 function createDefaultLocalSyncApi(
-  options?: LocalSyncPluginOptions
+  options?: LocalSyncPluginOptions,
+  editor?: Editor
 ): LocalSyncApi {
-  const listeners = new Set<() => void>();
-  let activeEpochId: KeyEpochId | null =
-    options?.e2ee?.initialEpochs.at(-1)?.epochId ?? null;
-  let statusSnapshot: LocalSyncStatus = Object.freeze({
-    activeEpochId,
-    conflictCount: 0,
-    frontiers: Object.freeze([]),
-    headEpochIds: activeEpochId
-      ? Object.freeze([activeEpochId])
-      : Object.freeze([]),
-    laggingWriterCount: 0,
-    needsEpochMerge: false,
-    pendingDepsCount: 0,
-    phase: 'ready' as const,
-    unreadableCount: 0,
+  const storage = options?.storage ?? memoryStorageAdapter();
+  const docId = options?.docId ?? 'doc';
+  const ns = options?.namespace ?? 'oplog';
+  const oplog = createLocalOplog({
+    compactAfterOps: options?.compactAfterOps,
+    docId,
+    e2ee: options?.e2ee,
+    editor,
+    namespace: ns,
+    peerId: options?.peerId,
+    signaturePolicy: options?.signaturePolicy,
+    storage,
   });
 
+  const listeners = new Set<() => void>();
+  const epochs: KeyEpochRecord[] = options?.e2ee
+    ? [...options.e2ee.initialEpochs]
+    : [];
+  const conflictItems: LocalSyncConflict[] = [];
+  const unreadableItems: UnreadableEnvelope[] = [];
+  const laggingWriterItems: LaggingWriterSummary[] = [];
+
+  let activeEpochId: KeyEpochId | null = epochs.at(-1)?.epochId ?? null;
+  let headEpochIds: readonly KeyEpochId[] = activeEpochId
+    ? Object.freeze([activeEpochId])
+    : Object.freeze([]);
+  let needsEpochMerge = false;
+  let phase: 'hydrating' | 'ready' = 'hydrating';
+
+  const buildStatus = (): LocalSyncStatus =>
+    Object.freeze({
+      activeEpochId,
+      conflictCount: conflictItems.length,
+      frontiers: oplog.frontiers(),
+      headEpochIds,
+      laggingWriterCount: laggingWriterItems.length,
+      needsEpochMerge,
+      pendingDepsCount: 0,
+      phase,
+      unreadableCount: unreadableItems.length,
+    });
+
+  let statusSnapshot: LocalSyncStatus = buildStatus();
+
   const notify = () => {
-    for (const l of [...listeners]) l();
+    statusSnapshot = buildStatus();
+    for (const listener of [...listeners]) {
+      listener();
+    }
   };
 
+  const refreshEpochHeads = async () => {
+    if (epochs.length === 0) return;
+    const verified = await verifyKeyEpochGraph(
+      epochs,
+      options?.e2ee
+        ? {
+            docId,
+            spaceId: options.e2ee.spaceId,
+            trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+          }
+        : undefined
+    );
+    if (verified.ok) {
+      activeEpochId = verified.latestEpoch.epochId;
+      headEpochIds = Object.freeze(verified.heads.map((h) => h.epochId));
+      needsEpochMerge = verified.hasConcurrentHeads;
+    }
+  };
+
+  const readyPromise = (async () => {
+    const [snap, opChunks] = await Promise.all([
+      storage.load([ns, docId, 'snapshot']),
+      storage.loadRange([ns, docId, 'ops']),
+    ]);
+    const payloads: Uint8Array[] = [];
+    if (snap) payloads.push(snap);
+    for (const chunk of opChunks) payloads.push(chunk.data);
+    if (payloads.length > 0) {
+      await oplog.importBatch(payloads);
+    }
+    await refreshEpochHeads();
+    phase = 'ready';
+    notify();
+  })();
+
   return {
-    compact: (compactOptions) =>
-      Promise.resolve({
-        frontiers: statusSnapshot.frontiers,
-        removedKeys: [],
-        shallow: compactOptions?.shallow ?? false,
-        snapshotKey: ['oplog', options?.docId ?? 'doc', 'snapshot'],
-      }),
-    conflicts: () => [],
-    export: () => Promise.resolve(new Uint8Array()),
-    flush: () => Promise.resolve(),
-    frontiers: () => statusSnapshot.frontiers,
-    importBatch: () =>
-      Promise.resolve({
-        document: { children: [{ children: [{ text: '' }], type: 'p' }] },
-        frontiers: statusSnapshot.frontiers,
-        pendingCount: 0,
-        status: 'noop' as const,
-        versionVector: {},
-      }),
-    laggingWriters: () => [],
-    mergeEpochs: () => Promise.resolve(null),
-    resolveConflicts: () => Promise.resolve(),
-    rotateEpoch: (record) => {
-      activeEpochId = record.epochId;
-      statusSnapshot = Object.freeze({
-        ...statusSnapshot,
-        activeEpochId,
-        headEpochIds: Object.freeze([activeEpochId]),
+    compact: async (compactOptions) => {
+      await readyPromise;
+      const result = await oplog.compact(compactOptions);
+      notify();
+      return result;
+    },
+    conflicts: () => [...conflictItems],
+    export: async (mode) => {
+      await readyPromise;
+      return oplog.export(mode);
+    },
+    flush: async () => {
+      await readyPromise;
+      await oplog.flush();
+      notify();
+    },
+    frontiers: () => oplog.frontiers(),
+    importBatch: async (payloads, importOptions) => {
+      await readyPromise;
+      const result = await oplog.importBatch(payloads, importOptions);
+      if (result.status === 'conflict') {
+        conflictItems.push(
+          ...(result.conflicts as readonly LocalSyncConflict[])
+        );
+      }
+      notify();
+      return result;
+    },
+    laggingWriters: () => [...laggingWriterItems],
+    mergeEpochs: async (mergeOptions) => {
+      await readyPromise;
+      if (!options?.e2ee || epochs.length === 0) return null;
+      const verified = await verifyKeyEpochGraph(epochs, {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
       });
+      if (!verified.ok) return null;
+      const parentEpochIds = verified.heads.map((h) => h.epochId);
+      const rotated = await rotateKeyEpoch({
+        addMembers: mergeOptions?.addMembers,
+        adminIdentity: options.e2ee.identity,
+        createdAt: mergeOptions?.createdAt,
+        parentEpochIds,
+        previousEpochs: epochs,
+        revokeDeviceIds: mergeOptions?.revokeDeviceIds,
+        revokedCutoff: mergeOptions?.revokedCutoff,
+        rotateLeafKeys: mergeOptions?.rotateLeafKeys,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+        updateRoles: mergeOptions?.updateRoles,
+      });
+      epochs.push(rotated.epochRecord);
+      await options.e2ee.relay?.publishEpoch(rotated.epochRecord);
+      await refreshEpochHeads();
+      notify();
+      return rotated.epochRecord;
+    },
+    resolveConflicts: (resolutions) => {
+      const resolvedKeys = new Set(Object.keys(resolutions));
+      for (let i = conflictItems.length - 1; i >= 0; i -= 1) {
+        const item = conflictItems[i];
+        const id =
+          typeof item === 'object' &&
+          item !== null &&
+          'id' in item &&
+          typeof (item as { id?: unknown }).id === 'string'
+            ? (item as { id: string }).id
+            : String(i);
+        if (resolvedKeys.size === 0 || resolvedKeys.has(id)) {
+          conflictItems.splice(i, 1);
+        }
+      }
       notify();
       return Promise.resolve();
+    },
+    rotateEpoch: async (record) => {
+      await readyPromise;
+      if (!epochs.some((e) => e.epochId === record.epochId)) {
+        epochs.push(record);
+      }
+      activeEpochId = record.epochId;
+      await options?.e2ee?.relay?.publishEpoch(record);
+      await refreshEpochHeads();
+      notify();
     },
     status: () => statusSnapshot,
     subscribe: (listener) => {
@@ -1356,22 +2673,29 @@ function createDefaultLocalSyncApi(
         listeners.delete(listener);
       };
     },
-    unreadable: () => [],
-    versionVector: () => ({}),
-    whenReady: () => Promise.resolve(),
+    unreadable: () => [...unreadableItems],
+    versionVector: () => oplog.versionVector(),
+    whenReady: () => readyPromise,
   };
 }
 
 export function localSync(options: LocalSyncPluginOptions) {
   return definePlugin({
-    api: () =>
-      createDefaultLocalSyncApi(options) as unknown as Record<string, unknown>,
+    api: ({ editor }) =>
+      createDefaultLocalSyncApi(options, editor) as unknown as Record<
+        string,
+        unknown
+      >,
     key: 'localSync',
   });
 }
 
 const baseLocalSyncPlugin = definePlugin({
-  api: () => createDefaultLocalSyncApi() as unknown as Record<string, unknown>,
+  api: ({ editor }) =>
+    createDefaultLocalSyncApi(undefined, editor) as unknown as Record<
+      string,
+      unknown
+    >,
   key: 'local-sync',
 });
 

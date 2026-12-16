@@ -731,6 +731,10 @@ export const HistoryPlugin = definePlugin({
 
 export { type HistoryReplayPortApi as History };
 
+export function history(options?: HistoryOptions) {
+  return options ? HistoryPlugin.configure(options) : HistoryPlugin;
+}
+
 export {
   createHistoryCoordinator,
   type HistoryCoordinator,

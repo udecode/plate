@@ -34,6 +34,20 @@ export {
   type WorkspaceWireServerMessage,
 } from './types';
 
+export type WorkspaceTransclusionPeerCoordinator = {
+  readonly close: () => Promise<void> | void;
+  readonly peers?: () => ReadonlyArray<{ state: unknown; tabId: string }>;
+  readonly publish: (topic: string, payload: unknown) => void;
+  readonly setPeerState: (state: unknown) => void;
+  readonly subscribe: (
+    topic: string,
+    listener: (message: { readonly payload: unknown }) => void
+  ) => () => void;
+  readonly subscribePeers: (
+    listener: (peers: ReadonlyArray<{ state: unknown; tabId: string }>) => void
+  ) => () => void;
+};
+
 export interface WorkspacePluginOptions {
   readonly store?: WorkspaceStore;
 }

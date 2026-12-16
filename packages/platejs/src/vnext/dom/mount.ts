@@ -1,4 +1,15 @@
-import type { Descendant, Editor, NodeKey } from '../core';
+import {
+  type Descendant,
+  DOMHostPort,
+  type DOMHostPortApi,
+  type Editor,
+  isDocumentSession,
+  type NodeKey,
+  type Path,
+  type Point,
+  type Selection,
+  setEditorViewState,
+} from '../core';
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { attachInputController } from './input';
 import {
@@ -198,6 +209,174 @@ export function mountEditor(
     options
   );
 
+  let isReadOnlyState = Boolean(options.readOnly);
+  const scrollTarget =
+    options.scrollContainer ?? (adopt ? editable.parentElement : host);
+  const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
+    if (target instanceof HTMLElement) return target;
+    let resolvedPath: Path | null = null;
+    if (Array.isArray(target)) {
+      resolvedPath = target as Path;
+    } else if (target && typeof target === 'object') {
+      resolvedPath = editor.read.nodes.path(target as Descendant, root);
+    }
+    if (!resolvedPath || resolvedPath.length === 0) return null;
+    const blockEl = slotView.getBlockElement(resolvedPath[0]);
+    if (!blockEl) return null;
+    if (resolvedPath.length === 1) return blockEl;
+    const targetNode = editor.read.node(resolvedPath, root);
+    const key = targetNode ? editor.read.key(targetNode, root) : null;
+    if (key !== null) {
+      const keyed = blockEl.querySelector<HTMLElement>(
+        `[data-node-key="${String(key)}"]`
+      );
+      if (keyed) return keyed;
+    }
+    return blockEl;
+  };
+  const findPathForDOMNode = (domNode: unknown): Path | null => {
+    if (!domNode || typeof domNode !== 'object') return null;
+    const el =
+      domNode instanceof HTMLElement
+        ? domNode
+        : (domNode as Node).parentElement;
+    if (!el || !editable.contains(el)) return null;
+    const count = editor.read.blockCount(root);
+    for (let i = 0; i < count; i += 1) {
+      const blockEl = slotView.getBlockElement(i);
+      if (blockEl && (blockEl === el || blockEl.contains(el))) {
+        return [i];
+      }
+    }
+    return null;
+  };
+  const resolvePointToDOM = (
+    point: unknown
+  ): { readonly node: Node; readonly offset: number } | null => {
+    if (
+      !point ||
+      typeof point !== 'object' ||
+      !('path' in point) ||
+      !('offset' in point)
+    ) {
+      return null;
+    }
+    const domPt = toDOMPoint(slotView, point as Point, null, (idx) =>
+      editor.read.blockAt(idx, root)
+    );
+    return domPt ? { node: domPt[0], offset: domPt[1] } : null;
+  };
+  const resolveRangeToDOM = (range: unknown): Range | null => {
+    if (
+      !range ||
+      typeof range !== 'object' ||
+      !('anchor' in range) ||
+      !('focus' in range)
+    ) {
+      return null;
+    }
+    const r = range as { readonly anchor: Point; readonly focus: Point };
+    const start = resolvePointToDOM(r.anchor);
+    const end = resolvePointToDOM(r.focus);
+    if (!start || !end) return null;
+    try {
+      const domRange = doc.createRange();
+      domRange.setStart(start.node, start.offset);
+      domRange.setEnd(end.node, end.offset);
+      return domRange;
+    } catch {
+      return null;
+    }
+  };
+  const domHostPort: DOMHostPortApi = {
+    blur: () => {
+      editable.blur();
+    },
+    editable: () => editable,
+    findEventRange: (event) => {
+      const ev = event as { readonly target?: unknown } | null;
+      const p = findPathForDOMNode(ev?.target);
+      if (!p) return null;
+      const pt: Point = { offset: 0, path: [...p, 0] };
+      return { anchor: pt, focus: pt, kind: 'text' as const };
+    },
+    focus: (focusOpts) => {
+      editable.focus(focusOpts);
+      return (
+        doc.activeElement === editable || editable.contains(doc.activeElement)
+      );
+    },
+    isComposing: () => false,
+    isFocused: () =>
+      doc.activeElement === editable ||
+      Boolean(doc.activeElement && editable.contains(doc.activeElement)),
+    isReadOnly: () => isReadOnlyState,
+    resolveDOMNode: findDOMNodeForTarget,
+    resolveDOMPoint: resolvePointToDOM,
+    resolveDOMRange: resolveRangeToDOM,
+    resolveEventRange: (event) => domHostPort.findEventRange(event),
+    resolveNode: (domNode) => {
+      const p = findPathForDOMNode(domNode);
+      return p ? editor.read.node(p, root) : null;
+    },
+    resolvePoint: (domNode, offset) => {
+      const p = findPathForDOMNode(domNode);
+      return p ? { offset, path: [...p, 0] } : null;
+    },
+    resolveRange: (domRange) => {
+      const r = domRange as Range | null;
+      if (!r) return null;
+      const a = domHostPort.resolvePoint(r.startContainer, r.startOffset);
+      const f = domHostPort.resolvePoint(r.endContainer, r.endOffset);
+      return a && f ? { anchor: a, focus: f, kind: 'text' as const } : null;
+    },
+    resolveRangeRect: (range) => {
+      const domRange =
+        range && typeof (range as Range).getBoundingClientRect === 'function'
+          ? (range as Range)
+          : resolveRangeToDOM(range);
+      return domRange?.getBoundingClientRect?.() ?? null;
+    },
+    resolveWindow: () => doc.defaultView ?? null,
+    reveal: (target) => {
+      const el = findDOMNodeForTarget(target) ?? editable;
+      el.scrollIntoView?.({ block: 'nearest' });
+      return true;
+    },
+    root: () => host,
+    scroll: () => scrollTarget ?? editable,
+    scrollIntoView: (target) => {
+      domHostPort.reveal(target);
+      return () => {};
+    },
+    select: (target) => {
+      if (
+        target === null ||
+        (typeof target === 'object' && target !== null && 'kind' in target)
+      ) {
+        editor.tx((t) => {
+          t.setSelection(target as Selection | null);
+        });
+      }
+    },
+    toDOMNode: findDOMNodeForTarget,
+    toDOMRange: resolveRangeToDOM,
+    toEditorRange: (domRange) => domHostPort.resolveRange(domRange),
+    toNode: (domNode) => domHostPort.resolveNode(domNode),
+    toPath: findPathForDOMNode,
+  };
+  const session = editor.getSession();
+  if (isDocumentSession(session)) {
+    session.replacePort(DOMHostPort, domHostPort);
+  }
+  const onFocus = () => setEditorViewState(editor, { focused: true });
+  const onBlur = () => setEditorViewState(editor, { focused: false });
+  editable.addEventListener('focus', onFocus);
+  editable.addEventListener('blur', onBlur);
+  if (isReadOnlyState) {
+    setEditorViewState(editor, { readOnly: true });
+  }
+
   const unsubViewport = slotView.onViewportChange?.(() => {
     syncForeignSurfaces();
     syncDecorations();
@@ -251,6 +430,11 @@ export function mountEditor(
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
+      editable.removeEventListener('focus', onFocus);
+      editable.removeEventListener('blur', onBlur);
+      if (isDocumentSession(session)) {
+        session.unregisterPort(DOMHostPort, domHostPort);
+      }
       inputController.destroy();
       unsubCommit();
       unsubViewport?.();
@@ -302,8 +486,10 @@ export function mountEditor(
       if (destroyed) return;
       if ('readOnly' in patch) {
         const ro = Boolean(patch.readOnly);
+        isReadOnlyState = ro;
         editable.setAttribute('contenteditable', ro ? 'false' : 'true');
         inputController.updateReadOnly(ro);
+        setEditorViewState(editor, { readOnly: ro });
       }
       if ('className' in patch && !adopt) {
         editable.className = patch.className ?? '';

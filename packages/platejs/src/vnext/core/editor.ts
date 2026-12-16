@@ -5,7 +5,12 @@ import {
   chunkedToArray,
   getDocMainChunks,
 } from './chunk-list';
-import { getNodeAt, getProjectedNodeOrigin, isSafeObjectKey } from './clone';
+import {
+  getNodeAt,
+  getProjectedNodeOrigin,
+  isSafeObjectKey,
+  pathCompare,
+} from './clone';
 import {
   type AnyPlugin,
   type AnyPluginHandle,
@@ -13,6 +18,7 @@ import {
   type ConfiguredPlugin,
   createKit,
   createStateStore,
+  getPluginExtendFns,
   getPluginLineage,
   isConfiguredPlugin,
   type PluginContext,
@@ -24,11 +30,15 @@ import {
   type CapabilityInstance,
   type CapabilitySlot,
   countWork,
+  DOMHostPort,
+  type DOMHostPortApi,
+  HistoryReplayPort,
   HOOK_BEFORE_COMMIT,
   HOOK_INTERCEPT_TX,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
+  HtmlCodecPort,
   type PortToken,
   type SessionHost,
 } from './ports';
@@ -529,17 +539,21 @@ export interface PluginInstanceAccess<
   readonly installed: boolean;
   readonly key: THandle['key'];
   readonly options: ExtractPluginOptions<THandle>;
-  readonly read: ExtractPluginApi<THandle> & {
-    readonly list: (...args: any[]) => readonly any[];
-    readonly reviewOf: (node: any) => {
-      readonly marks: ReadonlyArray<{
-        readonly author: string;
-        readonly kind: string;
-        readonly [key: string]: unknown;
-      }>;
-      readonly [key: string]: unknown;
-    };
-  };
+  readonly read: ExtractPluginApi<THandle> &
+    Omit<
+      {
+        readonly list: (...args: any[]) => readonly any[];
+        readonly reviewOf: (node: any) => {
+          readonly marks: ReadonlyArray<{
+            readonly author: string;
+            readonly kind: string;
+            readonly [key: string]: unknown;
+          }>;
+          readonly [key: string]: unknown;
+        };
+      },
+      keyof ExtractPluginApi<THandle>
+    >;
   readonly rules: any;
   readonly schema: {
     readonly element: any;
@@ -966,6 +980,19 @@ export function createEditor(
   let lastCommitRef: Commit | null = null;
   let inCommitLock = false;
   let deliveringCommit = false;
+  let dryRunDepth = 0;
+  let activeDryRunner: ReturnType<typeof createTransactionHandle> | null = null;
+  const viewFlags = {
+    focused: false,
+    readOnly: false,
+    root: 'main',
+    viewing: false,
+  };
+  const historyMetaStack: Array<{
+    readonly merge?: boolean;
+    readonly save?: boolean;
+  }> = [];
+  const admissionChecks = new Set<EditorAdmissionCheck>();
   const pendingDeliveries: Array<{
     readonly commit: Commit;
     readonly skipCapabilities?: boolean;
@@ -1258,8 +1285,16 @@ export function createEditor(
     const selectionChanged =
       afterSel !== beforeSel || steps.some((s) => s.kind === 'setSelection');
     const storedMarksChanged = afterStoredMarks !== targetSession.storedMarks;
+    const hasFieldUpdates = Boolean(
+      (meta as Record<string, unknown>).__hasFieldChanges
+    );
 
-    if (!docChanged && !selectionChanged && !storedMarksChanged) {
+    if (
+      !docChanged &&
+      !selectionChanged &&
+      !storedMarksChanged &&
+      !hasFieldUpdates
+    ) {
       abortCapabilities(targetSession);
       return null;
     }
@@ -1275,6 +1310,19 @@ export function createEditor(
     };
 
     // Phase 1: beforeCommit veto check (atomic rollback on refusal)
+    if (admissionChecks.size > 0) {
+      for (const check of [...admissionChecks]) {
+        const res = check(draft);
+        if (
+          res === false ||
+          (res && typeof res === 'object' && 'allow' in res && !res.allow)
+        ) {
+          countWork('commit.veto');
+          abortCapabilities(targetSession);
+          return null;
+        }
+      }
+    }
     if ((activeKit.hookMask & HOOK_BEFORE_COMMIT) !== 0) {
       const caps = getOrderedCapabilities();
       for (const cap of caps) {
@@ -1352,6 +1400,12 @@ export function createEditor(
     if (!isSessionOwned(session) || steps.length === 0) {
       return null;
     }
+    if (dryRunDepth > 0 && activeDryRunner !== null) {
+      for (const step of steps) {
+        activeDryRunner.txHandle.pushStep(step);
+      }
+      return null;
+    }
     if (inCommitLock) {
       throw new Error('Nested editor.applySteps() calls are not allowed');
     }
@@ -1415,11 +1469,18 @@ export function createEditor(
       beforeSel,
       beforeStoredMarks: targetSession.storedMarks,
       beforeValue,
+      getNodeKey: targetSession.getNodeKey,
       onReplaceNode: stagedTracker,
       projectForRead:
         (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
           ? (val) => viewToDocumentValue(projectReadView(val))
           : undefined,
+      resolvePlugin: (handle) => {
+        const inst = editor.plugin(handle);
+        return { ...inst.api, ...inst.commands };
+      },
+      schema: activeKit.schema,
+      stateFields: targetSession.stateFields,
     });
 
     let didCommit = false;
@@ -1451,6 +1512,32 @@ export function createEditor(
       }
       runner.seal();
 
+      const runnerFlags = runner.getHistoryFlags();
+      const runnerTags = runner.getTags();
+      const baseTags =
+        typeof meta.tags === 'string'
+          ? [meta.tags]
+          : Array.isArray(meta.tags)
+            ? [...meta.tags]
+            : [];
+      const mergedTags =
+        runnerTags.length > 0
+          ? Array.from(new Set([...baseTags, ...runnerTags]))
+          : baseTags;
+      let mergedSave = runnerFlags.save ?? meta.save;
+      let mergedMerge = runnerFlags.merge;
+      for (const scope of historyMetaStack) {
+        if (scope.save === false) mergedSave = false;
+        if (scope.merge === false) mergedMerge = false;
+      }
+      const effectiveMeta: CommitMeta & Record<string, unknown> = {
+        ...meta,
+        ...(mergedSave !== undefined ? { save: mergedSave } : {}),
+        ...(mergedMerge !== undefined ? { merge: mergedMerge } : {}),
+        ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
+        ...(runner.hasFieldChanges() ? { __hasFieldChanges: true } : {}),
+      };
+
       return commitSteps(
         targetSession,
         beforeValue,
@@ -1459,8 +1546,9 @@ export function createEditor(
         runner.getCurSel(),
         runner.getCurStoredMarks(),
         runner.getSteps(),
-        meta,
+        effectiveMeta,
         () => {
+          runner.applyStagedFields();
           stagedTracker.commit();
           didCommit = true;
           inCommitLock = false;
@@ -1480,6 +1568,10 @@ export function createEditor(
     meta: CommitMeta = {}
   ): Commit | null {
     if (!isSessionOwned(session)) return null;
+    if (dryRunDepth > 0 && activeDryRunner !== null) {
+      fn(activeDryRunner.txHandle);
+      return null;
+    }
     return runTxNow(fn, meta);
   }
 
@@ -1682,6 +1774,35 @@ export function createEditor(
     toArray: (opts?: ReadNodesOptions) => Array.from(nodesIter(opts)),
   });
 
+  const getOrderedSelectionEndpoints = (): {
+    readonly end: Point;
+    readonly root?: string;
+    readonly start: Point;
+  } | null => {
+    const sel = getProjectedRead().selection;
+    if (!sel || sel.kind !== 'text') return null;
+    const cmp = pathCompare(sel.anchor.path, sel.focus.path);
+    const anchorFirst =
+      cmp < 0 || (cmp === 0 && sel.anchor.offset <= sel.focus.offset);
+    return {
+      end: anchorFirst ? sel.focus : sel.anchor,
+      root: sel.root,
+      start: anchorFirst ? sel.anchor : sel.focus,
+    };
+  };
+
+  const comparePoints = (a: Point, b: Point): -1 | 0 | 1 => {
+    const cmp = pathCompare(a.path, b.path);
+    if (cmp !== 0) return cmp;
+    if (a.offset < b.offset) return -1;
+    if (a.offset > b.offset) return 1;
+    return 0;
+  };
+
+  const isPathPrefixOrEqual = (prefix: Path, target: Path): boolean =>
+    prefix.length <= target.length &&
+    prefix.every((seg, i) => seg === target[i]);
+
   const readSelectionHelper: ReadSelectionHelper = Object.assign(
     () =>
       getProjectedRead().selection as
@@ -1692,11 +1813,93 @@ export function createEditor(
           })
         | null,
     {
-      contains: () => false,
-      grid: () => null,
-      intersects: () => false,
-      isAcrossBlocks: () => false,
-      isAtBlockEnd: () => false,
+      contains: (
+        target: Path | Point | { readonly anchor: Point; readonly focus: Point }
+      ) => {
+        const ep = getOrderedSelectionEndpoints();
+        if (!ep) return false;
+        if (Array.isArray(target)) {
+          return (
+            pathCompare(ep.start.path, target) <= 0 &&
+            pathCompare(target, ep.end.path) <= 0
+          );
+        }
+        if ('anchor' in target && 'focus' in target) {
+          const cmp = comparePoints(target.anchor, target.focus);
+          const tStart = cmp <= 0 ? target.anchor : target.focus;
+          const tEnd = cmp <= 0 ? target.focus : target.anchor;
+          return (
+            comparePoints(ep.start, tStart) <= 0 &&
+            comparePoints(tEnd, ep.end) <= 0
+          );
+        }
+        if ('path' in target && 'offset' in target) {
+          return (
+            comparePoints(ep.start, target) <= 0 &&
+            comparePoints(target, ep.end) <= 0
+          );
+        }
+        return false;
+      },
+      grid: () => {
+        const sel = getProjectedRead().selection;
+        return sel?.kind === 'grid' ? sel : null;
+      },
+      intersects: (
+        target: Path | Point | { readonly anchor: Point; readonly focus: Point }
+      ) => {
+        const ep = getOrderedSelectionEndpoints();
+        if (!ep) return false;
+        if (Array.isArray(target)) {
+          return (
+            isPathPrefixOrEqual(target, ep.start.path) ||
+            isPathPrefixOrEqual(target, ep.end.path) ||
+            (pathCompare(ep.start.path, target) <= 0 &&
+              pathCompare(target, ep.end.path) <= 0)
+          );
+        }
+        if ('anchor' in target && 'focus' in target) {
+          const cmp = comparePoints(target.anchor, target.focus);
+          const tStart = cmp <= 0 ? target.anchor : target.focus;
+          const tEnd = cmp <= 0 ? target.focus : target.anchor;
+          return (
+            comparePoints(ep.start, tEnd) <= 0 &&
+            comparePoints(tStart, ep.end) <= 0
+          );
+        }
+        if ('path' in target && 'offset' in target) {
+          return (
+            comparePoints(ep.start, target) <= 0 &&
+            comparePoints(target, ep.end) <= 0
+          );
+        }
+        return false;
+      },
+      isAcrossBlocks: () => {
+        const ep = getOrderedSelectionEndpoints();
+        if (!ep) return false;
+        return ep.start.path[0] !== ep.end.path[0];
+      },
+      isAtBlockEnd: () => {
+        const ep = getOrderedSelectionEndpoints();
+        if (!ep) return false;
+        const focusPath = ep.end.path;
+        if (focusPath.length === 0) return false;
+        const blockPath = focusPath.slice(0, 1);
+        const block = read.node(blockPath, ep.root);
+        if (!block || !isElementNode(block)) return false;
+        // Check that focus is in the last text leaf of the block at its end offset.
+        const lastLeaf = read.node(focusPath, ep.root);
+        if (!lastLeaf || isElementNode(lastLeaf)) return false;
+        if (ep.end.offset !== lastLeaf.text.length) return false;
+        let cur: Descendant = block;
+        for (let depth = 1; depth < focusPath.length; depth += 1) {
+          if (!isElementNode(cur)) return false;
+          if (focusPath[depth] !== cur.children.length - 1) return false;
+          cur = cur.children[focusPath[depth]];
+        }
+        return true;
+      },
       isCollapsed: () => {
         const sel = getProjectedRead().selection;
         if (!sel || sel.kind !== 'text') return true;
@@ -1769,9 +1972,14 @@ export function createEditor(
       },
       docVersion: () => (destroyed ? 0 : session.docVersion),
       fragment: () => read.children(),
-      getField: <T = any>(field: { readonly initial: () => T }): T =>
-        field.initial(),
-      history: { canRedo: () => false, canUndo: () => false },
+      getField: <T = unknown>(field: { readonly initial: () => T }): T =>
+        session.stateFields.has(field)
+          ? (session.stateFields.get(field) as T)
+          : field.initial(),
+      history: {
+        canRedo: () => session.getPort(HistoryReplayPort)?.canRedo() ?? false,
+        canUndo: () => session.getPort(HistoryReplayPort)?.canUndo() ?? false,
+      },
       index: <T>(
         index: { readonly compute?: (ctx: any, arg?: any) => T },
         arg?: any
@@ -1881,27 +2089,63 @@ export function createEditor(
       version: () => (destroyed ? 0 : session.version),
       get view(): EditorReadView {
         const base = getProjectedRead();
+        const domHost = session.getPort(DOMHostPort);
         return {
           ...base,
-          isFocused: () => false,
-          isReadOnly: () => false,
-          isViewing: () => false,
-          root: () => 'main',
+          isFocused: () => domHost?.isFocused() ?? viewFlags.focused,
+          isReadOnly: () => domHost?.isReadOnly() ?? viewFlags.readOnly,
+          isViewing: () => viewFlags.viewing,
+          root: () => viewFlags.root,
         };
       },
     }
   );
 
+  const initObjectFromSpec = (raw: unknown): Record<string, unknown> => {
+    if (typeof raw === 'function') {
+      const res = (raw as () => unknown)();
+      return res && typeof res === 'object'
+        ? (res as Record<string, unknown>)
+        : {};
+    }
+    return raw && typeof raw === 'object'
+      ? (raw as Record<string, unknown>)
+      : {};
+  };
+
   const getSessionPluginState = (
-    activeHandle: AnyPluginHandle
+    activeHandle: AnyPluginHandle,
+    entryOptions?: Record<string, unknown>
   ): StateStore<any> => {
     const lineage = getPluginLineage(activeHandle);
     let store = session.pluginStates.get(lineage);
     if (!store) {
-      store = createStateStore(
-        activeHandle.spec.stateFields ? activeHandle.spec.stateFields() : {}
-      );
+      const baseInit = activeHandle.spec.stateFields
+        ? activeHandle.spec.stateFields()
+        : initObjectFromSpec(activeHandle.spec.initialState);
+      const optInit = initObjectFromSpec(entryOptions?.initialState);
+      store = createStateStore({ ...baseInit, ...optInit });
       session.pluginStates.set(lineage, store);
+    }
+    return store;
+  };
+
+  const getSessionPluginViewStore = (
+    activeHandle: AnyPluginHandle,
+    entryOptions?: Record<string, unknown>
+  ): StateStore<Record<string, unknown>> => {
+    const lineage = getPluginLineage(activeHandle);
+    let store = session.pluginViewStores.get(lineage);
+    if (!store) {
+      const baseInit = initObjectFromSpec(
+        activeHandle.spec.initialViewState ?? activeHandle.spec.viewState
+      );
+      const optInit = initObjectFromSpec(entryOptions?.initialViewState);
+      store = createStateStore<Record<string, unknown>>({
+        ...baseInit,
+        ...optInit,
+      });
+      session.pluginViewStores.set(lineage, store);
     }
     return store;
   };
@@ -1928,29 +2172,93 @@ export function createEditor(
     const state: StateStore<any> = {
       get: ((k?: any) =>
         k === undefined
-          ? getSessionPluginState(activeHandle).get()
-          : getSessionPluginState(activeHandle).get(
+          ? getSessionPluginState(activeHandle, resolvedOptions).get()
+          : getSessionPluginState(activeHandle, resolvedOptions).get(
               k
             )) as StateStore<any>['get'],
       set: ((k: any, v?: any) => {
         if (arguments.length === 1) {
-          getSessionPluginState(activeHandle).set(k);
+          getSessionPluginState(activeHandle, resolvedOptions).set(k);
         } else {
-          getSessionPluginState(activeHandle).set(k, v);
+          getSessionPluginState(activeHandle, resolvedOptions).set(k, v);
         }
       }) as StateStore<any>['set'],
-      snapshot: () => getSessionPluginState(activeHandle).snapshot(),
+      snapshot: () =>
+        getSessionPluginState(activeHandle, resolvedOptions).snapshot(),
       subscribe: (listener) =>
-        getSessionPluginState(activeHandle).subscribe(listener),
+        getSessionPluginState(activeHandle, resolvedOptions).subscribe(
+          listener
+        ),
     };
     const ctx: PluginContext<any, any> = {
       editor,
       options: resolvedOptions,
       state,
     };
+    const mergedApi: Record<string, unknown> = activeHandle.spec.api
+      ? { ...(activeHandle.spec.api(ctx) as Record<string, unknown>) }
+      : {};
+    const mergedCommands: Record<string, unknown> = activeHandle.spec.commands
+      ? { ...(activeHandle.spec.commands(ctx) as Record<string, unknown>) }
+      : {};
+    if (typeof activeHandle.spec.read === 'function') {
+      const readExt = activeHandle.spec.read({
+        document: read.value(),
+        editor,
+        options: resolvedOptions,
+        state: state.snapshot(),
+      });
+      if (readExt && typeof readExt === 'object') {
+        Object.assign(mergedApi, readExt);
+      }
+    }
+    const extendFns = getPluginExtendFns(activeHandle);
+    if (extendFns.length > 0) {
+      const extCtx = {
+        editor,
+        options: resolvedOptions,
+        plugin: activeHandle,
+        schema: activeKit.schema,
+        state,
+        store: state,
+      };
+      for (const extFn of extendFns) {
+        const res = extFn(extCtx);
+        if (!res || typeof res !== 'object') continue;
+        if (typeof res.api === 'function') {
+          const extraApi = res.api(extCtx);
+          if (extraApi && typeof extraApi === 'object') {
+            Object.assign(mergedApi, extraApi);
+          }
+        }
+        if (typeof res.commands === 'function') {
+          const extraCmds = res.commands({
+            around: (_cmd, fn) => fn,
+            editor,
+          });
+          if (
+            extraCmds &&
+            typeof extraCmds === 'object' &&
+            !Array.isArray(extraCmds)
+          ) {
+            Object.assign(mergedCommands, extraCmds);
+          }
+        }
+        if (typeof res.read === 'function') {
+          const extraRead = res.read({
+            document: read.value(),
+            editor,
+            state: state.snapshot(),
+          });
+          if (extraRead && typeof extraRead === 'object') {
+            Object.assign(mergedApi, extraRead);
+          }
+        }
+      }
+    }
     const access: PluginHandleAccess<any, any, any, any> = {
-      api: activeHandle.spec.api ? activeHandle.spec.api(ctx) : {},
-      do: activeHandle.spec.commands ? activeHandle.spec.commands(ctx) : {},
+      api: mergedApi,
+      do: mergedCommands,
       options: resolvedOptions,
       state,
     };
@@ -1990,8 +2298,22 @@ export function createEditor(
       break: {},
       command: {},
       history: {
-        withoutMerging: (fn: () => void) => fn(),
-        withoutSaving: (fn: () => void) => fn(),
+        withoutMerging: (fn: () => void) => {
+          historyMetaStack.push({ merge: false });
+          try {
+            fn();
+          } finally {
+            historyMetaStack.pop();
+          }
+        },
+        withoutSaving: (fn: () => void) => {
+          historyMetaStack.push({ save: false });
+          try {
+            fn();
+          } finally {
+            historyMetaStack.pop();
+          }
+        },
       },
       marks: {
         set: (
@@ -2046,7 +2368,10 @@ export function createEditor(
             out = maybeFn(t);
           }, fnOrOptions);
         }
-        return { commit, status: 'committed', value: out };
+        if (commit) {
+          return { commit, status: 'committed', value: out };
+        }
+        return { commit: null, status: 'refused', value: out };
       },
       selection: {
         set: (selection: Selection | null) =>
@@ -2077,72 +2402,231 @@ export function createEditor(
       },
     }
   );
+  const getDomPort = (): DOMHostPortApi | undefined =>
+    session.getPort(DOMHostPort);
+  const escapeBasicHtml = (raw: string): string =>
+    raw
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  const serializeNodesToHtml = (nodes: readonly Descendant[]): string => {
+    const codec = session.getPort(HtmlCodecPort);
+    if (codec) return codec.serialize(nodes);
+    const collect = (n: Descendant): string =>
+      isElementNode(n)
+        ? n.children.map(collect).join('')
+        : escapeBasicHtml(n.text);
+    return nodes.map((n) => `<p>${collect(n)}</p>`).join('');
+  };
+  const parseHtmlFallback = (html: string): readonly Descendant[] => {
+    const codec = session.getPort(HtmlCodecPort);
+    if (codec) return codec.parse(html);
+    const stripped = html
+      .replace(/<[^>]+>/gu, '')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+    return [{ children: [{ text: stripped }], type: 'paragraph' }];
+  };
+
   const editorApi: EditorApi = {
     deleteText: (path: Path, offset: number, length: number, root?: string) =>
       tx((t) => {
         t.deleteText(path, offset, length, root);
       }),
     dom: {
-      blur: () => {},
+      blur: () => {
+        getDomPort()?.blur();
+        viewFlags.focused = false;
+      },
       clipboard: {},
       drag: {},
-      editable: () => null,
-      findEventRange: () => null,
-      focus: () => true,
-      isComposing: () => false,
-      isFocused: () => false,
-      isReadOnly: () => false,
-      resolveDOMNode: <T = any>(node: any): T => node as T,
-      resolveDOMPoint: () => null,
-      resolveDOMRange: () => null,
-      resolveEventRange: () => null,
-      resolveNode: () => null,
-      resolvePoint: () => null,
-      resolveRange: () => null,
-      resolveRangeRect: () => null,
-      resolveWindow: () => null,
-      reveal: () => true,
-      root: () => null,
-      scroll: () => null,
-      scrollIntoView: () => () => {},
-      select: () => {},
-      toDOMNode: () => null,
-      toDOMRange: () => null,
-      toEditorRange: () => null,
-      toNode: () => null,
-      toPath: () => null,
+      editable: () => (getDomPort()?.editable() ?? null) as any,
+      findEventRange: (event: unknown) =>
+        (getDomPort()?.findEventRange(event) ?? null) as any,
+      focus: (opts?: Record<string, unknown>) => {
+        const host = getDomPort();
+        if (host) {
+          const ok = host.focus(opts);
+          if (ok) viewFlags.focused = true;
+          return ok;
+        }
+        viewFlags.focused = true;
+        return true;
+      },
+      isComposing: () => getDomPort()?.isComposing() ?? false,
+      isFocused: () => getDomPort()?.isFocused() ?? viewFlags.focused,
+      isReadOnly: () => getDomPort()?.isReadOnly() ?? viewFlags.readOnly,
+      resolveDOMNode: <T = any>(node: any): T =>
+        (getDomPort()?.resolveDOMNode(node) ?? null) as T,
+      resolveDOMPoint: (point: unknown) =>
+        (getDomPort()?.resolveDOMPoint(point) ?? null) as any,
+      resolveDOMRange: (range: unknown) =>
+        (getDomPort()?.resolveDOMRange(range) ?? null) as any,
+      resolveEventRange: (event: unknown) =>
+        (getDomPort()?.resolveEventRange(event) ?? null) as any,
+      resolveNode: (domNode: unknown) =>
+        (getDomPort()?.resolveNode(domNode) ?? null) as any,
+      resolvePoint: (domNode: unknown, offset = 0) =>
+        (getDomPort()?.resolvePoint(domNode, offset) ?? null) as any,
+      resolveRange: (domRange: unknown) =>
+        (getDomPort()?.resolveRange(domRange) ?? null) as any,
+      resolveRangeRect: (range: unknown) =>
+        (getDomPort()?.resolveRangeRect(range) ?? null) as any,
+      resolveWindow: () => (getDomPort()?.resolveWindow() ?? null) as any,
+      reveal: (target?: unknown) => getDomPort()?.reveal(target) ?? false,
+      root: () => (getDomPort()?.root() ?? null) as any,
+      scroll: () => (getDomPort()?.scroll() ?? null) as any,
+      scrollIntoView: (target?: unknown) =>
+        getDomPort()?.scrollIntoView(target) ?? (() => {}),
+      select: (target: unknown) => {
+        const host = getDomPort();
+        if (host) {
+          host.select(target);
+        } else if (
+          target === null ||
+          (typeof target === 'object' && target !== null && 'kind' in target)
+        ) {
+          tx((t) => {
+            t.setSelection(target as Selection | null);
+          });
+        }
+      },
+      toDOMNode: (node: unknown) =>
+        (getDomPort()?.toDOMNode(node) ?? null) as any,
+      toDOMRange: (range: unknown) =>
+        (getDomPort()?.toDOMRange(range) ?? null) as any,
+      toEditorRange: (domRange: unknown) =>
+        (getDomPort()?.toEditorRange(domRange) ?? null) as any,
+      toNode: (domNode: unknown) =>
+        (getDomPort()?.toNode(domNode) ?? null) as any,
+      toPath: (domNode: unknown) => getDomPort()?.toPath(domNode) ?? null,
     },
     history: {
-      canRedo: () => false,
-      canUndo: () => false,
-      redo: () => false,
-      undo: () => false,
+      canRedo: () => session.getPort(HistoryReplayPort)?.canRedo() ?? false,
+      canUndo: () => session.getPort(HistoryReplayPort)?.canUndo() ?? false,
+      redo: () => session.getPort(HistoryReplayPort)?.redo() ?? false,
+      undo: () => session.getPort(HistoryReplayPort)?.undo() ?? false,
     },
     html: {
-      parseDocument: () => ({
-        data: { children: [] },
-        diagnostics: [],
-        document: { children: [] },
-        ok: true as const,
-      }),
-      parseSlice: () => ({
-        data: { content: [], openEnd: 0, openStart: 0 },
-        diagnostics: [],
-        ok: true as const,
-        slice: { content: [], openEnd: 0, openStart: 0 },
-      }),
-      serialize: () => ({ data: '', diagnostics: [], ok: true }),
+      parseDocument: (html = '') => {
+        const children = parseHtmlFallback(
+          typeof html === 'string' ? html : ''
+        );
+        const doc = { children };
+        return {
+          data: doc,
+          diagnostics: [],
+          document: doc,
+          ok: true as const,
+        };
+      },
+      parseSlice: (html = '') => {
+        const content = parseHtmlFallback(typeof html === 'string' ? html : '');
+        const slice = { content, openEnd: 0, openStart: 0 };
+        return {
+          data: slice,
+          diagnostics: [],
+          ok: true as const,
+          slice,
+        };
+      },
+      serialize: (
+        input?: DocumentValue | readonly Descendant[] | Record<string, unknown>
+      ) => {
+        let nodes: readonly Descendant[];
+        if (Array.isArray(input)) {
+          nodes = input as readonly Descendant[];
+        } else if (input && typeof input === 'object') {
+          const rec = input as Record<string, unknown>;
+          nodes = Array.isArray(rec.children)
+            ? (rec.children as readonly Descendant[])
+            : Array.isArray(rec.nodes)
+              ? (rec.nodes as readonly Descendant[])
+              : read.children();
+        } else {
+          nodes = read.children();
+        }
+        return {
+          data: serializeNodesToHtml(nodes),
+          diagnostics: [],
+          ok: true,
+        };
+      },
     },
     localSync: {},
     markdown: {},
     react: {},
     sync: {},
     transfer: {
-      check: () => ({ admitted: true }),
-      copy: () => {},
-      cut: () => {},
-      insertData: () => {},
-      paste: () => {},
+      check: () => ({ admitted: !viewFlags.readOnly }),
+      copy: (dataTransfer?: {
+        setData?: (type: string, value: string) => void;
+      }) => {
+        const text = read.text.string();
+        const html = serializeNodesToHtml(read.children());
+        dataTransfer?.setData?.('text/plain', text);
+        dataTransfer?.setData?.('text/html', html);
+      },
+      cut: (dataTransfer?: {
+        setData?: (type: string, value: string) => void;
+      }) => {
+        editorApi.transfer.copy(dataTransfer);
+        if (viewFlags.readOnly) return;
+        const sel = read.selection();
+        if (sel?.kind === 'text' && !read.selection.isCollapsed()) {
+          const ep = getOrderedSelectionEndpoints();
+          if (ep && pathCompare(ep.start.path, ep.end.path) === 0) {
+            tx((t) => {
+              t.deleteText(
+                ep.start.path,
+                ep.start.offset,
+                ep.end.offset - ep.start.offset,
+                ep.root
+              );
+              t.setSelection({
+                anchor: ep.start,
+                focus: ep.start,
+                kind: 'text',
+                ...(ep.root !== undefined ? { root: ep.root } : {}),
+              });
+            });
+          }
+        }
+      },
+      insertData: (dataTransfer?: { getData?: (type: string) => string }) => {
+        if (viewFlags.readOnly || !dataTransfer?.getData) return;
+        const html = dataTransfer.getData('text/html');
+        const text = dataTransfer.getData('text/plain');
+        const sel = read.selection();
+        if (html) {
+          const nodes = parseHtmlFallback(html);
+          if (nodes.length > 0) {
+            tx((t) => {
+              const idx =
+                sel?.kind === 'text'
+                  ? (sel.anchor.path[0] ?? 0) + 1
+                  : read.blockCount();
+              t.insertNodes([], idx, nodes);
+            });
+            return;
+          }
+        }
+        if (text) {
+          tx((t) => {
+            if (sel?.kind === 'text') {
+              t.insertText(sel.anchor.path, sel.anchor.offset, text, sel.root);
+            } else {
+              t.insertNodes([], read.blockCount(), [
+                { children: [{ text }], type: 'paragraph' },
+              ]);
+            }
+          });
+        }
+      },
+      paste: (dataTransfer?: { getData?: (type: string) => string }) => {
+        editorApi.transfer.insertData(dataTransfer);
+      },
     },
     insertNodes: (
       path: Path,
@@ -2297,23 +2781,73 @@ export function createEditor(
     can: Object.assign(
       (fn: (tx: Transaction) => void) => {
         if (!isSessionOwned(session)) return false;
+        dryRunDepth += 1;
+        const prevDryRunner = activeDryRunner;
         try {
           const dryRunner = createTransactionHandle({
             beforeSel: session.selection,
             beforeStoredMarks: session.storedMarks,
             beforeValue: session.valueRef,
+            getNodeKey: session.getNodeKey,
             onReplaceNode: () => {},
+            resolvePlugin: (handle) => {
+              const inst = editor.plugin(handle);
+              return {
+                ...inst.api,
+                ...inst.commands,
+                api: inst.api,
+                commands: inst.commands,
+                do: inst.do,
+                update: inst.update,
+              };
+            },
+            schema: activeKit.schema,
+            stateFields: new Map(session.stateFields),
           });
-          const canTx = Object.assign({}, dryRunner.txHandle, {
-            plugin: (handle: AnyPluginHandle) =>
-              editor.plugin(
-                handle as PluginHandle<any, any, any, any, any, any>
-              ),
-          }) as Transaction;
-          fn(canTx);
-          return dryRunner.getSteps().length > 0;
+          activeDryRunner = dryRunner;
+          fn(dryRunner.txHandle);
+          const steps = dryRunner.getSteps();
+          if (steps.length === 0 && !dryRunner.hasFieldChanges()) {
+            return false;
+          }
+          const draft: CommitDraft = {
+            after: dryRunner.getCurValue(),
+            before: session.valueRef,
+            meta: { origin: 'dry-run', save: false },
+            selectionAfter: dryRunner.getCurSel(),
+            selectionBefore: session.selection,
+            steps,
+          };
+          if (admissionChecks.size > 0) {
+            for (const check of [...admissionChecks]) {
+              const res = check(draft);
+              if (
+                res === false ||
+                (res && typeof res === 'object' && 'allow' in res && !res.allow)
+              ) {
+                return false;
+              }
+            }
+          }
+          if ((activeKit.hookMask & HOOK_BEFORE_COMMIT) !== 0) {
+            const caps = getOrderedCapabilities();
+            for (const cap of caps) {
+              if ((cap.hookMask & HOOK_BEFORE_COMMIT) === 0) continue;
+              const inst = session.capabilityInstances.get(cap.id);
+              if (inst?.beforeCommit) {
+                const admission = inst.beforeCommit(draft);
+                if (!admission.allow) {
+                  return false;
+                }
+              }
+            }
+          }
+          return true;
         } catch {
           return false;
+        } finally {
+          activeDryRunner = prevDryRunner;
+          dryRunDepth -= 1;
         }
       },
       { command: () => true }
@@ -2357,13 +2891,15 @@ export function createEditor(
         const emptyViewStore = {
           get: (k?: string) => (k ? emptyState.get(k) : emptyState.snapshot()),
           set: (
-            updater: ((current: any) => any) | Record<string, unknown>,
+            updater: ((current: any) => any) | Record<string, unknown> | string,
             value?: any
           ) => {
             if (typeof updater === 'function') {
-              updater(emptyState.snapshot());
+              emptyState.set(updater);
             } else if (typeof updater === 'string') {
               emptyState.set(updater, value);
+            } else {
+              emptyState.set(updater);
             }
           },
           snapshot: () => emptyState.snapshot(),
@@ -2400,10 +2936,16 @@ export function createEditor(
         };
       }
       const rawHandle = handle as unknown as AnyPluginHandle;
+      const entry = activeKit.pluginsByKey.get(handle.key);
+      const activeHandle = entry ? entry.handle : rawHandle;
       const access =
         typeof rawHandle.of === 'function'
           ? rawHandle.of(editor)
           : resolvePlugin(handle.key, rawHandle);
+      const liveViewStore = getSessionPluginViewStore(
+        activeHandle,
+        access.options as Record<string, unknown>
+      );
       const pluginUpdate = Object.assign(
         (_options?: Record<string, unknown>) =>
           access.do as Record<string, unknown>,
@@ -2411,19 +2953,21 @@ export function createEditor(
       );
       const pluginViewStore = {
         get: (k?: string) =>
-          k ? access.state.get(k) : access.state.snapshot(),
+          k === undefined ? liveViewStore.snapshot() : liveViewStore.get(k),
         set: (
-          updater: ((current: any) => any) | Record<string, unknown>,
+          updater: ((current: any) => any) | Record<string, unknown> | string,
           value?: any
         ) => {
           if (typeof updater === 'function') {
-            updater(access.state.snapshot());
+            liveViewStore.set(updater);
           } else if (typeof updater === 'string') {
-            access.state.set(updater, value);
+            liveViewStore.set(updater, value);
+          } else {
+            liveViewStore.set(updater);
           }
         },
-        snapshot: () => access.state.snapshot(),
-        subscribe: (l: () => void) => access.state.subscribe(l),
+        snapshot: () => liveViewStore.snapshot(),
+        subscribe: (l: () => void) => liveViewStore.subscribe(l),
       };
       return {
         ...access,
@@ -2559,5 +3103,99 @@ export function createEditor(
     userId: options?.userId,
   };
 
+  EDITOR_INTERNALS.set(editor, {
+    admissionChecks,
+    isDryRun: () => dryRunDepth > 0,
+    setViewFlags: (patch) => {
+      let changed = false;
+      if (patch.focused !== undefined && viewFlags.focused !== patch.focused) {
+        viewFlags.focused = patch.focused;
+        changed = true;
+      }
+      if (
+        patch.readOnly !== undefined &&
+        viewFlags.readOnly !== patch.readOnly
+      ) {
+        viewFlags.readOnly = patch.readOnly;
+        changed = true;
+      }
+      if (patch.viewing !== undefined && viewFlags.viewing !== patch.viewing) {
+        viewFlags.viewing = patch.viewing;
+        changed = true;
+      }
+      if (patch.root !== undefined && viewFlags.root !== patch.root) {
+        viewFlags.root = patch.root;
+        changed = true;
+      }
+      if (changed && !destroyed && !session.destroyed && !inCommitLock) {
+        sessionHost.invalidateRead?.();
+      }
+    },
+  });
+
   return editor;
+}
+
+/** Admission check predicate registered on an editor via `registerEditorAdmissionCheck`. */
+export type EditorAdmissionCheck = (
+  draft: CommitDraft
+) => boolean | { readonly allow: boolean; readonly reason?: string } | void;
+
+interface EditorInternalControls {
+  readonly admissionChecks: Set<EditorAdmissionCheck>;
+  readonly isDryRun: () => boolean;
+  readonly setViewFlags: (patch: {
+    readonly focused?: boolean;
+    readonly readOnly?: boolean;
+    readonly root?: string;
+    readonly viewing?: boolean;
+  }) => void;
+}
+
+const EDITOR_INTERNALS = new WeakMap<Editor, EditorInternalControls>();
+
+/** Updates reactive view state flags (`focused`, `readOnly`, `viewing`, `root`) for an editor. */
+export function setEditorViewState(
+  editor: Editor,
+  patch: {
+    readonly focused?: boolean;
+    readonly readOnly?: boolean;
+    readonly root?: string;
+    readonly viewing?: boolean;
+  }
+): void {
+  EDITOR_INTERNALS.get(editor)?.setViewFlags(patch);
+}
+
+/** Returns the compiled schema for an editor's active kit. */
+export function getCompiledEditorSchema(
+  editor: Editor
+): CompiledSchema & { readonly recordSets: ReadonlyMap<string, unknown> } {
+  const base = editor.kit.schema;
+  if ('recordSets' in base && base.recordSets instanceof Map) {
+    return base as CompiledSchema & {
+      readonly recordSets: ReadonlyMap<string, unknown>;
+    };
+  }
+  return Object.assign({}, base, {
+    recordSets: new Map<string, unknown>(),
+  });
+}
+
+/** Returns true while the editor is executing inside an `editor.can(...)` dry-run probe. */
+export function isEditorDryRun(editor: Editor): boolean {
+  return EDITOR_INTERNALS.get(editor)?.isDryRun() ?? false;
+}
+
+/** Registers a commit admission check invoked on both real commits and `editor.can(...)` dry-runs. */
+export function registerEditorAdmissionCheck(
+  editor: Editor,
+  check: EditorAdmissionCheck
+): () => void {
+  const controls = EDITOR_INTERNALS.get(editor);
+  if (!controls) return () => {};
+  controls.admissionChecks.add(check);
+  return () => {
+    controls.admissionChecks.delete(check);
+  };
 }

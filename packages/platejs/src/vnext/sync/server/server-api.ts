@@ -1,4 +1,12 @@
-import { cloneValue, type DocumentValue, type Editor } from '../../core';
+import {
+  cloneValue,
+  type DocumentValue,
+  type Editor,
+  type EditorLensPort,
+  isSafeObjectKey,
+  sameValue,
+  type Step,
+} from '../../core';
 import type { SyncTransport } from '../compat-contracts';
 import type { WireEnvelopeV4 } from '../wire';
 import { SyncServerRoom } from './index';
@@ -52,9 +60,17 @@ export interface SyncStorage {
 export interface SyncConnection {
   readonly close: () => void;
   readonly grant?: SyncGrant;
+  readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly id: string;
+  readonly lens?: EditorLensPort | null;
   readonly room: string;
   readonly send: (message: string | WireEnvelopeV4) => void;
+  readonly token?: string;
+}
+
+export interface SyncServerCallOptions extends SyncAdmitCallOptions {
+  readonly headers?: Readonly<Record<string, string | undefined>>;
+  readonly token?: string;
 }
 
 export interface SyncServerOptions extends SyncServerRoomOptions {
@@ -70,7 +86,7 @@ export interface SyncServer {
   readonly admit: (
     room: string,
     envelope: WireEnvelopeV4,
-    options?: SyncAdmitCallOptions
+    options?: SyncServerCallOptions
   ) => Promise<ServerAdmissionResult>;
   readonly broadcast: (
     match: SyncBroadcastMatch,
@@ -80,8 +96,12 @@ export interface SyncServer {
   readonly getRoom: (room: string) => SyncServerRoom;
   readonly getSnapshot: (
     room: string,
-    options?: SyncAdmitCallOptions
+    options?: SyncServerCallOptions
   ) => { readonly revision: number; readonly value: DocumentValue };
+  readonly getSnapshotAsync?: (
+    room: string,
+    options?: SyncServerCallOptions
+  ) => Promise<{ readonly revision: number; readonly value: DocumentValue }>;
 }
 
 export function memoryStorage(): SyncStorage {
@@ -102,46 +122,437 @@ export function memoryStorage(): SyncStorage {
   };
 }
 
+interface RegisteredPeer {
+  authorized: boolean;
+  closed: boolean;
+  readonly conn: SyncConnection;
+  grant: SyncGrant | undefined;
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function') &&
+    typeof (value as { then?: unknown }).then === 'function'
+  );
+}
+
+function isValidGrant(grant: unknown): grant is SyncGrant {
+  if (!grant || typeof grant !== 'object') return false;
+  const g = grant as Record<string, unknown>;
+  return (
+    typeof g.actor === 'string' &&
+    g.actor.length > 0 &&
+    (g.access === 'edit' || g.access === 'read' || g.access === 'suggest')
+  );
+}
+
+function isGrantScopeActive(
+  grant: SyncGrant | undefined,
+  roomName: string,
+  now: number
+): boolean {
+  if (!grant) return true;
+  if (
+    grant.expiresAt !== undefined &&
+    (!Number.isFinite(grant.expiresAt) || now >= grant.expiresAt)
+  ) {
+    return false;
+  }
+  if (grant.room !== undefined && grant.room !== roomName) {
+    return false;
+  }
+  return true;
+}
+
+function redactEnvelope(committed: WireEnvelopeV4): WireEnvelopeV4 {
+  return {
+    actorId: committed.actorId,
+    baseRevision: committed.baseRevision,
+    clientSeq: committed.clientSeq,
+    ...(committed.entryMeta
+      ? { entryMeta: cloneValue(committed.entryMeta) }
+      : {}),
+    ...(committed.revision !== undefined
+      ? { revision: committed.revision }
+      : {}),
+    steps: [],
+    timestamp: committed.timestamp,
+    version: 4,
+  };
+}
+
+function buildProjectedSteps(
+  before: DocumentValue,
+  after: DocumentValue
+): Step[] {
+  if (sameValue(before, after)) return [];
+  const steps: Step[] = [];
+
+  if (!sameValue(before.children, after.children)) {
+    steps.push({
+      index: 0,
+      insert: cloneValue(after.children),
+      kind: 'spliceChildren',
+      path: [],
+      removed: cloneValue(before.children),
+    });
+  }
+
+  const prevRoots = before.roots ?? {};
+  const nextRoots = after.roots ?? {};
+  const rootKeys = new Set([
+    ...Object.keys(prevRoots),
+    ...Object.keys(nextRoots),
+  ]);
+  for (const rKey of rootKeys) {
+    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
+    const prevNodes = Object.hasOwn(prevRoots, rKey)
+      ? prevRoots[rKey]
+      : undefined;
+    const nextNodes = Object.hasOwn(nextRoots, rKey)
+      ? nextRoots[rKey]
+      : undefined;
+    if (prevNodes && !nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        op: 'delete',
+        prev: cloneValue(prevNodes),
+        root: rKey,
+      });
+    } else if (!prevNodes && nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        next: cloneValue(nextNodes),
+        op: 'create',
+        root: rKey,
+      });
+    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
+      steps.push({
+        index: 0,
+        insert: cloneValue(nextNodes),
+        kind: 'spliceChildren',
+        path: [],
+        removed: cloneValue(prevNodes),
+        root: rKey,
+      });
+    }
+  }
+
+  const prevRecords = before.records ?? {};
+  const nextRecords = after.records ?? {};
+  const collections = new Set([
+    ...Object.keys(prevRecords),
+    ...Object.keys(nextRecords),
+  ]);
+  for (const col of collections) {
+    if (!isSafeObjectKey(col)) continue;
+    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
+    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
+    const ids = new Set([
+      ...Object.keys(prevCol ?? {}),
+      ...Object.keys(nextCol ?? {}),
+    ]);
+    for (const id of ids) {
+      if (!isSafeObjectKey(id)) continue;
+      const prevVal =
+        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
+      const nextVal =
+        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
+      if (!sameValue(prevVal, nextVal)) {
+        steps.push({
+          collection: col,
+          id,
+          kind: 'recordOp',
+          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
+          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
+        });
+      }
+    }
+  }
+
+  const prevMeta = before.meta ?? {};
+  const nextMeta = after.meta ?? {};
+  if (!sameValue(prevMeta, nextMeta)) {
+    steps.push({
+      kind: 'setMeta',
+      next: cloneValue(nextMeta),
+      prev: cloneValue(prevMeta),
+    });
+  }
+
+  return steps;
+}
+
+function safeCloseConn(conn: SyncConnection): void {
+  try {
+    conn.close();
+  } catch {
+    // Ignore close callback errors
+  }
+}
+
 export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
   const rooms = new Map<string, SyncServerRoom>();
-  const connections = new Map<string, Set<SyncConnection>>();
+  const loadedRooms = new Set<string>();
+  const roomQueues = new Map<string, Promise<unknown>>();
+  const connections = new Map<string, Set<RegisteredPeer>>();
+
+  const enqueueRoom = <T>(
+    roomName: string,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    const prev = roomQueues.get(roomName) ?? Promise.resolve();
+    const task = prev.then(fn);
+    const settled = task.then(
+      () => undefined,
+      () => undefined
+    );
+    roomQueues.set(roomName, settled);
+    return task;
+  };
+
+  const createInitialDocument = (): DocumentValue => {
+    if (options.editor) {
+      try {
+        return cloneValue(options.editor().read.value());
+      } catch {
+        return { children: [] };
+      }
+    }
+    return { children: [] };
+  };
+
   const getRoom = (roomName: string): SyncServerRoom => {
     let r = rooms.get(roomName);
     if (!r) {
-      r = new SyncServerRoom({ children: [] }, { ...options, room: roomName });
+      r = new SyncServerRoom(createInitialDocument(), {
+        ...options,
+        room: roomName,
+      });
       rooms.set(roomName, r);
     }
     return r;
   };
+
+  const ensureRoomLoaded = async (
+    roomName: string
+  ): Promise<SyncServerRoom> => {
+    if (loadedRooms.has(roomName)) {
+      return getRoom(roomName);
+    }
+    if (options.storage) {
+      const stored = await options.storage.loadRoom(roomName);
+      if (stored) {
+        const hydrated = new SyncServerRoom(stored.document, {
+          ...options,
+          initialLog: stored.log,
+          initialRevision: stored.revision,
+          room: roomName,
+        });
+        rooms.set(roomName, hydrated);
+        loadedRooms.add(roomName);
+        return hydrated;
+      }
+    }
+    loadedRooms.add(roomName);
+    return getRoom(roomName);
+  };
+
+  const resolvePeerLens = (
+    peer: RegisteredPeer,
+    roomName: string
+  ): { readonly allowed: boolean; readonly lens: EditorLensPort | null } => {
+    if (peer.conn.lens !== undefined) {
+      return { allowed: true, lens: peer.conn.lens };
+    }
+    if (options.lens) {
+      if (!peer.grant) {
+        return { allowed: false, lens: null };
+      }
+      try {
+        return {
+          allowed: true,
+          lens: options.lens(peer.grant, { room: roomName }),
+        };
+      } catch {
+        return { allowed: false, lens: null };
+      }
+    }
+    return { allowed: true, lens: null };
+  };
+
+  const projectEnvelopeForPeer = (
+    peer: RegisteredPeer,
+    roomName: string,
+    committed: WireEnvelopeV4,
+    beforeDoc: DocumentValue | null,
+    afterDoc: DocumentValue | null
+  ): WireEnvelopeV4 | null => {
+    if (!peer.authorized || peer.closed) return null;
+    if (!isGrantScopeActive(peer.grant, roomName, Date.now())) return null;
+
+    const resolved = resolvePeerLens(peer, roomName);
+    if (!resolved.allowed) return null;
+    const peerLens = resolved.lens;
+
+    if (!peerLens) {
+      return cloneValue(committed);
+    }
+    if (!beforeDoc || !afterDoc) {
+      return redactEnvelope(committed);
+    }
+    try {
+      const projBefore = peerLens.projectValue(cloneValue(beforeDoc));
+      const projAfter = peerLens.projectValue(cloneValue(afterDoc));
+      const projectedSteps = buildProjectedSteps(projBefore, projAfter);
+      return {
+        ...redactEnvelope(committed),
+        steps: projectedSteps,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const getSnapshotAsync = (
+    roomName: string,
+    callOpts?: SyncServerCallOptions
+  ): Promise<{ readonly revision: number; readonly value: DocumentValue }> =>
+    enqueueRoom(roomName, async () => {
+      const r = await ensureRoomLoaded(roomName);
+      if (options.authorize) {
+        const req: SyncRequest = {
+          room: roomName,
+          ...(callOpts?.headers ? { headers: callOpts.headers } : {}),
+          ...(callOpts?.token !== undefined ? { token: callOpts.token } : {}),
+          ...(callOpts?.grant ? { grant: callOpts.grant } : {}),
+        };
+        try {
+          const resolved = await options.authorize(req);
+          if (!isValidGrant(resolved)) {
+            return { revision: r.getRevision(), value: { children: [] } };
+          }
+          return r.getSnapshot({
+            ...callOpts,
+            grant: resolved,
+            room: roomName,
+          });
+        } catch {
+          return { revision: r.getRevision(), value: { children: [] } };
+        }
+      }
+      return r.getSnapshot({ ...callOpts, room: roomName });
+    });
+
   return {
-    admit: async (roomName, envelope, callOpts) => {
-      const r = getRoom(roomName);
-      const res = await r.admitAsync(envelope, callOpts);
-      if (res.accepted && res.committed) {
-        const peers = connections.get(roomName);
-        if (peers) {
-          for (const peer of peers) {
+    admit: (roomName, envelope, callOpts) =>
+      enqueueRoom(roomName, async () => {
+        const r = await ensureRoomLoaded(roomName);
+        let effectiveCallOpts: SyncAdmitCallOptions = {
+          ...callOpts,
+          room: roomName,
+        };
+        if (options.authorize) {
+          const req: SyncRequest = {
+            actorId: envelope.actorId,
+            envelope,
+            room: roomName,
+            ...(callOpts?.headers ? { headers: callOpts.headers } : {}),
+            ...(callOpts?.token !== undefined ? { token: callOpts.token } : {}),
+            ...(callOpts?.grant ? { grant: callOpts.grant } : {}),
+          };
+          let resolved: SyncGrant | null;
+          try {
+            resolved = await options.authorize(req);
+          } catch {
+            return {
+              accepted: false,
+              reason: 'unauthorized',
+              revision: r.getRevision(),
+            };
+          }
+          if (!isValidGrant(resolved)) {
+            return {
+              accepted: false,
+              reason: 'unauthorized',
+              revision: r.getRevision(),
+            };
+          }
+          effectiveCallOpts = {
+            ...callOpts,
+            grant: resolved,
+            room: roomName,
+          };
+        }
+
+        const prevState = r.getPersistedState();
+        const res = await r.admitAsync(envelope, effectiveCallOpts);
+        if (res.accepted && res.committed) {
+          const nextState = r.getPersistedState();
+          const advanced = nextState.revision !== prevState.revision;
+          if (advanced && options.storage) {
             try {
-              peer.send(res.committed);
-            } catch {
-              peers.delete(peer);
+              await options.storage.saveRoom({
+                document: nextState.value,
+                log: nextState.log,
+                revision: nextState.revision,
+                room: roomName,
+              });
+            } catch (error) {
+              rooms.delete(roomName);
+              loadedRooms.delete(roomName);
+              throw error;
             }
           }
+          if (advanced) {
+            const peers = connections.get(roomName);
+            if (peers) {
+              for (const peer of [...peers]) {
+                const payload = projectEnvelopeForPeer(
+                  peer,
+                  roomName,
+                  res.committed,
+                  prevState.value,
+                  nextState.value
+                );
+                if (!payload) continue;
+                try {
+                  peer.conn.send(payload);
+                } catch {
+                  peer.closed = true;
+                  peers.delete(peer);
+                }
+              }
+            }
+            options.onSettled?.({
+              revision: nextState.revision,
+              room: roomName,
+            });
+          }
         }
-        options.onSettled?.({ revision: r.getRevision(), room: roomName });
-      }
-      return res;
-    },
+        return res;
+      }),
     broadcast: (match, envelope) => {
       const peers = connections.get(match.room);
       if (!peers) return 0;
       let count = 0;
-      for (const peer of peers) {
+      for (const peer of [...peers]) {
+        if (!peer.authorized || peer.closed) continue;
         if (match.actorId && peer.grant?.actor !== match.actorId) continue;
+        const payload = projectEnvelopeForPeer(
+          peer,
+          match.room,
+          envelope,
+          null,
+          null
+        );
+        if (!payload) continue;
         try {
-          peer.send(envelope);
+          peer.conn.send(payload);
           count += 1;
         } catch {
+          peer.closed = true;
           peers.delete(peer);
         }
       }
@@ -153,18 +564,106 @@ export function createSyncServer(options: SyncServerOptions = {}): SyncServer {
         peers = new Set();
         connections.set(conn.room, peers);
       }
-      peers.add(conn);
+
+      const entry: RegisteredPeer = {
+        authorized: !options.authorize,
+        closed: false,
+        conn,
+        grant: options.authorize ? undefined : conn.grant,
+      };
+
+      if (options.authorize) {
+        const req: SyncRequest = {
+          room: conn.room,
+          ...(conn.headers ? { headers: conn.headers } : {}),
+          ...(conn.token !== undefined ? { token: conn.token } : {}),
+          ...(conn.grant ? { actor: conn.grant.actor, grant: conn.grant } : {}),
+        };
+        try {
+          const authResult = options.authorize(req);
+          if (isThenable(authResult)) {
+            peers.add(entry);
+            void Promise.resolve(authResult).then(
+              (resolved) => {
+                if (entry.closed || !isValidGrant(resolved)) {
+                  entry.closed = true;
+                  entry.authorized = false;
+                  peers?.delete(entry);
+                  safeCloseConn(conn);
+                  return;
+                }
+                entry.grant = resolved;
+                entry.authorized = true;
+              },
+              () => {
+                entry.closed = true;
+                entry.authorized = false;
+                peers?.delete(entry);
+                safeCloseConn(conn);
+              }
+            );
+          } else if (isValidGrant(authResult)) {
+            entry.grant = authResult;
+            entry.authorized = true;
+            peers.add(entry);
+          } else {
+            entry.closed = true;
+            safeCloseConn(conn);
+            return () => {};
+          }
+        } catch {
+          entry.closed = true;
+          safeCloseConn(conn);
+          return () => {};
+        }
+      } else {
+        peers.add(entry);
+      }
+
+      if (options.storage && !loadedRooms.has(conn.room)) {
+        void enqueueRoom(conn.room, () => ensureRoomLoaded(conn.room)).catch(
+          () => {}
+        );
+      }
+
       return () => {
-        peers?.delete(conn);
+        entry.closed = true;
+        entry.authorized = false;
+        peers?.delete(entry);
       };
     },
     getRoom,
-    getSnapshot: (roomName, callOpts) =>
-      getRoom(roomName).getSnapshot(callOpts),
+    getSnapshot: (roomName, callOpts) => {
+      const r = getRoom(roomName);
+      if (options.authorize) {
+        const req: SyncRequest = {
+          room: roomName,
+          ...(callOpts?.headers ? { headers: callOpts.headers } : {}),
+          ...(callOpts?.token !== undefined ? { token: callOpts.token } : {}),
+          ...(callOpts?.grant ? { grant: callOpts.grant } : {}),
+        };
+        try {
+          const resolved = options.authorize(req);
+          if (isThenable(resolved) || !isValidGrant(resolved)) {
+            return { revision: r.getRevision(), value: { children: [] } };
+          }
+          return r.getSnapshot({
+            ...callOpts,
+            grant: resolved,
+            room: roomName,
+          });
+        } catch {
+          return { revision: r.getRevision(), value: { children: [] } };
+        }
+      }
+      return r.getSnapshot({ ...callOpts, room: roomName });
+    },
+    getSnapshotAsync,
   };
 }
 
 export interface LoopbackTransportRequest {
+  readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly room: string;
   readonly token?:
     | string
@@ -174,32 +673,79 @@ export interface LoopbackTransportRequest {
         | Readonly<{ token: string }>);
 }
 
+function unwrapToken(
+  raw: string | Readonly<{ token: string }> | undefined
+): string | undefined {
+  if (typeof raw === 'string') return raw;
+  if (raw && typeof raw === 'object' && typeof raw.token === 'string') {
+    return raw.token;
+  }
+  return undefined;
+}
+
 export function loopbackTransport(
   server: SyncServer,
   roomOrRequest: string | LoopbackTransportRequest,
-  options?: SyncAdmitCallOptions
+  options?: SyncServerCallOptions
 ): SyncTransport {
   const room =
     typeof roomOrRequest === 'string' ? roomOrRequest : roomOrRequest.room;
+  const reqHeaders =
+    typeof roomOrRequest === 'string'
+      ? options?.headers
+      : (roomOrRequest.headers ?? options?.headers);
+  const rawToken =
+    typeof roomOrRequest === 'string' ? options?.token : roomOrRequest.token;
   const listeners = new Set<(env: WireEnvelopeV4) => void>();
   let disconnectConn: (() => void) | null = null;
+  let disconnected = false;
+
+  const resolveToken = async (): Promise<string | undefined> => {
+    if (typeof rawToken === 'function') {
+      return unwrapToken(await rawToken());
+    }
+    return rawToken ?? options?.token;
+  };
+
   return {
     connect: () => {
-      disconnectConn = server.connect({
-        close: () => {
-          disconnectConn?.();
-        },
-        grant: options?.grant,
-        id: `loopback-${Math.random().toString(36).slice(2, 8)}`,
-        room,
-        send: (msg) => {
-          if (typeof msg !== 'string') {
-            for (const l of listeners) l(msg);
-          }
-        },
-      });
+      disconnected = false;
+      const attach = (token?: string) => {
+        if (disconnected) return;
+        disconnectConn = server.connect({
+          close: () => {
+            disconnectConn?.();
+          },
+          grant: options?.grant,
+          ...(reqHeaders ? { headers: reqHeaders } : {}),
+          id: `loopback-${Math.random().toString(36).slice(2, 8)}`,
+          ...(options?.lens !== undefined ? { lens: options.lens } : {}),
+          room,
+          send: (msg) => {
+            if (typeof msg !== 'string') {
+              for (const l of listeners) l(msg);
+            }
+          },
+          ...(token !== undefined ? { token } : {}),
+        });
+      };
+
+      if (typeof rawToken === 'function') {
+        const res = rawToken();
+        if (isThenable(res)) {
+          void Promise.resolve(res).then(
+            (val) => attach(unwrapToken(val)),
+            () => {}
+          );
+        } else {
+          attach(unwrapToken(res));
+        }
+      } else {
+        attach(rawToken ?? options?.token);
+      }
     },
     disconnect: () => {
+      disconnected = true;
       disconnectConn?.();
       disconnectConn = null;
     },
@@ -209,7 +755,14 @@ export function loopbackTransport(
         listeners.delete(listener);
       };
     },
-    send: (env: WireEnvelopeV4) => server.admit(room, env, options),
+    send: async (env: WireEnvelopeV4) => {
+      const token = await resolveToken();
+      return server.admit(room, env, {
+        ...options,
+        ...(reqHeaders ? { headers: reqHeaders } : {}),
+        ...(token !== undefined ? { token } : {}),
+      });
+    },
   };
 }
 

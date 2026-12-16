@@ -62,8 +62,17 @@ export function createLazyHistoryCoordinator(options?: {
       action: ScopedHistoryAction,
       scopeId?: string
     ): Promise<HistoryCoordinatorResult> {
-      if (scopeId && options?.onReveal) {
-        await options.onReveal(scopeId, action);
+      if (scopeId) {
+        if (options?.onReveal) {
+          const revealed = await options.onReveal(scopeId, action);
+          if (!revealed) {
+            return { handled: false, scopeId };
+          }
+        }
+        const mounted = await inner.ensureMounted(scopeId);
+        if (!mounted.mounted) {
+          return { handled: false, scopeId };
+        }
         inner.setActive(scopeId);
       }
       return action === 'undo' ? inner.undo() : inner.redo();

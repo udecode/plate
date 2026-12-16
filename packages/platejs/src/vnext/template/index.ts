@@ -13,10 +13,99 @@ export interface DocumentTemplate {
   readonly value: DocumentValue;
 }
 
-const SLOT_RE = /\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g;
-const TOKEN_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
+const SLOT_KEY_RE = /^[a-zA-Z0-9_.-]+$/;
 const SAFE_SEGMENT_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const NUMERIC_LITERAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+/**
+ * Strictly O(n) linear scanner for `{{ expr }}` tokens without regex backtracking.
+ * Caches the next `}}` index so repeated unmatched `{{` sequences never degrade quadratically.
+ */
+function scanTemplateTokens(
+  raw: string,
+  onToken: (full: string, expr: string) => string
+): string {
+  const n = raw.length;
+  let cursor = 0;
+  let nextClose = -2;
+  let out = '';
+  let lastAppend = 0;
+
+  while (cursor < n) {
+    const open = raw.indexOf('{{', cursor);
+    if (open === -1) break;
+    if (nextClose !== -1 && nextClose < open + 2) {
+      nextClose = raw.indexOf('}}', open + 2);
+    }
+    if (nextClose === -1) break;
+
+    let innerBrace = -1;
+    for (let j = open + 2; j < nextClose; j += 1) {
+      const ch = raw.charCodeAt(j);
+      if (ch === 123 || ch === 125) {
+        innerBrace = j;
+        break;
+      }
+    }
+    if (innerBrace !== -1) {
+      cursor = raw.charCodeAt(innerBrace) === 123 ? innerBrace : innerBrace + 1;
+      continue;
+    }
+
+    const expr = raw.slice(open + 2, nextClose).trim();
+    if (expr.length === 0) {
+      cursor = nextClose + 2;
+      continue;
+    }
+    const full = raw.slice(open, nextClose + 2);
+    const replacement = onToken(full, expr);
+    if (open > lastAppend) out += raw.slice(lastAppend, open);
+    out += replacement;
+    lastAppend = nextClose + 2;
+    cursor = nextClose + 2;
+  }
+
+  if (lastAppend === 0) return raw;
+  if (lastAppend < n) out += raw.slice(lastAppend);
+  return out;
+}
+
+function forEachTemplateToken(
+  raw: string,
+  onToken: (expr: string) => void
+): void {
+  const n = raw.length;
+  let cursor = 0;
+  let nextClose = -2;
+
+  while (cursor < n) {
+    const open = raw.indexOf('{{', cursor);
+    if (open === -1) break;
+    if (nextClose !== -1 && nextClose < open + 2) {
+      nextClose = raw.indexOf('}}', open + 2);
+    }
+    if (nextClose === -1) break;
+
+    let innerBrace = -1;
+    for (let j = open + 2; j < nextClose; j += 1) {
+      const ch = raw.charCodeAt(j);
+      if (ch === 123 || ch === 125) {
+        innerBrace = j;
+        break;
+      }
+    }
+    if (innerBrace !== -1) {
+      cursor = raw.charCodeAt(innerBrace) === 123 ? innerBrace : innerBrace + 1;
+      continue;
+    }
+
+    const expr = raw.slice(open + 2, nextClose).trim();
+    if (expr.length > 0) {
+      onToken(expr);
+    }
+    cursor = nextClose + 2;
+  }
+}
 
 const BLOCKED_TEMPLATE_KEYS = new Set([
   '__defineGetter__',
@@ -38,8 +127,10 @@ function replaceSlots(
   raw: string,
   vars: Readonly<Record<string, string>>
 ): string {
-  return raw.replace(SLOT_RE, (full, key: string) =>
-    isSafeObjectKey(key) && Object.hasOwn(vars, key) ? vars[key] : full
+  return scanTemplateTokens(raw, (full, key) =>
+    SLOT_KEY_RE.test(key) && isSafeObjectKey(key) && Object.hasOwn(vars, key)
+      ? vars[key]
+      : full
   );
 }
 
@@ -757,11 +848,7 @@ export function extractTemplateSchema(
       const rec = node as Record<string, unknown>;
       const path = [...basePath, i];
       if (typeof rec.text === 'string') {
-        TOKEN_RE.lastIndex = 0;
-        let match: RegExpExecArray | null;
-        while ((match = TOKEN_RE.exec(rec.text)) !== null) {
-          const expr = match[1]?.trim();
-          if (!expr) continue;
+        forEachTemplateToken(rec.text, (expr) => {
           const tokenText = expr;
           if (!isSafeTemplatePath(expr)) {
             problems.push({
@@ -769,7 +856,7 @@ export function extractTemplateSchema(
               detail: `Invalid template token "${tokenText}".`,
               path,
             });
-            continue;
+            return;
           }
           if (repeatCtx) {
             const entry = repeatMap.get(repeatCtx.key);
@@ -782,7 +869,7 @@ export function extractTemplateSchema(
             }
           }
           tokenVars.add(expr);
-        }
+        });
         continue;
       }
 
@@ -928,16 +1015,62 @@ export function compileTemplate(
   let prefilledFields = 0;
   let flattenedFields = 0;
   let outputNodes = 0;
+  let totalTextLength = 0;
+  let limitExceeded = false;
 
   const rootScope = createSafeScope(input.data);
+
+  const recordLimitExceeded = (
+    detail: string,
+    path: ReadonlyArray<number | string>
+  ): void => {
+    if (!limitExceeded) {
+      limitExceeded = true;
+      problems.push({
+        code: 'limit-exceeded',
+        detail,
+        path,
+      });
+    }
+  };
+
+  const reserveOutputNode = (path: ReadonlyArray<number | string>): boolean => {
+    if (limitExceeded) return false;
+    if (outputNodes + 1 > limits.maxOutputNodes) {
+      recordLimitExceeded(
+        `Template output nodes exceeded ${limits.maxOutputNodes}.`,
+        path
+      );
+      return false;
+    }
+    outputNodes += 1;
+    return true;
+  };
+
+  const reserveTextLength = (
+    addedLength: number,
+    path: ReadonlyArray<number | string>
+  ): boolean => {
+    if (limitExceeded) return false;
+    if (totalTextLength + addedLength > limits.maxTextLength) {
+      recordLimitExceeded(
+        `Template output text length exceeded ${limits.maxTextLength}.`,
+        path
+      );
+      return false;
+    }
+    totalTextLength += addedLength;
+    return true;
+  };
 
   const substituteText = (
     text: string,
     scope: Readonly<Record<string, unknown>>,
     path: ReadonlyArray<number | string>
-  ): string =>
-    text.replace(TOKEN_RE, (full, rawExpr: string) => {
-      const expr = rawExpr.trim();
+  ): string => {
+    let runningLen = text.length;
+    return scanTemplateTokens(text, (full, expr) => {
+      if (limitExceeded) return '';
       const tokenText = expr;
       if (!isSafeTemplatePath(expr)) {
         problems.push({
@@ -955,13 +1088,26 @@ export function compileTemplate(
             detail: `Missing template variable "${expr}".`,
             path,
           });
+          runningLen -= full.length;
           return '';
         }
-        return missingPolicy === 'keep' ? full : '';
+        if (missingPolicy === 'keep') return full;
+        runningLen -= full.length;
+        return '';
       }
       substitutedTokens += 1;
-      return formatTemplateValue(res.value);
+      const formatted = formatTemplateValue(res.value);
+      runningLen += formatted.length - full.length;
+      if (totalTextLength + runningLen > limits.maxTextLength) {
+        recordLimitExceeded(
+          `Template output text length exceeded ${limits.maxTextLength}.`,
+          path
+        );
+        return '';
+      }
+      return formatted;
     });
+  };
 
   const compileList = (
     nodes: readonly unknown[],
@@ -970,6 +1116,7 @@ export function compileTemplate(
     repeatSuffix: string,
     depth: number
   ): unknown[] => {
+    if (limitExceeded) return [];
     if (depth > limits.maxDepth) {
       problems.push({
         code: 'limit-exceeded',
@@ -984,16 +1131,19 @@ export function compileTemplate(
     let inBranchChain = false;
 
     for (let i = 0; i < nodes.length; i += 1) {
+      if (limitExceeded) break;
       const raw = nodes[i];
       if (!raw || typeof raw !== 'object') continue;
       const node = raw as Record<string, unknown>;
       const path = [...basePath, i];
 
       if (typeof node.text === 'string') {
-        outputNodes += 1;
+        if (!reserveOutputNode(path)) break;
+        const nextText = substituteText(node.text, scope, path);
+        if (limitExceeded || !reserveTextLength(nextText.length, path)) break;
         out.push({
           ...cloneValue(node),
-          text: substituteText(node.text, scope, path),
+          text: nextText,
         });
         inBranchChain = false;
         continue;
@@ -1060,6 +1210,7 @@ export function compileTemplate(
         itemScope: Readonly<Record<string, unknown>>,
         suffix: string
       ) => {
+        if (limitExceeded) return;
         const cloned: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(node)) {
           if (k === 'templateRule' || k === 'children') continue;
@@ -1085,9 +1236,11 @@ export function compileTemplate(
             const found = readScopePath(itemScope, lookupKey);
             if (found.found && isFieldValue(found.value)) {
               if (flattenPrefilled) {
+                if (!reserveOutputNode(path)) return;
+                const formatted = formatTemplateValue(found.value);
+                if (!reserveTextLength(formatted.length, path)) return;
                 flattenedFields += 1;
-                outputNodes += 1;
-                out.push({ text: formatTemplateValue(found.value) });
+                out.push({ text: formatted });
                 return;
               }
               prefilledFields += 1;
@@ -1096,6 +1249,7 @@ export function compileTemplate(
           }
         }
 
+        if (!reserveOutputNode(path)) return;
         if (Array.isArray(node.children)) {
           cloned.children = compileList(
             node.children,
@@ -1104,8 +1258,8 @@ export function compileTemplate(
             suffix,
             depth + 1
           );
+          if (limitExceeded) return;
         }
-        outputNodes += 1;
         out.push(cloned);
       };
 
@@ -1140,6 +1294,7 @@ export function compileTemplate(
         }
         const alias = rule.as ?? 'item';
         for (let r = 0; r < items.length; r += 1) {
+          if (limitExceeded) break;
           const item = items[r];
           const childScope = createSafeScope(
             isPlainObject(item) ? item : undefined,
@@ -1219,6 +1374,21 @@ function quoteCsvField(value: string): string {
   return value;
 }
 
+function isCsvFormulaTrigger(ch: string): boolean {
+  return (
+    ch === '=' ||
+    ch === '+' ||
+    ch === '-' ||
+    ch === '@' ||
+    ch === '|' ||
+    ch === '\uFF1D' ||
+    ch === '\uFF0B' ||
+    ch === '\uFF0D' ||
+    ch === '\uFF20' ||
+    ch === '\uFF5C'
+  );
+}
+
 export function sanitizeTemplateCsvCell(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value === 'number') {
@@ -1226,17 +1396,25 @@ export function sanitizeTemplateCsvCell(value: unknown): string {
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false';
   const raw = typeof value === 'string' ? value : formatTemplateValue(value);
-  const trimmed = raw.trimStart();
-  const lead = trimmed[0];
+  if (raw.length === 0) return '';
+
+  const firstCode = raw.charCodeAt(0);
+  const startsWithControl = firstCode <= 0x1f || firstCode === 0x7f;
+
+  let firstVisibleIdx = 0;
+  while (firstVisibleIdx < raw.length) {
+    const code = raw.charCodeAt(firstVisibleIdx);
+    if (code <= 0x20 || code === 0x7f || /\s/.test(raw[firstVisibleIdx])) {
+      firstVisibleIdx += 1;
+    } else {
+      break;
+    }
+  }
+  const lead = firstVisibleIdx < raw.length ? raw[firstVisibleIdx] : '';
+  const isCleanNumeric =
+    !startsWithControl && NUMERIC_LITERAL_RE.test(raw.trim());
   const dangerous =
-    !NUMERIC_LITERAL_RE.test(raw.trim()) &&
-    (lead === '=' ||
-      lead === '+' ||
-      lead === '-' ||
-      lead === '@' ||
-      lead === '|' ||
-      raw.startsWith('\t') ||
-      raw.startsWith('\r'));
+    startsWithControl || (!isCleanNumeric && isCsvFormulaTrigger(lead));
   return quoteCsvField(dangerous ? `'${raw}` : raw);
 }
 

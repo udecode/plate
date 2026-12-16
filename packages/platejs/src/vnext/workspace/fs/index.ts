@@ -4,7 +4,9 @@ import {
   type DocumentValue,
   type Editor,
   isElementNode,
+  isSafeObjectKey,
 } from '../../core';
+import { sha256Hex } from '../blobs';
 import type { Workspace } from '../client';
 import type { DocId, DocSummary } from '../types';
 
@@ -38,9 +40,25 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 export const CANONICAL_AUTHORITY_LOCK_PATH: VaultPath =
   '.workspace/authority.lock';
 
+const WINDOWS_DRIVE_RE = /^[A-Za-z]:/;
+
+function hasControlChar(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function normalizeVaultPath(raw: string): VaultPath | null {
   if (typeof raw !== 'string' || raw.length === 0) return null;
-  if (raw.includes('\\') || raw.startsWith('/') || raw.endsWith('/')) {
+  if (
+    hasControlChar(raw) ||
+    raw.includes('\\') ||
+    raw.startsWith('/') ||
+    raw.endsWith('/') ||
+    WINDOWS_DRIVE_RE.test(raw)
+  ) {
     return null;
   }
   const normalized = raw.normalize('NFC');
@@ -49,6 +67,14 @@ export function normalizeVaultPath(raw: string): VaultPath | null {
     if (segment.length === 0 || segment === '.' || segment === '..') {
       return null;
     }
+  }
+  return normalized;
+}
+
+function requireVaultPath(raw: string, op: string): VaultPath {
+  const normalized = normalizeVaultPath(raw);
+  if (normalized === null) {
+    throw new Error(`Invalid VaultPath "${raw}" in ${op}.`);
   }
   return normalized;
 }
@@ -401,56 +427,75 @@ export function memoryFileSystemAdapter(
   if (initial) {
     const now = Date.now();
     for (const [rawPath, content] of Object.entries(initial)) {
-      const p = normalizeVaultPath(rawPath) ?? rawPath;
+      const p = requireVaultPath(rawPath, 'memoryFileSystemAdapter');
       files.set(p, { data: toBytes(content), mtimeMs: now });
     }
   }
+  const runAsync = <T>(fn: () => T): Promise<T> => {
+    try {
+      return Promise.resolve(fn());
+    } catch (error) {
+      return Promise.reject(
+        error instanceof Error ? error : new Error(String(error))
+      );
+    }
+  };
   return {
-    createFileExclusive: (path, data) => {
-      if (files.has(path)) return Promise.resolve(false);
-      files.set(path, { data: new Uint8Array(data), mtimeMs: Date.now() });
-      return Promise.resolve(true);
-    },
-    deleteFile: (path) => {
-      files.delete(path);
-      return Promise.resolve();
-    },
-    listFiles: (dirPath) => {
-      const prefix = dirPath ? `${dirPath}/` : '';
-      return Promise.resolve(
-        [...files.keys()]
+    createFileExclusive: (path, data) =>
+      runAsync(() => {
+        const p = requireVaultPath(path, 'createFileExclusive');
+        if (files.has(p)) return false;
+        files.set(p, { data: new Uint8Array(data), mtimeMs: Date.now() });
+        return true;
+      }),
+    deleteFile: (path) =>
+      runAsync(() => {
+        const p = requireVaultPath(path, 'deleteFile');
+        files.delete(p);
+      }),
+    listFiles: (dirPath) =>
+      runAsync(() => {
+        const prefix =
+          dirPath !== undefined && dirPath !== ''
+            ? `${requireVaultPath(dirPath, 'listFiles')}/`
+            : '';
+        return [...files.keys()]
           .filter((k) => !prefix || k.startsWith(prefix))
           .sort()
-          .map((path) => ({ kind: 'file' as const, path }))
-      );
-    },
-    readFile: (path) => {
-      const rec = files.get(path);
-      return Promise.resolve(rec ? new Uint8Array(rec.data) : null);
-    },
-    rename: (from, to) => {
-      const rec = files.get(from);
-      if (!rec) return Promise.resolve();
-      files.delete(from);
-      files.set(to, rec);
-      return Promise.resolve();
-    },
-    stat: (path) => {
-      const rec = files.get(path);
-      return Promise.resolve(
-        rec
+          .map((path) => ({ kind: 'file' as const, path }));
+      }),
+    readFile: (path) =>
+      runAsync(() => {
+        const p = requireVaultPath(path, 'readFile');
+        const rec = files.get(p);
+        return rec ? new Uint8Array(rec.data) : null;
+      }),
+    rename: (from, to) =>
+      runAsync(() => {
+        const safeFrom = requireVaultPath(from, 'rename(from)');
+        const safeTo = requireVaultPath(to, 'rename(to)');
+        const rec = files.get(safeFrom);
+        if (!rec) return;
+        files.delete(safeFrom);
+        files.set(safeTo, rec);
+      }),
+    stat: (path) =>
+      runAsync(() => {
+        const p = requireVaultPath(path, 'stat');
+        const rec = files.get(p);
+        return rec
           ? {
               kind: 'file' as const,
               mtimeMs: rec.mtimeMs,
               size: rec.data.byteLength,
             }
-          : null
-      );
-    },
-    writeFile: (path, data) => {
-      files.set(path, { data: new Uint8Array(data), mtimeMs: Date.now() });
-      return Promise.resolve();
-    },
+          : null;
+      }),
+    writeFile: (path, data) =>
+      runAsync(() => {
+        const p = requireVaultPath(path, 'writeFile');
+        files.set(p, { data: new Uint8Array(data), mtimeMs: Date.now() });
+      }),
   };
 }
 
@@ -481,38 +526,113 @@ export function assertCloudSafeReceipt<T>(
   return receipt;
 }
 
+const FRONTMATTER_BLOCK_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const PRIVATE_FLAG_LINE_RE =
+  /(?:^|\r?\n)\s*private\s*:\s*(?:"\s*true\s*"|'\s*true\s*'|true)(?:\s*(?:#.*)?)(?=\r?\n|$)/i;
+
+function parseSimpleFrontmatter(
+  text: string
+): Readonly<Record<string, unknown>> | null {
+  const match = FRONTMATTER_BLOCK_RE.exec(text);
+  if (!match) return null;
+  const out: Record<string, unknown> = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const colonIdx = trimmed.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const key = trimmed.slice(0, colonIdx).trim();
+    if (!isSafeObjectKey(key)) continue;
+    let rawVal = trimmed.slice(colonIdx + 1).trim();
+    if (
+      (rawVal.startsWith('"') && rawVal.endsWith('"') && rawVal.length >= 2) ||
+      (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
+    ) {
+      rawVal = rawVal.slice(1, -1).trim();
+    } else {
+      const commentIdx = rawVal.indexOf(' #');
+      if (commentIdx !== -1) rawVal = rawVal.slice(0, commentIdx).trim();
+    }
+    const lower = rawVal.toLowerCase();
+    if (lower === 'true') out[key] = true;
+    else if (lower === 'false') out[key] = false;
+    else out[key] = rawVal;
+  }
+  return Object.freeze(out);
+}
+
+function isTruthyPrivateFlag(value: unknown): boolean {
+  if (value === true) return true;
+  if (typeof value === 'string') return value.trim().toLowerCase() === 'true';
+  return false;
+}
+
 export async function verifyCloudSafeFile(
   fs: FileSystemAdapter,
   relPath: VaultPath,
   options?: VerifyCloudSafeFileOptions
 ): Promise<CloudSafeResult> {
-  const bytes = await fs.readFile(relPath);
+  const safePath = normalizeVaultPath(relPath);
+  if (safePath === null) {
+    return Object.freeze({
+      detail: `Invalid VaultPath "${relPath}".`,
+      ok: false as const,
+      reason: 'invalid-path',
+    });
+  }
+  const bytes = await fs.readFile(safePath);
   if (bytes === null) {
     return Object.freeze({
-      detail: `File "${relPath}" does not exist on disk.`,
+      detail: `File "${safePath}" does not exist on disk.`,
       ok: false as const,
       reason: 'missing-file',
     });
   }
-  const text = UTF8_DECODER.decode(bytes);
-  if (/(?:^|\n)private\s*:\s*true\b/i.test(text)) {
+  const diskSha256 = sha256Hex(bytes);
+  if (
+    options?.expectedDiskSha256 !== undefined &&
+    diskSha256 !== options.expectedDiskSha256
+  ) {
     return Object.freeze({
-      detail: `File "${relPath}" is marked private.`,
+      detail: `File "${safePath}" digest mismatch: expected "${options.expectedDiskSha256}", got "${diskSha256}".`,
+      ok: false as const,
+      reason: 'digest-mismatch',
+    });
+  }
+  let text: string;
+  try {
+    text = UTF8_DECODER.decode(bytes);
+  } catch {
+    return Object.freeze({
+      detail: `File "${safePath}" is not valid UTF-8.`,
+      ok: false as const,
+      reason: 'invalid-utf8',
+    });
+  }
+  const frontmatter = parseSimpleFrontmatter(text);
+  const livePrivate = isTruthyPrivateFlag(options?.liveDocument?.meta?.private);
+  if (
+    livePrivate ||
+    (frontmatter !== null && isTruthyPrivateFlag(frontmatter.private)) ||
+    PRIVATE_FLAG_LINE_RE.test(text)
+  ) {
+    return Object.freeze({
+      detail: `File "${safePath}" is marked private.`,
       key: 'private',
       ok: false as const,
       reason: 'private-flag',
     });
   }
   const receipt: CloudSafeReceipt = Object.freeze({
-    diskSha256: String(bytes.byteLength),
+    diskSha256,
     ...(options?.docId !== undefined ? { docId: options.docId } : {}),
     policyFingerprint: 'default',
-    relPath,
+    relPath: safePath,
     value: Object.freeze({
-      diskSha256: String(bytes.byteLength),
+      diskSha256,
       ...(options?.docId !== undefined ? { docId: options.docId } : {}),
-      frontmatter: null,
-      relPath,
+      frontmatter,
+      relPath: safePath,
       text,
     }),
     verifiedAt: options?.now ? options.now() : Date.now(),

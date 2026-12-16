@@ -1,11 +1,14 @@
 import {
+  cloneValue,
   decodeHtmlEntities,
   definePlugin,
   type Descendant,
   type DocumentValue,
   type EditorDocumentRecords,
   type ElementNode,
+  getNodeAt,
   isElementNode,
+  isSafeObjectKey,
   isTextNode,
 } from '../core';
 import { sanitizeInterchangeUrl } from '../interchange';
@@ -13,6 +16,7 @@ import { sanitizeInterchangeUrl } from '../interchange';
 function escapeMarkdownText(raw: string): string {
   return raw
     .replaceAll('\\', '\\\\')
+    .replaceAll('`', '\\`')
     .replaceAll('<', '\\<')
     .replaceAll('>', '\\>')
     .replaceAll('[', '\\[')
@@ -142,12 +146,180 @@ function escapeLeadingParagraphSyntax(line: string): string {
   return line;
 }
 
+function resolveMarkdownProjectionNodes(
+  nodes: readonly Descendant[],
+  projection: 'accepted' | 'proposed'
+): Descendant[] {
+  const out: Descendant[] = [];
+  for (const node of nodes) {
+    const rec = node as Record<string, unknown>;
+    let hasInsert = false;
+    let hasDelete = false;
+    const updatePrevs: Array<Record<string, unknown>> = [];
+
+    if (Array.isArray(rec.authored)) {
+      for (const entry of rec.authored) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          continue;
+        }
+        const item = entry as Record<string, unknown>;
+        if (item.kind === 'insert') hasInsert = true;
+        else if (item.kind === 'delete') hasDelete = true;
+        else if (
+          item.kind === 'update' &&
+          item.prev &&
+          typeof item.prev === 'object' &&
+          !Array.isArray(item.prev)
+        ) {
+          updatePrevs.push(item.prev as Record<string, unknown>);
+        }
+      }
+    }
+
+    let hasBareSuggestion = rec.suggestion === true;
+    for (const key of Object.keys(rec)) {
+      if (!key.startsWith('suggestion_')) continue;
+      const val = rec[key];
+      if (val === true) {
+        hasBareSuggestion = true;
+      } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const entry = val as Record<string, unknown>;
+        if (entry.type === 'insert') hasInsert = true;
+        else if (entry.type === 'delete') hasDelete = true;
+      }
+    }
+    if (hasBareSuggestion && !hasDelete) hasInsert = true;
+    if (isElementNode(node) && node.type === 'suggestion') hasInsert = true;
+
+    if (
+      (projection === 'accepted' && hasInsert) ||
+      (projection === 'proposed' && hasDelete)
+    ) {
+      continue;
+    }
+
+    const cleaned: Record<string, unknown> = {};
+    for (const key of Object.keys(rec)) {
+      if (
+        !isSafeObjectKey(key) ||
+        key === 'children' ||
+        key === 'authored' ||
+        key === 'suggestion' ||
+        key.startsWith('suggestion_')
+      ) {
+        continue;
+      }
+      cleaned[key] = cloneValue(rec[key]);
+    }
+    if (projection === 'accepted' && updatePrevs.length > 0) {
+      for (let i = updatePrevs.length - 1; i >= 0; i -= 1) {
+        const prev = updatePrevs[i];
+        for (const k of Object.keys(prev)) {
+          if (!isSafeObjectKey(k) || k === 'children' || k === 'text') continue;
+          if (prev[k] === undefined) delete cleaned[k];
+          else cleaned[k] = cloneValue(prev[k]);
+        }
+      }
+    }
+    if (isElementNode(node)) {
+      const nextChildren = resolveMarkdownProjectionNodes(
+        node.children,
+        projection
+      );
+      cleaned.children =
+        nextChildren.length === 0 && node.children.length > 0
+          ? [{ text: '' }]
+          : nextChildren;
+    }
+    out.push(cleaned as unknown as Descendant);
+  }
+  return out;
+}
+
+function applyMarkdownProposedRecords(
+  children: Descendant[],
+  records:
+    | Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    | undefined
+): void {
+  const col =
+    records && Object.hasOwn(records, 'suggestions')
+      ? records.suggestions
+      : undefined;
+  if (!col) return;
+  const sugs: Array<{
+    readonly createdAt: number;
+    readonly kind: 'delete' | 'insert';
+    readonly offset: number;
+    readonly path: readonly number[];
+    readonly text: string;
+  }> = [];
+  for (const key of Object.keys(col)) {
+    if (!isSafeObjectKey(key)) continue;
+    const item = col[key];
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    if (
+      r.id === key &&
+      (r.kind === 'insert' || r.kind === 'delete') &&
+      typeof r.offset === 'number' &&
+      Number.isFinite(r.offset) &&
+      Array.isArray(r.path) &&
+      typeof r.text === 'string' &&
+      r.root === undefined
+    ) {
+      sugs.push({
+        createdAt: typeof r.createdAt === 'number' ? r.createdAt : 0,
+        kind: r.kind,
+        offset: r.offset,
+        path: r.path as readonly number[],
+        text: r.text,
+      });
+    }
+  }
+  if (sugs.length === 0) return;
+  sugs.sort((a, b) => b.offset - a.offset || b.createdAt - a.createdAt);
+  for (const sug of sugs) {
+    const leaf = getNodeAt(children, sug.path);
+    if (!leaf || !isTextNode(leaf)) continue;
+    const mut = leaf as { text: string };
+    const off = Math.max(0, Math.min(Math.floor(sug.offset), mut.text.length));
+    if (sug.kind === 'insert') {
+      mut.text = mut.text.slice(0, off) + sug.text + mut.text.slice(off);
+    } else {
+      mut.text = mut.text.slice(0, off) + mut.text.slice(off + sug.text.length);
+    }
+  }
+}
+
+function projectMarkdownSource(
+  source: DocumentValue | readonly Descendant[],
+  projection?: string
+): DocumentValue | readonly Descendant[] {
+  if (projection !== 'accepted' && projection !== 'proposed') {
+    return source;
+  }
+  const doc: DocumentValue = Array.isArray(source)
+    ? { children: cloneValue(source) }
+    : cloneValue(source as DocumentValue);
+  const clonedChildren = cloneValue(doc.children) as Descendant[];
+  if (projection === 'proposed') {
+    applyMarkdownProposedRecords(clonedChildren, doc.records);
+  }
+  return {
+    ...doc,
+    children: resolveMarkdownProjectionNodes(clonedChildren, projection),
+  };
+}
+
 function serializeMarkdownString(
-  source: DocumentValue | readonly Descendant[]
+  source: DocumentValue | readonly Descendant[],
+  projection?: string
 ): string {
-  const blocks = Array.isArray(source)
-    ? source
-    : (source as DocumentValue).children;
+  const projected = projectMarkdownSource(source, projection);
+  const blocks = Array.isArray(projected)
+    ? projected
+    : (projected as DocumentValue).children;
   const sections: string[] = [];
 
   for (const block of blocks) {
@@ -212,7 +384,7 @@ export function serializeMarkdown(
   source: DocumentValue | readonly Descendant[],
   options?: MarkdownSerializeOptions
 ): string | MarkdownSerializeResult {
-  const data = serializeMarkdownString(source);
+  const data = serializeMarkdownString(source, options?.projection);
   if (options !== undefined) {
     return {
       data,
@@ -224,17 +396,69 @@ export function serializeMarkdown(
 }
 
 /**
- * Pre-scans all unescaped `]` positions in O(n) so bracket lookups never
- * degrade to O(n^2) on pathological inputs like `"![a".repeat(40000) + "]"`.
+ * Pre-indexes every unescaped backtick run by run length in O(n) so code-span matching
+ * stays O(log n) per backtick run even on adversarial inputs.
  */
-function buildUnescapedCloseBrackets(raw: string): number[] {
-  const positions: number[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
+function buildBacktickRunsByLen(raw: string): Map<number, number[]> {
+  const map = new Map<number, number[]>();
+  const n = raw.length;
+  let i = 0;
+  while (i < n) {
     if (raw[i] === '\\') {
-      i += 1;
+      i += 2;
       continue;
     }
-    if (raw[i] === ']') positions.push(i);
+    if (raw[i] === '`') {
+      let end = i + 1;
+      while (end < n && raw[end] === '`') end += 1;
+      const len = end - i;
+      let list = map.get(len);
+      if (!list) {
+        list = [];
+        map.set(len, list);
+      }
+      list.push(i);
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return map;
+}
+
+/**
+ * Pre-scans all unescaped `]` positions outside matched backtick code spans so `]`
+ * inside inline code spans never closes a `[label](url)` link and bracket lookups
+ * never degrade to O(n^2).
+ */
+function buildUnescapedCloseBrackets(
+  raw: string,
+  backtickRunsByLen: ReadonlyMap<number, readonly number[]>
+): number[] {
+  const positions: number[] = [];
+  const n = raw.length;
+  let i = 0;
+  while (i < n) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let fenceEnd = i + 1;
+      while (fenceEnd < n && raw[fenceEnd] === '`') fenceEnd += 1;
+      const fenceLen = fenceEnd - i;
+      const runs = backtickRunsByLen.get(fenceLen);
+      const matchIdx = runs ? findNextFromSorted(runs, fenceEnd) : -1;
+      if (matchIdx !== -1 && matchIdx > fenceEnd) {
+        i = matchIdx + fenceLen;
+        continue;
+      }
+      i = fenceEnd;
+      continue;
+    }
+    if (ch === ']') positions.push(i);
+    i += 1;
   }
   return positions;
 }
@@ -321,8 +545,8 @@ function parseLinkDestination(
   return { closeParen: i, url };
 }
 
-// O(n) linear inline Markdown parser immune to quadratic backtracking and bracket-escape URL injection.
-function parseInlineMarkdown(raw: string): Descendant[] {
+// O(n log n) inline Markdown parser immune to quadratic backtracking and code-span URL hijack.
+function parseInlineMarkdown(raw: string, allowLinks = true): Descendant[] {
   const out: Descendant[] = [];
   let textBuf = '';
   const flush = () => {
@@ -333,9 +557,9 @@ function parseInlineMarkdown(raw: string): Descendant[] {
   };
 
   const n = raw.length;
-  const closeBrackets = buildUnescapedCloseBrackets(raw);
+  const backtickRunsByLen = buildBacktickRunsByLen(raw);
+  const closeBrackets = buildUnescapedCloseBrackets(raw, backtickRunsByLen);
   let i = 0;
-  let noMoreBacktick = false;
   let noMoreBold = false;
   let noMoreStrike = false;
   let noMoreItalic = false;
@@ -348,24 +572,12 @@ function parseInlineMarkdown(raw: string): Descendant[] {
       continue;
     }
 
-    if (ch === '`' && !noMoreBacktick) {
+    if (ch === '`') {
       let fenceEnd = i + 1;
       while (fenceEnd < n && raw[fenceEnd] === '`') fenceEnd += 1;
       const fenceLen = fenceEnd - i;
-      const fenceStr = raw.slice(i, fenceEnd);
-      let searchFrom = fenceEnd;
-      let matchIdx = -1;
-      while (searchFrom < n) {
-        const cand = raw.indexOf(fenceStr, searchFrom);
-        if (cand === -1) break;
-        const prevIsTick = cand > fenceEnd && raw[cand - 1] === '`';
-        const nextIsTick = cand + fenceLen < n && raw[cand + fenceLen] === '`';
-        if (!prevIsTick && !nextIsTick) {
-          matchIdx = cand;
-          break;
-        }
-        searchFrom = cand + 1;
-      }
+      const runs = backtickRunsByLen.get(fenceLen);
+      const matchIdx = runs ? findNextFromSorted(runs, fenceEnd) : -1;
       if (matchIdx !== -1 && matchIdx > fenceEnd) {
         let codeText = raw.slice(fenceEnd, matchIdx);
         // CommonMark §6.1: strip exactly one leading & trailing space if non-empty and not all spaces.
@@ -382,10 +594,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
         i = matchIdx + fenceLen;
         continue;
       }
-      if (fenceLen === 1 && !raw.includes('`', fenceEnd)) {
-        noMoreBacktick = true;
-      }
-      textBuf += fenceStr;
+      textBuf += raw.slice(i, fenceEnd);
       i = fenceEnd;
       continue;
     }
@@ -417,7 +626,7 @@ function parseInlineMarkdown(raw: string): Descendant[] {
       continue;
     }
 
-    if (ch === '[') {
+    if (ch === '[' && allowLinks) {
       const closeBracket = findNextFromSorted(closeBrackets, i + 1);
       if (
         closeBracket !== -1 &&
@@ -426,17 +635,20 @@ function parseInlineMarkdown(raw: string): Descendant[] {
       ) {
         const dest = parseLinkDestination(raw, closeBracket + 1);
         if (dest) {
-          const label = unescapeMarkdownText(raw.slice(i + 1, closeBracket));
+          const labelChildren = parseInlineMarkdown(
+            raw.slice(i + 1, closeBracket),
+            false
+          );
           const safe = sanitizeInterchangeUrl(decodeHtmlEntities(dest.url));
           flush();
           if (safe) {
             out.push({
-              children: [{ text: label }],
+              children: labelChildren,
               type: 'link',
               url: safe,
             });
           } else {
-            out.push({ text: label });
+            out.push(...labelChildren);
           }
           i = dest.closeParen + 1;
           continue;
@@ -1099,7 +1311,10 @@ export function serializeMarkdownPreservingSpans(
     'nextDoc' in inputOrSource
   ) {
     const input = inputOrSource as SerializeMarkdownPreservingSpansInput;
-    const text = serializeMarkdownString(input.nextDoc);
+    const text = serializeMarkdownString(
+      input.nextDoc,
+      input.options?.projection
+    );
     const blockSpans = buildParsedBlockSpans(
       input.nextDoc.children,
       0,
@@ -1175,7 +1390,7 @@ export function createMarkdownBridgeCodec(
       return parsed.ok ? parsed.document : { children: [] };
     },
     encode: (source: DocumentValue | readonly Descendant[]) =>
-      serializeMarkdownString(source),
+      serializeMarkdownString(source, serializeOpts.projection),
     parse: (markdown: string) => parseMarkdownDocument(markdown, parseOpts),
     parseWithSpans: (source: string): MarkdownBridgeCodecParseResult => {
       const parsed = parseMarkdownWithSpans(source, parseOpts);
@@ -1200,7 +1415,7 @@ export function createMarkdownBridgeCodec(
     serializeFresh: (
       document: DocumentValue
     ): MarkdownBridgeCodecSerializeResult => {
-      const text = serializeMarkdownString(document);
+      const text = serializeMarkdownString(document, serializeOpts.projection);
       const blockSpans = buildParsedBlockSpans(
         document.children,
         0,
@@ -1441,16 +1656,19 @@ export const MarkdownPlugin = definePlugin({
         | readonly Descendant[]
         | MarkdownSerializeOptions
     ): MarkdownSerializeResult => {
-      const target =
-        sourceOrOptions &&
+      const isDirectSource =
+        sourceOrOptions !== undefined &&
         (Array.isArray(sourceOrOptions) ||
           (typeof sourceOrOptions === 'object' &&
-            'children' in sourceOrOptions))
-          ? (sourceOrOptions as DocumentValue | readonly Descendant[])
-          : ((sourceOrOptions as MarkdownSerializeOptions | undefined)
-              ?.document ?? editor.read.value());
+            'children' in sourceOrOptions));
+      const opts = isDirectSource
+        ? undefined
+        : (sourceOrOptions as MarkdownSerializeOptions | undefined);
+      const target = isDirectSource
+        ? (sourceOrOptions as DocumentValue | readonly Descendant[])
+        : (opts?.document ?? editor.read.value());
       return {
-        data: serializeMarkdownString(target),
+        data: serializeMarkdownString(target, opts?.projection),
         diagnostics: [],
         ok: true,
       };

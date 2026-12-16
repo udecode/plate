@@ -661,11 +661,29 @@ export const TablePlugin = definePlugin({
         ) {
           return false;
         }
-        const cell = ed.read.node([...tablePath, rowIndex, cellIndex]);
+        const table = ed.read.node(tablePath);
+        if (!table || !isElementNode(table)) return false;
+        const originRow = table.children[rowIndex];
+        if (!originRow || !isElementNode(originRow)) return false;
+        const cell = originRow.children[cellIndex];
         if (!cell || !isElementNode(cell)) return false;
         const cs = getColSpan(cell);
         const rs = getRowSpan(cell);
         if (cs <= 1 && rs <= 1) return false;
+
+        const map = TableMap.get(table);
+        let targetCol = cellIndex;
+        let seenInOriginRow = 0;
+        for (let ord = 0; ord < map.cellCount; ord += 1) {
+          if (map.cellRows[ord] !== rowIndex) continue;
+          if (seenInOriginRow === cellIndex) {
+            targetCol = map.cellCols[ord];
+            break;
+          }
+          seenInOriginRow += 1;
+        }
+
+        const endRow = Math.min(table.children.length, rowIndex + rs);
         const committed = ed.tx((tx) => {
           tx.setNodeProps([...tablePath, rowIndex, cellIndex], {
             colSpan: undefined,
@@ -674,14 +692,26 @@ export const TablePlugin = definePlugin({
           if (cs > 1) {
             tx.insertNodes(
               [...tablePath, rowIndex],
-              cellIndex + 1,
+              Math.min(cellIndex + 1, originRow.children.length),
               Array.from({ length: cs - 1 }, () => createEmptyCell())
             );
           }
-          for (let r = rowIndex + 1; r < rowIndex + rs; r += 1) {
+          for (let r = rowIndex + 1; r < endRow; r += 1) {
+            const spannedRow = table.children[r];
+            if (!spannedRow || !isElementNode(spannedRow)) continue;
+            let physicalColIndex = 0;
+            for (let ord = 0; ord < map.cellCount; ord += 1) {
+              if (map.cellRows[ord] === r && map.cellCols[ord] < targetCol) {
+                physicalColIndex += 1;
+              }
+            }
+            const clampedInsertIndex = Math.min(
+              physicalColIndex,
+              spannedRow.children.length
+            );
             tx.insertNodes(
               [...tablePath, r],
-              cellIndex,
+              clampedInsertIndex,
               Array.from({ length: cs }, () => createEmptyCell())
             );
           }

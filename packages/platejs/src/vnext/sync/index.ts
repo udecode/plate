@@ -734,3 +734,7 @@ export const SyncPlugin = definePlugin({
   key: 'sync',
   options: DEFAULT_SYNC_OPTIONS,
 });
+
+export function sync(options?: SyncPluginOptions) {
+  return options ? SyncPlugin.configure(options) : SyncPlugin;
+}

@@ -1,4 +1,11 @@
-import { cloneValue, type DocumentValue, type Editor } from '../../core';
+import {
+  cloneValue,
+  createEditor,
+  createKit,
+  type DocumentValue,
+  type Editor,
+  sameValue,
+} from '../../core';
 import type {
   DocUrl,
   Workspace,
@@ -176,22 +183,65 @@ export function createWorkspaceBranch<TEditor = Editor>(
       .replace(/^(?:doc:\/\/|plate:\/\/doc\/)/, '')
       .split(/[?#]/)[0] as DocId;
 
+  const emptyDoc = (): DocumentValue => ({
+    children: [{ children: [{ text: '' }], type: 'p' }],
+  });
+
+  const readLiveParentDoc = (docId: DocId): DocumentValue | null => {
+    if (workspace) {
+      const parentEd = workspace
+        .doc(docId)
+        .editor() as unknown as Editor | null;
+      if (parentEd?.read?.value) return parentEd.read.value();
+      const stored = workspace.getDocument(docId);
+      if (stored) return stored;
+    }
+    return docs[docId] ?? null;
+  };
+
+  const spawnIsolatedEditor = (
+    docId: DocId,
+    explicitInitial?: DocumentValue
+  ): TEditor => {
+    const parentEd = workspace
+      ? (workspace.doc(docId).editor() as unknown as Editor | null)
+      : null;
+    const rawInitial =
+      explicitInitial ?? readLiveParentDoc(docId) ?? emptyDoc();
+    const clonedInitial = cloneValue(rawInitial);
+    if (!createdIds.has(docId) && !baseSnapshots.has(docId)) {
+      baseSnapshots.set(docId, cloneValue(clonedInitial));
+    }
+    const kit = parentEd?.kit ?? createKit([]);
+    const isolated = createEditor(
+      kit,
+      cloneValue(clonedInitial)
+    ) as unknown as TEditor;
+    stagedEditors.set(docId, isolated);
+    return isolated;
+  };
+
   const computeDiff = (): WorkspaceBranchDiff => {
     const modified = new Map<DocId, WorkspaceBranchDocDiff>();
+    let anyParentChanged = false;
     for (const [docId, staged] of stagedEditors.entries()) {
       if (createdIds.has(docId) || deletedIds.has(docId)) continue;
-      const base = baseSnapshots.get(docId) ?? {
-        children: [{ children: [{ text: '' }], type: 'p' }],
-      };
+      const base = baseSnapshots.get(docId) ?? emptyDoc();
       const ed = staged as unknown as Editor | undefined;
-      const head = ed?.read?.value ? ed.read.value() : base;
-      modified.set(docId, {
-        base,
-        changed: true,
-        empty: false,
-        head,
-        parentChanged: false,
-      });
+      const head = ed?.read?.value ? cloneValue(ed.read.value()) : base;
+      const liveParent = readLiveParentDoc(docId);
+      const parentChanged = liveParent !== null && !sameValue(base, liveParent);
+      if (parentChanged) anyParentChanged = true;
+      const changed = !sameValue(base, head);
+      if (changed) {
+        modified.set(docId, {
+          base: cloneValue(base),
+          changed: true,
+          empty: false,
+          head,
+          parentChanged,
+        });
+      }
     }
     return {
       created: [...createdIds],
@@ -199,7 +249,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       empty:
         createdIds.size === 0 && deletedIds.size === 0 && modified.size === 0,
       modified,
-      parentChanged: false,
+      parentChanged: anyParentChanged,
     };
   };
 
@@ -224,9 +274,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       const id = (options?.id ?? `branch-doc-${createdIds.size + 1}`) as DocId;
       createdIds.add(id);
       deletedIds.delete(id);
-      const handle = workspace?.create(options);
-      const ed = handle?.editor() ?? ({} as TEditor);
-      stagedEditors.set(id, ed);
+      const ed = spawnIsolatedEditor(id, options?.initialValue);
       return { doc: ed, id };
     },
     delete: (idOrUrl) => {
@@ -235,6 +283,10 @@ export function createWorkspaceBranch<TEditor = Editor>(
       createdIds.delete(docId);
     },
     destroy: () => {
+      for (const staged of stagedEditors.values()) {
+        const ed = staged as unknown as Editor | undefined;
+        ed?.destroy?.();
+      }
       stagedEditors.clear();
       baseSnapshots.clear();
       createdIds.clear();
@@ -245,9 +297,7 @@ export function createWorkspaceBranch<TEditor = Editor>(
       const docId = toDocId(idOrUrl);
       const existing = stagedEditors.get(docId);
       if (existing) return existing;
-      const ed = workspace?.doc(docId).editor() ?? ({} as TEditor);
-      stagedEditors.set(docId, ed);
-      return ed;
+      return spawnIsolatedEditor(docId);
     },
     docs,
     graph: emptyGraph,
@@ -266,6 +316,36 @@ export function createWorkspaceBranch<TEditor = Editor>(
       const d = computeDiff();
       if (d.empty) return { status: 'unchanged' as const };
       if (!options?.dryRun && workspace) {
+        for (const docId of d.created) {
+          const staged = stagedEditors.get(docId) as unknown as
+            | Editor
+            | undefined;
+          const initialValue = staged?.read?.value
+            ? cloneValue(staged.read.value())
+            : emptyDoc();
+          workspace.create({ id: docId, initialValue });
+        }
+        for (const [docId, docDiff] of d.modified.entries()) {
+          const parentEd = workspace
+            .doc(docId)
+            .editor() as unknown as Editor | null;
+          const nextDoc = cloneValue(docDiff.head);
+          if (parentEd?.tx) {
+            parentEd.tx(
+              (tx) => {
+                const curLen = parentEd.read.children().length;
+                if (curLen > 0) tx.removeNodes([], 0, curLen);
+                tx.insertNodes([], 0, nextDoc.children);
+              },
+              {
+                merge: false,
+                origin: options?.origin ?? 'workspace:branch-merge',
+              }
+            );
+          } else {
+            workspace.openDocument(docId, nextDoc);
+          }
+        }
         for (const docId of d.deleted) {
           workspace.delete(docId);
         }
@@ -289,16 +369,11 @@ export function createWorkspaceBranch<TEditor = Editor>(
       const existing = stagedEditors.get(docId);
       if (existing) return existing;
       if (workspace) {
-        const handle = await workspace.open(docId);
-        const ed = handle.editor() ?? ({} as TEditor);
-        const val = (ed as unknown as Editor)?.read?.value?.();
-        if (val) baseSnapshots.set(docId, cloneValue(val));
-        stagedEditors.set(docId, ed);
-        return ed;
+        const fromParent =
+          readLiveParentDoc(docId) ?? (await workspace.readDocument(docId));
+        return spawnIsolatedEditor(docId, fromParent ?? undefined);
       }
-      const fallback = {} as TEditor;
-      stagedEditors.set(docId, fallback);
-      return fallback;
+      return spawnIsolatedEditor(docId);
     },
     readIndex:
       workspace?.readIndex ??

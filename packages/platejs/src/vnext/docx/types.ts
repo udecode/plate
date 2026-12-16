@@ -36,6 +36,7 @@ export type DocxComment = Readonly<{
 /** Bounded resource limits enforced during DOCX import. */
 export type DocxImportLimits = Readonly<{
   maxComments: number;
+  maxCompressionRatio?: number;
   maxEntries: number;
   maxEntryBytes: number;
   maxExpandedBytes: number;

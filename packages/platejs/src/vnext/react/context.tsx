@@ -57,7 +57,7 @@ export function usePlugin<
 
 export function useEditorSelector<T>(
   selector: (editor: Editor) => T,
-  isEqual: (a: T, b: T) => boolean = Object.is
+  isEqual: (a: T, b: T) => boolean = sameValue
 ): T {
   const editor = useEditor();
   const cachedRef = useRef<{ initialized: boolean; value: T }>({

@@ -12,16 +12,20 @@ import {
   type InkDigitizedMode,
   type InkDirection,
   type InkMargin,
+  type InkMark,
   type InkPassage,
   type InkRulerState,
+  type InkSample,
   type InkStrokePlaybackPayload,
   type InkTool,
   type InkViewState,
+  renderInkPassageSvg,
 } from '../../../features/ink';
 import {
   type AnchorGeometry,
   type RangeAnchorGeometry,
   toReactPlugin,
+  useEditorSelector,
 } from '../../react';
 
 /**
@@ -189,91 +193,314 @@ type InkReactApi = {
   readonly toggleLastTool: () => boolean;
 };
 
+let inkMarkCounter = 1;
+
+function encodeSvgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function resolveAnchorBlockId(target: InkAnchorTarget): string | null {
+  return target.blockId ?? null;
+}
+
 const ReactInkBase = BaseInkPlugin.extend<
   Record<never, never>,
   Record<never, never>,
   InkReactApi,
   InkViewState
 >({
-  api: ({ state }): InkReactApi => ({
-    addAnchoredMark: (_input: InkAnchoredMarkInput): string | null => null,
-    images: (
-      _passages: readonly InkPassage[],
-      _options: InkImagesOptions
-    ): Promise<ReadonlyArray<InkPassageImages | null>> => Promise.resolve([]),
-    measureAnchor: (
-      _target: InkAnchorTarget,
-      _options?: InkAnchorMeasureOptions
-    ): InkAnchorLayout | null => null,
-    registerStrokePayload: (
-      _blobUri: string,
-      _payload: InkStrokePlaybackPayload
-    ): void => {},
-    replayMarks: (_options?: InkReplayOptions): boolean => false,
-    resolveStrokeTipAnchor: (
-      _blockId: string,
-      _timeMs?: number,
-      _container?: HTMLElement | null
-    ): InkStrokeTipAnchor | null => null,
-    setDigitizedMode: (digitizedMode: InkDigitizedMode): void => {
-      state.set('digitizedMode', digitizedMode);
-    },
-    setFingerDraws: (fingerDraws: boolean): void => {
-      state.set('fingerDraws', fingerDraws);
-    },
-    setHidden: (hidden: boolean): void => {
-      state.set('hidden', hidden);
-    },
-    setHiddenAuthors: (authors: readonly string[]): void => {
-      state.set('hiddenAuthors', [...new Set(authors)]);
-    },
-    setPicked: (ids: readonly string[]): void => {
-      state.set('picked', [...ids]);
-    },
-    setPrintInk: (printInk: boolean): void => {
-      state.set('printInk', printInk);
-    },
-    setRuler: (patch: Partial<InkRulerState>): void => {
-      const prev = state.get('ruler');
-      state.set('ruler', {
-        angle: patch.angle ?? prev.angle,
-        visible: patch.visible ?? prev.visible,
-        x: patch.x ?? prev.x,
-        y: patch.y ?? prev.y,
-      });
-    },
-    setStrokeBlobStore: (_blobStore: InkStrokeBlobStore | null): void => {},
-    setStrokePlaybackTime: (_timeMs: number | null): void => {},
-    setStrokePlaybackTimeline: (
-      _timeline: InkStrokeTimeline | null,
-      _options?: InkStrokePlaybackOptions
-    ): void => {},
-    setTool: (tool: InkTool | null): boolean => {
-      state.set('tool', tool);
-      return true;
-    },
-    stopReplay: (): void => {
-      state.set('replaying', false);
-    },
-    storeStrokePayload: async (
-      blobStore: InkStrokeBlobStore,
-      payload: InkStrokePlaybackPayload
-    ): Promise<string> => {
-      const encoded = new TextEncoder().encode(JSON.stringify(payload));
-      const res = await blobStore.put(encoded);
-      return typeof res === 'string' ? res : res.uri;
-    },
-    toggleAuthor: (author: string): void => {
-      const current = state.get('hiddenAuthors');
-      state.set(
-        'hiddenAuthors',
-        current.includes(author)
-          ? current.filter((item) => item !== author)
-          : [...current, author]
+  api: ({ editor, state }): InkReactApi => {
+    const strokePayloads = new Map<string, InkStrokePlaybackPayload>();
+    let lastNonNullTool: InkTool | null = null;
+    let activeBlobStore: InkStrokeBlobStore | null = null;
+    let playbackTimeMs: number | null = null;
+    let activeTimelineUnsub: (() => void) | null = null;
+    let activePainter: InkStrokeTextPainter | null = null;
+    let replayTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const measureAnchor = (
+      target: InkAnchorTarget,
+      options?: InkAnchorMeasureOptions
+    ): InkAnchorLayout | null => {
+      const blockId = resolveAnchorBlockId(target);
+      if (!blockId) return null;
+      const root =
+        options?.container ??
+        (typeof document !== 'undefined' ? document.body : null);
+      if (!root) return null;
+      const blockEl = root.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape ? CSS.escape(blockId) : blockId}"], [data-node-id="${CSS.escape ? CSS.escape(blockId) : blockId}"]`
       );
-    },
-    toggleLastTool: (): boolean => false,
-  }),
+      if (!blockEl) return null;
+      const containerRect = root.getBoundingClientRect();
+      const rect = blockEl.getBoundingClientRect();
+      const box: InkBox = {
+        height: rect.height,
+        left: rect.left - containerRect.left,
+        top: rect.top - containerRect.top,
+        width: rect.width,
+      };
+      const viewportRect = {
+        bottom: rect.bottom,
+        height: rect.height,
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        width: rect.width,
+        x: rect.left,
+        y: rect.top,
+      };
+      const relativeRect = {
+        bottom: box.top + box.height,
+        height: box.height,
+        left: box.left,
+        right: box.left + box.width,
+        top: box.top,
+        width: box.width,
+        x: box.left,
+        y: box.top,
+      };
+      const geometry: AnchorGeometry = {
+        ...viewportRect,
+        boundingRect: viewportRect,
+        paddingOriginTop: box.top,
+        rects: [viewportRect],
+        relativeRect,
+        relativeRects: [relativeRect],
+        scaleX: 1,
+        scaleY: 1,
+        viewportRect,
+        visible: rect.width > 0 || rect.height > 0,
+      };
+      return {
+        blockBox: box,
+        blockId,
+        box,
+        geometry,
+        isVoid:
+          blockEl.dataset.slateVoid === 'true' ||
+          blockEl.dataset.void === 'true',
+        segmentBoxes: [box],
+      };
+    };
+
+    const stopReplay = (): void => {
+      if (replayTimer !== null) {
+        clearTimeout(replayTimer);
+        replayTimer = null;
+      }
+      state.set('replaying', false);
+    };
+
+    return {
+      addAnchoredMark: (input: InkAnchoredMarkInput): string | null => {
+        const blockId = resolveAnchorBlockId(input.target);
+        if (!blockId || input.samples.length === 0) return null;
+        const layout = measureAnchor(input.target);
+        const box = layout?.box ?? { height: 24, left: 0, top: 0, width: 200 };
+        const samples: InkSample[] = input.samples.map((s) => [
+          box.left + s[0] * box.width,
+          box.top + s[1] * box.height,
+          s[2] ?? 0.5,
+          s[3] ?? 0,
+        ]);
+        inkMarkCounter += 1;
+        const id = `ink-mark-${Date.now().toString(36)}-${inkMarkCounter}`;
+        const mark: InkMark = {
+          at: input.at ?? Date.now(),
+          author: editor.userId ?? 'anon',
+          blocks: [
+            {
+              copy: blockId,
+              left: box.left,
+              runs: [],
+              top: box.top,
+            },
+          ],
+          brush: input.brush,
+          direction: input.direction ?? 'ltr',
+          id,
+          ...(input.margin ? { margin: input.margin } : {}),
+          samples,
+        };
+        const commit = editor.tx(
+          (tx) => {
+            tx.setRecord('ink:marks', id, mark);
+          },
+          {
+            merge: input.history === 'merge',
+            origin: 'ink:add-anchored-mark',
+            save: input.history !== 'skip',
+          }
+        );
+        return commit !== null ? id : null;
+      },
+      images: (
+        passages: readonly InkPassage[],
+        options: InkImagesOptions
+      ): Promise<ReadonlyArray<InkPassageImages | null>> => {
+        const rendered = passages.map((passage) => {
+          const svg = renderInkPassageSvg(editor, passage, {
+            maxSide: options.maxSide,
+            priorMarkIds: options.priorMarkIds,
+          });
+          if (!svg) return null;
+          return {
+            boxes: svg.boxes,
+            inkAlone: encodeSvgDataUrl(svg.inkAlone),
+            inkOnText: encodeSvgDataUrl(svg.inkOnText),
+            voids: svg.voids,
+          };
+        });
+        return Promise.resolve(rendered);
+      },
+      measureAnchor,
+      registerStrokePayload: (
+        blobUri: string,
+        payload: InkStrokePlaybackPayload
+      ): void => {
+        strokePayloads.set(blobUri, payload);
+      },
+      replayMarks: (options?: InkReplayOptions): boolean => {
+        stopReplay();
+        const duration = Math.max(0, options?.durationMs ?? 1000);
+        state.set('replaying', true);
+        replayTimer = setTimeout(() => {
+          replayTimer = null;
+          state.set('replaying', false);
+          options?.onComplete?.();
+        }, duration);
+        return true;
+      },
+      resolveStrokeTipAnchor: (
+        blockId: string,
+        timeMs?: number,
+        container?: HTMLElement | null
+      ): InkStrokeTipAnchor | null => {
+        const targetTime = timeMs ?? playbackTimeMs;
+        const payload = strokePayloads.get(blockId);
+        if (payload && payload.strokes.length > 0) {
+          const lastStroke = payload.strokes.at(-1);
+          const stroke =
+            targetTime === null
+              ? lastStroke
+              : (payload.strokes.find(
+                  (s) => targetTime >= s.startMs && targetTime <= s.endMs
+                ) ?? lastStroke);
+          const pt = stroke?.points.at(-1);
+          if (pt) {
+            return { blockId, x: pt[0], y: pt[1] };
+          }
+        }
+        const layout = measureAnchor({ blockId, kind: 'block' }, { container });
+        if (!layout) return null;
+        return {
+          blockId,
+          x: layout.box.left + layout.box.width,
+          y: layout.box.top + layout.box.height / 2,
+        };
+      },
+      setDigitizedMode: (digitizedMode: InkDigitizedMode): void => {
+        state.set('digitizedMode', digitizedMode);
+      },
+      setFingerDraws: (fingerDraws: boolean): void => {
+        state.set('fingerDraws', fingerDraws);
+      },
+      setHidden: (hidden: boolean): void => {
+        state.set('hidden', hidden);
+      },
+      setHiddenAuthors: (authors: readonly string[]): void => {
+        state.set('hiddenAuthors', [...new Set(authors)]);
+      },
+      setPicked: (ids: readonly string[]): void => {
+        state.set('picked', [...ids]);
+      },
+      setPrintInk: (printInk: boolean): void => {
+        state.set('printInk', printInk);
+      },
+      setRuler: (patch: Partial<InkRulerState>): void => {
+        const prev = state.get('ruler');
+        state.set('ruler', {
+          angle: patch.angle ?? prev.angle,
+          visible: patch.visible ?? prev.visible,
+          x: patch.x ?? prev.x,
+          y: patch.y ?? prev.y,
+        });
+      },
+      setStrokeBlobStore: (blobStore: InkStrokeBlobStore | null): void => {
+        activeBlobStore = blobStore;
+        void activeBlobStore;
+      },
+      setStrokePlaybackTime: (timeMs: number | null): void => {
+        playbackTimeMs = timeMs;
+        if (activePainter) {
+          for (const [blockId, payload] of strokePayloads.entries()) {
+            activePainter({ blockId, payload, timeMs });
+          }
+        }
+      },
+      setStrokePlaybackTimeline: (
+        timeline: InkStrokeTimeline | null,
+        options?: InkStrokePlaybackOptions
+      ): void => {
+        activeTimelineUnsub?.();
+        activeTimelineUnsub = null;
+        activePainter = options?.painter ?? null;
+        if (!timeline) return;
+        const sync = () => {
+          const snap = timeline.getSnapshot();
+          playbackTimeMs = snap.timeMs;
+          if (activePainter) {
+            for (const [blockId, payload] of strokePayloads.entries()) {
+              activePainter({ blockId, payload, timeMs: snap.timeMs });
+            }
+          }
+        };
+        sync();
+        activeTimelineUnsub = timeline.subscribe(sync);
+      },
+      setTool: (tool: InkTool | null): boolean => {
+        if (tool !== null) {
+          lastNonNullTool = tool;
+        }
+        state.set('tool', tool);
+        return true;
+      },
+      stopReplay,
+      storeStrokePayload: async (
+        blobStore: InkStrokeBlobStore,
+        payload: InkStrokePlaybackPayload
+      ): Promise<string> => {
+        const encoded = new TextEncoder().encode(JSON.stringify(payload));
+        const res = await blobStore.put(encoded);
+        const uri = typeof res === 'string' ? res : res.uri;
+        strokePayloads.set(uri, payload);
+        return uri;
+      },
+      toggleAuthor: (author: string): void => {
+        const current = state.get('hiddenAuthors');
+        state.set(
+          'hiddenAuthors',
+          current.includes(author)
+            ? current.filter((item) => item !== author)
+            : [...current, author]
+        );
+      },
+      toggleLastTool: (): boolean => {
+        const current = state.get('tool');
+        if (current !== null) {
+          lastNonNullTool = current;
+          state.set('tool', null);
+          return true;
+        }
+        if (lastNonNullTool !== null) {
+          state.set('tool', lastNonNullTool);
+          return true;
+        }
+        return false;
+      },
+    };
+  },
 });
 
 export const InkPlugin = toReactPlugin(ReactInkBase);
@@ -290,9 +517,30 @@ export function InkContent({
   style,
   ...props
 }: InkContentProps): ReactElement {
+  const inkFlags = useEditorSelector((ed) => {
+    try {
+      const store = ed.use(ReactInkBase).state;
+      return {
+        hidden: store.get('hidden'),
+        replaying: store.get('replaying'),
+        toolType: store.get('tool')?.type ?? 'none',
+      };
+    } catch {
+      return { hidden: false, replaying: false, toolType: 'none' };
+    }
+  });
+
   return React.createElement(
     'div',
-    { ...props, className, 'data-ink-content': 'true', style },
+    {
+      ...props,
+      className,
+      'data-ink-content': 'true',
+      'data-ink-hidden': inkFlags.hidden ? 'true' : 'false',
+      'data-ink-replaying': inkFlags.replaying ? 'true' : 'false',
+      'data-ink-tool': inkFlags.toolType,
+      style,
+    },
     children
   );
 }

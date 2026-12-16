@@ -702,11 +702,11 @@ export function syncRoom(options: SyncRoomOptions): SyncRoomHandle {
     saveCheckpoint: () =>
       enqueue(async () => {
         const active = await ensureLoaded();
-        const snap = active.getSnapshot();
+        const persisted = active.getPersistedState();
         await store.saveCheckpoint(roomName, {
           at: Date.now(),
-          document: snap.value,
-          version: snap.revision,
+          document: persisted.value,
+          version: persisted.revision,
         });
       }),
     storage: store,

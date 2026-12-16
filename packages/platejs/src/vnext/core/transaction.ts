@@ -1,7 +1,13 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
-import { assertSafeObjectKey, cloneValue, isSafeObjectKey } from './clone';
+import {
+  assertSafeObjectKey,
+  cloneValue,
+  isSafeObjectKey,
+  pathCompare,
+} from './clone';
 import type { PluginHandleAccess } from './plugins';
 import { countWork } from './ports';
+import { compileSchema, type CompiledSchema } from './schema';
 import {
   applyStep,
   getNodeAtDoc,
@@ -20,6 +26,7 @@ import type {
 import { isElementNode, isTextNode } from './types';
 
 const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
+const DEFAULT_TX_SCHEMA: CompiledSchema = compileSchema([]);
 const STRUCTURAL_KEYS = new Set(['children', 'text', 'type']);
 let splitPersistedIdCounter = 0;
 
@@ -72,10 +79,30 @@ type ExtractTxPluginNode<T> =
       : Descendant
     : Descendant;
 
+type RecordCollectionRef =
+  | string
+  | { readonly key?: string; readonly name?: string };
+
+function resolveCollectionKey(collection: RecordCollectionRef): string {
+  return typeof collection === 'string'
+    ? collection
+    : String(collection?.key ?? collection?.name ?? '');
+}
+
+type NodeLocation =
+  | Descendant
+  | import('./types').NodeKey
+  | Path
+  | Point
+  | Selection
+  | string
+  | null
+  | undefined;
+
 interface TxNodesHelper {
   readonly above: {
     <P extends { readonly key: string }>(options: {
-      readonly at?: any;
+      readonly at?: NodeLocation;
       readonly match?: (node: Descendant, path: Path) => boolean;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly root?: string;
@@ -83,7 +110,7 @@ interface TxNodesHelper {
       readonly [key: string]: unknown;
     }): readonly [ExtractTxPluginNode<P>, Path] | undefined;
     (options?: {
-      readonly at?: any;
+      readonly at?: NodeLocation;
       readonly match?: (node: Descendant, path: Path) => boolean;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly root?: string;
@@ -91,14 +118,14 @@ interface TxNodesHelper {
     }): readonly [ElementNode, Path] | undefined;
   };
   readonly block: (options?: {
-    readonly at?: any;
+    readonly at?: NodeLocation;
     readonly match?: (node: ElementNode, path: Path) => boolean;
     readonly mode?: 'all' | 'highest' | 'lowest';
     readonly root?: string;
     readonly [key: string]: unknown;
   }) => readonly [ElementNode, Path] | undefined;
   readonly blocks: (options?: {
-    readonly at?: any;
+    readonly at?: NodeLocation;
     readonly match?: (node: ElementNode, path: Path) => boolean;
     readonly mode?: 'all' | 'highest' | 'lowest';
     readonly root?: string;
@@ -117,7 +144,7 @@ interface TxNodesHelper {
     | undefined;
   readonly entries: {
     <T extends Descendant>(options: {
-      readonly at?: any;
+      readonly at?: NodeLocation;
       readonly match: (node: Descendant, path: Path) => node is T;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly reverse?: boolean;
@@ -125,7 +152,7 @@ interface TxNodesHelper {
       readonly [key: string]: unknown;
     }): IterableIterator<readonly [T, Path]>;
     <P extends { readonly key: string }>(options: {
-      readonly at?: any;
+      readonly at?: NodeLocation;
       readonly match?: (node: Descendant, path: Path) => boolean;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly reverse?: boolean;
@@ -134,7 +161,7 @@ interface TxNodesHelper {
       readonly [key: string]: unknown;
     }): IterableIterator<readonly [ExtractTxPluginNode<P>, Path]>;
     (options?: {
-      readonly at?: any;
+      readonly at?: NodeLocation;
       readonly match?: (node: Descendant, path: Path) => boolean;
       readonly mode?: 'all' | 'highest' | 'lowest';
       readonly reverse?: boolean;
@@ -238,16 +265,28 @@ export interface Transaction {
   readonly pushStep: (step: Step) => void;
   readonly ranges: any;
   readonly records: {
-    readonly delete: (collection: any, id: string) => void;
-    readonly drop: (collection: any, id: string) => void;
+    readonly delete: (collection: RecordCollectionRef, id: string) => void;
+    readonly drop: (collection: RecordCollectionRef, id: string) => void;
     readonly entries: (
-      collection: any
+      collection: RecordCollectionRef
     ) => ReadonlyArray<readonly [string, any]>;
-    readonly get: (collection: any, id?: string) => any;
-    readonly has: (collection: any, id: string) => boolean;
-    readonly patch: (collection: any, id: string, patch?: any) => void;
-    readonly put: (collection: any, id: string, value?: any) => void;
-    readonly set: (collection: any, id: string, value?: any) => void;
+    readonly get: (collection: RecordCollectionRef, id?: string) => any;
+    readonly has: (collection: RecordCollectionRef, id: string) => boolean;
+    readonly patch: (
+      collection: RecordCollectionRef,
+      id: string,
+      patch?: Record<string, unknown>
+    ) => void;
+    readonly put: (
+      collection: RecordCollectionRef,
+      id: string,
+      value?: unknown
+    ) => void;
+    readonly set: (
+      collection: RecordCollectionRef,
+      id: string,
+      value?: unknown
+    ) => void;
   };
   readonly removeNodes: (
     path: Path,
@@ -273,7 +312,10 @@ export interface Transaction {
     readonly select: (...args: any[]) => any;
     readonly set: (...args: any[]) => any;
   };
-  readonly setField: (field: any, value: any) => void;
+  readonly setField: <T>(
+    field: { readonly initial: () => T },
+    value: T
+  ) => void;
   readonly setLeafMarks: (
     path: Path,
     marks: Readonly<Record<string, unknown>>,
@@ -354,10 +396,17 @@ function readRecordSafe(
 }
 
 export interface TransactionRunnerState {
+  readonly applyStagedFields: () => void;
   readonly getCurSel: () => Selection | null;
   readonly getCurStoredMarks: () => Readonly<Record<string, unknown>> | null;
   readonly getCurValue: () => DocumentValue;
+  readonly getHistoryFlags: () => {
+    readonly merge?: boolean;
+    readonly save?: boolean;
+  };
   readonly getSteps: () => readonly Step[];
+  readonly getTags: () => readonly string[];
+  readonly hasFieldChanges: () => boolean;
   readonly seal: () => void;
   readonly txHandle: Transaction;
 }
@@ -366,14 +415,23 @@ export function createTransactionHandle(params: {
   readonly beforeSel: Selection | null;
   readonly beforeStoredMarks: Readonly<Record<string, unknown>> | null;
   readonly beforeValue: DocumentValue;
+  readonly getNodeKey?: (node: object) => import('./types').NodeKey;
   readonly onReplaceNode: StepNodeObserver;
   readonly projectForRead?: (value: DocumentValue) => DocumentValue;
+  readonly resolvePlugin?: (handle: { readonly key: string }) => unknown;
+  readonly schema?: CompiledSchema;
+  readonly stateFields?: Map<object, unknown>;
 }): TransactionRunnerState {
   let curValue = params.beforeValue;
   let curSel = params.beforeSel;
   let curStoredMarks = params.beforeStoredMarks;
   const recordedSteps: Step[] = [];
+  const stagedFields = new Map<object, unknown>();
+  const txTags = new Set<string>();
+  let saveFlag: boolean | undefined;
+  let mergeFlag: boolean | undefined;
   let sealed = false;
+  const activeSchema = params.schema ?? DEFAULT_TX_SCHEMA;
 
   const assertOpen = () => {
     if (sealed) {
@@ -459,7 +517,15 @@ export function createTransactionHandle(params: {
       });
     },
     dom: {},
-    getField: <T>(field: { readonly initial: () => T }): T => field.initial(),
+    getField: <T>(field: { readonly initial: () => T }): T => {
+      if (stagedFields.has(field)) {
+        return stagedFields.get(field) as T;
+      }
+      if (params.stateFields?.has(field)) {
+        return params.stateFields.get(field) as T;
+      }
+      return field.initial();
+    },
     getValue: () =>
       params.projectForRead ? params.projectForRead(curValue) : curValue,
     insertNodes: (path, index, nodes, root) => {
@@ -743,9 +809,11 @@ export function createTransactionHandle(params: {
     },
     history: {
       withoutMerging: (fn: () => void) => {
+        mergeFlag = false;
         fn();
       },
       withoutSaving: (fn: () => void) => {
+        saveFlag = false;
         fn();
       },
     },
@@ -811,7 +879,7 @@ export function createTransactionHandle(params: {
         for (const [node, path] of txHandle.nodes.blocks({ root })) {
           if (node.id === id) {
             return {
-              key: id as unknown as import('./types').NodeKey,
+              key: params.getNodeKey ? params.getNodeKey(node) : id,
               node,
               path,
               root,
@@ -895,7 +963,13 @@ export function createTransactionHandle(params: {
         const at = opts?.at ?? [];
         const existing =
           at.length === 0
-            ? curValue.children.length
+            ? opts?.root &&
+              curValue.roots &&
+              Object.hasOwn(curValue.roots, opts.root)
+              ? curValue.roots[opts.root].length
+              : opts?.root
+                ? 0
+                : curValue.children.length
             : (() => {
                 const target = getNode(at, opts?.root);
                 return target && isElementNode(target)
@@ -934,45 +1008,72 @@ export function createTransactionHandle(params: {
         for (const k of list) patch[k] = undefined;
         txHandle.setNodeProps(opts.at, patch, opts.root);
       },
-      unwrap: () => {},
-      wrap: () => {},
+      unwrap: (opts?: {
+        readonly at?: Path;
+        readonly match?: (node: Descendant, path: Path) => boolean;
+        readonly root?: string;
+      }) => {
+        const at =
+          opts?.at ??
+          (curSel?.kind === 'text'
+            ? curSel.anchor.path.slice(0, 1)
+            : undefined);
+        if (!at || at.length === 0) return;
+        const target = getNode(at, opts?.root);
+        if (!target || !isElementNode(target)) return;
+        if (opts?.match && !opts.match(target, at)) return;
+        const parentPath = at.slice(0, -1);
+        const idx = at.at(-1) ?? 0;
+        const lifted = cloneValue(target.children);
+        txHandle.removeNodes(parentPath, idx, 1, opts?.root);
+        if (lifted.length > 0) {
+          txHandle.insertNodes(parentPath, idx, lifted, opts?.root);
+        }
+      },
+      wrap: (
+        wrapper: ElementNode,
+        opts?: { readonly at?: Path; readonly root?: string }
+      ) => {
+        const at =
+          opts?.at ??
+          (curSel?.kind === 'text'
+            ? curSel.anchor.path.slice(0, 1)
+            : undefined);
+        if (!at || at.length === 0) return;
+        const target = getNode(at, opts?.root);
+        if (!target) return;
+        const parentPath = at.slice(0, -1);
+        const idx = at.at(-1) ?? 0;
+        const wrapped: ElementNode = {
+          ...cloneValue(wrapper),
+          children: [cloneValue(target)],
+        };
+        txHandle.removeNodes(parentPath, idx, 1, opts?.root);
+        txHandle.insertNodes(parentPath, idx, [wrapped], opts?.root);
+      },
     },
-    plugin: <THandle extends { readonly key: string }>(_handle: THandle) =>
-      ({}) as ExtractTxPluginAccess<THandle>,
+    plugin: <THandle extends { readonly key: string }>(handle: THandle) =>
+      (params.resolvePlugin?.(handle) ?? {}) as ExtractTxPluginAccess<THandle>,
     plugins: {},
     points: {},
     ranges: {},
     records: {
-      delete: (collection: any, id: string) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
-        txHandle.deleteRecord(key, id);
+      delete: (collection: RecordCollectionRef, id: string) => {
+        txHandle.deleteRecord(resolveCollectionKey(collection), id);
       },
-      drop: (collection: any, id: string) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
-        txHandle.deleteRecord(key, id);
+      drop: (collection: RecordCollectionRef, id: string) => {
+        txHandle.deleteRecord(resolveCollectionKey(collection), id);
       },
-      entries: (collection: any) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
+      entries: (collection: RecordCollectionRef) => {
+        const key = resolveCollectionKey(collection);
         const col =
           curValue.records && Object.hasOwn(curValue.records, key)
             ? curValue.records[key]
             : undefined;
         return col ? Object.entries(col) : [];
       },
-      get: (collection: any, id?: string) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
+      get: (collection: RecordCollectionRef, id?: string) => {
+        const key = resolveCollectionKey(collection);
         const col =
           curValue.records && Object.hasOwn(curValue.records, key)
             ? curValue.records[key]
@@ -980,13 +1081,14 @@ export function createTransactionHandle(params: {
         if (id === undefined) return col;
         return col && Object.hasOwn(col, id) ? col[id] : undefined;
       },
-      has: (collection: any, id: string) =>
+      has: (collection: RecordCollectionRef, id: string) =>
         txHandle.records.get(collection, id) !== undefined,
-      patch: (collection: any, id: string, patch?: any) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
+      patch: (
+        collection: RecordCollectionRef,
+        id: string,
+        patch?: Record<string, unknown>
+      ) => {
+        const key = resolveCollectionKey(collection);
         const existing = txHandle.records.get(key, id);
         txHandle.setRecord(
           key,
@@ -996,19 +1098,11 @@ export function createTransactionHandle(params: {
             : patch
         );
       },
-      put: (collection: any, id: string, value?: any) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
-        txHandle.setRecord(key, id, value);
+      put: (collection: RecordCollectionRef, id: string, value?: unknown) => {
+        txHandle.setRecord(resolveCollectionKey(collection), id, value);
       },
-      set: (collection: any, id: string, value?: any) => {
-        const key =
-          typeof collection === 'string'
-            ? collection
-            : String(collection?.key ?? collection?.name ?? '');
-        txHandle.setRecord(key, id, value);
+      set: (collection: RecordCollectionRef, id: string, value?: unknown) => {
+        txHandle.setRecord(resolveCollectionKey(collection), id, value);
       },
     },
     roots: {
@@ -1026,25 +1120,7 @@ export function createTransactionHandle(params: {
         txHandle.createRoot(name, nextKids);
       },
     },
-    schema: {
-      allowsElementType: () => true,
-      canInsert: () => true,
-      canPlace: () => true,
-      canWrap: () => true,
-      createDefaultChild: () => ({
-        children: [{ text: '' }],
-        type: 'paragraph',
-      }),
-      element: () => undefined,
-      getVocabulary: () => undefined,
-      identity: {},
-      isBlock: () => true,
-      isBlockContent: () => true,
-      isInline: () => false,
-      isVoid: () => false,
-      nodes: new Map(),
-      property: () => undefined,
-    },
+    schema: activeSchema,
     selection: Object.assign(
       () =>
         curSel as
@@ -1055,14 +1131,71 @@ export function createTransactionHandle(params: {
             })
           | null,
       {
-        collapse: () => {},
-        move: () => {},
+        collapse: (opts?: {
+          readonly edge?: 'anchor' | 'end' | 'focus' | 'start';
+        }) => {
+          if (!curSel || curSel.kind !== 'text') return;
+          const edge = opts?.edge ?? 'anchor';
+          let pt: Point = curSel.anchor;
+          if (edge === 'focus') {
+            pt = curSel.focus;
+          } else if (edge === 'start' || edge === 'end') {
+            const cmp = pathCompare(curSel.anchor.path, curSel.focus.path);
+            const anchorFirst =
+              cmp < 0 ||
+              (cmp === 0 && curSel.anchor.offset <= curSel.focus.offset);
+            pt =
+              edge === 'start'
+                ? anchorFirst
+                  ? curSel.anchor
+                  : curSel.focus
+                : anchorFirst
+                  ? curSel.focus
+                  : curSel.anchor;
+          }
+          txHandle.setSelection({
+            anchor: pt,
+            focus: pt,
+            kind: 'text',
+            ...(curSel.root !== undefined ? { root: curSel.root } : {}),
+          });
+        },
+        move: (opts?: {
+          readonly distance?: number;
+          readonly edge?: 'anchor' | 'focus';
+          readonly reverse?: boolean;
+          readonly unit?: 'character' | 'line' | 'offset' | 'word';
+        }) => {
+          if (!curSel || curSel.kind !== 'text') return;
+          const selRoot = curSel.root;
+          const dist = Math.max(0, opts?.distance ?? 1);
+          const delta = opts?.reverse ? -dist : dist;
+          const movePt = (pt: Point): Point => {
+            const leaf = getNode(pt.path, selRoot);
+            const max = leaf && isTextNode(leaf) ? leaf.text.length : pt.offset;
+            const nextOffset = Math.max(0, Math.min(max, pt.offset + delta));
+            return { offset: nextOffset, path: pt.path };
+          };
+          const nextAnchor =
+            opts?.edge === 'focus' ? curSel.anchor : movePt(curSel.anchor);
+          const nextFocus =
+            opts?.edge === 'anchor' ? curSel.focus : movePt(curSel.focus);
+          txHandle.setSelection({
+            anchor: nextAnchor,
+            focus: nextFocus,
+            kind: 'text',
+            ...(curSel.root !== undefined ? { root: curSel.root } : {}),
+          });
+        },
         select: (selection: Selection | null) =>
           txHandle.setSelection(selection),
         set: (selection: Selection | null) => txHandle.setSelection(selection),
       }
     ),
-    setField: () => {},
+    setField: <T>(field: { readonly initial: () => T }, value: T) => {
+      assertOpen();
+      stagedFields.set(field, value);
+    },
     slice: {
       replace: (slice: any) => {
         if (slice && Array.isArray(slice.content)) {
@@ -1072,8 +1205,11 @@ export function createTransactionHandle(params: {
     },
     table: {},
     tags: {
-      add: () => {},
-      has: () => false,
+      add: (tag: string) => {
+        assertOpen();
+        txTags.add(tag);
+      },
+      has: (tag: string) => txTags.has(tag),
     },
     text: {
       delete: (path: Path, offset: number, length: number, root?: string) =>
@@ -1097,10 +1233,22 @@ export function createTransactionHandle(params: {
   };
 
   return {
+    applyStagedFields: () => {
+      if (!params.stateFields) return;
+      for (const [field, value] of stagedFields) {
+        params.stateFields.set(field, value);
+      }
+    },
     getCurSel: () => curSel,
     getCurStoredMarks: () => curStoredMarks,
     getCurValue: () => curValue,
+    getHistoryFlags: () => ({
+      ...(mergeFlag !== undefined ? { merge: mergeFlag } : {}),
+      ...(saveFlag !== undefined ? { save: saveFlag } : {}),
+    }),
     getSteps: () => recordedSteps,
+    getTags: () => Array.from(txTags),
+    hasFieldChanges: () => stagedFields.size > 0,
     seal: () => {
       sealed = true;
     },

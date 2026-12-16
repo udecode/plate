@@ -1,5 +1,8 @@
 import {
+  type CapabilitySlot,
   captureTextQuoteAnchorInNodes,
+  cloneValue,
+  type Commit,
   createEditor as _createCoreEditor,
   createKit as _createCoreKit,
   definePlugin as _defineCorePlugin,
@@ -8,10 +11,15 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  HOOK_ON_COMMIT,
+  isElementNode,
+  isTextNode,
   type Path,
   type Point,
   type Range,
   relocateTextQuoteAnchorInNodes,
+  setEditorViewState,
+  type Step,
   type TextNode,
   type TextQuoteAnchor,
 } from '../../core';
@@ -28,19 +36,31 @@ export {
   type TextNode as Text,
 } from '../../core';
 export * from '../../core/sensitivity';
-export * from '../../features/basic';
 export {
+  BlockquotePlugin,
   BlockquotePlugin as BaseBlockquotePlugin,
+  BoldPlugin,
   BoldPlugin as BaseBoldPlugin,
+  CodeBlockPlugin,
   CodeBlockPlugin as BaseCodeBlockPlugin,
+  CodePlugin,
   CodePlugin as BaseCodePlugin,
+  HeadingPlugin,
   HeadingPlugin as BaseHeadingPlugin,
+  HighlightPlugin,
   HighlightPlugin as BaseHighlightPlugin,
+  HorizontalRulePlugin,
   HorizontalRulePlugin as BaseHorizontalRulePlugin,
+  ItalicPlugin,
   ItalicPlugin as BaseItalicPlugin,
+  type LinkElement,
+  LinkPlugin,
   LinkPlugin as BaseLinkPlugin,
+  ParagraphPlugin,
   ParagraphPlugin as BaseParagraphPlugin,
+  StrikethroughPlugin,
   StrikethroughPlugin as BaseStrikethroughPlugin,
+  UnderlinePlugin,
   UnderlinePlugin as BaseUnderlinePlugin,
 } from '../../features/basic';
 export { HistoryPlugin } from '../../history';
@@ -531,6 +551,233 @@ export type PluginReference = {
   readonly key?: string;
   readonly name?: string;
 };
+export type EditorCommit<V = Value> = Commit & {
+  readonly value?: V;
+};
+
+export type EditorSchemaIdentity =
+  | Readonly<{
+      readonly fingerprint?: string;
+      readonly kind: 'anonymous';
+      readonly version?: number;
+      readonly [key: string]: unknown;
+    }>
+  | Readonly<{
+      readonly fingerprint?: string;
+      readonly kind: 'named';
+      readonly name: string;
+      readonly version?: number;
+      readonly [key: string]: unknown;
+    }>
+  | Readonly<{
+      readonly fingerprint?: string;
+      readonly kind?: string;
+      readonly name?: string;
+      readonly version?: number;
+      readonly [key: string]: unknown;
+    }>;
+
+export type EditorSnapshot<V = Value> = Readonly<{
+  readonly children: V;
+  readonly meta?: DocumentValue['meta'];
+  readonly records?: DocumentValue['records'];
+  readonly roots?: DocumentValue['roots'];
+  readonly selection?: Selection | null;
+  readonly version?: number;
+}>;
+
+export type EditorTransactionSpecBuilder<TEditor = Editor> = (
+  tx: import('../../core').Transaction,
+  editor: TEditor
+) => void;
+
+export type EditorValueFromPlugins<
+  _TPlugins extends readonly unknown[] = readonly unknown[],
+> = readonly ElementNode[];
+
+export type ElementIn<V extends readonly unknown[]> =
+  V extends ReadonlyArray<infer TItem>
+    ? Extract<TItem, ElementNode> extends never
+      ? ElementNode
+      : Extract<TItem, ElementNode>
+    : ElementNode;
+
+export type BasePlugin<
+  TKey extends string = string,
+  TOptions = Record<string, unknown>,
+  TNode extends ElementNode | TextNode = ElementNode,
+  TCommands extends Record<string, (...args: any[]) => any> = Record<
+    string,
+    (...args: any[]) => any
+  >,
+  TApi extends object = Record<string, unknown>,
+  TState extends object = Record<string, unknown>,
+> = import('../../core').PluginHandle<
+  TKey,
+  TOptions,
+  TNode,
+  TCommands,
+  TApi,
+  TState
+>;
+
+export type PluginCompartmentValue<
+  TKey extends string = string,
+  TInput = import('../../core').AnyPlugin,
+> = import('../../core').AnyPlugin & {
+  readonly __compartmentInput?: TInput;
+  readonly key: `compartment:${TKey}`;
+  readonly name: `compartment:${TKey}`;
+};
+
+export interface PropertyJsonDescriptor<
+  TValue = unknown,
+  TOptions = PropertyFieldOptions | undefined,
+> {
+  readonly __valueType?: TValue;
+  readonly kind: 'json';
+  readonly opts?: TOptions;
+  readonly [key: string]: unknown;
+}
+
+export interface PropertySetDescriptor<
+  TItem = unknown,
+  TOptions = PropertyFieldOptions | undefined,
+> {
+  readonly __valueType?: readonly TItem[];
+  readonly item: TItem;
+  readonly kind: 'set';
+  readonly opts?: TOptions;
+  readonly [key: string]: unknown;
+}
+
+export type SchemaPropertyHandle<
+  TKey extends SchemaPropertyKey = SchemaPropertyKey,
+  TValue = unknown,
+  TPlacement extends 'element' | 'text' = 'element' | 'text',
+> = Readonly<{
+  readonly __valueType?: TValue;
+  readonly id: string;
+  readonly key: TKey;
+  readonly kind: 'schema-property';
+  readonly placement: TPlacement;
+}>;
+
+export type SchemaElementTypes<TSchema = unknown> = TSchema extends {
+  readonly __schemaElements?: infer E extends Record<string, unknown>;
+}
+  ? Extract<keyof E, string>
+  : string;
+
+export type SchemaTextPropertyKeys<TSchema = unknown> = TSchema extends {
+  readonly __schemaTextProps?: infer P extends Record<string, unknown>;
+}
+  ? Extract<keyof P, string>
+  : string;
+
+export type SchemaText<_TSchema = unknown> = TextNode;
+
+export type SchemaElementFor<
+  TSchema = unknown,
+  TType extends string = SchemaElementTypes<TSchema>,
+> = string extends TType
+  ? ElementNode
+  : TType extends string
+    ? ElementNode & { readonly type: TType }
+    : ElementNode;
+
+export type SchemaDescendant<TSchema = unknown> =
+  | SchemaElementFor<TSchema>
+  | SchemaText<TSchema>;
+
+export type EditorSchemaHandle<
+  TElements extends Record<string, unknown> = Record<string, unknown>,
+  TTextProps extends Record<string, unknown> = Record<string, unknown>,
+> = RootPluginHandle & {
+  readonly __schemaElements?: TElements;
+  readonly __schemaTextProps?: TTextProps;
+  readonly schema: Record<string, unknown>;
+};
+
+export function defineEditorSchema<
+  const TDefinition extends Record<string, unknown> = Record<string, unknown>,
+>(
+  name: string,
+  definition: TDefinition
+): EditorSchemaHandle<
+  TDefinition extends {
+    readonly elements?: infer E extends Record<string, unknown>;
+  }
+    ? E
+    : Record<string, unknown>,
+  TDefinition extends {
+    readonly textProperties?: infer P extends Record<string, unknown>;
+  }
+    ? P
+    : Record<string, unknown>
+> {
+  const handle = _defineCorePlugin({
+    key: name,
+    schema: definition,
+  });
+  return Object.assign({}, handle, {
+    schema: definition,
+  }) as unknown as EditorSchemaHandle<
+    TDefinition extends {
+      readonly elements?: infer E extends Record<string, unknown>;
+    }
+      ? E
+      : Record<string, unknown>,
+    TDefinition extends {
+      readonly textProperties?: infer P extends Record<string, unknown>;
+    }
+      ? P
+      : Record<string, unknown>
+  >;
+}
+
+const COMPARTMENT_INPUTS = new WeakMap<object, unknown>();
+
+export function definePluginCompartment<const TKey extends string>(
+  key: TKey
+): Readonly<{
+  readonly key: TKey;
+  readonly of: <const TInput = import('../../core').AnyPlugin>(
+    input: TInput
+  ) => PluginCompartmentValue<TKey, TInput>;
+}> {
+  if (!key) {
+    throw new Error('Editor plugin compartment key cannot be empty.');
+  }
+  const cache = new WeakMap<object, PluginCompartmentValue<TKey, any>>();
+  const compartmentKey = `compartment:${key}` as const;
+
+  return Object.freeze({
+    key,
+    of<const TInput = import('../../core').AnyPlugin>(
+      input: TInput
+    ): PluginCompartmentValue<TKey, TInput> {
+      if (typeof input === 'object' && input !== null) {
+        const cached = cache.get(input);
+        if (cached) return cached as PluginCompartmentValue<TKey, TInput>;
+      }
+      const handle = _defineCorePlugin({
+        key: compartmentKey,
+        options: { input },
+      });
+      COMPARTMENT_INPUTS.set(handle, input);
+      const descriptor = handle as unknown as PluginCompartmentValue<
+        TKey,
+        TInput
+      >;
+      if (typeof input === 'object' && input !== null) {
+        cache.set(input, descriptor);
+      }
+      return descriptor;
+    },
+  });
+}
+
 export type BasePluginInput = import('../../core').AnyPlugin;
 export type PluginTransaction = import('../../core').Transaction;
 export type EditorUpdateTransaction = import('../../core').Transaction;
@@ -576,21 +823,26 @@ export type Decoration<_T = any> =
     };
 
 export type DecorationAttributes = Readonly<Record<string, unknown>>;
-export type DecorationSource<T = Decoration, _U = any> = {
-  readonly getDecorations?: () => readonly T[];
+export type DecorationSource<TEditor = Editor, _TWidget = unknown> = {
+  readonly getDecorations?: () => readonly unknown[];
   readonly id?: string;
   readonly observe?: (ctx: {
-    readonly editor: Editor;
+    readonly editor?: TEditor;
     readonly refresh: (opts?: any) => void;
     readonly store?: any;
   }) => any;
   readonly read: (ctx: {
-    readonly editor: Editor;
+    readonly editor: TEditor;
     readonly entry: readonly [any, Path];
   }) => any;
   readonly subscribe?: (listener: () => void) => () => void;
 };
 export type { DecorationSource as DecorationSourceObject };
+export type HistoryResult = Readonly<{
+  readonly applied: boolean;
+  readonly reason?: string;
+}>;
+export type JsonEditorValue = DocumentValue | readonly Descendant[];
 export type MarkDecoration = Extract<Decoration, { readonly kind?: 'mark' }> & {
   readonly mark?: string;
 };
@@ -900,25 +1152,479 @@ export const PLUGINS = Object.freeze({
   video: 'video',
 } as const);
 
-export const BaseCodeHighlightPlugin = definePlugin({ key: 'code-highlight' });
-export const BaseBookmarkPlugin = definePlugin({
+function applySelectionMarkValue(
+  editor: Editor,
+  key: string,
+  value: unknown
+): boolean {
+  const sel = editor.read.selection();
+  if (!sel || sel.kind !== 'text') return false;
+  const { anchor, focus } = sel;
+  const samePath =
+    anchor.path.length === focus.path.length &&
+    anchor.path.every((v, i) => v === focus.path[i]);
+  if (samePath && anchor.offset === focus.offset) {
+    const curMarks = editor.read.marks();
+    const nextMarks: Record<string, unknown> = { ...curMarks };
+    if (value === undefined) {
+      delete nextMarks[key];
+    } else {
+      nextMarks[key] = value;
+    }
+    const committed = editor.tx((tx) => {
+      tx.setStoredMarks(Object.keys(nextMarks).length > 0 ? nextMarks : null);
+    });
+    return committed !== null;
+  }
+  if (samePath) {
+    const leaf = editor.read.node(anchor.path, sel.root);
+    if (!leaf || !isTextNode(leaf)) return false;
+    const from = Math.max(
+      0,
+      Math.min(Math.min(anchor.offset, focus.offset), leaf.text.length)
+    );
+    const to = Math.max(
+      from,
+      Math.min(Math.max(anchor.offset, focus.offset), leaf.text.length)
+    );
+    const committed = editor.tx((tx) => {
+      const parentPath = anchor.path.slice(0, -1);
+      const leafIdx = anchor.path.at(-1) ?? 0;
+      if (to < leaf.text.length) {
+        tx.splitLeaf(anchor.path, to, sel.root);
+      }
+      if (from > 0) {
+        tx.splitLeaf(anchor.path, from, sel.root);
+      }
+      const targetPath: Path = [...parentPath, leafIdx + (from > 0 ? 1 : 0)];
+      tx.setLeafMarks(targetPath, { [key]: value }, sel.root);
+    });
+    return committed !== null;
+  }
+  const committed = editor.tx((tx) => {
+    tx.setLeafMarks(anchor.path, { [key]: value }, sel.root);
+  });
+  return committed !== null;
+}
+
+function applySelectionBlockProps(
+  editor: Editor,
+  buildProps: (block: ElementNode) => Readonly<Record<string, unknown>>
+): boolean {
+  const sel = editor.read.selection();
+  const root = sel && 'root' in sel ? sel.root : undefined;
+  const blockIndex = sel?.kind === 'text' ? (sel.anchor.path[0] ?? 0) : 0;
+  const block = editor.read.blockAt(blockIndex, root);
+  if (!block || !isElementNode(block)) return false;
+  const committed = editor.tx((tx) => {
+    tx.setNodeProps([blockIndex], buildProps(block), root);
+  });
+  return committed !== null;
+}
+
+const SINGLE_BLOCK_CAP_ID = Symbol.for('platejs.vnext.singleBlock');
+const SINGLE_LINE_CAP_ID = Symbol.for('platejs.vnext.singleLine');
+const TRAILING_BLOCK_CAP_ID = Symbol.for('platejs.vnext.trailingBlock');
+
+function createSingleBlockCapability(
+  stripNewlines: boolean
+): CapabilitySlot<Record<string, never>, Record<string, never>> {
+  const origin = stripNewlines
+    ? 'normalize:singleLine'
+    : 'normalize:singleBlock';
+  return {
+    createSessionState: (host) => ({
+      api: {},
+      onCommit: (commit) => {
+        if (commit.meta.origin === origin || !commit.docChanged) return;
+        const { children } = commit.after;
+        const steps: Step[] = [];
+        if (children.length > 1) {
+          const first = children[0];
+          const extraText = children
+            .slice(1)
+            .map((n) => getPlainText([n]))
+            .join(stripNewlines ? ' ' : '\n');
+          steps.push({
+            index: 1,
+            insert: [],
+            kind: 'spliceChildren',
+            path: [],
+            removed: cloneValue(children.slice(1)),
+          });
+          if (extraText.length > 0 && isElementNode(first)) {
+            const lastChildIdx = Math.max(0, first.children.length - 1);
+            const lastLeaf = first.children[lastChildIdx];
+            if (lastLeaf && isTextNode(lastLeaf)) {
+              const sanitized = stripNewlines
+                ? extraText.replace(/[\r\n]+/g, ' ')
+                : extraText;
+              steps.push({
+                insert: sanitized,
+                kind: 'spliceText',
+                offset: lastLeaf.text.length,
+                path: [0, lastChildIdx],
+                removed: '',
+              });
+            }
+          }
+        }
+        if (stripNewlines && children.length > 0) {
+          const first = children[0];
+          if (isElementNode(first)) {
+            for (let i = 0; i < first.children.length; i += 1) {
+              const child = first.children[i];
+              if (isTextNode(child) && /[\r\n]/.test(child.text)) {
+                const cleaned = child.text.replace(/[\r\n]+/g, ' ');
+                steps.push({
+                  insert: cleaned,
+                  kind: 'spliceText',
+                  offset: 0,
+                  path: [0, i],
+                  removed: child.text,
+                });
+              }
+            }
+          }
+        }
+        if (steps.length > 0) {
+          host.applySteps(steps, { origin, save: false });
+        }
+      },
+      state: {},
+    }),
+    hookMask: HOOK_ON_COMMIT,
+    id: stripNewlines ? SINGLE_LINE_CAP_ID : SINGLE_BLOCK_CAP_ID,
+    priority: 80,
+  };
+}
+
+function createTrailingBlockCapability(
+  trailingType: string
+): CapabilitySlot<Record<string, never>, Record<string, never>> {
+  const origin = 'normalize:trailingBlock';
+  return {
+    createSessionState: (host) => ({
+      api: {},
+      onCommit: (commit) => {
+        if (commit.meta.origin === origin || !commit.docChanged) return;
+        const { children } = commit.after;
+        const last = children.at(-1);
+        if (last && isElementNode(last) && last.type === trailingType) return;
+        host.applySteps(
+          [
+            {
+              index: children.length,
+              insert: [{ children: [{ text: '' }], type: trailingType }],
+              kind: 'spliceChildren',
+              path: [],
+              removed: [],
+            },
+          ],
+          { origin, save: false }
+        );
+      },
+      state: {},
+    }),
+    hookMask: HOOK_ON_COMMIT,
+    id: TRAILING_BLOCK_CAP_ID,
+    priority: 85,
+  };
+}
+
+export const BaseCodeHighlightPlugin = _defineCorePlugin({
+  dom: {
+    leaf: (marks) =>
+      typeof marks['code-highlight'] === 'string' && marks['code-highlight']
+        ? {
+            attrs: { 'data-code-highlight': marks['code-highlight'] },
+            className: `hljs-${marks['code-highlight']}`,
+            tags: ['span'],
+          }
+        : {},
+  },
+  key: 'code-highlight',
+  stateFields: (): CodeHighlightPluginState => ({
+    defaultLanguage: null,
+    lowlight: null,
+  }),
+});
+
+export interface BookmarkEntry {
+  readonly href: string;
+  readonly node: ElementNode;
+  readonly path: Path;
+  readonly root?: string;
+  readonly slug: string;
+  readonly text: string;
+}
+
+function collectBookmarkEntries(
+  nodes: readonly Descendant[],
+  root?: string,
+  basePath: Path = [],
+  out: BookmarkEntry[] = []
+): BookmarkEntry[] {
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (!isElementNode(node)) continue;
+    const path: Path = [...basePath, i];
+    const rawSlug =
+      typeof node.bookmark === 'string'
+        ? node.bookmark
+        : typeof node.slug === 'string' && node.type === 'bookmark'
+          ? node.slug
+          : typeof node.id === 'string' && node.type === 'bookmark'
+            ? node.id
+            : null;
+    if (rawSlug) {
+      const slug = normalizeBookmarkSlug(rawSlug);
+      if (slug) {
+        out.push({
+          href: `#${slug}`,
+          node,
+          path,
+          ...(root ? { root } : {}),
+          slug,
+          text: getPlainText([node]),
+        });
+      }
+    }
+    collectBookmarkEntries(node.children, root, path, out);
+  }
+  return out;
+}
+
+export const BaseBookmarkPlugin = _defineCorePlugin({
+  api: ({ editor }) => ({
+    atSelection: (): BookmarkEntry | null => {
+      const sel = editor.read.selection();
+      if (!sel) return null;
+      const entries = collectBookmarkEntries(editor.read.value().children);
+      const topIdx = sel.anchor.path[0];
+      return entries.find((e) => e.path[0] === topIdx) ?? null;
+    },
+    canSet: (opts?: { readonly at?: unknown }): boolean =>
+      !editor.read.view.isReadOnly() &&
+      !editor.read.view.isViewing() &&
+      (opts?.at !== undefined || editor.read.selection() !== null),
+    list: (opts?: { readonly root?: string }): readonly BookmarkEntry[] => {
+      const children = opts?.root
+        ? editor.read.children(opts.root)
+        : editor.read.value().children;
+      return collectBookmarkEntries(children, opts?.root);
+    },
+    resolve: (slug: string): BookmarkEntry | null => {
+      const norm = normalizeBookmarkSlug(slug);
+      if (!norm) return null;
+      return (
+        collectBookmarkEntries(editor.read.value().children).find(
+          (e) => e.slug === norm
+        ) ?? null
+      );
+    },
+  }),
+  dom: {
+    element: (el) => {
+      const slug =
+        typeof el.slug === 'string' ? normalizeBookmarkSlug(el.slug) : '';
+      return {
+        attrs: {
+          'data-bookmark': slug,
+          ...(slug ? { id: slug } : {}),
+        },
+        tag: 'span',
+        void: true,
+      };
+    },
+  },
   key: 'bookmark',
   node: { inline: true, type: 'bookmark', void: true },
 });
-export const BaseFontBackgroundColorPlugin = definePlugin({
+
+export const BaseFontBackgroundColorPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearBackgroundColor: () =>
+      applySelectionMarkValue(editor, 'backgroundColor', undefined),
+    setBackgroundColor: (color: string) =>
+      applySelectionMarkValue(editor, 'backgroundColor', color),
+  }),
+  dom: {
+    leaf: (marks) =>
+      typeof marks.backgroundColor === 'string' && marks.backgroundColor
+        ? { style: { backgroundColor: marks.backgroundColor }, tags: ['span'] }
+        : {},
+  },
   key: 'backgroundColor',
 });
-export const BaseFontColorPlugin = definePlugin({ key: 'color' });
-export const BaseFontFamilyPlugin = definePlugin({ key: 'fontFamily' });
-export const BaseFontSizePlugin = definePlugin({ key: 'fontSize' });
-export const BaseFormattingPlugin = definePlugin({ key: 'formatting' });
-export const BaseIndentPlugin = definePlugin({ key: 'indent' });
-export const BaseKbdPlugin = definePlugin({ key: 'kbd' });
-export const BaseLineHeightPlugin = definePlugin({ key: 'lineHeight' });
+
+export const BaseFontColorPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearColor: () => applySelectionMarkValue(editor, 'color', undefined),
+    setColor: (color: string) =>
+      applySelectionMarkValue(editor, 'color', color),
+  }),
+  dom: {
+    leaf: (marks) =>
+      typeof marks.color === 'string' && marks.color
+        ? { style: { color: marks.color }, tags: ['span'] }
+        : {},
+  },
+  key: 'color',
+});
+
+export const BaseFontFamilyPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearFontFamily: () =>
+      applySelectionMarkValue(editor, 'fontFamily', undefined),
+    setFontFamily: (fontFamily: string) =>
+      applySelectionMarkValue(editor, 'fontFamily', fontFamily),
+  }),
+  dom: {
+    leaf: (marks) =>
+      typeof marks.fontFamily === 'string' && marks.fontFamily
+        ? { style: { fontFamily: marks.fontFamily }, tags: ['span'] }
+        : {},
+  },
+  key: 'fontFamily',
+});
+
+export const BaseFontSizePlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearFontSize: () => applySelectionMarkValue(editor, 'fontSize', undefined),
+    setFontSize: (fontSize: number | string) =>
+      applySelectionMarkValue(editor, 'fontSize', fontSize),
+  }),
+  dom: {
+    leaf: (marks) =>
+      typeof marks.fontSize === 'string' || typeof marks.fontSize === 'number'
+        ? {
+            style: {
+              fontSize:
+                typeof marks.fontSize === 'number'
+                  ? `${marks.fontSize}px`
+                  : marks.fontSize,
+            },
+            tags: ['span'],
+          }
+        : {},
+  },
+  key: 'fontSize',
+});
+
+export const BaseFormattingPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearFormatting: () => {
+      const sel = editor.read.selection();
+      if (!sel || sel.kind !== 'text') return false;
+      const leaf = editor.read.node(sel.anchor.path, sel.root);
+      if (!leaf || !isTextNode(leaf)) return false;
+      const clearPatch: Record<string, undefined> = {};
+      for (const k of Object.keys(leaf)) {
+        if (k !== 'text') clearPatch[k] = undefined;
+      }
+      const committed = editor.tx((tx) => {
+        tx.setStoredMarks(null);
+        if (Object.keys(clearPatch).length > 0) {
+          tx.setLeafMarks(sel.anchor.path, clearPatch, sel.root);
+        }
+      });
+      return committed !== null;
+    },
+  }),
+  key: 'formatting',
+});
+
+export const BaseIndentPlugin = _defineCorePlugin({
+  commands: ({ editor, options }) => ({
+    indent: () =>
+      applySelectionBlockProps(editor, (block) => {
+        const cur = typeof block.indent === 'number' ? block.indent : 0;
+        const max =
+          typeof options.indentMax === 'number' ? options.indentMax : 8;
+        return { indent: Math.min(max, cur + 1) };
+      }),
+    outdent: () =>
+      applySelectionBlockProps(editor, (block) => {
+        const cur = typeof block.indent === 'number' ? block.indent : 0;
+        return { indent: cur > 1 ? cur - 1 : undefined };
+      }),
+  }),
+  dom: {
+    element: (el) => {
+      const level =
+        typeof el.indent === 'number' && el.indent > 0 ? el.indent : 0;
+      return level > 0
+        ? {
+            attrs: { 'data-indent': String(level) },
+            style: { marginInlineStart: `${level * 24}px` },
+            tag: 'div',
+          }
+        : { tag: 'div' };
+    },
+  },
+  key: 'indent',
+  options: { indentMax: 8, offset: 24, unit: 'px' },
+});
+
+export const BaseKbdPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    toggle: () => {
+      const sel = editor.read.selection();
+      const leaf =
+        sel?.kind === 'text'
+          ? editor.read.node(sel.anchor.path, sel.root)
+          : null;
+      const active = Boolean(leaf && isTextNode(leaf) && leaf.kbd);
+      return applySelectionMarkValue(editor, 'kbd', active ? undefined : true);
+    },
+  }),
+  dom: {
+    leaf: (marks) => (marks.kbd ? { tags: ['kbd'] } : {}),
+  },
+  key: 'kbd',
+});
+
+export const BaseLineHeightPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    setLineHeight: (lineHeight: number | string | undefined) =>
+      applySelectionBlockProps(editor, () => ({ lineHeight })),
+  }),
+  dom: {
+    element: (el) =>
+      typeof el.lineHeight === 'number' || typeof el.lineHeight === 'string'
+        ? { style: { lineHeight: String(el.lineHeight) }, tag: 'p' }
+        : { tag: 'p' },
+  },
+  key: 'lineHeight',
+  options: { defaultLineHeight: 1.5 },
+});
+
 export const BaseListPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    toggleList: (listType: ListType = 'disc') =>
+      applySelectionBlockProps(editor, (block) =>
+        block.type === 'list' && block.listType === listType
+          ? { checked: undefined, listType: undefined, type: 'paragraph' }
+          : {
+              indent: typeof block.indent === 'number' ? block.indent : 1,
+              listType,
+              type: 'list',
+            }
+      ),
+    toggleTodo: () =>
+      applySelectionBlockProps(editor, (block) => ({
+        checked: !block.checked,
+        listType: 'todo',
+        type: 'list',
+      })),
+  }),
   dom: {
     element: (el: ElementNode) => ({
       attrs: {
+        ...(el.checked !== undefined
+          ? { 'data-checked': String(Boolean(el.checked)) }
+          : {}),
         'data-list-type':
           typeof el.listType === 'string' ? el.listType : 'disc',
       },
@@ -928,18 +1634,154 @@ export const BaseListPlugin = _defineCorePlugin({
   key: 'list',
   node: { type: 'list' },
 });
-export const BasePageFlowPlugin = definePlugin({ key: 'pageFlow' });
-export const BaseParagraphBorderPlugin = definePlugin({
+
+export const BasePageFlowPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    setPageBreakAfter: (pageBreakAfter: boolean) =>
+      applySelectionBlockProps(editor, () => ({ pageBreakAfter })),
+    setPageBreakBefore: (pageBreakBefore: boolean) =>
+      applySelectionBlockProps(editor, () => ({ pageBreakBefore })),
+  }),
+  dom: {
+    element: (el) => ({
+      attrs: {
+        ...(el.pageBreakAfter ? { 'data-page-break-after': 'true' } : {}),
+        ...(el.pageBreakBefore ? { 'data-page-break-before': 'true' } : {}),
+      },
+      tag: 'div',
+    }),
+  },
+  key: 'pageFlow',
+  options: { pageBreakAfter: false, pageBreakBefore: false },
+});
+
+export const BaseParagraphBorderPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearBorder: () =>
+      applySelectionBlockProps(editor, () => ({ border: undefined })),
+    setBorder: (border: ParagraphBorder) =>
+      applySelectionBlockProps(editor, () => ({
+        border: normalizeParagraphBorder(border),
+      })),
+  }),
+  dom: {
+    element: (el) => {
+      const border = normalizeParagraphBorder(el.border);
+      if (!border) return { tag: 'p' };
+      return {
+        style: {
+          ...(border.color ? { borderColor: border.color } : {}),
+          borderStyle: border.style ?? 'solid',
+          ...(border.width !== undefined
+            ? { borderWidth: `${border.width}px` }
+            : {}),
+        },
+        tag: 'p',
+      };
+    },
+  },
   key: 'paragraphBorder',
 });
-export const BaseParagraphShadingPlugin = definePlugin({
+
+export const BaseParagraphShadingPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    clearShading: () =>
+      applySelectionBlockProps(editor, () => ({ shading: undefined })),
+    setShading: (shading: string) =>
+      applySelectionBlockProps(editor, () => ({
+        shading: isParagraphShading(shading) ? shading : undefined,
+      })),
+  }),
+  dom: {
+    element: (el) =>
+      isParagraphShading(el.shading)
+        ? { style: { backgroundColor: el.shading }, tag: 'p' }
+        : { tag: 'p' },
+  },
   key: 'paragraphShading',
 });
-export const BaseScriptPlugin = definePlugin({ key: 'script' });
-export const BaseTextAlignPlugin = definePlugin({ key: 'textAlign' });
-export const SingleBlockPlugin = definePlugin({ key: 'singleBlock' });
-export const SingleLinePlugin = definePlugin({ key: 'singleLine' });
-export const TrailingBlockPlugin = definePlugin({ key: 'trailingBlock' });
+
+export const BaseScriptPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    toggleSubscript: () => {
+      const sel = editor.read.selection();
+      const leaf =
+        sel?.kind === 'text'
+          ? editor.read.node(sel.anchor.path, sel.root)
+          : null;
+      const active = Boolean(leaf && isTextNode(leaf) && leaf.subscript);
+      return applySelectionMarkValue(
+        editor,
+        'subscript',
+        active ? undefined : true
+      );
+    },
+    toggleSuperscript: () => {
+      const sel = editor.read.selection();
+      const leaf =
+        sel?.kind === 'text'
+          ? editor.read.node(sel.anchor.path, sel.root)
+          : null;
+      const active = Boolean(leaf && isTextNode(leaf) && leaf.superscript);
+      return applySelectionMarkValue(
+        editor,
+        'superscript',
+        active ? undefined : true
+      );
+    },
+  }),
+  dom: {
+    leaf: (marks) => {
+      const tags: string[] = [];
+      if (marks.subscript || marks.script === 'sub') tags.push('sub');
+      if (marks.superscript || marks.script === 'sup') tags.push('sup');
+      return tags.length > 0 ? { tags } : {};
+    },
+  },
+  key: 'script',
+});
+
+export const BaseTextAlignPlugin = _defineCorePlugin({
+  commands: ({ editor }) => ({
+    setAlign: (align: string | undefined) =>
+      applySelectionBlockProps(editor, () => ({ align, textAlign: align })),
+  }),
+  dom: {
+    element: (el) => {
+      const align =
+        typeof el.textAlign === 'string'
+          ? el.textAlign
+          : typeof el.align === 'string'
+            ? el.align
+            : undefined;
+      return align ? { style: { textAlign: align }, tag: 'p' } : { tag: 'p' };
+    },
+  },
+  key: 'textAlign',
+  options: { defaultAlign: 'left' },
+});
+
+export const SingleBlockPlugin = _defineCorePlugin({
+  capabilities: () => [createSingleBlockCapability(false)],
+  key: 'singleBlock',
+});
+
+export const SingleLinePlugin = _defineCorePlugin({
+  capabilities: () => [createSingleBlockCapability(true)],
+  key: 'singleLine',
+});
+
+export const TrailingBlockPlugin = _defineCorePlugin({
+  capabilities: (options) => [
+    createTrailingBlockCapability(
+      typeof options.type === 'string' && options.type
+        ? options.type
+        : 'paragraph'
+    ),
+  ],
+  key: 'trailingBlock',
+  options: { type: 'paragraph' },
+});
 
 export interface CodeHighlightLowlight {
   readonly highlight: (
@@ -956,66 +1798,310 @@ export interface CodeHighlightPluginState {
   readonly lowlight: CodeHighlightLowlight | null;
 }
 
-const makeRule = (match: RegExp): BaseInputRule => ({
-  match,
-  run: () => false,
-});
+function makeInlineMarkRule(
+  match: RegExp,
+  marks: Readonly<Record<string, unknown>>
+): BaseInputRule {
+  return {
+    match,
+    run: (editor, m, point) => {
+      const full = m[0];
+      const inner = m[1];
+      if (!full || inner === undefined) return false;
+      const start = point.offset - full.length;
+      if (start < 0) return false;
+      const leaf = editor.read.node(point.path, point.root);
+      if (
+        !leaf ||
+        !isTextNode(leaf) ||
+        start + full.length > leaf.text.length
+      ) {
+        return false;
+      }
+      const parentPath = point.path.slice(0, -1);
+      const leafIdx = point.path.at(-1) ?? 0;
+      const afterLen = leaf.text.length - full.length + inner.length;
+      const committed = editor.tx((tx) => {
+        tx.deleteText(point.path, start, full.length, point.root);
+        tx.insertText(point.path, start, inner, point.root);
+        const endOffset = start + inner.length;
+        if (endOffset < afterLen) {
+          tx.splitLeaf(point.path, endOffset, point.root);
+        }
+        if (start > 0) {
+          tx.splitLeaf(point.path, start, point.root);
+        }
+        const markedPath: Path = [...parentPath, leafIdx + (start > 0 ? 1 : 0)];
+        tx.setLeafMarks(markedPath, marks, point.root);
+        const nextPoint: Point = {
+          offset: inner.length,
+          path: markedPath,
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        };
+        tx.setSelection({
+          anchor: nextPoint,
+          focus: nextPoint,
+          kind: 'text',
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        });
+        tx.setStoredMarks(null);
+      });
+      return committed !== null;
+    },
+  };
+}
+
+function makeBlockPrefixRule(
+  match: RegExp,
+  getProps: (m: RegExpMatchArray) => Readonly<Record<string, unknown>>
+): BaseInputRule {
+  return {
+    match,
+    run: (editor, m, point) => {
+      const full = m[0];
+      if (!full || point.path.length < 2) return false;
+      const start = point.offset - full.length;
+      if (start < 0) return false;
+      const blockPath = point.path.slice(0, -1);
+      const committed = editor.tx((tx) => {
+        tx.deleteText(point.path, start, full.length, point.root);
+        tx.setNodeProps(blockPath, getProps(m), point.root);
+        const nextPoint: Point = {
+          offset: start,
+          path: point.path,
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        };
+        tx.setSelection({
+          anchor: nextPoint,
+          focus: nextPoint,
+          kind: 'text',
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        });
+      });
+      return committed !== null;
+    },
+  };
+}
+
+function makeInlineLinkRule(
+  match: RegExp,
+  extract: (m: RegExpMatchArray) => {
+    readonly label: string;
+    readonly url: string;
+  }
+): BaseInputRule {
+  return {
+    match,
+    run: (editor, m, point) => {
+      const full = m[0];
+      if (!full || point.path.length < 2) return false;
+      const { label, url } = extract(m);
+      const safeUrl = sanitizeInterchangeUrl(url);
+      if (!safeUrl) return false;
+      const start = point.offset - full.length;
+      if (start < 0) return false;
+      const leaf = editor.read.node(point.path, point.root);
+      if (
+        !leaf ||
+        !isTextNode(leaf) ||
+        start + full.length > leaf.text.length
+      ) {
+        return false;
+      }
+      const parentPath = point.path.slice(0, -1);
+      const leafIdx = point.path.at(-1) ?? 0;
+      const hasTrailing = start + full.length < leaf.text.length;
+      const committed = editor.tx((tx) => {
+        tx.deleteText(point.path, start, full.length, point.root);
+        let insertIndex = leafIdx + 1;
+        if (start === 0 && !hasTrailing) {
+          tx.insertNodes(
+            parentPath,
+            leafIdx + 1,
+            [
+              { children: [{ text: label }], type: 'link', url: safeUrl },
+              { text: '' },
+            ],
+            point.root
+          );
+          insertIndex = leafIdx + 2;
+        } else {
+          if (hasTrailing && start > 0) {
+            tx.splitLeaf(point.path, start, point.root);
+          }
+          const linkIndex = start === 0 ? leafIdx : leafIdx + 1;
+          const nodesToInsert: Descendant[] = hasTrailing
+            ? [{ children: [{ text: label }], type: 'link', url: safeUrl }]
+            : [
+                { children: [{ text: label }], type: 'link', url: safeUrl },
+                { text: '' },
+              ];
+          tx.insertNodes(parentPath, linkIndex, nodesToInsert, point.root);
+          insertIndex = linkIndex + 1;
+        }
+        const afterPath: Path = [...parentPath, insertIndex];
+        const nextPoint: Point = {
+          offset: 0,
+          path: afterPath,
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        };
+        tx.setSelection({
+          anchor: nextPoint,
+          focus: nextPoint,
+          kind: 'text',
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        });
+      });
+      return committed !== null;
+    },
+  };
+}
 
 export const BoldRules = Object.freeze({
   markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-    makeRule(opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/),
+    makeInlineMarkRule(
+      opts?.variant === '_' ? /__([^_]+)__$/ : /\*\*([^*]+)\*\*$/,
+      { bold: true }
+    ),
 });
 export const ItalicRules = Object.freeze({
   markdown: (opts?: { readonly variant?: '*' | '_' }) =>
-    makeRule(opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/),
+    makeInlineMarkRule(opts?.variant === '_' ? /_([^_]+)_$/ : /\*([^*]+)\*$/, {
+      italic: true,
+    }),
 });
 export const CodeRules = Object.freeze({
-  markdown: () => makeRule(/`([^`]+)`$/),
+  markdown: () => makeInlineMarkRule(/`([^`]+)`$/, { code: true }),
 });
 export const StrikethroughRules = Object.freeze({
-  markdown: () => makeRule(/~~([^~]+)~~$/),
+  markdown: () => makeInlineMarkRule(/~~([^~]+)~~$/, { strikethrough: true }),
 });
 export const HighlightRules = Object.freeze({
   markdown: (_opts?: { readonly variant?: string }) =>
-    makeRule(/[=]=([^=]+)==$/),
+    makeInlineMarkRule(/[=]=([^=]+)==$/, { highlight: true }),
 });
 export const ScriptRules = Object.freeze({
   markdown: (opts?: { readonly value?: ScriptValue }) =>
-    makeRule(opts?.value === 'sup' ? /\^([^^]+)\^$/ : /~([^~]+)~$/),
+    makeInlineMarkRule(
+      opts?.value === 'sup' ? /\^([^^]+)\^$/ : /~([^~]+)~$/,
+      opts?.value === 'sup' ? { superscript: true } : { subscript: true }
+    ),
 });
 export const MarkComboRules = Object.freeze({
   markdown: (_opts?: { readonly variant?: string }) =>
-    makeRule(/\*\*\*([^*]+)\*\*\*$/),
+    makeInlineMarkRule(/\*\*\*([^*]+)\*\*\*$/, { bold: true, italic: true }),
 });
 export const HeadingRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) => makeRule(/^(#{1,6})\s$/),
+  markdown: (_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^(#{1,6})\s$/, (m) => ({
+      level: Math.min(6, Math.max(1, m[1]?.length ?? 1)),
+      type: 'heading',
+    })),
 });
 export const BlockquoteRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) => makeRule(/^>\s$/),
+  markdown: (_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^>\s$/, () => ({ type: 'blockquote' })),
 });
 export const HorizontalRuleRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) =>
-    makeRule(/^(?:---|___|\*\*\*)$/),
+  markdown: (_opts?: Record<string, unknown>): BaseInputRule => ({
+    match: /^(?:---|___|\*\*\*)$/,
+    run: (editor, m, point) => {
+      const full = m[0];
+      if (!full || point.path.length < 2) return false;
+      const start = point.offset - full.length;
+      if (start < 0) return false;
+      const blockPath = point.path.slice(0, -1);
+      const parentPath = blockPath.slice(0, -1);
+      const blockIdx = blockPath.at(-1) ?? 0;
+      const committed = editor.tx((tx) => {
+        tx.deleteText(point.path, start, full.length, point.root);
+        tx.setNodeProps(blockPath, { type: 'hr' }, point.root);
+        tx.insertNodes(
+          parentPath,
+          blockIdx + 1,
+          [{ children: [{ text: '' }], type: 'paragraph' }],
+          point.root
+        );
+        const nextPath: Path = [...parentPath, blockIdx + 1, 0];
+        const nextPoint: Point = {
+          offset: 0,
+          path: nextPath,
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        };
+        tx.setSelection({
+          anchor: nextPoint,
+          focus: nextPoint,
+          kind: 'text',
+          ...(point.root !== undefined ? { root: point.root } : {}),
+        });
+      });
+      return committed !== null;
+    },
+  }),
 });
 export const CodeBlockRules = Object.freeze({
-  autoImage: (_opts?: Record<string, unknown>) =>
-    makeRule(/^!\[([^\]]*)\]\(([^)]+)\)$/),
+  autoImage: (_opts?: Record<string, unknown>): BaseInputRule => ({
+    match: /^!\[([^\]]*)\]\(([^)]+)\)$/,
+    run: (editor, m, point) => {
+      const full = m[0];
+      const safeUrl = sanitizeInterchangeUrl(m[2] ?? '');
+      if (!full || !safeUrl || point.path.length < 2) return false;
+      const start = point.offset - full.length;
+      if (start < 0) return false;
+      const blockPath = point.path.slice(0, -1);
+      const committed = editor.tx((tx) => {
+        tx.deleteText(point.path, start, full.length, point.root);
+        tx.setNodeProps(
+          blockPath,
+          { alt: m[1] ?? '', type: 'img', url: safeUrl },
+          point.root
+        );
+      });
+      return committed !== null;
+    },
+  }),
   markdown: (_opts?: Record<string, unknown>) =>
-    makeRule(/^```([a-z0-9_-]*)\s$/i),
+    makeBlockPrefixRule(/^```([a-z0-9_-]*)\s$/i, (m) => ({
+      ...(m[1] ? { lang: m[1] } : {}),
+      type: 'code-block',
+    })),
 });
 export const BulletedListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) => makeRule(/^[-*+]\s$/),
+  markdown: (_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^[-*+]\s$/, () => ({
+      indent: 1,
+      listType: 'disc',
+      type: 'list',
+    })),
 });
 export const OrderedListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) => makeRule(/^\d+\.\s$/),
+  markdown: (_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^\d+\.\s$/, () => ({
+      indent: 1,
+      listType: 'decimal',
+      type: 'list',
+    })),
 });
 export const TaskListRules = Object.freeze({
-  markdown: (_opts?: Record<string, unknown>) => makeRule(/^\[[ xX]\]\s$/),
+  markdown: (_opts?: Record<string, unknown>) =>
+    makeBlockPrefixRule(/^\[([ xX])\]\s$/, (m) => ({
+      checked: m[1]?.toLowerCase() === 'x',
+      indent: 1,
+      listType: 'todo',
+      type: 'list',
+    })),
 });
 export const LinkRules = Object.freeze({
-  autolink: (_opts?: Record<string, unknown>) => makeRule(/https?:\/\/\S+$/),
+  autolink: (_opts?: Record<string, unknown>) =>
+    makeInlineLinkRule(/https?:\/\/\S+$/, (m) => ({
+      label: m[0],
+      url: m[0],
+    })),
   markdown: (_opts?: Record<string, unknown>) =>
-    makeRule(/\[([^\]]+)\]\(([^)]+)\)$/),
+    makeInlineLinkRule(/\[([^\]]+)\]\(([^)]+)\)$/, (m) => ({
+      label: m[1] ?? m[2] ?? '',
+      url: m[2] ?? '',
+    })),
 });
 
 export function isDefined<T>(value: T | null | undefined): value is T {
@@ -1337,9 +2423,89 @@ export function getEditorRuntimeOwner(editor: Editor): Editor {
   return editor;
 }
 
-export function setEditorReadOnly(_editor: Editor, _readOnly: boolean): void {}
+interface SharedEditorViewState {
+  readonly listeners: Set<() => void>;
+  readOnly: boolean | undefined;
+  viewing: boolean | undefined;
+}
 
-export function setEditorViewing(_editor: Editor, _viewing: boolean): void {}
+const EDITOR_VIEW_STATE = new WeakMap<Editor, SharedEditorViewState>();
+
+function getOrCreateViewState(editor: Editor): SharedEditorViewState {
+  let entry = EDITOR_VIEW_STATE.get(editor);
+  if (!entry) {
+    entry = {
+      listeners: new Set(),
+      readOnly: undefined,
+      viewing: undefined,
+    };
+    EDITOR_VIEW_STATE.set(editor, entry);
+  }
+  return entry;
+}
+
+function syncCoreViewState(
+  editor: Editor,
+  patch: {
+    readonly focused?: boolean;
+    readonly readOnly?: boolean;
+    readonly root?: string;
+    readonly viewing?: boolean;
+  }
+): void {
+  setEditorViewState(editor, patch);
+}
+
+export function setEditorReadOnly(editor: Editor, readOnly: boolean): void {
+  const entry = getOrCreateViewState(editor);
+  if (entry.readOnly === readOnly) {
+    syncCoreViewState(editor, { readOnly });
+    return;
+  }
+  entry.readOnly = readOnly;
+  syncCoreViewState(editor, { readOnly });
+  for (const listener of entry.listeners) listener();
+}
+
+export function setEditorViewing(editor: Editor, viewing: boolean): void {
+  const entry = getOrCreateViewState(editor);
+  if (entry.viewing === viewing) {
+    syncCoreViewState(editor, { viewing });
+    return;
+  }
+  entry.viewing = viewing;
+  syncCoreViewState(editor, { viewing });
+  for (const listener of entry.listeners) listener();
+}
+
+export function getEditorReadOnlyState(editor: Editor): boolean | undefined {
+  const local = EDITOR_VIEW_STATE.get(editor)?.readOnly;
+  if (local !== undefined) return local;
+  const withViewState = editor as Editor & {
+    readonly getViewState?: () => { readonly readOnly?: boolean } | undefined;
+  };
+  return withViewState.getViewState?.()?.readOnly;
+}
+
+export function getEditorViewingState(editor: Editor): boolean | undefined {
+  const local = EDITOR_VIEW_STATE.get(editor)?.viewing;
+  if (local !== undefined) return local;
+  const withViewState = editor as Editor & {
+    readonly getViewState?: () => { readonly viewing?: boolean } | undefined;
+  };
+  return withViewState.getViewState?.()?.viewing;
+}
+
+export function subscribeEditorViewState(
+  editor: Editor,
+  listener: () => void
+): () => void {
+  const entry = getOrCreateViewState(editor);
+  entry.listeners.add(listener);
+  return () => {
+    entry.listeners.delete(listener);
+  };
+}
 
 export function createEditorView(
   editor: Editor,
@@ -1349,6 +2515,9 @@ export function createEditorView(
   readonly editor: Editor;
   readonly options: EditorViewOptions;
 } {
+  if (options?.readOnly !== undefined) {
+    setEditorReadOnly(editor, options.readOnly);
+  }
   return Object.assign(Object.create(editor), editor, {
     destroy: () => {},
     editor,
@@ -1356,29 +2525,64 @@ export function createEditorView(
   });
 }
 
+let branchCounter = 0;
+
 export function createBranch(
   editorOrId: Editor | string,
   valueOrOptions?: DocumentValue | Record<string, unknown>
 ): EditorBranch {
+  branchCounter += 1;
+  let destroyed = false;
+  let value: DocumentValue;
+  let id: string;
+
   if (typeof editorOrId === 'string') {
-    return {
-      destroy: () => {},
-      id: editorOrId,
-      value: (valueOrOptions as DocumentValue) ?? { children: [] },
-    };
+    id = editorOrId;
+    const raw = valueOrOptions as DocumentValue | undefined;
+    value = raw?.children ? cloneValue(raw) : { children: [] };
+  } else {
+    id = `branch_${editorOrId.id}_${branchCounter}`;
+    value = cloneValue(editorOrId.read.value());
   }
+
   return {
-    destroy: () => {},
-    id: `branch_${editorOrId.id}`,
-    value: editorOrId.read.value(),
+    destroy: () => {
+      if (destroyed) return;
+      destroyed = true;
+      value = { children: [] };
+    },
+    id,
+    get value(): DocumentValue {
+      return value;
+    },
   };
+}
+
+function resolveDefaultTextPoint(editor: Editor): Point {
+  const sel = editor.read.selection();
+  if (sel?.kind === 'text') {
+    return sel.focus;
+  }
+  const children = editor.read.children();
+  const lastBlockIdx = Math.max(0, children.length - 1);
+  const lastBlock = children[lastBlockIdx];
+  if (lastBlock && isElementNode(lastBlock) && lastBlock.children.length > 0) {
+    const lastLeafIdx = lastBlock.children.length - 1;
+    const lastLeaf = lastBlock.children[lastLeafIdx];
+    if (lastLeaf && isTextNode(lastLeaf)) {
+      return {
+        offset: lastLeaf.text.length,
+        path: [lastBlockIdx, lastLeafIdx],
+      };
+    }
+  }
+  return { offset: 0, path: [0, 0] };
 }
 
 export function openSpeculativeLane(
   editor: Editor,
   idOrOptions: string | Record<string, unknown> = 'speculative'
 ): SpeculativeLane {
-  const initial = editor.read.value();
   const id =
     typeof idOrOptions === 'string'
       ? idOrOptions
@@ -1390,28 +2594,80 @@ export function openSpeculativeLane(
     typeof idOrOptions.hypothesisTail === 'string'
       ? idOrOptions.hypothesisTail
       : '';
+  let anchor: Point = resolveDefaultTextPoint(editor);
   let active = true;
+  const listeners = new Set<() => void>();
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
   return {
     abort: () => {
+      if (!active) return;
       active = false;
+      hypothesisTail = '';
+      emit();
     },
     commit: () => {
+      if (!active) return false;
       active = false;
+      const tail = hypothesisTail;
+      hypothesisTail = '';
+      if (tail.length > 0) {
+        const targetPoint = resolveDefaultTextPoint(editor);
+        const leaf = editor.read.node(targetPoint.path, targetPoint.root);
+        if (leaf && isTextNode(leaf)) {
+          const offset = Math.max(
+            0,
+            Math.min(targetPoint.offset, leaf.text.length)
+          );
+          editor.tx((tx) => {
+            tx.insertText(targetPoint.path, offset, tail, targetPoint.root);
+            const after: Point = {
+              offset: offset + tail.length,
+              path: targetPoint.path,
+              ...(targetPoint.root !== undefined
+                ? { root: targetPoint.root }
+                : {}),
+            };
+            tx.setSelection({
+              anchor: after,
+              focus: after,
+              kind: 'text',
+              ...(targetPoint.root !== undefined
+                ? { root: targetPoint.root }
+                : {}),
+            });
+          });
+        }
+      }
+      emit();
       return true;
     },
     revise: (nextTail?: string | Record<string, unknown>) => {
-      if (typeof nextTail === 'string') hypothesisTail = nextTail;
-      else if (nextTail && typeof nextTail.hypothesisTail === 'string') {
+      if (!active) return;
+      if (typeof nextTail === 'string') {
+        hypothesisTail = nextTail;
+      } else if (nextTail && typeof nextTail.hypothesisTail === 'string') {
         ({ hypothesisTail } = nextTail);
       }
+      anchor = resolveDefaultTextPoint(editor);
+      emit();
     },
     snapshot: () => ({
       active,
+      anchor,
       hypothesisTail,
       id,
       status: active ? 'active' : 'closed',
-      value: initial,
+      value: editor.read.value(),
     }),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }
 
@@ -1421,21 +2677,65 @@ export function createSpeculativeDecorationSource<TWidget = any, TTail = any>(
     | {
         readonly filter?: (snapshot: SpeculativeLaneSnapshot) => boolean;
         readonly id?: string;
+        readonly lane?: SpeculativeLane;
         readonly render?: (snapshot: SpeculativeLaneSnapshot<TTail>) => TWidget;
         readonly [key: string]: unknown;
       }
 ): DecorationSource {
-  const fn = () => [];
+  const lane: SpeculativeLane | undefined =
+    'snapshot' in laneOrOptions && typeof laneOrOptions.snapshot === 'function'
+      ? (laneOrOptions as SpeculativeLane)
+      : 'lane' in laneOrOptions
+        ? (laneOrOptions.lane as SpeculativeLane | undefined)
+        : undefined;
+  const filterFn =
+    'filter' in laneOrOptions && typeof laneOrOptions.filter === 'function'
+      ? laneOrOptions.filter
+      : undefined;
+
+  const computeDecorations = (): readonly Decoration[] => {
+    if (!lane) return [];
+    const snap = lane.snapshot();
+    if (!snap.active) return [];
+    if (filterFn && !filterFn(snap)) return [];
+    const tail =
+      typeof snap.hypothesisTail === 'string' ? snap.hypothesisTail : '';
+    if (tail.length === 0) return [];
+    const pt: Point = (snap.anchor as Point | undefined) ?? {
+      offset: 0,
+      path: [0, 0],
+    };
+    return [
+      {
+        anchor: pt,
+        attributes: {
+          'data-speculative-id': snap.id,
+          'data-speculative-tail': tail,
+        },
+        focus: pt,
+        key: `speculative:${snap.id}`,
+        kind: 'mark',
+        range: { anchor: pt, focus: pt },
+      },
+    ];
+  };
+
+  const subscribeLane = (listener: () => void): (() => void) => {
+    const sub = lane?.subscribe as ((cb: () => void) => () => void) | undefined;
+    return typeof sub === 'function' ? sub(listener) : () => {};
+  };
+
+  const fn = () => computeDecorations();
   return Object.assign(fn, {
-    getDecorations: () =>
-      'snapshot' in laneOrOptions &&
-      typeof laneOrOptions.snapshot === 'function'
-        ? laneOrOptions.snapshot().active
-          ? []
-          : []
-        : [],
-    observe: () => () => {},
-    read: () => [],
+    getDecorations: computeDecorations,
+    id:
+      'id' in laneOrOptions && typeof laneOrOptions.id === 'string'
+        ? laneOrOptions.id
+        : lane?.snapshot().id,
+    observe: ({ refresh }: { readonly refresh: (opts?: any) => void }) =>
+      subscribeLane(() => refresh()),
+    read: () => computeDecorations(),
+    subscribe: subscribeLane,
   });
 }
 

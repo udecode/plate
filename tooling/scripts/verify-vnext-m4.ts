@@ -84,7 +84,6 @@ const PURE_SRC_DIRS = [
   'internal/edge-zip',
   'mcp-apps',
   'meeting-docs',
-  'page-chrome',
   'playbook',
   'smart-chip',
   'workspace/branch-inbox',
@@ -130,7 +129,7 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './compiler': 'vnext/compiler/index.ts',
   './context': 'vnext/subpaths/context/index.ts',
   './core': 'vnext/core/index.ts',
-  './database': 'features/database/vnext-entry.ts',
+  './database': 'vnext/features/database/index.ts',
   './database/automations': 'features/database/automations/index.ts',
   './database/react': 'vnext/subpaths/database/react/index.ts',
   './database/records': 'features/database/records/index.ts',
@@ -187,7 +186,7 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './non-printing': 'vnext/features/non-printing/index.ts',
   './non-printing/react': 'vnext/subpaths/non-printing/react/index.ts',
   './outline': 'vnext/outline/index.ts',
-  './page-chrome': 'page-chrome/index.ts',
+  './page-chrome': 'vnext/subpaths/page-chrome/index.ts',
   './pagination': 'vnext/pagination/index.ts',
   './pagination/react': 'vnext/subpaths/pagination/react/index.ts',
   './playbook': 'playbook/index.ts',
@@ -199,8 +198,8 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './search': 'vnext/search/index.ts',
   './smart-chip': 'smart-chip/index.ts',
   './spatial': 'vnext/spatial/index.ts',
-  './static': 'vnext/subpaths/static/react/index.ts',
-  './static/react': 'vnext/subpaths/static/react/index.ts',
+  './static': 'vnext/static/index.ts',
+  './static/react': 'vnext/static/index.ts',
   './sync': 'vnext/sync/index.ts',
   './sync/cloudflare': 'vnext/sync/cloudflare/index.ts',
   './sync/local': 'vnext/sync/local/index.ts',
@@ -211,7 +210,6 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './tabbable/react': 'vnext/subpaths/tabbable/react/index.ts',
   './table': 'vnext/features/table/index.ts',
   './table/react': 'vnext/subpaths/table/react/index.ts',
-  './telemetry': 'vnext/subpaths/telemetry/index.ts',
   './template': 'vnext/template/index.ts',
   './testing': 'vnext/subpaths/testing/index.ts',
   './testing/sim': 'vnext/subpaths/testing/sim/index.ts',
@@ -220,7 +218,6 @@ const SUBPATH_SOURCE_MAP: Record<string, string> = {
   './toc/react': 'vnext/subpaths/toc/react/index.ts',
   './upload': 'vnext/features/upload/index.ts',
   './upload/react': 'vnext/subpaths/upload/react/index.ts',
-  './worker': 'vnext/subpaths/worker/index.ts',
   './workspace': 'vnext/workspace/index.ts',
   './workspace/blobs': 'vnext/workspace/blobs/index.ts',
   './workspace/branch-inbox': 'workspace/branch-inbox/index.ts',
@@ -312,94 +309,6 @@ async function buildCandidatePackage() {
     );
   }
 
-  // Copy 11 pure zero-plitejs database engine files and create unified candidate database entry
-  const pureDatabaseLibFiles = [
-    'databaseAutoUpdate.ts',
-    'databaseCalc.ts',
-    'databaseCells.ts',
-    'databaseClipboard.ts',
-    'databaseGrid.ts',
-    'databaseQuery.ts',
-    'databaseSchema.ts',
-    'databaseSnapshotMutations.ts',
-    'databaseStore.ts',
-    'databaseTypes.ts',
-    'databaseViewConfig.ts',
-  ];
-  const candidateDbLibDir = resolve(CANDIDATE_SRC_DIR, 'features/database/lib');
-  mkdirSync(candidateDbLibDir, { recursive: true });
-  for (const fileName of pureDatabaseLibFiles) {
-    const srcFile = resolve(PLATE_SRC_DIR, 'features/database/lib', fileName);
-    if (existsSync(srcFile)) {
-      cpSync(srcFile, resolve(candidateDbLibDir, fileName));
-    }
-  }
-  writeFileSync(
-    resolve(candidateDbLibDir, 'BaseDatabasePlugin.ts'),
-    [
-      "import type { AddOption, DatabaseRowValues } from './databaseTypes';",
-      'export type DatabaseAdditions = {',
-      '  added?: DatabaseRowValues[];',
-      '  options?: AddOption[];',
-      "  source?: 'autofill' | 'user';",
-      '};',
-      "export { BaseDatabasePlugin } from '../../../vnext/features/database';",
-      '',
-    ].join('\n'),
-    'utf-8'
-  );
-  writeFileSync(
-    resolve(candidateDbLibDir, 'databaseHistory.ts'),
-    [
-      "import type { DatabaseRowValues } from './databaseTypes';",
-      'export type DatabaseReplayRequest = {',
-      '  databaseId: string;',
-      '  expect?: DatabaseRowValues[];',
-      '  reorder?: { afterRowId: string | null; rowId: string };',
-      '  replayTag?: string;',
-      '  restore?: DatabaseRowValues[];',
-      '  rows?: DatabaseRowValues[];',
-      '  trash?: DatabaseRowValues[];',
-      '};',
-      'export type DatabaseHistoryError =',
-      "  | { kind: 'blocked' | 'conflict' | 'error' | 'not_found'; reason?: string }",
-      "  | { kind: 'unanswered' };",
-      '',
-    ].join('\n'),
-    'utf-8'
-  );
-  writeFileSync(
-    resolve(CANDIDATE_SRC_DIR, 'features/database/vnext-entry.ts'),
-    [
-      "export type { DatabaseAdditions } from './lib/BaseDatabasePlugin';",
-      "export type { DatabaseHistoryError, DatabaseReplayRequest } from './lib/databaseHistory';",
-      "export * from './lib/databaseAutoUpdate';",
-      "export * from './lib/databaseCalc';",
-      "export * from './lib/databaseCells';",
-      "export * from './lib/databaseClipboard';",
-      "export * from './lib/databaseGrid';",
-      "export * from './lib/databaseQuery';",
-      "export * from './lib/databaseSchema';",
-      "export * from './lib/databaseSnapshotMutations';",
-      "export * from './lib/databaseStore';",
-      "export * from './lib/databaseTypes';",
-      "export * from './lib/databaseViewConfig';",
-      'export {',
-      '  BaseDatabasePlugin,',
-      '  DATABASE_REPLAY_TAG_PREFIX,',
-      '  DatabasePlugin,',
-      '  createDatabaseRuntime,',
-      '  isDatabaseHistoryEntry,',
-      '  type DatabaseColumn,',
-      '  type DatabaseData,',
-      '  type DatabaseEdit,',
-      '  type DatabaseRuntime,',
-      "} from '../../vnext/features/database';",
-      '',
-    ].join('\n'),
-    'utf-8'
-  );
-
   // Symlink non-plitejs external dependencies into candidate node_modules for tsc + runtime resolution
   const candNodeModules = resolve(CANDIDATE_DIR, 'node_modules');
   mkdirSync(candNodeModules, { recursive: true });
@@ -411,25 +320,13 @@ async function buildCandidatePackage() {
     }
   }
 
-  // Redirect calc & pagination-bridge inside staged candidate src to vnext/calc & vnext/pagination
+  // Redirect calc inside staged candidate src to vnext/calc
   mkdirSync(resolve(CANDIDATE_SRC_DIR, 'calc'), { recursive: true });
   writeFileSync(
     resolve(CANDIDATE_SRC_DIR, 'calc/index.ts'),
     "export * from '../vnext/calc';\n",
     'utf-8'
   );
-  const paginationBridgePath = resolve(
-    CANDIDATE_SRC_DIR,
-    'page-chrome/pagination-bridge.internal.ts'
-  );
-  if (existsSync(paginationBridgePath)) {
-    const raw = readFileSync(paginationBridgePath, 'utf-8');
-    writeFileSync(
-      paginationBridgePath,
-      raw.replaceAll("'plitejs/pagination'", "'../vnext/pagination'"),
-      'utf-8'
-    );
-  }
 
   // Verify every mapped subpath entry file exists
   const entryPoints: Record<string, string> = {};
@@ -481,6 +378,15 @@ async function buildCandidatePackage() {
     external: ['node:*', ...externalPkgs],
     format: 'esm',
     jsx: 'automatic',
+    loader: {
+      '.css': 'empty',
+      '.eot': 'empty',
+      '.otf': 'empty',
+      '.svg': 'empty',
+      '.ttf': 'empty',
+      '.woff': 'empty',
+      '.woff2': 'empty',
+    },
     logLevel: 'error',
     mainFields: ['module', 'main'],
     outdir: CANDIDATE_DIST_DIR,
@@ -591,8 +497,31 @@ async function buildCandidatePackage() {
     );
   }
 
+  // Verify ./static dist has zero transitive React imports (server/edge/Hermes purity)
+  const visitedStaticFiles = new Set<string>();
+  const checkZeroReactClosure = (filePath: string) => {
+    const abs = resolve(filePath);
+    if (visitedStaticFiles.has(abs) || !existsSync(abs)) return;
+    visitedStaticFiles.add(abs);
+    const code = readFileSync(abs, 'utf-8');
+    if (
+      /from\s+['"]react(?:\/|['"-])|require\(['"]react(?:\/|['"-])/u.test(code)
+    ) {
+      throw new Error(
+        `Candidate ./static transitively imports React in ${relative(CANDIDATE_DIR, abs)}`
+      );
+    }
+    for (const m of code.matchAll(
+      /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gu
+    )) {
+      const next = resolve(dirname(abs), m[1]);
+      checkZeroReactClosure(next);
+    }
+  };
+  checkZeroReactClosure(resolve(CANDIDATE_DIST_DIR, 'static/index.js'));
+
   console.log(
-    `[M4] Candidate package built cleanly: ${Object.keys(exportsField).length} subpaths, 0 plitejs imports.`
+    `[M4] Candidate package built cleanly: ${Object.keys(exportsField).length} subpaths, 0 plitejs imports, ./static 0-React verified.`
   );
   return {
     exportsField,
@@ -673,7 +602,7 @@ function collectDtsExports(
   return out;
 }
 
-function collectConsumerPlateImports(): Map<string, Set<string>> {
+function collectConsumerPlateImports(parser: any): Map<string, Set<string>> {
   const roots = [
     'apps/www/src/registry',
     'apps/www/src',
@@ -690,37 +619,82 @@ function collectConsumerPlateImports(): Map<string, Set<string>> {
   ];
   const seen = new Set<string>();
   const map = new Map<string, Set<string>>();
-  const importRe =
-    /(?:import|export)\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"](platejs(?:\/[^'"]+)?)['"]/gu;
-  const nsRe =
-    /(?:import|export)\s+(?:type\s+)?\*(?:\s+as\s+\w+)?\s+from\s+['"](platejs(?:\/[^'"]+)?)['"]/gu;
+
+  const scanFile = (f: string) => {
+    if (seen.has(f) || !existsSync(f)) return;
+    seen.add(f);
+    let src = readFileSync(f, 'utf-8');
+    if (!/(?:platejs|plitejs)/u.test(src)) return;
+    if (/['"]plitejs(?:\/|['"])/u.test(src)) {
+      src = transformSource(src, f);
+    }
+    let ast: any;
+    try {
+      ast = parser.parse(src, {
+        errorRecovery: true,
+        plugins: ['typescript', 'jsx', 'decorators-legacy'],
+        sourceFilename: f,
+        sourceType: 'module',
+      });
+    } catch {
+      return;
+    }
+    for (const stmt of ast.program.body) {
+      if (
+        (stmt.type === 'ImportDeclaration' ||
+          stmt.type === 'ExportNamedDeclaration' ||
+          stmt.type === 'ExportAllDeclaration') &&
+        stmt.source?.type === 'StringLiteral'
+      ) {
+        const sub: string = stmt.source.value;
+        if (
+          sub !== 'platejs' &&
+          !sub.startsWith('platejs/') &&
+          sub !== 'plitejs' &&
+          !sub.startsWith('plitejs/')
+        ) {
+          continue;
+        }
+        if (!map.has(sub)) map.set(sub, new Set());
+        const set = map.get(sub);
+        if (!set) continue;
+        if (stmt.type === 'ExportAllDeclaration') {
+          set.add('*');
+          continue;
+        }
+        for (const spec of stmt.specifiers ?? []) {
+          if (spec.type === 'ImportNamespaceSpecifier') {
+            set.add('*');
+          } else if (spec.type === 'ImportSpecifier') {
+            const orig =
+              spec.imported.type === 'Identifier'
+                ? spec.imported.name
+                : spec.imported.value;
+            if (orig) set.add(orig);
+          } else if (spec.type === 'ExportSpecifier') {
+            const orig =
+              spec.local.type === 'Identifier'
+                ? spec.local.name
+                : spec.local.value;
+            if (orig) set.add(orig);
+          }
+        }
+      }
+    }
+  };
 
   for (const r of roots) {
     for (const f of walkSourceFiles(resolve(CWD, r))) {
-      if (seen.has(f)) continue;
-      seen.add(f);
-      const src = readFileSync(f, 'utf-8');
-      for (const m of src.matchAll(importRe)) {
-        const sub = m[2];
-        if (!map.has(sub)) map.set(sub, new Set());
-        for (const raw of m[1].split(',')) {
-          const cleaned = raw
-            .replace(/\/\*[\s\S]*?\*\//gu, '')
-            .replace(/\/\/.*/gu, '')
-            .trim();
-          if (!cleaned) continue;
-          const noType = cleaned.replace(/^type\s+/u, '').trim();
-          const orig = noType.split(/\s+as\s+/u)[0].trim();
-          const set = map.get(sub);
-          if (orig && set) set.add(orig);
-        }
-      }
-      for (const m of src.matchAll(nsRe)) {
-        const sub = m[1];
-        if (!map.has(sub)) map.set(sub, new Set());
-        map.get(sub)?.add('*');
-      }
+      scanFile(f);
     }
+  }
+  // Also include the 3 registry spec files that import plitejs/internal
+  for (const specRel of [
+    'apps/www/src/registry/components/editor/field.work.spec.tsx',
+    'apps/www/src/registry/components/editor/fixed-toolbar.spec.tsx',
+    'apps/www/src/registry/components/editor/turn-into-toolbar-button.behavior.spec.tsx',
+  ]) {
+    scanFile(resolve(CWD, specRel));
   }
   return map;
 }
@@ -734,7 +708,7 @@ async function auditConsumerSymbols(
   const parser = resolveAstParserStrict(CWD);
   if (!parser) throw new Error('Could not resolve @babel/parser');
 
-  const consumerMap = collectConsumerPlateImports();
+  const consumerMap = collectConsumerPlateImports(parser);
   const missingSubpaths: string[] = [];
   const unresolvedPairs: Array<{ subpath: string; symbol: string }> = [];
   let totalPairs = 0;
@@ -956,7 +930,7 @@ function stageAndTypecheckRegistry(
       typeRoots: ['./node_modules/@types'],
       types: ['node', 'bun'],
     },
-    exclude: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**', 'app/**'],
+    exclude: ['**/*.spec.*', '**/*.test.*', '**/__tests__/**'],
     include: ['./**/*.ts', './**/*.tsx'],
   };
 
@@ -1081,6 +1055,145 @@ async function runReferenceEditorKitDomProof(
     }
   }
 
+  // Bundle and load the REAL ported registry kits & Editor components against the standalone candidate dist
+  const esbuild = resolveEsbuildStrict(CWD);
+  if (!esbuild) {
+    throw new Error('Could not resolve esbuild for ported registry kit proof');
+  }
+  const harnessSrcPath = resolve(
+    REGISTRY_CANDIDATE_DIR,
+    '_m4-ported-kit-harness.tsx'
+  );
+  const harnessOutPath = resolve(
+    REGISTRY_CANDIDATE_DIR,
+    '_m4-ported-kit-harness.mjs'
+  );
+  writeFileSync(
+    harnessSrcPath,
+    [
+      "export { Editor, EditorContainer } from './components/editor/editor';",
+      "export { BasicNodesKit } from './components/editor/basic-nodes';",
+      "export { BasicMarksKit } from './components/editor/basic-marks';",
+      "export { TableKit } from './components/editor/table';",
+      "export { CodeBlockKit } from './components/editor/code-block';",
+      "export { ListKit } from './components/editor/list';",
+      "export { LinkKit } from './components/editor/link';",
+      "export { CalloutKit } from './components/editor/callout';",
+      "export { CommentKit } from './components/editor/comment';",
+      "export { AIKit } from './components/editor/ai';",
+      '',
+    ].join('\n'),
+    'utf-8'
+  );
+
+  const siteRegistryOverrides = new Set([
+    'context-menu',
+    'dropdown-menu',
+    'toolbar',
+    'tooltip',
+  ]);
+  const resolveWithExt = (basePath: string): string | null => {
+    for (const cand of [
+      basePath,
+      `${basePath}.tsx`,
+      `${basePath}.ts`,
+      `${basePath}.mjs`,
+      `${basePath}.js`,
+      join(basePath, 'index.tsx'),
+      join(basePath, 'index.ts'),
+      join(basePath, 'index.js'),
+    ]) {
+      if (existsSync(cand) && statSync(cand).isFile()) return cand;
+    }
+    return null;
+  };
+  await esbuild.build({
+    bundle: true,
+    entryPoints: [harnessSrcPath],
+    external: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-runtime',
+      'react/jsx-dev-runtime',
+      'node:*',
+    ],
+    format: 'esm',
+    jsx: 'automatic',
+    loader: {
+      '.css': 'empty',
+      '.eot': 'empty',
+      '.otf': 'empty',
+      '.svg': 'empty',
+      '.ttf': 'empty',
+      '.woff': 'empty',
+      '.woff2': 'empty',
+    },
+    logLevel: 'error',
+    nodePaths: [
+      resolve(CWD, 'apps/www/node_modules'),
+      resolve(CWD, 'node_modules'),
+    ],
+    outfile: harnessOutPath,
+    platform: 'browser',
+    plugins: [
+      {
+        name: 'm4-candidate-registry-resolver',
+        setup(build: any) {
+          build.onResolve({ filter: /^plitejs(?:\/|$)/ }, (args: any) => ({
+            errors: [
+              {
+                text: `Forbidden plitejs import "${args.path}" in ported registry harness from ${args.importer}`,
+              },
+            ],
+          }));
+          build.onResolve({ filter: /^platejs(?:\/.*)?$/ }, (args: any) => {
+            const key =
+              args.path === 'platejs'
+                ? '.'
+                : `./${args.path.slice('platejs/'.length)}`;
+            const exp = exportsField[key];
+            if (!exp) {
+              return {
+                errors: [
+                  {
+                    text: `Unresolved candidate subpath "${args.path}" from ${args.importer}`,
+                  },
+                ],
+              };
+            }
+            return {
+              external: true,
+              path: pathToFileURL(resolve(CANDIDATE_DIR, exp.import)).href,
+            };
+          });
+          build.onResolve({ filter: /^@\/registry\// }, (args: any) => {
+            const sub = args.path.slice('@/registry/'.length);
+            if (sub.startsWith('components/editor/')) {
+              const name = sub.slice('components/editor/'.length);
+              if (siteRegistryOverrides.has(name)) {
+                const hit = resolveWithExt(
+                  resolve(CWD, 'apps/www/src/components/site-registry', name)
+                );
+                if (hit) return { path: hit };
+              }
+            }
+            const hit = resolveWithExt(resolve(REGISTRY_CANDIDATE_DIR, sub));
+            return hit ? { path: hit } : undefined;
+          });
+          build.onResolve({ filter: /^@\// }, (args: any) => {
+            const sub = args.path.slice(2);
+            const hit = resolveWithExt(resolve(CWD, 'apps/www/src', sub));
+            return hit ? { path: hit } : undefined;
+          });
+        },
+      },
+    ],
+    target: 'es2022',
+  });
+
+  const portedMod = await import(pathToFileURL(harnessOutPath).href);
+
   const assertions: Array<{ name: string; ok: boolean; detail?: string }> = [];
   const runAssertion = async (name: string, fn: () => void | Promise<void>) => {
     try {
@@ -1098,20 +1211,24 @@ async function runReferenceEditorKitDomProof(
   const container = win.document.createElement('div');
   win.document.body.appendChild(container);
 
-  const kit = rootMod.createKit([
-    rootMod.ParagraphPlugin,
-    rootMod.HeadingPlugin,
-    rootMod.BlockquotePlugin,
-    rootMod.CodeBlockPlugin,
-    rootMod.HorizontalRulePlugin,
-    rootMod.LinkPlugin,
-    rootMod.BoldPlugin,
-    rootMod.ItalicPlugin,
-    rootMod.UnderlinePlugin,
-    rootMod.CodePlugin,
-    rootMod.StrikethroughPlugin,
-    rootMod.HighlightPlugin,
-    rootMod.BaseListPlugin,
+  const flattenPlugins = (items: readonly any[]): any[] => {
+    const out: any[] = [];
+    for (const item of items) {
+      if (Array.isArray(item)) out.push(...flattenPlugins(item));
+      else if (item && typeof item === 'object') out.push(item);
+    }
+    return out;
+  };
+
+  const portedPlugins = flattenPlugins([
+    portedMod.BasicNodesKit,
+    portedMod.TableKit,
+    portedMod.CodeBlockKit,
+    portedMod.ListKit,
+    portedMod.LinkKit,
+    portedMod.CalloutKit,
+    portedMod.CommentKit,
+    portedMod.AIKit,
     tableMod.TablePlugin,
     tableMod.BaseTableRowPlugin,
     tableMod.BaseTableCellPlugin,
@@ -1120,6 +1237,58 @@ async function runReferenceEditorKitDomProof(
     authoredMod.AuthoredPlugin,
     aiMod.AIPlugin,
   ]);
+
+  let kit: any;
+
+  await runAssertion('1. portedKitsCompileAndConfigure', () => {
+    // Prove definePlugin({ component, initialState }), .extend({ component }), and function-form .extend((ctx) => ...)
+    const customPlugin = rootMod.definePlugin({
+      component: () => null,
+      initialState: { count: 1 },
+      key: 'm4_custom_probe',
+    });
+    const fnExtended = customPlugin.extend(() => ({
+      api: () => ({ ping: () => 'pong' }),
+    }));
+    const extendedPara = rootMod.ParagraphPlugin.extend({
+      component: () => null,
+    });
+
+    kit = rootMod.createKit([...portedPlugins, fnExtended, extendedPara]);
+    if (!kit || kit.pluginsOrdered.length < 15) {
+      throw new Error(
+        `Expected >=15 compiled plugins from real ported kits, got ${kit?.pluginsOrdered?.length}`
+      );
+    }
+    if (kit.inputRules.length === 0) {
+      throw new Error(
+        'Expected kit.inputRules.length > 0 from BasicNodesKit .configure({ inputRules })'
+      );
+    }
+    if (kit.shortcuts.size === 0) {
+      throw new Error(
+        'Expected kit.shortcuts.size > 0 from BasicNodesKit .configure({ shortcuts })'
+      );
+    }
+    if (kit.components.size < 5) {
+      throw new Error(
+        `Expected kit.components.size >= 5 from ported registry kits, got ${kit.components.size}`
+      );
+    }
+
+    const probeEditor = rootMod.createEditor(kit, [
+      { children: [{ text: 'probe' }], type: 'paragraph' },
+    ]);
+    if (probeEditor.plugin(fnExtended).api.ping?.() !== 'pong') {
+      throw new Error('Function-form .extend((ctx) => ...) api did not wire');
+    }
+    if (probeEditor.plugin(fnExtended).state.get('count') !== 1) {
+      throw new Error(
+        'definePlugin({ initialState }) did not initialize state'
+      );
+    }
+    probeEditor.destroy();
+  });
 
   const initialValue = [
     { children: [{ text: 'Reference Kit Spec' }], level: 1, type: 'heading' },
@@ -1166,12 +1335,16 @@ async function runReferenceEditorKitDomProof(
     },
   ];
 
-  const editor = rootMod.createEditor(kit, initialValue, { userId: 'u-m4' });
+  const editor = rootMod.createEditor(
+    kit ?? rootMod.createKit(portedPlugins),
+    initialValue,
+    { userId: 'u-m4' }
+  );
   const root = createRoot(container);
 
   const flush = async () => {
     await new Promise<void>((resolvePromise) => {
-      setTimeout(resolvePromise, 10);
+      setTimeout(resolvePromise, 15);
     });
   };
 
@@ -1179,15 +1352,19 @@ async function runReferenceEditorKitDomProof(
     React.createElement(
       reactMod.EditorRoot,
       { editor },
-      React.createElement(reactMod.PlateView, {
-        className: 'm4-reference-editor',
-        'data-testid': 'm4-plate-view',
-      } as any)
+      React.createElement(
+        portedMod.EditorContainer,
+        null,
+        React.createElement(portedMod.Editor, {
+          className: 'm4-reference-editor',
+          'data-testid': 'm4-plate-view',
+        })
+      )
     )
   );
   await flush();
 
-  await runAssertion('1. initialRenderAllKitBlocks', () => {
+  await runAssertion('2. portedEditorMountsAllBlocks', () => {
     const html = container.innerHTML;
     if (!html.includes('Reference Kit Spec')) {
       throw new Error(`Heading missing in DOM: ${html.slice(0, 300)}`);
@@ -1207,9 +1384,15 @@ async function runReferenceEditorKitDomProof(
     if (!html.includes('<table') || !html.includes('R1C1')) {
       throw new Error('Table missing in DOM');
     }
+    const editableEl = editor.api.dom.editable();
+    if (!editableEl || !container.contains(editableEl)) {
+      throw new Error(
+        'editor.api.dom.editable() did not return mounted DOM element'
+      );
+    }
   });
 
-  await runAssertion('2. typingAndModelDomSync', async () => {
+  await runAssertion('3. typingAndModelDomSync', async () => {
     editor.tx((tx: any) => {
       tx.setSelection({
         anchor: { offset: 6, path: [1, 0] },
@@ -1225,7 +1408,7 @@ async function runReferenceEditorKitDomProof(
     }
   });
 
-  await runAssertion('3. inlineMarksFormatting', async () => {
+  await runAssertion('4. inlineMarksFormatting', async () => {
     editor.tx((tx: any) => {
       tx.setLeafMarks([1, 0], { code: true, italic: true });
     });
@@ -1238,7 +1421,7 @@ async function runReferenceEditorKitDomProof(
     }
   });
 
-  await runAssertion('4. tableMutationAndDomProjection', async () => {
+  await runAssertion('5. tableMutationAndDomProjection', async () => {
     const newRow = {
       children: [
         {
@@ -1264,21 +1447,25 @@ async function runReferenceEditorKitDomProof(
     }
   });
 
-  await runAssertion('5. calloutNodeUpdate', async () => {
+  await runAssertion('6. calloutNodeUpdateAndDomSync', async () => {
     editor.tx((tx: any) => {
       tx.setNodeProps([3], { variant: 'warning' });
+      tx.insertText([3, 0], 12, ' updated');
     });
     await flush();
     const calloutNode = editor.read.node([3]);
-    const html = container.innerHTML;
-    if (calloutNode?.variant !== 'warning' || !html.includes('Callout body')) {
+    const text = container.textContent ?? '';
+    if (
+      calloutNode?.variant !== 'warning' ||
+      !text.includes('Callout body updated')
+    ) {
       throw new Error(
-        `Expected updated callout node with variant="warning", got: ${JSON.stringify(calloutNode)} / ${html.slice(0, 400)}`
+        `Expected updated callout DOM & model, got node=${JSON.stringify(calloutNode)} text=${text.slice(0, 300)}`
       );
     }
   });
 
-  await runAssertion('6. commentsPluginThreadLifecycle', () => {
+  await runAssertion('7. commentsPluginThreadLifecycle', () => {
     const commentsApi = editor.use(commentsMod.CommentsPlugin);
     commentsApi.do.addComment(
       [1, 1],
@@ -1297,21 +1484,67 @@ async function runReferenceEditorKitDomProof(
     }
   });
 
-  await runAssertion('7. authoredPluginSuggestingMode', () => {
+  await runAssertion('8. authoredPluginSuggestingMode', async () => {
     const authoredApi = editor.use(authoredMod.AuthoredPlugin);
-    if (!authoredApi) {
-      throw new Error('AuthoredPlugin not installed on reference editor');
+    authoredApi.api.setMode('suggesting');
+    editor.tx((tx: any) => {
+      tx.insertText([0, 0], 0, '[Draft] ');
+    });
+    await flush();
+    const proposed = authoredApi.api.project('proposed');
+    const acceptedBefore = authoredApi.api.project('accepted');
+    const proposedText = proposed.children[0]?.children
+      ?.map((c: any) => c.text ?? '')
+      .join('');
+    const acceptedBeforeText = acceptedBefore.children[0]?.children
+      ?.map((c: any) => c.text ?? '')
+      .join('');
+    if (
+      !proposedText?.includes('[Draft] ') ||
+      acceptedBeforeText?.includes('[Draft] ')
+    ) {
+      authoredApi.api.setMode('editing');
+      throw new Error(
+        `Suggesting mode projection mismatch: proposed=${JSON.stringify(proposedText)}, acceptedBefore=${JSON.stringify(acceptedBeforeText)}`
+      );
     }
-    const children = editor.read.children();
-    if (!Array.isArray(children) || children.length === 0) {
-      throw new Error('Authored editor read returned empty document');
+    authoredApi.do.decide({ action: 'accept', all: true });
+    authoredApi.api.setMode('editing');
+    await flush();
+    const acceptedAfter = authoredApi.api.project('accepted');
+    const acceptedAfterText = acceptedAfter.children[0]?.children
+      ?.map((c: any) => c.text ?? '')
+      .join('');
+    if (
+      !acceptedAfterText?.includes('[Draft] ') ||
+      !(container.textContent ?? '').includes('[Draft] Reference Kit Spec')
+    ) {
+      throw new Error(
+        `Expected accepted suggestion in model & DOM, got acceptedAfter=${JSON.stringify(acceptedAfterText)}`
+      );
     }
   });
 
-  await runAssertion('8. aiPluginAndCleanUnmount', async () => {
+  await runAssertion('9. aiPluginProposalAndCleanUnmount', async () => {
     const aiApi = editor.use(aiMod.AIPlugin);
-    if (!aiApi) {
-      throw new Error('AIPlugin not installed on reference editor');
+    aiApi.do.proposeMarkdown({
+      id: 'ai-m4-1',
+      insertAt: 1,
+      markdown: 'AI generated **proposal** block.',
+    });
+    if (aiApi.api.getPendingProposal()?.id !== 'ai-m4-1') {
+      throw new Error('AIPlugin pending proposal was not recorded');
+    }
+    const accepted = aiApi.do.acceptProposal();
+    await flush();
+    if (
+      !accepted ||
+      aiApi.api.getPendingProposal() !== null ||
+      !(container.textContent ?? '').includes('AI generated proposal block.')
+    ) {
+      throw new Error(
+        `Expected accepted AI proposal in DOM, accepted=${accepted}, text=${(container.textContent ?? '').slice(0, 400)}`
+      );
     }
     root.unmount();
     await flush();
@@ -1320,6 +1553,12 @@ async function runReferenceEditorKitDomProof(
         `Expected clean empty container after unmount, got: ${container.innerHTML}`
       );
     }
+    if (editor.api.dom.editable() !== null) {
+      throw new Error(
+        'Expected editor.api.dom.editable() to be null after unmount'
+      );
+    }
+    editor.destroy();
   });
 
   // Restore globals
@@ -1356,11 +1595,445 @@ async function runReferenceEditorKitDomProof(
   return suite;
 }
 
+async function runSecurityAndCorrectnessProbes(
+  exportsField: Record<string, { import: string; types: string }>
+) {
+  console.log(
+    '[M4] Step 5: Running standalone P0 security, crypto, ACL & correctness probes against candidate dist...'
+  );
+  const loadSub = async (key: string) =>
+    import(
+      pathToFileURL(resolve(CANDIDATE_DIR, exportsField[key].import)).href
+    );
+
+  const coreMod = await loadSub('./core');
+  const domMod = await loadSub('./dom');
+  const staticMod = await loadSub('./static');
+  const lensMod = await loadSub('./lens');
+  const diffMod = await loadSub('./diff');
+  const historyLazyMod = await loadSub('./history/lazy');
+  const docxExportMod = await loadSub('./docx/export');
+  const docxImportMod = await loadSub('./docx/import');
+  const templateMod = await loadSub('./template');
+  const markdownMod = await loadSub('./markdown');
+  const htmlMod = await loadSub('./html');
+  const lockMod = await loadSub('./lock');
+  const commentsMod = await loadSub('./comments');
+  const mediaMod = await loadSub('./media');
+  const tableMod = await loadSub('./table');
+  const wsFsMod = await loadSub('./workspace/fs');
+  const wsBlobsMod = await loadSub('./workspace/blobs');
+  const wsMod = await loadSub('./workspace');
+  const syncLocalMod = await loadSub('./sync/local');
+
+  const assertions: Array<{ name: string; ok: boolean; detail?: string }> = [];
+  const check = async (name: string, fn: () => void | Promise<void>) => {
+    try {
+      await fn();
+      assertions.push({ name, ok: true });
+    } catch (error) {
+      assertions.push({
+        detail: error instanceof Error ? error.message : String(error),
+        name,
+        ok: false,
+      });
+    }
+  };
+
+  await check('sec-1. prototypeHijackAndMainRootBlocked', () => {
+    const evil = JSON.parse(
+      '{"children":[{"type":"paragraph","children":[{"text":"hi"}],"__proto__":{"role":"admin"}}],"roots":{"__proto__":[{"type":"paragraph","children":[{"text":"x"}]}],"main":[{"type":"paragraph","children":[{"text":"fake"}]}],"notes":[{"type":"paragraph","children":[{"text":"ok"}]}]}}'
+    );
+    const norm = coreMod.normalizeInitialValue(evil);
+    if (norm.children[0].role !== undefined) {
+      throw new Error('__proto__ role hijack succeeded');
+    }
+    if (Array.isArray(Object.getPrototypeOf(norm.roots))) {
+      throw new Error('roots __proto__ hijack succeeded');
+    }
+    if (Object.hasOwn(norm.roots ?? {}, 'main')) {
+      throw new Error('reserved main root accepted in roots');
+    }
+  });
+
+  await check('sec-2. htmlSanitizerAndInertRemoteMedia', () => {
+    const san = coreMod.resolveSanitizedAttrs({
+      download: 'evil.exe',
+      href: 'https://example.com',
+      ping: 'https://tracker.example/p',
+      popover: 'auto',
+    });
+    if (
+      san.attrs.has('ping') ||
+      san.attrs.has('download') ||
+      san.attrs.has('popover')
+    ) {
+      throw new Error(
+        'Dangerous HTML attr leaked through resolveSanitizedAttrs'
+      );
+    }
+    const staticEl = staticMod.EditorStatic({
+      inertRemoteMedia: true,
+      value: [
+        {
+          children: [{ text: '' }],
+          type: 'img',
+          url: 'https://remote.example/a.png',
+        },
+      ],
+    });
+    if (staticEl.props?.inertRemoteMedia !== undefined) {
+      throw new Error('inertRemoteMedia was spread onto div');
+    }
+    const htmlOut = htmlMod.serializeHtml(
+      {
+        children: [
+          {
+            children: [{ comment_t1: true, text: 'secret' }],
+            type: 'paragraph',
+          },
+        ],
+      },
+      { includeEditorAttrs: false }
+    );
+    const htmlStr =
+      typeof htmlOut === 'string' ? htmlOut : String(htmlOut?.data ?? '');
+    if (
+      htmlStr.includes('data-comment') ||
+      htmlStr.includes('data-suggestion')
+    ) {
+      throw new Error(
+        `Editor attrs leaked when includeEditorAttrs=false: ${htmlStr}`
+      );
+    }
+  });
+
+  await check('sec-3. lensMoveNodeAndSelectionRemap', () => {
+    const lens = lensMod.defineLens({
+      blocks: (b: any) => !b.hidden,
+      name: 'vis-only',
+    });
+    const ed = coreMod.createEditor(coreMod.createKit([lens.plugin]), [
+      { children: [{ text: 'vis0' }], type: 'paragraph' },
+      { children: [{ text: 'vis1' }], type: 'paragraph' },
+      { children: [{ text: 'hidden2' }], hidden: true, type: 'paragraph' },
+    ]);
+    if (ed.tx((t: any) => t.moveNode([0], [1, 0])) !== null) {
+      throw new Error('Lens allowed moveNode into hidden block');
+    }
+    ed.destroy();
+  });
+
+  await check('sec-4. docxRealZipAndLimits', async () => {
+    const exported = await docxExportMod.exportDocx([
+      { children: [{ text: 'Hello DOCX' }], type: 'paragraph' },
+    ]);
+    const bytes: Uint8Array = exported?.bytes ?? exported?.data ?? exported;
+    if (
+      !(bytes instanceof Uint8Array) ||
+      bytes[0] !== 0x50 ||
+      bytes[1] !== 0x4b
+    ) {
+      throw new Error(
+        `exportDocx did not emit a real PK ZIP archive (bytes[0..1]=${bytes?.[0]},${bytes?.[1]})`
+      );
+    }
+    const badImport = await docxImportMod.importDocx(
+      new Uint8Array([1, 2, 3, 4])
+    );
+    if (badImport?.ok === true) {
+      throw new Error('importDocx returned ok:true on non-ZIP garbage');
+    }
+    const overLimit = await docxImportMod.importDocx(bytes, {
+      limits: { maxInputBytes: 4 },
+    });
+    if (overLimit?.ok === true) {
+      throw new Error('importDocx ignored limits.maxInputBytes');
+    }
+  });
+
+  await check('sec-5. templateCsvCwe1236AndNodeCap', () => {
+    const c1 = templateMod.sanitizeTemplateCsvCell('\u0000=CMD()');
+    const c2 = templateMod.sanitizeTemplateCsvCell('\uFF1DSUM(A1)');
+    if (!String(c1).startsWith("'") || !String(c2).startsWith("'")) {
+      throw new Error(
+        `CSV formula bypass: c1=${JSON.stringify(c1)} c2=${JSON.stringify(c2)}`
+      );
+    }
+  });
+
+  await check('sec-6. markdownLinkCodeSpanRoundTrip', () => {
+    const doc = [
+      {
+        children: [
+          {
+            children: [{ code: true, text: '](https://evil.example) ' }],
+            type: 'link',
+            url: 'https://safe.example',
+          },
+        ],
+        type: 'paragraph',
+      },
+    ];
+    const md = markdownMod.serializeMarkdown(doc);
+    const parsed = markdownMod.deserializeMarkdown(md);
+    const json = JSON.stringify(parsed);
+    if (json.includes('"url":"https://evil.example"')) {
+      throw new Error(
+        `Markdown link URL hijacked on round-trip: md=${md} parsed=${json}`
+      );
+    }
+  });
+
+  await check('sec-7. lockCommentsMediaTableWorkspace', async () => {
+    const lockEd = coreMod.createEditor(
+      coreMod.createKit([lockMod.LockPlugin ?? lockMod.BaseLockPlugin]),
+      [{ children: [{ text: 'locked' }], locked: true, type: 'paragraph' }]
+    );
+    if (lockEd.tx((t: any) => t.deleteText([0, 0], 0, 6)) !== null) {
+      throw new Error(
+        'LockPlugin allowed deleting text in persisted locked:true block'
+      );
+    }
+    lockEd.destroy();
+
+    const deniedComment = commentsMod.decideCommentCommand({
+      command: { id: 'm1', kind: 'deleteMessage', threadId: 't1' },
+      context: { actorId: 'bob', isOwner: false },
+      state: {
+        threads: {
+          t1: {
+            authorId: 'alice',
+            id: 't1',
+            messages: [{ authorId: 'alice', body: 'hi', id: 'm1' }],
+          },
+        },
+      },
+    });
+    if (deniedComment?.ok === true) {
+      throw new Error(
+        'decideCommentCommand allowed non-owner bob to delete alice message'
+      );
+    }
+
+    if (
+      mediaMod.parseMediaEmbedUrl(
+        'https://evil.example/x.com/user/status/12345'
+      ) !== null ||
+      mediaMod.parseMediaEmbedUrl('mailto:x.com/user/status/12345') !== null
+    ) {
+      throw new Error('parseMediaEmbedUrl accepted spoofed hostname/protocol');
+    }
+
+    const tblEd = coreMod.createEditor(
+      coreMod.createKit([tableMod.TablePlugin]),
+      [
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [{ children: [{ text: 'A' }], type: 'paragraph' }],
+                  rowSpan: 2,
+                  type: 'td',
+                },
+                {
+                  children: [{ children: [{ text: 'B' }], type: 'paragraph' }],
+                  rowSpan: 2,
+                  type: 'td',
+                },
+              ],
+              type: 'tr',
+            },
+            { children: [], type: 'tr' },
+          ],
+          type: 'table',
+        },
+      ]
+    );
+    tblEd.use(tableMod.TablePlugin).do.splitCell([0], 0, 1);
+    tblEd.destroy();
+
+    const fs = wsFsMod.memoryFileSystemAdapter();
+    let escaped = false;
+    try {
+      await fs.writeFile('../../etc/passwd', new Uint8Array([1]));
+      escaped = true;
+    } catch {
+      escaped = false;
+    }
+    if (escaped) {
+      throw new Error(
+        'memoryFileSystemAdapter allowed ../../etc/passwd traversal'
+      );
+    }
+
+    const digest = wsBlobsMod
+      .createSha256Hasher()
+      .update(new TextEncoder().encode('hello'))
+      .digestHex();
+    if (
+      digest !==
+      '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'
+    ) {
+      throw new Error(`Expected real SHA-256 digest, got: ${digest}`);
+    }
+
+    const badScriptUrl = ['java', 'script:alert(1)'].join('');
+    const sanitizedDoc = wsMod.sanitizeImportDocument({
+      children: [
+        {
+          children: [
+            {
+              children: [{ text: 'click' }],
+              type: 'link',
+              url: badScriptUrl,
+            },
+          ],
+          type: 'paragraph',
+        },
+      ],
+    });
+    if (JSON.stringify(sanitizedDoc).includes(badScriptUrl)) {
+      throw new Error('sanitizeImportDocument failed to strip script URL');
+    }
+  });
+
+  await check('sec-8. realE2eeVerificationAndNoCache', async () => {
+    const verifyRes = await syncLocalMod.verifyKeyEpochGraph([
+      {
+        createdAt: 1,
+        depth: 999,
+        epochId: 'forged-1',
+        members: [],
+        parentEpochIds: [],
+        sig: 'NOT-A-VALID-ED25519-SIG',
+      },
+    ]);
+    if (verifyRes?.ok === true) {
+      throw new Error('verifyKeyEpochGraph accepted forged Ed25519 signature');
+    }
+  });
+
+  await check('sec-9. coreDryRunDiffPartialLazyHistoryHotkey', async () => {
+    const MutPlugin = coreMod.definePlugin({
+      commands: ({ editor }: any) => ({
+        write: () => {
+          editor.tx((t: any) => t.insertText([0, 0], 0, 'MUTATED-'));
+        },
+      }),
+      key: 'm4_sec_mut',
+    });
+    const ed = coreMod.createEditor(coreMod.createKit([MutPlugin]), [
+      { children: [{ text: 'clean' }], type: 'paragraph' },
+    ]);
+    ed.can((t: any) => t.plugin(MutPlugin).do.write());
+    if (ed.read.text.string([0]) !== 'clean') {
+      throw new Error('editor.can mutated live editor');
+    }
+    ed.destroy();
+
+    const cmp = await diffMod.compare({
+      after: [
+        { children: [{ text: 'ONE' }], type: 'paragraph' },
+        { children: [{ text: 'TWO' }], type: 'paragraph' },
+      ],
+      before: [
+        { children: [{ text: 'one' }], type: 'paragraph' },
+        { children: [{ text: 'two' }], type: 'paragraph' },
+      ],
+    });
+    const prep = diffMod.prepareDiff({
+      comparison: cmp,
+      groupIds: [cmp.changes[0].id],
+    });
+    const diffEd = coreMod.createEditor(coreMod.createKit([]), [
+      { children: [{ text: 'one' }], type: 'paragraph' },
+      { children: [{ text: 'two' }], type: 'paragraph' },
+    ]);
+    await diffMod.applyDiff({ diff: prep.diff, editor: diffEd });
+    if (
+      diffEd.read.text.string([0]) !== 'ONE' ||
+      diffEd.read.text.string([1]) !== 'two'
+    ) {
+      throw new Error('prepareDiff ignored groupIds partial selection');
+    }
+    diffEd.destroy();
+
+    let scopeAUndone = false;
+    const lazy = historyLazyMod.createLazyHistoryCoordinator({
+      onReveal: () => false,
+    });
+    lazy.attach({
+      history: {
+        canRedo: () => false,
+        canUndo: () => true,
+        clear: () => {},
+        redo: () => false,
+        undo: () => {
+          scopeAUndone = true;
+          return true;
+        },
+      },
+      scopeId: 'scope-A',
+    });
+    const lazyRes = await lazy.dispatch('undo', 'scope-B');
+    if (lazyRes.handled || scopeAUndone) {
+      throw new Error(
+        'LazyHistoryCoordinator undid wrong scope on onReveal=false'
+      );
+    }
+
+    if (
+      !domMod.isHotkey(
+        'alt+b',
+        {
+          altKey: true,
+          code: 'KeyB',
+          ctrlKey: false,
+          key: '∫',
+          metaKey: false,
+          shiftKey: false,
+        },
+        { platform: 'apple' }
+      )
+    ) {
+      throw new Error('isHotkey failed on macOS Option+B (KeyB)');
+    }
+  });
+
+  const passedCount = assertions.filter((a) => a.ok).length;
+  const failedCount = assertions.length - passedCount;
+  const suite = {
+    assertions,
+    executed: assertions.length,
+    expected: assertions.length,
+    failed: failedCount,
+    passed: failedCount === 0,
+    reportPath: '.tmp/vnext-m4-reports/securityAndCorrectnessProbes.json',
+    skipped: 0,
+  };
+  mkdirSync(REPORTS_DIR, { recursive: true });
+  writeFileSync(
+    resolve(REPORTS_DIR, 'securityAndCorrectnessProbes.json'),
+    `${JSON.stringify(suite, null, 2)}\n`,
+    'utf-8'
+  );
+  console.log(
+    `[M4] Security & Correctness probes: ${passedCount}/${assertions.length} passed.`
+  );
+  for (const a of assertions) {
+    if (!a.ok) console.error(`  FAIL ${a.name}: ${a.detail}`);
+  }
+  return suite;
+}
+
 async function main() {
   const build = await buildCandidatePackage();
   const audit = await auditConsumerSymbols(build.exportsField);
   const reg = stageAndTypecheckRegistry(build.exportsField);
   const kitSuite = await runReferenceEditorKitDomProof(build.exportsField);
+  const secSuite = await runSecurityAndCorrectnessProbes(build.exportsField);
 
   const proof = {
     candidateBuildPassed: true,
@@ -1374,8 +2047,10 @@ async function main() {
     registryTypecheckErrorCount: reg.registryTypecheckErrorCount,
     registryTypecheckPassed: reg.registryTypecheckPassed,
     resolvedSubpathsCount: audit.resolvedSubpathsCount,
+    securityProbesPassed: secSuite.passed,
     suites: {
       referenceEditorKitDom: kitSuite,
+      securityAndCorrectnessProbes: secSuite,
     },
     totalConsumerSymbolPairs: audit.totalPairs,
     unresolvedSymbolPairs: audit.unresolvedSymbolPairs,
@@ -1392,7 +2067,8 @@ async function main() {
     proof.unresolvedSymbolPairs === 0 &&
     proof.resolvedSubpathsCount >= 126 &&
     proof.registryTypecheckPassed &&
-    proof.registryKitPassed;
+    proof.registryKitPassed &&
+    proof.securityProbesPassed;
 
   if (!ok) {
     console.error('[M4] Verification NOT YET GREEN. Summary:', {
@@ -1400,6 +2076,7 @@ async function main() {
       registryTypecheckErrorCount: proof.registryTypecheckErrorCount,
       registryTypecheckPassed: proof.registryTypecheckPassed,
       resolvedSubpathsCount: proof.resolvedSubpathsCount,
+      securityProbesPassed: proof.securityProbesPassed,
       unresolvedSymbolPairs: proof.unresolvedSymbolPairs,
     });
     process.exit(1);

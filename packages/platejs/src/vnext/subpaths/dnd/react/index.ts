@@ -3,10 +3,15 @@ import React, {
   type DragEvent as ReactDragEvent,
   type ReactElement,
   type ReactNode,
-  useMemo,
+  useSyncExternalStore,
 } from 'react';
 
-import type { ElementNode } from '../../../core';
+import {
+  type ElementNode,
+  getPlainText,
+  isElementNode,
+  type Path,
+} from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
 import { BaseDndPlugin, type CopyBlockLinkResult } from '../../../features/dnd';
 import {
@@ -81,6 +86,46 @@ export interface DndDropIndicatorState {
   readonly win: Window | null;
 }
 
+const IDLE_DROP_INDICATOR: DndDropIndicatorState = Object.freeze({
+  active: false,
+  activeEdgeDrop: null,
+  indicator: null,
+  win: null,
+});
+
+const dropIndicatorListeners = new Set<() => void>();
+let currentDropIndicator: DndDropIndicatorState = IDLE_DROP_INDICATOR;
+
+export function setDndDropIndicatorState(
+  next: Partial<DndDropIndicatorState> | null
+): void {
+  currentDropIndicator =
+    next === null
+      ? IDLE_DROP_INDICATOR
+      : Object.freeze({
+          ...currentDropIndicator,
+          ...next,
+        });
+  for (const listener of [...dropIndicatorListeners]) {
+    listener();
+  }
+}
+
+function subscribeDropIndicator(listener: () => void): () => void {
+  dropIndicatorListeners.add(listener);
+  return () => {
+    dropIndicatorListeners.delete(listener);
+  };
+}
+
+function getDropIndicatorSnapshot(): DndDropIndicatorState {
+  return currentDropIndicator;
+}
+
+function getServerDropIndicatorSnapshot(): DndDropIndicatorState {
+  return IDLE_DROP_INDICATOR;
+}
+
 const BaseReactDnd = toReactPlugin(BaseDndPlugin);
 
 type ExtensibleDndPlugin = ReactPluginHandle<typeof BaseDndPlugin> & {
@@ -96,6 +141,7 @@ const wrapExtend = (
 ): ExtensibleDndPlugin =>
   Object.freeze({
     ...handle,
+    __configured: true as const,
     extend: (
       ext:
         | ReactPluginConfigOptions
@@ -109,6 +155,8 @@ const wrapExtend = (
             >);
       return wrapExtend(next);
     },
+    handle: handle.base,
+    options: Object.freeze({}),
   }) as unknown as ExtensibleDndPlugin;
 
 export const DndPlugin: ExtensibleDndPlugin = wrapExtend(BaseReactDnd);
@@ -133,15 +181,12 @@ export function DndExternalDropProvider({
   );
 }
 
-const IDLE_DROP_INDICATOR: DndDropIndicatorState = Object.freeze({
-  active: false,
-  activeEdgeDrop: null,
-  indicator: null,
-  win: null,
-});
-
 export function useDndDropIndicator(): DndDropIndicatorState {
-  return useMemo(() => IDLE_DROP_INDICATOR, []);
+  return useSyncExternalStore(
+    subscribeDropIndicator,
+    getDropIndicatorSnapshot,
+    getServerDropIndicatorSnapshot
+  );
 }
 
 export async function copyBlockLink(
@@ -228,13 +273,124 @@ export type StartNativeBlockDragOptions = Readonly<{
   previewClassName?: string;
 }>;
 
+function resolveElementPath(editor: Editor, target: ElementNode): Path | null {
+  if (typeof target.id === 'string' && target.id.length > 0) {
+    const byId = editor.read.nodes.get(target.id);
+    if (byId) return byId[1];
+  }
+  const walk = (nodes: readonly unknown[], prefix: Path): Path | null => {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      if (!isElementNode(node)) continue;
+      const path = [...prefix, i];
+      if (
+        node === target ||
+        (typeof target.id === 'string' &&
+          target.id.length > 0 &&
+          node.id === target.id)
+      ) {
+        return path;
+      }
+      const nested = walk(node.children, path);
+      if (nested) return nested;
+    }
+    return null;
+  };
+  return walk(editor.read.children(), []);
+}
+
 export function startNativeBlockDrag(
-  _editor: Editor,
-  _event: ReactDragEvent,
-  _element: ElementNode,
-  _options: StartNativeBlockDragOptions = {}
+  editor: Editor,
+  event: ReactDragEvent,
+  element: ElementNode,
+  options: StartNativeBlockDragOptions = {}
 ): boolean {
-  return false;
+  const path = resolveElementPath(editor, element);
+  if (!path) return false;
+
+  try {
+    editor.use(BaseDndPlugin).do.startDrag(path);
+  } catch {
+    // Allow drag start even when BaseDndPlugin was not explicitly registered.
+  }
+
+  const snippet = getPlainText([element]).slice(0, 120);
+  const { dataTransfer } = event;
+  if (dataTransfer) {
+    dataTransfer.effectAllowed = 'move';
+    try {
+      dataTransfer.setData(
+        'application/x-editor-block',
+        JSON.stringify({
+          id: typeof element.id === 'string' ? element.id : null,
+          path,
+          type: element.type,
+        })
+      );
+      dataTransfer.setData('text/plain', snippet);
+    } catch {
+      // Ignore synthetic DataTransfer restrictions in headless tests.
+    }
+
+    const doc =
+      typeof Node !== 'undefined' && event.target instanceof Node
+        ? event.target.ownerDocument
+        : typeof document !== 'undefined'
+          ? document
+          : null;
+    if (
+      doc?.body &&
+      options.createCompactPreview &&
+      typeof dataTransfer.setDragImage === 'function'
+    ) {
+      const preview = options.createCompactPreview({
+        count: 1,
+        document: doc,
+        element,
+        snippet,
+      });
+      if (options.previewClassName) {
+        preview.classList.add(
+          ...options.previewClassName.split(/\s+/).filter(Boolean)
+        );
+      }
+      if (!preview.isConnected) doc.body.append(preview);
+      dataTransfer.setDragImage(preview, 12, 12);
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => preview.remove());
+      } else {
+        preview.remove();
+      }
+    }
+  }
+
+  const win = typeof window !== 'undefined' ? window : null;
+  setDndDropIndicatorState({
+    active: true,
+    activeEdgeDrop: null,
+    indicator: null,
+    win,
+  });
+
+  const targetEl =
+    typeof EventTarget !== 'undefined' &&
+    event.currentTarget instanceof EventTarget
+      ? event.currentTarget
+      : win;
+  if (targetEl && typeof targetEl.addEventListener === 'function') {
+    const onDragEnd = () => {
+      targetEl.removeEventListener('dragend', onDragEnd);
+      setDndDropIndicatorState(null);
+      try {
+        editor.use(BaseDndPlugin).do.cancelDrag();
+      } catch {
+        // Ignore if BaseDndPlugin is unregistered.
+      }
+    };
+    targetEl.addEventListener('dragend', onDragEnd, { once: true });
+  }
+
+  return true;
 }
 
 export interface ExternalDragGhostOptions {

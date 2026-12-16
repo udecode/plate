@@ -828,6 +828,7 @@ export function getEditorTools(
 ): readonly EditorToolDefinition[] {
   const opts: GetEditorToolsOptions =
     typeof options === 'string' ? { access: options } : (options ?? {});
+  const access: EditorAgentAccess = opts.access ?? 'suggest';
   const prefix = opts.prefix ?? 'editor';
   const tools: EditorToolDefinition[] = [
     {
@@ -865,9 +866,19 @@ export function getEditorTools(
         readOnlyHint: false,
         untrustedContentHint: true,
       },
-      description: 'Edit document blocks',
+      description: 'Edit document blocks (defaults to suggest mode)',
       idempotent: false,
-      inputSchema: { properties: { edits: { type: 'array' } }, type: 'object' },
+      inputSchema: {
+        properties: {
+          delivery: {
+            default: 'suggest',
+            enum: access === 'edit' ? ['suggest', 'direct'] : ['suggest'],
+            type: 'string',
+          },
+          edits: { type: 'array' },
+        },
+        type: 'object',
+      },
       name: `${prefix}_edit`,
       readOnly: false,
       writes: true,
@@ -913,6 +924,62 @@ export type EditorAgentTarget =
       readonly value: DocumentValue;
     }>;
 
+function projectDocumentWithLens(
+  value: DocumentValue,
+  lens?: AIVisibilityLens
+): DocumentValue {
+  if (!lens || lens === 'allow-all' || typeof lens !== 'object') {
+    return value;
+  }
+  const maybePort = lens as {
+    readonly project?: (
+      nodes: readonly Descendant[],
+      root?: string
+    ) => readonly Descendant[];
+    readonly projectValue?: (doc: DocumentValue) => DocumentValue;
+  };
+  if (typeof maybePort.projectValue === 'function') {
+    return maybePort.projectValue(value);
+  }
+  if (typeof maybePort.project === 'function') {
+    return {
+      ...value,
+      children: maybePort.project(value.children, 'main'),
+    };
+  }
+  return value;
+}
+
+function buildToolCallDescriptor(
+  name: string,
+  input: Readonly<Record<string, unknown>>,
+  tools: readonly EditorToolDefinition[],
+  prefix: string,
+  editorId?: string
+): EditorToolCall {
+  const def = tools.find((t) => t.name === name);
+  const writes =
+    def?.writes ?? (name === `${prefix}_edit` || name === 'edit_block');
+  const readOnly = def?.readOnly ?? !writes;
+  return {
+    ...(editorId !== undefined ? { editorId } : {}),
+    input,
+    name,
+    readOnly,
+    writes,
+  };
+}
+
+function resolveEditDelivery(
+  access: EditorAgentAccess,
+  input: Readonly<Record<string, unknown>>
+): EditorEditDelivery {
+  if (access !== 'edit') return 'suggest';
+  return input.delivery === 'direct' || input.mode === 'direct'
+    ? 'direct'
+    : 'suggest';
+}
+
 export function createEditorAgent(
   editor: EditorAgentTarget,
   options: EditorAgentOptions
@@ -926,41 +993,124 @@ export function createEditorAgent(
   const presenceListeners = new Set<() => void>();
   const tools = getEditorTools({ access, comments, ink, prefix });
 
+  const readProjectedDocument = (): DocumentValue => {
+    const raw: DocumentValue =
+      'read' in editor ? editor.read.value() : editor.value;
+    return projectDocumentWithLens(raw, options.lens);
+  };
   const readChildren = (): readonly Descendant[] =>
-    'read' in editor ? editor.read.children() : editor.value.children;
+    readProjectedDocument().children;
   const readRevision = (): string =>
     'getSession' in editor ? String(editor.getSession().epoch) : '0';
 
-  const executeSync = (
+  const makeDeniedResult = (
     name: string,
-    input: Readonly<Record<string, unknown>> = {}
-  ): EditorToolResult => {
-    const rev = readRevision();
-    const ts = Date.now();
+    input: Readonly<Record<string, unknown>>,
+    rev: string,
+    reason: string
+  ): EditorToolErrorResult => {
     options.onTrace?.({
       actor: authorId,
+      errorCode: 'denied',
       inputKeys: Object.keys(input),
-      status: 'running',
+      reason,
+      status: 'denied',
       tool: name,
-      ts,
+      ts: Date.now(),
     });
+    return {
+      code: 'denied',
+      ok: false,
+      postRevision: rev,
+      preRevision: rev,
+      reason,
+    };
+  };
+
+  const runToolBody = (
+    name: string,
+    input: Readonly<Record<string, unknown>>,
+    rev: string,
+    ts: number
+  ): EditorToolResult => {
     if (name === `${prefix}_read` || name === 'read_blocks') {
-      const blocks: EditorReadBlock[] = readChildren().map((n, index) => ({
+      const allChildren = readChildren();
+      const rawLimit = input.limit;
+      const limit =
+        typeof rawLimit === 'number' &&
+        Number.isInteger(rawLimit) &&
+        rawLimit > 0
+          ? rawLimit
+          : allChildren.length;
+      const slice = allChildren.slice(0, limit);
+      const blocks: EditorReadBlock[] = slice.map((n, index) => ({
         id:
           isElementNode(n) && typeof n.id === 'string'
             ? n.id
             : `block-${index}`,
-        locked: false,
+        locked:
+          isElementNode(n) &&
+          (n as { readonly locked?: unknown }).locked === true,
         markdown: serializeMarkdown([n]),
         revision: rev,
         type: isElementNode(n) ? n.type : 'text',
       }));
+      const remaining = Math.max(0, allChildren.length - slice.length);
       const res: EditorReadResult = {
         blocks,
         code: 'ok',
         kind: 'read',
-        more: 0,
-        nextCursor: null,
+        more: remaining,
+        nextCursor: remaining > 0 ? String(slice.length) : null,
+        ok: true,
+        postRevision: rev,
+        preRevision: rev,
+        truncated: remaining > 0,
+      };
+      options.onTrace?.({
+        actor: authorId,
+        durationMs: Date.now() - ts,
+        inputKeys: Object.keys(input),
+        status: 'done',
+        tool: name,
+        ts: Date.now(),
+      });
+      return res;
+    }
+    if (name === `${prefix}_find`) {
+      const query =
+        typeof input.query === 'string' ? normalizeMatchText(input.query) : '';
+      const matches: Array<{
+        readonly blockId: string;
+        readonly excerpt: string;
+        readonly revision: string;
+        readonly writable: boolean;
+      }> = [];
+      if (query.length > 0) {
+        const children = readChildren();
+        for (let index = 0; index < children.length; index += 1) {
+          const n = children[index];
+          const text = getPlainText([n]);
+          if (normalizeMatchText(text).includes(query)) {
+            const locked =
+              isElementNode(n) &&
+              (n as { readonly locked?: unknown }).locked === true;
+            matches.push({
+              blockId:
+                isElementNode(n) && typeof n.id === 'string'
+                  ? n.id
+                  : `block-${index}`,
+              excerpt: clipCitationSnippet(text),
+              revision: rev,
+              writable: !locked,
+            });
+          }
+        }
+      }
+      const res: EditorFindResult = {
+        code: 'ok',
+        kind: 'find',
+        matches,
         ok: true,
         postRevision: rev,
         preRevision: rev,
@@ -1008,12 +1158,20 @@ export function createEditorAgent(
       const res: EditorWriteReceipt = {
         affectedBlockIds: [],
         code: 'applied',
-        delivery: access === 'edit' ? 'direct' : 'suggest',
+        delivery: resolveEditDelivery(access, input),
         kind: 'write',
         ok: true,
         postRevision: rev,
         preRevision: rev,
       };
+      options.onTrace?.({
+        actor: authorId,
+        durationMs: Date.now() - ts,
+        inputKeys: Object.keys(input),
+        status: 'done',
+        tool: name,
+        ts: Date.now(),
+      });
       return res;
     }
     return {
@@ -1025,14 +1183,99 @@ export function createEditorAgent(
     };
   };
 
+  const executeSync = (
+    name: string,
+    input: Readonly<Record<string, unknown>> = {}
+  ): EditorToolResult => {
+    const rev = readRevision();
+    const ts = Date.now();
+    if (options.allow) {
+      const call = buildToolCallDescriptor(
+        name,
+        input,
+        tools,
+        prefix,
+        options.editorId
+      );
+      const allowed = options.allow(call, {});
+      if (allowed !== true) {
+        return makeDeniedResult(
+          name,
+          input,
+          rev,
+          typeof allowed === 'object' && allowed !== null
+            ? 'Async allow policy requires async execute()'
+            : 'Tool execution denied by allow policy'
+        );
+      }
+    }
+    options.onTrace?.({
+      actor: authorId,
+      inputKeys: Object.keys(input),
+      status: 'running',
+      tool: name,
+      ts,
+    });
+    return runToolBody(name, input, rev, ts);
+  };
+
+  const execute = async (
+    name: string,
+    input: Readonly<Record<string, unknown>> = {},
+    execOpts?: EditorAgentExecuteOptions
+  ): Promise<EditorToolResult> => {
+    const rev = readRevision();
+    if (execOpts?.signal?.aborted) {
+      return {
+        code: 'aborted',
+        ok: false,
+        postRevision: rev,
+        preRevision: rev,
+        reason: 'Tool execution aborted',
+      };
+    }
+    const ts = Date.now();
+    if (options.allow) {
+      const call = buildToolCallDescriptor(
+        name,
+        input,
+        tools,
+        prefix,
+        options.editorId
+      );
+      const allowed = await options.allow(call, {
+        ...(execOpts?.signal ? { signal: execOpts.signal } : {}),
+      });
+      if (!allowed) {
+        return makeDeniedResult(
+          name,
+          input,
+          rev,
+          'Tool execution denied by allow policy'
+        );
+      }
+    }
+    options.onTrace?.({
+      actor: authorId,
+      inputKeys: Object.keys(input),
+      status: 'running',
+      tool: name,
+      ts,
+    });
+    return runToolBody(name, input, rev, ts);
+  };
+
   return {
     access,
     authorId,
     comments,
-    commitBranch: (): EditorWriteReceipt => ({
+    commitBranch: (_branch, commitOpts): EditorWriteReceipt => ({
       affectedBlockIds: [],
       code: 'applied',
-      delivery: access === 'edit' ? 'direct' : 'suggest',
+      delivery:
+        access === 'edit' && commitOpts?.delivery === 'direct'
+          ? 'direct'
+          : 'suggest',
       kind: 'write',
       ok: true,
       postRevision: readRevision(),
@@ -1043,8 +1286,7 @@ export function createEditorAgent(
       presenceListeners.clear();
     },
     ...(options.editorId !== undefined ? { editorId: options.editorId } : {}),
-    execute: (name, input, _execOpts) =>
-      Promise.resolve(executeSync(name, input)),
+    execute,
     executeSync,
     ink,
     prefix,
@@ -1091,11 +1333,17 @@ export function createSyncServerAgent(
   }> => {
     if (server.getSnapshot) {
       const snap = server.getSnapshot(options.room);
-      return { revision: String(snap.revision), value: snap.value };
+      return {
+        revision: String(snap.revision),
+        value: projectDocumentWithLens(snap.value, options.lens),
+      };
     }
     if (server.getDocument) {
       const value = await server.getDocument(options.room);
-      return { revision: '0', value };
+      return {
+        revision: '0',
+        value: projectDocumentWithLens(value, options.lens),
+      };
     }
     return { revision: '0', value: { children: [] } };
   };
@@ -1109,9 +1357,48 @@ export function createSyncServerAgent(
       presenceListeners.clear();
     },
     ...(options.editorId !== undefined ? { editorId: options.editorId } : {}),
-    execute: async (name, input, _execOpts): Promise<EditorToolResult> => {
+    execute: async (name, input, execOpts): Promise<EditorToolResult> => {
       const { revision: rev, value } = await readRoomDocument();
+      if (execOpts?.signal?.aborted) {
+        return {
+          code: 'aborted',
+          ok: false,
+          postRevision: rev,
+          preRevision: rev,
+          reason: 'Tool execution aborted',
+        };
+      }
       const ts = Date.now();
+      if (options.allow) {
+        const call = buildToolCallDescriptor(
+          name,
+          input,
+          tools,
+          prefix,
+          options.editorId
+        );
+        const allowed = await options.allow(call, {
+          ...(execOpts?.signal ? { signal: execOpts.signal } : {}),
+        });
+        if (!allowed) {
+          options.onTrace?.({
+            actor: authorId,
+            errorCode: 'denied',
+            inputKeys: Object.keys(input),
+            reason: 'Tool execution denied by allow policy',
+            status: 'denied',
+            tool: name,
+            ts: Date.now(),
+          });
+          return {
+            code: 'denied',
+            ok: false,
+            postRevision: rev,
+            preRevision: rev,
+            reason: 'Tool execution denied by allow policy',
+          };
+        }
+      }
       options.onTrace?.({
         actor: authorId,
         inputKeys: Object.keys(input),
@@ -1125,7 +1412,9 @@ export function createSyncServerAgent(
             isElementNode(n) && typeof n.id === 'string'
               ? n.id
               : `block-${index}`,
-          locked: false,
+          locked:
+            isElementNode(n) &&
+            (n as { readonly locked?: unknown }).locked === true,
           markdown: serializeMarkdown([n]),
           revision: rev,
           type: isElementNode(n) ? n.type : 'text',
@@ -1155,7 +1444,7 @@ export function createSyncServerAgent(
         return {
           affectedBlockIds: [],
           code: 'applied',
-          delivery: access === 'edit' ? 'direct' : 'suggest',
+          delivery: resolveEditDelivery(access, input),
           kind: 'write',
           ok: true,
           postRevision: rev,
@@ -1275,19 +1564,21 @@ export async function resolveAIContextRecords(
 
 export function serializeAIEditContext(
   editor: Editor,
-  _options?: SerializeAIEditContextOptions
+  options?: SerializeAIEditContextOptions
 ): SerializedAIEditContext {
+  const projected = projectDocumentWithLens(editor.read.value(), options?.lens);
   return {
-    markdown: serializeMarkdown(editor.read.value()),
+    markdown: serializeMarkdown(projected),
     refs: [],
   };
 }
 
 export function serializeAISelectionMarkdown(
   editor: Editor,
-  _options?: SerializeAISelectionMarkdownOptions
+  options?: SerializeAISelectionMarkdownOptions
 ): string {
-  return serializeMarkdown(editor.read.value());
+  const projected = projectDocumentWithLens(editor.read.value(), options?.lens);
+  return serializeMarkdown(projected);
 }
 
 export function textMentionsTitleOrId(
@@ -1354,9 +1645,132 @@ export function readWorkspaceAiEditorSnapshot(
   options: ReadWorkspaceAiEditorSnapshotOptions
 ): WorkspaceAiEditorSnapshot {
   const blocks = readWorkspaceAiEditableBlocks(editor, options);
+  const projected = projectDocumentWithLens(editor.read.value(), options.lens);
   return {
     blocks,
-    markdown: serializeMarkdown(editor.read.value()),
+    markdown: serializeMarkdown(projected),
     recordRefs: [],
   };
 }
+
+export type AIToolActivityStatus = 'done' | 'error' | 'running';
+
+export type AIToolActivity = Readonly<{
+  counts?: Readonly<{ blocks?: number; pages?: number; records?: number }>;
+  detail?: string;
+  id: string;
+  items?: readonly string[];
+  label?: string;
+  name: string;
+  status: AIToolActivityStatus;
+}>;
+
+export type SettledAIToolActivity<T extends AIToolActivity = AIToolActivity> =
+  Omit<T, 'status'> &
+    Readonly<{
+      status: Exclude<AIToolActivityStatus, 'running'>;
+    }>;
+
+export type AIToolActivityTurnOutcome = 'aborted' | 'done' | 'error';
+
+export type FinalizeAIToolActivitiesOptions = Readonly<{
+  outcome?: AIToolActivityTurnOutcome;
+}>;
+
+const TRAILING_ELLIPSIS_RE = /\s*(?:\.{3}|…)\s*$/u;
+const LEADING_WORD_RE = /^([A-Za-z]+)(.*)$/u;
+
+const PROGRESSIVE_VERBS: Readonly<
+  Record<string, Readonly<{ base: string; past: string }>>
+> = {
+  analyzing: { base: 'analyze', past: 'Analyzed' },
+  calling: { base: 'call', past: 'Called' },
+  checking: { base: 'check', past: 'Checked' },
+  creating: { base: 'create', past: 'Created' },
+  deleting: { base: 'delete', past: 'Deleted' },
+  drafting: { base: 'draft', past: 'Drafted' },
+  editing: { base: 'edit', past: 'Edited' },
+  fetching: { base: 'fetch', past: 'Fetched' },
+  finding: { base: 'find', past: 'Found' },
+  generating: { base: 'generate', past: 'Generated' },
+  loading: { base: 'load', past: 'Loaded' },
+  opening: { base: 'open', past: 'Opened' },
+  proposing: { base: 'propose', past: 'Proposed' },
+  querying: { base: 'query', past: 'Queried' },
+  reading: { base: 'read', past: 'Read' },
+  refreshing: { base: 'refresh', past: 'Refreshed' },
+  running: { base: 'run', past: 'Ran' },
+  saving: { base: 'save', past: 'Saved' },
+  searching: { base: 'search', past: 'Searched' },
+  sending: { base: 'send', past: 'Sent' },
+  summarizing: { base: 'summarize', past: 'Summarized' },
+  syncing: { base: 'sync', past: 'Synced' },
+  updating: { base: 'update', past: 'Updated' },
+  verifying: { base: 'verify', past: 'Verified' },
+  writing: { base: 'write', past: 'Wrote' },
+};
+
+const settleToolLabel = (
+  label: string,
+  outcome: AIToolActivityTurnOutcome
+): string => {
+  const trimmed = label.replace(TRAILING_ELLIPSIS_RE, '').trim();
+  if (!trimmed) return label;
+  const match = LEADING_WORD_RE.exec(trimmed);
+  if (match) {
+    const [, word, rest] = match;
+    const verb = PROGRESSIVE_VERBS[word.toLowerCase()];
+    if (verb) {
+      if (outcome === 'done') return `${verb.past}${rest}`;
+      if (outcome === 'error') return `Could not ${verb.base}${rest}`;
+      return `Stopped ${word.toLowerCase()}${rest}`;
+    }
+  }
+  if (outcome === 'done') return trimmed;
+  if (outcome === 'error') {
+    return /\bfailed$/iu.test(trimmed) ? trimmed : `${trimmed} failed`;
+  }
+  return /\bstopped$/iu.test(trimmed) ? trimmed : `${trimmed} stopped`;
+};
+
+export const upsertAIToolActivity = <T extends AIToolActivity>(
+  tools: readonly T[],
+  tool: T
+): T[] =>
+  tools.some((item) => item.id === tool.id)
+    ? tools.map((item) => (item.id === tool.id ? tool : item))
+    : [...tools, tool];
+
+const isSettledTool = <T extends AIToolActivity>(
+  tool: T
+): tool is T & SettledAIToolActivity<T> => tool.status !== 'running';
+
+const areAllToolsSettled = <T extends AIToolActivity>(
+  tools: readonly T[]
+): tools is ReadonlyArray<T & SettledAIToolActivity<T>> =>
+  tools.every(isSettledTool);
+
+export const finalizeAIToolActivity = <T extends AIToolActivity>(
+  tool: T,
+  options?: FinalizeAIToolActivitiesOptions
+): SettledAIToolActivity<T> => {
+  if (isSettledTool(tool)) return tool;
+  const outcome = options?.outcome ?? 'done';
+  const status: Exclude<AIToolActivityStatus, 'running'> =
+    outcome === 'done' ? 'done' : 'error';
+  const label =
+    tool.label !== undefined ? settleToolLabel(tool.label, outcome) : undefined;
+  return {
+    ...tool,
+    ...(label !== undefined ? { label } : {}),
+    status,
+  };
+};
+
+export const finalizeAIToolActivities = <T extends AIToolActivity>(
+  tools: readonly T[],
+  options?: FinalizeAIToolActivitiesOptions
+): ReadonlyArray<SettledAIToolActivity<T>> => {
+  if (areAllToolsSettled(tools)) return tools;
+  return tools.map((tool) => finalizeAIToolActivity(tool, options));
+};

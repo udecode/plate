@@ -952,3 +952,7 @@ export const AuthoredPlugin = definePlugin({
   key: 'authored',
   options: DEFAULT_AUTHORED_OPTIONS,
 });
+
+export function authored(options?: AuthoredOptions) {
+  return options ? AuthoredPlugin.configure(options) : AuthoredPlugin;
+}
