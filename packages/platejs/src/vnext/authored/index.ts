@@ -8,6 +8,7 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  getCapabilityInstance,
   getNodeAtDoc,
   getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
@@ -1181,7 +1182,7 @@ export const AuthoredPlugin = definePlugin({
         // while preserving raw block indices so suggestion paths align before lens block filtering.
         for (const slot of editor.kit.capabilities) {
           if (slot.id === AUTHORED_CAPABILITY_ID) continue;
-          const inst = session.capabilityInstances.get(slot.id);
+          const inst = getCapabilityInstance(session, slot.id);
           if (inst?.projectRead) {
             preView = inst.projectRead(preView);
           }
@@ -1213,7 +1214,7 @@ export const AuthoredPlugin = definePlugin({
         };
         for (const slot of editor.kit.capabilities) {
           if (slot.id === AUTHORED_CAPABILITY_ID) continue;
-          const inst = session.capabilityInstances.get(slot.id);
+          const inst = getCapabilityInstance(session, slot.id);
           if (inst?.projectRead) {
             postView = inst.projectRead(postView);
           }

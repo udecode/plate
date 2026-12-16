@@ -12,6 +12,7 @@ import {
   type HistoryReplayPortApi,
   HOOK_ON_COMMIT,
   invertSteps,
+  isSafeObjectKey,
   mapPath,
   mapSelection,
   pathEquals,
@@ -511,20 +512,10 @@ export function createHistoryCapability(
         return committed !== null;
       };
 
-      const runEffectsSafely = (entry: HistoryEntry, isUndo: boolean): void => {
-        if (!Array.isArray(entry.effects) || entry.effects.length === 0) return;
-        const effects = isUndo
-          ? entry.effects.slice().reverse()
-          : entry.effects;
-        for (const eff of effects) {
-          try {
-            if (isUndo) eff?.undo?.();
-            else eff?.redo?.();
-          } catch {
-            // Isolate side-effect errors so already-published history replay cannot brick the stack
-          }
-        }
-      };
+      const registeredEffectDefs = new Map<
+        string,
+        { readonly invert?: (v: unknown) => unknown }
+      >();
 
       const resolveEffectHandler = (
         effect: unknown
@@ -539,6 +530,58 @@ export function createHistoryCapability(
           return state.effectHandlers.get((effect as { key: string }).key);
         }
         return undefined;
+      };
+
+      const replayRegisteredEffect = (
+        eff: RecordedEffect,
+        isUndo: boolean
+      ): void => {
+        const handler =
+          (eff.type !== undefined
+            ? resolveEffectHandler(eff.type)
+            : undefined) ?? resolveEffectHandler(eff.label);
+        if (!handler) return;
+        const effectDesc =
+          eff.type && typeof eff.type === 'object'
+            ? (eff.type as {
+                readonly invert?: (v: unknown) => unknown;
+                readonly key?: string;
+              })
+            : null;
+        const effectKey =
+          typeof eff.type === 'string'
+            ? eff.type
+            : (effectDesc?.key ?? eff.label);
+        if (isUndo) {
+          const invertFn =
+            typeof effectDesc?.invert === 'function'
+              ? effectDesc.invert
+              : registeredEffectDefs.get(effectKey)?.invert;
+          const payload =
+            typeof invertFn === 'function' ? invertFn(eff.value) : eff.value;
+          handler.replay(payload, { direction: 'undo' });
+        } else {
+          handler.replay(eff.value, { direction: 'redo' });
+        }
+      };
+
+      const runEffectsSafely = (entry: HistoryEntry, isUndo: boolean): void => {
+        if (!Array.isArray(entry.effects) || entry.effects.length === 0) return;
+        const effects = isUndo
+          ? entry.effects.slice().reverse()
+          : entry.effects;
+        for (const eff of effects) {
+          try {
+            const fn = isUndo ? eff?.undo : eff?.redo;
+            if (typeof fn === 'function' && fn !== NOOP_EFFECT) {
+              fn();
+            } else if (eff) {
+              replayRegisteredEffect(eff, isUndo);
+            }
+          } catch {
+            // Isolate side-effect errors so already-published history replay cannot brick the stack
+          }
+        }
       };
 
       const toEntryViews = (
@@ -570,6 +613,12 @@ export function createHistoryCapability(
         }),
         pending: () => state.pendingDirection,
         record: (effect, value, _recordOpts) => {
+          if (
+            state.pendingDirection !== null ||
+            (host.canMutate && !host.canMutate())
+          ) {
+            return;
+          }
           const effectDesc =
             effect && typeof effect === 'object'
               ? (effect as {
@@ -581,21 +630,9 @@ export function createHistoryCapability(
             typeof effect === 'string' ? effect : (effectDesc?.key ?? 'effect');
           const recorded: RecordedEffect = {
             label,
-            redo: () => {
-              resolveEffectHandler(effect)?.replay(value, {
-                direction: 'redo',
-              });
-            },
+            redo: NOOP_EFFECT,
             type: effect,
-            undo: () => {
-              const inverted =
-                typeof effectDesc?.invert === 'function'
-                  ? effectDesc.invert(value)
-                  : value;
-              resolveEffectHandler(effect)?.replay(inverted, {
-                direction: 'undo',
-              });
-            },
+            undo: NOOP_EFFECT,
             value,
           };
           if (state.maxDepth === 0) {
@@ -617,9 +654,16 @@ export function createHistoryCapability(
           state.redoStack.length = 0;
         },
         recordEffect: (label, undo, redo) => {
+          if (
+            state.pendingDirection !== null ||
+            (host.canMutate && !host.canMutate())
+          ) {
+            return;
+          }
           state.pendingEffects.push({ label, redo, undo });
         },
         redo: () => {
+          if (host.canMutate && !host.canMutate()) return false;
           while (state.redoStack.length > 0) {
             const entry = state.redoStack.pop();
             if (!entry) break;
@@ -668,6 +712,9 @@ export function createHistoryCapability(
               : undefined;
           if (effectKey !== undefined) {
             state.effectHandlers.set(effectKey, registration);
+            if (effect && typeof effect === 'object') {
+              registeredEffectDefs.set(effectKey, effect);
+            }
           }
           return () => {
             if (state.effectHandlers.get(effect) === registration) {
@@ -678,10 +725,12 @@ export function createHistoryCapability(
               state.effectHandlers.get(effectKey) === registration
             ) {
               state.effectHandlers.delete(effectKey);
+              registeredEffectDefs.delete(effectKey);
             }
           };
         },
         undo: () => {
+          if (host.canMutate && !host.canMutate()) return false;
           while (state.undoStack.length > 0) {
             const entry = state.undoStack.pop();
             if (!entry) break;
@@ -736,6 +785,14 @@ export function createHistoryCapability(
             commit.meta.origin === 'session:swap'
           ) {
             state.pendingEffects.length = 0;
+            return;
+          }
+          if (state.pendingDirection !== null) {
+            state.pendingEffects.length = 0;
+            if (docSteps.length > 0) {
+              rebaseStack(state.undoStack, docSteps);
+              rebaseStack(state.redoStack, docSteps);
+            }
             return;
           }
           const isTrustedRemote =
@@ -837,6 +894,7 @@ export function createHistoryCapability(
         onDestroy: () => {
           HISTORY_STATE_BY_PORT.delete(api);
           state.effectHandlers.clear();
+          registeredEffectDefs.clear();
           state.undoStack.length = 0;
           state.redoStack.length = 0;
           state.pendingEffects.length = 0;
@@ -919,30 +977,135 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isSafeRecordKeys(rec: Record<string, unknown>): boolean {
+  return Object.keys(rec).every(isSafeObjectKey);
+}
+
 function isValidStepPath(path: unknown): path is readonly number[] {
+  return Array.isArray(path) && path.every(isNonNegativeSafeInt);
+}
+
+function isValidPointValue(value: unknown): boolean {
   return (
-    Array.isArray(path) &&
-    path.every(
-      (n) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
-    )
+    isPlainRecord(value) &&
+    isValidStepPath(value.path) &&
+    value.path.length > 0 &&
+    isNonNegativeSafeInt(value.offset) &&
+    (value.root === undefined ||
+      (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+  );
+}
+
+function isValidCellCoords(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === 2 &&
+    isNonNegativeSafeInt(value[0]) &&
+    isNonNegativeSafeInt(value[1])
   );
 }
 
 function isValidSelectionValue(value: unknown): value is Selection | null {
   if (value === null || value === undefined) return true;
-  return isPlainRecord(value) && typeof value.kind === 'string';
+  if (!isPlainRecord(value) || typeof value.kind !== 'string') return false;
+  switch (value.kind) {
+    case 'text': {
+      return (
+        isValidPointValue(value.anchor) &&
+        isValidPointValue(value.focus) &&
+        (value.root === undefined ||
+          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+      );
+    }
+    case 'multi-range': {
+      return (
+        Array.isArray(value.ranges) &&
+        value.ranges.every(
+          (r) =>
+            isPlainRecord(r) &&
+            isValidPointValue(r.anchor) &&
+            isValidPointValue(r.focus)
+        ) &&
+        (value.root === undefined ||
+          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+      );
+    }
+    case 'grid': {
+      return (
+        isValidStepPath(value.tablePath) &&
+        value.tablePath.length > 0 &&
+        isValidCellCoords(value.anchorCell) &&
+        isValidCellCoords(value.focusCell) &&
+        (value.root === undefined ||
+          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+      );
+    }
+    case 'node': {
+      return (
+        Array.isArray(value.paths) &&
+        value.paths.every((p) => isValidStepPath(p) && p.length > 0) &&
+        (value.anchorPath === undefined ||
+          (isValidStepPath(value.anchorPath) && value.anchorPath.length > 0)) &&
+        (value.focusPath === undefined ||
+          (isValidStepPath(value.focusPath) && value.focusPath.length > 0)) &&
+        (value.mode === undefined || typeof value.mode === 'string') &&
+        (value.root === undefined ||
+          value.root === null ||
+          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
+      );
+    }
+    case 'record': {
+      return (
+        typeof value.collection === 'string' &&
+        value.collection.length > 0 &&
+        isSafeObjectKey(value.collection) &&
+        Array.isArray(value.ids) &&
+        value.ids.every((id) => typeof id === 'string')
+      );
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+function isValidDescendantNode(node: unknown, depth = 0): boolean {
+  if (depth > 256 || !isPlainRecord(node) || !isSafeRecordKeys(node)) {
+    return false;
+  }
+  if (typeof node.text === 'string') {
+    return node.children === undefined;
+  }
+  if (Array.isArray(node.children)) {
+    if (typeof node.type !== 'string' || node.type.length === 0) return false;
+    if (node.text !== undefined) return false;
+    return node.children.every((ch) => isValidDescendantNode(ch, depth + 1));
+  }
+  return false;
+}
+
+function isValidDescendantList(nodes: unknown): boolean {
+  return Array.isArray(nodes) && nodes.every((n) => isValidDescendantNode(n));
 }
 
 function isValidHistoryStep(raw: unknown): raw is Step {
   if (!isPlainRecord(raw) || typeof raw.kind !== 'string') return false;
-  if (raw.root !== undefined && typeof raw.root !== 'string') return false;
+  if (
+    raw.root !== undefined &&
+    (typeof raw.root !== 'string' || !isSafeObjectKey(raw.root))
+  ) {
+    return false;
+  }
   switch (raw.kind) {
     case 'spliceText': {
       return (
         isValidStepPath(raw.path) &&
-        typeof raw.offset === 'number' &&
-        Number.isSafeInteger(raw.offset) &&
-        raw.offset >= 0 &&
+        raw.path.length > 0 &&
+        isNonNegativeSafeInt(raw.offset) &&
         typeof raw.insert === 'string' &&
         typeof raw.removed === 'string'
       );
@@ -951,48 +1114,87 @@ function isValidHistoryStep(raw: unknown): raw is Step {
     case 'setProps': {
       return (
         isValidStepPath(raw.path) &&
+        raw.path.length > 0 &&
         isPlainRecord(raw.prev) &&
-        isPlainRecord(raw.next)
+        isSafeRecordKeys(raw.prev) &&
+        isPlainRecord(raw.next) &&
+        isSafeRecordKeys(raw.next)
       );
     }
     case 'spliceChildren': {
       return (
         isValidStepPath(raw.path) &&
-        typeof raw.index === 'number' &&
-        Number.isSafeInteger(raw.index) &&
-        raw.index >= 0 &&
-        Array.isArray(raw.insert) &&
-        Array.isArray(raw.removed)
+        isNonNegativeSafeInt(raw.index) &&
+        isValidDescendantList(raw.insert) &&
+        isValidDescendantList(raw.removed)
       );
     }
     case 'moveNode': {
       return (
         isValidStepPath(raw.from) &&
+        raw.from.length > 0 &&
         isValidStepPath(raw.to) &&
-        (raw.fromRoot === undefined || typeof raw.fromRoot === 'string') &&
-        (raw.toRoot === undefined || typeof raw.toRoot === 'string')
+        raw.to.length > 0 &&
+        (raw.fromRoot === undefined ||
+          (typeof raw.fromRoot === 'string' &&
+            isSafeObjectKey(raw.fromRoot))) &&
+        (raw.toRoot === undefined ||
+          (typeof raw.toRoot === 'string' && isSafeObjectKey(raw.toRoot)))
       );
     }
-    case 'splitNode':
+    case 'splitNode': {
+      return (
+        isValidStepPath(raw.path) &&
+        raw.path.length > 0 &&
+        isNonNegativeSafeInt(raw.position) &&
+        isPlainRecord(raw.props) &&
+        isSafeRecordKeys(raw.props)
+      );
+    }
     case 'joinNodes': {
       return (
         isValidStepPath(raw.path) &&
-        typeof raw.position === 'number' &&
-        Number.isSafeInteger(raw.position) &&
-        raw.position >= 0
+        raw.path.length > 0 &&
+        isNonNegativeSafeInt(raw.position) &&
+        isPlainRecord(raw.prevProps) &&
+        isSafeRecordKeys(raw.prevProps)
       );
     }
     case 'rootOp': {
-      return (
-        typeof raw.root === 'string' &&
-        (raw.op === 'create' || raw.op === 'delete')
-      );
+      if (
+        typeof raw.root !== 'string' ||
+        raw.root.length === 0 ||
+        !isSafeObjectKey(raw.root)
+      ) {
+        return false;
+      }
+      if (raw.op !== 'create' && raw.op !== 'delete') return false;
+      if (raw.op === 'create' && !isValidDescendantList(raw.next)) return false;
+      if (raw.next !== undefined && !isValidDescendantList(raw.next)) {
+        return false;
+      }
+      if (raw.prev !== undefined && !isValidDescendantList(raw.prev)) {
+        return false;
+      }
+      return true;
     }
     case 'recordOp': {
-      return typeof raw.collection === 'string' && typeof raw.id === 'string';
+      return (
+        typeof raw.collection === 'string' &&
+        raw.collection.length > 0 &&
+        isSafeObjectKey(raw.collection) &&
+        typeof raw.id === 'string' &&
+        raw.id.length > 0 &&
+        isSafeObjectKey(raw.id)
+      );
     }
     case 'setMeta': {
-      return isPlainRecord(raw.prev) && isPlainRecord(raw.next);
+      return (
+        isPlainRecord(raw.prev) &&
+        isSafeRecordKeys(raw.prev) &&
+        isPlainRecord(raw.next) &&
+        isSafeRecordKeys(raw.next)
+      );
     }
     case 'setSelection': {
       return isValidSelectionValue(raw.prev) && isValidSelectionValue(raw.next);

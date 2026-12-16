@@ -31,6 +31,28 @@ import { isElementNode, isTextNode } from './types';
 const EMPTY_META: Readonly<Record<string, unknown>> = Object.freeze({});
 const DEFAULT_TX_SCHEMA: CompiledSchema = compileSchema([]);
 const STRUCTURAL_KEYS = new Set(['children', 'text', 'type']);
+const DEFAULT_INLINE_TYPES = new Set([
+  'a',
+  'comment',
+  'date',
+  'inline_equation',
+  'link',
+  'mention',
+  'span',
+]);
+const DEFAULT_VOID_TYPES = new Set(['hr', 'image', 'img']);
+const TABLE_BOUNDARY_TYPES = new Set([
+  'table',
+  'table-cell',
+  'table-header',
+  'table-row',
+  'tableCell',
+  'tableHeader',
+  'tableRow',
+  'td',
+  'th',
+  'tr',
+]);
 let splitPersistedIdCounter = 0;
 
 function allocateSplitId(prevId: string): string {
@@ -446,6 +468,61 @@ export function createTransactionHandle(params: {
   const getNode = (path: Path, root?: string): Descendant | null =>
     getNodeAtDoc(curValue, path, root);
 
+  const getRootChildren = (root?: string): readonly Descendant[] => {
+    if (root === undefined) return curValue.children;
+    return isSafeObjectKey(root) &&
+      curValue.roots &&
+      Object.hasOwn(curValue.roots, root)
+      ? curValue.roots[root]
+      : [];
+  };
+
+  const findFirstTextPointInNode = (
+    node: Descendant,
+    path: Path,
+    root?: string
+  ): Point | null => {
+    if (isTextNode(node)) {
+      return { offset: 0, path, ...(root ? { root } : {}) };
+    }
+    for (let i = 0; i < node.children.length; i += 1) {
+      const pt = findFirstTextPointInNode(node.children[i], [...path, i], root);
+      if (pt) return pt;
+    }
+    return null;
+  };
+
+  const findLastTextPointInNode = (
+    node: Descendant,
+    path: Path,
+    root?: string
+  ): Point | null => {
+    if (isTextNode(node)) {
+      return { offset: node.text.length, path, ...(root ? { root } : {}) };
+    }
+    for (let i = node.children.length - 1; i >= 0; i -= 1) {
+      const pt = findLastTextPointInNode(node.children[i], [...path, i], root);
+      if (pt) return pt;
+    }
+    return null;
+  };
+
+  const findFirstTextPoint = (
+    targetPath: Path,
+    root?: string
+  ): Point | null => {
+    if (targetPath.length === 0) {
+      const list = getRootChildren(root);
+      for (let i = 0; i < list.length; i += 1) {
+        const pt = findFirstTextPointInNode(list[i], [i], root);
+        if (pt) return pt;
+      }
+      return null;
+    }
+    const target = getNode(targetPath, root);
+    return target ? findFirstTextPointInNode(target, targetPath, root) : null;
+  };
+
   const pushStep = (step: Step) => {
     assertOpen();
     if (step.kind === 'setSelection') {
@@ -488,16 +565,8 @@ export function createTransactionHandle(params: {
         return { offset: target.text.length, path: at, root };
       }
       if (target && isElementNode(target)) {
-        let cur: Descendant = target;
-        const p = [...at];
-        while (isElementNode(cur) && cur.children.length > 0) {
-          const idx: number = cur.children.length - 1;
-          p.push(idx);
-          cur = cur.children[idx];
-        }
-        if (isTextNode(cur)) {
-          return { offset: cur.text.length, path: p, root };
-        }
+        const pt = findLastTextPointInNode(target, at, root);
+        if (pt) return { offset: pt.offset, path: pt.path, root };
       }
     }
     if (
@@ -515,59 +584,24 @@ export function createTransactionHandle(params: {
         root: root ?? curSel.root,
       };
     }
-    const list =
-      root && curValue.roots && Object.hasOwn(curValue.roots, root)
-        ? curValue.roots[root]
-        : root
-          ? []
-          : curValue.children;
-    const last = list.at(-1);
-    if (last) {
-      let cur: Descendant = last;
-      const p: number[] = [list.length - 1];
-      while (isElementNode(cur) && cur.children.length > 0) {
-        const idx: number = cur.children.length - 1;
-        p.push(idx);
-        cur = cur.children[idx];
-      }
-      if (isTextNode(cur)) {
-        return { offset: cur.text.length, path: p, root };
-      }
+    const lastPt = findLastTextPoint([], root);
+    if (lastPt) {
+      return { offset: lastPt.offset, path: lastPt.path, root };
     }
     return null;
   };
 
   const findLastTextPoint = (targetPath: Path, root?: string): Point | null => {
-    const descendRightmost = (
-      node: Descendant,
-      startPath: Path
-    ): Point | null => {
-      let cur: Descendant = node;
-      const p = [...startPath];
-      while (isElementNode(cur) && cur.children.length > 0) {
-        const idx: number = cur.children.length - 1;
-        p.push(idx);
-        cur = cur.children[idx];
-      }
-      return isTextNode(cur)
-        ? { offset: cur.text.length, path: p, ...(root ? { root } : {}) }
-        : null;
-    };
     if (targetPath.length === 0) {
-      const list =
-        root !== undefined
-          ? curValue.roots && Object.hasOwn(curValue.roots, root)
-            ? curValue.roots[root]
-            : []
-          : curValue.children;
+      const list = getRootChildren(root);
       for (let i = list.length - 1; i >= 0; i -= 1) {
-        const pt = descendRightmost(list[i], [i]);
+        const pt = findLastTextPointInNode(list[i], [i], root);
         if (pt) return pt;
       }
       return null;
     }
     const target = getNode(targetPath, root);
-    return target ? descendRightmost(target, targetPath) : null;
+    return target ? findLastTextPointInNode(target, targetPath, root) : null;
   };
 
   const findAdjacentTextLeaf = (
@@ -607,6 +641,100 @@ export function createTransactionHandle(params: {
     );
   };
 
+  const isInlineElementAt = (path: Path, root?: string): boolean => {
+    if (path.length < 2) return false;
+    const node = getNode(path, root);
+    if (!node || !isElementNode(node)) return false;
+    if (activeSchema.isInline(node.type)) return true;
+    const parent = getNode(path.slice(0, -1), root);
+    if (parent && isElementNode(parent) && parent.children.some(isTextNode)) {
+      return true;
+    }
+    return DEFAULT_INLINE_TYPES.has(node.type);
+  };
+
+  const findTextBlockPath = (leafPath: Path, root?: string): Path => {
+    let cur = leafPath.slice(0, -1);
+    while (cur.length >= 2 && isInlineElementAt(cur, root)) {
+      cur = cur.slice(0, -1);
+    }
+    return cur;
+  };
+
+  const hasVoidAncestor = (path: Path, root?: string): boolean => {
+    for (let len = 1; len <= path.length; len += 1) {
+      const n = getNode(path.slice(0, len), root);
+      if (
+        n &&
+        isElementNode(n) &&
+        (activeSchema.isVoid(n.type) || DEFAULT_VOID_TYPES.has(n.type))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const findTableBoundaryPath = (path: Path, root?: string): Path | null => {
+    for (let len = path.length; len >= 1; len -= 1) {
+      const p = path.slice(0, len);
+      const n = getNode(p, root);
+      if (n && isElementNode(n) && TABLE_BOUNDARY_TYPES.has(n.type)) {
+        return p;
+      }
+    }
+    return null;
+  };
+
+  const crossesTableBoundary = (
+    pathA: Path,
+    pathB: Path,
+    root?: string
+  ): boolean => {
+    const a = findTableBoundaryPath(pathA, root);
+    const b = findTableBoundaryPath(pathB, root);
+    if (a === null && b === null) return false;
+    if (a === null || b === null) return true;
+    return !pathEquals(a, b);
+  };
+
+  const isEmptyInlineElement = (node: Descendant): boolean => {
+    if (!isElementNode(node)) return false;
+    if (activeSchema.isVoid(node.type) || DEFAULT_VOID_TYPES.has(node.type)) {
+      return false;
+    }
+    for (const ch of node.children) {
+      if (isTextNode(ch)) {
+        if (ch.text.length > 0) return false;
+      } else if (!isEmptyInlineElement(ch)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const pruneEmptyAncestors = (
+    startPath: Path,
+    stopLen: number,
+    root?: string
+  ): void => {
+    let cur = startPath;
+    while (cur.length > stopLen) {
+      const node = getNode(cur, root);
+      if (
+        node &&
+        isElementNode(node) &&
+        node.children.length === 0 &&
+        !TABLE_BOUNDARY_TYPES.has(node.type)
+      ) {
+        txHandle.removeNodes(cur.slice(0, -1), cur.at(-1) ?? 0, 1, root);
+        cur = cur.slice(0, -1);
+      } else {
+        break;
+      }
+    }
+  };
+
   const deleteExpandedTextRange = (
     anchor: Point,
     focus: Point,
@@ -629,6 +757,12 @@ export function createTransactionHandle(params: {
       return { offset: start.offset, path: start.path };
     }
 
+    const startBlockPath = findTextBlockPath(start.path, root);
+    const endBlockPath = findTextBlockPath(end.path, root);
+    const sameBlock = pathEquals(startBlockPath, endBlockPath);
+    const crossesTable =
+      !sameBlock && crossesTableBoundary(startBlockPath, endBlockPath, root);
+
     let commonLen = 0;
     const minLen = Math.min(start.path.length, end.path.length);
     while (
@@ -646,7 +780,10 @@ export function createTransactionHandle(params: {
         txHandle.deleteText(end.path, 0, delLen, root);
       }
     }
-    for (let depth = end.path.length - 1; depth > commonLen; depth -= 1) {
+    const endStripStop = crossesTable
+      ? Math.max(commonLen, endBlockPath.length - 1)
+      : commonLen;
+    for (let depth = end.path.length - 1; depth > endStripStop; depth -= 1) {
       const childIdx = end.path[depth];
       if (childIdx > 0) {
         txHandle.removeNodes(end.path.slice(0, depth), 0, childIdx, root);
@@ -657,7 +794,7 @@ export function createTransactionHandle(params: {
     const commonAncestor = start.path.slice(0, commonLen);
     const sChild = start.path[commonLen];
     const eChild = end.path[commonLen];
-    if (eChild - sChild > 1) {
+    if (!crossesTable && eChild - sChild > 1) {
       txHandle.removeNodes(
         commonAncestor,
         sChild + 1,
@@ -680,7 +817,14 @@ export function createTransactionHandle(params: {
         root
       );
     }
-    for (let depth = start.path.length - 1; depth > commonLen; depth -= 1) {
+    const startStripStop = crossesTable
+      ? Math.max(commonLen, startBlockPath.length - 1)
+      : commonLen;
+    for (
+      let depth = start.path.length - 1;
+      depth > startStripStop;
+      depth -= 1
+    ) {
       const parentPath = start.path.slice(0, depth);
       const parentNode = getNode(parentPath, root);
       if (parentNode && isElementNode(parentNode)) {
@@ -692,26 +836,167 @@ export function createTransactionHandle(params: {
       }
     }
 
-    // 4. Join or prune the surviving right sibling at [...commonAncestor, sChild + 1]
-    const leftPath = [...commonAncestor, sChild];
-    const rightPath = [...commonAncestor, sChild + 1];
-    const leftNode = getNode(leftPath, root);
-    const rightNode = getNode(rightPath, root);
-    if (leftNode && rightNode) {
-      if (isTextNode(leftNode) && isTextNode(rightNode)) {
-        if (rightNode.text.length === 0) {
-          txHandle.removeNodes(commonAncestor, sChild + 1, 1, root);
-        } else if (hasSameLeafMarks(leftNode, rightNode)) {
-          txHandle.joinNodes(rightPath, root);
+    let resultPath: Path = start.path;
+    let resultOffset = start.offset;
+
+    const pruneEmptyStartInline = () => {
+      while (resultPath.length > startBlockPath.length + 1) {
+        const inlinePath = resultPath.slice(0, -1);
+        const inlineNode = getNode(inlinePath, root);
+        if (!inlineNode || !isEmptyInlineElement(inlineNode)) break;
+        const parentPath = inlinePath.slice(0, -1);
+        const idx = inlinePath.at(-1) ?? 0;
+        txHandle.removeNodes(parentPath, idx, 1, root);
+        const parentNode = getNode(parentPath, root);
+        if (parentNode && isElementNode(parentNode)) {
+          if (idx > 0 && isTextNode(parentNode.children[idx - 1])) {
+            const prevText = parentNode.children[idx - 1] as TextNode;
+            resultPath = [...parentPath, idx - 1];
+            resultOffset = prevText.text.length;
+            return;
+          }
+          if (idx < parentNode.children.length) {
+            const nextPt = findFirstTextPointInNode(
+              parentNode.children[idx],
+              [...parentPath, idx],
+              root
+            );
+            if (nextPt) {
+              resultPath = nextPt.path;
+              resultOffset = 0;
+              return;
+            }
+          }
+          if (
+            parentNode.children.length === 0 &&
+            pathEquals(parentPath, startBlockPath)
+          ) {
+            txHandle.insertNodes(parentPath, 0, [{ text: '' }], root);
+            resultPath = [...parentPath, 0];
+            resultOffset = 0;
+            return;
+          }
         }
-      } else if (isElementNode(leftNode) && isElementNode(rightNode)) {
-        txHandle.joinNodes(rightPath, root);
-      } else if (isTextNode(rightNode) && rightNode.text.length === 0) {
+        resultPath = parentPath;
+        resultOffset = 0;
+      }
+    };
+
+    if (sameBlock) {
+      // 4a. Same text-block: prune emptied inline elements/leaves and merge adjacent matching text leaves
+      const rightPath = [...commonAncestor, sChild + 1];
+      const rightNode = getNode(rightPath, root);
+      if (
+        rightNode &&
+        ((isTextNode(rightNode) && rightNode.text.length === 0) ||
+          isEmptyInlineElement(rightNode))
+      ) {
         txHandle.removeNodes(commonAncestor, sChild + 1, 1, root);
       }
+      pruneEmptyStartInline();
+      if (
+        resultPath.length === commonAncestor.length + 1 &&
+        pathEquals(resultPath.slice(0, -1), commonAncestor)
+      ) {
+        const idx = resultPath.at(-1) ?? 0;
+        const parent = getNode(commonAncestor, root);
+        if (
+          parent &&
+          isElementNode(parent) &&
+          idx + 1 < parent.children.length
+        ) {
+          const cur = parent.children[idx];
+          const next = parent.children[idx + 1];
+          if (isTextNode(cur) && isTextNode(next)) {
+            if (next.text.length === 0) {
+              txHandle.removeNodes(commonAncestor, idx + 1, 1, root);
+            } else if (hasSameLeafMarks(cur, next)) {
+              txHandle.joinNodes([...commonAncestor, idx + 1], root);
+            }
+          }
+        }
+      }
+      return { offset: resultOffset, path: resultPath };
     }
 
-    return { offset: start.offset, path: start.path };
+    // 4b. Cross-block delete: merge inline children between lowest enclosing text-blocks
+    pruneEmptyStartInline();
+    if (crossesTable) {
+      return { offset: resultOffset, path: resultPath };
+    }
+
+    const survivingEndBlockPath: Path = [
+      ...commonAncestor,
+      sChild + 1,
+      ...new Array<number>(
+        Math.max(0, endBlockPath.length - commonLen - 1)
+      ).fill(0),
+    ];
+    const survivingEndBlock = getNode(survivingEndBlockPath, root);
+    if (
+      survivingEndBlock &&
+      isElementNode(survivingEndBlock) &&
+      survivingEndBlock.children.length > 0 &&
+      isEmptyInlineElement(survivingEndBlock.children[0])
+    ) {
+      txHandle.removeNodes(survivingEndBlockPath, 0, 1, root);
+    }
+
+    const startBlock = getNode(startBlockPath, root);
+    const endBlockAfter = getNode(survivingEndBlockPath, root);
+    if (
+      startBlock &&
+      endBlockAfter &&
+      isElementNode(startBlock) &&
+      isElementNode(endBlockAfter) &&
+      !hasVoidAncestor(startBlockPath, root) &&
+      !hasVoidAncestor(survivingEndBlockPath, root) &&
+      activeSchema.canPlace(endBlockAfter.children, {
+        parentType: startBlock.type,
+      })
+    ) {
+      const endInlineChildren = endBlockAfter.children;
+      const isTrivialEmptyEnd =
+        endInlineChildren.length === 0 ||
+        (endInlineChildren.length === 1 &&
+          isTextNode(endInlineChildren[0]) &&
+          endInlineChildren[0].text.length === 0 &&
+          Object.keys(endInlineChildren[0]).length === 1);
+      const insertIdx = startBlock.children.length;
+      if (!isTrivialEmptyEnd) {
+        txHandle.insertNodes(
+          startBlockPath,
+          insertIdx,
+          cloneValue(endInlineChildren),
+          root
+        );
+        if (insertIdx > 0) {
+          const mergedStart = getNode(startBlockPath, root);
+          if (mergedStart && isElementNode(mergedStart)) {
+            const leftLeaf = mergedStart.children[insertIdx - 1];
+            const rightLeaf = mergedStart.children[insertIdx];
+            if (
+              leftLeaf &&
+              rightLeaf &&
+              isTextNode(leftLeaf) &&
+              isTextNode(rightLeaf) &&
+              hasSameLeafMarks(leftLeaf, rightLeaf)
+            ) {
+              txHandle.joinNodes([...startBlockPath, insertIdx], root);
+            }
+          }
+        }
+      }
+      txHandle.removeNodes(
+        survivingEndBlockPath.slice(0, -1),
+        survivingEndBlockPath.at(-1) ?? 0,
+        1,
+        root
+      );
+      pruneEmptyAncestors(survivingEndBlockPath.slice(0, -1), commonLen, root);
+    }
+
+    return { offset: resultOffset, path: resultPath };
   };
 
   const insertTextAtSelection = (
@@ -784,10 +1069,7 @@ export function createTransactionHandle(params: {
     authored: {},
     blocks: {},
     break: {},
-    children: (root?: string) =>
-      root && curValue.roots && Object.hasOwn(curValue.roots, root)
-        ? curValue.roots[root]
-        : curValue.children,
+    children: (root?: string) => getRootChildren(root),
     command: () => false,
     createRoot: (
       name,
@@ -1193,7 +1475,8 @@ export function createTransactionHandle(params: {
           ? rawAt
           : rawAt && typeof rawAt === 'object' && Array.isArray(rawAt.path)
             ? (rawAt.path as Path)
-            : curSel?.kind === 'text'
+            : curSel?.kind === 'text' &&
+                (opts?.root === undefined || opts.root === curSel.root)
               ? curSel.anchor.path
               : [];
         for (let len = at.length; len >= 1; len -= 1) {
@@ -1232,12 +1515,7 @@ export function createTransactionHandle(params: {
             }
           }
         };
-        const rootNodes =
-          opts?.root &&
-          curValue.roots &&
-          Object.hasOwn(curValue.roots, opts.root)
-            ? curValue.roots[opts.root]
-            : curValue.children;
+        const rootNodes = getRootChildren(opts?.root);
         walk(rootNodes, []);
         return out;
       },
@@ -1271,12 +1549,7 @@ export function createTransactionHandle(params: {
             if (isElementNode(n)) yield* walk(n.children, p);
           }
         }
-        const rootNodes =
-          opts?.root &&
-          curValue.roots &&
-          Object.hasOwn(curValue.roots, opts.root)
-            ? curValue.roots[opts.root]
-            : curValue.children;
+        const rootNodes = getRootChildren(opts?.root);
         yield* walk(rootNodes, []);
       } as TxNodesHelper['entries'],
       get: ((
@@ -1305,12 +1578,13 @@ export function createTransactionHandle(params: {
           (opts?.at === undefined && curSel?.kind === 'text'
             ? curSel.root
             : undefined);
-        let at: Path =
-          opts?.at ?? (curSel?.kind === 'text' ? curSel.anchor.path : [0]);
+        const matchingTextSel =
+          curSel?.kind === 'text' && curSel.root === targetRoot ? curSel : null;
+        let at: Path = opts?.at ?? matchingTextSel?.anchor.path ?? [0];
         let hoisted = false;
         if (
           opts?.at === undefined &&
-          curSel?.kind === 'text' &&
+          matchingTextSel !== null &&
           list.some((n) => isElementNode(n) && !params.schema?.isInline(n.type))
         ) {
           while (at.length > 1) {
@@ -1368,13 +1642,9 @@ export function createTransactionHandle(params: {
         const startIdx = opts?.index ?? 0;
         const existing =
           at.length === 0
-            ? opts?.root &&
-              curValue.roots &&
-              Object.hasOwn(curValue.roots, opts.root)
-              ? curValue.roots[opts.root].length
-              : opts?.root
-                ? 0
-                : getDocMainChunks(curValue).length
+            ? opts?.root !== undefined
+              ? getRootChildren(opts.root).length
+              : getDocMainChunks(curValue).length
             : (() => {
                 const target = getNode(at, opts?.root);
                 return target && isElementNode(target)
@@ -1428,7 +1698,8 @@ export function createTransactionHandle(params: {
       }) => {
         const at =
           opts?.at ??
-          (curSel?.kind === 'text'
+          (curSel?.kind === 'text' &&
+          (opts?.root === undefined || opts.root === curSel.root)
             ? curSel.anchor.path.slice(0, 1)
             : undefined);
         if (!at || at.length === 0) return;
@@ -1449,7 +1720,8 @@ export function createTransactionHandle(params: {
       ) => {
         const at =
           opts?.at ??
-          (curSel?.kind === 'text'
+          (curSel?.kind === 'text' &&
+          (opts?.root === undefined || opts.root === curSel.root)
             ? curSel.anchor.path.slice(0, 1)
             : undefined);
         if (!at || at.length === 0) return;
@@ -1507,7 +1779,7 @@ export function createTransactionHandle(params: {
       start: (target?: Path | Descendant, root?: string): Point | null => {
         const targetPath =
           target === undefined
-            ? [0]
+            ? []
             : Array.isArray(target)
               ? target
               : (() => {
@@ -1516,16 +1788,8 @@ export function createTransactionHandle(params: {
                   }
                   return null;
                 })();
-        if (!targetPath || targetPath.length === 0) return null;
-        let cur = getNode(targetPath, root);
-        const p = [...targetPath];
-        while (cur && isElementNode(cur) && cur.children.length > 0) {
-          p.push(0);
-          cur = cur.children[0];
-        }
-        return cur && isTextNode(cur)
-          ? { offset: 0, path: p, ...(root ? { root } : {}) }
-          : null;
+        if (!targetPath) return null;
+        return findFirstTextPoint(targetPath, root);
       },
     },
     ranges: {},
@@ -1701,45 +1965,84 @@ export function createTransactionHandle(params: {
             ? (pathOrOpts as Record<string, unknown>)
             : undefined;
         const optRoot = typeof opts?.root === 'string' ? opts.root : undefined;
+        const reverse = opts?.reverse !== false;
         const rawAt = opts?.at;
-        if (
-          rawAt &&
-          typeof rawAt === 'object' &&
-          'anchor' in rawAt &&
-          'focus' in rawAt
-        ) {
-          const atSel = rawAt as {
-            readonly anchor: Point;
-            readonly focus: Point;
-            readonly root?: string;
-          };
-          const rangeRoot = optRoot ?? atSel.root;
-          deleteExpandedTextRange(atSel.anchor, atSel.focus, rangeRoot);
-          return;
-        }
-        if (curSel?.kind !== 'text') return;
-        const sel = curSel;
-        if (optRoot !== undefined && optRoot !== sel.root) return;
-        const targetRoot = optRoot ?? sel.root;
-        const isExpanded =
-          pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
-          sel.anchor.offset !== sel.focus.offset;
-        if (isExpanded) {
-          const nextPt = deleteExpandedTextRange(
-            sel.anchor,
-            sel.focus,
-            targetRoot
-          );
-          txHandle.setSelection({
-            anchor: nextPt,
-            focus: nextPt,
-            kind: 'text',
-            ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-          });
-          return;
+        let targetPt: Point | null = null;
+        let targetRoot: string | undefined = optRoot;
+        let updateSelection = false;
+
+        if (rawAt !== undefined) {
+          if (
+            rawAt &&
+            typeof rawAt === 'object' &&
+            !Array.isArray(rawAt) &&
+            'anchor' in rawAt &&
+            'focus' in rawAt
+          ) {
+            const atSel = rawAt as {
+              readonly anchor: Point;
+              readonly focus: Point;
+              readonly root?: string;
+            };
+            const rangeRoot = optRoot ?? atSel.root;
+            const atExpanded =
+              pathCompare(atSel.anchor.path, atSel.focus.path) !== 0 ||
+              atSel.anchor.offset !== atSel.focus.offset;
+            if (atExpanded) {
+              deleteExpandedTextRange(atSel.anchor, atSel.focus, rangeRoot);
+              return;
+            }
+            targetPt = atSel.anchor;
+            targetRoot = rangeRoot;
+          } else if (
+            rawAt &&
+            typeof rawAt === 'object' &&
+            !Array.isArray(rawAt) &&
+            'path' in rawAt &&
+            'offset' in rawAt &&
+            Array.isArray((rawAt as { path: unknown }).path)
+          ) {
+            const pt = rawAt as Point;
+            targetPt = { offset: pt.offset, path: pt.path };
+            targetRoot = optRoot ?? pt.root;
+          } else if (Array.isArray(rawAt)) {
+            const resolved = reverse
+              ? findLastTextPoint(rawAt as Path, optRoot)
+              : findFirstTextPoint(rawAt as Path, optRoot);
+            if (!resolved) return;
+            targetPt = { offset: resolved.offset, path: resolved.path };
+            targetRoot = optRoot;
+          } else {
+            return;
+          }
+        } else {
+          if (curSel?.kind !== 'text') return;
+          const sel = curSel;
+          if (optRoot !== undefined && optRoot !== sel.root) return;
+          targetRoot = optRoot ?? sel.root;
+          const isExpanded =
+            pathCompare(sel.anchor.path, sel.focus.path) !== 0 ||
+            sel.anchor.offset !== sel.focus.offset;
+          if (isExpanded) {
+            const nextPt = deleteExpandedTextRange(
+              sel.anchor,
+              sel.focus,
+              targetRoot
+            );
+            txHandle.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+            });
+            return;
+          }
+          targetPt = sel.anchor;
+          updateSelection = true;
         }
 
-        const reverse = opts?.reverse !== false;
+        if (!targetPt) return;
+
         const distance =
           typeof opts?.distance === 'number' &&
           Number.isFinite(opts.distance) &&
@@ -1747,17 +2050,22 @@ export function createTransactionHandle(params: {
             ? Math.floor(opts.distance)
             : 1;
         const unit = typeof opts?.unit === 'string' ? opts.unit : 'character';
-        const leaf = getNode(sel.anchor.path, targetRoot);
+        const leaf = getNode(targetPt.path, targetRoot);
         if (!leaf || !isTextNode(leaf)) return;
+        const clampedOffset = Math.max(
+          0,
+          Math.min(targetPt.offset, leaf.text.length)
+        );
+        const anchorPt: Point = { offset: clampedOffset, path: targetPt.path };
 
         if (!reverse) {
-          if (sel.anchor.offset < leaf.text.length) {
-            const avail = leaf.text.length - sel.anchor.offset;
+          if (anchorPt.offset < leaf.text.length) {
+            const avail = leaf.text.length - anchorPt.offset;
             let delLen = Math.min(distance, avail);
             if (unit === 'block' || unit === 'line') {
               delLen = avail;
             } else if (unit === 'word') {
-              let endOff = sel.anchor.offset;
+              let endOff = anchorPt.offset;
               for (
                 let d = 0;
                 d < distance && endOff < leaf.text.length;
@@ -1776,50 +2084,59 @@ export function createTransactionHandle(params: {
                   endOff += 1;
                 }
               }
-              delLen = Math.max(1, endOff - sel.anchor.offset);
+              delLen = Math.max(1, endOff - anchorPt.offset);
             }
             txHandle.deleteText(
-              sel.anchor.path,
-              sel.anchor.offset,
+              anchorPt.path,
+              anchorPt.offset,
               delLen,
               targetRoot
             );
             return;
           }
           const nextLeaf = findAdjacentTextLeaf(
-            sel.anchor.path,
+            anchorPt.path,
             'next',
             targetRoot
           );
           if (!nextLeaf) return;
-          const sameParent = pathEquals(
-            sel.anchor.path.slice(0, -1),
-            nextLeaf.path.slice(0, -1)
-          );
+          const curBlockPath = findTextBlockPath(anchorPt.path, targetRoot);
+          const nextBlockPath = findTextBlockPath(nextLeaf.path, targetRoot);
+          const sameBlock = pathEquals(curBlockPath, nextBlockPath);
+          if (
+            !sameBlock &&
+            (crossesTableBoundary(curBlockPath, nextBlockPath, targetRoot) ||
+              hasVoidAncestor(curBlockPath, targetRoot) ||
+              hasVoidAncestor(nextBlockPath, targetRoot))
+          ) {
+            return;
+          }
           const toOffset =
-            sameParent && nextLeaf.leaf.text.length > 0
+            sameBlock && nextLeaf.leaf.text.length > 0
               ? Math.min(distance, nextLeaf.leaf.text.length)
               : 0;
           const nextPt = deleteExpandedTextRange(
-            sel.anchor,
+            anchorPt,
             { offset: toOffset, path: nextLeaf.path },
             targetRoot
           );
-          txHandle.setSelection({
-            anchor: nextPt,
-            focus: nextPt,
-            kind: 'text',
-            ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-          });
+          if (updateSelection) {
+            txHandle.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+            });
+          }
           return;
         }
 
-        if (sel.anchor.offset > 0) {
-          let delLen = Math.min(distance, sel.anchor.offset);
+        if (anchorPt.offset > 0) {
+          let delLen = Math.min(distance, anchorPt.offset);
           if (unit === 'block' || unit === 'line') {
-            delLen = sel.anchor.offset;
+            delLen = anchorPt.offset;
           } else if (unit === 'word') {
-            let startOff = sel.anchor.offset;
+            let startOff = anchorPt.offset;
             for (let d = 0; d < distance && startOff > 0; d += 1) {
               while (startOff > 0 && /\s/.test(leaf.text[startOff - 1])) {
                 startOff -= 1;
@@ -1828,45 +2145,56 @@ export function createTransactionHandle(params: {
                 startOff -= 1;
               }
             }
-            delLen = Math.max(1, sel.anchor.offset - startOff);
+            delLen = Math.max(1, anchorPt.offset - startOff);
           }
-          const nextOffset = sel.anchor.offset - delLen;
-          txHandle.deleteText(sel.anchor.path, nextOffset, delLen, targetRoot);
-          const nextPt = { offset: nextOffset, path: sel.anchor.path };
+          const nextOffset = anchorPt.offset - delLen;
+          txHandle.deleteText(anchorPt.path, nextOffset, delLen, targetRoot);
+          if (updateSelection) {
+            const nextPt = { offset: nextOffset, path: anchorPt.path };
+            txHandle.setSelection({
+              anchor: nextPt,
+              focus: nextPt,
+              kind: 'text',
+              ...(targetRoot !== undefined ? { root: targetRoot } : {}),
+            });
+          }
+          return;
+        }
+
+        const prevLeaf = findAdjacentTextLeaf(
+          anchorPt.path,
+          'prev',
+          targetRoot
+        );
+        if (!prevLeaf) return;
+        const curBlockPath = findTextBlockPath(anchorPt.path, targetRoot);
+        const prevBlockPath = findTextBlockPath(prevLeaf.path, targetRoot);
+        const sameBlock = pathEquals(curBlockPath, prevBlockPath);
+        if (
+          !sameBlock &&
+          (crossesTableBoundary(prevBlockPath, curBlockPath, targetRoot) ||
+            hasVoidAncestor(prevBlockPath, targetRoot) ||
+            hasVoidAncestor(curBlockPath, targetRoot))
+        ) {
+          return;
+        }
+        const fromOffset =
+          sameBlock && prevLeaf.leaf.text.length > 0
+            ? Math.max(0, prevLeaf.leaf.text.length - distance)
+            : prevLeaf.leaf.text.length;
+        const nextPt = deleteExpandedTextRange(
+          { offset: fromOffset, path: prevLeaf.path },
+          anchorPt,
+          targetRoot
+        );
+        if (updateSelection) {
           txHandle.setSelection({
             anchor: nextPt,
             focus: nextPt,
             kind: 'text',
             ...(targetRoot !== undefined ? { root: targetRoot } : {}),
           });
-          return;
         }
-
-        const prevLeaf = findAdjacentTextLeaf(
-          sel.anchor.path,
-          'prev',
-          targetRoot
-        );
-        if (!prevLeaf) return;
-        const sameParent = pathEquals(
-          sel.anchor.path.slice(0, -1),
-          prevLeaf.path.slice(0, -1)
-        );
-        const fromOffset =
-          sameParent && prevLeaf.leaf.text.length > 0
-            ? Math.max(0, prevLeaf.leaf.text.length - distance)
-            : prevLeaf.leaf.text.length;
-        const nextPt = deleteExpandedTextRange(
-          { offset: fromOffset, path: prevLeaf.path },
-          sel.anchor,
-          targetRoot
-        );
-        txHandle.setSelection({
-          anchor: nextPt,
-          focus: nextPt,
-          kind: 'text',
-          ...(targetRoot !== undefined ? { root: targetRoot } : {}),
-        });
       },
       insert: (
         pathOrText: Path | string,
@@ -1960,8 +2288,19 @@ export function createTransactionHandle(params: {
             if (!Object.hasOwn(nextRecords, col)) continue;
             const nextCol = nextRecords[col];
             if (!nextCol) continue;
+            const prevCol =
+              prevRecords && Object.hasOwn(prevRecords, col)
+                ? prevRecords[col]
+                : undefined;
             for (const id of Object.keys(nextCol)) {
               if (!Object.hasOwn(nextCol, id)) continue;
+              if (
+                prevCol &&
+                Object.hasOwn(prevCol, id) &&
+                sameValue(prevCol[id], nextCol[id])
+              ) {
+                continue;
+              }
               txHandle.setRecord(col, id, nextCol[id]);
             }
           }

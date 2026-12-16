@@ -30,6 +30,7 @@ export interface SessionHost {
     steps: readonly Step[],
     meta: ReplayMeta
   ) => Commit | null;
+  readonly canMutate?: () => boolean;
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly getValue: () => DocumentValue;
   readonly invalidateRead?: () => void;

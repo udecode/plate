@@ -15,7 +15,7 @@ import {
   parentOf,
   transformSingleStepOverRemote,
   withPathAndRoot,
-} from './ot-structural';
+} from './ot-primitives';
 
 type SpliceChildrenStep = Extract<Step, { kind: 'spliceChildren' }>;
 type MoveNodeStep = Extract<Step, { kind: 'moveNode' }>;

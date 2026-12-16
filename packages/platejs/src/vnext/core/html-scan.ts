@@ -1,4 +1,44 @@
-import { decodeHtmlEntities } from './html';
+const NAMED_ENTITIES: Readonly<Record<string, string>> = {
+  amp: '&',
+  apos: "'",
+  colon: ':',
+  gt: '>',
+  lt: '<',
+  nbsp: ' ',
+  newline: '\n',
+  quot: '"',
+  sol: '/',
+  tab: '\t',
+};
+
+const decodeNumericEntity = (raw: string, radix: number): string => {
+  const cp = Number.parseInt(raw, radix);
+  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10_ff_ff) return '';
+  if (cp >= 0xd8_00 && cp <= 0xdf_ff) return '\uFFFD';
+  return String.fromCodePoint(cp);
+};
+
+/** Decodes named and numeric HTML character references in O(n) time. */
+export function decodeHtmlEntities(raw: string): string {
+  if (!raw.includes('&')) return raw;
+  return raw.replace(
+    /&(?:#[xX]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([a-zA-Z][a-zA-Z0-9]{1,15});)/g,
+    (
+      full,
+      hex: string | undefined,
+      dec: string | undefined,
+      named: string | undefined
+    ) => {
+      if (hex !== undefined) return decodeNumericEntity(hex, 16);
+      if (dec !== undefined) return decodeNumericEntity(dec, 10);
+      if (named !== undefined) {
+        const lower = named.toLowerCase();
+        if (Object.hasOwn(NAMED_ENTITIES, lower)) return NAMED_ENTITIES[lower];
+      }
+      return full;
+    }
+  );
+}
 
 /** Tags whose inner content is raw text or non-document markup skipped during scanning. */
 export const RAW_SKIP_HTML_TAGS: ReadonlySet<string> = new Set([

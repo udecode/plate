@@ -1,5 +1,5 @@
 import { cloneValue } from './clone';
-import type { Editor } from './editor';
+import type { Editor } from './editor-types';
 import type { CapabilitySlot, CodecEntry } from './ports';
 import { compileSchema, type CompiledSchema, type NodeSchema } from './schema';
 import type { Descendant, ElementNode, Path, Point, TextNode } from './types';
@@ -370,7 +370,7 @@ export interface PluginExtendResult {
           readonly prepareDocument?: (ctx: {
             readonly document: {
               readonly querySelectorAll: <
-                T = import('./editor').DOMElementLike,
+                T = import('./editor-types').DOMElementLike,
               >(
                 selector: string
               ) => Iterable<T> & {
@@ -1021,6 +1021,123 @@ const HANDLE_EXTEND_FNS = new WeakMap<
   AnyPluginHandle,
   ReadonlyArray<(ctx: any) => PluginExtendResult>
 >();
+const HANDLE_EXT_STEP = new WeakMap<
+  AnyPluginHandle,
+  { readonly ext: unknown; readonly parent: AnyPluginHandle }
+>();
+const HANDLE_ACTIVATE_STEPS = new WeakMap<
+  AnyPluginHandle,
+  ReadonlyArray<(ctx: Record<string, unknown>) => unknown>
+>();
+
+const MERGED_COMMANDS_BRAND = Symbol('platejs.vnext.mergedCommands');
+const MERGED_READS_BRAND = Symbol('platejs.vnext.mergedReads');
+
+interface DualPluginBundle {
+  readonly map: Record<string, unknown>;
+  readonly middlewares: readonly unknown[];
+}
+
+interface BrandedDualBundle extends DualPluginBundle {
+  readonly [MERGED_COMMANDS_BRAND]?: true;
+  readonly [MERGED_READS_BRAND]?: true;
+}
+
+function extractDualBundle(
+  raw: unknown,
+  brand: typeof MERGED_COMMANDS_BRAND | typeof MERGED_READS_BRAND
+): DualPluginBundle {
+  if (!raw || typeof raw !== 'object') {
+    return { map: {}, middlewares: [] };
+  }
+  const rec = raw as BrandedDualBundle;
+  if (rec[brand] === true) {
+    return { map: { ...rec.map }, middlewares: [...rec.middlewares] };
+  }
+  if (Array.isArray(raw)) {
+    const map: Record<string, unknown> = {};
+    for (const k of Object.keys(raw)) {
+      if (/^\d+$/.test(k)) continue;
+      map[k] = (raw as unknown as Record<string, unknown>)[k];
+    }
+    return { map, middlewares: [...raw] };
+  }
+  return { map: { ...(raw as Record<string, unknown>) }, middlewares: [] };
+}
+
+function combineDualResult(
+  a: unknown,
+  b: unknown,
+  brand: typeof MERGED_COMMANDS_BRAND | typeof MERGED_READS_BRAND
+): BrandedDualBundle {
+  const ba = extractDualBundle(a, brand);
+  const bb = extractDualBundle(b, brand);
+  return {
+    [brand]: true as const,
+    map: { ...ba.map, ...bb.map },
+    middlewares: [...ba.middlewares, ...bb.middlewares],
+  };
+}
+
+/** Extracts separated named commands and around() middleware entries from a plugin commands() result. */
+export function extractCommandBundle(raw: unknown): DualPluginBundle {
+  return extractDualBundle(raw, MERGED_COMMANDS_BRAND);
+}
+
+/** Extracts separated named read helpers and around() middleware entries from a plugin reads() result. */
+export function extractReadBundle(raw: unknown): DualPluginBundle {
+  return extractDualBundle(raw, MERGED_READS_BRAND);
+}
+
+function composeOptionalFns<TArgs extends readonly unknown[]>(
+  a: ((...args: TArgs) => unknown) | undefined,
+  b: ((...args: TArgs) => unknown) | undefined
+): ((...args: TArgs) => void) | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return (...args: TArgs) => {
+    a(...args);
+    b(...args);
+  };
+}
+
+function composeRecordFnMaps(
+  a: Readonly<Record<string, unknown>> | undefined,
+  b: Readonly<Record<string, unknown>> | undefined
+): Record<string, unknown> | undefined {
+  if (!a && !b) return undefined;
+  const out: Record<string, unknown> = { ...a };
+  if (b) {
+    for (const [k, v] of Object.entries(b)) {
+      const prev = out[k];
+      out[k] =
+        typeof prev === 'function' && typeof v === 'function'
+          ? (...args: unknown[]) => {
+              (prev as (...x: unknown[]) => unknown)(...args);
+              (v as (...x: unknown[]) => unknown)(...args);
+            }
+          : v;
+    }
+  }
+  return out;
+}
+
+function composeObjectFactory(
+  a:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>)
+    | undefined,
+  b:
+    | Readonly<Record<string, unknown>>
+    | (() => Readonly<Record<string, unknown>>)
+    | undefined
+): (() => Readonly<Record<string, unknown>>) | undefined {
+  if (!a && !b) return undefined;
+  return () => ({
+    ...(typeof a === 'function' ? a() : (a ?? {})),
+    ...(typeof b === 'function' ? b() : (b ?? {})),
+  });
+}
 
 function unwrapBaseHandle(handle: AnyPluginHandle): AnyPluginHandle {
   let cur: AnyPluginHandle = handle;
@@ -1042,7 +1159,21 @@ export function getPluginExtendFns(
   return HANDLE_EXTEND_FNS.get(unwrapped) ?? [];
 }
 
-function isDescendantHandle(
+/** Returns ordered activate() functions accumulated across object-form .extend() chains. */
+export function getPluginActivateSteps(
+  handle: AnyPluginHandle
+): ReadonlyArray<(ctx: Record<string, unknown>) => unknown> {
+  const direct = HANDLE_ACTIVATE_STEPS.get(handle);
+  if (direct) return direct;
+  const unwrapped = unwrapBaseHandle(handle);
+  const unwrappedSteps = HANDLE_ACTIVATE_STEPS.get(unwrapped);
+  if (unwrappedSteps) return unwrappedSteps;
+  return typeof unwrapped.spec.activate === 'function'
+    ? [unwrapped.spec.activate]
+    : [];
+}
+
+export function isDescendantHandle(
   candidate: AnyPluginHandle,
   ancestor: AnyPluginHandle
 ): boolean {
@@ -1056,6 +1187,40 @@ function isDescendantHandle(
     cur = HANDLE_PARENT.get(unwrapped);
   }
   return false;
+}
+
+function mergeSiblingHandles(
+  existing: AnyPluginHandle,
+  incoming: AnyPluginHandle
+): AnyPluginHandle {
+  if (incoming === existing || isDescendantHandle(existing, incoming)) {
+    return existing;
+  }
+  if (isDescendantHandle(incoming, existing)) {
+    return incoming;
+  }
+  const existingAncestors = new Set<AnyPluginHandle>();
+  let cur: AnyPluginHandle | undefined = unwrapBaseHandle(existing);
+  while (cur) {
+    existingAncestors.add(cur);
+    cur = HANDLE_PARENT.get(cur);
+    if (cur) cur = unwrapBaseHandle(cur);
+  }
+  const replaySteps: unknown[] = [];
+  let walk: AnyPluginHandle | undefined = unwrapBaseHandle(incoming);
+  while (walk && !existingAncestors.has(walk)) {
+    const step = HANDLE_EXT_STEP.get(walk);
+    if (!step) break;
+    replaySteps.push(step.ext);
+    walk = unwrapBaseHandle(step.parent);
+  }
+  if (replaySteps.length === 0) return incoming;
+  replaySteps.reverse();
+  let merged: AnyPluginHandle = existing;
+  for (const ext of replaySteps) {
+    merged = merged.extend(ext as any);
+  }
+  return merged;
 }
 
 /** Returns the direct parent handle from which this handle was extended, if any. */
@@ -1174,6 +1339,11 @@ function createPluginHandle<
       if (typeof ext === 'function') {
         const extended = createPluginHandle({ ...spec }, lineage);
         HANDLE_PARENT.set(extended, handle);
+        HANDLE_EXT_STEP.set(extended, { ext, parent: handle });
+        const prevActSteps = HANDLE_ACTIVATE_STEPS.get(handle);
+        if (prevActSteps) {
+          HANDLE_ACTIVATE_STEPS.set(extended, prevActSteps);
+        }
         const prevFns = HANDLE_EXTEND_FNS.get(handle) ?? [];
         HANDLE_EXTEND_FNS.set(extended, [...prevFns, ext]);
         return extended as unknown as PluginHandle<
@@ -1216,6 +1386,39 @@ function createPluginHandle<
             ]
           : undefined;
 
+      const prevActSteps = getPluginActivateSteps(handle);
+      const nextActSteps =
+        typeof specExt.activate === 'function'
+          ? [...prevActSteps, specExt.activate]
+          : prevActSteps;
+      const mergedActivate: PluginSpec<
+        TKey,
+        MergedOpts,
+        TNode,
+        MergedCmds,
+        MergedApi,
+        MergedState
+      >['activate'] =
+        nextActSteps.length === 0
+          ? undefined
+          : nextActSteps.length === 1
+            ? nextActSteps[0]
+            : (ctx) => {
+                const cleanups: Array<() => void> = [];
+                for (const actFn of nextActSteps) {
+                  const res = actFn(ctx);
+                  if (typeof res === 'function') {
+                    cleanups.push(res as () => void);
+                  }
+                }
+                if (cleanups.length > 0) {
+                  return () => {
+                    for (const fn of cleanups) fn();
+                  };
+                }
+                return undefined;
+              };
+
       const baseDecorate = spec.decorate;
       const baseRenderStatic = spec.renderStatic;
       const mergedSpec: PluginSpec<
@@ -1228,6 +1431,11 @@ function createPluginHandle<
       > = {
         ...spec,
         ...specExt,
+        activate: mergedActivate,
+        afterPublish: composeOptionalFns(
+          spec.afterPublish,
+          specExt.afterPublish
+        ),
         api:
           spec.api || specExt.api
             ? (ctx) => ({
@@ -1247,24 +1455,16 @@ function createPluginHandle<
                     )
                   : undefined;
                 const b = specExt.commands ? specExt.commands(ctx) : undefined;
-                if (Array.isArray(a) || Array.isArray(b)) {
-                  const arr: unknown[] = [
-                    ...(Array.isArray(a) ? a : []),
-                    ...(Array.isArray(b) ? b : []),
-                  ];
-                  if (a && !Array.isArray(a) && typeof a === 'object') {
-                    Object.assign(arr, a);
-                  }
-                  if (b && !Array.isArray(b) && typeof b === 'object') {
-                    Object.assign(arr, b);
-                  }
-                  return arr as unknown as MergedCmds;
-                }
-                return {
-                  ...(a ?? ({} as TCommands)),
-                  ...(b ?? ({} as TExtCommands)),
-                };
+                return combineDualResult(
+                  a,
+                  b,
+                  MERGED_COMMANDS_BRAND
+                ) as unknown as MergedCmds;
               }
+            : undefined,
+        corrections:
+          spec.corrections || specExt.corrections
+            ? [...(spec.corrections ?? []), ...(specExt.corrections ?? [])]
             : undefined,
         decorate:
           specExt.decorate ??
@@ -1282,6 +1482,7 @@ function createPluginHandle<
             : undefined,
         dom:
           spec.dom || specExt.dom ? { ...spec.dom, ...specExt.dom } : undefined,
+        effects: composeOptionalFns(spec.effects, specExt.effects),
         formats:
           typeof specExt.formats === 'function'
             ? specExt.formats
@@ -1293,6 +1494,14 @@ function createPluginHandle<
                     : {}),
                 }
               : undefined,
+        initialState: composeObjectFactory(
+          spec.initialState,
+          specExt.initialState
+        ),
+        initialViewState: composeObjectFactory(
+          spec.initialViewState,
+          specExt.initialViewState
+        ),
         inject:
           spec.inject || specExt.inject
             ? { ...spec.inject, ...specExt.inject }
@@ -1313,11 +1522,26 @@ function createPluginHandle<
                 ...specExt.node,
               }
             : undefined,
-        on: spec.on || specExt.on ? { ...spec.on, ...specExt.on } : undefined,
+        normalize:
+          typeof spec.normalize === 'function' &&
+          typeof specExt.normalize === 'function'
+            ? composeOptionalFns(
+                spec.normalize as (c: unknown) => unknown,
+                specExt.normalize as (c: unknown) => unknown
+              )
+            : (specExt.normalize ?? spec.normalize),
+        on: composeRecordFnMaps(spec.on, specExt.on),
         options: {
           ...(defaultOptions as Record<string, unknown>),
           ...((specExt.options ?? {}) as Record<string, unknown>),
         } as MergedOpts,
+        read:
+          spec.read || specExt.read
+            ? (ctx) => ({
+                ...(spec.read ? spec.read(ctx) : {}),
+                ...(specExt.read ? specExt.read(ctx) : {}),
+              })
+            : undefined,
         readMiddleware:
           typeof spec.readMiddleware === 'function' &&
           typeof specExt.readMiddleware === 'function'
@@ -1332,6 +1556,21 @@ function createPluginHandle<
                 ];
               }
             : (specExt.readMiddleware ?? spec.readMiddleware),
+        reads:
+          typeof spec.reads === 'function' ||
+          typeof specExt.reads === 'function'
+            ? (ctx: unknown) => {
+                const a =
+                  typeof spec.reads === 'function'
+                    ? (spec.reads as (c: unknown) => unknown)(ctx)
+                    : undefined;
+                const b =
+                  typeof specExt.reads === 'function'
+                    ? (specExt.reads as (c: unknown) => unknown)(ctx)
+                    : undefined;
+                return combineDualResult(a, b, MERGED_READS_BRAND);
+              }
+            : (specExt.reads ?? spec.reads),
         renderStatic:
           specExt.renderStatic ??
           (baseRenderStatic
@@ -1374,9 +1613,19 @@ function createPluginHandle<
                   : ({} as TExtState)),
               })
             : undefined,
+        update:
+          spec.update || specExt.update
+            ? (ctx) => ({
+                ...(spec.update ? spec.update(ctx) : {}),
+                ...(specExt.update ? specExt.update(ctx) : {}),
+              })
+            : undefined,
+        viewState: composeObjectFactory(spec.viewState, specExt.viewState),
       };
       const extended = createPluginHandle(mergedSpec, lineage);
       HANDLE_PARENT.set(extended, handle);
+      HANDLE_EXT_STEP.set(extended, { ext: specExt, parent: handle });
+      HANDLE_ACTIVATE_STEPS.set(extended, nextActSteps);
       const prevFns = HANDLE_EXTEND_FNS.get(handle);
       if (prevFns && prevFns.length > 0) {
         HANDLE_EXTEND_FNS.set(extended, prevFns);
@@ -1396,6 +1645,12 @@ function createPluginHandle<
   };
 
   registerHandleLineage(handle, lineage);
+  if (
+    typeof spec.activate === 'function' &&
+    !HANDLE_ACTIVATE_STEPS.has(handle)
+  ) {
+    HANDLE_ACTIVATE_STEPS.set(handle, [spec.activate]);
+  }
   return Object.freeze(handle);
 }
 
@@ -1489,11 +1744,9 @@ function collectPlugins(
         // Dependencies never clobber an already-registered top-level plugin handle or its options.
         continue;
       }
-      // Never downgrade an already-registered descendant extension handle back to its base ancestor.
-      const keepExisting =
-        handle === existing.handle ||
-        isDescendantHandle(existing.handle, handle);
-      const upgradedHandle = keepExisting ? existing.handle : handle;
+      // Never downgrade an already-registered descendant extension handle back to its base ancestor,
+      // and merge sibling extensions (same lineage, neither ancestor of the other) so neither is dropped.
+      const upgradedHandle = mergeSiblingHandles(existing.handle, handle);
       const baseOpts =
         upgradedHandle !== existing.handle
           ? mergeDefinedOptions(

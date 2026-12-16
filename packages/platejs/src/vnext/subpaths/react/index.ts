@@ -18,11 +18,8 @@ import React, {
 } from 'react';
 
 import {
-  type AnyPlugin,
   type AnyPluginHandle,
   type CompiledKit,
-  createEditor as createCoreEditor,
-  createKit,
   definePlugin as defineCorePlugin,
   type Descendant,
   type DocumentValue,
@@ -93,6 +90,7 @@ import {
   BaseTextAlignPlugin,
   BaseUnderlinePlugin,
   type BasePluginInput,
+  createEditor as createRootEditor,
   type Decoration,
   type DecorationSource,
   type EditorApplicationSchema,
@@ -101,6 +99,8 @@ import {
   getEditorRuntimeOwner,
   getEditorViewingState,
   HistoryPlugin,
+  normalizePluginSpecInput,
+  type RootPluginSpecBase,
   setEditorReadOnly,
   type SpeculativeLaneSnapshot,
   subscribeEditorViewState,
@@ -131,7 +131,7 @@ export {
   type WidgetComponentProps,
 };
 
-declare module '../../core/editor' {
+declare module '../../core/editor-types' {
   interface EditorDomTypeRegistry {
     element: HTMLElement;
     range: globalThis.Range;
@@ -290,21 +290,6 @@ const EditorAuthoredContext = React.createContext<
   EditorRootProps['authored'] | undefined
 >(undefined);
 
-function normalizeInitialDocValue(
-  raw: unknown
-): DocumentValue | readonly Descendant[] | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (
-    typeof raw === 'object' &&
-    !Array.isArray(raw) &&
-    'document' in raw &&
-    (raw as { document?: unknown }).document
-  ) {
-    return (raw as { document: DocumentValue }).document;
-  }
-  return raw as DocumentValue | readonly Descendant[];
-}
-
 export function createEditor(
   kitOrOptions: CompiledKit | CreateEditorOptions = {},
   initialValue?: DocumentValue | readonly Descendant[],
@@ -314,105 +299,16 @@ export function createEditor(
     readonly userId?: string;
   }
 ): Editor {
-  if (
-    typeof kitOrOptions === 'object' &&
-    kitOrOptions !== null &&
-    'pluginsOrdered' in kitOrOptions
-  ) {
-    const coreOpts =
-      opts?.id || opts?.userId
-        ? {
-            ...(opts.id ? { id: opts.id } : {}),
-            ...(opts.userId ? { userId: opts.userId } : {}),
-          }
-        : undefined;
-    const editor = createCoreEditor(
-      kitOrOptions as CompiledKit,
-      initialValue ?? [{ children: [{ text: '' }], type: 'paragraph' }],
-      coreOpts
-    );
-    if (opts?.readOnly !== undefined) {
-      setEditorReadOnly(editor, opts.readOnly);
-    }
-    return editor as Editor;
-  }
-  const options = kitOrOptions;
-  const kit = createKit((options.plugins ?? []) as readonly AnyPlugin[]);
-  const coreOpts =
-    options.id || options.userId
-      ? {
-          ...(options.id ? { id: options.id } : {}),
-          ...(options.userId ? { userId: options.userId } : {}),
-        }
-      : undefined;
-  const hasFnInitial =
-    options.value === undefined && typeof options.initialValue === 'function';
-  const rawInitial = options.value ??
-    (hasFnInitial ? undefined : options.initialValue) ?? [
-      { children: [{ text: '' }], type: 'paragraph' },
-    ];
-  const normalizedInitial = normalizeInitialDocValue(rawInitial) ?? [
-    { children: [{ text: '' }], type: 'paragraph' },
-  ];
-  const editor = createCoreEditor(kit, normalizedInitial, coreOpts) as Editor;
-  if (hasFnInitial && typeof options.initialValue === 'function') {
-    const evaluated = options.initialValue({
-      editor,
-      schema: editor.kit.schema,
-    });
-    const nextDoc = normalizeInitialDocValue(evaluated);
-    if (nextDoc !== undefined) {
-      editor.tx(
-        (t) => {
-          t.value.replace(nextDoc);
-        },
-        { origin: 'editor:init', save: false }
-      );
-    }
-  }
-  const initSel = options.initialSelection ?? options.selection;
-  if (initSel !== undefined) {
-    editor.tx(
-      (t) => {
-        t.setSelection(initSel);
-      },
-      { origin: 'editor:init', save: false }
-    );
-  }
-  if (options.readOnly !== undefined) {
-    setEditorReadOnly(editor, options.readOnly);
-  }
-  return editor;
-}
-
-export interface PluginCodecSpec {
-  readonly decode?: (ctx: any) => any;
-  readonly encode?: (ctx: any) => any;
-  readonly match?: (node: any, ctx?: any) => boolean;
-  readonly [key: string]: unknown;
-}
-
-export interface ReactPluginRuleEntry {
-  readonly correct?: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [any, Path];
-    readonly node: any;
-    readonly path: Path;
-    readonly tx: import('../../core').Transaction;
-  }) => void;
-  readonly event?: string;
-  readonly [key: string]: unknown;
+  return createRootEditor(kitOrOptions, initialValue, opts) as Editor;
 }
 
 export interface ReactPluginConfigOptions<
   TState extends object = Record<string, unknown>,
+> extends Omit<
+  RootPluginSpecBase<TState>,
+  'api' | 'commands' | 'initialState' | 'shortcuts' | 'slots'
 > {
   readonly aboveNodes?: (ctx: Record<string, unknown>) => any;
-  readonly afterPublish?: (ctx: {
-    readonly commit: import('../../core').Commit;
-    readonly editor: Editor;
-    readonly [key: string]: unknown;
-  }) => void;
   readonly api?: (ctx: {
     readonly api: any;
     readonly editor: Editor;
@@ -471,91 +367,14 @@ export interface ReactPluginConfigOptions<
     readonly viewStore: any;
   }) => Record<string, unknown> | readonly any[];
   readonly component?: ComponentType<any> | string;
-  readonly correct?: (ctx: {
-    readonly editor: Editor;
-    readonly entry: readonly [any, Path];
-    readonly node: any;
-    readonly path: Path;
-    readonly tx: import('../../core').Transaction;
-  }) => void;
-  readonly corrections?: readonly ReactPluginRuleEntry[];
-  readonly decode?: (ctx: any) => any;
-  readonly decorate?:
-    | ((ctx: any) => any)
-    | {
-        readonly observe?: (ctx: {
-          readonly editor: Editor;
-          readonly refresh: (opts?: any) => void;
-          readonly store: import('../../core').StateStore<TState>;
-          readonly viewStore: any;
-        }) => any;
-        readonly read?: (ctx: {
-          readonly editor: Editor;
-          readonly entry: readonly [any, Path];
-          readonly node: any;
-          readonly path: Path;
-          readonly store: import('../../core').StateStore<TState>;
-          readonly viewStore: any;
-        }) => any;
-        readonly static?: boolean;
-        readonly [key: string]: unknown;
-      };
   readonly decorations?: (ctx: {
     readonly editor: Editor;
     readonly refresh: () => void;
     readonly store: any;
     readonly view: any;
   }) => any;
-  readonly docx?: PluginCodecSpec;
-  readonly effects?: (ctx: {
-    readonly afterPublish: (
-      fn: (c: {
-        readonly commit: import('../../core').Commit;
-        readonly editor: Editor;
-      }) => void
-    ) => void;
-    readonly editor: Editor;
-    readonly plugin: any;
-    readonly store: import('../../core').StateStore<TState>;
-    readonly viewStore: any;
-  }) => any;
-  readonly encode?: (ctx: any) => any;
-  readonly formats?: (ctx: {
-    readonly defineFormats: (
-      spec: import('../root').RootPluginFormatMap
-    ) => any;
-    readonly plugins: any;
-    readonly schema: any;
-  }) => any;
-  readonly handler?: (ctx: {
-    readonly editor: Editor;
-    readonly event?: any;
-    readonly [key: string]: unknown;
-  }) => any;
-  readonly html?: PluginCodecSpec;
   readonly initialState?: Partial<TState> | (() => TState);
   readonly initialViewState?: (() => any) | Record<string, unknown>;
-  readonly inject?: {
-    readonly nodeProps?: {
-      readonly nodeKey?: string;
-      readonly query?: (ctx: {
-        readonly editor: Editor;
-        readonly element: any;
-        readonly nodeProps: any;
-        readonly path: Path;
-      }) => boolean;
-      readonly transformProps?: (ctx: {
-        readonly editor: Editor;
-        readonly element: any;
-        readonly nodeValue: any;
-        readonly path: Path;
-        readonly props: any;
-      }) => any;
-      readonly [key: string]: unknown;
-    };
-    readonly [key: string]: unknown;
-  };
-  readonly inputRules?: readonly any[];
   readonly intercept?: (
     ctx: Record<string, unknown>,
     hooks: {
@@ -572,9 +391,6 @@ export interface ReactPluginConfigOptions<
       readonly [key: string]: unknown;
     }
   ) => any;
-  readonly invariants?: readonly ReactPluginRuleEntry[];
-  readonly markdown?: PluginCodecSpec;
-  readonly match?: (node: any, ctx?: any) => boolean;
   readonly middleware?: (
     ctx: Record<string, unknown>,
     hooks: {
@@ -592,63 +408,9 @@ export interface ReactPluginConfigOptions<
     }
   ) => any;
   readonly node?: Record<string, unknown>;
-  readonly nodeProps?: {
-    readonly nodeKey?: string;
-    readonly transformProps?: (ctx: {
-      readonly editor: Editor;
-      readonly element: any;
-      readonly nodeValue: any;
-      readonly path: Path;
-      readonly props: any;
-    }) => any;
-    readonly [key: string]: unknown;
-  };
-  readonly normalize?:
-    | ((ctx: {
-        readonly editor: Editor;
-        readonly entry: readonly [any, Path];
-        readonly node: any;
-        readonly path: Path;
-        readonly tx: import('../../core').Transaction;
-      }) => void)
-    | readonly ReactPluginRuleEntry[];
-  readonly options?: Record<string, unknown>;
-  readonly parsers?: Record<string, PluginCodecSpec>;
-  readonly placeholder?:
-    | string
-    | ((ctx: {
-        readonly editor: Editor;
-        readonly node: any;
-        readonly path: Path;
-        readonly type: string;
-        readonly [key: string]: unknown;
-      }) => any);
   readonly render?: Record<string, unknown>;
   readonly renderAboveEditable?: ComponentType<any>;
   readonly renderBelowEditable?: ComponentType<any>;
-  readonly rules?: Record<string, unknown> | readonly ReactPluginRuleEntry[];
-  readonly schema?:
-    | ((ctx: Record<string, unknown>) => any)
-    | Record<string, unknown>;
-  readonly on?: {
-    readonly commit?: (ctx: {
-      readonly commit: import('../../core').Commit;
-      readonly editor: Editor;
-      readonly [key: string]: unknown;
-    }) => void;
-    readonly [key: string]: unknown;
-  };
-  readonly read?: (ctx: {
-    readonly document: any;
-    readonly editor: Editor;
-    readonly state: {
-      readonly nodes: import('../../core').ReadNodesHelper;
-      readonly selection: any;
-    };
-    readonly store: import('../../core').StateStore<TState>;
-    readonly viewStore: any;
-  }) => Record<string, unknown>;
-  readonly serializers?: Record<string, PluginCodecSpec>;
   readonly shortcuts?: Record<
     string,
     | ((ctx: {
@@ -677,21 +439,6 @@ export interface ReactPluginConfigOptions<
     readonly wrapNodeChildren?: RenderNodeWrapper;
     readonly [key: string]: unknown;
   };
-  readonly state?: Record<string, unknown>;
-  readonly transformProps?: (ctx: {
-    readonly editor: Editor;
-    readonly element: any;
-    readonly nodeValue?: any;
-    readonly path: Path;
-    readonly props: Record<string, unknown>;
-    readonly [key: string]: unknown;
-  }) => Record<string, unknown>;
-  readonly update?: (ctx: {
-    readonly editor: Editor;
-    readonly schema: { readonly type: string };
-    readonly tx: import('../../core').Transaction;
-  }) => Record<string, unknown>;
-  readonly validate?: (value: any) => boolean;
   readonly [key: string]: unknown;
 }
 
@@ -792,20 +539,9 @@ export function definePlugin<
   >
 >;
 export function definePlugin(specOrKey: any, maybeSpec?: any): any {
-  const normalized =
-    typeof specOrKey === 'string'
-      ? { ...maybeSpec, key: specOrKey }
-      : specOrKey &&
-          typeof specOrKey === 'object' &&
-          !('key' in specOrKey) &&
-          typeof specOrKey.name === 'string'
-        ? (() => {
-            const { name, ...rest } = specOrKey as Record<string, unknown>;
-            return { ...rest, key: name };
-          })()
-        : specOrKey;
-  const base = defineCorePlugin(normalized);
-  return toReactPlugin(base);
+  return toReactPlugin(
+    defineCorePlugin(normalizePluginSpecInput(specOrKey, maybeSpec) as any)
+  );
 }
 
 export type ReactPluginExtendInput<THandle extends AnyPluginHandle> =

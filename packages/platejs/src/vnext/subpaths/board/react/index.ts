@@ -45,6 +45,12 @@ import {
   useEditor,
   useEditorSelector,
 } from '../../react';
+import {
+  encodeMinimalRgbaPng,
+  parseColorRgb,
+  type RasterLine,
+  type RasterRect,
+} from './rasterizer';
 
 export const BoardPlugin = toReactPlugin(BaseBoardPlugin);
 export const BoardArrowPlugin = toReactPlugin(BaseBoardArrowPlugin);
@@ -260,11 +266,13 @@ function findBoardElementPath(
 function findFramePathInNodes(
   nodes: readonly unknown[],
   shapeId: string,
-  prefix: Path
+  prefix: Path,
+  skipNestedBoards = false
 ): Path | null {
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
     if (!isElementNode(node)) continue;
+    if (skipNestedBoards && node.type === 'board') continue;
     const path = [...prefix, i];
     const rec = node as Record<string, unknown>;
     if (
@@ -273,7 +281,12 @@ function findFramePathInNodes(
     ) {
       return path;
     }
-    const nested = findFramePathInNodes(node.children, shapeId, path);
+    const nested = findFramePathInNodes(
+      node.children,
+      shapeId,
+      path,
+      skipNestedBoards || node.type === 'board'
+    );
     if (nested) return nested;
   }
   return null;
@@ -286,17 +299,49 @@ function removeBoardFrameById(
 ): void {
   if (editor.read.view.isReadOnly() || editor.read.readOnly?.()) return;
   let path: Path | null = null;
+  let root: string | undefined;
   if (boardElement) {
     const boardPath = findBoardElementPath(
       editor.read.children(),
       boardElement
     );
-    if (!boardPath) return;
-    const boardNode = editor.read.node(boardPath);
-    if (!boardNode || !isElementNode(boardNode)) return;
-    path = findFramePathInNodes(boardNode.children, id, boardPath);
+    if (boardPath) {
+      const boardNode = editor.read.node(boardPath);
+      if (boardNode && isElementNode(boardNode)) {
+        path = findFramePathInNodes(boardNode.children, id, boardPath, true);
+      }
+    }
+    if (!path) {
+      const boardId =
+        typeof boardElement.id === 'string' && boardElement.id
+          ? boardElement.id
+          : null;
+      if (boardId) {
+        const { roots } = editor.read.value();
+        const boardRoot =
+          roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
+        if (Array.isArray(boardRoot)) {
+          path = findFramePathInNodes(boardRoot, id, [], true);
+          if (path) root = boardId;
+        }
+      }
+    }
   } else {
     path = findFramePathInNodes(editor.read.children(), id, []);
+    if (!path) {
+      const { roots } = editor.read.value();
+      if (roots) {
+        for (const [rk, rv] of Object.entries(roots)) {
+          if (!Array.isArray(rv)) continue;
+          const found = findFramePathInNodes(rv, id, [], true);
+          if (found) {
+            path = found;
+            root = rk;
+            break;
+          }
+        }
+      }
+    }
   }
   if (!path || path.length === 0) return;
   const parentPath = path.slice(0, -1);
@@ -304,7 +349,7 @@ function removeBoardFrameById(
   if (index === undefined) return;
   editor.tx(
     (tx) => {
-      tx.removeNodes(parentPath, index, 1);
+      tx.removeNodes(parentPath, index, 1, root);
     },
     { merge: false, origin: 'board:remove-frame' }
   );
@@ -397,516 +442,6 @@ function sanitizeBoardImageUrl(raw: unknown): string | null {
   return null;
 }
 
-interface RasterRect {
-  readonly b: number;
-  readonly g: number;
-  readonly height: number;
-  readonly opacity: number;
-  readonly r: number;
-  readonly shape: 'diamond' | 'ellipse' | 'rectangle' | 'triangle';
-  readonly strokeB: number;
-  readonly strokeG: number;
-  readonly strokeR: number;
-  readonly width: number;
-  readonly x: number;
-  readonly y: number;
-}
-
-interface RasterLine {
-  readonly b: number;
-  readonly g: number;
-  readonly opacity: number;
-  readonly r: number;
-  readonly width: number;
-  readonly x0: number;
-  readonly x1: number;
-  readonly y0: number;
-  readonly y1: number;
-}
-
-const NAMED_COLORS: Readonly<
-  Record<string, readonly [number, number, number]>
-> = {
-  amber: [254, 243, 199],
-  black: [24, 24, 27],
-  blue: [219, 234, 254],
-  gray: [228, 228, 231],
-  green: [220, 252, 231],
-  orange: [255, 237, 213],
-  pink: [252, 231, 243],
-  purple: [243, 232, 255],
-  red: [254, 226, 226],
-  white: [255, 255, 255],
-  yellow: [254, 249, 195],
-};
-
-function parseColorRgb(
-  color: string | undefined
-): readonly [number, number, number] {
-  if (!color) return [254, 249, 195];
-  const normalized = color.trim().toLowerCase();
-  if (Object.hasOwn(NAMED_COLORS, normalized)) {
-    return NAMED_COLORS[normalized];
-  }
-  const hex = normalized.startsWith('#') ? normalized.slice(1) : '';
-  if (hex.length === 3 && /^[0-9a-f]{3}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex[0] + hex[0], 16),
-      Number.parseInt(hex[1] + hex[1], 16),
-      Number.parseInt(hex[2] + hex[2], 16),
-    ];
-  }
-  if (hex.length === 6 && /^[0-9a-f]{6}$/u.test(hex)) {
-    return [
-      Number.parseInt(hex.slice(0, 2), 16),
-      Number.parseInt(hex.slice(2, 4), 16),
-      Number.parseInt(hex.slice(4, 6), 16),
-    ];
-  }
-  return [226, 232, 240];
-}
-
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) {
-      c = (c & 1) !== 0 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xff_ff_ff_ff;
-  for (const byte of bytes) {
-    c = CRC32_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xff_ff_ff_ff) >>> 0;
-}
-
-function makePngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  const crc = crc32(out.subarray(4, 8 + data.length));
-  view.setUint32(8 + data.length, crc, false);
-  return out;
-}
-
-function encodeUncompressedZlib(raw: Uint8Array): Uint8Array {
-  const maxBlock = 65_535;
-  const blockCount = Math.max(1, Math.ceil(raw.length / maxBlock));
-  const out = new Uint8Array(2 + raw.length + blockCount * 5 + 4);
-  out[0] = 0x78;
-  out[1] = 0x01;
-  let offset = 2;
-  let s1 = 1;
-  let s2 = 0;
-
-  for (
-    let pos = 0;
-    pos < raw.length || (pos === 0 && raw.length === 0);
-    pos += maxBlock
-  ) {
-    const len = Math.min(maxBlock, raw.length - pos);
-    const isLast = pos + len >= raw.length ? 1 : 0;
-    out[offset] = isLast;
-    offset += 1;
-    out[offset] = len & 0xff;
-    offset += 1;
-    out[offset] = (len >>> 8) & 0xff;
-    offset += 1;
-    const nlen = ~len & 0xff_ff;
-    out[offset] = nlen & 0xff;
-    offset += 1;
-    out[offset] = (nlen >>> 8) & 0xff;
-    offset += 1;
-    for (let i = 0; i < len; i += 1) {
-      const b = raw[pos + i];
-      out[offset] = b;
-      offset += 1;
-      s1 = (s1 + b) % 65_521;
-      s2 = (s2 + s1) % 65_521;
-    }
-    if (raw.length === 0) break;
-  }
-
-  const adler = ((s2 << 16) | s1) >>> 0;
-  const view = new DataView(out.buffer);
-  view.setUint32(offset, adler, false);
-  return out;
-}
-
-function blendPixel(
-  raw: Uint8Array,
-  rowBytes: number,
-  w: number,
-  h: number,
-  x: number,
-  y: number,
-  r: number,
-  g: number,
-  b: number,
-  opacity: number
-): void {
-  if (x < 0 || x >= w || y < 0 || y >= h || opacity <= 0) return;
-  const p = y * rowBytes + 1 + x * 4;
-  if (opacity >= 1) {
-    raw[p] = r;
-    raw[p + 1] = g;
-    raw[p + 2] = b;
-    raw[p + 3] = 255;
-    return;
-  }
-  const inv = 1 - opacity;
-  raw[p] = Math.round(r * opacity + raw[p] * inv);
-  raw[p + 1] = Math.round(g * opacity + raw[p + 1] * inv);
-  raw[p + 2] = Math.round(b * opacity + raw[p + 2] * inv);
-  raw[p + 3] = 255;
-}
-
-function drawRasterLine(
-  raw: Uint8Array,
-  rowBytes: number,
-  w: number,
-  h: number,
-  startX: number,
-  startY: number,
-  endX: number,
-  endY: number,
-  r: number,
-  g: number,
-  b: number,
-  opacity: number,
-  strokeWidth: number
-): void {
-  let x0 = Math.round(startX);
-  let y0 = Math.round(startY);
-  const x1 = Math.round(endX);
-  const y1 = Math.round(endY);
-  const dx = Math.abs(x1 - x0);
-  const dy = Math.abs(y1 - y0);
-  const sx = x0 < x1 ? 1 : -1;
-  const sy = y0 < y1 ? 1 : -1;
-  const radius = Math.max(0, Math.floor((strokeWidth - 1) / 2));
-  let err = dx - dy;
-
-  while (true) {
-    for (let oy = -radius; oy <= radius; oy += 1) {
-      for (let ox = -radius; ox <= radius; ox += 1) {
-        blendPixel(raw, rowBytes, w, h, x0 + ox, y0 + oy, r, g, b, opacity);
-      }
-    }
-    if (x0 === x1 && y0 === y1) break;
-    const e2 = err * 2;
-    if (e2 > -dy) {
-      err -= dy;
-      x0 += sx;
-    }
-    if (e2 < dx) {
-      err += dx;
-      y0 += sy;
-    }
-  }
-}
-
-function encodeMinimalRgbaPng(
-  width: number,
-  height: number,
-  rects: readonly RasterRect[],
-  lines: readonly RasterLine[],
-  offsetX: number,
-  offsetY: number,
-  scale: number
-): Uint8Array {
-  const w = Math.max(1, Math.round(width));
-  const h = Math.max(1, Math.round(height));
-  const rowBytes = 1 + w * 4;
-  const raw = new Uint8Array(rowBytes * h);
-
-  // White opaque background
-  for (let y = 0; y < h; y += 1) {
-    const rowStart = y * rowBytes;
-    raw[rowStart] = 0;
-    for (let x = 0; x < w; x += 1) {
-      const p = rowStart + 1 + x * 4;
-      raw[p] = 255;
-      raw[p + 1] = 255;
-      raw[p + 2] = 255;
-      raw[p + 3] = 255;
-    }
-  }
-
-  for (const rect of rects) {
-    const x0 = Math.max(0, Math.floor((rect.x - offsetX) * scale));
-    const y0 = Math.max(0, Math.floor((rect.y - offsetY) * scale));
-    const x1 = Math.min(w, Math.ceil((rect.x + rect.width - offsetX) * scale));
-    const y1 = Math.min(h, Math.ceil((rect.y + rect.height - offsetY) * scale));
-    const rw = x1 - x0;
-    const rh = y1 - y0;
-    if (rw <= 0 || rh <= 0) continue;
-
-    if (rect.shape === 'ellipse') {
-      const cx = x0 + rw / 2;
-      const cy = y0 + rh / 2;
-      const rx = Math.max(0.5, rw / 2);
-      const ry = Math.max(0.5, rh / 2);
-      const innerRx = Math.max(0.5, rx - 1.5);
-      const innerRy = Math.max(0.5, ry - 1.5);
-      for (let y = y0; y < y1; y += 1) {
-        for (let x = x0; x < x1; x += 1) {
-          const dx = x + 0.5 - cx;
-          const dy = y + 0.5 - cy;
-          const norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
-          if (norm > 1) continue;
-          const innerNorm =
-            (dx * dx) / (innerRx * innerRx) + (dy * dy) / (innerRy * innerRy);
-          const isBorder = innerNorm > 1;
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            isBorder ? rect.strokeR : rect.r,
-            isBorder ? rect.strokeG : rect.g,
-            isBorder ? rect.strokeB : rect.b,
-            rect.opacity
-          );
-        }
-      }
-    } else if (rect.shape === 'diamond') {
-      const cx = x0 + rw / 2;
-      const cy = y0 + rh / 2;
-      const rx = Math.max(0.5, rw / 2);
-      const ry = Math.max(0.5, rh / 2);
-      for (let y = y0; y < y1; y += 1) {
-        for (let x = x0; x < x1; x += 1) {
-          const dist =
-            Math.abs(x + 0.5 - cx) / rx + Math.abs(y + 0.5 - cy) / ry;
-          if (dist > 1) continue;
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            rect.r,
-            rect.g,
-            rect.b,
-            rect.opacity
-          );
-        }
-      }
-      const topX = cx;
-      const topY = y0;
-      const rightX = x1 - 1;
-      const rightY = cy;
-      const bottomX = cx;
-      const bottomY = y1 - 1;
-      const leftX = x0;
-      const leftY = cy;
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        topX,
-        topY,
-        rightX,
-        rightY,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        rightX,
-        rightY,
-        bottomX,
-        bottomY,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        bottomX,
-        bottomY,
-        leftX,
-        leftY,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        leftX,
-        leftY,
-        topX,
-        topY,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-    } else if (rect.shape === 'triangle') {
-      const cx = x0 + rw / 2;
-      for (let y = y0; y < y1; y += 1) {
-        const t = rh > 1 ? (y - y0) / (rh - 1) : 1;
-        const halfSpan = (rw / 2) * t;
-        const minTx = Math.max(x0, Math.floor(cx - halfSpan));
-        const maxTx = Math.min(x1 - 1, Math.ceil(cx + halfSpan));
-        for (let x = minTx; x <= maxTx; x += 1) {
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            rect.r,
-            rect.g,
-            rect.b,
-            rect.opacity
-          );
-        }
-      }
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        cx,
-        y0,
-        x1 - 1,
-        y1 - 1,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        x1 - 1,
-        y1 - 1,
-        x0,
-        y1 - 1,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-      drawRasterLine(
-        raw,
-        rowBytes,
-        w,
-        h,
-        x0,
-        y1 - 1,
-        cx,
-        y0,
-        rect.strokeR,
-        rect.strokeG,
-        rect.strokeB,
-        rect.opacity,
-        2
-      );
-    } else {
-      for (let y = y0; y < y1; y += 1) {
-        for (let x = x0; x < x1; x += 1) {
-          const isBorder = x === x0 || x === x1 - 1 || y === y0 || y === y1 - 1;
-          blendPixel(
-            raw,
-            rowBytes,
-            w,
-            h,
-            x,
-            y,
-            isBorder ? rect.strokeR : rect.r,
-            isBorder ? rect.strokeG : rect.g,
-            isBorder ? rect.strokeB : rect.b,
-            rect.opacity
-          );
-        }
-      }
-    }
-  }
-
-  for (const line of lines) {
-    drawRasterLine(
-      raw,
-      rowBytes,
-      w,
-      h,
-      (line.x0 - offsetX) * scale,
-      (line.y0 - offsetY) * scale,
-      (line.x1 - offsetX) * scale,
-      (line.y1 - offsetY) * scale,
-      line.r,
-      line.g,
-      line.b,
-      line.opacity,
-      Math.max(1, Math.round(line.width * scale))
-    );
-  }
-
-  const ihdr = new Uint8Array(13);
-  const ihdrView = new DataView(ihdr.buffer);
-  ihdrView.setUint32(0, w, false);
-  ihdrView.setUint32(4, h, false);
-  ihdr[8] = 8;
-  ihdr[9] = 6;
-  ihdr[10] = 0;
-  ihdr[11] = 0;
-  ihdr[12] = 0;
-
-  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  const ihdrChunk = makePngChunk('IHDR', ihdr);
-  const idatChunk = makePngChunk('IDAT', encodeUncompressedZlib(raw));
-  const iendChunk = makePngChunk('IEND', new Uint8Array(0));
-
-  const out = new Uint8Array(
-    sig.length + ihdrChunk.length + idatChunk.length + iendChunk.length
-  );
-  let cursor = 0;
-  out.set(sig, cursor);
-  cursor += sig.length;
-  out.set(ihdrChunk, cursor);
-  cursor += ihdrChunk.length;
-  out.set(idatChunk, cursor);
-  cursor += idatChunk.length;
-  out.set(iendChunk, cursor);
-  return out;
-}
-
 function readPlaceCoords(raw: unknown): {
   readonly x: number;
   readonly y: number;
@@ -967,18 +502,20 @@ function collectBoardNodes(
 ): ElementNode[] {
   const out: ElementNode[] = [];
   const seen = new Set<unknown>();
-  const addShape = (node: unknown) => {
+  const addShape = (node: unknown, descendBoards = false) => {
     if (!isElementNode(node) || seen.has(node)) return;
     seen.add(node);
-    if (
+    if (node.type === 'board') {
+      if (!descendBoards) return;
+    } else if (
       typeof node.type === 'string' &&
-      (node.type.startsWith('board') || node.type.startsWith('board_')) &&
-      node.type !== 'board'
+      (node.type.startsWith('board') || node.type.startsWith('board_'))
     ) {
       out.push(node);
     }
     if (Array.isArray(node.children)) {
-      for (const child of node.children) addShape(child);
+      const nextDescend = descendBoards && node.type !== 'board';
+      for (const child of node.children) addShape(child, nextDescend);
     }
   };
 
@@ -987,7 +524,7 @@ function collectBoardNodes(
     for (const key of ['children', 'nodes', 'shapes'] as const) {
       const list = rec[key];
       if (Array.isArray(list)) {
-        for (const child of list) addShape(child);
+        for (const child of list) addShape(child, false);
       }
     }
     const boardId =
@@ -999,12 +536,12 @@ function collectBoardNodes(
       const boardRoot =
         roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
       if (Array.isArray(boardRoot)) {
-        for (const n of boardRoot as readonly Descendant[]) addShape(n);
+        for (const n of boardRoot as readonly Descendant[]) addShape(n, false);
       }
     }
     return out;
   }
-  for (const n of editor.read.children()) addShape(n);
+  for (const n of editor.read.children()) addShape(n, true);
   return out;
 }
 
@@ -1290,6 +827,7 @@ async function exportBoardPicture(
           const px = x + rawPx * width;
           const py = y + rawPy * height;
           if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+          includeBounds(px, py, 0, 0);
           cmds.push(`${cmds.length === 0 ? 'M' : 'L'} ${px} ${py}`);
           if (prevX !== null && prevY !== null) {
             rasterLines.push({
@@ -1407,20 +945,20 @@ async function exportBoardPicture(
     Number.isFinite(minY) &&
     Number.isFinite(maxX) &&
     Number.isFinite(maxY);
-  const rawViewX = hasShapes ? Math.floor(minX - padding) : 0;
-  const rawViewY = hasShapes ? Math.floor(minY - padding) : 0;
-  const viewX = Number.isFinite(rawViewX) ? rawViewX : 0;
-  const viewY = Number.isFinite(rawViewY) ? rawViewY : 0;
   const spanW = hasShapes ? maxX - minX + padding * 2 : safeFallbackW;
   const spanH = hasShapes ? maxY - minY + padding * 2 : safeFallbackH;
-  const rawW =
-    Number.isFinite(spanW) && spanW > 0
-      ? Math.max(1, Math.ceil(spanW))
-      : Math.max(1, Math.round(safeFallbackW));
-  const rawH =
-    Number.isFinite(spanH) && spanH > 0
-      ? Math.max(1, Math.ceil(spanH))
-      : Math.max(1, Math.round(safeFallbackH));
+  const validSpanW = Number.isFinite(spanW) && spanW > 0;
+  const validSpanH = Number.isFinite(spanH) && spanH > 0;
+  const rawViewX = hasShapes && validSpanW ? Math.floor(minX - padding) : 0;
+  const rawViewY = hasShapes && validSpanH ? Math.floor(minY - padding) : 0;
+  const viewX = Number.isFinite(rawViewX) ? rawViewX : 0;
+  const viewY = Number.isFinite(rawViewY) ? rawViewY : 0;
+  const rawW = validSpanW
+    ? Math.max(1, Math.ceil(spanW))
+    : Math.max(1, Math.round(safeFallbackW));
+  const rawH = validSpanH
+    ? Math.max(1, Math.ceil(spanH))
+    : Math.max(1, Math.round(safeFallbackH));
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${rawW}" height="${rawH}" viewBox="${viewX} ${viewY} ${rawW} ${rawH}"><rect x="${viewX}" y="${viewY}" width="${rawW}" height="${rawH}" fill="#ffffff" />${svgParts.join('')}</svg>`;
 

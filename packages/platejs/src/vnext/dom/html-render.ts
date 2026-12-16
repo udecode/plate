@@ -56,7 +56,8 @@ export function renderNodeHtml(
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
-  kit?: CompiledKit
+  kit?: CompiledKit,
+  readOnly?: boolean
 ): string {
   const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
@@ -68,6 +69,7 @@ export function renderNodeHtml(
       isWidgetElement:
         widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
       kit,
+      readOnly,
       renderWidgetStatic: widgetHooks?.renderWidgetStatic,
       resolveKey,
       sanitizeCustomHtml: sanitizeHtmlFragment,
@@ -86,7 +88,8 @@ export function renderNodesBatchHtml(
   widgetHooks?: WidgetHoleHooks,
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
-  kit?: CompiledKit
+  kit?: CompiledKit,
+  readOnly?: boolean
 ): string {
   const widgetTypes = widgetHooks?.widgetTypes?.();
   const renderOpts = {
@@ -95,6 +98,7 @@ export function renderNodesBatchHtml(
     isWidgetElement:
       widgetTypes !== undefined ? undefined : widgetHooks?.isWidgetElement,
     kit,
+    readOnly,
     renderWidgetStatic: widgetHooks?.renderWidgetStatic,
     resolveKey,
     sanitizeCustomHtml: sanitizeHtmlFragment,
@@ -164,7 +168,8 @@ export function createBlockElementFromHtml(
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
   kit?: CompiledKit,
-  path?: Path
+  path?: Path,
+  readOnly?: boolean
 ): EditorDomElement {
   const html = renderNodeHtml(
     node,
@@ -173,7 +178,8 @@ export function createBlockElementFromHtml(
     widgetHooks,
     resolveKey,
     schema,
-    kit
+    kit,
+    readOnly
   );
   const parsed = parseHtmlElements(doc, html);
   const el = (parsed[0] ?? doc.createElement('p')) as EditorDomElement;

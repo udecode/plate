@@ -650,11 +650,13 @@ export const businessLensTests: SuiteCases = [
             await Promise.resolve();
             return { allow: true, entryMeta: { auditedBy: ctx.principal } };
           },
-          lens: () =>
-            defineLens({
-              blocks: () => true,
-              name: 'scoped',
-            }),
+          lens: (grant) =>
+            grant?.access === 'edit'
+              ? null
+              : defineLens({
+                  blocks: () => true,
+                  name: 'scoped',
+                }),
           maxLogSize: 2,
           room: 'room-A',
         }
@@ -703,13 +705,11 @@ export const businessLensTests: SuiteCases = [
       assert(
         asyncRoom.admit(baseEnv, {
           grant: { access: 'edit', actor: 'alice', room: 'room-A' },
-          lens: null,
         }).reason === 'async-admit-requires-admitAsync',
         'Sync admit did not detect Promise-returning admit hook'
       );
       const asyncOk = await asyncRoom.admitAsync(baseEnv, {
         grant: { access: 'edit', actor: 'alice', room: 'room-A' },
-        lens: null,
       });
       assert(
         asyncOk.accepted && asyncOk.committed?.entryMeta?.auditedBy === 'alice',

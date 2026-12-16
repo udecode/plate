@@ -2,6 +2,7 @@ export * from './anchors';
 export * from './chunk-list';
 export * from './clone';
 export * from './editor';
+export * from './editor-view';
 export * from './html';
 export * from './html-parse';
 export * from './plugins';

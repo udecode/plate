@@ -5,10 +5,10 @@ import {
   type Commit,
   definePlugin,
   type Editor,
+  getCapabilityInstance,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
-  type InternalSession,
   invertSteps,
   pathEquals,
   sameValue,
@@ -677,7 +677,8 @@ export function createSyncCapability(
             (draft.meta.origin === 'sync:remote' &&
               activeRemoteApply !== null) ||
             draft.meta.origin === 'authored:remap' ||
-            draft.meta.origin === 'read:invalidate'
+            draft.meta.origin === 'read:invalidate' ||
+            draft.meta.origin === 'sync:reconcile'
           ) {
             return;
           }
@@ -705,9 +706,10 @@ export function createSyncCapability(
 export const SyncPlugin = definePlugin({
   api: ({ editor }) => {
     const getCtrl = (): SyncControllerApi | undefined =>
-      (editor.getSession() as InternalSession).capabilityInstances.get(
+      getCapabilityInstance<SyncState, SyncControllerApi>(
+        editor,
         SYNC_CAPABILITY_ID
-      )?.api as SyncControllerApi | undefined;
+      )?.api;
     return {
       acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
         getCtrl()?.acknowledgeServerEnvelope(envelope);

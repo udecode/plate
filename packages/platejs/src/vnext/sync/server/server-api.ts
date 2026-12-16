@@ -3,13 +3,11 @@ import {
   type DocumentValue,
   type Editor,
   type EditorLensPort,
-  isSafeObjectKey,
-  sameValue,
-  type Step,
 } from '../../core';
 import type { SyncTransport } from '../compat-contracts';
+import { buildDocumentDiffSteps } from '../local/blind-relay-core';
 import type { WireEnvelopeV4 } from '../wire';
-import { SyncServerRoom } from './index';
+import { isTrustedSyncRoomGrant, SyncServerRoom } from './room';
 import type {
   ServerAdmissionResult,
   SyncAccess,
@@ -232,6 +230,9 @@ export interface SyncServer<_TEditor = unknown> {
     envelope: WireEnvelopeV4,
     options?: SyncServerCallOptions
   ) => Promise<ServerAdmissionResult>;
+  readonly authorize?: (
+    request: SyncRequest
+  ) => Promise<SyncGrant | null> | SyncGrant | null;
   readonly broadcast: (
     match: SyncBroadcastMatch,
     envelope: WireEnvelopeV4
@@ -370,124 +371,22 @@ function isGrantScopeActive(
 
 function redactEnvelope(
   committed: WireEnvelopeV4,
-  includeEntryMeta = true
+  scrubMetadata: boolean
 ): WireEnvelopeV4 {
   return {
-    actorId: committed.actorId,
+    actorId: scrubMetadata ? 'redacted' : committed.actorId,
     baseRevision: committed.baseRevision,
-    clientSeq: committed.clientSeq,
-    ...(includeEntryMeta && committed.entryMeta
+    clientSeq: scrubMetadata ? 0 : committed.clientSeq,
+    ...(!scrubMetadata && committed.entryMeta
       ? { entryMeta: cloneValue(committed.entryMeta) }
       : {}),
     ...(committed.revision !== undefined
       ? { revision: committed.revision }
       : {}),
     steps: [],
-    timestamp: committed.timestamp,
+    timestamp: scrubMetadata ? 0 : committed.timestamp,
     version: 4,
   };
-}
-
-function buildProjectedSteps(
-  before: DocumentValue,
-  after: DocumentValue
-): Step[] {
-  if (sameValue(before, after)) return [];
-  const steps: Step[] = [];
-
-  if (!sameValue(before.children, after.children)) {
-    steps.push({
-      index: 0,
-      insert: cloneValue(after.children),
-      kind: 'spliceChildren',
-      path: [],
-      removed: cloneValue(before.children),
-    });
-  }
-
-  const prevRoots = before.roots ?? {};
-  const nextRoots = after.roots ?? {};
-  const rootKeys = new Set([
-    ...Object.keys(prevRoots),
-    ...Object.keys(nextRoots),
-  ]);
-  for (const rKey of rootKeys) {
-    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
-    const prevNodes = Object.hasOwn(prevRoots, rKey)
-      ? prevRoots[rKey]
-      : undefined;
-    const nextNodes = Object.hasOwn(nextRoots, rKey)
-      ? nextRoots[rKey]
-      : undefined;
-    if (prevNodes && !nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        op: 'delete',
-        prev: cloneValue(prevNodes),
-        root: rKey,
-      });
-    } else if (!prevNodes && nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        next: cloneValue(nextNodes),
-        op: 'create',
-        root: rKey,
-      });
-    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
-      steps.push({
-        index: 0,
-        insert: cloneValue(nextNodes),
-        kind: 'spliceChildren',
-        path: [],
-        removed: cloneValue(prevNodes),
-        root: rKey,
-      });
-    }
-  }
-
-  const prevRecords = before.records ?? {};
-  const nextRecords = after.records ?? {};
-  const collections = new Set([
-    ...Object.keys(prevRecords),
-    ...Object.keys(nextRecords),
-  ]);
-  for (const col of collections) {
-    if (!isSafeObjectKey(col)) continue;
-    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
-    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
-    const ids = new Set([
-      ...Object.keys(prevCol ?? {}),
-      ...Object.keys(nextCol ?? {}),
-    ]);
-    for (const id of ids) {
-      if (!isSafeObjectKey(id)) continue;
-      const prevVal =
-        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
-      const nextVal =
-        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
-      if (!sameValue(prevVal, nextVal)) {
-        steps.push({
-          collection: col,
-          id,
-          kind: 'recordOp',
-          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
-          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
-        });
-      }
-    }
-  }
-
-  const prevMeta = before.meta ?? {};
-  const nextMeta = after.meta ?? {};
-  if (!sameValue(prevMeta, nextMeta)) {
-    steps.push({
-      kind: 'setMeta',
-      next: cloneValue(nextMeta),
-      prev: cloneValue(prevMeta),
-    });
-  }
-
-  return steps;
 }
 
 function safeCloseConn(conn: { readonly close: () => void }): void {
@@ -502,8 +401,9 @@ async function digestDocumentValue(doc: DocumentValue): Promise<string> {
   const serialized = JSON.stringify(doc);
   const subtle = globalThis.crypto?.subtle;
   if (subtle && typeof TextEncoder === 'function') {
-    const bytes = new TextEncoder().encode(serialized);
-    const hash = new Uint8Array(await subtle.digest('SHA-256', bytes));
+    const hash = new Uint8Array(
+      await subtle.digest('SHA-256', new TextEncoder().encode(serialized))
+    );
     let hex = '';
     for (let i = 0; i < hash.byteLength; i += 1) {
       hex += hash[i].toString(16).padStart(2, '0');
@@ -518,10 +418,37 @@ async function digestDocumentValue(doc: DocumentValue): Promise<string> {
   return (h >>> 0).toString(16).padStart(8, '0');
 }
 
+function unifyLensResolver(
+  lens: SyncServerOptions['lens'],
+  projectRead: SyncServerOptions['projectRead']
+): SyncServerRoomOptions['lens'] {
+  if (!lens && !projectRead) return undefined;
+  return (grant, ctx) => {
+    const baseLens = lens?.(grant, ctx) ?? null;
+    if (!projectRead) return baseLens;
+    if (!baseLens) {
+      return {
+        checkWrite: () => ({ allow: true }),
+        name: 'project-read',
+        projectValue: (val) => projectRead(val, grant),
+        readOnly: false,
+      };
+    }
+    return {
+      ...baseLens,
+      projectValue: (val) => projectRead(baseLens.projectValue(val), grant),
+    };
+  };
+}
+
 export function createSyncServer<TEditor = unknown>(
   options: SyncServerOptions = {}
 ): SyncServer<TEditor> {
   const defaultRoom = options.documentId ?? options.room ?? 'default';
+  const effectiveLensResolver = unifyLensResolver(
+    options.lens,
+    options.projectRead
+  );
   const roomOptions: SyncServerRoomOptions = {
     ...options,
     ...(options.admit
@@ -529,17 +456,35 @@ export function createSyncServer<TEditor = unknown>(
       : options.onAdmit
         ? { admit: options.onAdmit }
         : {}),
+    ...(effectiveLensResolver ? { lens: effectiveLensResolver } : {}),
   };
   const rooms = new Map<string, SyncServerRoom>();
   const roomEpochNums = new Map<string, number>();
+  const roomEpochOverrides = new Map<string, string>();
   const loadedRooms = new Set<string>();
   const roomQueues = new Map<string, Promise<unknown>>();
   const connections = new Map<string, Set<RegisteredPeer>>();
 
   const getRoomEpoch = (roomName: string): string => {
+    const override = roomEpochOverrides.get(roomName);
+    if (override) return override;
     const num = roomEpochNums.get(roomName) ?? 1;
     if (!roomEpochNums.has(roomName)) roomEpochNums.set(roomName, num);
     return `epoch-${num}`;
+  };
+
+  const syncHydratedEpoch = (roomName: string, epoch?: string): string => {
+    if (typeof epoch === 'string' && epoch.length > 0) {
+      const m = /^epoch-(\d+)$/.exec(epoch);
+      if (m) {
+        roomEpochNums.set(roomName, Number.parseInt(m[1], 10));
+        roomEpochOverrides.delete(roomName);
+      } else {
+        roomEpochOverrides.set(roomName, epoch);
+      }
+      return epoch;
+    }
+    return getRoomEpoch(roomName);
   };
 
   const resolveRoomName = (roomName?: string): string =>
@@ -562,9 +507,7 @@ export function createSyncServer<TEditor = unknown>(
   };
 
   const createInitialDocument = (): DocumentValue => {
-    if (options.initialValue) {
-      return cloneValue(options.initialValue);
-    }
+    if (options.initialValue) return cloneValue(options.initialValue);
     if (options.editor) {
       try {
         return cloneValue(options.editor().read.value());
@@ -636,18 +579,17 @@ export function createSyncServer<TEditor = unknown>(
     }
   };
 
-  const ensureRoomLoaded = async (
+  const hydrateRoomIfPresent = async (
     roomName: string
-  ): Promise<SyncServerRoom> => {
-    if (loadedRooms.has(roomName)) {
-      return getRoom(roomName);
-    }
+  ): Promise<SyncServerRoom | null> => {
+    if (loadedRooms.has(roomName)) return rooms.get(roomName) ?? null;
     if (options.storage) {
       const stored = await loadStoredRoom(roomName);
       if (stored) {
+        const epoch = syncHydratedEpoch(roomName, stored.epoch);
         const hydrated = new SyncServerRoom(stored.document, {
           ...roomOptions,
-          epoch: stored.epoch ?? getRoomEpoch(roomName),
+          epoch,
           initialLog: stored.log,
           initialRevision: stored.revision,
           room: roomName,
@@ -656,7 +598,17 @@ export function createSyncServer<TEditor = unknown>(
         loadedRooms.add(roomName);
         return hydrated;
       }
+      return null;
     }
+    loadedRooms.add(roomName);
+    return getRoom(roomName);
+  };
+
+  const ensureRoomLoaded = async (
+    roomName: string
+  ): Promise<SyncServerRoom> => {
+    const hydrated = await hydrateRoomIfPresent(roomName);
+    if (hydrated) return hydrated;
     loadedRooms.add(roomName);
     return getRoom(roomName);
   };
@@ -665,15 +617,13 @@ export function createSyncServer<TEditor = unknown>(
     peer: RegisteredPeer,
     roomName: string
   ): { readonly allowed: boolean; readonly lens: EditorLensPort | null } => {
-    if (options.lens) {
-      if (!peer.grant) {
-        return { allowed: false, lens: null };
-      }
+    if (effectiveLensResolver) {
+      if (!peer.grant) return { allowed: false, lens: null };
       try {
-        const serverLens = options.lens(peer.grant, { room: roomName });
-        if (serverLens) {
-          return { allowed: true, lens: serverLens };
-        }
+        return {
+          allowed: true,
+          lens: effectiveLensResolver(peer.grant, { room: roomName }),
+        };
       } catch {
         return { allowed: false, lens: null };
       }
@@ -694,19 +644,14 @@ export function createSyncServer<TEditor = unknown>(
     const resolved = resolvePeerLens(peer, roomName);
     if (!resolved.allowed) return null;
     const peerLens = resolved.lens;
-
-    if (!peerLens) {
-      return cloneValue(committed);
-    }
-    if (!beforeDoc || !afterDoc) {
-      return redactEnvelope(committed, false);
-    }
+    if (!peerLens) return cloneValue(committed);
+    if (!beforeDoc || !afterDoc) return redactEnvelope(committed, true);
     try {
       const projBefore = peerLens.projectValue(cloneValue(beforeDoc));
       const projAfter = peerLens.projectValue(cloneValue(afterDoc));
-      const projectedSteps = buildProjectedSteps(projBefore, projAfter);
+      const projectedSteps = buildDocumentDiffSteps(projBefore, projAfter);
       return {
-        ...redactEnvelope(committed, projectedSteps.length > 0),
+        ...redactEnvelope(committed, projectedSteps.length === 0),
         steps: projectedSteps,
       };
     } catch {
@@ -718,11 +663,43 @@ export function createSyncServer<TEditor = unknown>(
     callOpts: SyncServerCallOptions | undefined
   ): SyncServerCallOptions | undefined => {
     if (!callOpts) return undefined;
-    if (options.lens && callOpts.lens === null) {
-      const { lens: _dropped, ...rest } = callOpts;
+    const { now: _droppedNow, ...withoutNow } = callOpts;
+    if (effectiveLensResolver && withoutNow.lens !== undefined) {
+      const { lens: _droppedLens, ...rest } = withoutNow;
       return rest;
     }
-    return callOpts;
+    return withoutNow;
+  };
+
+  const resolveAuthorizedGrant = async (
+    roomName: string,
+    req: SyncRequest,
+    fallbackGrant?: SyncGrant
+  ): Promise<SyncGrant | null> => {
+    if (isTrustedSyncRoomGrant(fallbackGrant)) {
+      return isValidGrant(fallbackGrant) &&
+        isGrantScopeActive(fallbackGrant, roomName, Date.now())
+        ? fallbackGrant
+        : null;
+    }
+    if (options.authorize) {
+      try {
+        const resolved = await options.authorize(req);
+        return isValidGrant(resolved) &&
+          isGrantScopeActive(resolved, roomName, Date.now())
+          ? resolved
+          : null;
+      } catch {
+        return null;
+      }
+    }
+    if (fallbackGrant !== undefined) {
+      return isValidGrant(fallbackGrant) &&
+        isGrantScopeActive(fallbackGrant, roomName, Date.now())
+        ? fallbackGrant
+        : null;
+    }
+    return null;
   };
 
   const getSnapshotAsync = (
@@ -733,29 +710,21 @@ export function createSyncServer<TEditor = unknown>(
     const safeOpts = sanitizeCallOpts(callOpts);
     return enqueueRoom(resolvedRoom, async () => {
       const r = await ensureRoomLoaded(resolvedRoom);
-      if (options.authorize) {
-        const req: SyncRequest = {
-          room: resolvedRoom,
-          ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
-          ...(safeOpts?.token !== undefined ? { token: safeOpts.token } : {}),
-          ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
-        };
-        try {
-          const resolved = await options.authorize(req);
-          if (
-            !isValidGrant(resolved) ||
-            !isGrantScopeActive(resolved, resolvedRoom, Date.now())
-          ) {
-            return { revision: r.getRevision(), value: { children: [] } };
-          }
-          return r.getSnapshot({
-            ...safeOpts,
-            grant: resolved,
+      if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
+        const grant = await resolveAuthorizedGrant(
+          resolvedRoom,
+          {
             room: resolvedRoom,
-          });
-        } catch {
+            ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
+            ...(safeOpts?.token !== undefined ? { token: safeOpts.token } : {}),
+            ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
+          },
+          safeOpts?.grant
+        );
+        if (!grant) {
           return { revision: r.getRevision(), value: { children: [] } };
         }
+        return r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom });
       }
       return r.getSnapshot({ ...safeOpts, room: resolvedRoom });
     });
@@ -807,28 +776,24 @@ export function createSyncServer<TEditor = unknown>(
             filter.actor === undefined || peer.grant?.actor === filter.actor;
           const idMatch =
             filter.peerId === undefined || peer.conn.id === filter.peerId;
-          if (actorMatch && idMatch) {
-            closePeer(peerSet, peer);
-          }
+          if (actorMatch && idMatch) closePeer(peerSet, peer);
         }
       }
       return Promise.resolve(count);
     }
 
-    // Single-arg: match by peerId across all rooms first, else disconnect entire room.
+    // Prefer exact room match before falling back to peerId lookup.
+    if (connections.has(roomOrPeerId) || rooms.has(roomOrPeerId)) {
+      const roomPeers = connections.get(roomOrPeerId);
+      if (roomPeers) {
+        for (const peer of [...roomPeers]) closePeer(roomPeers, peer);
+      }
+      return Promise.resolve(count);
+    }
+
     for (const peerSet of connections.values()) {
       for (const peer of [...peerSet]) {
-        if (peer.conn.id === roomOrPeerId) {
-          closePeer(peerSet, peer);
-        }
-      }
-    }
-    if (count > 0) return Promise.resolve(count);
-
-    const roomPeers = connections.get(roomOrPeerId);
-    if (roomPeers) {
-      for (const peer of [...roomPeers]) {
-        closePeer(roomPeers, peer);
+        if (peer.conn.id === roomOrPeerId) closePeer(peerSet, peer);
       }
     }
     return Promise.resolve(count);
@@ -837,6 +802,7 @@ export function createSyncServer<TEditor = unknown>(
   const resetEpoch = (roomName?: string): Promise<void> => {
     const resolvedRoom = resolveRoomName(roomName);
     return enqueueRoom(resolvedRoom, async () => {
+      roomEpochOverrides.delete(resolvedRoom);
       roomEpochNums.set(
         resolvedRoom,
         (roomEpochNums.get(resolvedRoom) ?? 1) + 1
@@ -858,92 +824,46 @@ export function createSyncServer<TEditor = unknown>(
     const resolvedRoom = resolveRoomName(roomName);
     return enqueueRoom(resolvedRoom, async () => {
       let effectiveGrant = docOpts?.grant;
-      if (options.authorize) {
-        const req: SyncRequest = {
-          room: resolvedRoom,
-          ...(docOpts?.headers ? { headers: docOpts.headers } : {}),
-          ...(docOpts?.token !== undefined ? { token: docOpts.token } : {}),
-          ...(docOpts?.grant ? { grant: docOpts.grant } : {}),
-        };
-        try {
-          const resolved = await options.authorize(req);
-          if (
-            !isValidGrant(resolved) ||
-            !isGrantScopeActive(resolved, resolvedRoom, Date.now())
-          ) {
-            return null;
-          }
-          effectiveGrant = resolved;
-        } catch {
-          return null;
-        }
-      } else if (
-        effectiveGrant &&
-        !isGrantScopeActive(effectiveGrant, resolvedRoom, Date.now())
-      ) {
-        return null;
-      }
-
-      if (!rooms.has(resolvedRoom) && options.storage) {
-        const stored = await loadStoredRoom(resolvedRoom);
-        if (!stored) return null;
-        const hydrated = new SyncServerRoom(stored.document, {
-          ...roomOptions,
-          epoch: stored.epoch ?? getRoomEpoch(resolvedRoom),
-          initialLog: stored.log,
-          initialRevision: stored.revision,
-          room: resolvedRoom,
-        });
-        rooms.set(resolvedRoom, hydrated);
-        loadedRooms.add(resolvedRoom);
-      }
-      const r = await ensureRoomLoaded(resolvedRoom);
-      const epoch = getRoomEpoch(resolvedRoom);
-      if (docOpts?.raw === true) {
-        const persisted = r.getPersistedState();
-        const digest = await digestDocumentValue(persisted.value);
-        return {
-          digest,
-          document: persisted.value,
-          epoch,
-          revision: persisted.revision,
-          schema: 'vnext',
-          version: persisted.revision,
-        };
-      }
-
-      let projected = false;
-      let docValue: DocumentValue;
-      let revision: number;
-      if (effectiveGrant) {
-        const hasLens = Boolean(
-          options.lens?.(effectiveGrant, { room: resolvedRoom })
+      if (options.authorize || effectiveGrant !== undefined) {
+        const resolved = await resolveAuthorizedGrant(
+          resolvedRoom,
+          {
+            room: resolvedRoom,
+            ...(docOpts?.headers ? { headers: docOpts.headers } : {}),
+            ...(docOpts?.token !== undefined ? { token: docOpts.token } : {}),
+            ...(docOpts?.grant ? { grant: docOpts.grant } : {}),
+          },
+          effectiveGrant
         );
-        const snap = r.getSnapshot({
-          grant: effectiveGrant,
-          room: resolvedRoom,
-        });
-        ({ revision, value: docValue } = snap);
-        if (hasLens) {
-          projected = true;
-        } else if (options.projectRead) {
-          docValue = options.projectRead(cloneValue(docValue), effectiveGrant);
-          projected = true;
-        }
-      } else {
-        const snap = r.getSnapshot({ room: resolvedRoom });
-        ({ revision, value: docValue } = snap);
+        if (!resolved) return null;
+        effectiveGrant = resolved;
       }
 
-      const digest = await digestDocumentValue(docValue);
+      const r =
+        !rooms.has(resolvedRoom) && options.storage
+          ? await hydrateRoomIfPresent(resolvedRoom)
+          : await ensureRoomLoaded(resolvedRoom);
+      if (!r) return null;
+
+      const epoch = getRoomEpoch(resolvedRoom);
+      const hasProjection = Boolean(
+        effectiveLensResolver &&
+        effectiveGrant &&
+        effectiveLensResolver(effectiveGrant, { room: resolvedRoom })
+      );
+      const snap = r.getSnapshot({
+        ...(effectiveGrant ? { grant: effectiveGrant } : {}),
+        room: resolvedRoom,
+      });
+      const digest = await digestDocumentValue(snap.value);
       return {
         digest,
-        document: docValue,
+        document: snap.value,
         epoch,
-        ...(projected ? { projected: true as const } : {}),
-        revision,
+        ...(hasProjection ? { projected: true as const } : {}),
+        revision: snap.revision,
         schema: 'vnext',
-        version: revision,
+        version: snap.revision,
       };
     });
   };
@@ -953,7 +873,12 @@ export function createSyncServer<TEditor = unknown>(
     filter: SyncDisconnectFilter,
     grant: SyncGrant
   ): Promise<number> => {
+    const hasActor =
+      typeof filter?.actor === 'string' && filter.actor.length > 0;
+    const hasPeer =
+      typeof filter?.peerId === 'string' && filter.peerId.length > 0;
     if (
+      (!hasActor && !hasPeer) ||
       !isValidGrant(grant) ||
       !isGrantScopeActive(grant, roomName, Date.now())
     ) {
@@ -964,11 +889,10 @@ export function createSyncServer<TEditor = unknown>(
     let updated = 0;
     for (const peer of peerSet) {
       if (peer.closed || !peer.authorized) continue;
-      const actorMatch =
-        filter.actor === undefined || peer.grant?.actor === filter.actor;
-      const idMatch =
-        filter.peerId === undefined || peer.conn.id === filter.peerId;
-      if (actorMatch && idMatch) {
+      if (
+        (!hasActor || peer.grant?.actor === filter.actor) &&
+        (!hasPeer || peer.conn.id === filter.peerId)
+      ) {
         peer.grant = grant;
         updated += 1;
       }
@@ -985,20 +909,25 @@ export function createSyncServer<TEditor = unknown>(
         const currentEpoch = safeOpts?.epoch ?? getRoomEpoch(resolvedRoom);
         const source = safeOpts?.source ?? 'peer';
 
-        if (
-          safeOpts?.actorId !== undefined &&
-          safeOpts.actorId !== envelope.actorId
-        ) {
+        const emitRefused = (reason: string, actor: string, code?: string) => {
           void options.onRefused?.({
-            actor: safeOpts.actorId,
+            actor,
+            ...(code ? { code } : {}),
             epoch: currentEpoch,
             kind: 'submit',
-            principal: safeOpts.actorId,
-            reason: 'actor-mismatch',
+            principal: actor,
+            reason,
             room: resolvedRoom,
             seq: envelope.clientSeq,
             writer: envelope.actorId,
           });
+        };
+
+        if (
+          safeOpts?.actorId !== undefined &&
+          safeOpts.actorId !== envelope.actorId
+        ) {
+          emitRefused('actor-mismatch', safeOpts.actorId);
           return {
             accepted: false,
             reason: 'actor-mismatch',
@@ -1012,49 +941,23 @@ export function createSyncServer<TEditor = unknown>(
           room: resolvedRoom,
           source,
         };
-        if (options.authorize) {
-          const req: SyncRequest = {
-            actorId: envelope.actorId,
-            envelope,
-            room: resolvedRoom,
-            ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
-            ...(safeOpts?.token !== undefined ? { token: safeOpts.token } : {}),
-            ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
-          };
-          let resolved: SyncGrant | null;
-          try {
-            resolved = await options.authorize(req);
-          } catch {
-            void options.onRefused?.({
-              actor: envelope.actorId,
-              epoch: currentEpoch,
-              kind: 'submit',
-              principal: envelope.actorId,
-              reason: 'unauthorized',
+        if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
+          const resolved = await resolveAuthorizedGrant(
+            resolvedRoom,
+            {
+              actorId: envelope.actorId,
+              envelope,
               room: resolvedRoom,
-              seq: envelope.clientSeq,
-              writer: envelope.actorId,
-            });
-            return {
-              accepted: false,
-              reason: 'unauthorized',
-              revision: r.getRevision(),
-            };
-          }
-          if (
-            !isValidGrant(resolved) ||
-            !isGrantScopeActive(resolved, resolvedRoom, Date.now())
-          ) {
-            void options.onRefused?.({
-              actor: envelope.actorId,
-              epoch: currentEpoch,
-              kind: 'submit',
-              principal: envelope.actorId,
-              reason: 'unauthorized',
-              room: resolvedRoom,
-              seq: envelope.clientSeq,
-              writer: envelope.actorId,
-            });
+              ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
+              ...(safeOpts?.token !== undefined
+                ? { token: safeOpts.token }
+                : {}),
+              ...(safeOpts?.grant ? { grant: safeOpts.grant } : {}),
+            },
+            safeOpts?.grant
+          );
+          if (!resolved) {
+            emitRefused('unauthorized', envelope.actorId);
             return {
               accepted: false,
               reason: 'unauthorized',
@@ -1073,20 +976,14 @@ export function createSyncServer<TEditor = unknown>(
         const prevState = r.getPersistedState();
         const res = await r.admitAsync(envelope, effectiveCallOpts);
         if (!res.accepted) {
-          const actor = effectiveCallOpts.grant?.actor ?? envelope.actorId;
-          void options.onRefused?.({
-            actor,
-            ...(res.code ? { code: res.code } : {}),
-            epoch: currentEpoch,
-            kind: 'submit',
-            principal: actor,
-            reason: res.reason ?? 'refused',
-            room: resolvedRoom,
-            seq: envelope.clientSeq,
-            writer: envelope.actorId,
-          });
+          emitRefused(
+            res.reason ?? 'refused',
+            effectiveCallOpts.grant?.actor ?? envelope.actorId,
+            res.code
+          );
+          return res;
         }
-        if (res.accepted && res.committed) {
+        if (res.committed) {
           const nextState = r.getPersistedState();
           const advanced = nextState.revision !== prevState.revision;
           if (advanced && options.storage) {
@@ -1152,6 +1049,7 @@ export function createSyncServer<TEditor = unknown>(
         return res;
       });
     },
+    ...(options.authorize ? { authorize: options.authorize } : {}),
     broadcast: (match, envelope) => {
       const peers = connections.get(match.room);
       if (!peers) return 0;
@@ -1184,14 +1082,29 @@ export function createSyncServer<TEditor = unknown>(
         connections.set(conn.room, peers);
       }
 
-      const entry: RegisteredPeer = {
-        authorized: !options.authorize,
-        closed: false,
-        conn,
-        grant: options.authorize ? undefined : conn.grant,
+      const rejectConn = () => {
+        safeCloseConn(conn);
+        return () => {};
       };
 
-      if (options.authorize) {
+      const entry: RegisteredPeer = {
+        authorized: false,
+        closed: false,
+        conn,
+        grant: undefined,
+      };
+
+      if (isTrustedSyncRoomGrant(conn.grant)) {
+        if (
+          !isValidGrant(conn.grant) ||
+          !isGrantScopeActive(conn.grant, conn.room, Date.now())
+        ) {
+          return rejectConn();
+        }
+        entry.grant = conn.grant;
+        entry.authorized = true;
+        peers.add(entry);
+      } else if (options.authorize) {
         const req: SyncRequest = {
           room: conn.room,
           ...(conn.headers ? { headers: conn.headers } : {}),
@@ -1233,16 +1146,21 @@ export function createSyncServer<TEditor = unknown>(
             entry.authorized = true;
             peers.add(entry);
           } else {
-            entry.closed = true;
-            safeCloseConn(conn);
-            return () => {};
+            return rejectConn();
           }
         } catch {
-          entry.closed = true;
-          safeCloseConn(conn);
-          return () => {};
+          return rejectConn();
         }
       } else {
+        if (
+          conn.grant !== undefined &&
+          (!isValidGrant(conn.grant) ||
+            !isGrantScopeActive(conn.grant, conn.room, Date.now()))
+        ) {
+          return rejectConn();
+        }
+        entry.grant = conn.grant;
+        entry.authorized = true;
         peers.add(entry);
       }
 
@@ -1268,7 +1186,7 @@ export function createSyncServer<TEditor = unknown>(
         return getSnapshotAsync(resolvedRoom, safeOpts);
       }
       const r = getRoom(resolvedRoom);
-      if (options.authorize) {
+      if (options.authorize && !isTrustedSyncRoomGrant(safeOpts?.grant)) {
         const req: SyncRequest = {
           room: resolvedRoom,
           ...(safeOpts?.headers ? { headers: safeOpts.headers } : {}),
@@ -1277,8 +1195,17 @@ export function createSyncServer<TEditor = unknown>(
         };
         try {
           const resolved = options.authorize(req);
+          if (isThenable(resolved)) {
+            return Promise.resolve(resolved).then(
+              (grant) =>
+                isValidGrant(grant) &&
+                isGrantScopeActive(grant, resolvedRoom, Date.now())
+                  ? r.getSnapshot({ ...safeOpts, grant, room: resolvedRoom })
+                  : { revision: r.getRevision(), value: { children: [] } },
+              () => ({ revision: r.getRevision(), value: { children: [] } })
+            );
+          }
           if (
-            isThenable(resolved) ||
             !isValidGrant(resolved) ||
             !isGrantScopeActive(resolved, resolvedRoom, Date.now())
           ) {
@@ -1341,9 +1268,7 @@ export function loopbackTransport(
   let disconnected = false;
 
   const resolveToken = async (): Promise<string | undefined> => {
-    if (typeof rawToken === 'function') {
-      return unwrapToken(await rawToken());
-    }
+    if (typeof rawToken === 'function') return unwrapToken(await rawToken());
     return rawToken ?? options?.token;
   };
 
@@ -1401,6 +1326,7 @@ export function loopbackTransport(
         return {
           accepted: false,
           reason: 'disconnected',
+          retryable: true,
           revision: server.getRoom(room).getRevision(),
         };
       }

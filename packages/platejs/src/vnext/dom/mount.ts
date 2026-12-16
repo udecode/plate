@@ -76,6 +76,17 @@ export function mountEditor(
   applyEditableAttrs(options.attributes);
 
   const { domSpec } = options;
+  let isReadOnlyState = Boolean(options.readOnly);
+  const syncWidgetContentReadOnly = (ro: boolean) => {
+    const nextVal = ro ? 'false' : 'true';
+    for (const el of editable.querySelectorAll(
+      '[data-widget-content="true"]'
+    )) {
+      if (el.getAttribute('contenteditable') !== nextVal) {
+        el.setAttribute('contenteditable', nextVal);
+      }
+    }
+  };
   const foreignSurfaces =
     options.foreignSurfaces ?? createForeignSurfaceRegistry();
   let decorationDriver: DecorationDriver | null = null;
@@ -95,7 +106,8 @@ export function mountEditor(
         domSpec,
         options.widgetHooks,
         () => editor.kit.schema,
-        () => editor.kit
+        () => editor.kit,
+        () => isReadOnlyState
       );
 
   if (slotView.isVirtualized) {
@@ -199,6 +211,7 @@ export function mountEditor(
     );
   }
   syncForeignSurfaces();
+  if (isReadOnlyState) syncWidgetContentReadOnly(true);
   syncDecorations();
 
   const inputController = attachInputController(
@@ -209,7 +222,6 @@ export function mountEditor(
     options
   );
 
-  let isReadOnlyState = Boolean(options.readOnly);
   const scrollTarget =
     options.scrollContainer ?? (adopt ? editable.parentElement : host);
   const findDOMNodeForTarget = (target: unknown): HTMLElement | null => {
@@ -379,6 +391,7 @@ export function mountEditor(
 
   const unsubViewport = slotView.onViewportChange?.(() => {
     syncForeignSurfaces();
+    if (isReadOnlyState) syncWidgetContentReadOnly(true);
     syncDecorations();
   });
 
@@ -459,6 +472,7 @@ export function mountEditor(
         editor.read.chunks(root)
       );
       syncForeignSurfaces();
+      if (isReadOnlyState) syncWidgetContentReadOnly(true);
       syncDecorations();
       inputController.syncSelectionToDOM();
     },
@@ -488,6 +502,7 @@ export function mountEditor(
         const ro = Boolean(patch.readOnly);
         isReadOnlyState = ro;
         editable.setAttribute('contenteditable', ro ? 'false' : 'true');
+        syncWidgetContentReadOnly(ro);
         inputController.updateReadOnly(ro);
         setEditorViewState(editor, { readOnly: ro });
       }

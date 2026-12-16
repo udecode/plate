@@ -1,19 +1,27 @@
 import {
   type CapabilitySlot,
   cloneValue,
+  definePlugin,
   type DocumentValue,
   type Editor,
+  getCapabilityInstance,
   HOOK_ON_COMMIT,
   isSafeObjectKey,
   sameValue,
   type SessionHost,
-  type Step,
-  definePlugin,
 } from '../../core';
 import {
   type CausalAuthorityResolution,
   resolveCausalAuthorityDag,
 } from './authority-dag';
+import {
+  BlindRelayCore,
+  buildDocumentDiffSteps,
+  buildEnvelopeSigData,
+  createMemoryRelayStore,
+  createStorageAdapterRelayStore,
+  mapRelayErrorToFailure,
+} from './blind-relay-core';
 import {
   encodeInjectiveFields,
   fromBase64Url,
@@ -663,32 +671,26 @@ function toIdbError(error: unknown, fallback: string): Error {
 function extractStoredRecord(value: unknown): StoredIdbRecord | null {
   if (typeof value !== 'object' || value === null) return null;
   const candidate = value as { data?: unknown; key?: unknown };
-  if (!Array.isArray(candidate.key)) return null;
-  if (!candidate.key.every((part) => typeof part === 'string')) return null;
+  if (
+    !Array.isArray(candidate.key) ||
+    !candidate.key.every((part) => typeof part === 'string')
+  ) {
+    return null;
+  }
+  let data: Uint8Array | null = null;
   if (candidate.data instanceof Uint8Array) {
-    return {
-      data: new Uint8Array(candidate.data),
-      key: Object.freeze([...candidate.key]),
-    };
+    data = new Uint8Array(candidate.data);
+  } else if (ArrayBuffer.isView(candidate.data)) {
+    data = new Uint8Array(
+      candidate.data.buffer.slice(
+        candidate.data.byteOffset,
+        candidate.data.byteOffset + candidate.data.byteLength
+      )
+    );
+  } else if (candidate.data instanceof ArrayBuffer) {
+    data = new Uint8Array(candidate.data.slice(0));
   }
-  if (ArrayBuffer.isView(candidate.data)) {
-    return {
-      data: new Uint8Array(
-        candidate.data.buffer.slice(
-          candidate.data.byteOffset,
-          candidate.data.byteOffset + candidate.data.byteLength
-        )
-      ),
-      key: Object.freeze([...candidate.key]),
-    };
-  }
-  if (candidate.data instanceof ArrayBuffer) {
-    return {
-      data: new Uint8Array(candidate.data.slice(0)),
-      key: Object.freeze([...candidate.key]),
-    };
-  }
-  return null;
+  return data ? { data, key: Object.freeze([...candidate.key]) } : null;
 }
 
 export function indexedDbStorageAdapter(
@@ -743,180 +745,98 @@ export function indexedDbStorageAdapter(
     return dbPromise;
   };
 
+  const runIdbTx = async <T>(
+    mode: 'readonly' | 'readwrite',
+    label: string,
+    exec: (
+      store: IndexedDbObjectStoreLike,
+      tx: IndexedDbTransactionLike,
+      resolve: (value: T) => void,
+      reject: (err: Error) => void
+    ) => IndexedDbRequestLike
+  ): Promise<T> => {
+    const db = await openDb();
+    return new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      const req = exec(tx.objectStore(storeName), tx, resolve, reject);
+      const fail = (err: unknown, suffix: string) =>
+        reject(toIdbError(err, `IndexedDB ${label} ${suffix}.`));
+      tx.addEventListener('abort', () => fail(tx.error, 'aborted'), {
+        once: true,
+      });
+      if (mode === 'readwrite') {
+        tx.addEventListener('error', () => fail(tx.error, 'failed'), {
+          once: true,
+        });
+      }
+      req.addEventListener('error', () => fail(req.error, 'failed'), {
+        once: true,
+      });
+    });
+  };
+
   return {
-    load: async (key) => {
-      const db = await openDb();
-      return new Promise<Uint8Array | null>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readonly');
-        const store = tx.objectStore(storeName);
+    load: (key) =>
+      runIdbTx<Uint8Array | null>('readonly', 'load', (store, _tx, resolve) => {
         const req = store.get(encodeKeyTuple(key));
         req.addEventListener(
           'success',
-          () => {
-            const rec = extractStoredRecord(req.result);
-            resolve(rec ? rec.data : null);
-          },
+          () => resolve(extractStoredRecord(req.result)?.data ?? null),
           { once: true }
         );
-        req.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(req.error, 'IndexedDB load failed.'));
-          },
-          { once: true }
-        );
-        tx.addEventListener(
-          'abort',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB load aborted.'));
-          },
-          { once: true }
-        );
-      });
-    },
-    loadRange: async (keyPrefix) => {
-      const db = await openDb();
-      return new Promise<readonly StorageChunk[]>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readonly');
-        const store = tx.objectStore(storeName);
-        const req = store.openCursor();
-        const out: StorageChunk[] = [];
-        req.addEventListener('success', () => {
-          const cursor = req.result;
-          if (!cursor) {
-            resolve(out);
-            return;
-          }
-          const rec = extractStoredRecord(cursor.value);
-          if (rec && isPrefixOf(keyPrefix, rec.key)) {
-            out.push({ data: rec.data, key: rec.key });
-          }
-          cursor.continue();
-        });
-        req.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(req.error, 'IndexedDB loadRange failed.'));
-          },
-          { once: true }
-        );
-        tx.addEventListener(
-          'abort',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB loadRange aborted.'));
-          },
-          { once: true }
-        );
-      });
-    },
-    remove: async (key) => {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const req = store.delete(encodeKeyTuple(key));
+        return req;
+      }),
+    loadRange: (keyPrefix) =>
+      runIdbTx<readonly StorageChunk[]>(
+        'readonly',
+        'loadRange',
+        (store, _tx, resolve) => {
+          const req = store.openCursor();
+          const out: StorageChunk[] = [];
+          req.addEventListener('success', () => {
+            const cursor = req.result;
+            if (!cursor) {
+              resolve(out);
+              return;
+            }
+            const rec = extractStoredRecord(cursor.value);
+            if (rec && isPrefixOf(keyPrefix, rec.key)) {
+              out.push({ data: rec.data, key: rec.key });
+            }
+            cursor.continue();
+          });
+          return req;
+        }
+      ),
+    remove: (key) =>
+      runIdbTx<void>('readwrite', 'remove', (store, tx, resolve) => {
         tx.addEventListener('complete', () => resolve(), { once: true });
-        tx.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB remove failed.'));
-          },
-          { once: true }
-        );
-        tx.addEventListener(
-          'abort',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB remove aborted.'));
-          },
-          { once: true }
-        );
-        req.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(req.error, 'IndexedDB remove request failed.'));
-          },
-          { once: true }
-        );
-      });
-    },
-    removeRange: async (keyPrefix) => {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
+        return store.delete(encodeKeyTuple(key));
+      }),
+    removeRange: (keyPrefix) =>
+      runIdbTx<void>('readwrite', 'removeRange', (store, tx, resolve) => {
         const req = store.openCursor();
         req.addEventListener('success', () => {
           const cursor = req.result;
           if (!cursor) return;
           const rec = extractStoredRecord(cursor.value);
           if (rec && isPrefixOf(keyPrefix, rec.key)) {
-            if (typeof cursor.delete === 'function') {
-              cursor.delete();
-            } else if (typeof cursor.key === 'string') {
-              store.delete(cursor.key);
-            }
+            if (typeof cursor.delete === 'function') cursor.delete();
+            else if (typeof cursor.key === 'string') store.delete(cursor.key);
           }
           cursor.continue();
         });
         tx.addEventListener('complete', () => resolve(), { once: true });
-        tx.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB removeRange failed.'));
-          },
-          { once: true }
-        );
-        tx.addEventListener(
-          'abort',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB removeRange aborted.'));
-          },
-          { once: true }
-        );
-        req.addEventListener(
-          'error',
-          () => {
-            reject(
-              toIdbError(req.error, 'IndexedDB removeRange request failed.')
-            );
-          },
-          { once: true }
-        );
-      });
-    },
-    save: async (key, data) => {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite');
-        const store = tx.objectStore(storeName);
-        const req = store.put(
+        return req;
+      }),
+    save: (key, data) =>
+      runIdbTx<void>('readwrite', 'save', (store, tx, resolve) => {
+        tx.addEventListener('complete', () => resolve(), { once: true });
+        return store.put(
           { data: new Uint8Array(data), key: [...key] },
           encodeKeyTuple(key)
         );
-        tx.addEventListener('complete', () => resolve(), { once: true });
-        tx.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB save failed.'));
-          },
-          { once: true }
-        );
-        tx.addEventListener(
-          'abort',
-          () => {
-            reject(toIdbError(tx.error, 'IndexedDB save aborted.'));
-          },
-          { once: true }
-        );
-        req.addEventListener(
-          'error',
-          () => {
-            reject(toIdbError(req.error, 'IndexedDB save request failed.'));
-          },
-          { once: true }
-        );
-      });
-    },
+      }),
   };
 }
 
@@ -980,7 +900,6 @@ export async function generateDeviceIdentity(
 const DOMAIN_EPOCH_ID = 'local-sync-epoch-id-v2';
 const DOMAIN_ENVELOPE_AAD_V1 = 'local-sync-envelope-v1';
 const DOMAIN_ENVELOPE_AAD_V2 = 'local-sync-envelope-v2';
-const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
 
 interface VerifiedGraphInternals {
   readonly docId: string;
@@ -1061,6 +980,31 @@ function buildSyntheticTreePlaceholder(): RatchetTreeUpdatePayload {
   };
 }
 
+function computeKeyEpochId(
+  ep: Readonly<{
+    createdAt: number;
+    depth: number;
+    docId: string;
+    membersHash: string;
+    parentEpochIds: readonly KeyEpochId[];
+    signerDeviceId: string;
+    spaceId: string;
+    tree: Readonly<{ treeHash: string }>;
+  }>
+): Promise<KeyEpochId> {
+  return sha256HexFields([
+    DOMAIN_EPOCH_ID,
+    ep.spaceId,
+    ep.docId,
+    String(ep.depth),
+    ep.signerDeviceId,
+    ep.membersHash,
+    ep.tree.treeHash,
+    String(ep.createdAt),
+    ...ep.parentEpochIds.slice().sort(compareEpochIds),
+  ]);
+}
+
 export async function createGenesisKeyEpoch(
   options: Readonly<{
     adminIdentity: DeviceIdentity;
@@ -1116,51 +1060,36 @@ export async function createGenesisKeyEpoch(
     }),
   ]);
   const createdAt = options.createdAt ?? Date.now();
-  const epochId = await sha256HexFields([
-    DOMAIN_EPOCH_ID,
-    options.spaceId,
-    options.docId,
-    '0',
-    options.adminIdentity.deviceId,
+  const epochId = await computeKeyEpochId({
+    createdAt,
+    depth: 0,
+    docId: options.docId,
     membersHash,
-    built.update.treeHash,
-    String(createdAt),
-  ]);
-  const unsignedLike: RatchetEpochLike = {
+    parentEpochIds: [],
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: options.spaceId,
+    tree: built.update,
+  });
+  const baseFields = {
     createdAt,
     depth: 0,
     docId: options.docId,
     epochId,
     membersHash,
     ops,
-    parentEpochIds: [],
-    revokedDeviceIds: [],
+    parentEpochIds: Object.freeze([] as KeyEpochId[]),
+    revokedDeviceIds: Object.freeze([] as string[]),
     signerDeviceId: options.adminIdentity.deviceId,
     spaceId: options.spaceId,
     tree: built.update,
   };
   const sig = await signRatchetEpoch(
-    unsignedLike,
+    baseFields,
     options.adminIdentity.signingKeyPair.privateKey
   );
-  const epochRecord: KeyEpochRecord = Object.freeze({
-    createdAt,
-    depth: 0,
-    docId: options.docId,
-    epochId,
-    membersHash,
-    ops,
-    parentEpochIds: Object.freeze([]),
-    revokedDeviceIds: Object.freeze([]),
-    sig,
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: options.spaceId,
-    tree: built.update,
-    version: 2 as const,
-  });
   return Object.freeze({
     epochKey: built.epochKey,
-    epochRecord,
+    epochRecord: Object.freeze({ ...baseFields, sig, version: 2 as const }),
     members,
   });
 }
@@ -1322,17 +1251,16 @@ export async function rotateKeyEpoch(
   ]);
 
   const createdAt = options.createdAt ?? Date.now();
-  const epochId = await sha256HexFields([
-    DOMAIN_EPOCH_ID,
-    samplePrev.spaceId,
-    samplePrev.docId,
-    String(depth),
-    options.adminIdentity.deviceId,
+  const epochId = await computeKeyEpochId({
+    createdAt,
+    depth,
+    docId: samplePrev.docId,
     membersHash,
-    built.update.treeHash,
-    String(createdAt),
-    ...parentEpochIds.slice().sort(compareEpochIds),
-  ]);
+    parentEpochIds,
+    signerDeviceId: options.adminIdentity.deviceId,
+    spaceId: samplePrev.spaceId,
+    tree: built.update,
+  });
 
   const conflictResolutions: readonly EpochConflictResolution[] =
     resolution.conflictResolutions.map((c) => ({
@@ -1345,30 +1273,7 @@ export async function rotateKeyEpoch(
     ? Object.freeze({ ...options.revokedCutoff })
     : undefined;
 
-  const unsignedLike: RatchetEpochLike = {
-    ...(options.checkpointEnvelopeId !== undefined
-      ? { checkpointEnvelopeId: options.checkpointEnvelopeId }
-      : {}),
-    ...(conflictResolutions.length > 0 ? { conflictResolutions } : {}),
-    createdAt,
-    depth,
-    docId: samplePrev.docId,
-    epochId,
-    membersHash,
-    ops,
-    parentEpochIds,
-    ...(frozenCutoff !== undefined ? { revokedCutoff: frozenCutoff } : {}),
-    revokedDeviceIds,
-    signerDeviceId: options.adminIdentity.deviceId,
-    spaceId: samplePrev.spaceId,
-    tree: built.update,
-  };
-  const sig = await signRatchetEpoch(
-    unsignedLike,
-    options.adminIdentity.signingKeyPair.privateKey
-  );
-
-  const epochRecord: KeyEpochRecord = Object.freeze({
+  const baseFields = {
     ...(options.checkpointEnvelopeId !== undefined
       ? { checkpointEnvelopeId: options.checkpointEnvelopeId }
       : {}),
@@ -1382,16 +1287,17 @@ export async function rotateKeyEpoch(
     parentEpochIds: Object.freeze([...parentEpochIds]),
     ...(frozenCutoff !== undefined ? { revokedCutoff: frozenCutoff } : {}),
     revokedDeviceIds: Object.freeze(revokedDeviceIds),
-    sig,
     signerDeviceId: options.adminIdentity.deviceId,
     spaceId: samplePrev.spaceId,
     tree: built.update,
-    version: 2 as const,
-  });
-
+  };
+  const sig = await signRatchetEpoch(
+    baseFields,
+    options.adminIdentity.signingKeyPair.privateKey
+  );
   return Object.freeze({
     epochKey: built.epochKey,
-    epochRecord,
+    epochRecord: Object.freeze({ ...baseFields, sig, version: 2 as const }),
     members,
   });
 }
@@ -1533,6 +1439,13 @@ export async function verifyKeyEpochGraph(
   const membersByEpochId = new Map<KeyEpochId, readonly E2eeEpochMember[]>();
 
   for (const ep of sorted) {
+    const expectedEpochId = await computeKeyEpochId(ep);
+    if (ep.epochId !== expectedEpochId) {
+      return invalid(
+        `Epoch "${ep.epochId}" failed content-hash epochId verification.`,
+        ep.epochId
+      );
+    }
     const ratchetEp = ratchetById.get(ep.epochId);
     if (!ratchetEp) {
       return invalid(`Missing epoch "${ep.epochId}".`, ep.epochId);
@@ -1675,6 +1588,62 @@ export async function verifyKeyEpochGraph(
   return verifiedGraph;
 }
 
+async function resolveVerifiedGraphForScope(params: {
+  readonly epochs?: readonly KeyEpochRecord[];
+  readonly expectedDocId: string;
+  readonly expectedSpaceId: string;
+  readonly includeEpoch?: KeyEpochRecord;
+  readonly trustedGenesisEpochId?: KeyEpochId;
+  readonly verifiedGraph?: VerifiedKeyEpochGraph;
+}): Promise<
+  | Readonly<{
+      internals: VerifiedGraphInternals;
+      ok: true;
+      verifiedGraph: VerifiedKeyEpochGraph;
+    }>
+  | Readonly<{ ok: false; reason: 'key-pending' | 'unauthorized' }>
+> {
+  const { verifiedGraph } = params;
+  const cachedInternals = verifiedGraph
+    ? VERIFIED_GRAPH_INTERNALS.get(verifiedGraph)
+    : undefined;
+  if (verifiedGraph && cachedInternals) {
+    if (
+      (params.trustedGenesisEpochId !== undefined &&
+        cachedInternals.genesisEpochId !== params.trustedGenesisEpochId) ||
+      cachedInternals.docId !== params.expectedDocId ||
+      cachedInternals.spaceId !== params.expectedSpaceId
+    ) {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    return { internals: cachedInternals, ok: true, verifiedGraph };
+  }
+
+  const baseEpochs = verifiedGraph?.epochs ?? params.epochs ?? [];
+  const { includeEpoch } = params;
+  const sourceEpochs =
+    includeEpoch && !baseEpochs.some((e) => e.epochId === includeEpoch.epochId)
+      ? [...baseEpochs, includeEpoch]
+      : baseEpochs;
+  if (sourceEpochs.length === 0) return { ok: false, reason: 'key-pending' };
+  if (
+    typeof params.trustedGenesisEpochId !== 'string' ||
+    params.trustedGenesisEpochId.length === 0
+  ) {
+    return { ok: false, reason: 'unauthorized' };
+  }
+  const verified = await verifyKeyEpochGraph(sourceEpochs, {
+    docId: params.expectedDocId,
+    spaceId: params.expectedSpaceId,
+    trustedGenesisEpochId: params.trustedGenesisEpochId,
+  });
+  const internals = verified.ok
+    ? VERIFIED_GRAPH_INTERNALS.get(verified)
+    : undefined;
+  if (!verified.ok || !internals) return { ok: false, reason: 'unauthorized' };
+  return { internals, ok: true, verifiedGraph: verified };
+}
+
 export async function unwrapEpochKey(
   epochRecord: KeyEpochRecord,
   identity: DeviceIdentity,
@@ -1689,104 +1658,48 @@ export async function unwrapEpochKey(
   | Readonly<{ epochKey: CryptoKey; ok: true; role: E2eeMemberRole }>
   | Readonly<{ ok: false; reason: 'invalid-ciphertext' | 'key-unavailable' }>
 > {
+  const fail = (
+    reason: 'invalid-ciphertext' | 'key-unavailable' = 'key-unavailable'
+  ) => Object.freeze({ ok: false as const, reason });
+
   if (
     !identity ||
     typeof identity.deviceId !== 'string' ||
     !identity.agreementKeyPair?.privateKey
   ) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'key-unavailable' as const,
-    });
+    return fail();
   }
-
   const expectedSpaceId = options.expectedSpaceId ?? epochRecord.spaceId;
   const expectedDocId = options.expectedDocId ?? epochRecord.docId;
   if (
     epochRecord.spaceId !== expectedSpaceId ||
     epochRecord.docId !== expectedDocId
   ) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'key-unavailable' as const,
-    });
+    return fail();
   }
 
-  let { verifiedGraph } = options;
-  let internals = verifiedGraph
-    ? VERIFIED_GRAPH_INTERNALS.get(verifiedGraph)
-    : undefined;
+  const resolved = await resolveVerifiedGraphForScope({
+    epochs: options.epochs,
+    expectedDocId,
+    expectedSpaceId,
+    includeEpoch: epochRecord,
+    trustedGenesisEpochId: options.trustedGenesisEpochId,
+    verifiedGraph: options.verifiedGraph,
+  });
+  if (!resolved.ok) return fail();
+  const { internals, verifiedGraph } = resolved;
+  if (verifiedGraph.excludedEpochIds.has(epochRecord.epochId)) return fail();
+  const graphEpoch = verifiedGraph.epochs.find(
+    (e) => e.epochId === epochRecord.epochId
+  );
+  if (!graphEpoch || !sameValue(graphEpoch, epochRecord)) return fail();
 
-  if (verifiedGraph && internals) {
-    if (
-      (options.trustedGenesisEpochId !== undefined &&
-        internals.genesisEpochId !== options.trustedGenesisEpochId) ||
-      internals.spaceId !== expectedSpaceId ||
-      internals.docId !== expectedDocId ||
-      verifiedGraph.excludedEpochIds.has(epochRecord.epochId)
-    ) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'key-unavailable' as const,
-      });
-    }
-    const graphEpoch = verifiedGraph.epochs.find(
-      (e) => e.epochId === epochRecord.epochId
-    );
-    if (!graphEpoch || !sameValue(graphEpoch, epochRecord)) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'key-unavailable' as const,
-      });
-    }
-  } else {
-    if (
-      typeof options.trustedGenesisEpochId !== 'string' ||
-      options.trustedGenesisEpochId.length === 0
-    ) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'key-unavailable' as const,
-      });
-    }
-    const baseEpochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
-    const sourceEpochs = baseEpochs.some(
-      (e) => e.epochId === epochRecord.epochId
-    )
-      ? baseEpochs
-      : [...baseEpochs, epochRecord];
-    const verified = await verifyKeyEpochGraph(sourceEpochs, {
-      docId: expectedDocId,
-      spaceId: expectedSpaceId,
-      trustedGenesisEpochId: options.trustedGenesisEpochId,
-    });
-    if (!verified.ok || verified.excludedEpochIds.has(epochRecord.epochId)) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'key-unavailable' as const,
-      });
-    }
-    verifiedGraph = verified;
-    internals = VERIFIED_GRAPH_INTERNALS.get(verified);
-  }
-
-  if (!internals) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'key-unavailable' as const,
-    });
-  }
-
-  const members = verifiedGraph.membersByEpochId.get(epochRecord.epochId) ?? [];
-  const member = members.find((m) => m.deviceId === identity.deviceId);
+  const member = (
+    verifiedGraph.membersByEpochId.get(epochRecord.epochId) ?? []
+  ).find((m) => m.deviceId === identity.deviceId);
   const tree = internals.treesByEpochId.get(epochRecord.epochId);
   const ratchetEpoch = internals.ratchetById.get(epochRecord.epochId);
-  if (!member || !tree || !ratchetEpoch) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'key-unavailable' as const,
-    });
-  }
+  if (!member || !tree || !ratchetEpoch) return fail();
 
   try {
     const epochKey = await unwrapRatchetEpochKey({
@@ -1797,16 +1710,9 @@ export async function unwrapEpochKey(
       tree,
       treesByEpochId: internals.treesByEpochId,
     });
-    return Object.freeze({
-      epochKey,
-      ok: true as const,
-      role: member.role,
-    });
+    return Object.freeze({ epochKey, ok: true as const, role: member.role });
   } catch {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'invalid-ciphertext' as const,
-    });
+    return fail('invalid-ciphertext');
   }
 }
 
@@ -1839,35 +1745,6 @@ function buildEnvelopeAad(params: {
     params.epochId,
     params.kind,
     params.writerDeviceId,
-  ]);
-}
-
-function buildEnvelopeSigData(params: {
-  readonly ciphertext: string;
-  readonly dekId?: string;
-  readonly docId: string;
-  readonly epochId: KeyEpochId;
-  readonly iv: string;
-  readonly kind: EnvelopeKind;
-  readonly retentionBucket?: string;
-  readonly salt: string;
-  readonly spaceId: string;
-  readonly version: 1 | 2;
-  readonly writerDeviceId: string;
-}): Uint8Array<ArrayBuffer> {
-  return encodeInjectiveFields([
-    DOMAIN_ENVELOPE_SIG,
-    String(params.version),
-    params.spaceId,
-    params.docId,
-    params.epochId,
-    params.kind,
-    params.writerDeviceId,
-    params.retentionBucket ?? '',
-    params.dekId ?? '',
-    params.salt,
-    params.iv,
-    params.ciphertext,
   ]);
 }
 
@@ -1952,24 +1829,7 @@ export async function encryptEnvelope(
     })
   );
 
-  if (options.dek) {
-    return Object.freeze({
-      algorithm: 'aes-256-gcm+hkdf+ed25519' as const,
-      ciphertext,
-      dekId: options.dek.dekId,
-      docId: options.docId,
-      epochId: options.epochRecord.epochId,
-      iv: ivB64,
-      kind: options.kind,
-      retentionBucket: options.dek.retentionBucket,
-      salt: saltB64,
-      sig,
-      spaceId: options.spaceId,
-      version: 2 as const,
-      writerDeviceId: options.identity.deviceId,
-    });
-  }
-  return Object.freeze({
+  const common = {
     algorithm: 'aes-256-gcm+hkdf+ed25519' as const,
     ciphertext,
     docId: options.docId,
@@ -1979,9 +1839,16 @@ export async function encryptEnvelope(
     salt: saltB64,
     sig,
     spaceId: options.spaceId,
-    version: 1 as const,
     writerDeviceId: options.identity.deviceId,
-  });
+  };
+  return options.dek
+    ? Object.freeze({
+        ...common,
+        dekId: options.dek.dekId,
+        retentionBucket: options.dek.retentionBucket,
+        version: 2 as const,
+      })
+    : Object.freeze({ ...common, version: 1 as const });
 }
 
 function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
@@ -2172,94 +2039,49 @@ export async function decryptEnvelope(
       reason: UnreadableEnvelopeReason;
     }>
 > {
+  const fail = (
+    reason: UnreadableEnvelopeReason,
+    audit?: EnvelopeAuditMetadata
+  ) =>
+    Object.freeze({
+      ...(audit ? { audit } : {}),
+      ok: false as const,
+      reason,
+    });
+
   const { envelope } = options;
   if (
     envelope.docId !== options.expectedDocId ||
     envelope.spaceId !== options.expectedSpaceId
   ) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'unauthorized' as const,
-    });
+    return fail('unauthorized');
   }
   if (envelope.version !== 1 && envelope.version !== 2) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'unsupported-version' as const,
-    });
+    return fail('unsupported-version');
   }
 
-  let { verifiedGraph } = options;
-  const cachedInternals = verifiedGraph
-    ? VERIFIED_GRAPH_INTERNALS.get(verifiedGraph)
-    : undefined;
-  if (verifiedGraph && cachedInternals) {
-    if (
-      (options.trustedGenesisEpochId !== undefined &&
-        cachedInternals.genesisEpochId !== options.trustedGenesisEpochId) ||
-      cachedInternals.docId !== options.expectedDocId ||
-      cachedInternals.spaceId !== options.expectedSpaceId
-    ) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'unauthorized' as const,
-      });
-    }
-  } else {
-    const sourceEpochs = options.verifiedGraph?.epochs ?? options.epochs ?? [];
-    if (sourceEpochs.length === 0) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'key-pending' as const,
-      });
-    }
-    if (
-      typeof options.trustedGenesisEpochId !== 'string' ||
-      options.trustedGenesisEpochId.length === 0
-    ) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'unauthorized' as const,
-      });
-    }
-    const verified = await verifyKeyEpochGraph(sourceEpochs, {
-      docId: options.expectedDocId,
-      spaceId: options.expectedSpaceId,
-      trustedGenesisEpochId: options.trustedGenesisEpochId,
-    });
-    if (!verified.ok) {
-      return Object.freeze({
-        ok: false as const,
-        reason: 'unauthorized' as const,
-      });
-    }
-    verifiedGraph = verified;
-  }
+  const resolvedGraph = await resolveVerifiedGraphForScope({
+    epochs: options.epochs,
+    expectedDocId: options.expectedDocId,
+    expectedSpaceId: options.expectedSpaceId,
+    trustedGenesisEpochId: options.trustedGenesisEpochId,
+    verifiedGraph: options.verifiedGraph,
+  });
+  if (!resolvedGraph.ok) return fail(resolvedGraph.reason);
+  const { verifiedGraph } = resolvedGraph;
 
   const epoch = verifiedGraph.epochs.find(
     (e) => e.epochId === envelope.epochId
   );
-  if (!epoch) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'key-pending' as const,
-    });
-  }
+  if (!epoch) return fail('key-pending');
   if (verifiedGraph.excludedEpochIds.has(epoch.epochId)) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'unauthorized' as const,
-    });
+    return fail('unauthorized');
   }
 
-  const members = verifiedGraph.membersByEpochId.get(epoch.epochId) ?? [];
-  const writer = members.find((m) => m.deviceId === envelope.writerDeviceId);
-  if (!writer || writer.role === 'read') {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'unauthorized' as const,
-    });
-  }
+  const writer = (verifiedGraph.membersByEpochId.get(epoch.epochId) ?? []).find(
+    (m) => m.deviceId === envelope.writerDeviceId
+  );
+  if (!writer || writer.role === 'read') return fail('unauthorized');
 
   let iv: Uint8Array<ArrayBuffer>;
   let salt: Uint8Array<ArrayBuffer>;
@@ -2269,45 +2091,18 @@ export async function decryptEnvelope(
     salt = fromBase64Url(envelope.salt);
     rawCiphertext = fromBase64Url(envelope.ciphertext);
   } catch {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'invalid-ciphertext' as const,
-    });
+    return fail('invalid-ciphertext');
   }
   if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'invalid-ciphertext' as const,
-    });
+    return fail('invalid-ciphertext');
   }
-
-  const dekId = envelope.version === 2 ? envelope.dekId : undefined;
-  const retentionBucket =
-    envelope.version === 2 ? envelope.retentionBucket : undefined;
 
   const sigValid = await verifyEd25519(
     writer.signingPublicKey,
     envelope.sig,
-    buildEnvelopeSigData({
-      ciphertext: envelope.ciphertext,
-      dekId,
-      docId: envelope.docId,
-      epochId: envelope.epochId,
-      iv: envelope.iv,
-      kind: envelope.kind,
-      retentionBucket,
-      salt: envelope.salt,
-      spaceId: envelope.spaceId,
-      version: envelope.version,
-      writerDeviceId: envelope.writerDeviceId,
-    })
+    buildEnvelopeSigData(envelope)
   );
-  if (!sigValid) {
-    return Object.freeze({
-      ok: false as const,
-      reason: 'invalid-signature' as const,
-    });
-  }
+  if (!sigValid) return fail('invalid-signature');
 
   const access = evaluateEnvelopeRevocationAccess(
     envelope,
@@ -2321,11 +2116,7 @@ export async function decryptEnvelope(
       access.revokedCutoff === undefined ||
       !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId))
   ) {
-    return Object.freeze({
-      audit: access.audit,
-      ok: false as const,
-      reason: 'stale-epoch' as const,
-    });
+    return fail('stale-epoch', access.audit);
   }
 
   const unwrapped = await unwrapEpochKey(epoch, options.identity, {
@@ -2336,46 +2127,29 @@ export async function decryptEnvelope(
       : {}),
     verifiedGraph,
   });
-  if (!unwrapped.ok) {
-    return Object.freeze({
-      audit: access.audit,
-      ok: false as const,
-      reason: unwrapped.reason,
-    });
-  }
+  if (!unwrapped.ok) return fail(unwrapped.reason, access.audit);
 
   let baseKey: CryptoKey;
   if (envelope.version === 2) {
-    if (!options.resolveDek) {
-      return Object.freeze({
-        audit: access.audit,
-        ok: false as const,
-        reason: 'unauthorized' as const,
-      });
-    }
+    if (!options.resolveDek) return fail('unauthorized', access.audit);
     const resolvedDek = await options.resolveDek(
       envelope.epochId,
       envelope.retentionBucket,
       envelope.dekId
     );
-    if (!resolvedDek) {
-      return Object.freeze({
-        audit: access.audit,
-        ok: false as const,
-        reason: 'crypto-shredded' as const,
-      });
-    }
+    if (!resolvedDek) return fail('crypto-shredded', access.audit);
     baseKey = resolvedDek;
   } else {
     baseKey = unwrapped.epochKey;
   }
 
   const aad = buildEnvelopeAad({
-    dekId,
+    dekId: envelope.version === 2 ? envelope.dekId : undefined,
     docId: envelope.docId,
     epochId: envelope.epochId,
     kind: envelope.kind,
-    retentionBucket,
+    retentionBucket:
+      envelope.version === 2 ? envelope.retentionBucket : undefined,
     spaceId: envelope.spaceId,
     version: envelope.version,
     writerDeviceId: envelope.writerDeviceId,
@@ -2384,11 +2158,7 @@ export async function decryptEnvelope(
   try {
     const aesKey = await resolveEnvelopeAesKey(baseKey, aad, salt, 'decrypt');
     const plain = await getSubtle().decrypt(
-      {
-        additionalData: aad,
-        iv,
-        name: 'AES-GCM',
-      },
+      { additionalData: aad, iv, name: 'AES-GCM' },
       aesKey,
       rawCiphertext
     );
@@ -2402,97 +2172,93 @@ export async function decryptEnvelope(
       role: writer.role,
     });
   } catch {
-    return Object.freeze({
-      audit: access.audit,
-      ok: false as const,
-      reason: 'invalid-ciphertext' as const,
-    });
+    return fail('invalid-ciphertext', access.audit);
   }
 }
 
-export function createBlindRelay(_options: BlindRelayOptions = {}): BlindRelay {
-  const docs = new Map<
+export function createBlindRelay(options: BlindRelayOptions = {}): BlindRelay {
+  const store = options.storage
+    ? createStorageAdapterRelayStore<KeyEpochRecord, EncryptedEnvelope>(
+        options.storage
+      )
+    : createMemoryRelayStore<KeyEpochRecord, EncryptedEnvelope>();
+  const core = new BlindRelayCore<
+    KeyEpochRecord,
+    EncryptedEnvelope,
+    EnvelopeAuditMetadata,
+    VerifiedKeyEpochGraph
+  >({
+    allowBootstrapGenesis: options.allowBootstrapGenesis,
+    maxConcurrentHeads: options.maxConcurrentHeads,
+    maxEnvelopeBytes: options.maxEnvelopeBytes,
+    maxEpochBytes: options.maxEpochBytes,
+    maxStaleEpochLag: options.maxStaleEpochLag,
+    store,
+    trustedGenesisEpochId: options.trustedGenesisEpochId,
+    verifier: {
+      evaluateEnvelopeRevocationAccess: (env, targetEpoch, verified) =>
+        evaluateEnvelopeRevocationAccess(env, targetEpoch, verified),
+      verifyKeyEpochGraph: (records, opts) =>
+        verifyKeyEpochGraph(records, opts),
+    },
+  });
+  const listenersByScope = new Map<
     string,
-    {
-      envelopes: Array<{ envelope: EncryptedEnvelope; id: string }>;
-      epochs: KeyEpochRecord[];
-      listeners: Set<(ev: BlindRelayEvent) => void>;
-    }
+    Set<(ev: BlindRelayEvent) => void>
   >();
   const scopeKey = (spaceId: string, docId: string) =>
     `${JSON.stringify(spaceId)}:${JSON.stringify(docId)}`;
-  const getDoc = (spaceId: string, docId: string) => {
-    const key = scopeKey(spaceId, docId);
-    let entry = docs.get(key);
-    if (!entry) {
-      entry = { envelopes: [], epochs: [], listeners: new Set() };
-      docs.set(key, entry);
-    }
-    return entry;
-  };
-  let seq = 0;
 
   return {
-    listEnvelopes: (spaceId, docId, options) => {
-      const entry = getDoc(spaceId, docId);
-      const start = options?.cursor ? Number(options.cursor) || 0 : 0;
-      const limit = options?.limit ?? entry.envelopes.length;
-      const slice = entry.envelopes.slice(start, start + limit);
-      const next = start + slice.length;
-      return Promise.resolve({
-        envelopes: slice,
-        nextCursor: next < entry.envelopes.length ? String(next) : null,
-      });
+    listEnvelopes: (spaceId, docId, listOptions) =>
+      core.listEnvelopes(scopeKey(spaceId, docId), listOptions),
+    listEpochs: (spaceId, docId) => core.getEpochs(scopeKey(spaceId, docId)),
+    publishEnvelope: async (envelope) => {
+      const key = scopeKey(envelope?.spaceId ?? '', envelope?.docId ?? '');
+      try {
+        const res = await core.appendEnvelopeWithAudit(key, envelope);
+        const id = `env-${res.seq}`;
+        for (const l of listenersByScope.get(key) ?? []) {
+          l({ envelope: res.envelope, id, type: 'envelope' });
+        }
+        return { audit: res.audit, envelopeId: id, ok: true as const };
+      } catch (error) {
+        return mapRelayErrorToFailure<
+          Extract<BlindRelayPublishResult, { readonly ok: false }>['reason']
+        >(error);
+      }
     },
-    listEpochs: (spaceId, docId) =>
-      Promise.resolve([...getDoc(spaceId, docId).epochs]),
-    publishEnvelope: (envelope) => {
-      const entry = getDoc(envelope.spaceId, envelope.docId);
-      const latest = entry.epochs.at(-1);
-      if (latest && envelope.epochId !== latest.epochId) {
-        return Promise.resolve({
-          headEpochIds: [latest.epochId],
-          message: 'Envelope targets a stale key epoch.',
-          ok: false as const,
-          reason: 'stale-epoch' as const,
-        });
+    publishEpoch: async (record) => {
+      const key = scopeKey(record?.spaceId ?? '', record?.docId ?? '');
+      try {
+        const res = await core.appendEpochWithResult(key, record);
+        if (res.inserted) {
+          for (const l of listenersByScope.get(key) ?? []) {
+            l({ record: res.epoch, type: 'epoch' });
+          }
+        }
+        return {
+          hasConcurrentHeads: res.hasConcurrentHeads,
+          headEpochIds: res.headEpochIds,
+          ok: true as const,
+        };
+      } catch (error) {
+        return mapRelayErrorToFailure<
+          Extract<BlindRelayEpochResult, { readonly ok: false }>['reason']
+        >(error);
       }
-      seq += 1;
-      const id = `env-${seq}`;
-      entry.envelopes.push({ envelope, id });
-      for (const l of entry.listeners) {
-        l({ envelope, id, type: 'envelope' });
-      }
-      const audit: EnvelopeAuditMetadata = {
-        epochDepth: latest?.depth ?? 0,
-        epochId: envelope.epochId,
-        epochLag: 0,
-        headEpochIds: latest ? [latest.epochId] : [envelope.epochId],
-        status: 'current',
-        writerAuthorizedAtHead: true,
-        writerDeviceId: envelope.writerDeviceId,
-      };
-      return Promise.resolve({ audit, envelopeId: id, ok: true as const });
-    },
-    publishEpoch: (record) => {
-      const entry = getDoc(record.spaceId, record.docId);
-      if (!entry.epochs.some((e) => e.epochId === record.epochId)) {
-        entry.epochs.push(record);
-      }
-      for (const l of entry.listeners) {
-        l({ record, type: 'epoch' });
-      }
-      return Promise.resolve({
-        hasConcurrentHeads: false,
-        headEpochIds: [record.epochId],
-        ok: true as const,
-      });
     },
     subscribe: (spaceId, docId, listener) => {
-      const entry = getDoc(spaceId, docId);
-      entry.listeners.add(listener);
+      const key = scopeKey(spaceId, docId);
+      let set = listenersByScope.get(key);
+      if (!set) {
+        set = new Set();
+        listenersByScope.set(key, set);
+      }
+      set.add(listener);
       return () => {
-        entry.listeners.delete(listener);
+        set?.delete(listener);
+        if (set && set.size === 0) listenersByScope.delete(key);
       };
     },
   };
@@ -2590,108 +2356,6 @@ function sortOpChunks(chunks: readonly StorageChunk[]): StorageChunk[] {
   });
 }
 
-function buildDocumentReplaceSteps(
-  before: DocumentValue,
-  after: DocumentValue
-): Step[] {
-  if (sameValue(before, after)) return [];
-  const steps: Step[] = [];
-
-  if (!sameValue(before.children, after.children)) {
-    steps.push({
-      index: 0,
-      insert: cloneValue(after.children),
-      kind: 'spliceChildren',
-      path: [],
-      removed: cloneValue(before.children),
-    });
-  }
-
-  const prevRoots = before.roots ?? {};
-  const nextRoots = after.roots ?? {};
-  const rootKeys = new Set([
-    ...Object.keys(prevRoots),
-    ...Object.keys(nextRoots),
-  ]);
-  for (const rKey of rootKeys) {
-    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
-    const prevNodes = Object.hasOwn(prevRoots, rKey)
-      ? prevRoots[rKey]
-      : undefined;
-    const nextNodes = Object.hasOwn(nextRoots, rKey)
-      ? nextRoots[rKey]
-      : undefined;
-    if (prevNodes && !nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        op: 'delete',
-        prev: cloneValue(prevNodes),
-        root: rKey,
-      });
-    } else if (!prevNodes && nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        next: cloneValue(nextNodes),
-        op: 'create',
-        root: rKey,
-      });
-    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
-      steps.push({
-        index: 0,
-        insert: cloneValue(nextNodes),
-        kind: 'spliceChildren',
-        path: [],
-        removed: cloneValue(prevNodes),
-        root: rKey,
-      });
-    }
-  }
-
-  const prevRecords = before.records ?? {};
-  const nextRecords = after.records ?? {};
-  const collections = new Set([
-    ...Object.keys(prevRecords),
-    ...Object.keys(nextRecords),
-  ]);
-  for (const col of collections) {
-    if (!isSafeObjectKey(col)) continue;
-    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
-    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
-    const ids = new Set([
-      ...Object.keys(prevCol ?? {}),
-      ...Object.keys(nextCol ?? {}),
-    ]);
-    for (const id of ids) {
-      if (!isSafeObjectKey(id)) continue;
-      const prevVal =
-        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
-      const nextVal =
-        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
-      if (!sameValue(prevVal, nextVal)) {
-        steps.push({
-          collection: col,
-          id,
-          kind: 'recordOp',
-          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
-          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
-        });
-      }
-    }
-  }
-
-  const prevMeta = before.meta ?? {};
-  const nextMeta = after.meta ?? {};
-  if (!sameValue(prevMeta, nextMeta)) {
-    steps.push({
-      kind: 'setMeta',
-      next: cloneValue(nextMeta),
-      prev: cloneValue(prevMeta),
-    });
-  }
-
-  return steps;
-}
-
 interface InternalLocalOplog extends LocalOplog {
   readonly addEpoch: (record: KeyEpochRecord) => Promise<VerifiedKeyEpochGraph>;
   readonly getEpochs: () => readonly KeyEpochRecord[];
@@ -2730,7 +2394,7 @@ function createInternalLocalOplog(
   const adoptIntoMountedSession = (targetDoc: DocumentValue): void => {
     const liveBefore = readLiveDoc();
     if (!liveBefore) return;
-    const steps = buildDocumentReplaceSteps(liveBefore, targetDoc);
+    const steps = buildDocumentDiffSteps(liveBefore, targetDoc);
     if (steps.length === 0) return;
     isAdopting = true;
     try {
@@ -2825,9 +2489,12 @@ function createInternalLocalOplog(
   type DecodedPayloadResult =
     | Readonly<{
         doc: DocumentValue;
+        isRevokedCutoff?: true;
         ok: true;
+        peer?: string;
         seq?: number;
         versionVector?: VersionVector;
+        writerDeviceId?: string;
       }>
     | Readonly<{ message: string; ok: false }>;
 
@@ -2857,37 +2524,76 @@ function createInternalLocalOplog(
             ok: false,
           };
         }
+        const seenSeq = vv[writerDeviceId] ?? 0;
         if (
           parsed.peer !== writerDeviceId ||
           typeof parsed.seq !== 'number' ||
           !Number.isSafeInteger(parsed.seq) ||
           parsed.seq < 1 ||
-          parsed.seq > limit
+          parsed.seq > limit ||
+          parsed.seq <= seenSeq
         ) {
           return {
-            message: 'Rejected revoked writer payload exceeding signed cutoff.',
+            message:
+              'Rejected revoked writer payload with replayed or out-of-cutoff seq.',
             ok: false,
           };
         }
-        const vvCounter =
-          parsed.versionVector &&
-          Object.hasOwn(parsed.versionVector, writerDeviceId)
-            ? parsed.versionVector[writerDeviceId]
-            : 0;
-        if (
-          typeof vvCounter !== 'number' ||
-          !Number.isSafeInteger(vvCounter) ||
-          vvCounter > limit
-        ) {
-          return {
-            message: 'Rejected revoked writer payload exceeding signed cutoff.',
-            ok: false,
-          };
+        if (parsed.versionVector !== undefined) {
+          if (
+            typeof parsed.versionVector !== 'object' ||
+            parsed.versionVector === null ||
+            Array.isArray(parsed.versionVector)
+          ) {
+            return {
+              message:
+                'Rejected revoked writer payload with invalid versionVector.',
+              ok: false,
+            };
+          }
+          for (const [vvPeer, vvSeq] of Object.entries(parsed.versionVector)) {
+            if (
+              !isSafeObjectKey(vvPeer) ||
+              typeof vvSeq !== 'number' ||
+              !Number.isSafeInteger(vvSeq) ||
+              vvSeq < 0
+            ) {
+              return {
+                message:
+                  'Rejected revoked writer payload with malformed versionVector entry.',
+                ok: false,
+              };
+            }
+            if (vvPeer === writerDeviceId) {
+              if (vvSeq > limit) {
+                return {
+                  message:
+                    'Rejected revoked writer payload exceeding signed cutoff.',
+                  ok: false,
+                };
+              }
+            } else if (vvSeq > (vv[vvPeer] ?? 0)) {
+              return {
+                message:
+                  'Rejected revoked writer payload advancing another peer versionVector.',
+                ok: false,
+              };
+            }
+            if (Object.hasOwn(cutoff, vvPeer) && vvSeq > cutoff[vvPeer]) {
+              return {
+                message:
+                  'Rejected revoked writer payload exceeding signed cutoff.',
+                ok: false,
+              };
+            }
+          }
         }
         if (
           Array.isArray(parsed.frontiers) &&
-          parsed.frontiers.some(
-            (f) => f.peer === writerDeviceId && f.counter > limit
+          parsed.frontiers.some((f) =>
+            f.peer === writerDeviceId
+              ? f.counter > limit
+              : f.counter > (vv[f.peer] ?? 0)
           )
         ) {
           return {
@@ -2895,10 +2601,20 @@ function createInternalLocalOplog(
             ok: false,
           };
         }
+        return {
+          doc: cloneValue(parsed.doc),
+          isRevokedCutoff: true,
+          ok: true,
+          peer: parsed.peer,
+          seq: parsed.seq,
+          versionVector: parsed.versionVector,
+          writerDeviceId,
+        };
       }
       return {
         doc: cloneValue(parsed.doc),
         ok: true,
+        peer: typeof parsed.peer === 'string' ? parsed.peer : undefined,
         seq:
           typeof parsed.seq === 'number' && Number.isSafeInteger(parsed.seq)
             ? parsed.seq
@@ -3122,6 +2838,7 @@ function createInternalLocalOplog(
     },
     importBatch: async (payloads) => {
       let appliedCount = 0;
+      let docUpdated = false;
       let firstError: string | null = null;
       for (const payload of payloads) {
         const decoded = await decodePayloadBytes(payload);
@@ -3129,17 +2846,53 @@ function createInternalLocalOplog(
           firstError ??= decoded.message;
           continue;
         }
-        currentDoc = decoded.doc;
+        if (decoded.isRevokedCutoff && decoded.writerDeviceId) {
+          const writer = decoded.writerDeviceId;
+          const seq = decoded.seq ?? 0;
+          if (seq <= (vv[writer] ?? 0)) {
+            firstError ??=
+              'Rejected replayed revoked writer payload in importBatch.';
+            continue;
+          }
+          const hasOtherCommits =
+            localCommitCount > 0 ||
+            Object.entries(vv).some(([p, c]) => p !== writer && c > 0);
+          vv[writer] = seq;
+          if (!hasOtherCommits) {
+            currentDoc = decoded.doc;
+            docUpdated = true;
+          }
+          appliedCount += 1;
+          await storage.save(
+            [...opsPrefix, formatOpKeySegment(writer, seq)],
+            payload
+          );
+          continue;
+        }
+
+        const incomingVv = decoded.versionVector;
+        const localStrictlyDominates =
+          incomingVv !== undefined &&
+          Object.entries(vv).length > 0 &&
+          Object.entries(incomingVv).every(
+            ([p, c]) => typeof c === 'number' && c <= (vv[p] ?? 0)
+          ) &&
+          Object.entries(vv).some(([p, c]) => c > (incomingVv[p] ?? 0));
+
+        if (!localStrictlyDominates) {
+          currentDoc = decoded.doc;
+          docUpdated = true;
+        }
         counter += 1;
         vv[peer] = Math.max(vv[peer] ?? 0, counter);
-        mergeVersionVectors(vv, decoded.versionVector);
+        mergeVersionVectors(vv, incomingVv);
         appliedCount += 1;
         await storage.save(
           [...opsPrefix, formatOpKeySegment(peer, counter)],
           await encodeFrameBytes('update')
         );
       }
-      if (appliedCount > 0 && !destroyed) {
+      if (docUpdated && !destroyed) {
         adoptIntoMountedSession(currentDoc);
       }
       if (appliedCount === 0 && firstError !== null) {
@@ -3210,31 +2963,25 @@ function createDefaultLocalSyncApi(
   let phase: 'error' | 'hydrating' | 'ready' = 'hydrating';
   let phaseError: Error | undefined;
 
-  const buildStatus = (): LocalSyncStatus =>
-    phase === 'error'
+  const buildStatus = (): LocalSyncStatus => {
+    const base = {
+      activeEpochId,
+      conflictCount: conflictItems.length,
+      frontiers: oplog.frontiers(),
+      headEpochIds,
+      laggingWriterCount: laggingWriterItems.length,
+      needsEpochMerge,
+      pendingDepsCount: 0,
+      unreadableCount: unreadableItems.length,
+    };
+    return phase === 'error'
       ? Object.freeze({
-          activeEpochId,
-          conflictCount: conflictItems.length,
+          ...base,
           error: phaseError ?? new Error('LocalSync hydration failed.'),
-          frontiers: oplog.frontiers(),
-          headEpochIds,
-          laggingWriterCount: laggingWriterItems.length,
-          needsEpochMerge,
-          pendingDepsCount: 0,
           phase: 'error' as const,
-          unreadableCount: unreadableItems.length,
         })
-      : Object.freeze({
-          activeEpochId,
-          conflictCount: conflictItems.length,
-          frontiers: oplog.frontiers(),
-          headEpochIds,
-          laggingWriterCount: laggingWriterItems.length,
-          needsEpochMerge,
-          pendingDepsCount: 0,
-          phase,
-          unreadableCount: unreadableItems.length,
-        });
+      : Object.freeze({ ...base, phase });
+  };
 
   let statusSnapshot: LocalSyncStatus = buildStatus();
 
@@ -3419,10 +3166,8 @@ function resolveMountedLocalSyncApi(
   editor: Editor,
   options?: LocalSyncPluginOptions
 ): LocalSyncApi {
-  const session = editor.getSession() as {
-    readonly capabilityInstances?: Map<symbol, { readonly api?: LocalSyncApi }>;
-  };
-  const mounted = session.capabilityInstances?.get(
+  const mounted = getCapabilityInstance<unknown, LocalSyncApi>(
+    editor,
     LOCAL_SYNC_CAPABILITY_ID
   )?.api;
   return mounted ?? createDefaultLocalSyncApi(options, editor).api;

@@ -3,6 +3,7 @@ import {
   type Descendant,
   type Editor,
   type ElementNode,
+  getCapabilityInstance,
   getPlainText,
   isElementNode,
   isSafeObjectKey,
@@ -451,18 +452,9 @@ function isEditorReadOnlyOrRootLocked(editor: Editor, root?: string): boolean {
     return true;
   }
   const targetRoot = root ?? 'main';
-  const session = editor.getSession() as {
-    readonly capabilityInstances?: Map<
-      symbol,
-      {
-        readonly state?: {
-          readonly lockedRoots?: ReadonlySet<string> | readonly string[];
-        };
-      }
-    >;
-  };
-  const lockedRoots = session.capabilityInstances?.get(LOCK_CAPABILITY_SYMBOL)
-    ?.state?.lockedRoots;
+  const lockedRoots = getCapabilityInstance<{
+    readonly lockedRoots?: ReadonlySet<string> | readonly string[];
+  }>(editor, LOCK_CAPABILITY_SYMBOL)?.state?.lockedRoots;
   if (lockedRoots) {
     const hasRoot = (r: string) =>
       lockedRoots instanceof Set

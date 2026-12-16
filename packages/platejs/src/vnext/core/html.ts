@@ -1,4 +1,5 @@
 import {
+  decodeHtmlEntities,
   parseHtmlAttrs,
   RAW_SKIP_HTML_TAGS,
   scanHtmlTokens,
@@ -11,6 +12,8 @@ import type {
 import type { CompiledSchema } from './schema';
 import type { Descendant, ElementNode, NodeKey, Path, TextNode } from './types';
 import { isTextNode } from './types';
+
+export { decodeHtmlEntities };
 
 const HTML_TEXT_ESCAPE_RE = /[&<>]/;
 const HTML_ATTR_ESCAPE_RE = /[&<>"']/;
@@ -87,19 +90,6 @@ const BLOCKED_UNTRUSTED_ATTRS = new Set([
   'xml:base',
 ]);
 
-const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  apos: "'",
-  colon: ':',
-  gt: '>',
-  lt: '<',
-  nbsp: ' ',
-  newline: '\n',
-  quot: '"',
-  sol: '/',
-  tab: '\t',
-};
-
 const isReservedInternalAttr = (lower: string): boolean =>
   BLOCKED_UNTRUSTED_ATTRS.has(lower) ||
   lower.startsWith('data-editor-') ||
@@ -124,35 +114,6 @@ const hasAsciiControl = (raw: string): boolean => {
   }
   return false;
 };
-
-const decodeNumericEntity = (raw: string, radix: number): string => {
-  const cp = Number.parseInt(raw, radix);
-  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10_ff_ff) return '';
-  if (cp >= 0xd8_00 && cp <= 0xdf_ff) return '\uFFFD';
-  return String.fromCodePoint(cp);
-};
-
-/** Decodes named and numeric HTML character references in O(n) time. */
-export function decodeHtmlEntities(raw: string): string {
-  if (!raw.includes('&')) return raw;
-  return raw.replace(
-    /&(?:#[xX]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([a-zA-Z][a-zA-Z0-9]{1,15});)/g,
-    (
-      full,
-      hex: string | undefined,
-      dec: string | undefined,
-      named: string | undefined
-    ) => {
-      if (hex !== undefined) return decodeNumericEntity(hex, 16);
-      if (dec !== undefined) return decodeNumericEntity(dec, 10);
-      if (named !== undefined) {
-        const lower = named.toLowerCase();
-        if (Object.hasOwn(NAMED_ENTITIES, lower)) return NAMED_ENTITIES[lower];
-      }
-      return full;
-    }
-  );
-}
 
 const isSafeUrlCandidate = (candidate: string): boolean => {
   if (candidate.length === 0) return false;
@@ -516,12 +477,7 @@ export function resolveSanitizedAttrs(
 
 /** Returns true for internal editor/widget/reserved attribute names that DOM patching must never strip. */
 export function isProtectedEditorAttr(attrName: string): boolean {
-  const lower = attrName.toLowerCase();
-  return (
-    isReservedInternalAttr(lower) ||
-    lower === 'data-align' ||
-    lower === 'data-indent'
-  );
+  return isReservedInternalAttr(attrName.toLowerCase());
 }
 
 /** Serializes sanitized HTML attributes, classes, styles, and protected attrs. */
@@ -1307,9 +1263,11 @@ export function renderNodeToHtml(
     return `<${hostTag}${attrs}><span data-widget-portal="true" contenteditable="false">${widgetStaticHtml}</span>${contentHtml}</${hostTag}>`;
   }
 
-  const validWrappers = Array.isArray(spec.wrappers)
-    ? spec.wrappers.filter((w) => !VOID_TAGS.has(sanitizeTag(w.tag, 'div')))
-    : [];
+  const isVoidTag = VOID_TAGS.has(tag);
+  const validWrappers =
+    !isVoidTag && Array.isArray(spec.wrappers)
+      ? spec.wrappers.filter((w) => !VOID_TAGS.has(sanitizeTag(w.tag, 'div')))
+      : [];
   const hasWrappers = validWrappers.length > 0;
   const attrs = serializeAttrs(
     spec.attrs,
@@ -1321,7 +1279,7 @@ export function renderNodeToHtml(
     attrOpts
   );
 
-  if (VOID_TAGS.has(tag)) {
+  if (isVoidTag) {
     return `<${tag}${attrs}>`;
   }
 

@@ -569,3 +569,23 @@ export function isDocumentSession(value: unknown): value is InternalSession {
     (value as InternalSession)[SESSION_BRAND]
   );
 }
+
+/** Looks up a mounted session capability instance by symbol without exposing internal session fields. */
+export function getCapabilityInstance<TState = unknown, TApi = unknown>(
+  target:
+    | DocumentSession
+    | { readonly getSession?: () => DocumentSession }
+    | null
+    | undefined,
+  capabilityId: symbol
+): CapabilityInstance<TState, TApi> | undefined {
+  if (!target || typeof target !== 'object') return undefined;
+  const session =
+    'getSession' in target && typeof target.getSession === 'function'
+      ? target.getSession()
+      : target;
+  if (!isDocumentSession(session)) return undefined;
+  return session.capabilityInstances.get(capabilityId) as
+    | CapabilityInstance<TState, TApi>
+    | undefined;
+}

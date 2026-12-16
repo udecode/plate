@@ -616,7 +616,8 @@ function wrappersMatchDom(
 function applySanitizedSpecToElement(
   domEl: HTMLElement,
   spec: DOMElementSpecHint,
-  track?: DOMSyncTrack
+  track?: DOMSyncTrack,
+  preserveAlign = false
 ): void {
   const resolved = resolveSanitizedAttrs(
     spec.attrs,
@@ -629,6 +630,7 @@ function applySanitizedSpecToElement(
   for (const attr of Array.from(domEl.attributes)) {
     const lower = attr.name.toLowerCase();
     if (lower === 'class' || lower === 'style') continue;
+    if (preserveAlign && lower === 'data-align') continue;
     if (isProtectedEditorAttr(lower)) continue;
     if (!resolved.attrs.has(lower)) {
       attrNamesToRemove.push(attr.name);
@@ -762,7 +764,8 @@ export function createDomReconcilerCore(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   getSchema: () => CompiledSchema | undefined = () => undefined,
-  getKit: () => CompiledKit | undefined = () => undefined
+  getKit: () => CompiledKit | undefined = () => undefined,
+  isReadOnly: () => boolean = () => false
 ): DomReconcilerCore {
   const doc = editable.ownerDocument;
   const activeHoles = new Map<NodeKey, WidgetHoleInfo>();
@@ -933,7 +936,8 @@ export function createDomReconcilerCore(
       resolveKey,
       getSchema(),
       activeKit(),
-      path
+      path,
+      isReadOnly()
     );
     domEl.replaceWith(nextEl);
     const survivingKeys = new Set<NodeKey>();
@@ -1068,7 +1072,8 @@ export function createDomReconcilerCore(
             resolveKey,
             schema,
             kit,
-            [start + 1]
+            [start + 1],
+            isReadOnly()
           );
         }
         patched0.after(nextEl);
@@ -1144,7 +1149,7 @@ export function createDomReconcilerCore(
           [...parentPath, cursor],
           resolveKey,
           track,
-          forceSpecRefresh,
+          forceSpecRefresh || Boolean(kit?.injects.length),
           isTopLevel
         );
         nextSibling = finalEl;
@@ -1174,7 +1179,8 @@ export function createDomReconcilerCore(
           hasActiveWidgets() ? widgetHooks : undefined,
           resolveKey,
           schema,
-          kit
+          kit,
+          isReadOnly()
         );
         const anchorBeforeEl = nextSibling
           ? nextSibling.previousElementSibling
@@ -1238,7 +1244,8 @@ export function createDomReconcilerCore(
               resolveKey,
               schema,
               kit,
-              [runStart + j]
+              [runStart + j],
+              isReadOnly()
             );
             if (nextSibling) nextSibling.before(created);
             else container.append(created);
@@ -1259,7 +1266,8 @@ export function createDomReconcilerCore(
               hasActiveWidgets() ? widgetHooks : undefined,
               resolveKey,
               schema,
-              kit
+              kit,
+              isReadOnly()
             )
           );
         }
@@ -1296,12 +1304,21 @@ export function createDomReconcilerCore(
     forceSpecRefresh = false,
     isTopLevel = false
   ): EditorDomElement => {
-    if (oldNode === newNode && !forceSpecRefresh) {
+    const kit = activeKit();
+    const hasKitInjects = Boolean(kit?.injects.length);
+    const pathChanged =
+      isTopLevel &&
+      domEl.__edBlockIdx !== undefined &&
+      domEl.__edBlockIdx !== path[0];
+    if (
+      oldNode === newNode &&
+      !forceSpecRefresh &&
+      !(hasKitInjects && pathChanged)
+    ) {
       if (isTopLevel) domEl.__edBlockIdx = path[0];
       return domEl;
     }
 
-    const kit = activeKit();
     if (!isElementNode(newNode)) {
       return replaceElementPreservingSurvivors(
         domEl,
@@ -1325,6 +1342,7 @@ export function createDomReconcilerCore(
     // Fast path 1: single plain text leaf with unchanged block props -> surgical CharacterData patch
     if (
       !forceSpecRefresh &&
+      !hasKitInjects &&
       !isWidget &&
       !wasWidget &&
       !isVoid &&
@@ -1387,16 +1405,28 @@ export function createDomReconcilerCore(
     if (domEl.getAttribute('data-node-type') !== newNode.type) {
       domEl.setAttribute('data-node-type', newNode.type);
     }
-    const nextAlign = typeof newNode.align === 'string' ? newNode.align : null;
+    const nextAlign =
+      typeof newNode.align === 'string' &&
+      (newNode.align === 'left' ||
+        newNode.align === 'center' ||
+        newNode.align === 'right' ||
+        newNode.align === 'justify')
+        ? newNode.align
+        : null;
+    const specUpdated =
+      forceSpecRefresh ||
+      hasKitInjects ||
+      !oldEl ||
+      !sameBlockProps(oldEl, newNode);
+    if (specUpdated) {
+      applySanitizedSpecToElement(domEl, nextSpec, track, nextAlign !== null);
+    }
     if (nextAlign) {
       if (domEl.getAttribute('data-align') !== nextAlign) {
         domEl.setAttribute('data-align', nextAlign);
       }
-    } else if (domEl.hasAttribute('data-align')) {
+    } else if (!specUpdated && domEl.hasAttribute('data-align')) {
       domEl.removeAttribute('data-align');
-    }
-    if (forceSpecRefresh || !oldEl || !sameBlockProps(oldEl, newNode)) {
-      applySanitizedSpecToElement(domEl, nextSpec, track);
     }
 
     const container = getContentContainer(domEl);
@@ -1475,6 +1505,34 @@ export function createDomReconcilerCore(
               false,
               forceSpecRefresh
             );
+            if (
+              hasKitInjects &&
+              diff.prevEnd !== diff.nextEnd &&
+              diff.nextEnd < newKids.length
+            ) {
+              const updatedDomKids: EditorDomElement[] = [];
+              for (const ch of container.children as unknown as Iterable<HTMLElement>) {
+                if (ch.getAttribute('data-editor-node') === 'element') {
+                  updatedDomKids.push(ch);
+                }
+              }
+              for (
+                let i = diff.nextEnd;
+                i < newKids.length && i < updatedDomKids.length;
+                i += 1
+              ) {
+                patchElementInPlace(
+                  updatedDomKids[i],
+                  newKids[i],
+                  newKids[i],
+                  [...path, i],
+                  resolveKey,
+                  track,
+                  true,
+                  false
+                );
+              }
+            }
           }
         }
         domEl.__edNode = newNode;
@@ -1524,14 +1582,16 @@ export function createLinearSlotView(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   getSchema: () => CompiledSchema | undefined = () => undefined,
-  getKit: () => CompiledKit | undefined = () => undefined
+  getKit: () => CompiledKit | undefined = () => undefined,
+  isReadOnly: () => boolean = () => false
 ): MountedBlockSlotView {
   const core = createDomReconcilerCore(
     editable,
     domSpec,
     widgetHooks,
     getSchema,
-    getKit
+    getKit,
+    isReadOnly
   );
   const {
     activeHoles,
@@ -1649,7 +1709,8 @@ export function createLinearSlotView(
       hasActiveWidgets() ? widgetHooks : undefined,
       resolveKey,
       getSchema(),
-      activeKit()
+      activeKit(),
+      isReadOnly()
     );
     if (children.length <= 256) {
       const domKids = editable.children;
@@ -1762,6 +1823,28 @@ export function createLinearSlotView(
     mountedCount = nextChunks
       ? nextChunks.length
       : (nextChildren?.length ?? editable.children.length);
+    if (
+      prevEnd !== nextEnd &&
+      Boolean(activeKit()?.injects.length) &&
+      nextEnd < mountedCount
+    ) {
+      for (let i = nextEnd; i < mountedCount; i += 1) {
+        const shiftedEl = domChildren[i] as EditorDomElement | undefined;
+        const shiftedNode = getNew(i);
+        if (shiftedEl && shiftedNode) {
+          patchElementInPlace(
+            shiftedEl,
+            shiftedNode,
+            shiftedNode,
+            [i],
+            resolveKey,
+            track,
+            true,
+            true
+          );
+        }
+      }
+    }
     emitHolesSynced();
     return true;
   };

@@ -1551,9 +1551,26 @@ export function getMarkdownFrontmatter(
 
 const UTF8_ENCODER = new TextEncoder();
 
-function checkMarkdownSourceByteLimit(
-  source: string,
-  limits?: Partial<MarkdownParseLimits>
+function markdownLimitError(
+  limit: 'maxBytes' | 'maxCharacters' | 'maxDepth' | 'maxNodes',
+  actual: number,
+  maximum: number,
+  message: string
+): MarkdownErrorDiagnostic {
+  return {
+    actual,
+    code: 'markdown-limit-exceeded',
+    limit,
+    maximum,
+    message,
+    severity: 'error',
+  };
+}
+
+function checkByteCountLimit(
+  candidateBytes: number,
+  limits?: Partial<MarkdownParseLimits>,
+  label = 'Markdown input size'
 ): MarkdownErrorDiagnostic | null {
   if (!limits || limits.maxBytes === undefined) return null;
   const { maxBytes } = limits;
@@ -1562,43 +1579,39 @@ function checkMarkdownSourceByteLimit(
     !Number.isFinite(maxBytes) ||
     maxBytes < 0
   ) {
-    return {
-      actual: source.length,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxBytes',
-      maximum: 0,
-      message: `Invalid maxBytes limit (${String(maxBytes)}).`,
-      severity: 'error',
-    };
+    return markdownLimitError(
+      'maxBytes',
+      candidateBytes,
+      0,
+      `Invalid maxBytes limit (${String(maxBytes)}).`
+    );
   }
-  // UTF-8 byte length is always >= UTF-16 code unit length, so length > maxBytes fast-rejects without encoding.
-  if (source.length > maxBytes) {
-    return {
-      actual: source.length,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxBytes',
-      maximum: maxBytes,
-      message: `Markdown input exceeds maxBytes (${maxBytes}).`,
-      severity: 'error',
-    };
-  }
-  const actual = UTF8_ENCODER.encode(source).byteLength;
-  if (actual > maxBytes) {
-    return {
-      actual,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxBytes',
-      maximum: maxBytes,
-      message: `Markdown input size (${actual} bytes) exceeds maxBytes (${maxBytes}).`,
-      severity: 'error',
-    };
+  if (candidateBytes > maxBytes) {
+    return markdownLimitError(
+      'maxBytes',
+      candidateBytes,
+      maxBytes,
+      `${label} (${candidateBytes} bytes) exceeds maxBytes (${maxBytes}).`
+    );
   }
   return null;
 }
 
+function checkMarkdownSourceByteLimit(
+  source: string,
+  limits?: Partial<MarkdownParseLimits>
+): MarkdownErrorDiagnostic | null {
+  if (!limits || limits.maxBytes === undefined) return null;
+  // UTF-8 byte length is always >= UTF-16 code unit length, so length > maxBytes fast-rejects without encoding.
+  const fastErr = checkByteCountLimit(source.length, limits);
+  if (fastErr) return fastErr;
+  return checkByteCountLimit(UTF8_ENCODER.encode(source).byteLength, limits);
+}
+
 function checkParsedNodesLimits(
   nodes: readonly Descendant[],
-  limits?: Partial<MarkdownParseLimits>
+  limits?: Partial<MarkdownParseLimits>,
+  counter?: { count: number }
 ): MarkdownErrorDiagnostic | null {
   if (!limits) return null;
   const { maxDepth, maxNodes } = limits;
@@ -1606,31 +1619,27 @@ function checkParsedNodesLimits(
     maxNodes !== undefined &&
     (typeof maxNodes !== 'number' || !Number.isFinite(maxNodes) || maxNodes < 0)
   ) {
-    return {
-      actual: 0,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxNodes',
-      maximum: 0,
-      message: `Invalid maxNodes limit (${String(maxNodes)}).`,
-      severity: 'error',
-    };
+    return markdownLimitError(
+      'maxNodes',
+      0,
+      0,
+      `Invalid maxNodes limit (${String(maxNodes)}).`
+    );
   }
   if (
     maxDepth !== undefined &&
     (typeof maxDepth !== 'number' || !Number.isFinite(maxDepth) || maxDepth < 0)
   ) {
-    return {
-      actual: 0,
-      code: 'markdown-limit-exceeded',
-      limit: 'maxDepth',
-      maximum: 0,
-      message: `Invalid maxDepth limit (${String(maxDepth)}).`,
-      severity: 'error',
-    };
+    return markdownLimitError(
+      'maxDepth',
+      0,
+      0,
+      `Invalid maxDepth limit (${String(maxDepth)}).`
+    );
   }
   if (maxNodes === undefined && maxDepth === undefined) return null;
 
-  let count = 0;
+  let count = counter?.count ?? 0;
   const stack: Array<{ readonly depth: number; readonly node: Descendant }> =
     [];
   for (let i = nodes.length - 1; i >= 0; i -= 1) {
@@ -1640,25 +1649,22 @@ function checkParsedNodesLimits(
     const item = stack.pop();
     if (!item) break;
     count += 1;
+    if (counter) counter.count = count;
     if (maxNodes !== undefined && count > maxNodes) {
-      return {
-        actual: count,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxNodes',
-        maximum: maxNodes,
-        message: `Markdown node count (${count}) exceeds maxNodes (${maxNodes}).`,
-        severity: 'error',
-      };
+      return markdownLimitError(
+        'maxNodes',
+        count,
+        maxNodes,
+        `Markdown node count (${count}) exceeds maxNodes (${maxNodes}).`
+      );
     }
     if (maxDepth !== undefined && item.depth > maxDepth) {
-      return {
-        actual: item.depth,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxDepth',
-        maximum: maxDepth,
-        message: `Markdown depth (${item.depth}) exceeds maxDepth (${maxDepth}).`,
-        severity: 'error',
-      };
+      return markdownLimitError(
+        'maxDepth',
+        item.depth,
+        maxDepth,
+        `Markdown depth (${item.depth}) exceeds maxDepth (${maxDepth}).`
+      );
     }
     if (isElementNode(item.node) && Array.isArray(item.node.children)) {
       for (let i = item.node.children.length - 1; i >= 0; i -= 1) {
@@ -1667,6 +1673,151 @@ function checkParsedNodesLimits(
     }
   }
   return null;
+}
+
+function extractPlaceholderRef(attrs: string): string | null {
+  let i = 0;
+  const len = attrs.length;
+  while (i < len) {
+    while (i < len && /\s/.test(attrs[i])) i += 1;
+    if (i >= len) break;
+    const nameStart = i;
+    while (i < len && /[A-Za-z0-9_:-]/.test(attrs[i])) i += 1;
+    if (i === nameStart) {
+      i += 1;
+      continue;
+    }
+    const name = attrs.slice(nameStart, i);
+    while (i < len && /\s/.test(attrs[i])) i += 1;
+    if (i >= len || attrs[i] !== '=') continue;
+    i += 1;
+    while (i < len && /\s/.test(attrs[i])) i += 1;
+    if (i >= len) break;
+    const quote = attrs[i];
+    if (quote !== '"' && quote !== "'") {
+      while (i < len && !/\s/.test(attrs[i])) i += 1;
+      continue;
+    }
+    i += 1;
+    const valStart = i;
+    while (i < len && attrs[i] !== quote) i += 1;
+    if (i >= len) return null;
+    const val = attrs.slice(valStart, i);
+    i += 1;
+    if (name === 'ref' && val.length > 0) return val;
+  }
+  return null;
+}
+
+function scanPlaceholderTags(
+  source: string,
+  tag: string
+): Array<{
+  readonly end: number;
+  readonly ref: string;
+  readonly start: number;
+}> {
+  const matches: Array<{
+    readonly end: number;
+    readonly ref: string;
+    readonly start: number;
+  }> = [];
+  const openPrefix = `<${tag}`;
+  const openLen = openPrefix.length;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let lineStart = 0;
+  const len = source.length;
+
+  while (lineStart < len) {
+    const nl = source.indexOf('\n', lineStart);
+    const lineEnd = nl === -1 ? len : nl;
+    const rawLineEnd =
+      lineEnd > lineStart && source[lineEnd - 1] === '\r'
+        ? lineEnd - 1
+        : lineEnd;
+
+    let p = lineStart;
+    while (p < rawLineEnd && p - lineStart < 3 && source[p] === ' ') p += 1;
+    if (p < rawLineEnd && (source[p] === '`' || source[p] === '~')) {
+      const ch = source[p];
+      let runEnd = p;
+      while (runEnd < rawLineEnd && source[runEnd] === ch) runEnd += 1;
+      const runLen = runEnd - p;
+      if (runLen >= 3) {
+        if (fenceChar === '') {
+          if (ch === '~' || !source.slice(runEnd, rawLineEnd).includes('`')) {
+            fenceChar = ch;
+            fenceLen = runLen;
+            lineStart = nl === -1 ? len : nl + 1;
+            continue;
+          }
+        } else if (
+          ch === fenceChar &&
+          runLen >= fenceLen &&
+          source.slice(runEnd, rawLineEnd).trim() === ''
+        ) {
+          fenceChar = '';
+          fenceLen = 0;
+          lineStart = nl === -1 ? len : nl + 1;
+          continue;
+        }
+      }
+    }
+
+    if (fenceChar === '') {
+      let pos = lineStart;
+      while (pos < rawLineEnd) {
+        const idx = source.indexOf(openPrefix, pos);
+        if (idx === -1 || idx >= rawLineEnd) break;
+        const afterTag = idx + openLen;
+        if (
+          afterTag >= rawLineEnd ||
+          (source[afterTag] !== ' ' && source[afterTag] !== '\t')
+        ) {
+          pos = afterTag;
+          continue;
+        }
+        let j = afterTag;
+        let quote = '';
+        let closedAt = -1;
+        let abortedAt = -1;
+        while (j < rawLineEnd) {
+          const c = source[j];
+          if (quote) {
+            if (c === quote) quote = '';
+          } else if (c === '"' || c === "'") {
+            quote = c;
+          } else if (c === '<') {
+            abortedAt = j;
+            break;
+          } else if (c === '>') {
+            closedAt = j;
+            break;
+          }
+          j += 1;
+        }
+        if (abortedAt !== -1) {
+          pos = abortedAt;
+          continue;
+        }
+        if (closedAt === -1) break;
+        if (closedAt > afterTag && source[closedAt - 1] === '/') {
+          const ref = extractPlaceholderRef(
+            source.slice(afterTag, closedAt - 1)
+          );
+          if (ref !== null) {
+            matches.push({ end: closedAt + 1, ref, start: idx });
+          }
+        }
+        pos = closedAt + 1;
+      }
+    }
+
+    lineStart = nl === -1 ? len : nl + 1;
+  }
+
+  return matches;
 }
 
 export function parseMarkdownDocument(
@@ -2113,50 +2264,25 @@ export function createMarkdownStream(
   let bufferBytes = 0;
   const limits = options?.limits;
 
-  const parseCurrent = (): Descendant[] => {
+  const parseSource = (src: string): Descendant[] => {
     if (options?.mode === 'inline') {
-      return parseInlineMarkdown(buffer);
+      return parseInlineMarkdown(src);
     }
-    const { frontmatterEndOffset } = splitMarkdownFrontmatter(buffer);
-    return parseBlocksWithExactSpans(buffer, frontmatterEndOffset).children;
+    const { frontmatterEndOffset } = splitMarkdownFrontmatter(src);
+    return parseBlocksWithExactSpans(src, frontmatterEndOffset).children;
   };
 
-  const checkCandidateBytes = (
+  const evaluateCandidate = (
+    candidateSource: string,
     candidateBytes: number
-  ): MarkdownErrorDiagnostic | null => {
-    if (!limits || limits.maxBytes === undefined) return null;
-    const { maxBytes } = limits;
-    if (
-      typeof maxBytes !== 'number' ||
-      !Number.isFinite(maxBytes) ||
-      maxBytes < 0
-    ) {
-      return {
-        actual: candidateBytes,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxBytes',
-        maximum: 0,
-        message: `Invalid maxBytes limit (${String(maxBytes)}).`,
-        severity: 'error',
-      };
-    }
-    if (candidateBytes > maxBytes) {
-      return {
-        actual: candidateBytes,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxBytes',
-        maximum: maxBytes,
-        message: `Markdown stream size (${candidateBytes} bytes) exceeds maxBytes (${maxBytes}).`,
-        severity: 'error',
-      };
-    }
-    return null;
-  };
-
-  const buildSnapshot = (): MarkdownStreamSnapshot => {
-    const err = checkCandidateBytes(bufferBytes);
+  ): MarkdownStreamSnapshot => {
+    const err = checkByteCountLimit(
+      candidateBytes,
+      limits,
+      'Markdown stream size'
+    );
     if (err) return { diagnostics: [err], ok: false };
-    const nodes = parseCurrent();
+    const nodes = parseSource(candidateSource);
     const treeErr = checkParsedNodesLimits(nodes, limits);
     if (treeErr) return { diagnostics: [treeErr], ok: false };
     return {
@@ -2169,27 +2295,28 @@ export function createMarkdownStream(
   return {
     append: (chunk) => {
       if (limits?.maxBytes !== undefined) {
-        const fastErr = checkCandidateBytes(bufferBytes + chunk.length);
+        const fastErr = checkByteCountLimit(
+          bufferBytes + chunk.length,
+          limits,
+          'Markdown stream size'
+        );
         if (fastErr) return { diagnostics: [fastErr], ok: false };
       }
-      const chunkBytes = UTF8_ENCODER.encode(chunk).byteLength;
-      const err = checkCandidateBytes(bufferBytes + chunkBytes);
-      if (err) return { diagnostics: [err], ok: false };
+      const nextBytes = bufferBytes + UTF8_ENCODER.encode(chunk).byteLength;
+      const snap = evaluateCandidate(buffer + chunk, nextBytes);
+      if (!snap.ok) return snap;
       buffer += chunk;
-      bufferBytes += chunkBytes;
-      return buildSnapshot();
+      bufferBytes = nextBytes;
+      return snap;
     },
     finish: () => {
-      const err = checkCandidateBytes(bufferBytes);
-      if (err) return { diagnostics: [err], ok: false };
-      const nodes = parseCurrent();
-      const treeErr = checkParsedNodesLimits(nodes, limits);
-      if (treeErr) return { diagnostics: [treeErr], ok: false };
+      const snap = evaluateCandidate(buffer, bufferBytes);
+      if (!snap.ok) return snap;
       return {
         diagnostics: [],
         ok: true,
         slice: {
-          content: nodes,
+          content: snap.nodes,
           openEnd: 0,
           openStart: 0,
         },
@@ -2203,11 +2330,13 @@ export function createMarkdownStream(
       const byteErr = checkMarkdownSourceByteLimit(source, limits);
       if (byteErr) return { diagnostics: [byteErr], ok: false };
       const nextBytes = UTF8_ENCODER.encode(source).byteLength;
+      const snap = evaluateCandidate(source, nextBytes);
+      if (!snap.ok) return snap;
       buffer = source;
       bufferBytes = nextBytes;
-      return buildSnapshot();
+      return snap;
     },
-    snapshot: buildSnapshot,
+    snapshot: () => evaluateCandidate(buffer, bufferBytes),
     get source() {
       return buffer;
     },
@@ -2773,14 +2902,12 @@ function validateMdastLimits(
     if (raw === undefined) return { value: fallback };
     if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
       return {
-        err: {
-          actual: 0,
-          code: 'markdown-limit-exceeded',
-          limit: limitName,
-          maximum: 0,
-          message: `Invalid ${limitName} limit (${String(raw)}).`,
-          severity: 'error',
-        },
+        err: markdownLimitError(
+          limitName,
+          0,
+          0,
+          `Invalid ${limitName} limit (${String(raw)}).`
+        ),
         value: 0,
       };
     }
@@ -2837,24 +2964,20 @@ function validateMdastLimits(
     const node = raw as MdNode;
     nodeCount += 1;
     if (nodeCount > maxNodes) {
-      return {
-        actual: nodeCount,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxNodes',
-        maximum: maxNodes,
-        message: `Markdown AST node count (${nodeCount}) exceeds maxNodes (${maxNodes}).`,
-        severity: 'error',
-      };
+      return markdownLimitError(
+        'maxNodes',
+        nodeCount,
+        maxNodes,
+        `Markdown AST node count (${nodeCount}) exceeds maxNodes (${maxNodes}).`
+      );
     }
     if (frame.depth > maxDepth) {
-      return {
-        actual: frame.depth,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxDepth',
-        maximum: maxDepth,
-        message: `Markdown AST depth (${frame.depth}) exceeds maxDepth (${maxDepth}).`,
-        severity: 'error',
-      };
+      return markdownLimitError(
+        'maxDepth',
+        frame.depth,
+        maxDepth,
+        `Markdown AST depth (${frame.depth}) exceeds maxDepth (${maxDepth}).`
+      );
     }
     if (typeof node.value === 'string') charCount += node.value.length;
     if (typeof node.url === 'string') charCount += node.url.length;
@@ -2862,14 +2985,12 @@ function validateMdastLimits(
     if (typeof node.title === 'string') charCount += node.title.length;
     if (typeof node.lang === 'string') charCount += node.lang.length;
     if (charCount > maxCharacters) {
-      return {
-        actual: charCount,
-        code: 'markdown-limit-exceeded',
-        limit: 'maxCharacters',
-        maximum: maxCharacters,
-        message: `Markdown AST character count (${charCount}) exceeds maxCharacters (${maxCharacters}).`,
-        severity: 'error',
-      };
+      return markdownLimitError(
+        'maxCharacters',
+        charCount,
+        maxCharacters,
+        `Markdown AST character count (${charCount}) exceeds maxCharacters (${maxCharacters}).`
+      );
     }
 
     if (Array.isArray(node.children) && node.children.length > 0) {
@@ -3068,10 +3189,21 @@ export const MarkdownPlugin = definePlugin({
       ): MarkdownPlaceholderParseResult => {
         const byteErr = checkMarkdownSourceByteLimit(source, options?.limits);
         if (byteErr) return { diagnostics: [byteErr], ok: false };
+        const nodeCounter = { count: 0 };
+        const limitErr = checkParsedNodesLimits(
+          [],
+          options?.limits,
+          nodeCounter
+        );
+        if (limitErr) return { diagnostics: [limitErr], ok: false };
         const tag = (options?.tag ?? options?.tagName ?? '').trim();
         if (!tag || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tag)) {
           const nodes = deserializeMarkdown(source);
-          const treeErr = checkParsedNodesLimits(nodes, options?.limits);
+          const treeErr = checkParsedNodesLimits(
+            nodes,
+            options?.limits,
+            nodeCounter
+          );
           if (treeErr) return { diagnostics: [treeErr], ok: false };
           return {
             diagnostics: [],
@@ -3079,32 +3211,35 @@ export const MarkdownPlugin = definePlugin({
             segments: [{ kind: 'nodes', nodes }],
           };
         }
-        const tagRe = new RegExp(
-          `<${tag}\\s+[^>]*ref=(?:"([^"]+)"|'([^']+)')[^>]*\\/>`,
-          'g'
-        );
+        const matches = scanPlaceholderTags(source, tag);
         const segments: MarkdownPlaceholderSegment[] = [];
         let cursor = 0;
-        let match: RegExpExecArray | null = tagRe.exec(source);
-        while (match !== null) {
-          const before = source.slice(cursor, match.index);
+        for (const match of matches) {
+          const before = source.slice(cursor, match.start);
           if (before.trim().length > 0) {
             const nodes = deserializeMarkdown(before);
-            const treeErr = checkParsedNodesLimits(nodes, options?.limits);
+            const treeErr = checkParsedNodesLimits(
+              nodes,
+              options?.limits,
+              nodeCounter
+            );
             if (treeErr) return { diagnostics: [treeErr], ok: false };
             segments.push({ kind: 'nodes', nodes });
           }
           segments.push({
             kind: 'placeholder',
-            ref: match[1] ?? match[2] ?? '',
+            ref: match.ref,
           });
-          cursor = match.index + match[0].length;
-          match = tagRe.exec(source);
+          cursor = match.end;
         }
         const tail = source.slice(cursor);
         if (tail.trim().length > 0 || segments.length === 0) {
           const nodes = deserializeMarkdown(tail);
-          const treeErr = checkParsedNodesLimits(nodes, options?.limits);
+          const treeErr = checkParsedNodesLimits(
+            nodes,
+            options?.limits,
+            nodeCounter
+          );
           if (treeErr) return { diagnostics: [treeErr], ok: false };
           segments.push({ kind: 'nodes', nodes });
         }

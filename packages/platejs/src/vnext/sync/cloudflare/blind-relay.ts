@@ -1,31 +1,36 @@
-import { cloneValue, sameValue } from '../../core';
+import { cloneValue } from '../../core';
 import {
   type BlindRelayEnvelopePage,
   type BlindRelayEpochResult,
   type BlindRelayPublishResult,
-  encodeInjectiveFields,
   type EncryptedEnvelope,
   type EnvelopeAuditMetadata,
-  type EnvelopeKind,
   evaluateEnvelopeRevocationAccess,
-  fromBase64Url,
-  isAllZero,
   type KeyEpochId,
   type KeyEpochRecord,
   type StorageAdapter,
   type StorageChunk,
   type StorageKey,
-  verifyEd25519,
+  type VerifiedKeyEpochGraph,
   verifyKeyEpochGraph,
 } from '../local';
+import {
+  BlindRelayCore,
+  type BlindRelayStore,
+  createMemoryRelayStore,
+  createStorageAdapterRelayStore,
+  isRelayStorageAdapter,
+  mapRelayErrorToFailure,
+  utf8ByteLength,
+} from '../local/blind-relay-core';
 import type { DurableStorageLike } from './kv-adapter';
 import {
+  createSqlAtomicRunner,
   type RoomSocket,
   type RoomState,
   type RoomStorage,
   type SqliteRoomStorage,
   sqliteStorage,
-  utf8ByteLength,
 } from './sqlite';
 
 export const BLIND_RELAY_PROTOCOL = 'blind-relay.2';
@@ -35,30 +40,17 @@ declare const WebSocketPair:
   | undefined;
 
 const DEFAULT_TABLE_NAME = '_blind_relay_chunks';
+const DEFAULT_SQL_PREFIX = 'blind_relay';
 const SQLITE_TABLE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const APPEND_ONLY_PART_BYTES = 1_500_000;
-const DEFAULT_MAX_ENVELOPE_BYTES = 1024 * 1024;
-const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024 + 64 * 1024;
-const DEFAULT_MAX_PAGE_LIMIT = 500;
-const DEFAULT_PAGE_LIMIT = 100;
 const RELAY_NAMESPACE = 'blind-relay';
-const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
-const VALID_ENVELOPE_KINDS = new Set<EnvelopeKind>([
-  'blob',
-  'inc',
-  'shallow',
-  'snap',
-  'snap-chunk',
-  'snap-manifest',
-]);
 
-type BlindRelayPublishRejectReason = Extract<
+type PublishRejectReason = Extract<
   BlindRelayPublishResult,
   { readonly ok: false }
 >['reason'];
-
-type BlindRelayEpochRejectReason = Extract<
+type EpochRejectReason = Extract<
   BlindRelayEpochResult,
   { readonly ok: false }
 >['reason'];
@@ -73,57 +65,6 @@ class BlindRelaySessionError extends Error {
     this.httpStatus = httpStatus;
     this.closeCode = closeCode;
   }
-}
-
-class BlindRelayPublishError extends Error {
-  readonly headEpochIds?: readonly KeyEpochId[];
-  readonly reason: BlindRelayPublishRejectReason;
-
-  constructor(
-    message: string,
-    reason: BlindRelayPublishRejectReason,
-    headEpochIds?: readonly KeyEpochId[]
-  ) {
-    super(message);
-    this.name = 'BlindRelayPublishError';
-    this.reason = reason;
-    this.headEpochIds = headEpochIds;
-  }
-}
-
-class BlindRelayEpochError extends Error {
-  readonly headEpochIds?: readonly KeyEpochId[];
-  readonly reason: BlindRelayEpochRejectReason;
-
-  constructor(
-    message: string,
-    reason: BlindRelayEpochRejectReason,
-    headEpochIds?: readonly KeyEpochId[]
-  ) {
-    super(message);
-    this.name = 'BlindRelayEpochError';
-    this.reason = reason;
-    this.headEpochIds = headEpochIds;
-  }
-}
-
-function buildEnvelopeSigData(
-  envelope: EncryptedEnvelope
-): Uint8Array<ArrayBuffer> {
-  return encodeInjectiveFields([
-    DOMAIN_ENVELOPE_SIG,
-    String(envelope.version),
-    envelope.spaceId,
-    envelope.docId,
-    envelope.epochId,
-    envelope.kind,
-    envelope.writerDeviceId,
-    envelope.version === 2 ? envelope.retentionBucket : '',
-    envelope.version === 2 ? envelope.dekId : '',
-    envelope.salt,
-    envelope.iv,
-    envelope.ciphertext,
-  ]);
 }
 
 function validateSqliteTableName(tableName: string): void {
@@ -145,58 +86,35 @@ function validateKeySegments(key: StorageKey, allowEmpty: boolean): void {
   }
 }
 
-function encodeStorageKey(key: StorageKey): string {
-  return key.map((seg) => encodeURIComponent(seg)).join('\u001F');
-}
-
-function decodeStorageKey(encoded: string): StorageKey {
-  if (encoded.length === 0) return [];
-  return encoded.split('\u001F').map((seg) => decodeURIComponent(seg));
-}
-
-function storageKeyPrefixBounds(
-  prefix: StorageKey
-): { readonly end: string; readonly start: string } | null {
-  if (prefix.length === 0) return null;
-  const base = encodeStorageKey(prefix);
-  return { end: `${base}\u001F\uFFFF`, start: base };
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+const encodeStorageKey = (key: StorageKey): string =>
+  key.map((seg) => encodeURIComponent(seg)).join('\u001F');
+const decodeStorageKey = (encoded: string): StorageKey =>
+  encoded.length === 0 ? [] : encoded.split('\u001F').map(decodeURIComponent);
+const toArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
   const buf = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buf).set(bytes);
   return buf;
-}
-
-function toUint8Array(value: unknown): Uint8Array {
-  if (value instanceof Uint8Array) {
-    const copy = new Uint8Array(value.byteLength);
-    copy.set(value);
-    return copy;
-  }
-  if (value instanceof ArrayBuffer) {
-    return new Uint8Array(value.slice(0));
-  }
+};
+const toUint8Array = (value: unknown): Uint8Array => {
+  if (value instanceof Uint8Array) return new Uint8Array(value);
+  if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
   if (ArrayBuffer.isView(value)) {
-    const view = new Uint8Array(
-      value.buffer,
-      value.byteOffset,
-      value.byteLength
+    return new Uint8Array(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
     );
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(view);
-    return copy;
   }
   throw new Error('Durable Object SQLite returned a non-binary BLOB payload.');
-}
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i += 1) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
+};
+const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.byteLength === b.byteLength && a.every((v, i) => v === b[i]);
+const asAsync = <T>(fn: () => T): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    try {
+      resolve(fn());
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
 
 /** Options for 2-arg `appendOnlySqliteStorage(storage, options)`. */
 export type AppendOnlySqliteStorageOptions = Readonly<{
@@ -230,37 +148,14 @@ export function appendOnlySqliteStorage(
   }
 
   const storage = storageOrRoomName;
-  const opts =
-    (optionsOrStorage as AppendOnlySqliteStorageOptions | undefined) ?? {};
-  const tableName = opts.tableName ?? DEFAULT_TABLE_NAME;
+  const tableName =
+    (optionsOrStorage as AppendOnlySqliteStorageOptions | undefined)
+      ?.tableName ?? DEFAULT_TABLE_NAME;
   const partsTableName = `${tableName}_parts`;
   validateSqliteTableName(tableName);
 
   let initialized = false;
-  let savepointSeq = 0;
-
-  const runAtomic = <T>(fn: () => T): T => {
-    if (typeof storage.transactionSync === 'function') {
-      return storage.transactionSync(fn);
-    }
-    savepointSeq += 1;
-    const sp = `sp_append_${savepointSeq}`;
-    storage.sql.exec(`SAVEPOINT ${sp}`);
-    try {
-      const res = fn();
-      storage.sql.exec(`RELEASE SAVEPOINT ${sp}`);
-      return res;
-    } catch (error) {
-      try {
-        storage.sql.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
-        storage.sql.exec(`RELEASE SAVEPOINT ${sp}`);
-      } catch {
-        // Ignore rollback errors
-      }
-      throw error;
-    }
-  };
-
+  const runAtomic = createSqlAtomicRunner(storage, 'sp_append');
   const ensureTable = (): void => {
     if (initialized) return;
     storage.sql.exec(
@@ -273,17 +168,14 @@ export function appendOnlySqliteStorage(
   };
 
   const readEncodedSync = (encodedKey: string): Uint8Array | null => {
-    const rows = storage.sql
+    const row = storage.sql
       .exec(
         `SELECT data, is_chunked FROM "${tableName}" WHERE storage_key = ? LIMIT 1`,
         encodedKey
       )
-      .toArray();
-    const row = rows[0];
+      .toArray()[0];
     if (!row) return null;
-    const inline = toUint8Array(row.data);
-    if (row.is_chunked !== 1) return inline;
-
+    if (row.is_chunked !== 1) return toUint8Array(row.data);
     const partRows = storage.sql
       .exec(
         `SELECT data FROM "${partsTableName}" WHERE storage_key = ? ORDER BY part ASC`,
@@ -296,9 +188,9 @@ export function appendOnlySqliteStorage(
       );
     }
     const parts = partRows.map((part) => toUint8Array(part.data));
-    let total = 0;
-    for (const part of parts) total += part.byteLength;
-    const combined = new Uint8Array(total);
+    const combined = new Uint8Array(
+      parts.reduce((sum, p) => sum + p.byteLength, 0)
+    );
     let offset = 0;
     for (const part of parts) {
       combined.set(part, offset);
@@ -315,15 +207,6 @@ export function appendOnlySqliteStorage(
     key[5].length > 0 &&
     key[6].length > 0;
 
-  const asAsync = <T>(fn: () => T): Promise<T> =>
-    new Promise<T>((resolve, reject) => {
-      try {
-        resolve(fn());
-      } catch (error) {
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-
   return Object.freeze({
     load: (key: StorageKey) =>
       asAsync(() => {
@@ -335,9 +218,9 @@ export function appendOnlySqliteStorage(
       asAsync(() => {
         validateKeySegments(keyPrefix, true);
         ensureTable();
-        const bounds = storageKeyPrefixBounds(keyPrefix);
+        const base = keyPrefix.length > 0 ? encodeStorageKey(keyPrefix) : null;
         const rows =
-          bounds === null
+          base === null
             ? storage.sql
                 .exec(
                   `SELECT storage_key, data, is_chunked FROM "${tableName}" ORDER BY storage_key ASC`
@@ -346,28 +229,25 @@ export function appendOnlySqliteStorage(
             : storage.sql
                 .exec(
                   `SELECT storage_key, data, is_chunked FROM "${tableName}" WHERE storage_key >= ? AND storage_key < ? ORDER BY storage_key ASC`,
-                  bounds.start,
-                  bounds.end
+                  base,
+                  `${base}\u001F\uFFFF`
                 )
                 .toArray();
 
         const result: StorageChunk[] = [];
         for (const row of rows) {
           if (typeof row.storage_key !== 'string') continue;
-          const storageKey = row.storage_key;
-          const decoded = decodeStorageKey(storageKey);
+          const decoded = decodeStorageKey(row.storage_key);
           if (
             keyPrefix.length > 0 &&
             (decoded.length < keyPrefix.length ||
-              keyPrefix.some(
-                (seg: string, idx: number) => decoded[idx] !== seg
-              ))
+              keyPrefix.some((seg, idx) => decoded[idx] !== seg))
           ) {
             continue;
           }
           const data =
             row.is_chunked === 1
-              ? (readEncodedSync(storageKey) ?? toUint8Array(row.data))
+              ? (readEncodedSync(row.storage_key) ?? toUint8Array(row.data))
               : toUint8Array(row.data);
           result.push(Object.freeze({ data, key: decoded }));
         }
@@ -407,14 +287,10 @@ export function appendOnlySqliteStorage(
         ensureTable();
         const encoded = encodeStorageKey(key);
         const incoming = toUint8Array(data);
-        const needsParts = incoming.byteLength > APPEND_ONLY_PART_BYTES;
-
         const mismatch = runAtomic(() => {
           const existing = readEncodedSync(encoded);
-          if (existing !== null) {
-            return !bytesEqual(existing, incoming);
-          }
-          if (!needsParts) {
+          if (existing !== null) return !bytesEqual(existing, incoming);
+          if (incoming.byteLength <= APPEND_ONLY_PART_BYTES) {
             storage.sql.exec(
               `INSERT INTO "${tableName}" (storage_key, data, is_chunked) VALUES (?, ?, 0)`,
               encoded,
@@ -432,20 +308,20 @@ export function appendOnlySqliteStorage(
             offset < incoming.byteLength;
             offset += APPEND_ONLY_PART_BYTES, partIdx += 1
           ) {
-            const end = Math.min(
-              incoming.byteLength,
-              offset + APPEND_ONLY_PART_BYTES
-            );
             storage.sql.exec(
               `INSERT INTO "${partsTableName}" (storage_key, part, data) VALUES (?, ?, ?)`,
               encoded,
               partIdx,
-              toArrayBuffer(incoming.subarray(offset, end))
+              toArrayBuffer(
+                incoming.subarray(
+                  offset,
+                  Math.min(incoming.byteLength, offset + APPEND_ONLY_PART_BYTES)
+                )
+              )
             );
           }
           return false;
         });
-
         if (mismatch) {
           throw new Error(
             'appendOnlySqliteStorage refuses overwriting an existing key with different bytes.'
@@ -524,11 +400,6 @@ export interface BlindRelayRoomHostOptions {
   readonly trustedGenesisEpochId?: KeyEpochId;
 }
 
-interface StoredRelayEnvelope {
-  readonly envelope: EncryptedEnvelope;
-  readonly seq: number;
-}
-
 interface KvRelayMeta {
   readonly epochCount: number;
   readonly lastSeq: number;
@@ -544,47 +415,26 @@ interface NormalizedSocketSession {
   readonly roomId: string;
 }
 
-function isRoomState(value: unknown): value is RoomState {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'storage' in value &&
-    'id' in value &&
-    typeof (value as { acceptWebSocket?: unknown }).acceptWebSocket ===
-      'function'
-  );
-}
+const isRoomState = (v: unknown): v is RoomState =>
+  typeof v === 'object' &&
+  v !== null &&
+  'storage' in v &&
+  'id' in v &&
+  typeof (v as { acceptWebSocket?: unknown }).acceptWebSocket === 'function';
 
-function hasSqlStorage(storage: unknown): storage is {
-  readonly sql: RoomStorage['sql'];
-  readonly transactionSync?: RoomStorage['transactionSync'];
-} {
-  return (
-    typeof storage === 'object' &&
-    storage !== null &&
-    'sql' in storage &&
-    typeof (storage as { sql?: { exec?: unknown } }).sql?.exec === 'function'
-  );
-}
+const hasSqlStorage = (
+  s: unknown
+): s is Pick<RoomStorage, 'sql' | 'transactionSync'> =>
+  typeof s === 'object' &&
+  s !== null &&
+  'sql' in s &&
+  typeof (s as { sql?: { exec?: unknown } }).sql?.exec === 'function';
 
-function hasKvStorage(storage: unknown): storage is DurableStorageLike {
-  return (
-    typeof storage === 'object' &&
-    storage !== null &&
-    typeof (storage as { get?: unknown }).get === 'function' &&
-    typeof (storage as { put?: unknown }).put === 'function'
-  );
-}
-
-function isRoleWritable(role: BlindRelayAuthorizedSession['role']): boolean {
-  return role === 'admin' || role === 'member' || role === 'edit';
-}
-
-function isAccessWritable(
-  access: BlindRelayAuthorizedSession['access']
-): boolean {
-  return access === 'edit' || access === 'suggest';
-}
+const hasKvStorage = (s: unknown): s is DurableStorageLike =>
+  typeof s === 'object' &&
+  s !== null &&
+  typeof (s as { get?: unknown }).get === 'function' &&
+  typeof (s as { put?: unknown }).put === 'function';
 
 function isWriteAuthorizedSession(
   session: BlindRelayAuthorizedSession
@@ -592,104 +442,279 @@ function isWriteAuthorizedSession(
   const hasRole = session.role !== undefined;
   const hasAccess = session.access !== undefined;
   if (!hasRole && !hasAccess) return false;
-  if (hasRole && !isRoleWritable(session.role)) return false;
-  if (hasAccess && !isAccessWritable(session.access)) return false;
-  return true;
-}
-
-function normalizeRole(
-  session: BlindRelayAuthorizedSession
-): 'admin' | 'member' | 'viewer' {
-  if (!isWriteAuthorizedSession(session)) return 'viewer';
-  return session.role === 'admin' ? 'admin' : 'member';
-}
-
-function isValidEnvelopeShape(value: unknown): value is EncryptedEnvelope {
-  if (typeof value !== 'object' || value === null) return false;
-  const rec = value as Record<string, unknown>;
-  if (rec.version !== 1 && rec.version !== 2) return false;
   if (
-    rec.algorithm !== 'aes-256-gcm+hkdf+ed25519' ||
-    typeof rec.kind !== 'string' ||
-    !VALID_ENVELOPE_KINDS.has(rec.kind as EnvelopeKind) ||
-    typeof rec.ciphertext !== 'string' ||
-    rec.ciphertext.length === 0 ||
-    typeof rec.iv !== 'string' ||
-    rec.iv.length === 0 ||
-    typeof rec.salt !== 'string' ||
-    rec.salt.length === 0 ||
-    typeof rec.sig !== 'string' ||
-    rec.sig.length === 0 ||
-    typeof rec.epochId !== 'string' ||
-    rec.epochId.length === 0 ||
-    typeof rec.writerDeviceId !== 'string' ||
-    rec.writerDeviceId.length === 0 ||
-    typeof rec.spaceId !== 'string' ||
-    rec.spaceId.length === 0 ||
-    typeof rec.docId !== 'string' ||
-    rec.docId.length === 0
+    hasRole &&
+    session.role !== 'admin' &&
+    session.role !== 'member' &&
+    session.role !== 'edit'
   ) {
     return false;
   }
-  if (rec.version === 2) {
-    return (
-      typeof rec.dekId === 'string' &&
-      rec.dekId.length > 0 &&
-      typeof rec.retentionBucket === 'string' &&
-      rec.retentionBucket.length > 0
-    );
+  if (hasAccess && session.access !== 'edit' && session.access !== 'suggest') {
+    return false;
   }
   return true;
 }
 
-function isOriginAllowed(
-  origin: string,
-  request: Request,
-  allowedOrigins: BlindRelayRoomHostOptions['allowedOrigins']
-): boolean {
-  if (!allowedOrigins) return false;
-  if (typeof allowedOrigins === 'function') {
-    return Boolean(allowedOrigins(origin, request));
-  }
-  return allowedOrigins.includes(origin);
+const normalizeRole = (
+  session: BlindRelayAuthorizedSession
+): 'admin' | 'member' | 'viewer' =>
+  !isWriteAuthorizedSession(session)
+    ? 'viewer'
+    : session.role === 'admin'
+      ? 'admin'
+      : 'member';
+
+function createSqlRelayStore(
+  storage: Pick<RoomStorage, 'sql' | 'transactionSync'>,
+  tablePrefix: string
+): BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> {
+  const metaT = `${tablePrefix}_meta`;
+  const envT = `${tablePrefix}_envelopes`;
+  const epochT = `${tablePrefix}_epochs`;
+  let initialized = false;
+  const runTx = <T>(fn: () => T): T =>
+    typeof storage.transactionSync === 'function'
+      ? storage.transactionSync(fn)
+      : fn();
+
+  const ensureSchema = () => {
+    if (initialized) return;
+    runTx(() => {
+      storage.sql.exec(
+        `CREATE TABLE IF NOT EXISTS "${metaT}" (room_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL, epoch_count INTEGER NOT NULL)`
+      );
+      storage.sql.exec(
+        `CREATE TABLE IF NOT EXISTS "${envT}" (room_id TEXT NOT NULL, seq INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_id, seq))`
+      );
+      storage.sql.exec(
+        `CREATE TABLE IF NOT EXISTS "${epochT}" (room_id TEXT NOT NULL, idx INTEGER NOT NULL, epoch_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_id, idx))`
+      );
+    });
+    initialized = true;
+  };
+
+  const readMeta = (roomId: string) => {
+    const row = storage.sql
+      .exec(
+        `SELECT last_seq, epoch_count FROM "${metaT}" WHERE room_id = ?`,
+        roomId
+      )
+      .toArray()[0];
+    return {
+      epochCount: typeof row?.epoch_count === 'number' ? row.epoch_count : 0,
+      lastSeq: typeof row?.last_seq === 'number' ? row.last_seq : 0,
+    };
+  };
+
+  return {
+    appendEnvelope: (roomId, _env, serialized) => {
+      ensureSchema();
+      return Promise.resolve(
+        runTx(() => {
+          const meta = readMeta(roomId);
+          const maxEnv = storage.sql
+            .exec(
+              `SELECT COALESCE(MAX(seq), 0) AS m FROM "${envT}" WHERE room_id = ?`,
+              roomId
+            )
+            .toArray()[0]?.m;
+          const nextSeq =
+            Math.max(meta.lastSeq, typeof maxEnv === 'number' ? maxEnv : 0) + 1;
+          storage.sql.exec(
+            `INSERT INTO "${envT}" (room_id, seq, payload) VALUES (?, ?, ?)`,
+            roomId,
+            nextSeq,
+            serialized
+          );
+          storage.sql.exec(
+            `INSERT OR REPLACE INTO "${metaT}" (room_id, last_seq, epoch_count) VALUES (?, ?, ?)`,
+            roomId,
+            nextSeq,
+            meta.epochCount
+          );
+          return nextSeq;
+        })
+      );
+    },
+    appendEpoch: (roomId, record, serialized) => {
+      ensureSchema();
+      runTx(() => {
+        const meta = readMeta(roomId);
+        const maxIdx = storage.sql
+          .exec(
+            `SELECT COALESCE(MAX(idx), 0) AS m FROM "${epochT}" WHERE room_id = ?`,
+            roomId
+          )
+          .toArray()[0]?.m;
+        const nextIdx =
+          Math.max(meta.epochCount, typeof maxIdx === 'number' ? maxIdx : 0) +
+          1;
+        storage.sql.exec(
+          `INSERT INTO "${epochT}" (room_id, idx, epoch_id, payload) VALUES (?, ?, ?, ?)`,
+          roomId,
+          nextIdx,
+          record.epochId,
+          serialized
+        );
+        storage.sql.exec(
+          `INSERT OR REPLACE INTO "${metaT}" (room_id, last_seq, epoch_count) VALUES (?, ?, ?)`,
+          roomId,
+          meta.lastSeq,
+          nextIdx
+        );
+      });
+      return Promise.resolve();
+    },
+    readEnvelopes: (roomId, afterSeq, limit) => {
+      ensureSchema();
+      const rows =
+        limit !== undefined
+          ? storage.sql
+              .exec(
+                `SELECT seq, payload FROM "${envT}" WHERE room_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
+                roomId,
+                afterSeq,
+                limit + 1
+              )
+              .toArray()
+          : storage.sql
+              .exec(
+                `SELECT seq, payload FROM "${envT}" WHERE room_id = ? AND seq > ? ORDER BY seq ASC`,
+                roomId,
+                afterSeq
+              )
+              .toArray();
+      const hasMore = limit !== undefined && rows.length > limit;
+      const slice = hasMore ? rows.slice(0, limit) : rows;
+      return Promise.resolve({
+        envelopes: slice
+          .filter(
+            (r): r is { payload: string; seq: number } =>
+              typeof r.payload === 'string' && typeof r.seq === 'number'
+          )
+          .map((r) => ({
+            envelope: JSON.parse(r.payload) as EncryptedEnvelope,
+            seq: r.seq,
+          })),
+        hasMore,
+      });
+    },
+    readEpochs: (roomId) => {
+      ensureSchema();
+      return Promise.resolve(
+        storage.sql
+          .exec(
+            `SELECT payload FROM "${epochT}" WHERE room_id = ? ORDER BY idx ASC`,
+            roomId
+          )
+          .toArray()
+          .filter(
+            (r): r is { payload: string } => typeof r.payload === 'string'
+          )
+          .map((r) => JSON.parse(r.payload) as KeyEpochRecord)
+      );
+    },
+  };
 }
+
+function createKvRelayStore(
+  storage: DurableStorageLike
+): BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> {
+  const k = (roomId: string, suffix: string) =>
+    `blind-relay:${roomId}:${suffix}`;
+  const getMeta = async (roomId: string): Promise<KvRelayMeta> =>
+    (await storage.get<KvRelayMeta>(k(roomId, 'meta'))) ?? {
+      epochCount: 0,
+      lastSeq: 0,
+    };
+
+  return {
+    appendEnvelope: async (roomId, envelope) => {
+      const meta = await getMeta(roomId);
+      const nextSeq = meta.lastSeq + 1;
+      await storage.put(k(roomId, `env:${nextSeq}`), {
+        envelope,
+        seq: nextSeq,
+      });
+      await storage.put(k(roomId, 'meta'), {
+        epochCount: meta.epochCount,
+        lastSeq: nextSeq,
+      } satisfies KvRelayMeta);
+      return nextSeq;
+    },
+    appendEpoch: async (roomId, record) => {
+      const meta = await getMeta(roomId);
+      const nextIdx = meta.epochCount + 1;
+      await storage.put(k(roomId, `epoch:${nextIdx}`), record);
+      await storage.put(k(roomId, 'meta'), {
+        epochCount: nextIdx,
+        lastSeq: meta.lastSeq,
+      } satisfies KvRelayMeta);
+    },
+    readEnvelopes: async (roomId, afterSeq, limit) => {
+      const meta = await getMeta(roomId);
+      const out: Array<Readonly<{ envelope: EncryptedEnvelope; seq: number }>> =
+        [];
+      let hasMore = false;
+      for (let s = afterSeq + 1; s <= meta.lastSeq; s += 1) {
+        const rec = await storage.get<{ envelope?: EncryptedEnvelope }>(
+          k(roomId, `env:${s}`)
+        );
+        if (!rec?.envelope) continue;
+        if (limit !== undefined && out.length >= limit) {
+          hasMore = true;
+          break;
+        }
+        out.push({ envelope: cloneValue(rec.envelope), seq: s });
+      }
+      return { envelopes: out, hasMore };
+    },
+    readEpochs: async (roomId) => {
+      const meta = await getMeta(roomId);
+      const out: KeyEpochRecord[] = [];
+      for (let i = 1; i <= meta.epochCount; i += 1) {
+        const rec = await storage.get<KeyEpochRecord>(k(roomId, `epoch:${i}`));
+        if (rec) out.push(cloneValue(rec));
+      }
+      return out;
+    },
+  };
+}
+
+const sendJson = (
+  socket: BlindRelaySocketLike,
+  payload: Readonly<Record<string, unknown>>
+) => socket.send(JSON.stringify(payload));
 
 /**
  * Runtime Cloudflare Durable Object host for zero-knowledge E2EE blind relay rooms.
- * Enforces room binding, fail-closed authorization, viewer read-only isolation,
- * payload size caps, and cryptographic key-epoch graph verification.
+ * Delegates cryptographic epoch/envelope verification and storage to `BlindRelayCore`.
  */
 export class BlindRelayRoomHost {
   readonly docId: string;
   readonly documentId: string;
+  readonly holdTrustRoots: readonly string[];
   readonly roomId: string;
   readonly spaceId: string;
 
-  readonly #allowBootstrapGenesis: boolean;
   readonly #allowedOrigins?: BlindRelayRoomHostOptions['allowedOrigins'];
   readonly #authorize?: BlindRelayRoomHostOptions['authorize'];
-  readonly #boundDocId?: string;
-  readonly #boundSpaceId?: string;
+  readonly #closedSockets = new WeakSet<BlindRelaySocketLike>();
+  readonly #core: BlindRelayCore<
+    KeyEpochRecord,
+    EncryptedEnvelope,
+    EnvelopeAuditMetadata,
+    VerifiedKeyEpochGraph
+  >;
   readonly #isRevoked?: BlindRelayRoomHostOptions['isRevoked'];
-  readonly #maxConcurrentHeads?: number;
-  readonly #maxEnvelopeBytes: number;
-  readonly #maxEpochBytes: number;
-  readonly #maxPageLimit: number;
   readonly #maxRequestBytes: number;
-  readonly #maxStaleEpochLag?: number;
-  readonly #memEnvelopes: StoredRelayEnvelope[] = [];
-  readonly #memEpochs: KeyEpochRecord[] = [];
-  #memNextSeq = 0;
-  #queue: Promise<unknown> = Promise.resolve();
-  readonly #rawStorage: unknown;
   readonly #socketSessions = new Map<
     BlindRelaySocketLike,
     NormalizedSocketSession
   >();
   readonly #sockets = new Set<BlindRelaySocketLike>();
-  #sqlInitialized = false;
   readonly #state?: RoomState;
-  readonly #trustedGenesisEpochId?: KeyEpochId;
 
   constructor(options?: BlindRelayRoomHostOptions);
   constructor(state: RoomState, options?: BlindRelayRoomHostOptions);
@@ -697,17 +722,14 @@ export class BlindRelayRoomHost {
     stateOrOptions?: BlindRelayRoomHostOptions | RoomState,
     maybeOptions?: BlindRelayRoomHostOptions
   ) {
-    let state: RoomState | undefined;
-    let options: BlindRelayRoomHostOptions;
+    const state = isRoomState(stateOrOptions)
+      ? stateOrOptions
+      : stateOrOptions?.state;
+    const options = isRoomState(stateOrOptions)
+      ? (maybeOptions ?? {})
+      : (stateOrOptions ?? {});
 
-    if (isRoomState(stateOrOptions)) {
-      state = stateOrOptions;
-      options = maybeOptions ?? {};
-    } else {
-      options = stateOrOptions ?? {};
-      ({ state } = options);
-    }
-
+    const tablePrefix = options.tableName ?? DEFAULT_SQL_PREFIX;
     if (options.tableName !== undefined) {
       validateSqliteTableName(options.tableName);
     }
@@ -723,100 +745,76 @@ export class BlindRelayRoomHost {
     this.documentId = options.documentId ?? resolvedRoomId;
     this.docId = options.docId ?? resolvedRoomId;
     this.spaceId = options.spaceId ?? 'default';
-    this.#boundDocId = options.docId ?? options.documentId;
-    this.#boundSpaceId = options.spaceId;
     this.#state = state;
-    this.#rawStorage = options.storage ?? state?.storage;
     this.#authorize = options.authorize;
     this.#allowedOrigins = options.allowedOrigins;
     this.#isRevoked = options.isRevoked;
-    this.#trustedGenesisEpochId = options.trustedGenesisEpochId;
-    this.#allowBootstrapGenesis =
-      options.allowBootstrapGenesis ??
-      options.trustedGenesisEpochId === undefined;
-    this.#maxConcurrentHeads =
-      options.maxConcurrentHeads !== undefined &&
-      Number.isFinite(options.maxConcurrentHeads)
-        ? Math.max(1, Math.floor(options.maxConcurrentHeads))
-        : undefined;
-    this.#maxStaleEpochLag =
-      options.maxStaleEpochLag !== undefined &&
-      Number.isFinite(options.maxStaleEpochLag)
-        ? Math.max(0, Math.floor(options.maxStaleEpochLag))
-        : undefined;
-    const resolveFiniteCap = (
-      raw: number | undefined,
-      fallback: number,
-      min: number
-    ): number =>
-      raw !== undefined && Number.isFinite(raw)
-        ? Math.max(min, Math.floor(raw))
-        : fallback;
 
-    this.#maxEnvelopeBytes = resolveFiniteCap(
-      options.maxEnvelopeBytes,
-      DEFAULT_MAX_ENVELOPE_BYTES,
-      128
-    );
-    this.#maxEpochBytes = resolveFiniteCap(
-      options.maxEpochBytes,
-      DEFAULT_MAX_EPOCH_BYTES,
-      128
-    );
+    const rawStorage = options.storage ?? state?.storage;
+    const store: BlindRelayStore<KeyEpochRecord, EncryptedEnvelope> =
+      hasSqlStorage(rawStorage)
+        ? createSqlRelayStore(rawStorage, tablePrefix)
+        : isRelayStorageAdapter(rawStorage)
+          ? createStorageAdapterRelayStore(rawStorage)
+          : hasKvStorage(rawStorage)
+            ? createKvRelayStore(rawStorage)
+            : createMemoryRelayStore();
+
+    this.#core = new BlindRelayCore<
+      KeyEpochRecord,
+      EncryptedEnvelope,
+      EnvelopeAuditMetadata,
+      VerifiedKeyEpochGraph
+    >({
+      allowBootstrapGenesis: options.allowBootstrapGenesis,
+      boundDocId: options.docId ?? options.documentId,
+      boundSpaceId: options.spaceId,
+      holdTrustRoots: options.holdTrustRoots,
+      maxConcurrentHeads: options.maxConcurrentHeads,
+      maxEnvelopeBytes: options.maxEnvelopeBytes,
+      maxEpochBytes: options.maxEpochBytes,
+      maxPageLimit: options.maxPageLimit,
+      maxStaleEpochLag: options.maxStaleEpochLag,
+      store,
+      trustedGenesisEpochId: options.trustedGenesisEpochId,
+      verifier: {
+        evaluateEnvelopeRevocationAccess: (env, targetEpoch, verified) =>
+          evaluateEnvelopeRevocationAccess(env, targetEpoch, verified),
+        verifyKeyEpochGraph: (records, opts) =>
+          verifyKeyEpochGraph(records, opts),
+      },
+    });
+
+    this.holdTrustRoots = this.#core.holdTrustRoots;
     this.#maxRequestBytes = Math.max(
-      this.#maxEnvelopeBytes,
-      resolveFiniteCap(options.maxRequestBytes, DEFAULT_MAX_REQUEST_BYTES, 128)
-    );
-    this.#maxPageLimit = resolveFiniteCap(
-      options.maxPageLimit,
-      DEFAULT_MAX_PAGE_LIMIT,
-      1
+      this.#core.maxEnvelopeBytes,
+      options.maxRequestBytes !== undefined &&
+        Number.isFinite(options.maxRequestBytes)
+        ? Math.max(1, Math.floor(options.maxRequestBytes))
+        : DEFAULT_MAX_REQUEST_BYTES
     );
   }
 
-  #enqueue<T>(fn: () => Promise<T>): Promise<T> {
-    const task = this.#queue.then(fn);
-    this.#queue = task.then(
-      () => undefined,
-      () => undefined
-    );
-    return task;
-  }
-
-  #kvMetaKey(): string {
-    return `blind-relay:${this.roomId}:meta`;
-  }
-
-  #kvEnvKey(seq: number): string {
-    return `blind-relay:${this.roomId}:env:${seq}`;
-  }
-
-  #kvEpochKey(idx: number): string {
-    return `blind-relay:${this.roomId}:epoch:${idx}`;
-  }
-
-  #ensureSqlSchema(storage: {
-    readonly sql: RoomStorage['sql'];
-    readonly transactionSync?: RoomStorage['transactionSync'];
-  }): void {
-    if (this.#sqlInitialized) return;
-    const init = () => {
-      storage.sql.exec(
-        'CREATE TABLE IF NOT EXISTS blind_relay_meta (room_id TEXT PRIMARY KEY, last_seq INTEGER NOT NULL, epoch_count INTEGER NOT NULL)'
-      );
-      storage.sql.exec(
-        'CREATE TABLE IF NOT EXISTS blind_relay_envelopes (room_id TEXT NOT NULL, seq INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_id, seq))'
-      );
-      storage.sql.exec(
-        'CREATE TABLE IF NOT EXISTS blind_relay_epochs (room_id TEXT NOT NULL, idx INTEGER NOT NULL, epoch_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (room_id, idx))'
-      );
-    };
-    if (typeof storage.transactionSync === 'function') {
-      storage.transactionSync(init);
-    } else {
-      init();
+  #evictSocket(
+    socket: BlindRelaySocketLike,
+    closeCode?: number,
+    closeReason?: string
+  ): void {
+    this.#closedSockets.add(socket);
+    this.#sockets.delete(socket);
+    this.#socketSessions.delete(socket);
+    try {
+      socket.serializeAttachment?.(null);
+    } catch {
+      // Ignore attachment clear errors.
     }
-    this.#sqlInitialized = true;
+    if (closeCode !== undefined) {
+      try {
+        socket.close(closeCode, closeReason);
+      } catch {
+        // Ignore close errors.
+      }
+    }
   }
 
   async #validateSession(
@@ -885,12 +883,10 @@ export class BlindRelayRoomHost {
       );
     }
 
-    const actor = session.actor ?? session.actorId ?? session.deviceId ?? '';
-    const deviceId = session.deviceId ?? session.actorId ?? session.actor ?? '';
     return {
-      actor,
+      actor: session.actor ?? session.actorId ?? session.deviceId ?? '',
       canWrite,
-      deviceId,
+      deviceId: session.deviceId ?? session.actorId ?? session.actor ?? '',
       ...(session.exp !== undefined ? { exp: session.exp } : {}),
       ...(session.jti !== undefined ? { jti: session.jti } : {}),
       role: normalizeRole(session),
@@ -901,6 +897,7 @@ export class BlindRelayRoomHost {
   #readSocketSession(
     socket: BlindRelaySocketLike
   ): NormalizedSocketSession | null {
+    if (this.#closedSockets.has(socket)) return null;
     const cached = this.#socketSessions.get(socket);
     if (cached) return cached;
     const raw = socket.deserializeAttachment?.() as
@@ -910,7 +907,7 @@ export class BlindRelayRoomHost {
     if (!raw || typeof raw !== 'object' || raw.roomId !== this.roomId) {
       return null;
     }
-    const rawRole: 'admin' | 'member' | 'viewer' =
+    const rawRole =
       raw.role === 'admin'
         ? 'admin'
         : raw.role === 'member'
@@ -938,11 +935,13 @@ export class BlindRelayRoomHost {
   }
 
   #collectRoomSockets(): Set<BlindRelaySocketLike> {
-    const targets = new Set<BlindRelaySocketLike>(this.#sockets);
+    const targets = new Set<BlindRelaySocketLike>();
+    for (const s of this.#sockets) {
+      if (!this.#closedSockets.has(s)) targets.add(s);
+    }
     if (typeof this.#state?.getWebSockets === 'function') {
       for (const s of this.#state.getWebSockets()) {
-        const meta = this.#readSocketSession(s);
-        if (meta && meta.roomId === this.roomId) {
+        if (!this.#closedSockets.has(s) && this.#readSocketSession(s)) {
           targets.add(s);
         }
       }
@@ -953,21 +952,21 @@ export class BlindRelayRoomHost {
   async #scheduleNextExpiryAlarm(): Promise<void> {
     const storage = this.#state?.storage;
     if (!storage || typeof storage.setAlarm !== 'function') return;
+    const now = Date.now();
     let earliestMs = Number.POSITIVE_INFINITY;
     for (const s of this.#collectRoomSockets()) {
       const meta = this.#readSocketSession(s);
       if (meta?.exp !== undefined && Number.isFinite(meta.exp)) {
         const expMs = meta.exp * 1000;
-        if (expMs < earliestMs) earliestMs = expMs;
+        if (expMs > now && expMs < earliestMs) earliestMs = expMs;
       }
     }
     if (!Number.isFinite(earliestMs)) return;
-    const scheduledTime = Math.max(Date.now(), earliestMs);
     if (typeof storage.getAlarm === 'function') {
       const existing = await storage.getAlarm();
-      if (existing !== null && existing <= scheduledTime) return;
+      if (existing !== null && existing > now && existing <= earliestMs) return;
     }
-    await storage.setAlarm(scheduledTime);
+    await storage.setAlarm(earliestMs);
   }
 
   async #isSessionRevoked(meta: NormalizedSocketSession): Promise<boolean> {
@@ -981,86 +980,31 @@ export class BlindRelayRoomHost {
   }
 
   async #broadcastMessage(msg: string): Promise<void> {
-    const targets = this.#collectRoomSockets();
     const now = Date.now();
-    for (const s of targets) {
+    for (const s of this.#collectRoomSockets()) {
       const meta = this.#readSocketSession(s);
       if (!meta || meta.roomId !== this.roomId) {
-        this.#sockets.delete(s);
-        this.#socketSessions.delete(s);
-        continue;
-      }
-      if (meta.exp !== undefined && meta.exp * 1000 <= now) {
-        this.#sockets.delete(s);
-        this.#socketSessions.delete(s);
+        this.#evictSocket(s);
+      } else if (meta.exp !== undefined && meta.exp * 1000 <= now) {
+        this.#evictSocket(s, 4401, 'Session expired.');
+      } else if (await this.#isSessionRevoked(meta)) {
+        this.#evictSocket(s, 4003, 'Session token is revoked.');
+      } else {
         try {
-          s.close(4401, 'Session expired.');
+          s.send(msg);
         } catch {
-          // Ignore close errors.
-        }
-        continue;
-      }
-      if (await this.#isSessionRevoked(meta)) {
-        this.#sockets.delete(s);
-        this.#socketSessions.delete(s);
-        try {
-          s.close(4003, 'Session token is revoked.');
-        } catch {
-          // Ignore close errors.
-        }
-        continue;
-      }
-      try {
-        s.send(msg);
-      } catch {
-        this.#sockets.delete(s);
-        this.#socketSessions.delete(s);
-      }
-    }
-  }
-
-  async #readStoredEpochs(): Promise<KeyEpochRecord[]> {
-    if (hasSqlStorage(this.#rawStorage)) {
-      this.#ensureSqlSchema(this.#rawStorage);
-      const rows = this.#rawStorage.sql
-        .exec(
-          'SELECT payload FROM blind_relay_epochs WHERE room_id = ? ORDER BY idx ASC',
-          this.roomId
-        )
-        .toArray();
-      const out: KeyEpochRecord[] = [];
-      for (const row of rows) {
-        if (typeof row.payload === 'string') {
-          out.push(JSON.parse(row.payload) as KeyEpochRecord);
+          this.#evictSocket(s);
         }
       }
-      return out;
     }
-    if (hasKvStorage(this.#rawStorage)) {
-      const meta = await this.#rawStorage.get<KvRelayMeta>(this.#kvMetaKey());
-      if (!meta || meta.epochCount <= 0) return [];
-      const out: KeyEpochRecord[] = [];
-      for (let i = 1; i <= meta.epochCount; i += 1) {
-        const record = await this.#rawStorage.get<KeyEpochRecord>(
-          this.#kvEpochKey(i)
-        );
-        if (record) out.push(cloneValue(record));
-      }
-      return out;
-    }
-    return this.#memEpochs.map((e) => cloneValue(e));
   }
 
   async accept(
     socket: BlindRelaySocketLike,
     session: BlindRelayAuthorizedSession,
-    authContext?: Readonly<{
-      request?: Request;
-      token?: string | null;
-    }>
+    authContext?: Readonly<{ request?: Request; token?: string | null }>
   ): Promise<boolean> {
     let effectiveSession: BlindRelayAuthorizedSession | null = session;
-
     if (this.#authorize && authContext?.request) {
       effectiveSession = await this.#authorize({
         docId: this.docId,
@@ -1078,9 +1022,11 @@ export class BlindRelayRoomHost {
     const normalized = await this.#validateSession(effectiveSession, false);
     this.#state?.acceptWebSocket?.(socket as RoomSocket);
     const attachment: BlindRelaySocketAttachment = {
-      ...(normalized.canWrite && effectiveSession.access
-        ? { access: effectiveSession.access }
-        : { access: 'read' as const }),
+      ...(!normalized.canWrite
+        ? { access: 'read' as const }
+        : effectiveSession.access
+          ? { access: effectiveSession.access }
+          : {}),
       actor: normalized.actor,
       deviceId: normalized.deviceId,
       ...(normalized.exp !== undefined ? { exp: normalized.exp } : {}),
@@ -1091,288 +1037,30 @@ export class BlindRelayRoomHost {
     socket.serializeAttachment?.(attachment);
     this.#socketSessions.set(socket, normalized);
     this.#sockets.add(socket);
-    if (normalized.exp !== undefined) {
-      await this.#scheduleNextExpiryAlarm();
-    }
+    if (normalized.exp !== undefined) await this.#scheduleNextExpiryAlarm();
     return true;
   }
 
-  #appendEnvelopeWithAudit(
+  async #appendEnvelopeChecked(
     envelope: EncryptedEnvelope,
     session?: BlindRelayAuthorizedSession
   ): Promise<Readonly<{ audit: EnvelopeAuditMetadata; seq: number }>> {
-    return this.#enqueue(async () => {
-      if (session !== undefined) {
-        await this.#validateSession(session, true);
-      }
-      if (
-        typeof envelope === 'object' &&
-        envelope !== null &&
-        'version' in envelope &&
-        (envelope as { version?: unknown }).version !== 1 &&
-        (envelope as { version?: unknown }).version !== 2
-      ) {
-        throw new BlindRelayPublishError(
-          `Unsupported envelope version "${String((envelope as { version?: unknown }).version)}".`,
-          'unsupported-version'
-        );
-      }
-      if (!isValidEnvelopeShape(envelope)) {
-        throw new TypeError('Malformed EncryptedEnvelope payload.');
-      }
-      const serialized = JSON.stringify(envelope);
-      const byteLength = utf8ByteLength(serialized);
-      if (byteLength > this.#maxEnvelopeBytes) {
-        throw new RangeError(
-          `Envelope size ${byteLength} bytes exceeds maxEnvelopeBytes (${this.#maxEnvelopeBytes}).`
-        );
-      }
-      if (
-        this.#boundSpaceId !== undefined &&
-        envelope.spaceId !== this.#boundSpaceId
-      ) {
-        throw new BlindRelayPublishError(
-          `Envelope spaceId "${envelope.spaceId}" does not match room spaceId "${this.#boundSpaceId}".`,
-          'unauthorized'
-        );
-      }
-      if (
-        this.#boundDocId !== undefined &&
-        envelope.docId !== this.#boundDocId
-      ) {
-        throw new BlindRelayPublishError(
-          `Envelope docId "${envelope.docId}" does not match room docId "${this.#boundDocId}".`,
-          'unauthorized'
-        );
-      }
-
-      const existingEpochs = await this.#readStoredEpochs();
-      if (existingEpochs.length === 0) {
-        throw new BlindRelayPublishError(
-          'BlindRelayRoomHost refuses envelopes before a verified genesis key epoch is established.',
-          'invalid-epoch-chain'
-        );
-      }
-
-      const genesisRecord =
-        this.#trustedGenesisEpochId !== undefined
-          ? existingEpochs.find(
-              (e) => e.epochId === this.#trustedGenesisEpochId
-            )
-          : existingEpochs.find((e) => e.parentEpochIds.length === 0);
-      if (!genesisRecord) {
-        throw new BlindRelayPublishError(
-          'BlindRelayRoomHost missing trusted genesis epoch.',
-          'invalid-epoch-chain'
-        );
-      }
-      if (
-        envelope.spaceId !== genesisRecord.spaceId ||
-        envelope.docId !== genesisRecord.docId
-      ) {
-        throw new BlindRelayPublishError(
-          `Envelope scope (${envelope.spaceId}/${envelope.docId}) does not match room genesis epoch (${genesisRecord.spaceId}/${genesisRecord.docId}).`,
-          'unauthorized'
-        );
-      }
-
-      const verified = await verifyKeyEpochGraph(existingEpochs, {
-        docId: genesisRecord.docId,
-        spaceId: genesisRecord.spaceId,
-        trustedGenesisEpochId: genesisRecord.epochId,
-      });
-      if (!verified.ok) {
-        throw new BlindRelayPublishError(
-          `Invalid key epoch graph: ${verified.message}`,
-          'invalid-epoch-chain'
-        );
-      }
-
-      const headEpochIds = verified.heads.map((h) => h.epochId);
-      const targetEpoch = verified.epochs.find(
-        (e) => e.epochId === envelope.epochId
-      );
-      if (!targetEpoch) {
-        throw new BlindRelayPublishError(
-          `Envelope references unknown key epoch "${envelope.epochId}".`,
-          'key-pending',
-          headEpochIds
-        );
-      }
-      if (verified.excludedEpochIds.has(targetEpoch.epochId)) {
-        throw new BlindRelayPublishError(
-          `Envelope targets excluded key epoch "${envelope.epochId}".`,
-          'unauthorized',
-          headEpochIds
-        );
-      }
-
-      const members = verified.membersByEpochId.get(targetEpoch.epochId);
-      const writer = members?.find(
-        (m) => m.deviceId === envelope.writerDeviceId
-      );
-      if (!writer || writer.role === 'read') {
-        throw new BlindRelayPublishError(
-          `Envelope writer "${envelope.writerDeviceId}" is not authorized in epoch "${envelope.epochId}".`,
-          'unauthorized',
-          headEpochIds
-        );
-      }
-
-      let iv: Uint8Array;
-      let salt: Uint8Array;
-      try {
-        iv = fromBase64Url(envelope.iv);
-        salt = fromBase64Url(envelope.salt);
-        fromBase64Url(envelope.ciphertext);
-      } catch {
-        throw new BlindRelayPublishError(
-          'Envelope contains invalid base64url encoding.',
-          'invalid-signature',
-          headEpochIds
-        );
-      }
-      if (iv.byteLength !== 12 || salt.byteLength !== 16 || isAllZero(salt)) {
-        throw new BlindRelayPublishError(
-          'Envelope IV or HKDF salt is invalid.',
-          'invalid-signature',
-          headEpochIds
-        );
-      }
-
-      const sigValid = await verifyEd25519(
-        writer.signingPublicKey,
-        envelope.sig,
-        buildEnvelopeSigData(envelope)
-      );
-      if (!sigValid) {
-        throw new BlindRelayPublishError(
-          `Envelope signature verification failed for writer "${envelope.writerDeviceId}".`,
-          'invalid-signature',
-          headEpochIds
-        );
-      }
-
-      const access = evaluateEnvelopeRevocationAccess(
-        envelope,
-        targetEpoch,
-        verified
-      );
-      if (
-        access.cutoffRequired &&
-        (access.missingCutoff ||
-          access.revokedCutoff === undefined ||
-          !Object.hasOwn(access.revokedCutoff, envelope.writerDeviceId) ||
-          access.revokedCutoff[envelope.writerDeviceId] <= 0)
-      ) {
-        throw new BlindRelayPublishError(
-          `Envelope writer "${envelope.writerDeviceId}" is revoked at head without an explicit valid cutoff.`,
-          'unauthorized',
-          access.audit.headEpochIds
-        );
-      }
-      if (
-        this.#maxStaleEpochLag !== undefined &&
-        access.audit.epochLag > this.#maxStaleEpochLag
-      ) {
-        throw new BlindRelayPublishError(
-          `Envelope epoch lag ${access.audit.epochLag} exceeds maxStaleEpochLag (${this.#maxStaleEpochLag}).`,
-          'stale-epoch',
-          access.audit.headEpochIds
-        );
-      }
-
-      const storedEnvelope = cloneValue(envelope);
-      let assignedSeq: number;
-
-      if (hasSqlStorage(this.#rawStorage)) {
-        this.#ensureSqlSchema(this.#rawStorage);
-        const sqlStorage = this.#rawStorage;
-        const write = (): number => {
-          const metaRows = sqlStorage.sql
-            .exec(
-              'SELECT last_seq, epoch_count FROM blind_relay_meta WHERE room_id = ?',
-              this.roomId
-            )
-            .toArray();
-          const maxRows = sqlStorage.sql
-            .exec(
-              'SELECT COALESCE(MAX(seq), 0) AS max_seq FROM blind_relay_envelopes WHERE room_id = ?',
-              this.roomId
-            )
-            .toArray();
-          const metaLast =
-            typeof metaRows[0]?.last_seq === 'number'
-              ? metaRows[0].last_seq
-              : 0;
-          const epochCount =
-            typeof metaRows[0]?.epoch_count === 'number'
-              ? metaRows[0].epoch_count
-              : 0;
-          const maxEnv =
-            typeof maxRows[0]?.max_seq === 'number' ? maxRows[0].max_seq : 0;
-          const nextSeq = Math.max(metaLast, maxEnv) + 1;
-          sqlStorage.sql.exec(
-            'INSERT INTO blind_relay_envelopes (room_id, seq, payload) VALUES (?, ?, ?)',
-            this.roomId,
-            nextSeq,
-            serialized
-          );
-          sqlStorage.sql.exec(
-            'INSERT OR REPLACE INTO blind_relay_meta (room_id, last_seq, epoch_count) VALUES (?, ?, ?)',
-            this.roomId,
-            nextSeq,
-            epochCount
-          );
-          return nextSeq;
-        };
-        assignedSeq =
-          typeof sqlStorage.transactionSync === 'function'
-            ? sqlStorage.transactionSync(write)
-            : write();
-      } else if (hasKvStorage(this.#rawStorage)) {
-        const meta = (await this.#rawStorage.get<KvRelayMeta>(
-          this.#kvMetaKey()
-        )) ?? { epochCount: 0, lastSeq: 0 };
-        assignedSeq = meta.lastSeq + 1;
-        await this.#rawStorage.put(this.#kvEnvKey(assignedSeq), {
-          envelope: storedEnvelope,
-          seq: assignedSeq,
-        } satisfies StoredRelayEnvelope);
-        await this.#rawStorage.put(this.#kvMetaKey(), {
-          epochCount: meta.epochCount,
-          lastSeq: assignedSeq,
-        } satisfies KvRelayMeta);
-      } else {
-        this.#memNextSeq += 1;
-        assignedSeq = this.#memNextSeq;
-        this.#memEnvelopes.push({
-          envelope: storedEnvelope,
-          seq: assignedSeq,
-        });
-      }
-
-      await this.#broadcastMessage(
-        JSON.stringify({
-          envelope: storedEnvelope,
-          seq: assignedSeq,
-          type: 'envelope',
-        })
-      );
-      return { audit: access.audit, seq: assignedSeq };
-    });
+    if (session !== undefined) await this.#validateSession(session, true);
+    const res = await this.#core.appendEnvelopeWithAudit(this.roomId, envelope);
+    await this.#broadcastMessage(
+      JSON.stringify({ envelope: res.envelope, seq: res.seq, type: 'envelope' })
+    );
+    return { audit: res.audit, seq: res.seq };
   }
 
   appendEnvelope(
     envelope: EncryptedEnvelope,
     session?: BlindRelayAuthorizedSession
   ): Promise<number> {
-    return this.#appendEnvelopeWithAudit(envelope, session).then(
-      (res) => res.seq
-    );
+    return this.#appendEnvelopeChecked(envelope, session).then((r) => r.seq);
   }
 
-  #appendEpochWithResult(
+  async #appendEpochChecked(
     epoch: KeyEpochRecord,
     session?: BlindRelayAuthorizedSession
   ): Promise<
@@ -1381,267 +1069,42 @@ export class BlindRelayRoomHost {
       headEpochIds: readonly KeyEpochId[];
     }>
   > {
-    return this.#enqueue(async () => {
-      if (session !== undefined) {
-        await this.#validateSession(session, true);
-      }
-      if (!epoch || typeof epoch !== 'object') {
-        throw new TypeError('Malformed KeyEpochRecord payload.');
-      }
-      const serialized = JSON.stringify(epoch);
-      const byteLength = utf8ByteLength(serialized);
-      if (byteLength > this.#maxEpochBytes) {
-        throw new RangeError(
-          `Key epoch size ${byteLength} bytes exceeds maxEpochBytes (${this.#maxEpochBytes}).`
-        );
-      }
-      if (
-        this.#boundSpaceId !== undefined &&
-        epoch.spaceId !== this.#boundSpaceId
-      ) {
-        throw new BlindRelayEpochError(
-          `Key epoch spaceId "${epoch.spaceId}" does not match room spaceId "${this.#boundSpaceId}".`,
-          'unauthorized'
-        );
-      }
-      if (this.#boundDocId !== undefined && epoch.docId !== this.#boundDocId) {
-        throw new BlindRelayEpochError(
-          `Key epoch docId "${epoch.docId}" does not match room docId "${this.#boundDocId}".`,
-          'unauthorized'
-        );
-      }
-
-      const existingEpochs = await this.#readStoredEpochs();
-      const existingSame = existingEpochs.find(
-        (e) => e.epochId === epoch.epochId
-      );
-      if (existingSame) {
-        if (!sameValue(existingSame, epoch)) {
-          throw new BlindRelayEpochError(
-            `Key epoch "${epoch.epochId}" conflicts with an existing epoch record.`,
-            'epoch-conflict'
-          );
-        }
-        const existingGenesis =
-          this.#trustedGenesisEpochId ??
-          existingEpochs.find((e) => e.parentEpochIds.length === 0)?.epochId;
-        if (!existingGenesis) {
-          throw new BlindRelayEpochError(
-            'BlindRelayRoomHost missing trusted genesis epoch.',
-            'invalid-epoch-chain'
-          );
-        }
-        const verifiedExisting = await verifyKeyEpochGraph(existingEpochs, {
-          docId: existingSame.docId,
-          spaceId: existingSame.spaceId,
-          trustedGenesisEpochId: existingGenesis,
-        });
-        if (!verifiedExisting.ok) {
-          throw new BlindRelayEpochError(
-            `BlindRelayRoomHost invalid key epoch graph: ${verifiedExisting.message}`,
-            'invalid-epoch-chain'
-          );
-        }
-        return {
-          hasConcurrentHeads: verifiedExisting.hasConcurrentHeads,
-          headEpochIds: verifiedExisting.heads.map((h) => h.epochId),
-        };
-      }
-
-      const existingGenesis = existingEpochs.find(
-        (e) => e.parentEpochIds.length === 0
-      )?.epochId;
-      const expectedGenesis =
-        this.#trustedGenesisEpochId ??
-        existingGenesis ??
-        (this.#allowBootstrapGenesis &&
-        existingEpochs.length === 0 &&
-        epoch.depth === 0 &&
-        Array.isArray(epoch.parentEpochIds) &&
-        epoch.parentEpochIds.length === 0
-          ? epoch.epochId
-          : undefined);
-      if (!expectedGenesis) {
-        throw new BlindRelayEpochError(
-          'BlindRelayRoomHost refused unanchored genesis key epoch.',
-          'invalid-epoch-chain'
-        );
-      }
-
-      const verified = await verifyKeyEpochGraph([...existingEpochs, epoch], {
-        docId: epoch.docId,
-        spaceId: epoch.spaceId,
-        trustedGenesisEpochId: expectedGenesis,
-      });
-      if (!verified.ok) {
-        throw new BlindRelayEpochError(
-          `BlindRelayRoomHost rejected invalid key epoch: ${verified.message}`,
-          'invalid-epoch-chain'
-        );
-      }
-      if (
-        this.#maxConcurrentHeads !== undefined &&
-        verified.heads.length > this.#maxConcurrentHeads
-      ) {
-        throw new BlindRelayEpochError(
-          `Concurrent key epoch heads (${verified.heads.length}) exceed maxConcurrentHeads (${this.#maxConcurrentHeads}).`,
-          'too-many-heads',
-          verified.heads.map((h) => h.epochId)
-        );
-      }
-
-      const storedEpoch = cloneValue(epoch);
-
-      if (hasSqlStorage(this.#rawStorage)) {
-        this.#ensureSqlSchema(this.#rawStorage);
-        const sqlStorage = this.#rawStorage;
-        const write = (): void => {
-          const metaRows = sqlStorage.sql
-            .exec(
-              'SELECT last_seq, epoch_count FROM blind_relay_meta WHERE room_id = ?',
-              this.roomId
-            )
-            .toArray();
-          const maxRows = sqlStorage.sql
-            .exec(
-              'SELECT COALESCE(MAX(idx), 0) AS max_idx FROM blind_relay_epochs WHERE room_id = ?',
-              this.roomId
-            )
-            .toArray();
-          const lastSeq =
-            typeof metaRows[0]?.last_seq === 'number'
-              ? metaRows[0].last_seq
-              : 0;
-          const metaEpochCount =
-            typeof metaRows[0]?.epoch_count === 'number'
-              ? metaRows[0].epoch_count
-              : 0;
-          const maxIdx =
-            typeof maxRows[0]?.max_idx === 'number' ? maxRows[0].max_idx : 0;
-          const nextIdx = Math.max(metaEpochCount, maxIdx) + 1;
-          sqlStorage.sql.exec(
-            'INSERT INTO blind_relay_epochs (room_id, idx, epoch_id, payload) VALUES (?, ?, ?, ?)',
-            this.roomId,
-            nextIdx,
-            storedEpoch.epochId,
-            serialized
-          );
-          sqlStorage.sql.exec(
-            'INSERT OR REPLACE INTO blind_relay_meta (room_id, last_seq, epoch_count) VALUES (?, ?, ?)',
-            this.roomId,
-            lastSeq,
-            nextIdx
-          );
-        };
-        if (typeof sqlStorage.transactionSync === 'function') {
-          sqlStorage.transactionSync(write);
-        } else {
-          write();
-        }
-      } else if (hasKvStorage(this.#rawStorage)) {
-        const meta = (await this.#rawStorage.get<KvRelayMeta>(
-          this.#kvMetaKey()
-        )) ?? { epochCount: 0, lastSeq: 0 };
-        const nextIdx = meta.epochCount + 1;
-        await this.#rawStorage.put(this.#kvEpochKey(nextIdx), storedEpoch);
-        await this.#rawStorage.put(this.#kvMetaKey(), {
-          epochCount: nextIdx,
-          lastSeq: meta.lastSeq,
-        } satisfies KvRelayMeta);
-      } else {
-        this.#memEpochs.push(storedEpoch);
-      }
-
+    if (session !== undefined) await this.#validateSession(session, true);
+    const res = await this.#core.appendEpochWithResult(this.roomId, epoch);
+    if (res.inserted) {
       await this.#broadcastMessage(
-        JSON.stringify({ epoch: storedEpoch, type: 'epoch' })
+        JSON.stringify({ epoch: res.epoch, type: 'epoch' })
       );
-      return {
-        hasConcurrentHeads: verified.hasConcurrentHeads,
-        headEpochIds: verified.heads.map((h) => h.epochId),
-      };
-    });
+    }
+    return {
+      hasConcurrentHeads: res.hasConcurrentHeads,
+      headEpochIds: res.headEpochIds,
+    };
   }
 
   appendEpoch(
     epoch: KeyEpochRecord,
     session?: BlindRelayAuthorizedSession
   ): Promise<void> {
-    return this.#appendEpochWithResult(epoch, session).then(() => undefined);
+    return this.#appendEpochChecked(epoch, session).then(() => undefined);
   }
 
   fetchEnvelopes(sinceSeq = 0): Promise<readonly EncryptedEnvelope[]> {
-    return this.#enqueue(async () => {
-      const floor =
-        typeof sinceSeq === 'number' && Number.isFinite(sinceSeq)
-          ? Math.max(0, Math.floor(sinceSeq))
-          : 0;
-
-      if (hasSqlStorage(this.#rawStorage)) {
-        this.#ensureSqlSchema(this.#rawStorage);
-        const rows = this.#rawStorage.sql
-          .exec(
-            'SELECT payload FROM blind_relay_envelopes WHERE room_id = ? AND seq > ? ORDER BY seq ASC',
-            this.roomId,
-            floor
-          )
-          .toArray();
-        const out: EncryptedEnvelope[] = [];
-        for (const row of rows) {
-          if (typeof row.payload === 'string') {
-            out.push(JSON.parse(row.payload) as EncryptedEnvelope);
-          }
-        }
-        return out;
-      }
-      if (hasKvStorage(this.#rawStorage)) {
-        const meta = await this.#rawStorage.get<KvRelayMeta>(this.#kvMetaKey());
-        if (!meta || meta.lastSeq <= floor) return [];
-        const out: EncryptedEnvelope[] = [];
-        for (let s = floor + 1; s <= meta.lastSeq; s += 1) {
-          const record = await this.#rawStorage.get<StoredRelayEnvelope>(
-            this.#kvEnvKey(s)
-          );
-          if (record?.envelope) {
-            out.push(cloneValue(record.envelope));
-          }
-        }
-        return out;
-      }
-      return this.#memEnvelopes
-        .filter((item) => item.seq > floor)
-        .map((item) => cloneValue(item.envelope));
-    });
+    return this.#core.fetchEnvelopes(this.roomId, sinceSeq);
   }
 
   getEpochs(): Promise<readonly KeyEpochRecord[]> {
-    return this.#enqueue(() => this.#readStoredEpochs());
+    return this.#core.getEpochs(this.roomId);
   }
 
   listEpochs(): Promise<readonly KeyEpochRecord[]> {
     return this.getEpochs();
   }
 
-  async listEnvelopes(
+  listEnvelopes(
     options: Readonly<{ cursor?: string; limit?: number }> = {}
   ): Promise<BlindRelayEnvelopePage> {
-    const parsedCursor = options.cursor
-      ? Number.parseInt(options.cursor, 10)
-      : 0;
-    const start =
-      Number.isFinite(parsedCursor) && parsedCursor > 0 ? parsedCursor : 0;
-    const requestedLimit =
-      options.limit !== undefined && Number.isFinite(options.limit)
-        ? Math.floor(options.limit)
-        : DEFAULT_PAGE_LIMIT;
-    const limit = Math.max(1, Math.min(this.#maxPageLimit, requestedLimit));
-    const all = await this.fetchEnvelopes(start);
-    const slice = all.slice(0, limit);
-    const envelopes = slice.map((envelope, i) => ({
-      envelope,
-      id: `env-${start + i + 1}`,
-    }));
-    const nextCursor = all.length > limit ? String(start + slice.length) : null;
-    return { envelopes, nextCursor };
+    return this.#core.listEnvelopes(this.roomId, options);
   }
 
   async publishEnvelope(
@@ -1649,39 +1112,16 @@ export class BlindRelayRoomHost {
     session?: BlindRelayAuthorizedSession
   ): Promise<BlindRelayPublishResult> {
     try {
-      const { audit, seq } = await this.#appendEnvelopeWithAudit(
+      const { audit, seq } = await this.#appendEnvelopeChecked(
         envelope,
         session
       );
-      return {
-        audit,
-        envelopeId: `env-${seq}`,
-        ok: true,
-      };
+      return { audit, envelopeId: `env-${seq}`, ok: true };
     } catch (error) {
-      if (error instanceof BlindRelayPublishError) {
-        return {
-          ...(error.headEpochIds ? { headEpochIds: error.headEpochIds } : {}),
-          message: error.message,
-          ok: false,
-          reason: error.reason,
-        };
-      }
-      if (error instanceof BlindRelaySessionError) {
-        return {
-          message: error.message,
-          ok: false,
-          reason: 'unauthorized',
-        };
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      const reason =
-        error instanceof RangeError
-          ? ('size' as const)
-          : message.includes('unauthorized') || message.includes('denied')
-            ? ('unauthorized' as const)
-            : ('invalid-epoch-chain' as const);
-      return { message, ok: false, reason };
+      return mapRelayErrorToFailure<PublishRejectReason>(
+        error,
+        (e) => e instanceof BlindRelaySessionError
+      );
     }
   }
 
@@ -1690,45 +1130,27 @@ export class BlindRelayRoomHost {
     session?: BlindRelayAuthorizedSession
   ): Promise<BlindRelayEpochResult> {
     try {
-      const result = await this.#appendEpochWithResult(record, session);
-      return {
-        hasConcurrentHeads: result.hasConcurrentHeads,
-        headEpochIds: result.headEpochIds,
-        ok: true,
-      };
+      const result = await this.#appendEpochChecked(record, session);
+      return { ...result, ok: true };
     } catch (error) {
-      if (error instanceof BlindRelayEpochError) {
-        return {
-          ...(error.headEpochIds ? { headEpochIds: error.headEpochIds } : {}),
-          message: error.message,
-          ok: false,
-          reason: error.reason,
-        };
-      }
-      if (error instanceof BlindRelaySessionError) {
-        return {
-          message: error.message,
-          ok: false,
-          reason: 'unauthorized',
-        };
-      }
-      const message = error instanceof Error ? error.message : String(error);
-      const reason =
-        error instanceof RangeError
-          ? ('size' as const)
-          : message.includes('unauthorized') || message.includes('denied')
-            ? ('unauthorized' as const)
-            : ('invalid-epoch-chain' as const);
-      return { message, ok: false, reason };
+      return mapRelayErrorToFailure<EpochRejectReason>(
+        error,
+        (e) => e instanceof BlindRelaySessionError
+      );
     }
   }
 
   async fetch(request: Request): Promise<Response> {
     const origin = request.headers.get('origin');
-    if (origin && !isOriginAllowed(origin, request, this.#allowedOrigins)) {
+    const originOk =
+      !origin ||
+      (this.#allowedOrigins !== undefined &&
+        (typeof this.#allowedOrigins === 'function'
+          ? Boolean(this.#allowedOrigins(origin, request))
+          : this.#allowedOrigins.includes(origin)));
+    if (!originOk) {
       return Response.json({ error: 'Origin forbidden' }, { status: 403 });
     }
-
     if (!this.#authorize) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -1740,17 +1162,12 @@ export class BlindRelayRoomHost {
       ? authHeader.slice('Bearer '.length).trim() || null
       : null;
     if (isUpgrade && !token) {
-      const rawProto = request.headers.get('sec-websocket-protocol');
-      if (rawProto) {
-        const parts = rawProto
-          .split(',')
-          .map((p) => p.trim())
-          .filter(Boolean);
-        const bearerPart = parts.find((p) => p.startsWith('bearer.'));
-        if (bearerPart) {
-          token = bearerPart.slice('bearer.'.length).trim() || null;
-        }
-      }
+      const bearerPart = request.headers
+        .get('sec-websocket-protocol')
+        ?.split(',')
+        .map((p) => p.trim())
+        .find((p) => p.startsWith('bearer.'));
+      if (bearerPart) token = bearerPart.slice('bearer.'.length).trim() || null;
     }
 
     let session: BlindRelayAuthorizedSession | null = null;
@@ -1766,7 +1183,6 @@ export class BlindRelayRoomHost {
     } catch {
       session = null;
     }
-
     if (!session) {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
@@ -1774,11 +1190,12 @@ export class BlindRelayRoomHost {
     try {
       await this.#validateSession(session, false);
     } catch (error) {
-      const status =
-        error instanceof BlindRelaySessionError ? error.httpStatus : 401;
       return Response.json(
         { error: error instanceof Error ? error.message : 'Unauthorized' },
-        { status }
+        {
+          status:
+            error instanceof BlindRelaySessionError ? error.httpStatus : 401,
+        }
       );
     }
 
@@ -1790,11 +1207,12 @@ export class BlindRelayRoomHost {
       try {
         await this.accept(pair[1], session);
       } catch (error) {
-        const status =
-          error instanceof BlindRelaySessionError ? error.httpStatus : 401;
         return Response.json(
           { error: error instanceof Error ? error.message : 'Unauthorized' },
-          { status }
+          {
+            status:
+              error instanceof BlindRelaySessionError ? error.httpStatus : 401,
+          }
         );
       }
       const init: ResponseInit & { webSocket: unknown } = {
@@ -1807,48 +1225,32 @@ export class BlindRelayRoomHost {
 
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname.endsWith('/epochs')) {
-      const epochs = await this.getEpochs();
-      return Response.json({ epochs });
+      return Response.json({ epochs: await this.getEpochs() });
     }
     if (request.method === 'GET' && url.pathname.endsWith('/envelopes')) {
-      const rawLimit = url.searchParams.get('limit');
-      const parsedLimit =
-        rawLimit !== null ? Number.parseInt(rawLimit, 10) : undefined;
-      const page = await this.listEnvelopes({
-        cursor: url.searchParams.get('cursor') ?? undefined,
-        ...(parsedLimit !== undefined && Number.isFinite(parsedLimit)
-          ? { limit: parsedLimit }
-          : {}),
-      });
-      return Response.json(page);
+      const parsedLimit = Number.parseInt(
+        url.searchParams.get('limit') ?? '',
+        10
+      );
+      return Response.json(
+        await this.listEnvelopes({
+          cursor: url.searchParams.get('cursor') ?? undefined,
+          ...(Number.isFinite(parsedLimit) ? { limit: parsedLimit } : {}),
+        })
+      );
     }
     return Response.json({ error: 'Not found' }, { status: 404 });
   }
 
   async alarm(): Promise<void> {
     const now = Date.now();
-    const targets = this.#collectRoomSockets();
-    for (const socket of targets) {
+    for (const socket of this.#collectRoomSockets()) {
       const meta = this.#readSocketSession(socket);
       if (!meta) continue;
       if (meta.exp !== undefined && meta.exp * 1000 <= now) {
-        this.#sockets.delete(socket);
-        this.#socketSessions.delete(socket);
-        try {
-          socket.close(4001, 'Session expired.');
-        } catch {
-          // Ignore close errors.
-        }
-        continue;
-      }
-      if (await this.#isSessionRevoked(meta)) {
-        this.#sockets.delete(socket);
-        this.#socketSessions.delete(socket);
-        try {
-          socket.close(4003, 'Session token is revoked.');
-        } catch {
-          // Ignore close errors.
-        }
+        this.#evictSocket(socket, 4001, 'Session expired.');
+      } else if (await this.#isSessionRevoked(meta)) {
+        this.#evictSocket(socket, 4003, 'Session token is revoked.');
       }
     }
     await this.#scheduleNextExpiryAlarm();
@@ -1858,43 +1260,31 @@ export class BlindRelayRoomHost {
     socket: BlindRelaySocketLike,
     data: ArrayBuffer | string
   ): Promise<void> {
-    if (typeof data !== 'string') return;
+    if (this.#closedSockets.has(socket) || typeof data !== 'string') return;
     const meta = this.#readSocketSession(socket);
     if (!meta || meta.roomId !== this.roomId) {
-      this.#sockets.delete(socket);
-      this.#socketSessions.delete(socket);
-      try {
-        socket.close(4003, 'Unauthorized socket.');
-      } catch {
-        // Ignore close errors.
-      }
+      this.#evictSocket(socket, 4003, 'Unauthorized socket.');
       return;
     }
     try {
       await this.#validateSession(meta, false);
     } catch (error) {
-      this.#sockets.delete(socket);
-      this.#socketSessions.delete(socket);
-      const closeCode =
-        error instanceof BlindRelaySessionError ? error.closeCode : 4001;
-      const reason =
-        error instanceof Error ? error.message : 'Session unauthorized.';
-      try {
-        socket.close(closeCode, reason);
-      } catch {
-        // Ignore close errors.
-      }
+      this.#evictSocket(
+        socket,
+        error instanceof BlindRelaySessionError ? error.closeCode : 4001,
+        error instanceof Error ? error.message : 'Session unauthorized.'
+      );
       return;
     }
+    const sendErr = (
+      message: string,
+      reason: string,
+      extra?: Record<string, unknown>
+    ) =>
+      sendJson(socket, { message, ok: false, reason, ...extra, type: 'error' });
+
     if (utf8ByteLength(data) > this.#maxRequestBytes) {
-      socket.send(
-        JSON.stringify({
-          message: 'Frame exceeds maxRequestBytes.',
-          ok: false,
-          reason: 'size',
-          type: 'error',
-        })
-      );
+      sendErr('Frame exceeds maxRequestBytes.', 'size');
       return;
     }
 
@@ -1902,65 +1292,34 @@ export class BlindRelayRoomHost {
     try {
       parsed = JSON.parse(data);
     } catch {
-      socket.send(
-        JSON.stringify({
-          message: 'Invalid JSON frame.',
-          ok: false,
-          reason: 'protocol',
-          type: 'error',
-        })
-      );
+      sendErr('Invalid JSON frame.', 'protocol');
       return;
     }
     if (!parsed || typeof parsed !== 'object') return;
     const msg = parsed as Record<string, unknown>;
-    const requestId =
-      typeof msg.requestId === 'string' ? msg.requestId : undefined;
+    const reqTag =
+      typeof msg.requestId === 'string' ? { requestId: msg.requestId } : {};
 
     if (msg.type === 'ping') {
-      socket.send(
-        JSON.stringify({
-          ...(requestId ? { requestId } : {}),
-          type: 'pong',
-        })
-      );
-      return;
-    }
-    if (msg.type === 'list-epochs') {
-      const epochs = await this.getEpochs();
-      socket.send(
-        JSON.stringify({
-          epochs,
-          ...(requestId ? { requestId } : {}),
-          type: 'epochs',
-        })
-      );
-      return;
-    }
-    if (msg.type === 'list-envelopes') {
+      sendJson(socket, { ...reqTag, type: 'pong' });
+    } else if (msg.type === 'list-epochs') {
+      sendJson(socket, {
+        epochs: await this.getEpochs(),
+        ...reqTag,
+        type: 'epochs',
+      });
+    } else if (msg.type === 'list-envelopes') {
       const page = await this.listEnvelopes({
         cursor: typeof msg.cursor === 'string' ? msg.cursor : undefined,
         limit: typeof msg.limit === 'number' ? msg.limit : undefined,
       });
-      socket.send(
-        JSON.stringify({
-          ...page,
-          ...(requestId ? { requestId } : {}),
-          type: 'envelopes',
-        })
-      );
-      return;
-    }
-    if (msg.type === 'publish-envelope' || msg.type === 'envelope') {
+      sendJson(socket, { ...page, ...reqTag, type: 'envelopes' });
+    } else if (msg.type === 'publish-envelope' || msg.type === 'envelope') {
       if (!meta.canWrite) {
-        socket.send(
-          JSON.stringify({
-            message: 'Viewer session cannot publish envelopes.',
-            ok: false,
-            reason: 'unauthorized',
-            ...(requestId ? { requestId } : {}),
-            type: 'error',
-          })
+        sendErr(
+          'Viewer session cannot publish envelopes.',
+          'unauthorized',
+          reqTag
         );
         return;
       }
@@ -1968,25 +1327,13 @@ export class BlindRelayRoomHost {
         msg.envelope as EncryptedEnvelope,
         meta
       );
-      socket.send(
-        JSON.stringify({
-          ...res,
-          ...(requestId ? { requestId } : {}),
-          type: 'publish-envelope-result',
-        })
-      );
-      return;
-    }
-    if (msg.type === 'publish-epoch' || msg.type === 'epoch') {
+      sendJson(socket, { ...res, ...reqTag, type: 'publish-envelope-result' });
+    } else if (msg.type === 'publish-epoch' || msg.type === 'epoch') {
       if (!meta.canWrite) {
-        socket.send(
-          JSON.stringify({
-            message: 'Viewer session cannot publish key epochs.',
-            ok: false,
-            reason: 'unauthorized',
-            ...(requestId ? { requestId } : {}),
-            type: 'error',
-          })
+        sendErr(
+          'Viewer session cannot publish key epochs.',
+          'unauthorized',
+          reqTag
         );
         return;
       }
@@ -1994,24 +1341,16 @@ export class BlindRelayRoomHost {
         (msg.record ?? msg.epoch) as KeyEpochRecord,
         meta
       );
-      socket.send(
-        JSON.stringify({
-          ...res,
-          ...(requestId ? { requestId } : {}),
-          type: 'publish-epoch-result',
-        })
-      );
+      sendJson(socket, { ...res, ...reqTag, type: 'publish-epoch-result' });
     }
   }
 
   webSocketClose(socket: BlindRelaySocketLike): void {
-    this.#sockets.delete(socket);
-    this.#socketSessions.delete(socket);
+    this.#evictSocket(socket);
   }
 
   webSocketError(socket: BlindRelaySocketLike): void {
-    this.#sockets.delete(socket);
-    this.#socketSessions.delete(socket);
+    this.#evictSocket(socket);
   }
 }
 
