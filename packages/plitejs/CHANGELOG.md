@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.81
+
+### Patch Changes
+
+- [`fc923ba`](https://github.com/udecode/plate/commit/fc923ba7c7f4a73f863ff99da5fb98845a6fceb7) by [@zbeyens](https://github.com/zbeyens) – Block partial authored decisions that temporarily exceed a container's maximum child count on pending sibling or container changes instead of rejecting them as invalid
+
 ## 54.0.0-beta.80
 
 ## 54.0.0-beta.79
