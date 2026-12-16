@@ -568,6 +568,7 @@
     "plite-android-input-ctrlz-and-dirty-nodemap",
     "plite-android-input-fixes",
     "plite-atomic-wrap",
+    "plite-authored-max-bound-wait",
     "plite-authored-spare-min-reach",
     "plite-authored-split-fluid-column-widths",
     "plite-browser-handle-id-reconcile",
