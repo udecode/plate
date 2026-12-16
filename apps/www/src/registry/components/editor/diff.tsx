@@ -20,7 +20,11 @@ import {
   type PluginReference,
   type Value,
 } from 'platejs';
-import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import {
+  AuthoredPlugin,
+  type AuthoredReview,
+  projectAuthoredDocument,
+} from 'platejs/authored';
 import {
   type ComparedChange,
   type Comparison,
@@ -119,7 +123,37 @@ const codeDiffSyntaxClassName = [
   'dark:[--syntax-title:#c5a6ff]',
 ].join(' ');
 
+// Split and Unified code rows wrap long lines inside one row each, so the
+// `<pre>` drops its own padding, wrap toggle and horizontal scrolling.
+const codeRowsClassName = [
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:whitespace-pre-wrap!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:wrap-break-word!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:px-0!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:pt-9!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:pb-3!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:text-xs!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre]:leading-5!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_[data-code-block-header]_pre]:py-3!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre_code]:block!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre_code]:min-w-full!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_pre_code>[data-editor-dom-coverage-boundary]]:block',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_[aria-label="Disable_line_wrap"]]:hidden!',
+  '[&_:is([data-diff-code-split],[data-diff-code-unified])_[aria-label="Wrap_lines"]]:hidden!',
+].join(' ');
+
 const inlineCodeDiffClassName = [
+  codeRowsClassName,
+  // Single-line minified code keeps native inline marks, so a left rule and an
+  // underline on insertions pair with the line-through on deletions as
+  // non-color cues.
+  '[&_[data-diff-code-inline=true]_pre]:border-s-2',
+  '[&_[data-diff-code-inline=true]_pre]:border-s-emerald-700',
+  'dark:[&_[data-diff-code-inline=true]_pre]:border-s-emerald-400',
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:underline',
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-800',
+  'dark:[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-emerald-300',
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:decoration-[1.5px]',
+  '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:underline-offset-2',
   '[&_pre_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-[color-mix(in_oklab,var(--editor-insert)_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
   '[&_pre_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_10%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]',
   '[&_:is([data-editor-authored-kind~=insert],[data-editor-authored-kind~=delete])]:[--syntax-keyword:#a61d2e]',
@@ -302,24 +336,7 @@ const splitDiffClassName = [
   '[&_[data-diff-side=before][data-diff-block-kind=delete]:not([data-editor-void=true])]:bg-editor-delete/10',
   '[&_[data-diff-side=after][data-diff-block-kind]]:outline-editor-insert/50',
   '[&_[data-diff-side=after][data-diff-block-kind=insert]:not([data-editor-void=true])]:bg-editor-insert/10',
-  // Paired code blocks render one fixed-height row per line, so wrapping
-  // would break row alignment: both panes scroll horizontally instead.
-  '[&_[data-diff-code-split]_pre]:overflow-x-auto!',
-  '[&_[data-diff-code-split]:not([data-diff-code-split-wrap=true])_pre]:whitespace-pre!',
-  '[&_[data-diff-code-split][data-diff-code-split-wrap=true]_pre]:whitespace-pre-wrap!',
-  '[&_[data-diff-code-split][data-diff-code-split-wrap=true]_pre]:wrap-break-word!',
-  '[&_[data-diff-code-split]_pre]:px-0!',
-  '[&_[data-diff-code-split]_pre]:pt-9!',
-  '[&_[data-diff-code-split]_pre]:pb-3!',
-  '[&_[data-diff-code-split]_pre]:text-xs!',
-  '[&_[data-diff-code-split]_pre]:leading-5!',
-  '[&_[data-diff-code-split]_[data-code-block-header]_pre]:py-3!',
-  '[&_[data-diff-code-split]_pre_code]:block!',
-  '[&_[data-diff-code-split]:not([data-diff-code-split-wrap=true])_pre_code]:w-max!',
-  '[&_[data-diff-code-split]_pre_code]:min-w-full!',
-  '[&_[data-diff-code-split]_pre_code>[data-editor-dom-coverage-boundary]]:block',
-  '[&_[data-diff-code-split]_[aria-label="Disable_line_wrap"]]:hidden!',
-  '[&_[data-diff-code-split]_[aria-label="Wrap_lines"]]:hidden!',
+  codeRowsClassName,
   splitCodeDiffClassName,
 ].join(' ');
 
@@ -524,44 +541,6 @@ const scrollHunkGroups = (
       }
     } else if (!containOnly) {
       scrollToElement(target, behavior);
-    }
-
-    const codePre = target.closest<HTMLElement>(
-      '[data-diff-code-split]:not([data-diff-code-split-wrap=true]) pre'
-    );
-
-    if (
-      !containOnly &&
-      codePre &&
-      !scrolledContainers.has(codePre) &&
-      codePre.scrollWidth > codePre.clientWidth + 1
-    ) {
-      scrolledContainers.add(codePre);
-      const preRect = codePre.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-
-      if (targetRect.width > 0) {
-        const relativeLeft =
-          targetRect.left - preRect.left + codePre.scrollLeft;
-        const relativeRight =
-          targetRect.right - preRect.left + codePre.scrollLeft;
-        const maxLeft = Math.max(0, codePre.scrollWidth - codePre.clientWidth);
-        let nextLeft: number | null = null;
-
-        if (relativeRight <= codePre.clientWidth - 12) {
-          nextLeft = 0;
-        } else if (
-          targetRect.right > preRect.right - 12 ||
-          (codePre.scrollLeft > 0 && targetRect.left < preRect.left + 54)
-        ) {
-          nextLeft = Math.min(maxLeft, Math.max(0, relativeLeft - 68));
-        }
-
-        if (nextLeft !== null && Math.abs(nextLeft - codePre.scrollLeft) > 1) {
-          codePre.scrollLeft = nextLeft;
-          codePre.dispatchEvent(new Event('scroll'));
-        }
-      }
     }
   }
 };
@@ -2368,17 +2347,28 @@ type SplitCodeLayout = Readonly<{
   rows: readonly SplitCodeRow[];
   /** This pane's code, so a block whose rendered text differs stays unpaired. */
   text: string;
-  /** True for minified single-line code where wrapping cannot cause row drift. */
-  wrap: boolean;
 }>;
 
-type SplitCodeLayouts = Readonly<
-  Record<DiffPane, ReadonlyMap<number, SplitCodeLayout>>
->;
+/**
+ * One changed code block of the comparison as Unified rows: a paired block
+ * (`modify`) or a whole inserted or deleted one, with each side's diff ranges.
+ */
+type UnifiedCodeLayout = Readonly<{
+  ids: Readonly<Record<DiffPane, string | null>>;
+  kind: 'delete' | 'insert' | 'modify';
+  ranges: Readonly<Record<DiffPane, readonly CodeDiffRange[]>>;
+  rows: readonly SplitCodeRow[];
+  text: Readonly<Record<DiffPane, string>>;
+}>;
 
-const noSplitCodeLayouts: SplitCodeLayouts = {
-  after: new Map(),
-  before: new Map(),
+type CodeLayouts = Readonly<{
+  split: Readonly<Record<DiffPane, ReadonlyMap<number, SplitCodeLayout>>>;
+  unified: readonly UnifiedCodeLayout[];
+}>;
+
+const noCodeLayouts: CodeLayouts = {
+  split: { after: new Map(), before: new Map() },
+  unified: [],
 };
 
 type TextRange = Readonly<{ end: number; start: number }>;
@@ -2473,8 +2463,6 @@ const codeRowTint = {
   before: codeDiffDeleteTint,
 } as const;
 
-// Solid opaque backgrounds so horizontally scrolled code never bleeds behind
-// the sticky line-number and +/- gutter.
 const codeGutterBg = {
   after: {
     changed: codeDiffInsertTint,
@@ -2487,12 +2475,20 @@ const codeGutterBg = {
 } as const;
 
 // Opaque 18% word-change fill so intra-line emphasis never stacks alpha on top
-// of the 10% row tint and keeps every syntax token >=4.5:1 WCAG AA.
+// of the 10% row tint and keeps every syntax token >=4.5:1 WCAG AA. Deleted
+// words also strike through, so the change never relies on color alone.
 const codeChangeMark = {
   after:
     'bg-[color-mix(in_oklab,var(--editor-insert)_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]!',
   before:
-    'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]!',
+    'bg-[color-mix(in_oklab,var(--editor-delete,_var(--destructive))_18%,color-mix(in_oklab,var(--muted)_50%,var(--background)))]! line-through decoration-rose-900/75 dark:decoration-rose-300/75',
+} as const;
+
+// 2px left rules >=3:1 against the row tint (WCAG 1.4.11); unchanged and
+// spacer rows keep a transparent rule so gutters align.
+const codeRowRule = {
+  after: 'border-s-emerald-700 dark:border-s-emerald-400',
+  before: 'border-s-rose-700 dark:border-s-rose-400',
 } as const;
 
 const codeDiffRangesOf = (
@@ -2618,10 +2614,138 @@ const emptyLineDiffOf = (
   )[0]?.attributes;
 
 /**
- * Renders a paired code block as aligned rows inside its `<pre><code>`: line
- * number and sign gutters drawn from attributes (never copied), syntax tokens
- * merged with this pane's diff paint, and hatched rows facing the other pane's
- * unmatched lines.
+ * One code-diff row: a line number and sign gutter drawn from attributes
+ * (never copied), a 2px semantic left rule, and the line's syntax tokens
+ * merged with its diff paint. A missing line renders a hatched spacer row
+ * facing the other pane's unmatched line.
+ */
+function CodeDiffLineRow({
+  pane,
+  ranges,
+  row,
+  tokens,
+}: {
+  pane: DiffPane;
+  ranges: readonly CodeDiffRange[];
+  row: SplitCodeRow;
+  tokens: readonly SyntaxToken[];
+}) {
+  const line = row[pane];
+
+  if (!line) {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex min-h-5 w-full min-w-full border-s-2 border-s-transparent select-none"
+        data-diff-code-spacer="true"
+        data-slot="diff-code-row"
+      >
+        <span
+          className={cn(
+            'inline-flex shrink-0 items-start self-stretch border-e border-border/50',
+            codeGutterBg[pane].unchanged
+          )}
+          data-slot="diff-code-gutter"
+        >
+          <span className="w-8 shrink-0 pe-1.5" />
+          <span className="w-3.5 shrink-0" />
+        </span>
+        <span className="block min-w-0 flex-1 bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] opacity-60" />
+      </span>
+    );
+  }
+
+  const changed = row.kind !== 'unchanged';
+  const sign = changed ? (pane === 'before' ? '-' : '+') : '';
+  const emptyDiff =
+    changed && line.text.length === 0
+      ? emptyLineDiffOf(line, ranges)
+      : undefined;
+
+  return (
+    <span
+      className={cn(
+        'flex min-h-5 w-full min-w-full items-start border-s-2',
+        changed
+          ? [codeRowRule[pane], codeRowTint[pane], codeDiffSyntaxClassName]
+          : 'border-s-transparent'
+      )}
+      data-diff-code-row-kind={row.kind}
+      data-slot="diff-code-row"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'inline-flex shrink-0 items-start self-stretch border-e border-border/50 select-none',
+          codeGutterBg[pane][changed ? 'changed' : 'unchanged']
+        )}
+        data-slot="diff-code-gutter"
+      >
+        <span
+          className={cn(
+            'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
+            changed ? 'text-foreground/75' : 'text-foreground/65'
+          )}
+          data-line-number={line.lineNumber}
+        />
+        <span
+          className={cn(
+            'w-3.5 shrink-0 text-center text-xs leading-5 font-bold before:content-[attr(data-line-sign)]',
+            sign === '+' && 'text-emerald-900 dark:text-emerald-300',
+            sign === '-' && 'text-rose-900 dark:text-rose-300'
+          )}
+          data-line-sign={sign}
+        />
+      </span>
+      <span className="min-w-0 flex-1 ps-2 pe-3 wrap-break-word whitespace-pre-wrap">
+        {emptyDiff && <span {...emptyDiff} />}
+        {codeSegmentsOf(
+          line,
+          tokens,
+          clipModifyRowRanges(row, pane, ranges)
+        ).map(({ className, diff, start, text }) => (
+          <span
+            key={start}
+            {...diff}
+            className={
+              cn(
+                className,
+                diff &&
+                  (row.kind === 'modify'
+                    ? (diff['data-diff-kind'] === 'delete' ||
+                        diff['data-diff-kind'] === 'insert') &&
+                      codeChangeMark[pane]
+                    : changed && 'bg-transparent!')
+              ) || undefined
+            }
+            data-code-block-syntax={className ? '' : undefined}
+          >
+            {text}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+const useCodeSyntax = (editor: Editor, element: EditorElementNode) => {
+  const highlight = useCodeHighlightState(editor);
+
+  return {
+    language:
+      (typeof element.language === 'string' && element.language) ||
+      highlight?.defaultLanguage ||
+      null,
+    lowlight: highlight?.lowlight ?? null,
+  };
+};
+
+const codeRowKeyOf = (row: SplitCodeRow) =>
+  `${row.before?.lineNumber ?? ''}:${row.after?.lineNumber ?? ''}`;
+
+/**
+ * Renders one pane of a paired code block as rows aligned with the other
+ * pane, painted from this pane's live split preview.
  */
 function SplitCodeBlockLines({
   blockIndex,
@@ -2638,12 +2762,7 @@ function SplitCodeBlockLines({
   layout: SplitCodeLayout;
   pane: DiffPane;
 }) {
-  const highlight = useCodeHighlightState(editor);
-  const language =
-    (typeof element.language === 'string' && element.language) ||
-    highlight?.defaultLanguage ||
-    null;
-  const lowlight = highlight?.lowlight ?? null;
+  const { language, lowlight } = useCodeSyntax(editor, element);
   const tokens = React.useMemo(
     () => syntaxTokensOf(lowlight, language, layout.text),
     [language, layout.text, lowlight]
@@ -2654,117 +2773,57 @@ function SplitCodeBlockLines({
   const { texts } = splitPaintOf(children, comparison, pane);
   const ranges = codeDiffRangesOf(element, blockIndex, texts);
 
-  return layout.rows.map((row) => {
-    const key = `${row.before?.lineNumber ?? ''}:${row.after?.lineNumber ?? ''}`;
-    const line = row[pane];
+  return layout.rows.map((row) => (
+    <CodeDiffLineRow
+      key={codeRowKeyOf(row)}
+      pane={pane}
+      ranges={ranges}
+      row={row}
+      tokens={tokens}
+    />
+  ));
+}
 
-    if (!line) {
-      return (
-        <span
-          key={key}
-          aria-hidden="true"
-          className="flex h-5 w-full min-w-full select-none"
-          data-diff-code-spacer="true"
-          data-slot="diff-code-row"
-        >
-          <span
-            className={cn(
-              'inline-flex shrink-0 items-start self-stretch border-e border-border/50',
-              !layout.wrap && 'sticky start-0 z-10',
-              codeGutterBg[pane].unchanged
-            )}
-            data-slot="diff-code-gutter"
-          >
-            <span className="w-8 shrink-0 pe-1.5" />
-            <span className="w-3.5 shrink-0" />
-          </span>
-          <span className="block min-w-0 flex-1 bg-[repeating-linear-gradient(135deg,var(--border)_0_1px,transparent_1px_8px)] opacity-60" />
-        </span>
-      );
-    }
+/**
+ * Renders a changed code block in the Unified view as one row per unchanged,
+ * deleted or inserted line, and a modified line as its `-` row stacked over
+ * its `+` row.
+ */
+function UnifiedCodeBlockLines({
+  editor,
+  element,
+  layout,
+}: {
+  editor: Editor;
+  element: EditorElementNode;
+  layout: UnifiedCodeLayout;
+}) {
+  const { language, lowlight } = useCodeSyntax(editor, element);
+  const tokens = React.useMemo(
+    () => ({
+      after: syntaxTokensOf(lowlight, language, layout.text.after),
+      before: syntaxTokensOf(lowlight, language, layout.text.before),
+    }),
+    [language, layout.text, lowlight]
+  );
 
-    const changed = row.kind !== 'unchanged';
-    const sign = changed ? (pane === 'before' ? '-' : '+') : '';
-    const emptyDiff =
-      changed && line.text.length === 0
-        ? emptyLineDiffOf(line, ranges)
-        : undefined;
+  return layout.rows.flatMap((row) => {
+    const panes: readonly DiffPane[] =
+      row.kind === 'modify'
+        ? diffPanes
+        : row.kind === 'delete'
+          ? ['before']
+          : ['after'];
 
-    const gutterVariant = changed ? 'changed' : 'unchanged';
-
-    return (
-      <span
-        key={key}
-        className={cn(
-          'flex min-w-full',
-          layout.wrap ? 'min-h-5 w-full items-start' : 'h-5 w-max items-center',
-          changed && codeRowTint[pane],
-          changed && codeDiffSyntaxClassName
-        )}
-        data-diff-code-row-kind={row.kind}
-        data-slot="diff-code-row"
-      >
-        <span
-          aria-hidden="true"
-          className={cn(
-            'inline-flex shrink-0 items-start self-stretch border-e border-border/50 select-none',
-            !layout.wrap && 'sticky start-0 z-10',
-            codeGutterBg[pane][gutterVariant]
-          )}
-          data-slot="diff-code-gutter"
-        >
-          <span
-            className={cn(
-              'w-8 shrink-0 pe-1.5 text-right text-[11px] leading-5 tabular-nums before:content-[attr(data-line-number)]',
-              changed ? 'text-foreground/75' : 'text-foreground/65'
-            )}
-            data-line-number={line.lineNumber}
-          />
-          <span
-            className={cn(
-              'w-3.5 shrink-0 text-center text-xs leading-5 font-bold before:content-[attr(data-line-sign)]',
-              sign === '+' && 'text-emerald-900 dark:text-emerald-300',
-              sign === '-' && 'text-rose-900 dark:text-rose-300'
-            )}
-            data-line-sign={sign}
-          />
-        </span>
-        <span
-          className={cn(
-            'ps-2 pe-3',
-            layout.wrap
-              ? 'min-w-0 flex-1 whitespace-pre-wrap wrap-break-word'
-              : 'whitespace-pre'
-          )}
-        >
-          {emptyDiff && <span {...emptyDiff} />}
-          {codeSegmentsOf(
-            line,
-            tokens,
-            clipModifyRowRanges(row, pane, ranges)
-          ).map(({ className, diff, start, text }) => (
-            <span
-              key={start}
-              {...diff}
-              className={
-                cn(
-                  className,
-                  diff &&
-                    (row.kind === 'modify'
-                      ? (diff['data-diff-kind'] === 'delete' ||
-                          diff['data-diff-kind'] === 'insert') &&
-                        codeChangeMark[pane]
-                      : changed && 'bg-transparent!')
-                ) || undefined
-              }
-              data-code-block-syntax={className ? '' : undefined}
-            >
-              {text}
-            </span>
-          ))}
-        </span>
-      </span>
-    );
+    return panes.map((pane) => (
+      <CodeDiffLineRow
+        key={`${codeRowKeyOf(row)}:${pane}`}
+        pane={pane}
+        ranges={layout.ranges[pane]}
+        row={row}
+        tokens={tokens[pane]}
+      />
+    ));
   });
 }
 
@@ -2778,7 +2837,7 @@ const paneOfPreview = (
 
 const createSplitDiffHighlight = () => {
   let comparison: Comparison | null = null;
-  let codeLayouts = noSplitCodeLayouts;
+  let codeLayouts = noCodeLayouts;
   let effectSummaries = new Map<string, string>();
   let nodeSummaries = new Map<string, string>();
 
@@ -2802,28 +2861,101 @@ const createSplitDiffHighlight = () => {
       return undefined;
     }
 
-    const layout = codeLayouts[pane].get(path[0]);
+    const layout = codeLayouts.split[pane].get(path[0]);
 
     return layout?.text === NodeApi.string(element) ? layout : undefined;
   };
 
-  // Unified view and unpaired blocks return `undefined`, keeping Plite's own
-  // code rendering.
-  const wrapSplitCode: RenderNodeWrapper = ({
-    editor,
-    element,
-    renderPath,
-  }) => {
+  // Matches a Unified code block to its comparison layout: a whole inserted
+  // or deleted block by its own review mark, a modified one by the before and
+  // after text its leaves project to. An id match wins over equal text.
+  const unifiedCodeLayoutOf = (
+    reviewOf: (node: unknown) => AuthoredReview,
+    path: readonly number[] | undefined,
+    element: EditorElementNode
+  ) => {
+    if (path?.length !== 1 || !isCodeBlockType(element.type)) return undefined;
+
+    const kindsOf = (node: unknown) =>
+      reviewOf(node).marks.map(({ kind }) => kind);
+    const blockKinds = kindsOf(element);
+    const kind = blockKinds.includes('insert')
+      ? 'insert'
+      : blockKinds.includes('delete')
+        ? 'delete'
+        : 'modify';
+    const text = { after: '', before: '' };
+    const visit = (node: PaintedNode) => {
+      if (typeof node.text !== 'string') {
+        childrenOf(node).forEach(visit);
+        return;
+      }
+
+      const leafKinds = kind === 'modify' ? kindsOf(node) : [];
+
+      if (kind !== 'insert' && !leafKinds.includes('insert')) {
+        text.before += node.text;
+      }
+      if (kind !== 'delete' && !leafKinds.includes('delete')) {
+        text.after += node.text;
+      }
+    };
+
+    childrenOf(element).forEach(visit);
+
+    const matches = codeLayouts.unified.filter(
+      (layout) =>
+        layout.kind === kind &&
+        layout.text.before === text.before &&
+        layout.text.after === text.after
+    );
+
+    return (
+      matches.find(
+        ({ ids }) => ids.after === element.id || ids.before === element.id
+      ) ?? matches[0]
+    );
+  };
+
+  // Unpaired Split blocks, unchanged Unified blocks and single-line Unified
+  // edits return `undefined`, keeping Plite's own code rendering.
+  const wrapDiffCode: RenderNodeWrapper = ({ editor, element, renderPath }) => {
     const authored = editor.plugin(AuthoredPlugin);
 
     if (!comparison || !authored.installed) return undefined;
 
-    const pane = paneOfPreview(authored.read.view().preview);
-    const layout = codeLayoutOf(pane, renderPath, element);
-
-    if (!pane || !layout) return undefined;
+    const { preview } = authored.read.view();
+    const pane = paneOfPreview(preview);
+    const splitLayout = codeLayoutOf(pane, renderPath, element);
+    const unifiedLayout =
+      preview === undefined
+        ? unifiedCodeLayoutOf(authored.read.reviewOf, renderPath, element)
+        : undefined;
 
     const activeComparison = comparison;
+    const renderRows =
+      pane && splitLayout
+        ? (rowsEditor: Editor, rowsElement: EditorElementNode) => (
+            <SplitCodeBlockLines
+              blockIndex={renderPath[0]}
+              comparison={activeComparison}
+              editor={rowsEditor}
+              element={rowsElement}
+              layout={splitLayout}
+              pane={pane}
+            />
+          )
+        : unifiedLayout && !isInlineCode(unifiedLayout)
+          ? (rowsEditor: Editor, rowsElement: EditorElementNode) => (
+              <UnifiedCodeBlockLines
+                editor={rowsEditor}
+                element={rowsElement}
+                layout={unifiedLayout}
+              />
+            )
+          : null;
+
+    if (!renderRows) return undefined;
 
     // The rows replace Plite's text leaves, so a coverage boundary declares
     // the code text as intentionally unmounted; copying reads the model.
@@ -2832,16 +2964,7 @@ const createSplitDiffHighlight = () => {
         copyPolicy: 'model',
         mounted: false,
         reason: 'app-hidden',
-        renderPlaceholder: () => (
-          <SplitCodeBlockLines
-            blockIndex={renderPath[0]}
-            comparison={activeComparison}
-            editor={props.editor}
-            element={props.element}
-            layout={layout}
-            pane={pane}
-          />
-        ),
+        renderPlaceholder: () => renderRows(props.editor, props.element),
         scope: { type: 'self' },
         selectionPolicy: 'skip',
       });
@@ -2849,7 +2972,7 @@ const createSplitDiffHighlight = () => {
 
   // Only code blocks need the React wrapper; every other block keeps the
   // native render path.
-  wrapSplitCode.domSpec = ({ element }) =>
+  wrapDiffCode.domSpec = ({ element }) =>
     isCodeBlockType(element.type) ? null : [];
 
   return {
@@ -2882,14 +3005,23 @@ const createSplitDiffHighlight = () => {
                 path,
                 element
               );
+              const unifiedCode =
+                preview === undefined
+                  ? unifiedCodeLayoutOf(authored.read.reviewOf, path, element)
+                  : undefined;
               const baseDiffProps = {
                 ...props,
                 ...(codeLayout
                   ? {
                       'data-diff-code-split': String(codeLayout.pairIndex),
-                      ...(codeLayout.wrap
-                        ? { 'data-diff-code-split-wrap': 'true' }
-                        : {}),
+                      'data-diff-code-split-wrap': 'true',
+                    }
+                  : {}),
+                ...(unifiedCode
+                  ? {
+                      [isInlineCode(unifiedCode)
+                        ? 'data-diff-code-inline'
+                        : 'data-diff-code-unified']: 'true',
                     }
                   : {}),
                 'data-diff-view': 'true',
@@ -2984,11 +3116,11 @@ const createSplitDiffHighlight = () => {
           },
         },
       }),
-      { slots: { wrapNodeChildren: wrapSplitCode } }
+      { slots: { wrapNodeChildren: wrapDiffCode } }
     ),
     setComparison: (next: Comparison) => {
       comparison = next;
-      codeLayouts = splitCodeLayoutsOf(next);
+      codeLayouts = codeLayoutsOf(next);
       effectSummaries = new Map();
       nodeSummaries = new Map();
 
@@ -3133,25 +3265,34 @@ const pairSplitBlocks = (
 };
 
 // Lays out every anchor row whose blocks are code on both sides, numbering
-// pairs so both panes' blocks share one `data-diff-code-split` value.
-const splitCodeLayoutsOf = (comparison: Comparison): SplitCodeLayouts => {
-  const before = comparison.before.document.children;
-  const after = comparison.after.document.children;
-  const layouts = {
+// pairs so both panes' blocks share one `data-diff-code-split` value. Pairs
+// whose text changed, and code blocks one side holds whole, also get a
+// Unified layout.
+const codeLayoutsOf = (comparison: Comparison): CodeLayouts => {
+  const documents = {
+    after: comparison.after.document.children,
+    before: comparison.before.document.children,
+  };
+  const paints = {
+    after: splitPaintOf(documents.after, comparison, 'after'),
+    before: splitPaintOf(documents.before, comparison, 'before'),
+  };
+  const split = {
     after: new Map<number, SplitCodeLayout>(),
     before: new Map<number, SplitCodeLayout>(),
   };
-  const beforePaint = splitPaintOf(before, comparison, 'before');
-  const afterPaint = splitPaintOf(after, comparison, 'after');
+  const unified: UnifiedCodeLayout[] = [];
+  const idOf = (node: PaintedNode | undefined) =>
+    typeof node?.id === 'string' ? node.id : null;
   const { anchors } = pairSplitBlocks(
-    beforePaint.topLevel,
-    afterPaint.topLevel,
+    paints.before.topLevel,
+    paints.after.topLevel,
     comparison
   );
 
   for (const [beforeIndex, afterIndex] of anchors) {
-    const beforeBlock = before[beforeIndex];
-    const afterBlock = after[afterIndex];
+    const beforeBlock = documents.before[beforeIndex];
+    const afterBlock = documents.after[afterIndex];
 
     if (
       !isCodeBlockType(beforeBlock?.type) ||
@@ -3160,27 +3301,79 @@ const splitCodeLayoutsOf = (comparison: Comparison): SplitCodeLayouts => {
       continue;
     }
 
-    const beforeText = NodeApi.string(beforeBlock);
-    const afterText = NodeApi.string(afterBlock);
-    const rows = pairSplitCodeLines(beforeText, afterText, {
-      after: codeDiffRangesOf(afterBlock, afterIndex, afterPaint.texts),
-      before: codeDiffRangesOf(beforeBlock, beforeIndex, beforePaint.texts),
-    });
-    const wrap =
-      rows.length === 1 && Math.max(beforeText.length, afterText.length) > 120;
-    const pairIndex = layouts.before.size;
+    const text = {
+      after: NodeApi.string(afterBlock),
+      before: NodeApi.string(beforeBlock),
+    };
+    const ranges = {
+      after: codeDiffRangesOf(afterBlock, afterIndex, paints.after.texts),
+      before: codeDiffRangesOf(beforeBlock, beforeIndex, paints.before.texts),
+    };
+    const rows = pairSplitCodeLines(text.before, text.after, ranges);
+    const pairIndex = split.before.size;
 
-    layouts.before.set(beforeIndex, {
-      pairIndex,
-      rows,
-      text: beforeText,
-      wrap,
-    });
-    layouts.after.set(afterIndex, { pairIndex, rows, text: afterText, wrap });
+    split.before.set(beforeIndex, { pairIndex, rows, text: text.before });
+    split.after.set(afterIndex, { pairIndex, rows, text: text.after });
+
+    if (text.before !== text.after) {
+      unified.push({
+        ids: { after: idOf(afterBlock), before: idOf(beforeBlock) },
+        kind: 'modify',
+        ranges,
+        rows,
+        text,
+      });
+    }
   }
 
-  return layouts;
+  for (const pane of diffPanes) {
+    const kind = pane === 'before' ? 'delete' : 'insert';
+
+    documents[pane].forEach((block, index) => {
+      const painted = paints[pane].blocks.get(String(index));
+
+      if (!isCodeBlockType(block.type) || painted?.kind !== kind) return;
+
+      const text = NodeApi.string(block);
+      const sides = <T,>(value: T, empty: T) =>
+        pane === 'before'
+          ? { after: empty, before: value }
+          : { after: value, before: empty };
+
+      unified.push({
+        ids: sides(idOf(block), null),
+        kind,
+        ranges: sides<readonly CodeDiffRange[]>(
+          [
+            {
+              attributes: {
+                'data-diff-effect-id': painted.effectId,
+                'data-diff-hunk-id': painted.hunkId,
+                'data-diff-kind': kind,
+                'data-diff-side': pane,
+              },
+              end: text.length,
+              start: 0,
+            },
+          ],
+          []
+        ),
+        rows: codeLinesOf(text).map((line) => ({
+          ...sides<SplitCodeLine | null>(line, null),
+          kind,
+        })),
+        text: sides(text, ''),
+      });
+    });
+  }
+
+  return { split, unified };
 };
+
+// A single modified line (such as minified code) keeps native inline marks,
+// so adjacent edits stay readable side by side.
+const isInlineCode = ({ rows }: UnifiedCodeLayout) =>
+  rows.length === 1 && rows[0].kind === 'modify';
 
 type SpacerRect = Readonly<{ height: number; top: number }>;
 
@@ -3375,7 +3568,10 @@ const isTouchedBlock = (block: HTMLElement, selector: string) =>
 const unifiedRowsOf = (contents: readonly HTMLElement[]): FoldRow[] =>
   contents.flatMap(topLevelBlocksOf).map((block) => ({
     blocks: [[block]],
-    changed: isTouchedBlock(block, '[data-editor-authored-kind]'),
+    changed: isTouchedBlock(
+      block,
+      '[data-editor-authored-kind], [data-diff-hunk-id]'
+    ),
   }));
 
 // Split rows follow the paired layout: each anchor is one row holding a block
@@ -4154,13 +4350,15 @@ const isContainedOrInlineAdjacent = (
     return prev === el;
   });
 
-const collectSplitHunks = (container: HTMLElement, comparison: Comparison) => {
-  const painted = diffPanes.map((pane) =>
-    Array.from(
-      container.querySelectorAll<HTMLElement>(
-        `[data-diff-pane="${pane}"] [data-diff-hunk-id]`
-      )
-    )
+// Each selector picks one pane's painted elements: the two Split panes, or
+// the Unified view's code rows.
+const collectPaintedHunks = (
+  container: HTMLElement,
+  comparison: Comparison,
+  paneSelectors: readonly string[]
+) => {
+  const painted = paneSelectors.map((selector) =>
+    Array.from(container.querySelectorAll<HTMLElement>(selector))
   );
 
   const raw = comparison.changes
@@ -4298,21 +4496,6 @@ const emptyPlugins: readonly PluginReference[] = [];
 const SPLIT_MIN_WIDTH = 560;
 const noFoldKeys: ReadonlySet<string> = new Set();
 
-const splitCodeRowFits = (row: HTMLElement, clientWidth: number) => {
-  const gutter = row.firstElementChild;
-  const content = row.lastElementChild;
-
-  if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement)) {
-    return false;
-  }
-
-  const width =
-    gutter.getBoundingClientRect().width +
-    content.getBoundingClientRect().width;
-
-  return width > 0 && width <= clientWidth + 1;
-};
-
 function SplitDiffView({
   activeOutlineRects,
   afterLabel,
@@ -4389,131 +4572,6 @@ function SplitDiffView({
     },
     [onContainerRef]
   );
-
-  // Paired code blocks start at column 0, reset/clamp horizontal scroll when
-  // resizing wider lets lines fit, and scroll horizontally together without
-  // echoing each other.
-  React.useEffect(() => {
-    const container = containerRef.current;
-
-    if (!container) return undefined;
-
-    const echoes = new WeakMap<Element, number>();
-    const prevWidths = new WeakMap<HTMLElement, number>();
-    const codePres = () =>
-      Array.from(
-        container.querySelectorAll<HTMLElement>(
-          '[data-diff-code-split]:not([data-diff-code-split-wrap=true]) pre'
-        )
-      );
-    const setScrollLeft = (pre: HTMLElement, nextLeft: number) => {
-      if (pre.scrollLeft === nextLeft) return;
-      pre.scrollLeft = nextLeft;
-      echoes.set(pre, pre.scrollLeft);
-    };
-    const syncPairScroll = (pairId: string | null, nextLeft: number) => {
-      if (!pairId) return;
-      for (const peer of container.querySelectorAll<HTMLElement>(
-        `[data-diff-code-split="${pairId}"] pre`
-      )) {
-        setScrollLeft(peer, nextLeft);
-      }
-    };
-
-    const initPres = () => {
-      for (const pre of codePres()) {
-        if (!prevWidths.has(pre)) {
-          prevWidths.set(pre, pre.clientWidth);
-        }
-        setScrollLeft(pre, 0);
-      }
-    };
-
-    initPres();
-    const mountFrame = requestAnimationFrame(initPres);
-
-    const handleScroll = (event: Event) => {
-      const source = event.target;
-
-      if (
-        !(source instanceof HTMLElement) ||
-        !source.matches('[data-diff-code-split] pre')
-      ) {
-        return;
-      }
-
-      prevWidths.set(source, source.clientWidth);
-
-      const echo = echoes.get(source);
-
-      echoes.delete(source);
-      if (echo === source.scrollLeft) return;
-
-      const pairId = source
-        .closest('[data-diff-code-split]')
-        ?.getAttribute('data-diff-code-split');
-
-      for (const peer of container.querySelectorAll<HTMLElement>(
-        `[data-diff-code-split="${pairId}"] pre`
-      )) {
-        prevWidths.set(peer, peer.clientWidth);
-        if (peer === source || peer.scrollLeft === source.scrollLeft) continue;
-        peer.scrollLeft = source.scrollLeft;
-        echoes.set(peer, peer.scrollLeft);
-      }
-    };
-
-    const clampPres = () => {
-      for (const pre of codePres()) {
-        const prevWidth = prevWidths.get(pre);
-        const nextWidth = pre.clientWidth;
-
-        prevWidths.set(pre, nextWidth);
-
-        const maxLeft = Math.max(0, pre.scrollWidth - nextWidth);
-        const pairId =
-          pre
-            .closest('[data-diff-code-split]')
-            ?.getAttribute('data-diff-code-split') ?? null;
-
-        if (maxLeft <= 1) {
-          syncPairScroll(pairId, 0);
-          continue;
-        }
-
-        if (pre.scrollLeft > maxLeft) {
-          setScrollLeft(pre, maxLeft);
-        }
-
-        if (
-          prevWidth !== undefined &&
-          nextWidth > prevWidth &&
-          pre.scrollLeft > 0
-        ) {
-          const activeRow = pre
-            .querySelector('[data-diff-active-hunk="true"]')
-            ?.closest<HTMLElement>('[data-slot="diff-code-row"]');
-
-          if (activeRow && splitCodeRowFits(activeRow, nextWidth)) {
-            syncPairScroll(pairId, 0);
-          }
-        }
-      }
-    };
-
-    const stopResize = observeResize([container, ...codePres()], clampPres);
-
-    container.addEventListener('scroll', handleScroll, {
-      capture: true,
-      passive: true,
-    });
-
-    return () => {
-      cancelAnimationFrame(mountFrame);
-      stopResize();
-      container.removeEventListener('scroll', handleScroll, true);
-    };
-  }, [comparison.id, splitLayout]);
 
   const foldRects = useFoldLayout({
     align: (contents) => {
@@ -5057,7 +5115,13 @@ export function DocumentDiff({
       if (!container || !importedIds || !comparison) return [];
 
       if (container.hasAttribute('data-split-diff')) {
-        return collectSplitHunks(container, comparison);
+        return collectPaintedHunks(
+          container,
+          comparison,
+          diffPanes.map(
+            (pane) => `[data-diff-pane="${pane}"] [data-diff-hunk-id]`
+          )
+        );
       }
 
       const mapInlineHunkIds = (
@@ -5135,7 +5199,15 @@ export function DocumentDiff({
         });
       };
 
-      const inlineGroups = collectInlineHunks(container, importedIds);
+      // Unified code rows replace their block's marked leaves, so their
+      // hunks come from row paint and every other block keeps inline marks.
+      const inlineGroups = collectInlineHunks(container, importedIds)
+        .map((group) =>
+          group.filter(
+            (element) => !element.closest('[data-diff-code-unified]')
+          )
+        )
+        .filter((group) => group.length > 0);
       const inlineIds = mapInlineHunkIds(
         container,
         inlineGroups,
@@ -5143,10 +5215,20 @@ export function DocumentDiff({
         committedEditor
       );
 
-      return inlineGroups.map((group, index) => ({
-        id: inlineIds[index] ?? null,
-        panes: [group],
-      }));
+      return [
+        ...inlineGroups.map((group, index) => ({
+          id: inlineIds[index] ?? null,
+          panes: [group],
+        })),
+        ...collectPaintedHunks(container, comparison, [
+          '[data-diff-code-unified] [data-diff-hunk-id]',
+        ]),
+      ].sort((left, right) =>
+        left.panes[0][0].compareDocumentPosition(right.panes[0][0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+          ? -1
+          : 1
+      );
     },
     [committedEditor, comparison, importedIds]
   );
