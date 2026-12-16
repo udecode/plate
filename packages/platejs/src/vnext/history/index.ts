@@ -22,6 +22,13 @@ import {
   transformSpliceInterval,
   transformTextSplice,
 } from '../core';
+import {
+  isNonNegativeSafeInt,
+  isPlainRecord,
+  isSafeStructuredValue,
+  isValidSelectionValue,
+  isValidStep,
+} from '../core/step-validate';
 import { isTrustedRemoteActive } from '../core/trusted-remote';
 
 export interface HistoryOptions {
@@ -33,6 +40,7 @@ export interface HistoryOptions {
 interface RecordedEffect {
   readonly label: string;
   readonly redo: () => void;
+  readonly trusted?: boolean;
   readonly type?: unknown;
   readonly undo: () => void;
   readonly value?: unknown;
@@ -516,6 +524,9 @@ export function createHistoryCapability(
         string,
         { readonly invert?: (v: unknown) => unknown }
       >();
+      let pendingReactiveSteps: Step[] | null = null;
+      const canMutate = (): boolean =>
+        host.canMutate ? host.canMutate() : true;
 
       const resolveEffectHandler = (
         effect: unknown
@@ -554,9 +565,10 @@ export function createHistoryCapability(
             : (effectDesc?.key ?? eff.label);
         if (isUndo) {
           const invertFn =
-            typeof effectDesc?.invert === 'function'
+            registeredEffectDefs.get(effectKey)?.invert ??
+            (eff.trusted === true && typeof effectDesc?.invert === 'function'
               ? effectDesc.invert
-              : registeredEffectDefs.get(effectKey)?.invert;
+              : undefined);
           const payload =
             typeof invertFn === 'function' ? invertFn(eff.value) : eff.value;
           handler.replay(payload, { direction: 'undo' });
@@ -598,10 +610,80 @@ export function createHistoryCapability(
           ...(entry.userId !== undefined ? { userId: entry.userId } : {}),
         }));
 
+      const executeReplay = (direction: 'redo' | 'undo'): boolean => {
+        if (!canMutate()) return false;
+        const isUndo = direction === 'undo';
+        const srcStack = isUndo ? state.undoStack : state.redoStack;
+        const dstStack = isUndo ? state.redoStack : state.undoStack;
+        while (srcStack.length > 0) {
+          const entry = srcStack.pop();
+          if (!entry) break;
+          if (entry.steps.length === 0 && entry.effects.length === 0) {
+            continue;
+          }
+          state.pendingDirection = direction;
+          const reactiveBuf: Step[] = [];
+          pendingReactiveSteps = reactiveBuf;
+          try {
+            let ok = true;
+            if (entry.steps.length > 0) {
+              try {
+                ok = replay(entry, isUndo);
+              } catch {
+                if (reactiveBuf.length > 0) {
+                  entry.steps = rebaseHistoryStepsOverRemote(
+                    entry.steps,
+                    reactiveBuf
+                  );
+                }
+                srcStack.push(entry);
+                return false;
+              }
+            }
+            if (!ok) {
+              if (reactiveBuf.length > 0) {
+                entry.steps = rebaseHistoryStepsOverRemote(
+                  entry.steps,
+                  reactiveBuf
+                );
+              }
+              srcStack.push(entry);
+              return false;
+            }
+            let nextSteps = invertSteps(entry.steps);
+            let nextSelBefore = entry.selectionBefore;
+            let nextSelAfter = entry.selectionAfter;
+            if (reactiveBuf.length > 0) {
+              nextSteps = rebaseHistoryStepsOverRemote(nextSteps, reactiveBuf);
+              for (const r of reactiveBuf) {
+                nextSelBefore = mapSelection(nextSelBefore, r);
+                nextSelAfter = mapSelection(nextSelAfter, r);
+              }
+            }
+            // Stop buffering before runEffectsSafely so any reactive commits from effects rebase dstStack directly.
+            pendingReactiveSteps = null;
+            dstStack.push({
+              ...entry,
+              rebased: true,
+              selectionAfter: nextSelAfter,
+              selectionBefore: nextSelBefore,
+              steps: nextSteps,
+            });
+            runEffectsSafely(entry, isUndo);
+            return true;
+          } finally {
+            pendingReactiveSteps = null;
+            state.pendingDirection = null;
+          }
+        }
+        return false;
+      };
+
       const api: HistoryReplayPortApi & HistoryReplayExtensions = {
-        canRedo: () => state.redoStack.length > 0,
-        canUndo: () => state.undoStack.length > 0,
+        canRedo: () => canMutate() && state.redoStack.length > 0,
+        canUndo: () => canMutate() && state.undoStack.length > 0,
         clear: () => {
+          if (!canMutate()) return;
           state.undoStack.length = 0;
           state.redoStack.length = 0;
           state.pendingEffects.length = 0;
@@ -613,10 +695,7 @@ export function createHistoryCapability(
         }),
         pending: () => state.pendingDirection,
         record: (effect, value, _recordOpts) => {
-          if (
-            state.pendingDirection !== null ||
-            (host.canMutate && !host.canMutate())
-          ) {
+          if (state.pendingDirection !== null || !canMutate()) {
             return;
           }
           const effectDesc =
@@ -631,6 +710,7 @@ export function createHistoryCapability(
           const recorded: RecordedEffect = {
             label,
             redo: NOOP_EFFECT,
+            trusted: true,
             type: effect,
             undo: NOOP_EFFECT,
             value,
@@ -654,50 +734,12 @@ export function createHistoryCapability(
           state.redoStack.length = 0;
         },
         recordEffect: (label, undo, redo) => {
-          if (
-            state.pendingDirection !== null ||
-            (host.canMutate && !host.canMutate())
-          ) {
+          if (state.pendingDirection !== null || !canMutate()) {
             return;
           }
-          state.pendingEffects.push({ label, redo, undo });
+          state.pendingEffects.push({ label, redo, trusted: true, undo });
         },
-        redo: () => {
-          if (host.canMutate && !host.canMutate()) return false;
-          while (state.redoStack.length > 0) {
-            const entry = state.redoStack.pop();
-            if (!entry) break;
-            if (entry.steps.length === 0 && entry.effects.length === 0) {
-              continue;
-            }
-            state.pendingDirection = 'redo';
-            try {
-              let ok = true;
-              if (entry.steps.length > 0) {
-                try {
-                  ok = replay(entry, false);
-                } catch {
-                  state.redoStack.push(entry);
-                  return false;
-                }
-              }
-              if (!ok) {
-                state.redoStack.push(entry);
-                return false;
-              }
-              state.undoStack.push({
-                ...entry,
-                rebased: true,
-                steps: invertSteps(entry.steps),
-              });
-              runEffectsSafely(entry, false);
-              return true;
-            } finally {
-              state.pendingDirection = null;
-            }
-          }
-          return false;
-        },
+        redo: () => executeReplay('redo'),
         register: <T = any>(
           effect: unknown,
           regOptions: HistoryEffectRegistration<T>
@@ -729,42 +771,17 @@ export function createHistoryCapability(
             }
           };
         },
-        undo: () => {
-          if (host.canMutate && !host.canMutate()) return false;
-          while (state.undoStack.length > 0) {
-            const entry = state.undoStack.pop();
-            if (!entry) break;
-            if (entry.steps.length === 0 && entry.effects.length === 0) {
-              continue;
-            }
-            state.pendingDirection = 'undo';
-            try {
-              let ok = true;
-              if (entry.steps.length > 0) {
-                try {
-                  ok = replay(entry, true);
-                } catch {
-                  state.undoStack.push(entry);
-                  return false;
-                }
-              }
-              if (!ok) {
-                state.undoStack.push(entry);
-                return false;
-              }
-              state.redoStack.push({
-                ...entry,
-                rebased: true,
-                steps: invertSteps(entry.steps),
-              });
-              runEffectsSafely(entry, true);
-              return true;
-            } finally {
-              state.pendingDirection = null;
-            }
-          }
-          return false;
+        restore: (snapshot: unknown): boolean => {
+          if (!canMutate()) return false;
+          return restoreHistoryIntoState(state, snapshot);
         },
+        toJSON: (): HistoryJSON => ({
+          redos: serializeHistoryStack(state.redoStack),
+          schema: {},
+          undos: serializeHistoryStack(state.undoStack),
+          version: 9,
+        }),
+        undo: () => executeReplay('undo'),
       };
 
       HISTORY_STATE_BY_PORT.set(api, state);
@@ -792,6 +809,9 @@ export function createHistoryCapability(
             if (docSteps.length > 0) {
               rebaseStack(state.undoStack, docSteps);
               rebaseStack(state.redoStack, docSteps);
+              if (pendingReactiveSteps !== null) {
+                pendingReactiveSteps.push(...docSteps);
+              }
             }
             return;
           }
@@ -960,255 +980,98 @@ export type History = HistoryReplayPortApi & {
   readonly undos?: readonly HistoryEntry[];
 };
 
-function getEditorHistoryState(editor: unknown): HistoryState | undefined {
+function getEditorHistoryPort(
+  editor: unknown
+): HistoryReplayPortApi | undefined {
   if (!editor || typeof editor !== 'object') return undefined;
   const ed = editor as {
     readonly getPort?: (
       token: typeof HistoryReplayPort
     ) => HistoryReplayPortApi | undefined;
   };
-  const port = ed.getPort?.(HistoryReplayPort);
-  return port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
+  return ed.getPort?.(HistoryReplayPort);
 }
 
 const NOOP_EFFECT = () => {};
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function serializeHistoryStack(stack: readonly HistoryEntry[]): unknown[] {
+  return stack.map((entry) => ({
+    effects: entry.effects.map((eff) => {
+      const serializedType =
+        typeof eff.type === 'string'
+          ? eff.type
+          : eff.type &&
+              typeof eff.type === 'object' &&
+              typeof (eff.type as { key?: unknown }).key === 'string'
+            ? { key: (eff.type as { key: string }).key }
+            : undefined;
+      return {
+        label: eff.label,
+        ...(serializedType !== undefined ? { type: serializedType } : {}),
+        ...(eff.value !== undefined ? { value: cloneValue(eff.value) } : {}),
+      };
+    }),
+    ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+    ...(entry.rebased !== undefined ? { rebased: entry.rebased } : {}),
+    selectionAfter: cloneValue(entry.selectionAfter),
+    selectionBefore: cloneValue(entry.selectionBefore),
+    steps: cloneValue(entry.steps),
+    timestamp: entry.timestamp,
+    ...(entry.userId !== undefined ? { userId: entry.userId } : {}),
+  }));
 }
 
-function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isSafeRecordKeys(rec: Record<string, unknown>): boolean {
-  return Object.keys(rec).every(isSafeObjectKey);
-}
-
-function isValidStepPath(path: unknown): path is readonly number[] {
-  return Array.isArray(path) && path.every(isNonNegativeSafeInt);
-}
-
-function isValidPointValue(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    isValidStepPath(value.path) &&
-    value.path.length > 0 &&
-    isNonNegativeSafeInt(value.offset) &&
-    (value.root === undefined ||
-      (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-  );
-}
-
-function isValidCellCoords(value: unknown): boolean {
-  return (
-    Array.isArray(value) &&
-    value.length === 2 &&
-    isNonNegativeSafeInt(value[0]) &&
-    isNonNegativeSafeInt(value[1])
-  );
-}
-
-function isValidSelectionValue(value: unknown): value is Selection | null {
-  if (value === null || value === undefined) return true;
-  if (!isPlainRecord(value) || typeof value.kind !== 'string') return false;
-  switch (value.kind) {
-    case 'text': {
-      return (
-        isValidPointValue(value.anchor) &&
-        isValidPointValue(value.focus) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-      );
-    }
-    case 'multi-range': {
-      return (
-        Array.isArray(value.ranges) &&
-        value.ranges.every(
-          (r) =>
-            isPlainRecord(r) &&
-            isValidPointValue(r.anchor) &&
-            isValidPointValue(r.focus)
-        ) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-      );
-    }
-    case 'grid': {
-      return (
-        isValidStepPath(value.tablePath) &&
-        value.tablePath.length > 0 &&
-        isValidCellCoords(value.anchorCell) &&
-        isValidCellCoords(value.focusCell) &&
-        (value.root === undefined ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-      );
-    }
-    case 'node': {
-      return (
-        Array.isArray(value.paths) &&
-        value.paths.every((p) => isValidStepPath(p) && p.length > 0) &&
-        (value.anchorPath === undefined ||
-          (isValidStepPath(value.anchorPath) && value.anchorPath.length > 0)) &&
-        (value.focusPath === undefined ||
-          (isValidStepPath(value.focusPath) && value.focusPath.length > 0)) &&
-        (value.mode === undefined || typeof value.mode === 'string') &&
-        (value.root === undefined ||
-          value.root === null ||
-          (typeof value.root === 'string' && isSafeObjectKey(value.root)))
-      );
-    }
-    case 'record': {
-      return (
-        typeof value.collection === 'string' &&
-        value.collection.length > 0 &&
-        isSafeObjectKey(value.collection) &&
-        Array.isArray(value.ids) &&
-        value.ids.every((id) => typeof id === 'string')
-      );
-    }
-    default: {
-      return false;
-    }
-  }
-}
-
-function isValidDescendantNode(node: unknown, depth = 0): boolean {
-  if (depth > 256 || !isPlainRecord(node) || !isSafeRecordKeys(node)) {
-    return false;
-  }
-  if (typeof node.text === 'string') {
-    return node.children === undefined;
-  }
-  if (Array.isArray(node.children)) {
-    if (typeof node.type !== 'string' || node.type.length === 0) return false;
-    if (node.text !== undefined) return false;
-    return node.children.every((ch) => isValidDescendantNode(ch, depth + 1));
-  }
-  return false;
-}
-
-function isValidDescendantList(nodes: unknown): boolean {
-  return Array.isArray(nodes) && nodes.every((n) => isValidDescendantNode(n));
-}
-
-function isValidHistoryStep(raw: unknown): raw is Step {
-  if (!isPlainRecord(raw) || typeof raw.kind !== 'string') return false;
+function normalizeSerializedEffect(raw: unknown): RecordedEffect | null {
+  if (!isPlainRecord(raw)) return null;
+  if (!Object.keys(raw).every(isSafeObjectKey)) return null;
   if (
-    raw.root !== undefined &&
-    (typeof raw.root !== 'string' || !isSafeObjectKey(raw.root))
+    typeof raw.label !== 'string' ||
+    raw.label.length === 0 ||
+    !isSafeObjectKey(raw.label)
   ) {
-    return false;
+    return null;
   }
-  switch (raw.kind) {
-    case 'spliceText': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.offset) &&
-        typeof raw.insert === 'string' &&
-        typeof raw.removed === 'string'
-      );
-    }
-    case 'setLeafMarks':
-    case 'setProps': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isPlainRecord(raw.prev) &&
-        isSafeRecordKeys(raw.prev) &&
-        isPlainRecord(raw.next) &&
-        isSafeRecordKeys(raw.next)
-      );
-    }
-    case 'spliceChildren': {
-      return (
-        isValidStepPath(raw.path) &&
-        isNonNegativeSafeInt(raw.index) &&
-        isValidDescendantList(raw.insert) &&
-        isValidDescendantList(raw.removed)
-      );
-    }
-    case 'moveNode': {
-      return (
-        isValidStepPath(raw.from) &&
-        raw.from.length > 0 &&
-        isValidStepPath(raw.to) &&
-        raw.to.length > 0 &&
-        (raw.fromRoot === undefined ||
-          (typeof raw.fromRoot === 'string' &&
-            isSafeObjectKey(raw.fromRoot))) &&
-        (raw.toRoot === undefined ||
-          (typeof raw.toRoot === 'string' && isSafeObjectKey(raw.toRoot)))
-      );
-    }
-    case 'splitNode': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.position) &&
-        isPlainRecord(raw.props) &&
-        isSafeRecordKeys(raw.props)
-      );
-    }
-    case 'joinNodes': {
-      return (
-        isValidStepPath(raw.path) &&
-        raw.path.length > 0 &&
-        isNonNegativeSafeInt(raw.position) &&
-        isPlainRecord(raw.prevProps) &&
-        isSafeRecordKeys(raw.prevProps)
-      );
-    }
-    case 'rootOp': {
+  if (raw.undo !== undefined && raw.undo !== NOOP_EFFECT) return null;
+  if (raw.redo !== undefined && raw.redo !== NOOP_EFFECT) return null;
+
+  let normalizedType: string | { readonly key: string } | undefined;
+  if (raw.type !== undefined) {
+    if (typeof raw.type === 'string') {
+      if (raw.type.length === 0 || !isSafeObjectKey(raw.type)) return null;
+      normalizedType = raw.type;
+    } else if (isPlainRecord(raw.type)) {
+      if (!isSafeStructuredValue(raw.type)) return null;
       if (
-        typeof raw.root !== 'string' ||
-        raw.root.length === 0 ||
-        !isSafeObjectKey(raw.root)
+        typeof raw.type.key !== 'string' ||
+        raw.type.key.length === 0 ||
+        !isSafeObjectKey(raw.type.key)
       ) {
-        return false;
+        return null;
       }
-      if (raw.op !== 'create' && raw.op !== 'delete') return false;
-      if (raw.op === 'create' && !isValidDescendantList(raw.next)) return false;
-      if (raw.next !== undefined && !isValidDescendantList(raw.next)) {
-        return false;
-      }
-      if (raw.prev !== undefined && !isValidDescendantList(raw.prev)) {
-        return false;
-      }
-      return true;
-    }
-    case 'recordOp': {
-      return (
-        typeof raw.collection === 'string' &&
-        raw.collection.length > 0 &&
-        isSafeObjectKey(raw.collection) &&
-        typeof raw.id === 'string' &&
-        raw.id.length > 0 &&
-        isSafeObjectKey(raw.id)
-      );
-    }
-    case 'setMeta': {
-      return (
-        isPlainRecord(raw.prev) &&
-        isSafeRecordKeys(raw.prev) &&
-        isPlainRecord(raw.next) &&
-        isSafeRecordKeys(raw.next)
-      );
-    }
-    case 'setSelection': {
-      return isValidSelectionValue(raw.prev) && isValidSelectionValue(raw.next);
-    }
-    default: {
-      return false;
+      normalizedType = { key: raw.type.key };
+    } else {
+      return null;
     }
   }
+
+  if (raw.value !== undefined && !isSafeStructuredValue(raw.value)) {
+    return null;
+  }
+
+  return {
+    label: raw.label,
+    redo: NOOP_EFFECT,
+    ...(normalizedType !== undefined ? { type: normalizedType } : {}),
+    undo: NOOP_EFFECT,
+    ...(raw.value !== undefined ? { value: cloneValue(raw.value) } : {}),
+  };
 }
 
 function normalizeHistoryEntry(raw: unknown): HistoryEntry | null {
   if (!isPlainRecord(raw) || !Array.isArray(raw.steps)) return null;
+  if (!Object.keys(raw).every(isSafeObjectKey)) return null;
   for (const step of raw.steps) {
-    if (!isValidHistoryStep(step)) return null;
+    if (!isValidStep(step)) return null;
   }
 
   let effects: RecordedEffect[];
@@ -1217,20 +1080,9 @@ function normalizeHistoryEntry(raw: unknown): HistoryEntry | null {
   } else if (Array.isArray(raw.effects)) {
     effects = [];
     for (const eff of raw.effects) {
-      if (!isPlainRecord(eff)) return null;
-      effects.push({
-        label: typeof eff.label === 'string' ? eff.label : 'effect',
-        redo:
-          typeof eff.redo === 'function'
-            ? (eff.redo as () => void)
-            : NOOP_EFFECT,
-        ...(eff.type !== undefined ? { type: eff.type } : {}),
-        undo:
-          typeof eff.undo === 'function'
-            ? (eff.undo as () => void)
-            : NOOP_EFFECT,
-        ...(eff.value !== undefined ? { value: cloneValue(eff.value) } : {}),
-      });
+      const normalized = normalizeSerializedEffect(eff);
+      if (!normalized) return null;
+      effects.push(normalized);
     }
   } else {
     return null;
@@ -1282,23 +1134,69 @@ function normalizeHistoryStack(raw: readonly unknown[]): HistoryEntry[] | null {
   return out;
 }
 
+function restoreHistoryIntoState(st: HistoryState, snapshot: unknown): boolean {
+  if (!isPlainRecord(snapshot)) return false;
+  if (!Object.keys(snapshot).every(isSafeObjectKey)) return false;
+  if (snapshot.version !== undefined && snapshot.version !== 9) return false;
+  if (
+    snapshot.schema !== undefined &&
+    (!isPlainRecord(snapshot.schema) || !isSafeStructuredValue(snapshot.schema))
+  ) {
+    return false;
+  }
+  if (
+    snapshot.revision !== undefined &&
+    !isNonNegativeSafeInt(snapshot.revision)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(snapshot.undos) || !Array.isArray(snapshot.redos)) {
+    return false;
+  }
+  const limit = Math.max(0, st.maxDepth);
+  const slicedUndos = limit === 0 ? [] : snapshot.undos.slice(-limit);
+  const slicedRedos = limit === 0 ? [] : snapshot.redos.slice(-limit);
+  const trimmedUndos = normalizeHistoryStack(slicedUndos);
+  const trimmedRedos = normalizeHistoryStack(slicedRedos);
+  if (!trimmedUndos || !trimmedRedos) return false;
+  st.undoStack.length = 0;
+  st.redoStack.length = 0;
+  st.pendingEffects.length = 0;
+  st.undoStack.push(...trimmedUndos);
+  st.redoStack.push(...trimmedRedos);
+  return true;
+}
+
 export const History = Object.freeze({
   fromJSON(
     _editor: unknown,
     json: unknown,
     _options?: Readonly<Record<string, unknown>>
   ): HistorySnapshot {
-    if (!json || typeof json !== 'object') {
+    if (!isPlainRecord(json) || !Object.keys(json).every(isSafeObjectKey)) {
       throw new TypeError('History.fromJSON requires a history JSON object');
     }
-    const raw = json as Record<string, unknown>;
-    if (!Array.isArray(raw.undos) || !Array.isArray(raw.redos)) {
+    if (json.version !== 9) {
+      throw new TypeError('History.fromJSON requires version 9');
+    }
+    if (
+      json.schema !== undefined &&
+      (!isPlainRecord(json.schema) || !isSafeStructuredValue(json.schema))
+    ) {
+      throw new TypeError('History.fromJSON requires a plain schema object');
+    }
+    if (!Array.isArray(json.undos) || !Array.isArray(json.redos)) {
       throw new TypeError(
         'History.fromJSON requires "undos" and "redos" arrays'
       );
     }
-    const undos = normalizeHistoryStack(raw.undos);
-    const redos = normalizeHistoryStack(raw.redos);
+    if (json.revision !== undefined && !isNonNegativeSafeInt(json.revision)) {
+      throw new TypeError(
+        'History.fromJSON requires a non-negative integer revision'
+      );
+    }
+    const undos = normalizeHistoryStack(json.undos);
+    const redos = normalizeHistoryStack(json.redos);
     if (!undos || !redos) {
       throw new TypeError(
         'History.fromJSON encountered malformed history entry'
@@ -1306,44 +1204,33 @@ export const History = Object.freeze({
     }
     return {
       redos,
-      revision:
-        typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision)
-          ? raw.revision
-          : 0,
-      schema:
-        raw.schema && typeof raw.schema === 'object'
-          ? cloneValue(raw.schema as Record<string, unknown>)
-          : {},
+      revision: typeof json.revision === 'number' ? json.revision : 0,
+      schema: json.schema !== undefined ? cloneValue(json.schema) : {},
       undos,
     };
   },
   isHistory(value: unknown): value is HistorySnapshot {
-    if (!value || typeof value !== 'object') return false;
-    const rec = value as Record<string, unknown>;
-    return Array.isArray(rec.undos) && Array.isArray(rec.redos);
+    if (!isPlainRecord(value)) return false;
+    return Array.isArray(value.undos) && Array.isArray(value.redos);
   },
   restore(editor: unknown, snapshot: HistorySnapshot): boolean {
-    const st = getEditorHistoryState(editor);
-    if (!st || !History.isHistory(snapshot)) return false;
-    const undos = normalizeHistoryStack(snapshot.undos);
-    const redos = normalizeHistoryStack(snapshot.redos);
-    if (!undos || !redos) return false;
-    const limit = Math.max(0, st.maxDepth);
-    const trimmedUndos = limit === 0 ? [] : undos.slice(-limit);
-    const trimmedRedos = limit === 0 ? [] : redos.slice(-limit);
-    st.undoStack.length = 0;
-    st.redoStack.length = 0;
-    st.pendingEffects.length = 0;
-    st.undoStack.push(...trimmedUndos);
-    st.redoStack.push(...trimmedRedos);
-    return true;
+    const port = getEditorHistoryPort(editor);
+    if (port?.restore) {
+      return port.restore(snapshot);
+    }
+    const st = port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
+    return st ? restoreHistoryIntoState(st, snapshot) : false;
   },
   toJSON(editor: unknown): HistoryJSON {
-    const st = getEditorHistoryState(editor);
+    const port = getEditorHistoryPort(editor);
+    if (port?.toJSON) {
+      return port.toJSON() as HistoryJSON;
+    }
+    const st = port ? HISTORY_STATE_BY_PORT.get(port) : undefined;
     return {
-      redos: cloneValue(st?.redoStack ?? []),
+      redos: serializeHistoryStack(st?.redoStack ?? []),
       schema: {},
-      undos: cloneValue(st?.undoStack ?? []),
+      undos: serializeHistoryStack(st?.undoStack ?? []),
       version: 9,
     };
   },

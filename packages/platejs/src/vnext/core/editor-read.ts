@@ -1,6 +1,10 @@
 import { chunkedGet, getDocMainChunks } from './chunk-list';
 import { getNodeAt, isSafeObjectKey, pathCompare } from './clone';
-import { DESTROYED_DOC_VALUE, EMPTY_CHILDREN } from './commit-pipeline';
+import {
+  DESTROYED_DOC_VALUE,
+  type EditorSurfaceRuntime,
+  EMPTY_CHILDREN,
+} from './commit-pipeline';
 import type {
   EditorRead,
   EditorReadView,
@@ -8,17 +12,12 @@ import type {
   ReadNodesOptions,
   ReadSelectionHelper,
 } from './editor-types';
-import type { CompiledKit } from './plugins';
-import type { HistoryReplayPortApi } from './ports';
-import type { InternalSession } from './session';
 import { getNodeAtDoc } from './steps';
 import type {
-  Commit,
   Descendant,
   DocumentValue,
   ElementNode,
   HistoryReadSnapshot,
-  HistoryReplayExtensions,
   NodeKey,
   Path,
   Point,
@@ -26,31 +25,6 @@ import type {
   Selection,
 } from './types';
 import { isElementNode } from './types';
-
-interface ReadRuntime {
-  readonly getActiveKit: () => CompiledKit;
-  readonly getDocValue: () => DocumentValue;
-  readonly getHistoryPort: () =>
-    | (HistoryReplayPortApi & HistoryReplayExtensions)
-    | undefined;
-  readonly getLastCommit: () => Commit | null;
-  readonly getProjectedRead: () => ReadView;
-  readonly getSession: () => InternalSession;
-  readonly hasReadMiddleware: (readName: string) => boolean;
-  readonly isDestroyed: () => boolean;
-  readonly isFocused: () => boolean;
-  readonly isProjected: () => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isViewing: () => boolean;
-  readonly isWriteBlocked: () => boolean;
-  readonly rootName: () => string | undefined;
-  readonly runWithReadMiddleware: <T>(
-    readName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
-  readonly scopedRoot?: string;
-}
 
 export function getOrderedSelectionEndpointsFromView(view: ReadView): {
   readonly end: Point;
@@ -84,7 +58,7 @@ function isPathPrefixOrEqual(prefix: Path, target: Path): boolean {
   );
 }
 
-export function createEditorRead(rt: ReadRuntime): EditorRead {
+export function createEditorRead(rt: EditorSurfaceRuntime): EditorRead {
   const { scopedRoot } = rt;
 
   const nodesIter = function* (
@@ -229,7 +203,7 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
       return undefined;
     }) as ReadNodesHelper['get'],
     isContent: (node: Descendant) =>
-      isElementNode(node) ? !rt.getActiveKit().schema.isVoid(node.type) : true,
+      isElementNode(node) ? !rt.getEditor().kit.schema.isVoid(node.type) : true,
     isEmpty: (at?: Descendant | Path | Selection) => {
       if (!at) return read.children().length === 0;
       const node = Array.isArray(at)
@@ -245,10 +219,10 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
     },
     isInline: (node: Descendant) =>
       isElementNode(node)
-        ? rt.getActiveKit().schema.isInline(node.type)
+        ? rt.getEditor().kit.schema.isInline(node.type)
         : false,
     isVoid: (node: Descendant) =>
-      isElementNode(node) ? rt.getActiveKit().schema.isVoid(node.type) : false,
+      isElementNode(node) ? rt.getEditor().kit.schema.isVoid(node.type) : false,
     last: (_at?: Path | Selection) => {
       const kids = read.children();
       const idx = kids.length - 1;
@@ -582,7 +556,7 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
         return undefined as unknown as readonly Descendant[];
       }
       if (name === 'main') {
-        return read.children();
+        return read.children('main');
       }
       const { roots } = rt.getProjectedRead();
       return Object.hasOwn(roots, name)
@@ -658,7 +632,7 @@ export function createEditorRead(rt: ReadRuntime): EditorRead {
     schema: {
       configurable: true,
       enumerable: true,
-      get: () => rt.getActiveKit().schema,
+      get: () => rt.getEditor().kit.schema,
     },
     view: {
       configurable: true,

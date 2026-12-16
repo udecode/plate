@@ -49,7 +49,7 @@ declare const WebSocketRequestResponsePair:
   | undefined;
 
 const DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024;
-const MAX_ATTACHMENT_SCOPE_BYTES = 1024;
+const PEER_GRANTS_TABLE = '_sync_host_peer_grants';
 
 /** Options for `SyncRoomHost` origin validation, payload caps, and alarm-driven outbox draining. */
 export interface SyncRoomHostOptions<TServer = SyncServer> {
@@ -70,10 +70,10 @@ interface SyncSocketAttachment {
   readonly actorId?: string;
   readonly decide?: boolean;
   readonly expiresAt?: number;
+  readonly grantStored?: true;
   readonly peer: string;
   readonly role?: SyncAccess;
   readonly room: string;
-  readonly scope?: Readonly<Record<string, unknown>>;
   readonly version: 3;
 }
 
@@ -116,22 +116,6 @@ function isOriginAllowed(
   }
 }
 
-function boundScope(
-  scope: unknown
-): Readonly<Record<string, unknown>> | undefined {
-  if (!scope || typeof scope !== 'object' || Array.isArray(scope)) {
-    return undefined;
-  }
-  try {
-    if (utf8ByteLength(JSON.stringify(scope)) <= MAX_ATTACHMENT_SCOPE_BYTES) {
-      return scope as Readonly<Record<string, unknown>>;
-    }
-  } catch {
-    // Ignore unserializable scope
-  }
-  return undefined;
-}
-
 function collectHeaders(request: Request): Record<string, string> {
   const out: Record<string, string> = {};
   request.headers.forEach((value, key) => {
@@ -163,6 +147,7 @@ export class SyncRoomHost<
   readonly #maxMessageBytes: number;
   readonly #onOutboxPending?: SyncRoomHostOptions<TServer>['onOutboxPending'];
   readonly #peerIdBySocket = new Map<RoomSocket, string>();
+  #peerGrantsTableReady = false;
   readonly #state: RoomState;
 
   constructor(
@@ -207,8 +192,101 @@ export class SyncRoomHost<
     }
   }
 
+  #hasSqlStorage(): boolean {
+    return typeof this.#state?.storage?.sql?.exec === 'function';
+  }
+
+  #ensurePeerGrantsTable(): void {
+    if (this.#peerGrantsTableReady || !this.#hasSqlStorage()) return;
+    this.#state.storage.sql.exec(
+      `CREATE TABLE IF NOT EXISTS "${PEER_GRANTS_TABLE}" (room_name TEXT NOT NULL, peer_id TEXT NOT NULL, grant_json TEXT NOT NULL, PRIMARY KEY (room_name, peer_id))`
+    );
+    this.#peerGrantsTableReady = true;
+  }
+
+  #savePeerGrant(room: string, peerId: string, grant: SyncGrant): void {
+    this.#ensurePeerGrantsTable();
+    this.#state.storage.sql.exec(
+      `INSERT OR REPLACE INTO "${PEER_GRANTS_TABLE}" (room_name, peer_id, grant_json) VALUES (?, ?, ?)`,
+      room,
+      peerId,
+      JSON.stringify(grant)
+    );
+  }
+
+  #loadPeerGrant(room: string, peerId: string): SyncGrant | null {
+    if (!this.#hasSqlStorage()) return null;
+    try {
+      this.#ensurePeerGrantsTable();
+      const row = this.#state.storage.sql
+        .exec(
+          `SELECT grant_json FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ? AND peer_id = ? LIMIT 1`,
+          room,
+          peerId
+        )
+        .toArray()[0];
+      if (!row || typeof row.grant_json !== 'string') return null;
+      const parsed = JSON.parse(row.grant_json) as Record<string, unknown>;
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed) ||
+        typeof parsed.actor !== 'string' ||
+        parsed.actor.length === 0 ||
+        !isValidRole(parsed.access)
+      ) {
+        return null;
+      }
+      if (parsed.room !== undefined && parsed.room !== room) return null;
+      if (parsed.decide !== undefined && typeof parsed.decide !== 'boolean') {
+        return null;
+      }
+      if (
+        parsed.expiresAt !== undefined &&
+        (typeof parsed.expiresAt !== 'number' ||
+          !Number.isFinite(parsed.expiresAt) ||
+          Date.now() >= parsed.expiresAt)
+      ) {
+        return null;
+      }
+      return trustSyncRoomGrant({
+        ...(parsed as unknown as SyncGrant),
+        room,
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  #deletePeerGrant(room: string | undefined, peerId: string | undefined): void {
+    if (!room || !peerId || !this.#hasSqlStorage()) return;
+    try {
+      this.#ensurePeerGrantsTable();
+      this.#state.storage.sql.exec(
+        `DELETE FROM "${PEER_GRANTS_TABLE}" WHERE room_name = ? AND peer_id = ?`,
+        room,
+        peerId
+      );
+    } catch {
+      // Ignore cleanup errors on closing sockets.
+    }
+  }
+
   #persistAttachment(socket: RoomSocket, auth: SocketAuthState): void {
-    const scope = boundScope(auth.grant?.scope);
+    let grantStored = false;
+    if (auth.grant) {
+      if (this.#hasSqlStorage()) {
+        this.#savePeerGrant(auth.room, auth.peerId, auth.grant);
+        grantStored = true;
+      } else if (
+        auth.grant.meta !== undefined ||
+        auth.grant.scope !== undefined
+      ) {
+        throw new Error(
+          'SyncRoomHost requires Durable Object SQLite storage to persist grant.meta or grant.scope without stripping.'
+        );
+      }
+    }
     const payload: SyncSocketAttachment = {
       ...(auth.actorId !== undefined ? { actorId: auth.actorId } : {}),
       ...(auth.grant?.decide !== undefined
@@ -217,10 +295,10 @@ export class SyncRoomHost<
       ...(auth.grant?.expiresAt !== undefined
         ? { expiresAt: auth.grant.expiresAt }
         : {}),
+      ...(grantStored ? { grantStored: true as const } : {}),
       peer: auth.peerId,
       ...(auth.role !== undefined ? { role: auth.role } : {}),
       room: auth.room,
-      ...(scope !== undefined ? { scope } : {}),
       version: 3,
     };
     socket.serializeAttachment(payload);
@@ -236,8 +314,8 @@ export class SyncRoomHost<
 
   #closeSocket(socket: RoomSocket, code?: number, reason?: string): void {
     this.#closedSockets.add(socket);
-    this.#clearAttachment(socket);
     this.#dropSocket(socket);
+    this.#clearAttachment(socket);
     try {
       socket.close(code, reason);
     } catch {
@@ -269,48 +347,62 @@ export class SyncRoomHost<
     if (
       !raw ||
       typeof raw !== 'object' ||
+      raw.version !== 3 ||
+      typeof raw.room !== 'string' ||
+      raw.room !== expectedRoom ||
       typeof raw.peer !== 'string' ||
       raw.peer.length === 0
     ) {
       return null;
     }
     if (
-      typeof raw.room === 'string' &&
-      raw.room.length > 0 &&
-      raw.room !== expectedRoom
+      raw.expiresAt !== undefined &&
+      (typeof raw.expiresAt !== 'number' ||
+        !Number.isFinite(raw.expiresAt) ||
+        Date.now() >= raw.expiresAt)
     ) {
       return null;
     }
-    const expiresAt =
-      typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt)
-        ? raw.expiresAt
-        : undefined;
-    if (expiresAt !== undefined && Date.now() >= expiresAt) {
+    if (raw.decide !== undefined && typeof raw.decide !== 'boolean') {
       return null;
     }
+    const expiresAt =
+      typeof raw.expiresAt === 'number' ? raw.expiresAt : undefined;
     const actorId =
       typeof raw.actorId === 'string' && raw.actorId.length > 0
         ? raw.actorId
         : undefined;
     const role = isValidRole(raw.role) ? raw.role : undefined;
-    const scope = boundScope(raw.scope);
-    const grant: SyncGrant | undefined =
-      actorId !== undefined && role !== undefined
-        ? trustSyncRoomGrant({
-            access: role,
-            actor: actorId,
-            ...(typeof raw.decide === 'boolean' ? { decide: raw.decide } : {}),
-            ...(expiresAt !== undefined ? { expiresAt } : {}),
-            room: expectedRoom,
-            ...(scope !== undefined ? { scope } : {}),
-          })
-        : undefined;
+
+    let grant: SyncGrant | undefined;
+    if (raw.grantStored === true) {
+      const loaded = this.#loadPeerGrant(expectedRoom, raw.peer);
+      if (!loaded) return null;
+      if (
+        (actorId !== undefined && loaded.actor !== actorId) ||
+        (role !== undefined && loaded.access !== role)
+      ) {
+        return null;
+      }
+      grant = loaded;
+    } else if (actorId !== undefined && role !== undefined) {
+      grant = trustSyncRoomGrant({
+        access: role,
+        actor: actorId,
+        ...(typeof raw.decide === 'boolean' ? { decide: raw.decide } : {}),
+        ...(expiresAt !== undefined ? { expiresAt } : {}),
+        room: expectedRoom,
+      });
+    }
 
     const restored: SocketAuthState = {
-      ...(actorId !== undefined ? { actorId } : {}),
-      ...(grant !== undefined ? { grant } : {}),
+      ...(grant
+        ? { actorId: grant.actor, grant, role: grant.access }
+        : {
+            ...(actorId !== undefined ? { actorId } : {}),
+            ...(role !== undefined ? { role } : {}),
+          }),
       peerId: raw.peer,
-      ...(role !== undefined ? { role } : {}),
       room: expectedRoom,
     };
     this.#authBySocket.set(socket, restored);
@@ -324,6 +416,7 @@ export class SyncRoomHost<
     const disconnect = this.server.connect({
       close: () => {
         this.#closedSockets.add(socket);
+        this.#deletePeerGrant(auth.room, auth.peerId);
         this.#clearAttachment(socket);
         this.#authBySocket.delete(socket);
         this.#disconnectBySocket.delete(socket);
@@ -353,7 +446,7 @@ export class SyncRoomHost<
         try {
           this.#persistAttachment(socket, nextAuth);
         } catch {
-          // Ignore attachment persistence errors on closing sockets.
+          this.#closeSocket(socket, 1011, 'Grant persistence failed.');
         }
       },
       room: auth.room,
@@ -371,6 +464,28 @@ export class SyncRoomHost<
   #dropSocket(socket: RoomSocket): void {
     this.#closedSockets.add(socket);
     const disconnect = this.#disconnectBySocket.get(socket);
+    const cachedAuth = this.#authBySocket.get(socket);
+    let peerId = this.#peerIdBySocket.get(socket) ?? cachedAuth?.peerId;
+    let room = cachedAuth?.room ?? this.#state?.id?.name;
+    if (!peerId) {
+      try {
+        const raw = socket.deserializeAttachment?.() as
+          | Readonly<Record<string, unknown>>
+          | null
+          | undefined;
+        if (raw && typeof raw === 'object') {
+          if (typeof raw.peer === 'string' && raw.peer.length > 0) {
+            peerId = raw.peer;
+          }
+          if (!room && typeof raw.room === 'string' && raw.room.length > 0) {
+            ({ room } = raw);
+          }
+        }
+      } catch {
+        // Ignore attachment read errors during teardown.
+      }
+    }
+    this.#deletePeerGrant(room, peerId);
     this.#authBySocket.delete(socket);
     this.#disconnectBySocket.delete(socket);
     this.#peerIdBySocket.delete(socket);
@@ -475,7 +590,7 @@ export class SyncRoomHost<
     this.#attachSocket(socket, auth);
 
     const headers: Record<string, string> = {};
-    if (parsed.protocol) {
+    if (parsed.protocol && !parsed.protocol.startsWith('bearer.')) {
       headers['Sec-WebSocket-Protocol'] = parsed.protocol;
     }
     const init: ResponseInit & { webSocket: unknown } = {

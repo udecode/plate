@@ -39,6 +39,7 @@ export function createToroidalSlotView(
   domSpec?: DOMSpec,
   widgetHooks?: WidgetHoleHooks,
   options?: {
+    readonly isReadOnly?: () => boolean;
     readonly kit?: () => CompiledKit;
     readonly overscan?: number;
     readonly schema?: CompiledSchema;
@@ -49,12 +50,14 @@ export function createToroidalSlotView(
   const heights = new HeightMap(256);
   const overscan = Math.max(2, options?.overscan ?? 8);
   const viewportHeightPx = options?.viewportHeightPx ?? 600;
+  const isReadOnly = options?.isReadOnly ?? (() => false);
   const core = createDomReconcilerCore(
     editable,
     domSpec,
     widgetHooks,
     () => options?.kit?.()?.schema ?? options?.schema,
-    () => options?.kit?.()
+    () => options?.kit?.(),
+    isReadOnly
   );
   const {
     activeHoles,
@@ -220,7 +223,8 @@ export function createToroidalSlotView(
       lastResolveKey,
       activeKit?.schema ?? options?.schema,
       activeKit,
-      [blockIndex]
+      [blockIndex],
+      isReadOnly()
     );
     slot.wrapper.replaceChildren(blockEl);
     slot.blockEl = blockEl;

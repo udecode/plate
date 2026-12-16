@@ -3,9 +3,9 @@ import {
   type CapabilitySlot,
   cloneValue,
   type Commit,
+  createPortToken,
   definePlugin,
   type Editor,
-  getCapabilityInstance,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
@@ -93,7 +93,14 @@ export interface SyncControllerApi {
   readonly selectiveUndoForActor: (actorId: string) => boolean;
 }
 
+export interface SyncInternalPortApi {
+  readonly api: SyncControllerApi;
+  readonly state: SyncState;
+}
+
 export const SYNC_CAPABILITY_ID = Symbol.for('platejs.vnext.sync');
+export const SYNC_INTERNAL_PORT =
+  createPortToken<SyncInternalPortApi>('SyncInternalPort');
 const DEFAULT_SYNC_OPTIONS: SyncPluginOptions = {};
 
 let nextDefaultActorCounter = 0;
@@ -679,6 +686,8 @@ export function createSyncCapability(
         },
       };
 
+      host.registerPort(SYNC_INTERNAL_PORT, { api, state });
+
       return {
         api,
         beforeCommit: (draft) => {
@@ -764,10 +773,7 @@ export function createSyncCapability(
 export const SyncPlugin = definePlugin({
   api: ({ editor }) => {
     const getCtrl = (): SyncControllerApi | undefined =>
-      getCapabilityInstance<SyncState, SyncControllerApi>(
-        editor,
-        SYNC_CAPABILITY_ID
-      )?.api;
+      editor.getPort(SYNC_INTERNAL_PORT)?.api;
     return {
       acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
         getCtrl()?.acknowledgeServerEnvelope(envelope);

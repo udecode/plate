@@ -87,13 +87,14 @@ export interface PluginReadMeta {
 interface ActivateStepBinding {
   readonly ctx: Record<string, unknown>;
   readonly fn: (ctx: Record<string, unknown>) => unknown;
+  readonly sourceKey: unknown;
 }
 
 interface PluginLifecycleRecord {
   readonly access: PluginHandleAccess<any, any, any, any>;
   readonly activateCommitHandlers: Array<(commit: Commit) => void>;
   readonly activateSpecs: ActivateStepBinding[];
-  readonly activatedFns: Set<(...args: any[]) => unknown>;
+  readonly activatedKeys: Set<unknown>;
   readonly beforePublish: BeforePublishHandler[];
   readonly cleanups: Array<() => void>;
   readonly commandMiddlewares: Array<{
@@ -270,7 +271,12 @@ interface PluginRuntime {
     viewEditor: Editor,
     key: string,
     handle: AnyPluginHandle,
-    wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>
+    wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>,
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
   ) => {
     readonly access: PluginHandleAccess<any, any, any, any>;
     readonly readMeta: PluginReadMeta;
@@ -279,12 +285,14 @@ interface PluginRuntime {
   readonly runWithCommandMiddleware: <T>(
     cmdName: string,
     initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
+    baseFn: (resolvedInput: unknown) => T,
+    invokingEditor?: Editor
   ) => T;
   readonly runWithReadMiddleware: <T>(
     readName: string,
     initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
+    baseFn: (resolvedInput: unknown) => T,
+    invokingEditor?: Editor
   ) => T;
 }
 
@@ -406,50 +414,49 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
   const runWithReadMiddleware = <T>(
     readName: string,
     initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
+    baseFn: (resolvedInput: unknown) => T,
+    invokingEditor?: Editor
   ): T => {
     rebuildDerived();
     const list = flatReadMiddlewares.get(readName);
     if (!list || list.length === 0) return baseFn(initialInput);
-    const editor = host.getEditor();
-    let idx = 0;
-    const dispatch = (curInput: unknown): unknown => {
-      if (idx < list.length) {
-        const mw = list[idx];
-        idx += 1;
+    const editor = invokingEditor ?? host.getEditor();
+    const dispatch = (stepIdx: number, curInput: unknown): unknown => {
+      if (stepIdx < list.length) {
+        const mw = list[stepIdx];
         return mw({
           editor,
           input: curInput,
           next: (...nextArgs: unknown[]) =>
-            dispatch(nextArgs.length > 0 ? nextArgs[0] : curInput),
+            dispatch(stepIdx + 1, nextArgs.length > 0 ? nextArgs[0] : curInput),
           state: editor.read,
         });
       }
       return baseFn(curInput);
     };
-    return dispatch(initialInput) as T;
+    return dispatch(0, initialInput) as T;
   };
 
   const runWithCommandMiddleware = <T>(
     cmdName: string,
     initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
+    baseFn: (resolvedInput: unknown) => T,
+    invokingEditor?: Editor
   ): T => {
     rebuildDerived();
     const list = flatCmdMiddlewares.get(cmdName);
     if (!list || list.length === 0) return baseFn(initialInput);
-    const editor = host.getEditor();
-    let idx = 0;
-    const dispatch = (curInput: unknown): unknown => {
-      if (idx < list.length) {
-        const mw = list[idx];
-        idx += 1;
+    const editor = invokingEditor ?? host.getEditor();
+    const execTx = invokingEditor ? invokingEditor.tx : host.tx;
+    const dispatch = (stepIdx: number, curInput: unknown): unknown => {
+      if (stepIdx < list.length) {
+        const mw = list[stepIdx];
         const next = Object.assign(
           (...nextArgs: unknown[]) =>
-            dispatch(nextArgs.length > 0 ? nextArgs[0] : curInput),
+            dispatch(stepIdx + 1, nextArgs.length > 0 ? nextArgs[0] : curInput),
           {
             after: (cb?: (res: unknown) => unknown) => {
-              const res = dispatch(curInput);
+              const res = dispatch(stepIdx + 1, curInput);
               return cb ? cb(res) : res;
             },
           }
@@ -465,10 +472,10 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
             selection: editor.read.selection,
             text: editor.read.text,
             transaction: Object.assign(
-              (fn: (t: Transaction) => void) => host.tx(fn),
+              (fn: (t: Transaction) => void) => execTx(fn),
               {
                 extend: (_base: unknown, fn: (t: Transaction) => void) =>
-                  host.tx(fn),
+                  execTx(fn),
               }
             ),
           },
@@ -477,7 +484,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       }
       return baseFn(curInput);
     };
-    return dispatch(initialInput) as T;
+    return dispatch(0, initialInput) as T;
   };
 
   const buildReadProxyAndMeta = (
@@ -542,10 +549,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           ? prop
           : null;
       if (!mwKey) return fn(...args);
-      return runWithReadMiddleware(mwKey, args[0], (resolved) =>
-        args.length === 0 && resolved === undefined
-          ? fn()
-          : fn(resolved, ...args.slice(1))
+      return runWithReadMiddleware(
+        mwKey,
+        args[0],
+        (resolved) =>
+          args.length === 0 && resolved === undefined
+            ? fn()
+            : fn(resolved, ...args.slice(1)),
+        targetEditor
       );
     };
 
@@ -786,26 +797,20 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     }
   };
 
-  const evaluatePluginSpec = (params: {
-    readonly activeHandle: AnyPluginHandle;
-    readonly collectLifecycle: boolean;
-    readonly key: string;
-    readonly resolvedOptions: Record<string, unknown>;
-    readonly state: StateStore<any>;
-    readonly targetEditor: Editor;
-    readonly trackResolving: boolean;
-    readonly viewStore: StateStore<Record<string, unknown>>;
-  }) => {
-    const {
-      activeHandle,
-      collectLifecycle,
-      key,
-      resolvedOptions,
-      state,
-      targetEditor,
-      trackResolving,
-      viewStore,
-    } = params;
+  const evaluatePluginSpec = (
+    activeHandle: AnyPluginHandle,
+    key: string,
+    resolvedOptions: Record<string, unknown>,
+    state: StateStore<any>,
+    viewStore: StateStore<Record<string, unknown>>,
+    targetEditor: Editor,
+    collectLifecycle: boolean,
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
+  ) => {
     const activeKit = host.getActiveKit();
     const mergedApi: Record<string, unknown> = {};
     const mergedCommands: Record<string, unknown> = {};
@@ -840,12 +845,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       options: resolvedOptions,
       state,
     };
-    if (trackResolving) {
-      resolvingPlugins.add(activeHandle);
-      resolvingPluginKeys.add(key);
-      resolvingAccess.set(activeHandle, access);
-      resolvingReadMeta.set(activeHandle, readMeta);
-    }
+    onPartial?.({ access, readMeta, viewStore });
 
     const stagedStaticCommitHandlers: Array<(commit: Commit) => void> = [];
     const stagedInvariants: PluginInvariantEntry[] = [];
@@ -990,7 +990,11 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         stagedReadMiddlewares
       );
       for (const actFn of getPluginActivateSteps(activeHandle)) {
-        stagedActivateSpecs.push({ ctx: fullCtx, fn: actFn });
+        stagedActivateSpecs.push({
+          ctx: fullCtx,
+          fn: actFn,
+          sourceKey: actFn,
+        });
       }
     }
 
@@ -1075,31 +1079,48 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
           stagedActivateSpecs.push({
             ctx: fullCtx,
             fn: res.activate as (c: Record<string, unknown>) => unknown,
+            sourceKey: extFn,
           });
         }
       }
     }
 
+    const wrappedByRaw = new WeakMap<
+      (...args: unknown[]) => unknown,
+      (...args: unknown[]) => unknown
+    >();
+    const wrapCmdEntry = (cmdKey: string, val: unknown): unknown => {
+      if (typeof val !== 'function') return val;
+      const rawFn = val as (...args: unknown[]) => unknown;
+      let wrapped = wrappedByRaw.get(rawFn);
+      if (!wrapped) {
+        wrapped = (...args: unknown[]) => {
+          const qualified = `${key}.${cmdKey}`;
+          const mwKey = hasCommandMiddleware(qualified)
+            ? qualified
+            : hasCommandMiddleware(cmdKey)
+              ? cmdKey
+              : null;
+          if (!mwKey) return rawFn(...args);
+          return runWithCommandMiddleware(
+            mwKey,
+            args[0],
+            (resolved) =>
+              args.length === 0 && resolved === undefined
+                ? rawFn()
+                : rawFn(resolved, ...args.slice(1)),
+            targetEditor
+          );
+        };
+        wrappedByRaw.set(rawFn, wrapped);
+      }
+      return wrapped;
+    };
     for (const cmdKey of Object.keys(mergedCommands)) {
-      const rawFn = mergedCommands[cmdKey];
-      if (typeof rawFn !== 'function') continue;
-      mergedCommands[cmdKey] = (...args: unknown[]) => {
-        const qualified = `${key}.${cmdKey}`;
-        const mwKey = hasCommandMiddleware(qualified)
-          ? qualified
-          : hasCommandMiddleware(cmdKey)
-            ? cmdKey
-            : null;
-        if (!mwKey) return (rawFn as (...a: unknown[]) => unknown)(...args);
-        return runWithCommandMiddleware(mwKey, args[0], (resolved) =>
-          args.length === 0 && resolved === undefined
-            ? (rawFn as (...a: unknown[]) => unknown)()
-            : (rawFn as (...a: unknown[]) => unknown)(
-                resolved,
-                ...args.slice(1)
-              )
-        );
-      };
+      mergedCommands[cmdKey] = wrapCmdEntry(cmdKey, mergedCommands[cmdKey]);
+    }
+    for (const updKey of Object.keys(mergedUpdates)) {
+      mergedUpdates[updKey] = wrapCmdEntry(updKey, mergedUpdates[updKey]);
     }
 
     if (readFactories.length > 0) {
@@ -1139,6 +1160,14 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     return host.clonePluginOptions ? cloneValue(merged) : merged;
   };
 
+  interface ActivationBatch {
+    readonly deferredOldCleanups: Array<Array<() => void>>;
+    readonly newCleanups: Array<() => void>;
+    readonly prevRecords: Map<symbol, PluginLifecycleRecord | undefined>;
+  }
+
+  let activeBatch: ActivationBatch | null = null;
+
   const resolvePlugin = (
     key: string,
     handle: AnyPluginHandle
@@ -1154,10 +1183,13 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     const lineage = getPluginLineage(activeHandle);
     const resolvedOptions = resolveOptions(activeHandle, entry?.options, key);
     const existingRec = lifecycleByLineage.get(lineage);
+    const optionsUnchanged = existingRec
+      ? shallowOptionsEqual(existingRec.optionsSnapshot, resolvedOptions)
+      : false;
     if (
       existingRec &&
       existingRec.handle === activeHandle &&
-      shallowOptionsEqual(existingRec.optionsSnapshot, resolvedOptions)
+      optionsUnchanged
     ) {
       return existingRec.access;
     }
@@ -1175,30 +1207,40 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     const stagedCleanups: Array<() => void> = [];
     const stagedBeforePublish: BeforePublishHandler[] = [];
     const stagedActivateCommitHandlers: Array<(commit: Commit) => void> = [];
-    const stagedActivatedFns = new Set<(...args: any[]) => unknown>();
+    const stagedActivatedKeys = new Set<unknown>();
 
     try {
-      const evaluated = evaluatePluginSpec({
+      const evaluated = evaluatePluginSpec(
         activeHandle,
-        collectLifecycle: Boolean(entry),
         key,
         resolvedOptions,
         state,
-        targetEditor: host.getEditor(),
-        trackResolving: true,
         viewStore,
-      });
-      const isUpgradingDescendant = Boolean(
-        existingRec && isDescendantHandle(activeHandle, existingRec.handle)
+        host.getEditor(),
+        Boolean(entry),
+        (partial) => {
+          resolvingPlugins.add(activeHandle);
+          resolvingPluginKeys.add(key);
+          resolvingAccess.set(activeHandle, partial.access);
+          resolvingReadMeta.set(activeHandle, partial.readMeta);
+        }
+      );
+      const reuseExistingActivations = Boolean(
+        existingRec &&
+        optionsUnchanged &&
+        isDescendantHandle(activeHandle, existingRec.handle)
       );
       if (entry && !host.skipPluginActivation) {
-        if (isUpgradingDescendant && existingRec) {
-          for (const prevFn of existingRec.activatedFns) {
-            stagedActivatedFns.add(prevFn);
+        if (reuseExistingActivations && existingRec) {
+          for (const prevKey of existingRec.activatedKeys) {
+            stagedActivatedKeys.add(prevKey);
           }
         }
         for (const binding of evaluated.stagedActivateSpecs) {
-          if (isUpgradingDescendant && stagedActivatedFns.has(binding.fn)) {
+          if (
+            reuseExistingActivations &&
+            stagedActivatedKeys.has(binding.sourceKey)
+          ) {
             continue;
           }
           runActivateStep(
@@ -1207,7 +1249,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
             stagedBeforePublish,
             stagedActivateCommitHandlers
           );
-          stagedActivatedFns.add(binding.fn);
+          stagedActivatedKeys.add(binding.sourceKey);
         }
       }
 
@@ -1215,7 +1257,7 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
       let finalBeforePublish = stagedBeforePublish;
       let finalActivateCommitHandlers = stagedActivateCommitHandlers;
       if (existingRec) {
-        if (isUpgradingDescendant) {
+        if (reuseExistingActivations) {
           finalCleanups = [...existingRec.cleanups, ...stagedCleanups];
           finalBeforePublish = [
             ...existingRec.beforePublish,
@@ -1225,16 +1267,25 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
             ...existingRec.activateCommitHandlers,
             ...stagedActivateCommitHandlers,
           ];
+        } else if (activeBatch) {
+          activeBatch.deferredOldCleanups.push(existingRec.cleanups);
         } else {
           runCleanups(existingRec.cleanups);
         }
+      }
+
+      if (activeBatch) {
+        if (!activeBatch.prevRecords.has(lineage)) {
+          activeBatch.prevRecords.set(lineage, existingRec);
+        }
+        activeBatch.newCleanups.push(...stagedCleanups);
       }
 
       lifecycleByLineage.set(lineage, {
         access: evaluated.access,
         activateCommitHandlers: finalActivateCommitHandlers,
         activateSpecs: evaluated.stagedActivateSpecs,
-        activatedFns: stagedActivatedFns,
+        activatedKeys: stagedActivatedKeys,
         beforePublish: finalBeforePublish,
         cleanups: finalCleanups,
         commandMiddlewares: evaluated.stagedCmdMiddlewares,
@@ -1263,7 +1314,12 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     viewEditor: Editor,
     key: string,
     handle: AnyPluginHandle,
-    wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>
+    wrapState: <T extends object>(store: StateStore<T>) => StateStore<T>,
+    onPartial?: (partial: {
+      readonly access: PluginHandleAccess<any, any, any, any>;
+      readonly readMeta: PluginReadMeta;
+      readonly viewStore: StateStore<Record<string, unknown>>;
+    }) => void
   ) => {
     const activeKit = host.getActiveKit();
     const entry = activeKit.pluginsByKey.get(key);
@@ -1284,16 +1340,16 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
         getSessionPluginViewStore(activeHandle, resolvedOptions)
       )
     );
-    const evaluated = evaluatePluginSpec({
+    const evaluated = evaluatePluginSpec(
       activeHandle,
-      collectLifecycle: false,
       key,
       resolvedOptions,
       state,
-      targetEditor: viewEditor,
-      trackResolving: false,
       viewStore,
-    });
+      viewEditor,
+      false,
+      onPartial
+    );
     return {
       access: evaluated.access,
       readMeta: evaluated.readMeta,
@@ -1363,23 +1419,45 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
 
   return {
     activateKitLifecyclePlugins: (kitToScan) => {
-      for (const entry of kitToScan.pluginsOrdered) {
-        const { spec } = entry.handle;
-        if (
-          typeof spec.activate === 'function' ||
-          typeof spec.afterPublish === 'function' ||
-          typeof spec.commands === 'function' ||
-          typeof spec.effects === 'function' ||
-          typeof spec.normalize === 'function' ||
-          typeof spec.readMiddleware === 'function' ||
-          typeof spec.reads === 'function' ||
-          (spec.on !== undefined && typeof spec.on === 'object') ||
-          (Array.isArray(spec.corrections) && spec.corrections.length > 0) ||
-          (Array.isArray(spec.invariants) && spec.invariants.length > 0) ||
-          getPluginExtendFns(entry.handle).length > 0
-        ) {
-          resolvePlugin(entry.key, entry.handle);
+      const prevBatch = activeBatch;
+      const batch: ActivationBatch = {
+        deferredOldCleanups: [],
+        newCleanups: [],
+        prevRecords: new Map(),
+      };
+      activeBatch = batch;
+      try {
+        for (const entry of kitToScan.pluginsOrdered) {
+          const { spec } = entry.handle;
+          if (
+            typeof spec.activate === 'function' ||
+            typeof spec.afterPublish === 'function' ||
+            typeof spec.commands === 'function' ||
+            typeof spec.effects === 'function' ||
+            typeof spec.normalize === 'function' ||
+            typeof spec.readMiddleware === 'function' ||
+            typeof spec.reads === 'function' ||
+            (spec.on !== undefined && typeof spec.on === 'object') ||
+            (Array.isArray(spec.corrections) && spec.corrections.length > 0) ||
+            (Array.isArray(spec.invariants) && spec.invariants.length > 0) ||
+            getPluginExtendFns(entry.handle).length > 0
+          ) {
+            resolvePlugin(entry.key, entry.handle);
+          }
         }
+        for (const oldCleanups of batch.deferredOldCleanups) {
+          runCleanups(oldCleanups);
+        }
+      } catch (error) {
+        runCleanups(batch.newCleanups);
+        for (const [lineage, prevRec] of batch.prevRecords) {
+          if (prevRec) lifecycleByLineage.set(lineage, prevRec);
+          else lifecycleByLineage.delete(lineage);
+        }
+        throw error;
+      } finally {
+        activeBatch = prevBatch;
+        derivedDirty = true;
       }
     },
     cleanupAll: () => {
@@ -1408,25 +1486,60 @@ export function createPluginRuntime(host: PluginRuntimeHost): PluginRuntime {
     hasCommandMiddleware,
     hasReadMiddleware,
     onSessionSwapped: () => {
-      for (const rec of lifecycleByLineage.values()) {
-        if (rec.cleanups.length === 0 && rec.activateSpecs.length === 0) {
-          continue;
-        }
-        runCleanups(rec.cleanups);
-        rec.beforePublish.length = 0;
-        rec.activateCommitHandlers.length = 0;
-        rec.activatedFns.clear();
-        if (!host.skipPluginActivation) {
-          for (const binding of rec.activateSpecs) {
-            runActivateStep(
-              binding,
-              rec.cleanups,
-              rec.beforePublish,
-              rec.activateCommitHandlers
-            );
-            rec.activatedFns.add(binding.fn);
+      const staged: Array<{
+        readonly activateCommitHandlers: Array<(commit: Commit) => void>;
+        readonly activatedKeys: Set<unknown>;
+        readonly beforePublish: BeforePublishHandler[];
+        readonly cleanups: Array<() => void>;
+        readonly rec: PluginLifecycleRecord;
+      }> = [];
+      try {
+        for (const rec of lifecycleByLineage.values()) {
+          if (rec.cleanups.length === 0 && rec.activateSpecs.length === 0) {
+            continue;
+          }
+          const nextCleanups: Array<() => void> = [];
+          const nextBeforePublish: BeforePublishHandler[] = [];
+          const nextActivateCommitHandlers: Array<(commit: Commit) => void> =
+            [];
+          const nextActivatedKeys = new Set<unknown>();
+          const entry = {
+            activateCommitHandlers: nextActivateCommitHandlers,
+            activatedKeys: nextActivatedKeys,
+            beforePublish: nextBeforePublish,
+            cleanups: nextCleanups,
+            rec,
+          };
+          staged.push(entry);
+          if (!host.skipPluginActivation) {
+            for (const binding of rec.activateSpecs) {
+              runActivateStep(
+                binding,
+                nextCleanups,
+                nextBeforePublish,
+                nextActivateCommitHandlers
+              );
+              nextActivatedKeys.add(binding.sourceKey);
+            }
           }
         }
+        for (const item of staged) {
+          const { rec } = item;
+          runCleanups(rec.cleanups);
+          rec.cleanups.push(...item.cleanups);
+          rec.beforePublish.length = 0;
+          rec.beforePublish.push(...item.beforePublish);
+          rec.activateCommitHandlers.length = 0;
+          rec.activateCommitHandlers.push(...item.activateCommitHandlers);
+          rec.activatedKeys.clear();
+          for (const k of item.activatedKeys) rec.activatedKeys.add(k);
+        }
+      } catch (error) {
+        for (let i = staged.length - 1; i >= 0; i -= 1) {
+          runCleanups(staged[i].cleanups);
+        }
+        throw error;
+      } finally {
         derivedDirty = true;
       }
     },

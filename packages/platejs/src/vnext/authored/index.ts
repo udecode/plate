@@ -5,11 +5,11 @@ import {
   type AuthoredPolicyPortApi,
   type CapabilitySlot,
   cloneValue,
+  createPortToken,
   definePlugin,
   type Descendant,
   type DocumentValue,
   type Editor,
-  getCapabilityInstance,
   getNodeAtDoc,
   getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
@@ -26,6 +26,7 @@ import {
   type Step,
   type Transaction,
 } from '../core';
+import { runReadProjectionCaps } from '../core/commit-pipeline';
 import { SyncPlugin } from '../sync';
 import {
   type AuthoredDocumentProjection,
@@ -141,10 +142,11 @@ export interface AuthoredApi extends AuthoredPolicyPortApi {
 
 export const AUTHORED_CAPABILITY_ID = Symbol.for('platejs.vnext.authored');
 
-const statePreLensFilter = new WeakMap<
-  AuthoredState,
-  (view: ReadView) => ReadView
->();
+const NON_AUTHORED_SKIP = new Set<symbol>([AUTHORED_CAPABILITY_ID]);
+
+const AUTHORED_INTERNAL_PORT = createPortToken<{
+  readonly setPreLensFilter: (fn: (view: ReadView) => ReadView) => void;
+}>('AuthoredInternal');
 
 function runNonAuthoredReadCaps(
   editor: {
@@ -153,15 +155,12 @@ function runNonAuthoredReadCaps(
   session: InternalSession,
   view: ReadView
 ): ReadView {
-  let next = view;
-  for (const slot of editor.kit.capabilities) {
-    if (slot.id === AUTHORED_CAPABILITY_ID) continue;
-    const inst = getCapabilityInstance(session, slot.id);
-    if (inst?.projectRead) {
-      next = inst.projectRead(next);
-    }
-  }
-  return next;
+  return runReadProjectionCaps(
+    session,
+    view,
+    editor.kit.capabilities,
+    NON_AUTHORED_SKIP
+  );
 }
 
 function walkOriginChain<T>(
@@ -368,6 +367,7 @@ export function createAuthoredCapability(
       };
       let lastTimestamp = 0;
       let allowInternalSuggestRecord = false;
+      let preLensFilter: ((view: ReadView) => ReadView) | undefined;
       const remappedStepObjects = new WeakSet<Step>();
 
       const nextMonotonicCreatedAt = (): number => {
@@ -380,10 +380,9 @@ export function createAuthoredCapability(
         readSuggestionsFromValue(host.getValue());
 
       const getVisibleLiveSuggestions = (): SuggestionRecord[] => {
-        const preFilter = statePreLensFilter.get(state);
-        if (!preFilter) return getLiveSuggestions();
+        if (!preLensFilter) return getLiveSuggestions();
         const raw = host.getValue();
-        const preView = preFilter({
+        const preView = preLensFilter({
           children: raw.children,
           meta: raw.meta ?? {},
           records: raw.records ?? {},
@@ -540,6 +539,11 @@ export function createAuthoredCapability(
       };
 
       host.registerPort(AuthoredPolicyPort, api);
+      host.registerPort(AUTHORED_INTERNAL_PORT, {
+        setPreLensFilter: (fn) => {
+          preLensFilter = fn;
+        },
+      });
 
       return {
         api,
@@ -864,12 +868,11 @@ export function createAuthoredCapability(
         },
         projectRead: (view) => {
           if (state.viewMode === 'raw') return view;
-          const preFilter = statePreLensFilter.get(state);
-          const prepared = preFilter
+          const prepared = preLensFilter
             ? prepareAuthoredProjection(
                 view.children,
                 view.roots,
-                preFilter(view)
+                preLensFilter(view)
               )
             : null;
           const workingChildren = prepared ? prepared.children : view.children;
@@ -1286,13 +1289,10 @@ function groupSuggestions(
 export const AuthoredPlugin = definePlugin({
   activate: (ctx) => {
     const editor = ctx.editor as Editor;
-    const session = editor.getSession() as InternalSession;
-    const inst = getCapabilityInstance<AuthoredState, AuthoredApi>(
-      session,
-      AUTHORED_CAPABILITY_ID
-    );
-    if (inst) {
-      statePreLensFilter.set(inst.state, (view: ReadView) =>
+    const internal = editor.getPort(AUTHORED_INTERNAL_PORT);
+    if (internal) {
+      const session = editor.getSession() as InternalSession;
+      internal.setPreLensFilter((view: ReadView) =>
         runNonAuthoredReadCaps(editor, session, view)
       );
     }

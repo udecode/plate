@@ -1,5 +1,6 @@
 import { chunkedToArray, getDocMainChunks } from './chunk-list';
 import {
+  getNodeAt,
   getProjectedNodeOrigin,
   isSafeObjectKey,
   pathEquals,
@@ -11,15 +12,22 @@ import type {
   Editor,
   EditorAdmissionCheck,
 } from './editor-types';
-import { type CapabilitySlot, HOOK_PROJECT_READ } from './ports';
+import {
+  type CapabilitySlot,
+  type HistoryReplayPortApi,
+  HOOK_PROJECT_READ,
+} from './ports';
 import type { CompiledSchema } from './schema';
 import { type InternalSession, isDocumentSession } from './session';
 import { getNodeAtDoc, mapPath } from './steps';
 import type { createTransactionHandle, Transaction } from './transaction';
 import type {
+  Commit,
+  CommitMeta,
   Descendant,
   DocumentValue,
   ElementNode,
+  HistoryReplayExtensions,
   NodeKey,
   Path,
   ReadView,
@@ -55,12 +63,14 @@ interface EditorViewStatePatch {
   readonly viewing?: boolean;
 }
 
-interface EditorInternalControls {
+export interface EditorInternalControls {
   readonly admissionChecks: Set<EditorAdmissionCheck>;
   readonly getRawSession: () => InternalSession;
   readonly getViewFlags: () => EditorViewStatePatch;
-  readonly getViewScope?: () => CoreEditorViewScope | undefined;
+  readonly getViewScopeChain?: () => readonly CoreEditorViewScope[];
+  readonly isDestroyed: () => boolean;
   readonly isDryRun: () => boolean;
+  readonly isReadOnlyGuarded: () => boolean;
   readonly isView?: boolean;
   readonly parentEditor?: Editor;
   readonly projectRawReadView: (skipCapIds?: ReadonlySet<symbol>) => ReadView;
@@ -69,8 +79,60 @@ interface EditorInternalControls {
     check: EditorAdmissionCheck,
     fn: () => T
   ) => T;
+  readonly runWithTxProjector: <T>(
+    projector: (doc: DocumentValue) => DocumentValue,
+    fn: () => T
+  ) => T;
   readonly setViewFlags: (patch: EditorViewStatePatch) => void;
   readonly subscribeViewState: (listener: () => void) => () => void;
+}
+
+export interface EditorSurfaceRuntime {
+  readonly getDocValue: () => DocumentValue;
+  readonly getEditor: () => Editor;
+  readonly getHistoryPort: () =>
+    | (HistoryReplayPortApi & HistoryReplayExtensions)
+    | undefined;
+  readonly getLastCommit: () => Commit | null;
+  readonly getProjectedRead: () => ReadView;
+  readonly getSession: () => InternalSession;
+  readonly hasReadMiddleware: (readName: string) => boolean;
+  readonly historyMetaStack?: Array<{
+    readonly merge?: boolean;
+    readonly save?: boolean;
+  }>;
+  readonly isDestroyed: () => boolean;
+  readonly isFocused: () => boolean;
+  readonly isProjected: () => boolean;
+  readonly isReadOnly: () => boolean;
+  readonly isViewing: () => boolean;
+  readonly isWriteBlocked: () => boolean;
+  readonly resolveInstalledPluginApi: (
+    keys: readonly string[]
+  ) => Record<string, unknown> | undefined;
+  readonly resolveTargetPath?: (
+    at: Path | Descendant,
+    root?: string
+  ) => Path | null;
+  readonly rootName: () => string | undefined;
+  readonly runWithCommandMiddleware: <T>(
+    cmdName: string,
+    initialInput: unknown,
+    baseFn: (resolvedInput: unknown) => T
+  ) => T;
+  readonly runWithReadMiddleware: <T>(
+    readName: string,
+    initialInput: unknown,
+    baseFn: (resolvedInput: unknown) => T
+  ) => T;
+  readonly scopedRoot?: string;
+  readonly setFocused: (focused: boolean) => void;
+  readonly tx: (
+    fn: (t: Transaction) => void,
+    meta?: CommitMeta
+  ) => Commit | null;
+  readonly withoutMerging?: (fn: () => void) => void;
+  readonly withoutSaving?: (fn: () => void) => void;
 }
 
 export const EDITOR_INTERNALS = new WeakMap<Editor, EditorInternalControls>();
@@ -416,6 +478,26 @@ export function preserveProjectedNodeKeys(
   }
 }
 
+export function runReadProjectionCaps(
+  session: InternalSession,
+  view: ReadView,
+  caps: ReadonlyArray<CapabilitySlot<any, any>>,
+  skipCapIds?: ReadonlySet<symbol>
+): ReadView {
+  if (!isDocumentSession(session)) return view;
+  let cur = view;
+  for (const cap of caps) {
+    if ((cap.hookMask & HOOK_PROJECT_READ) === 0 || skipCapIds?.has(cap.id)) {
+      continue;
+    }
+    const inst = session.capabilityInstances.get(cap.id);
+    if (inst?.projectRead) {
+      cur = inst.projectRead(cur);
+    }
+  }
+  return cur;
+}
+
 export function projectSessionReadView(
   session: InternalSession,
   rawValue: DocumentValue,
@@ -423,15 +505,14 @@ export function projectSessionReadView(
   hookMask: number,
   skipCapIds?: ReadonlySet<symbol>
 ): ReadView {
-  const runCaps =
-    (hookMask & HOOK_PROJECT_READ) !== 0
-      ? caps.filter(
-          (c) =>
-            (c.hookMask & HOOK_PROJECT_READ) !== 0 &&
-            (!skipCapIds || !skipCapIds.has(c.id))
-        )
-      : [];
-  if (runCaps.length === 0) {
+  const hasAny =
+    (hookMask & HOOK_PROJECT_READ) !== 0 &&
+    caps.some(
+      (c) =>
+        (c.hookMask & HOOK_PROJECT_READ) !== 0 &&
+        (!skipCapIds || !skipCapIds.has(c.id))
+    );
+  if (!hasAny) {
     const mainChunks = getDocMainChunks(rawValue);
     const lazyView = {
       meta: rawValue.meta ?? EMPTY_META,
@@ -449,20 +530,19 @@ export function projectSessionReadView(
     });
     return lazyView;
   }
-  let view: ReadView = {
-    children: rawValue.children,
-    meta: rawValue.meta ?? EMPTY_META,
-    records: rawValue.records ?? EMPTY_RECORDS,
-    roots: rawValue.roots ?? EMPTY_ROOTS,
-    selection: session.selection,
-    storedMarks: session.storedMarks,
-  };
-  for (const cap of runCaps) {
-    const inst = session.capabilityInstances.get(cap.id);
-    if (inst?.projectRead) {
-      view = inst.projectRead(view);
-    }
-  }
+  const view = runReadProjectionCaps(
+    session,
+    {
+      children: rawValue.children,
+      meta: rawValue.meta ?? EMPTY_META,
+      records: rawValue.records ?? EMPTY_RECORDS,
+      roots: rawValue.roots ?? EMPTY_ROOTS,
+      selection: session.selection,
+      storedMarks: session.storedMarks,
+    },
+    caps,
+    skipCapIds
+  );
   preserveProjectedNodeKeys(
     rawValue.children,
     view.children,
@@ -484,6 +564,194 @@ export function projectSessionReadView(
     }
   }
   return view;
+}
+
+const overlayProxy = <T extends object>(
+  target: T,
+  overrides: Record<PropertyKey, unknown>
+): T =>
+  new Proxy(target, {
+    get: (t, p) =>
+      Object.hasOwn(overrides, p) ? overrides[p] : Reflect.get(t, p, t),
+  });
+
+export function wrapProjectedTransaction(
+  rawTx: Transaction,
+  getRawValue: () => DocumentValue,
+  projectDoc: (raw: DocumentValue) => DocumentValue,
+  getNodeKey: (node: object) => NodeKey
+): Transaction {
+  let cachedRaw: DocumentValue | null = null;
+  let cachedProj: DocumentValue | null = null;
+  const getProjectedDoc = (): DocumentValue => {
+    const raw = getRawValue();
+    if (raw === cachedRaw && cachedProj !== null) return cachedProj;
+    cachedRaw = raw;
+    cachedProj = projectDoc(raw);
+    return cachedProj;
+  };
+  const getProjChildren = (root?: string): readonly Descendant[] => {
+    const doc = getProjectedDoc();
+    if (root === undefined || root === 'main') return doc.children;
+    return isSafeObjectKey(root) && doc.roots && Object.hasOwn(doc.roots, root)
+      ? doc.roots[root]
+      : EMPTY_CHILDREN;
+  };
+  const resolveCol = (
+    col: string | { readonly key?: string; readonly name?: string }
+  ): Readonly<Record<string, unknown>> | undefined => {
+    const key =
+      typeof col === 'string' ? col : String(col?.key ?? col?.name ?? '');
+    if (!isSafeObjectKey(key)) return undefined;
+    const recs = getProjectedDoc().records;
+    return recs && Object.hasOwn(recs, key) ? recs[key] : undefined;
+  };
+  const entries = function* (opts?: {
+    readonly match?: (node: Descendant, path: Path) => boolean;
+    readonly reverse?: boolean;
+    readonly root?: string;
+  }): IterableIterator<readonly [Descendant, Path]> {
+    const out: Array<readonly [Descendant, Path]> = [];
+    const walk = (nodes: readonly Descendant[], prefix: Path) => {
+      for (let i = 0; i < nodes.length; i += 1) {
+        const n = nodes[i];
+        const p = [...prefix, i];
+        if (!opts?.match || opts.match(n, p)) out.push([n, p] as const);
+        if (isElementNode(n)) walk(n.children, p);
+      }
+    };
+    walk(getProjChildren(opts?.root), []);
+    if (opts?.reverse) out.reverse();
+    yield* out;
+  };
+  const blocks = (opts?: {
+    readonly match?: (node: ElementNode, path: Path) => boolean;
+    readonly root?: string;
+  }): Array<readonly [ElementNode, Path]> => {
+    const out: Array<readonly [ElementNode, Path]> = [];
+    for (const [n, p] of entries({ root: opts?.root })) {
+      if (isElementNode(n) && (!opts?.match || opts.match(n, p))) {
+        out.push([n, p] as const);
+      }
+    }
+    return out;
+  };
+
+  const nodes = overlayProxy(rawTx.nodes, {
+    above: (opts?: {
+      readonly at?: any;
+      readonly match?: (node: Descendant, path: Path) => boolean;
+      readonly root?: string;
+      readonly type?: string | { readonly key?: string };
+    }) => {
+      const tType =
+        typeof opts?.type === 'string' ? opts.type : opts?.type?.key;
+      const at: Path = Array.isArray(opts?.at)
+        ? opts.at
+        : Array.isArray(opts?.at?.path)
+          ? opts.at.path
+          : [];
+      const kids = getProjChildren(opts?.root);
+      for (let len = at.length; len >= 1; len -= 1) {
+        const p = at.slice(0, len);
+        const n = getNodeAt(kids, p);
+        if (
+          n &&
+          isElementNode(n) &&
+          (!tType || n.type === tType) &&
+          (!opts?.match || opts.match(n, p))
+        ) {
+          return [n, p] as const;
+        }
+      }
+      return undefined;
+    },
+    block: (opts?: {
+      readonly match?: (node: ElementNode, path: Path) => boolean;
+      readonly root?: string;
+    }) => blocks(opts)[0],
+    blocks,
+    byId: (id: string, root?: string) => {
+      for (const [node, path] of blocks({ root })) {
+        if (node.id === id) return { key: getNodeKey(node), node, path, root };
+      }
+      return undefined;
+    },
+    entries,
+    get: (
+      at?: Path | Descendant | NodeKey | string,
+      opts?: string | Record<string, unknown>
+    ) => {
+      const root =
+        typeof opts === 'string'
+          ? opts
+          : typeof opts?.root === 'string'
+            ? opts.root
+            : undefined;
+      if (Array.isArray(at)) {
+        const n = getNodeAt(getProjChildren(root), at);
+        return n ? ([n, at] as const) : undefined;
+      }
+      if (typeof at === 'number' || typeof at === 'string') {
+        for (const [n, p] of entries({ root })) {
+          if (String(getNodeKey(n)) === String(at)) return [n, p] as const;
+        }
+      } else if (at && typeof at === 'object') {
+        for (const [n, p] of entries({ root })) {
+          if (n === at) return [n, p] as const;
+        }
+      }
+      return undefined;
+    },
+    some: (opts?: {
+      readonly match?: (node: Descendant, path: Path) => boolean;
+      readonly root?: string;
+    }) => !entries(opts).next().done,
+    toArray: (opts?: {
+      readonly match?: (node: Descendant, path: Path) => boolean;
+      readonly reverse?: boolean;
+      readonly root?: string;
+    }) => Array.from(entries(opts)),
+  });
+
+  const records = overlayProxy(rawTx.records, {
+    entries: (
+      col: string | { readonly key?: string; readonly name?: string }
+    ) => {
+      const c = resolveCol(col);
+      return c ? Object.entries(c) : [];
+    },
+    get: (
+      col: string | { readonly key?: string; readonly name?: string },
+      id?: string
+    ) => {
+      const c = resolveCol(col);
+      if (id === undefined) return c;
+      return c && isSafeObjectKey(id) && Object.hasOwn(c, id)
+        ? c[id]
+        : undefined;
+    },
+    has: (
+      col: string | { readonly key?: string; readonly name?: string },
+      id: string
+    ) => {
+      const c = resolveCol(col);
+      return Boolean(
+        c && isSafeObjectKey(id) && Object.hasOwn(c, id) && c[id] !== undefined
+      );
+    },
+  });
+
+  return overlayProxy(rawTx, {
+    children: getProjChildren,
+    getValue: getProjectedDoc,
+    nodes,
+    records,
+    value: Object.assign(() => getProjectedDoc(), {
+      get: () => getProjectedDoc(),
+      replace: rawTx.value.replace,
+    }),
+  });
 }
 
 export function makeChangedSet(

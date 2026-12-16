@@ -334,6 +334,10 @@ export function createDocumentSession(
       if (!activeHost || session.destroyed || session.detached) return null;
       return activeHost.applySteps(steps, meta);
     },
+    canMutate: () =>
+      !session.destroyed &&
+      !session.detached &&
+      (activeHost?.canMutate?.() ?? true),
     getPort: (token) => session.getPort(token),
     getValue: () => session.valueRef,
     invalidateRead: () => {
@@ -393,6 +397,7 @@ export function createDocumentSession(
   const createSlotHost = (ownerId: symbol): SessionHost => {
     const slotHost: SessionHost = {
       applySteps: (steps, meta) => proxyHost.applySteps(steps, meta),
+      canMutate: () => proxyHost.canMutate?.() ?? true,
       getPort: (token) => proxyHost.getPort(token),
       getValue: () => proxyHost.getValue(),
       invalidateRead: () => proxyHost.invalidateRead?.(),
@@ -568,24 +573,4 @@ export function isDocumentSession(value: unknown): value is InternalSession {
     SESSION_BRAND in value &&
     (value as InternalSession)[SESSION_BRAND]
   );
-}
-
-/** Looks up a mounted session capability instance by symbol without exposing internal session fields. */
-export function getCapabilityInstance<TState = unknown, TApi = unknown>(
-  target:
-    | DocumentSession
-    | { readonly getSession?: () => DocumentSession }
-    | null
-    | undefined,
-  capabilityId: symbol
-): CapabilityInstance<TState, TApi> | undefined {
-  if (!target || typeof target !== 'object') return undefined;
-  const session =
-    'getSession' in target && typeof target.getSession === 'function'
-      ? target.getSession()
-      : target;
-  if (!isDocumentSession(session)) return undefined;
-  return session.capabilityInstances.get(capabilityId) as
-    | CapabilityInstance<TState, TApi>
-    | undefined;
 }

@@ -12,6 +12,7 @@ import {
   type DOMElementSpecHint,
   type Editor,
   type ElementNode,
+  INLINE_CONTENT_TAGS,
   isElementNode,
   isProtectedEditorAttr,
   isTextNode,
@@ -729,7 +730,8 @@ export interface DomReconcilerCore {
     resolveKey: (n: Descendant) => NodeKey,
     track?: DOMSyncTrack,
     forceSpecRefresh?: boolean,
-    isTopLevel?: boolean
+    isTopLevel?: boolean,
+    insideInline?: boolean
   ) => EditorDomElement;
   readonly portalCache: Map<NodeKey, HTMLElement>;
   readonly reconcileKeyedChildren: (
@@ -745,7 +747,8 @@ export interface DomReconcilerCore {
     resolveKey: (n: Descendant) => NodeKey,
     track: DOMSyncTrack | undefined,
     isTopLevel: boolean,
-    forceSpecRefresh?: boolean
+    forceSpecRefresh?: boolean,
+    insideInline?: boolean
   ) => void;
   readonly removeHolesInSubtree: (
     rootEl: HTMLElement,
@@ -926,7 +929,8 @@ export function createDomReconcilerCore(
     path: Path,
     resolveKey: (n: Descendant) => NodeKey,
     track?: DOMSyncTrack,
-    isTopLevel = false
+    isTopLevel = false,
+    insideInline = false
   ): EditorDomElement => {
     const oldKeys =
       activeHoles.size > 0 ? collectWidgetKeysInSubtree(domEl) : [];
@@ -943,7 +947,8 @@ export function createDomReconcilerCore(
       getSchema(),
       activeKit(),
       path,
-      isReadOnly()
+      isReadOnly(),
+      insideInline
     );
     domEl.replaceWith(nextEl);
     const survivingKeys = new Set<NodeKey>();
@@ -983,7 +988,8 @@ export function createDomReconcilerCore(
     resolveKey: (n: Descendant) => NodeKey,
     track: DOMSyncTrack | undefined,
     isTopLevel: boolean,
-    forceSpecRefresh = false
+    forceSpecRefresh = false,
+    insideInline = false
   ): void => {
     const kit = activeKit();
     const schema = getSchema();
@@ -1003,7 +1009,8 @@ export function createDomReconcilerCore(
           resolveKey,
           track,
           forceSpecRefresh,
-          isTopLevel
+          isTopLevel,
+          insideInline
         );
         return;
       }
@@ -1156,7 +1163,8 @@ export function createDomReconcilerCore(
           resolveKey,
           track,
           forceSpecRefresh || Boolean(kit?.injects.length),
-          isTopLevel
+          isTopLevel,
+          insideInline
         );
         nextSibling = finalEl;
         cursor -= 1;
@@ -1273,7 +1281,8 @@ export function createDomReconcilerCore(
               resolveKey,
               schema,
               kit,
-              isReadOnly()
+              isReadOnly(),
+              insideInline
             )
           );
         }
@@ -1308,7 +1317,8 @@ export function createDomReconcilerCore(
     resolveKey: (n: Descendant) => NodeKey,
     track?: DOMSyncTrack,
     forceSpecRefresh = false,
-    isTopLevel = false
+    isTopLevel = false,
+    insideInline = false
   ): EditorDomElement => {
     const kit = activeKit();
     const hasKitInjects = Boolean(kit?.injects.length);
@@ -1332,7 +1342,8 @@ export function createDomReconcilerCore(
         path,
         resolveKey,
         track,
-        isTopLevel
+        isTopLevel,
+        insideInline
       );
     }
 
@@ -1380,21 +1391,31 @@ export function createDomReconcilerCore(
       ? domSpec.element(newNode, path)
       : kitElFn
         ? kitElFn(newNode, path)
-        : defaultElementSpec(newNode, { schema: activeSchema });
+        : defaultElementSpec(newNode, { insideInline, schema: activeSchema });
     const nextSpec = kit?.injects.length
       ? applyKitInjectsToSpec(rawNextSpec, newNode, path, kit)
       : rawNextSpec;
-    const nextTag = sanitizeTag(nextSpec.tag, 'div').toUpperCase();
+    const fallbackTag =
+      insideInline || activeSchema?.isInline(newNode.type) ? 'span' : 'div';
+    const nextTagLower = sanitizeTag(nextSpec.tag, fallbackTag);
+    const nextTag = nextTagLower.toUpperCase();
+    const childInsideInline =
+      insideInline || INLINE_CONTENT_TAGS.has(nextTagLower);
     const domWidgetKey = wasWidget
       ? Number(domEl.getAttribute('data-widget-key'))
       : -1;
+    const isSpecVoid = nextSpec.void === true || isVoid;
+    const canPatchVoidInPlace =
+      isSpecVoid &&
+      wasVoid &&
+      (VOID_TAGS.has(nextTagLower) || oldEl === newNode);
 
     if (
       domEl.tagName !== nextTag ||
       isWidget !== wasWidget ||
       (isWidget && domWidgetKey !== (nextKey as unknown as number)) ||
-      isVoid !== wasVoid ||
-      isVoid ||
+      isSpecVoid !== wasVoid ||
+      (isSpecVoid && !canPatchVoidInPlace) ||
       (!isWidget && !wrappersMatchDom(domEl, nextSpec.wrappers))
     ) {
       return replaceElementPreservingSurvivors(
@@ -1403,7 +1424,8 @@ export function createDomReconcilerCore(
         path,
         resolveKey,
         track,
-        isTopLevel
+        isTopLevel,
+        insideInline
       );
     }
 
@@ -1433,6 +1455,16 @@ export function createDomReconcilerCore(
       }
     } else if (!specUpdated && domEl.hasAttribute('data-align')) {
       domEl.removeAttribute('data-align');
+    }
+
+    if (isSpecVoid) {
+      domEl.__edNode = newNode;
+      if (isTopLevel) domEl.__edBlockIdx = path[0];
+      domEl.__edKey = nextKey;
+      if (isWidget && (forceSpecRefresh || oldEl !== newNode)) {
+        syncHolesInSubtree(domEl, newNode, resolveKey);
+      }
+      return domEl;
     }
 
     const container = getContentContainer(domEl);
@@ -1488,7 +1520,8 @@ export function createDomReconcilerCore(
               resolveKey,
               track,
               true,
-              false
+              false,
+              childInsideInline
             );
           }
         } else {
@@ -1509,7 +1542,8 @@ export function createDomReconcilerCore(
               resolveKey,
               track,
               false,
-              forceSpecRefresh
+              forceSpecRefresh,
+              childInsideInline
             );
             if (
               hasKitInjects &&
@@ -1535,7 +1569,8 @@ export function createDomReconcilerCore(
                   resolveKey,
                   track,
                   true,
-                  false
+                  false,
+                  childInsideInline
                 );
               }
             }
@@ -1551,13 +1586,49 @@ export function createDomReconcilerCore(
       }
     }
 
+    // Unchanged mixed-inline node whose path/spec shifted (e.g. sibling insert/delete with kit.injects):
+    // reuse this element and refresh nested element children in place instead of rebuilding the subtree.
+    if (oldEl === newNode && !hasCustomLeaf) {
+      let elemOrdinal = 0;
+      for (let i = 0; i < newNode.children.length; i += 1) {
+        const child = newNode.children[i];
+        if (!isElementNode(child)) continue;
+        const childDom = findDirectChildElementAtOrdinal(
+          container,
+          elemOrdinal
+        );
+        elemOrdinal += 1;
+        if (childDom) {
+          patchElementInPlace(
+            childDom,
+            child,
+            child,
+            [...path, i],
+            resolveKey,
+            track,
+            true,
+            false,
+            childInsideInline
+          );
+        }
+      }
+      domEl.__edNode = newNode;
+      if (isTopLevel) domEl.__edBlockIdx = path[0];
+      domEl.__edKey = nextKey;
+      if (isWidget) {
+        syncHolesInSubtree(domEl, newNode, resolveKey);
+      }
+      return domEl;
+    }
+
     return replaceElementPreservingSurvivors(
       domEl,
       newNode,
       path,
       resolveKey,
       track,
-      isTopLevel
+      isTopLevel,
+      insideInline
     );
   };
 

@@ -1,23 +1,12 @@
-import {
-  cloneValue,
-  type DocumentValue,
-  isSafeObjectKey,
-  sameValue,
-  type Step,
-} from '../../core';
-import {
-  encodeInjectiveFields,
-  fromBase64Url,
-  isAllZero,
-  verifyEd25519,
-} from './crypto';
+import { cloneValue, sameValue } from '../../core';
+import { fromBase64Url, isAllZero, verifyEd25519 } from './crypto';
+import { buildEnvelopeSigData } from './e2ee';
 
 const DEFAULT_MAX_ENVELOPE_BYTES = 1024 * 1024;
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_PAGE_LIMIT = 500;
 const DEFAULT_PAGE_LIMIT = 100;
 const RELAY_STORAGE_PREFIX = 'blind-relay';
-const DOMAIN_ENVELOPE_SIG = 'local-sync-envelope-sig-v2';
 
 const VALID_ENVELOPE_KINDS = new Set([
   'blob',
@@ -50,106 +39,6 @@ export function utf8ByteLength(text: string): number {
 
 const encodeUtf8 = (text: string): Uint8Array =>
   textEncoder ? textEncoder.encode(text) : new Uint8Array(0);
-
-/** Computes minimal structural replacement steps transforming `before` into `after`. */
-export function buildDocumentDiffSteps(
-  before: DocumentValue,
-  after: DocumentValue
-): Step[] {
-  if (sameValue(before, after)) return [];
-  const steps: Step[] = [];
-
-  if (!sameValue(before.children, after.children)) {
-    steps.push({
-      index: 0,
-      insert: cloneValue(after.children),
-      kind: 'spliceChildren',
-      path: [],
-      removed: cloneValue(before.children),
-    });
-  }
-
-  const prevRoots = before.roots ?? {};
-  const nextRoots = after.roots ?? {};
-  for (const rKey of new Set([
-    ...Object.keys(prevRoots),
-    ...Object.keys(nextRoots),
-  ])) {
-    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
-    const prevNodes = Object.hasOwn(prevRoots, rKey)
-      ? prevRoots[rKey]
-      : undefined;
-    const nextNodes = Object.hasOwn(nextRoots, rKey)
-      ? nextRoots[rKey]
-      : undefined;
-    if (prevNodes && !nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        op: 'delete',
-        prev: cloneValue(prevNodes),
-        root: rKey,
-      });
-    } else if (!prevNodes && nextNodes) {
-      steps.push({
-        kind: 'rootOp',
-        next: cloneValue(nextNodes),
-        op: 'create',
-        root: rKey,
-      });
-    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
-      steps.push({
-        index: 0,
-        insert: cloneValue(nextNodes),
-        kind: 'spliceChildren',
-        path: [],
-        removed: cloneValue(prevNodes),
-        root: rKey,
-      });
-    }
-  }
-
-  const prevRecords = before.records ?? {};
-  const nextRecords = after.records ?? {};
-  for (const col of new Set([
-    ...Object.keys(prevRecords),
-    ...Object.keys(nextRecords),
-  ])) {
-    if (!isSafeObjectKey(col)) continue;
-    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
-    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
-    for (const id of new Set([
-      ...Object.keys(prevCol ?? {}),
-      ...Object.keys(nextCol ?? {}),
-    ])) {
-      if (!isSafeObjectKey(id)) continue;
-      const prevVal =
-        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
-      const nextVal =
-        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
-      if (!sameValue(prevVal, nextVal)) {
-        steps.push({
-          collection: col,
-          id,
-          kind: 'recordOp',
-          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
-          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
-        });
-      }
-    }
-  }
-
-  const prevMeta = before.meta ?? {};
-  const nextMeta = after.meta ?? {};
-  if (!sameValue(prevMeta, nextMeta)) {
-    steps.push({
-      kind: 'setMeta',
-      next: cloneValue(nextMeta),
-      prev: cloneValue(prevMeta),
-    });
-  }
-
-  return steps;
-}
 const decodeUtf8 = (bytes: Uint8Array): string =>
   textDecoder ? textDecoder.decode(bytes) : '';
 const pad12 = (n: number): string => String(n).padStart(12, '0');
@@ -345,7 +234,7 @@ export function createStorageAdapterRelayStore<
   const seqCache = new Map<string, number>();
   const epochIdxCache = new Map<string, number>();
 
-  const nextIndex = async (
+  const peekNextIndex = async (
     scopeKey: string,
     kind: 'envelopes' | 'epochs',
     cache: Map<string, number>
@@ -362,27 +251,28 @@ export function createStorageAdapterRelayStore<
         const idx = parseTailIndex(chunk.key);
         if (idx > last) last = idx;
       }
+      cache.set(scopeKey, last);
     }
-    const next = last + 1;
-    cache.set(scopeKey, next);
-    return next;
+    return last + 1;
   };
 
   return {
     appendEnvelope: async (scopeKey, _envelope, serialized) => {
-      const nextSeq = await nextIndex(scopeKey, 'envelopes', seqCache);
+      const nextSeq = await peekNextIndex(scopeKey, 'envelopes', seqCache);
       await adapter.save(
         [RELAY_STORAGE_PREFIX, scopeKey, 'envelopes', pad12(nextSeq)],
         encodeUtf8(serialized)
       );
+      seqCache.set(scopeKey, nextSeq);
       return nextSeq;
     },
     appendEpoch: async (scopeKey, _record, serialized) => {
-      const nextIdx = await nextIndex(scopeKey, 'epochs', epochIdxCache);
+      const nextIdx = await peekNextIndex(scopeKey, 'epochs', epochIdxCache);
       await adapter.save(
         [RELAY_STORAGE_PREFIX, scopeKey, 'epochs', pad12(nextIdx)],
         encodeUtf8(serialized)
       );
+      epochIdxCache.set(scopeKey, nextIdx);
     },
     readEnvelopes: async (scopeKey, afterSeq, limit) => {
       const chunks = await adapter.loadRange([
@@ -390,9 +280,12 @@ export function createStorageAdapterRelayStore<
         scopeKey,
         'envelopes',
       ]);
+      const sorted = [...chunks].sort(
+        (a, b) => parseTailIndex(a.key) - parseTailIndex(b.key)
+      );
       const matched: Array<Readonly<{ envelope: TEnvelope; seq: number }>> = [];
       let hasMore = false;
-      for (const chunk of chunks) {
+      for (const chunk of sorted) {
         const seq = parseTailIndex(chunk.key);
         if (seq <= afterSeq) continue;
         if (limit !== undefined && matched.length >= limit) {
@@ -412,7 +305,10 @@ export function createStorageAdapterRelayStore<
         scopeKey,
         'epochs',
       ]);
-      return chunks.map((c) => JSON.parse(decodeUtf8(c.data)) as TEpoch);
+      const sorted = [...chunks].sort(
+        (a, b) => parseTailIndex(a.key) - parseTailIndex(b.key)
+      );
+      return sorted.map((c) => JSON.parse(decodeUtf8(c.data)) as TEpoch);
     },
   };
 }
@@ -459,35 +355,6 @@ export function mapRelayErrorToFailure<TReason extends string>(
         ? 'unauthorized'
         : 'invalid-epoch-chain';
   return { message, ok: false, reason: reason as TReason };
-}
-
-export function buildEnvelopeSigData(params: {
-  readonly ciphertext: string;
-  readonly dekId?: string;
-  readonly docId: string;
-  readonly epochId: string;
-  readonly iv: string;
-  readonly kind: string;
-  readonly retentionBucket?: string;
-  readonly salt: string;
-  readonly spaceId: string;
-  readonly version: 1 | 2;
-  readonly writerDeviceId: string;
-}): Uint8Array<ArrayBuffer> {
-  return encodeInjectiveFields([
-    DOMAIN_ENVELOPE_SIG,
-    String(params.version),
-    params.spaceId,
-    params.docId,
-    params.epochId,
-    params.kind,
-    params.writerDeviceId,
-    params.version === 2 ? (params.retentionBucket ?? '') : '',
-    params.version === 2 ? (params.dekId ?? '') : '',
-    params.salt,
-    params.iv,
-    params.ciphertext,
-  ]);
 }
 
 function isValidEnvelopeShape(value: unknown): value is RelayEnvelopeLike {
@@ -626,19 +493,32 @@ export class BlindRelayCore<
   enqueue<T>(scopeKey: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.#queues.get(scopeKey) ?? Promise.resolve();
     const task = prev.then(fn);
-    this.#queues.set(
-      scopeKey,
-      task.then(
-        () => undefined,
-        () => undefined
-      )
+    const settled = task.then(
+      () => undefined,
+      () => undefined
     );
+    this.#queues.set(scopeKey, settled);
+    void settled.then(() => {
+      if (this.#queues.get(scopeKey) === settled) {
+        this.#queues.delete(scopeKey);
+      }
+    });
     return task;
   }
 
   appendEnvelopeWithAudit(
     scopeKey: string,
-    envelope: TEnvelope
+    envelope: TEnvelope,
+    hooks?: Readonly<{
+      afterAppend?: (
+        res: Readonly<{
+          audit: TAudit;
+          envelope: TEnvelope;
+          seq: number;
+        }>
+      ) => Promise<void> | void;
+      beforeAppend?: () => Promise<void> | void;
+    }>
   ): Promise<
     Readonly<{
       audit: TAudit;
@@ -647,6 +527,7 @@ export class BlindRelayCore<
     }>
   > {
     return this.enqueue(scopeKey, async () => {
+      await hooks?.beforeAppend?.();
       if (
         typeof envelope === 'object' &&
         envelope !== null &&
@@ -817,13 +698,26 @@ export class BlindRelayCore<
         storedEnvelope,
         serialized
       );
-      return { audit: access.audit, envelope: storedEnvelope, seq };
+      const result = { audit: access.audit, envelope: storedEnvelope, seq };
+      await hooks?.afterAppend?.(result);
+      return result;
     });
   }
 
   appendEpochWithResult(
     scopeKey: string,
-    epoch: TEpoch
+    epoch: TEpoch,
+    hooks?: Readonly<{
+      afterAppend?: (
+        res: Readonly<{
+          epoch: TEpoch;
+          hasConcurrentHeads: boolean;
+          headEpochIds: readonly string[];
+          inserted: boolean;
+        }>
+      ) => Promise<void> | void;
+      beforeAppend?: () => Promise<void> | void;
+    }>
   ): Promise<
     Readonly<{
       epoch: TEpoch;
@@ -833,6 +727,7 @@ export class BlindRelayCore<
     }>
   > {
     return this.enqueue(scopeKey, async () => {
+      await hooks?.beforeAppend?.();
       if (!epoch || typeof epoch !== 'object') {
         throw new TypeError('Malformed KeyEpochRecord payload.');
       }
@@ -943,12 +838,14 @@ export class BlindRelayCore<
 
       const storedEpoch = cloneValue(epoch);
       await this.#store.appendEpoch(scopeKey, storedEpoch, serialized);
-      return {
+      const result = {
         epoch: storedEpoch,
         hasConcurrentHeads: verified.hasConcurrentHeads,
         headEpochIds: verified.heads.map((h) => h.epochId),
         inserted: true,
       };
+      await hooks?.afterAppend?.(result);
+      return result;
     });
   }
 

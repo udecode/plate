@@ -1,3 +1,4 @@
+import { isSafeObjectKey } from './clone';
 import { decodeHtmlEntities } from './html-scan';
 import type {
   CompiledKit,
@@ -20,7 +21,7 @@ const UNSAFE_CSS_VALUE_RE =
   /(?:[;{}\\]|\/\*|\*\/|!\s*important\b|(?:^|[^a-zA-Z0-9_-])(?:url|-webkit-image-set|image-set|image|src|cross-fade|attr|var|expression)\s*\(|javascript\s*:|vbscript\s*:|@import|behavior\s*:|-moz-binding)/i;
 
 const SAFE_CSS_PROPERTIES = new Set(
-  'background background-color border border-bottom border-collapse border-color border-left border-radius border-right border-style border-top border-width color direction display font-family font-size font-style font-weight height letter-spacing line-height list-style-type margin margin-bottom margin-left margin-right margin-top max-height max-width min-height min-width opacity padding padding-bottom padding-left padding-right padding-top text-align text-decoration text-indent text-transform vertical-align white-space width word-break'.split(
+  'background background-color border border-bottom border-collapse border-color border-left border-radius border-right border-style border-top border-width color direction display font-family font-size font-style font-weight height letter-spacing line-height list-style-type margin margin-bottom margin-inline-end margin-inline-start margin-left margin-right margin-top max-height max-width min-height min-width opacity padding padding-bottom padding-inline-end padding-inline-start padding-left padding-right padding-top text-align text-decoration text-indent text-transform vertical-align white-space width word-break'.split(
     ' '
   )
 );
@@ -34,7 +35,8 @@ export const SAFE_HTML_TAGS = new Set(
 
 /** Void HTML element tags that never emit a closing tag. */
 export const VOID_TAGS = new Set('br col hr img wbr'.split(' '));
-const INLINE_CONTENT_TAGS = new Set(
+/** HTML element tags whose direct children render in inline content flow. */
+export const INLINE_CONTENT_TAGS = new Set(
   'a abbr b bdi bdo cite code del em h1 h2 h3 h4 h5 h6 i ins kbd mark p q s small span strong sub sup time u'.split(
     ' '
   )
@@ -401,6 +403,8 @@ export function resolveSanitizedAttrs(
       if (v === undefined) continue;
       const lower = k.toLowerCase();
       if (
+        !isSafeObjectKey(k) ||
+        !isSafeObjectKey(lower) ||
         lower.startsWith('on') ||
         !SAFE_ATTR_NAME_RE.test(k) ||
         isReservedInternalAttr(lower) ||
@@ -480,7 +484,14 @@ export function resolveSanitizedAttrs(
     for (const [k, v] of Object.entries(protectedAttrs)) {
       if (v === undefined) continue;
       const lower = k.toLowerCase();
-      if (lower.startsWith('on') || !SAFE_ATTR_NAME_RE.test(k)) continue;
+      if (
+        !isSafeObjectKey(k) ||
+        !isSafeObjectKey(lower) ||
+        lower.startsWith('on') ||
+        !SAFE_ATTR_NAME_RE.test(k)
+      ) {
+        continue;
+      }
       if (lower === 'class') {
         if (v) mergedClass = mergedClass ? `${mergedClass} ${v}` : v;
         continue;
@@ -956,6 +967,7 @@ export function applyKitInjectsToSpec(
 
     for (const [k, v] of Object.entries(extra as Record<string, unknown>)) {
       if (v === undefined || v === null || v === false) continue;
+      if (!isSafeObjectKey(k) || !isSafeObjectKey(k.toLowerCase())) continue;
       if (k === 'className' || k === 'class') {
         if (typeof v === 'string' && v.length > 0) {
           className = className ? `${className} ${v}` : v;
@@ -971,6 +983,7 @@ export function applyKitInjectsToSpec(
         } else if (typeof v === 'object' && !Array.isArray(v)) {
           style ??= { ...spec.style };
           for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+            if (!isSafeObjectKey(sk)) continue;
             if (typeof sv === 'string' || typeof sv === 'number') {
               style[sk] = sv;
               modified = true;

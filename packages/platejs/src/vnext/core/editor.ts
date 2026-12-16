@@ -4,6 +4,7 @@ import {
   collectChangedNodeKeys,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
+  type EditorSurfaceRuntime,
   isInternalReadOnlyBypassActive,
   isMeaningfulDocStep,
   makeChangedSet,
@@ -13,6 +14,7 @@ import {
   runWithInternalReadOnlyBypass,
   validateStepsSchemaProps,
   viewToDocumentValue,
+  wrapProjectedTransaction,
 } from './commit-pipeline';
 import {
   createEditorApi,
@@ -57,7 +59,6 @@ import {
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
   HOOK_PROJECT_READ,
-  HtmlCodecPort,
   type PortToken,
   type SessionHost,
 } from './ports';
@@ -77,17 +78,16 @@ import type {
   CommitMeta,
   Descendant,
   DocumentValue,
-  Point,
   HistoryReplayExtensions,
   Path,
+  Point,
   ReadView,
   ReplayMeta,
   Selection,
   Step,
 } from './types';
 
-export * from './editor-types';
-export { runWithInternalReadOnlyBypass } from './commit-pipeline';
+export type * from './editor-types';
 
 const kitToPluginInputs = (kit: CompiledKit): AnyPlugin[] =>
   kit.pluginsOrdered.map((e) =>
@@ -143,6 +143,7 @@ export function createEditor(
   let dryRunDepth = 0;
   let readOnlyGuardDepth = 0;
   let activeDryRunner: ReturnType<typeof createTransactionHandle> | null = null;
+  let activeDryUserTx: Transaction | null = null;
   let activeUpdateTx: Transaction | null = null;
 
   const viewFlags = {
@@ -159,6 +160,7 @@ export function createEditor(
   }> = [];
   const admissionChecks = new Set<EditorAdmissionCheck>();
   const scopedAdmissionChecks: EditorAdmissionCheck[] = [];
+  const txProjectorStack: Array<(doc: DocumentValue) => DocumentValue> = [];
   const pendingDeliveries: Array<{
     readonly commit: Commit;
     readonly skipCapabilities?: boolean;
@@ -425,8 +427,10 @@ export function createEditor(
       return null;
     };
 
+    const hasMutableChange =
+      docChanged || storedMarksChanged || hasFieldUpdates;
     if (
-      docChanged &&
+      hasMutableChange &&
       isEditorReadOnlyNow() &&
       !isInternalReadOnlyBypassActive(targetSession) &&
       !isTrustedRemoteActive(targetSession)
@@ -576,6 +580,17 @@ export function createEditor(
     }
   }
 
+  const resolveActiveTxProjector = ():
+    | ((doc: DocumentValue) => DocumentValue)
+    | undefined => {
+    if (txProjectorStack.length > 0) {
+      return txProjectorStack.at(-1);
+    }
+    return (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
+      ? (val) => viewToDocumentValue(projectReadView(val))
+      : undefined;
+  };
+
   function runTxNow(
     fn: (t: Transaction) => void,
     meta: CommitMeta
@@ -589,6 +604,7 @@ export function createEditor(
     inCommitLock = true;
     const beforeValue = targetSession.valueRef;
     const beforeSel = targetSession.selection;
+    const txProjector = resolveActiveTxProjector();
 
     const runner = createTransactionHandle({
       beforeSel,
@@ -596,10 +612,7 @@ export function createEditor(
       beforeValue,
       getNodeKey: targetSession.getNodeKey,
       onReplaceNode: stagedTracker,
-      projectForRead:
-        (activeKit.hookMask & HOOK_PROJECT_READ) !== 0
-          ? (val) => viewToDocumentValue(projectReadView(val))
-          : undefined,
+      projectForRead: txProjector,
       resolvePlugin: (handle) => {
         const inst = editor.plugin(handle);
         return { ...inst.api, ...inst.commands };
@@ -607,11 +620,19 @@ export function createEditor(
       schema: activeKit.schema,
       stateFields: targetSession.stateFields,
     });
+    const userTx = txProjector
+      ? wrapProjectedTransaction(
+          runner.txHandle,
+          runner.getCurValue,
+          txProjector,
+          targetSession.getNodeKey
+        )
+      : runner.txHandle;
 
     let didCommit = false;
     try {
       const prevUpdateTx = activeUpdateTx;
-      activeUpdateTx = runner.txHandle;
+      activeUpdateTx = userTx;
       try {
         if ((activeKit.hookMask & HOOK_INTERCEPT_TX) !== 0) {
           const interceptors: Array<
@@ -628,11 +649,11 @@ export function createEditor(
               const interceptor = interceptors[idx];
               idx += 1;
               interceptor(runner.txHandle, dispatch);
-            } else fn(runner.txHandle);
+            } else fn(userTx);
           };
           dispatch();
         } else {
-          fn(runner.txHandle);
+          fn(userTx);
         }
 
         runPluginCorrections(runner, editor, pluginRuntime.getCorrections());
@@ -688,10 +709,11 @@ export function createEditor(
   ): Commit | null {
     if (!isSessionOwned(session)) return null;
     if (dryRunDepth > 0 && activeDryRunner !== null) {
+      const targetTx = activeDryUserTx ?? activeDryRunner.txHandle;
       const prevUpdateTx = activeUpdateTx;
-      activeUpdateTx = activeDryRunner.txHandle;
+      activeUpdateTx = targetTx;
       try {
-        fn(activeDryRunner.txHandle);
+        fn(targetTx);
       } finally {
         activeUpdateTx = prevUpdateTx;
       }
@@ -723,17 +745,18 @@ export function createEditor(
     session.destroyed ||
     isEditorReadOnlyNow() ||
     readOnlyGuardDepth > 0;
-  const read = createEditorRead({
-    getActiveKit: () => activeKit,
+  const surface: EditorSurfaceRuntime = {
     getDocValue: () => {
       getProjectedRead();
       return cachedDocValue ?? session.valueRef;
     },
+    getEditor: () => editor,
     getHistoryPort,
     getLastCommit: () => lastCommitRef,
     getProjectedRead,
     getSession: () => session,
     hasReadMiddleware: pluginRuntime.hasReadMiddleware,
+    historyMetaStack,
     isDestroyed: () => destroyed || session.destroyed,
     isFocused: () =>
       session.getPort(DOMHostPort)?.isFocused() ?? viewFlags.focused,
@@ -741,32 +764,19 @@ export function createEditor(
     isReadOnly: isEditorReadOnlyNow,
     isViewing: () => viewFlags.viewing,
     isWriteBlocked,
-    rootName: () => viewFlags.root,
-    runWithReadMiddleware: pluginRuntime.runWithReadMiddleware,
-  });
-
-  const apiRuntime = {
-    getDomPort: () => session.getPort(DOMHostPort),
-    getHistoryPort,
-    getHtmlCodec: () => session.getPort(HtmlCodecPort),
-    getProjectedRead,
-    historyMetaStack,
-    isDestroyed: () => destroyed || session.destroyed,
-    isFocused: () =>
-      session.getPort(DOMHostPort)?.isFocused() ?? viewFlags.focused,
-    isReadOnly: isEditorReadOnlyNow,
-    isWriteBlocked,
-    read,
     resolveInstalledPluginApi: pluginRuntime.resolveInstalledPluginApi,
+    rootName: () => viewFlags.root,
     runWithCommandMiddleware: pluginRuntime.runWithCommandMiddleware,
+    runWithReadMiddleware: pluginRuntime.runWithReadMiddleware,
     setFocused: (focused: boolean) => {
       viewFlags.focused = focused;
     },
     tx,
   };
 
-  const editorUpdate = createEditorUpdate(apiRuntime);
-  const editorApi = createEditorApi(apiRuntime);
+  const read = createEditorRead(surface);
+  const editorUpdate = createEditorUpdate(surface, read);
+  const editorApi = createEditorApi(surface, read);
   const editorKeyId = options?.id ?? `ed_${session.id}`;
   const editorKey: EditorKeyHelper = Object.assign(
     (node?: Descendant | Path) => {
@@ -816,46 +826,84 @@ export function createEditor(
       }
       const reconfiguredCapIds = new Set<symbol>();
       const prevKit = activeKit;
+      const prevOverrides = new Map(optionOverrides);
+      const prevCapIds = new Set(session.capabilityInstances.keys());
+      const prevPorts = new Map(session.ports);
       const nextKit = createKit([
         ...kitToPluginInputs(activeKit),
         ...lazyPlugins,
       ]);
-      for (const lp of lazyPlugins) {
-        if (!isConfiguredPlugin(lp)) continue;
-        const { handle } = lp;
-        optionOverrides.set(handle.key, {
-          ...optionOverrides.get(handle.key),
-          ...(lp.options as Record<string, unknown>),
-        });
-        if (handle.spec.capabilities) {
-          const tempCaps =
-            typeof handle.spec.capabilities === 'function'
-              ? handle.spec.capabilities({
-                  ...(handle.defaultOptions as Record<string, unknown>),
-                  ...optionOverrides.get(handle.key),
-                })
-              : handle.spec.capabilities;
-          for (const c of tempCaps) reconfiguredCapIds.add(c.id);
+      try {
+        for (const lp of lazyPlugins) {
+          if (!isConfiguredPlugin(lp)) continue;
+          const { handle } = lp;
+          optionOverrides.set(handle.key, {
+            ...optionOverrides.get(handle.key),
+            ...(lp.options as Record<string, unknown>),
+          });
+          if (handle.spec.capabilities) {
+            const tempCaps =
+              typeof handle.spec.capabilities === 'function'
+                ? handle.spec.capabilities({
+                    ...(handle.defaultOptions as Record<string, unknown>),
+                    ...optionOverrides.get(handle.key),
+                  })
+                : handle.spec.capabilities;
+            for (const c of tempCaps) reconfiguredCapIds.add(c.id);
+          }
         }
+        activeKit = nextKit;
+        cachedReadView = null;
+        cachedDocValue = null;
+        if (reconfiguredCapIds.size > 0) {
+          session.mountCapabilities(
+            activeKit.capabilities.filter((c) => !reconfiguredCapIds.has(c.id)),
+            sessionHost,
+            false
+          );
+          session.mountCapabilities(
+            activeKit.capabilities.filter((c) => reconfiguredCapIds.has(c.id)),
+            sessionHost,
+            true
+          );
+        } else {
+          session.mountCapabilities(activeKit.capabilities, sessionHost, false);
+        }
+        pluginRuntime.activateKitLifecyclePlugins(activeKit);
+      } catch (error) {
+        activeKit = prevKit;
+        optionOverrides.clear();
+        for (const [k, v] of prevOverrides) optionOverrides.set(k, v);
+        cachedReadView = null;
+        cachedDocValue = null;
+        for (const capId of [...session.capabilityInstances.keys()]) {
+          if (!prevCapIds.has(capId)) {
+            const inst = session.capabilityInstances.get(capId);
+            session.capabilityInstances.delete(capId);
+            try {
+              inst?.onDestroy?.();
+            } catch {
+              // isolate rollback cleanup error
+            }
+          }
+        }
+        for (const portId of [...session.ports.keys()]) {
+          if (!prevPorts.has(portId)) session.ports.delete(portId);
+        }
+        if (reconfiguredCapIds.size > 0) {
+          const prevReconfigured = prevKit.capabilities.filter((c) =>
+            reconfiguredCapIds.has(c.id)
+          );
+          if (prevReconfigured.length > 0) {
+            try {
+              session.mountCapabilities(prevReconfigured, sessionHost, true);
+            } catch {
+              // best-effort restore of reconfigured capabilities
+            }
+          }
+        }
+        throw error;
       }
-      activeKit = nextKit;
-      cachedReadView = null;
-      cachedDocValue = null;
-      if (reconfiguredCapIds.size > 0) {
-        session.mountCapabilities(
-          activeKit.capabilities.filter((c) => !reconfiguredCapIds.has(c.id)),
-          sessionHost,
-          false
-        );
-        session.mountCapabilities(
-          activeKit.capabilities.filter((c) => reconfiguredCapIds.has(c.id)),
-          sessionHost,
-          true
-        );
-      } else {
-        session.mountCapabilities(activeKit.capabilities, sessionHost, false);
-      }
-      pluginRuntime.activateKitLifecyclePlugins(activeKit);
 
       const affectedSet = new Set<string>();
       for (const [type, fn] of activeKit.domElementSpecs) {
@@ -908,13 +956,16 @@ export function createEditor(
         if (!isSessionOwned(session)) return false;
         dryRunDepth += 1;
         const prevDryRunner = activeDryRunner;
+        const prevDryUserTx = activeDryUserTx;
         try {
+          const txProjector = resolveActiveTxProjector();
           const dryRunner = createTransactionHandle({
             beforeSel: session.selection,
             beforeStoredMarks: session.storedMarks,
             beforeValue: session.valueRef,
             getNodeKey: session.getNodeKey,
             onReplaceNode: () => {},
+            projectForRead: txProjector,
             resolvePlugin: (handle) => {
               const inst = editor.plugin(handle);
               return {
@@ -929,11 +980,20 @@ export function createEditor(
             schema: activeKit.schema,
             stateFields: new Map(session.stateFields),
           });
+          const dryUserTx = txProjector
+            ? wrapProjectedTransaction(
+                dryRunner.txHandle,
+                dryRunner.getCurValue,
+                txProjector,
+                session.getNodeKey
+              )
+            : dryRunner.txHandle;
           activeDryRunner = dryRunner;
+          activeDryUserTx = dryUserTx;
           const prevUpdateTx = activeUpdateTx;
-          activeUpdateTx = dryRunner.txHandle;
+          activeUpdateTx = dryUserTx;
           try {
-            fn(dryRunner.txHandle);
+            fn(dryUserTx);
             runPluginCorrections(
               dryRunner,
               editor,
@@ -943,14 +1003,28 @@ export function createEditor(
             activeUpdateTx = prevUpdateTx;
           }
           const steps = dryRunner.getSteps();
-          if (steps.length === 0 && !dryRunner.hasFieldChanges()) return false;
+          const hasFieldChanges = dryRunner.hasFieldChanges();
+          const storedMarksChanged =
+            dryRunner.getCurStoredMarks() !== session.storedMarks;
+          if (steps.length === 0 && !hasFieldChanges && !storedMarksChanged) {
+            return false;
+          }
           const afterValue = dryRunner.getCurValue();
           const docChanged =
             steps.some(isMeaningfulDocStep) && afterValue !== session.valueRef;
+          const hasMutableChange =
+            docChanged || hasFieldChanges || storedMarksChanged;
+          if (
+            hasMutableChange &&
+            (isEditorReadOnlyNow() || readOnlyGuardDepth > 0) &&
+            !isInternalReadOnlyBypassActive(session) &&
+            !isTrustedRemoteActive(session)
+          ) {
+            return false;
+          }
           if (
             docChanged &&
-            (isEditorReadOnlyNow() ||
-              !validateStepsSchemaProps(steps, afterValue, activeKit.schema))
+            !validateStepsSchemaProps(steps, afterValue, activeKit.schema)
           ) {
             return false;
           }
@@ -966,6 +1040,7 @@ export function createEditor(
           return false;
         } finally {
           activeDryRunner = prevDryRunner;
+          activeDryUserTx = prevDryUserTx;
           dryRunDepth -= 1;
         }
       },
@@ -1089,6 +1164,22 @@ export function createEditor(
       const beforeValue = prev.valueRef;
       const beforeSel = prev.selection;
       next.resume(activeKit.capabilities, sessionHost);
+      session = next;
+      cachedReadView = null;
+      cachedDocValue = null;
+      try {
+        pluginRuntime.onSessionSwapped();
+      } catch (error) {
+        session = prev;
+        cachedReadView = null;
+        cachedDocValue = null;
+        try {
+          if (!next.detached && !next.destroyed) next.detach();
+        } catch {
+          // isolate rollback detach error
+        }
+        throw error;
+      }
       let detachErr: Error | undefined;
       if (
         !prev.detached &&
@@ -1101,10 +1192,6 @@ export function createEditor(
           detachErr = error instanceof Error ? error : new Error(String(error));
         }
       }
-      session = next;
-      cachedReadView = null;
-      cachedDocValue = null;
-      pluginRuntime.onSessionSwapped();
       const swapCommit: Commit = {
         after: session.valueRef,
         before: beforeValue,
@@ -1143,7 +1230,9 @@ export function createEditor(
       root: viewFlags.root,
       viewing: viewFlags.viewingSet ? viewFlags.viewing : undefined,
     }),
+    isDestroyed: () => destroyed || session.destroyed,
     isDryRun: () => dryRunDepth > 0,
+    isReadOnlyGuarded: () => readOnlyGuardDepth > 0,
     projectRawReadView: (skipCapIds) =>
       destroyed || session.destroyed
         ? DESTROYED_READ_VIEW
@@ -1163,6 +1252,17 @@ export function createEditor(
       } finally {
         const idx = scopedAdmissionChecks.lastIndexOf(check);
         if (idx !== -1) scopedAdmissionChecks.splice(idx, 1);
+      }
+    },
+    runWithTxProjector: <T>(
+      projector: (doc: DocumentValue) => DocumentValue,
+      fn: () => T
+    ): T => {
+      txProjectorStack.push(projector);
+      try {
+        return fn();
+      } finally {
+        txProjectorStack.pop();
       }
     },
     setViewFlags: (patch) => {

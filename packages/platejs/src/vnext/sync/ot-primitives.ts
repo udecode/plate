@@ -1,11 +1,14 @@
 import {
   applyStepsToValue,
   cloneValue,
+  type DocumentValue,
+  isSafeObjectKey,
   mapPath,
   mapPoint,
   type Path,
   pathEquals,
   pathIsAncestor,
+  sameValue,
   type Step,
   transformSpliceInterval,
 } from '../core';
@@ -404,4 +407,104 @@ export function transformSingleStepOverRemote(
       return [step];
     }
   }
+}
+
+/** Computes minimal structural replacement steps transforming `before` into `after`. */
+export function buildDocumentDiffSteps(
+  before: DocumentValue,
+  after: DocumentValue
+): Step[] {
+  if (sameValue(before, after)) return [];
+  const steps: Step[] = [];
+
+  if (!sameValue(before.children, after.children)) {
+    steps.push({
+      index: 0,
+      insert: cloneValue(after.children),
+      kind: 'spliceChildren',
+      path: [],
+      removed: cloneValue(before.children),
+    });
+  }
+
+  const prevRoots = before.roots ?? {};
+  const nextRoots = after.roots ?? {};
+  for (const rKey of new Set([
+    ...Object.keys(prevRoots),
+    ...Object.keys(nextRoots),
+  ])) {
+    if (!isSafeObjectKey(rKey) || rKey === 'main') continue;
+    const prevNodes = Object.hasOwn(prevRoots, rKey)
+      ? prevRoots[rKey]
+      : undefined;
+    const nextNodes = Object.hasOwn(nextRoots, rKey)
+      ? nextRoots[rKey]
+      : undefined;
+    if (prevNodes && !nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        op: 'delete',
+        prev: cloneValue(prevNodes),
+        root: rKey,
+      });
+    } else if (!prevNodes && nextNodes) {
+      steps.push({
+        kind: 'rootOp',
+        next: cloneValue(nextNodes),
+        op: 'create',
+        root: rKey,
+      });
+    } else if (prevNodes && nextNodes && !sameValue(prevNodes, nextNodes)) {
+      steps.push({
+        index: 0,
+        insert: cloneValue(nextNodes),
+        kind: 'spliceChildren',
+        path: [],
+        removed: cloneValue(prevNodes),
+        root: rKey,
+      });
+    }
+  }
+
+  const prevRecords = before.records ?? {};
+  const nextRecords = after.records ?? {};
+  for (const col of new Set([
+    ...Object.keys(prevRecords),
+    ...Object.keys(nextRecords),
+  ])) {
+    if (!isSafeObjectKey(col)) continue;
+    const prevCol = Object.hasOwn(prevRecords, col) ? prevRecords[col] : {};
+    const nextCol = Object.hasOwn(nextRecords, col) ? nextRecords[col] : {};
+    for (const id of new Set([
+      ...Object.keys(prevCol ?? {}),
+      ...Object.keys(nextCol ?? {}),
+    ])) {
+      if (!isSafeObjectKey(id)) continue;
+      const prevVal =
+        prevCol && Object.hasOwn(prevCol, id) ? prevCol[id] : undefined;
+      const nextVal =
+        nextCol && Object.hasOwn(nextCol, id) ? nextCol[id] : undefined;
+      if (!sameValue(prevVal, nextVal)) {
+        steps.push({
+          collection: col,
+          id,
+          kind: 'recordOp',
+          next: nextVal !== undefined ? cloneValue(nextVal) : undefined,
+          prev: prevVal !== undefined ? cloneValue(prevVal) : undefined,
+        });
+      }
+    }
+  }
+
+  const prevMeta = before.meta ?? {};
+  const nextMeta = after.meta ?? {};
+  if (!sameValue(prevMeta, nextMeta)) {
+    steps.push({
+      kind: 'setMeta',
+      next: cloneValue(nextMeta),
+      prev: cloneValue(prevMeta),
+    });
+  }
+
+  return steps;
 }

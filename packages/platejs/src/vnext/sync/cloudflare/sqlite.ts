@@ -189,10 +189,25 @@ function assertValidStoredEnvelope(env: WireEnvelopeV4): void {
       'WireEnvelopeV4 requires a non-negative integer baseRevision'
     );
   }
-  if (typeof env.timestamp !== 'number' || !Number.isFinite(env.timestamp)) {
-    throw new TypeError('WireEnvelopeV4 requires a finite timestamp');
+  if (
+    typeof env.timestamp !== 'number' ||
+    !Number.isFinite(env.timestamp) ||
+    env.timestamp < 0
+  ) {
+    throw new TypeError(
+      'WireEnvelopeV4 requires a non-negative finite timestamp'
+    );
   }
-  if (env.encryptedPayload === undefined) {
+  if (env.encryptedPayload !== undefined) {
+    if (
+      typeof env.encryptedPayload !== 'string' ||
+      env.encryptedPayload.length === 0
+    ) {
+      throw new TypeError(
+        'Encrypted WireEnvelopeV4 requires a non-empty string encryptedPayload'
+      );
+    }
+  } else {
     if (!Array.isArray(env.steps)) {
       throw new TypeError('Plaintext WireEnvelopeV4 requires a steps array');
     }
@@ -389,7 +404,15 @@ export function sqliteStorage(
         roomName
       )
       .toArray()[0]?.max_rev;
-    const currentMaxRev = typeof maxVal === 'number' ? maxVal : 0;
+    const maxCpVal = sql
+      .exec(
+        'SELECT COALESCE(MAX(version), 0) AS max_ver FROM room_checkpoints WHERE room_name = ?',
+        roomName
+      )
+      .toArray()[0]?.max_ver;
+    const currentMaxStepRev = typeof maxVal === 'number' ? maxVal : 0;
+    const currentMaxCpVer = typeof maxCpVal === 'number' ? maxCpVal : 0;
+    const currentMaxRev = Math.max(currentMaxStepRev, currentMaxCpVer);
     let expectedNextRev = currentMaxRev + 1;
     let seededInitialOffset = false;
 
@@ -431,10 +454,9 @@ export function sqliteStorage(
         );
       }
       if (
-        allowInitialCompactedOffset &&
-        currentMaxRev === 0 &&
+        currentMaxStepRev === 0 &&
         !seededInitialOffset &&
-        rev > expectedNextRev
+        (rev === 1 || (allowInitialCompactedOffset && rev > expectedNextRev))
       ) {
         expectedNextRev = rev;
         seededInitialOffset = true;
@@ -654,7 +676,7 @@ export function sqliteStorage(
           .exec('SELECT epoch FROM room_meta WHERE id = 0')
           .toArray()[0]?.epoch;
         return {
-          document: cp?.document ?? { children: [] },
+          ...(cp ? { document: cp.document } : {}),
           ...(typeof epochVal === 'string' && epochVal.length > 0
             ? { epoch: epochVal }
             : {}),
@@ -686,11 +708,13 @@ export function sqliteStorage(
             ),
             true
           );
-          saveCheckpointSync({
-            at: Date.now(),
-            document: stored.document,
-            version: stored.revision,
-          });
+          if (stored.document !== undefined) {
+            saveCheckpointSync({
+              at: Date.now(),
+              document: stored.document,
+              version: stored.revision,
+            });
+          }
           if (typeof stored.epoch === 'string' && stored.epoch.length > 0) {
             sql.exec(
               'UPDATE room_meta SET epoch = ? WHERE id = 0',

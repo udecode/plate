@@ -4,8 +4,6 @@ import {
   captureTextQuoteAnchorInNodes,
   cloneValue,
   type Commit,
-  createCoreBranch,
-  createCoreEditorView,
   createEditor as _createCoreEditor,
   createKit as _createCoreKit,
   definePlugin as _defineCorePlugin,
@@ -23,12 +21,12 @@ import {
   type Point,
   type Range,
   relocateTextQuoteAnchorInNodes,
-  runWithInternalReadOnlyBypass,
   setEditorReadOnly,
   type Step,
   type TextNode,
   type TextQuoteAnchor,
 } from '../../core';
+import { createCoreBranch, createCoreEditorView } from '../../core/editor-view';
 import { sanitizeInterchangeUrl } from '../../interchange';
 import { defineLens as _defineLens } from '../../lens';
 
@@ -164,26 +162,22 @@ export function createEditor(
     });
     const normalized = normalizeInitialDocValue(computed);
     if (normalized !== undefined) {
-      runWithInternalReadOnlyBypass(editor, () => {
-        editor.tx(
-          (t) => {
-            t.value.replace(normalized);
-          },
-          { origin: 'editor:init', save: false }
-        );
-      });
+      editor.tx(
+        (t) => {
+          t.value.replace(normalized);
+        },
+        { origin: 'editor:init', save: false }
+      );
     }
   }
   const initSel = options.initialSelection ?? options.selection;
   if (initSel !== undefined) {
-    runWithInternalReadOnlyBypass(editor, () => {
-      editor.tx(
-        (t) => {
-          t.setSelection(initSel);
-        },
-        { origin: 'editor:init', save: false }
-      );
-    });
+    editor.tx(
+      (t) => {
+        t.setSelection(initSel);
+      },
+      { origin: 'editor:init', save: false }
+    );
   }
   if (options.readOnly !== undefined) {
     setEditorReadOnly(editor, options.readOnly);

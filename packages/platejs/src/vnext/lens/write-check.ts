@@ -449,13 +449,6 @@ export function evaluateLensWriteAdmission(params: {
     const rootDenied = checkStepRootAccess(definition, step, lensName);
     if (rootDenied) return rootDenied;
 
-    let nextDoc: DocumentValue;
-    try {
-      nextDoc = applyStep(curDoc, step);
-    } catch {
-      return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
-    }
-
     if (step.kind === 'rootOp') {
       const prevBlocks = getRootBlocksByOptRoot(curDoc, step.root);
       const nextBlocks = step.next ?? [];
@@ -477,9 +470,19 @@ export function evaluateLensWriteAdmission(params: {
               reason: `lens-block-insert-denied:${lensName}`,
             };
           }
+          if (blockHasMaskedText(definition, inserted)) {
+            return {
+              allow: false,
+              reason: `lens-masked-block-write:${lensName}`,
+            };
+          }
         }
       }
-      curDoc = nextDoc;
+      try {
+        curDoc = applyStep(curDoc, step);
+      } catch {
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
       continue;
     }
 
@@ -523,16 +526,7 @@ export function evaluateLensWriteAdmission(params: {
         return { allow: false, reason: `lens-block-not-writable:${lensName}` };
       }
 
-      if (step.to.length === 1) {
-        const destBlocks = getRootBlocksByOptRoot(nextDoc, toOpt);
-        const insertedNode = destBlocks[step.to[0]];
-        if (!safeBlockGuard(effectiveCanInsert, insertedNode, toName)) {
-          return {
-            allow: false,
-            reason: `lens-block-insert-denied:${lensName}`,
-          };
-        }
-      } else {
+      if (step.to.length > 1) {
         const rawDestIdx = step.to[0];
         const origDestIdx =
           typeof rawDestIdx === 'number' &&
@@ -568,6 +562,28 @@ export function evaluateLensWriteAdmission(params: {
           };
         }
       }
+
+      let nextDoc: DocumentValue;
+      try {
+        nextDoc = applyStep(curDoc, step);
+      } catch {
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
+
+      const destBlocks = getRootBlocksByOptRoot(nextDoc, toOpt);
+      const destAfter = destBlocks[step.to[0]];
+      if (
+        step.to.length === 1 &&
+        !safeBlockGuard(effectiveCanInsert, destAfter, toName)
+      ) {
+        return {
+          allow: false,
+          reason: `lens-block-insert-denied:${lensName}`,
+        };
+      }
+      if (blockHasMaskedText(definition, destAfter)) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      }
       curDoc = nextDoc;
       continue;
     }
@@ -575,7 +591,6 @@ export function evaluateLensWriteAdmission(params: {
     const optRoot = step.root;
     const rootName = optRoot ?? 'main';
     const beforeBlocks = getRootBlocksByOptRoot(curDoc, optRoot);
-    const afterBlocks = getRootBlocksByOptRoot(nextDoc, optRoot);
     const selectedBefore = computeSelectedIndices(
       definition,
       beforeBlocks,
@@ -609,7 +624,13 @@ export function evaluateLensWriteAdmission(params: {
             reason: `lens-masked-block-write:${lensName}`,
           };
         }
-        if (!safeBlockGuard(effectiveCanRemove, step.removed[k], rootName)) {
+        if (
+          !safeBlockGuard(
+            effectiveCanRemove,
+            beforeBlocks[idx] ?? step.removed[k],
+            rootName
+          )
+        ) {
           return {
             allow: false,
             reason: `lens-block-remove-denied:${lensName}`,
@@ -623,16 +644,24 @@ export function evaluateLensWriteAdmission(params: {
             reason: `lens-block-insert-denied:${lensName}`,
           };
         }
+        if (blockHasMaskedText(definition, inserted)) {
+          return {
+            allow: false,
+            reason: `lens-masked-block-write:${lensName}`,
+          };
+        }
       }
-      curDoc = nextDoc;
+      try {
+        curDoc = applyStep(curDoc, step);
+      } catch {
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
       continue;
     }
 
     const blockIdx = step.path[0];
     const targetBefore =
       typeof blockIdx === 'number' ? beforeBlocks[blockIdx] : undefined;
-    const targetAfter =
-      typeof blockIdx === 'number' ? afterBlocks[blockIdx] : undefined;
 
     if (
       selectedBefore &&
@@ -660,12 +689,37 @@ export function evaluateLensWriteAdmission(params: {
       if (!safeBlockGuard(effectiveCanRemove, targetBefore, rootName)) {
         return { allow: false, reason: `lens-block-remove-denied:${lensName}` };
       }
+      let nextDoc: DocumentValue;
+      try {
+        nextDoc = applyStep(curDoc, step);
+      } catch {
+        return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+      }
+      const afterBlocks = getRootBlocksByOptRoot(nextDoc, optRoot);
+      if (blockHasMaskedText(definition, afterBlocks[prevIdx])) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
+      }
       curDoc = nextDoc;
       continue;
     }
 
     if (!safeBlockGuard(effectiveWritable, targetBefore, rootName)) {
       return { allow: false, reason: `lens-block-not-writable:${lensName}` };
+    }
+
+    let nextDoc: DocumentValue;
+    try {
+      nextDoc = applyStep(curDoc, step);
+    } catch {
+      return { allow: false, reason: `lens-step-apply-failed:${lensName}` };
+    }
+
+    const afterBlocks = getRootBlocksByOptRoot(nextDoc, optRoot);
+    const targetAfter =
+      typeof blockIdx === 'number' ? afterBlocks[blockIdx] : undefined;
+
+    if (blockHasMaskedText(definition, targetAfter)) {
+      return { allow: false, reason: `lens-masked-block-write:${lensName}` };
     }
 
     if (step.kind === 'setProps' && step.path.length === 1) {
@@ -686,6 +740,9 @@ export function evaluateLensWriteAdmission(params: {
       const rightCreated = afterBlocks[blockIdx + 1];
       if (!safeBlockGuard(effectiveCanInsert, rightCreated, rootName)) {
         return { allow: false, reason: `lens-block-insert-denied:${lensName}` };
+      }
+      if (blockHasMaskedText(definition, rightCreated)) {
+        return { allow: false, reason: `lens-masked-block-write:${lensName}` };
       }
     }
 

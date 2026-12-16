@@ -1,4 +1,5 @@
 import { cloneValue, type DocumentValue } from '../../core';
+import { utf8ByteLength } from '../local/blind-relay-core';
 import {
   type PersistedSyncRoomState,
   type ServerAdmissionResult,
@@ -29,28 +30,6 @@ interface ChunkedRoomMetaV3 {
 type ChunkedRoomMeta = ChunkedRoomMetaV2 | ChunkedRoomMetaV3;
 
 const MAX_CHUNK_JSON_BYTES = 48 * 1024;
-const textEncoder =
-  typeof TextEncoder === 'function' ? new TextEncoder() : null;
-
-function utf8ByteLength(text: string): number {
-  if (textEncoder) return textEncoder.encode(text).byteLength;
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) bytes += 1;
-    else if (code < 0x8_00) bytes += 2;
-    else if (code >= 0xd8_00 && code <= 0xdb_ff) {
-      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc_00 && next <= 0xdf_ff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else bytes += 3;
-  }
-  return bytes;
-}
 
 /**
  * DOM-free & React-free Cloudflare Durable Object KV sync adapter over SyncServerRoom.

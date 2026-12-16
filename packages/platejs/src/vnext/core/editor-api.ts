@@ -1,5 +1,5 @@
 import { pathCompare } from './clone';
-import { EMPTY_CHILDREN } from './commit-pipeline';
+import { type EditorSurfaceRuntime, EMPTY_CHILDREN } from './commit-pipeline';
 import { getOrderedSelectionEndpointsFromView } from './editor-read';
 import type {
   EditorApi,
@@ -9,7 +9,7 @@ import type {
   RootScope,
   RootTransaction,
 } from './editor-types';
-import type { DOMHostPortApi, HistoryReplayPortApi } from './ports';
+import { DOMHostPort, HtmlCodecPort } from './ports';
 import type { Transaction } from './transaction';
 import type {
   Commit,
@@ -17,61 +17,17 @@ import type {
   Descendant,
   DocumentValue,
   HistoryEffectRegistration,
-  HistoryReplayExtensions,
   Path,
-  ReadView,
   Selection,
 } from './types';
 import { isElementNode } from './types';
-
-interface ApiRuntime {
-  readonly getDomPort: () => DOMHostPortApi | undefined;
-  readonly getHistoryPort: () =>
-    | (HistoryReplayPortApi & HistoryReplayExtensions)
-    | undefined;
-  readonly getHtmlCodec: () =>
-    | {
-        readonly parse: (html: string) => readonly Descendant[];
-        readonly serialize: (nodes: readonly Descendant[]) => string;
-      }
-    | undefined;
-  readonly getProjectedRead: () => ReadView;
-  readonly historyMetaStack: Array<{
-    readonly merge?: boolean;
-    readonly save?: boolean;
-  }>;
-  readonly isDestroyed: () => boolean;
-  readonly isFocused: () => boolean;
-  readonly isReadOnly: () => boolean;
-  readonly isWriteBlocked: () => boolean;
-  readonly read: EditorRead;
-  readonly resolveInstalledPluginApi: (
-    keys: readonly string[]
-  ) => Record<string, unknown> | undefined;
-  readonly resolveTargetPath?: (
-    at: Path | Descendant,
-    root?: string
-  ) => Path | null;
-  readonly runWithCommandMiddleware: <T>(
-    cmdName: string,
-    initialInput: unknown,
-    baseFn: (resolvedInput: unknown) => T
-  ) => T;
-  readonly scopedRoot?: string;
-  readonly setFocused: (focused: boolean) => void;
-  readonly tx: (
-    fn: (t: Transaction) => void,
-    meta?: CommitMeta
-  ) => Commit | null;
-  readonly withoutMerging?: (fn: () => void) => void;
-  readonly withoutSaving?: (fn: () => void) => void;
-}
 
 const escapeBasicHtml = (raw: string): string =>
   raw.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 function resolveTarget(
-  rt: ApiRuntime,
+  rt: EditorSurfaceRuntime,
+  read: EditorRead,
   at: Path | Descendant | undefined,
   targetRoot?: string,
   fallback: Path | null = null
@@ -80,11 +36,12 @@ function resolveTarget(
   if (rt.resolveTargetPath) return rt.resolveTargetPath(at, targetRoot);
   return Array.isArray(at)
     ? (at as Path)
-    : (rt.read.nodes.path(at, targetRoot) ?? fallback);
+    : (read.nodes.path(at, targetRoot) ?? fallback);
 }
 
 function runTextDelete(
-  rt: ApiRuntime,
+  rt: EditorSurfaceRuntime,
+  read: EditorRead,
   exec: (fn: (t: Transaction) => void) => Commit | null,
   pathOrOpts?: Path | Record<string, unknown>,
   offset?: number,
@@ -95,17 +52,36 @@ function runTextDelete(
   const targetRoot = root ?? rt.scopedRoot;
   return rt.runWithCommandMiddleware('delete', pathOrOpts, (resolvedInput) =>
     exec((t) => {
-      const eff = Array.isArray(resolvedInput)
-        ? (resolveTarget(rt, resolvedInput as Path, targetRoot) ??
-          (resolvedInput as Path))
-        : (resolvedInput as Path | Record<string, unknown>);
-      t.text.delete(eff, offset, length, targetRoot);
+      if (Array.isArray(resolvedInput)) {
+        const eff = resolveTarget(rt, read, resolvedInput as Path, targetRoot);
+        if (!eff) return;
+        t.text.delete(eff, offset, length, targetRoot);
+      } else if (
+        resolvedInput &&
+        typeof resolvedInput === 'object' &&
+        'at' in resolvedInput &&
+        (resolvedInput as { at?: unknown }).at !== undefined
+      ) {
+        const optsObj = resolvedInput as Record<string, unknown>;
+        const eff = resolveTarget(
+          rt,
+          read,
+          optsObj.at as Path | Descendant,
+          targetRoot
+        );
+        if (!eff) return;
+        t.text.delete({ ...optsObj, at: eff }, offset, length, targetRoot);
+      } else {
+        if (rt.resolveTargetPath && !read.selection()) return;
+        t.text.delete(resolvedInput, offset, length, targetRoot);
+      }
     })
   );
 }
 
 function runTextInsert(
-  rt: ApiRuntime,
+  rt: EditorSurfaceRuntime,
+  read: EditorRead,
   exec: (fn: (t: Transaction) => void) => Commit | null,
   pathOrText: Path | string,
   offsetOrOpts?: number | Record<string, unknown>,
@@ -121,14 +97,33 @@ function runTextInsert(
     (resolvedInput) =>
       exec((t) => {
         if (isStringForm) {
+          let nextOpts = offsetOrOpts;
+          if (
+            offsetOrOpts &&
+            typeof offsetOrOpts === 'object' &&
+            'at' in offsetOrOpts &&
+            offsetOrOpts.at !== undefined
+          ) {
+            const eff = resolveTarget(
+              rt,
+              read,
+              offsetOrOpts.at as Path | Descendant,
+              targetRoot
+            );
+            if (!eff) return;
+            nextOpts = { ...offsetOrOpts, at: eff };
+          } else if (rt.resolveTargetPath && !read.selection()) {
+            return;
+          }
           t.text.insert(
             typeof resolvedInput === 'string' ? resolvedInput : pathOrText,
-            offsetOrOpts,
+            nextOpts,
             text,
             targetRoot
           );
         } else {
-          const eff = resolveTarget(rt, pathOrText, targetRoot) ?? pathOrText;
+          const eff = resolveTarget(rt, read, pathOrText, targetRoot);
+          if (!eff) return;
           t.text.insert(
             eff,
             offsetOrOpts,
@@ -141,7 +136,8 @@ function runTextInsert(
 }
 
 export function createEditorUpdate(
-  rt: ApiRuntime,
+  rt: EditorSurfaceRuntime,
+  read: EditorRead,
   boundMeta?: CommitMeta
 ): EditorUpdateHelper {
   const { scopedRoot } = rt;
@@ -156,11 +152,11 @@ export function createEditorUpdate(
     flag: { readonly merge?: boolean; readonly save?: boolean },
     fn: () => void
   ) => {
-    rt.historyMetaStack.push(flag);
+    rt.historyMetaStack?.push(flag);
     try {
       fn();
     } finally {
-      rt.historyMetaStack.pop();
+      rt.historyMetaStack?.pop();
     }
   };
 
@@ -171,7 +167,7 @@ export function createEditorUpdate(
     ): Commit | EditorUpdateHelper | null => {
       if (typeof fnOrOptions === 'function') return runScoped(fnOrOptions);
       if (typeof maybeFn === 'function') return runScoped(maybeFn, fnOrOptions);
-      return createEditorUpdate(rt, mergeMeta(fnOrOptions));
+      return createEditorUpdate(rt, read, mergeMeta(fnOrOptions));
     }) as EditorUpdateHelper,
     {
       break: {},
@@ -196,7 +192,7 @@ export function createEditorUpdate(
         ) =>
           runScoped((t) => {
             const targetRoot = root ?? scopedRoot;
-            const resolved = resolveTarget(rt, path, targetRoot);
+            const resolved = resolveTarget(rt, read, path, targetRoot);
             if (resolved) t.setLeafMarks(resolved, marks, targetRoot);
           }),
       },
@@ -207,9 +203,11 @@ export function createEditorUpdate(
         ) =>
           runScoped((t) => {
             const targetRoot = opts?.root ?? scopedRoot;
-            const resolved = resolveTarget(rt, opts?.at, targetRoot, [0]) ?? [
-              0,
-            ];
+            const resolved =
+              opts?.at !== undefined
+                ? resolveTarget(rt, read, opts.at, targetRoot)
+                : (resolveTarget(rt, read, [0], targetRoot, [0]) ?? [0]);
+            if (!resolved) return;
             t.insertNodes(
               resolved.slice(0, -1),
               resolved.at(-1) ?? 0,
@@ -223,7 +221,7 @@ export function createEditorUpdate(
         }) =>
           runScoped((t) => {
             const targetRoot = opts?.root ?? scopedRoot;
-            const resolved = resolveTarget(rt, opts?.at, targetRoot);
+            const resolved = resolveTarget(rt, read, opts?.at, targetRoot);
             if (resolved && resolved.length > 0) {
               t.removeNodes(
                 resolved.slice(0, -1),
@@ -239,7 +237,7 @@ export function createEditorUpdate(
         ) =>
           runScoped((t) => {
             const targetRoot = opts?.root ?? scopedRoot;
-            const resolved = resolveTarget(rt, opts?.at, targetRoot);
+            const resolved = resolveTarget(rt, read, opts?.at, targetRoot);
             if (resolved) t.setNodeProps(resolved, props, targetRoot);
           }),
         unset: (
@@ -248,7 +246,7 @@ export function createEditorUpdate(
         ) =>
           runScoped((t) => {
             const targetRoot = opts?.root ?? scopedRoot;
-            const resolved = resolveTarget(rt, opts?.at, targetRoot);
+            const resolved = resolveTarget(rt, read, opts?.at, targetRoot);
             if (resolved) {
               t.nodes.unset(keys, { at: resolved, root: targetRoot });
             }
@@ -293,13 +291,23 @@ export function createEditorUpdate(
           offset?: number,
           length?: number,
           root?: string
-        ) => runTextDelete(rt, runScoped, pathOrOpts, offset, length, root),
+        ) =>
+          runTextDelete(rt, read, runScoped, pathOrOpts, offset, length, root),
         insert: (
           pathOrText: Path | string,
           offsetOrOpts?: number | Record<string, unknown>,
           text?: string,
           root?: string
-        ) => runTextInsert(rt, runScoped, pathOrText, offsetOrOpts, text, root),
+        ) =>
+          runTextInsert(
+            rt,
+            read,
+            runScoped,
+            pathOrText,
+            offsetOrOpts,
+            text,
+            root
+          ),
       },
       value: {
         replace: (next: DocumentValue | readonly Descendant[]) =>
@@ -311,10 +319,17 @@ export function createEditorUpdate(
   );
 }
 
-export function createEditorApi(rt: ApiRuntime): EditorApi {
-  const { read, scopedRoot } = rt;
+export function createEditorApi(
+  rt: EditorSurfaceRuntime,
+  read: EditorRead
+): EditorApi {
+  const { scopedRoot } = rt;
+  const getDomPort = () =>
+    rt.isDestroyed() ? undefined : rt.getSession().getPort(DOMHostPort);
+  const getHtmlCodec = () =>
+    rt.isDestroyed() ? undefined : rt.getSession().getPort(HtmlCodecPort);
   const serializeNodesToHtml = (nodes: readonly Descendant[]): string => {
-    const codec = rt.getHtmlCodec();
+    const codec = getHtmlCodec();
     if (codec) return codec.serialize(nodes);
     const collect = (n: Descendant): string =>
       isElementNode(n)
@@ -323,7 +338,7 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
     return nodes.map((n) => `<p>${collect(n)}</p>`).join('');
   };
   const parseHtmlFallback = (html: string): readonly Descendant[] => {
-    const codec = rt.getHtmlCodec();
+    const codec = getHtmlCodec();
     if (codec) return codec.parse(html);
     const stripped = html
       .replace(/<[^>]+>/gu, '')
@@ -336,8 +351,8 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
   let localSyncApiOverride: Record<string, unknown> | undefined;
   let markdownApiOverride: Record<string, unknown> | undefined;
   let syncApiOverride: Record<string, unknown> | undefined;
-  const resolvePath = (at: Path, targetRoot?: string): Path =>
-    rt.resolveTargetPath ? (rt.resolveTargetPath(at, targetRoot) ?? at) : at;
+  const resolvePath = (at: Path, targetRoot?: string): Path | null =>
+    rt.resolveTargetPath ? rt.resolveTargetPath(at, targetRoot) : at;
 
   const editorApi: EditorApi = {
     deleteText: (
@@ -345,19 +360,19 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
       offset?: number,
       length?: number,
       root?: string
-    ) => runTextDelete(rt, rt.tx, pathOrOpts, offset, length, root),
+    ) => runTextDelete(rt, read, rt.tx, pathOrOpts, offset, length, root),
     dom: {
       blur: () => {
-        rt.getDomPort()?.blur();
+        getDomPort()?.blur();
         rt.setFocused(false);
       },
       clipboard: {},
       drag: {},
-      editable: () => (rt.getDomPort()?.editable() ?? null) as any,
+      editable: () => (getDomPort()?.editable() ?? null) as any,
       findEventRange: (event: unknown) =>
-        (rt.getDomPort()?.findEventRange(event) ?? null) as any,
+        (getDomPort()?.findEventRange(event) ?? null) as any,
       focus: (opts?: Record<string, unknown>) => {
-        const host = rt.getDomPort();
+        const host = getDomPort();
         if (host) {
           const ok = host.focus(opts);
           if (ok) rt.setFocused(true);
@@ -366,34 +381,34 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
         rt.setFocused(true);
         return true;
       },
-      isComposing: () => rt.getDomPort()?.isComposing() ?? false,
+      isComposing: () => getDomPort()?.isComposing() ?? false,
       isFocused: () => rt.isFocused(),
       isReadOnly: () => rt.isReadOnly(),
       resolveDOMNode: <T = any>(node: any): T =>
-        (rt.getDomPort()?.resolveDOMNode(node) ?? null) as T,
+        (getDomPort()?.resolveDOMNode(node) ?? null) as T,
       resolveDOMPoint: (point: unknown) =>
-        (rt.getDomPort()?.resolveDOMPoint(point) ?? null) as any,
+        (getDomPort()?.resolveDOMPoint(point) ?? null) as any,
       resolveDOMRange: (range: unknown) =>
-        (rt.getDomPort()?.resolveDOMRange(range) ?? null) as any,
+        (getDomPort()?.resolveDOMRange(range) ?? null) as any,
       resolveEventRange: (event: unknown) =>
-        (rt.getDomPort()?.resolveEventRange(event) ?? null) as any,
+        (getDomPort()?.resolveEventRange(event) ?? null) as any,
       resolveNode: (domNode: unknown) =>
-        (rt.getDomPort()?.resolveNode(domNode) ?? null) as any,
+        (getDomPort()?.resolveNode(domNode) ?? null) as any,
       resolvePoint: (domNode: unknown, offset = 0) =>
-        (rt.getDomPort()?.resolvePoint(domNode, offset) ?? null) as any,
+        (getDomPort()?.resolvePoint(domNode, offset) ?? null) as any,
       resolveRange: (domRange: unknown) =>
-        (rt.getDomPort()?.resolveRange(domRange) ?? null) as any,
+        (getDomPort()?.resolveRange(domRange) ?? null) as any,
       resolveRangeRect: (range: unknown) =>
-        (rt.getDomPort()?.resolveRangeRect(range) ?? null) as any,
-      resolveWindow: () => (rt.getDomPort()?.resolveWindow() ?? null) as any,
-      reveal: (target?: unknown) => rt.getDomPort()?.reveal(target) ?? false,
-      root: () => (rt.getDomPort()?.root() ?? null) as any,
-      scroll: () => (rt.getDomPort()?.scroll() ?? null) as any,
+        (getDomPort()?.resolveRangeRect(range) ?? null) as any,
+      resolveWindow: () => (getDomPort()?.resolveWindow() ?? null) as any,
+      reveal: (target?: unknown) => getDomPort()?.reveal(target) ?? false,
+      root: () => (getDomPort()?.root() ?? null) as any,
+      scroll: () => (getDomPort()?.scroll() ?? null) as any,
       scrollIntoView: (target?: unknown) =>
-        rt.getDomPort()?.scrollIntoView(target) ?? (() => {}),
+        getDomPort()?.scrollIntoView(target) ?? (() => {}),
       select: (target: unknown) => {
         if (rt.isWriteBlocked()) return;
-        const host = rt.getDomPort();
+        const host = getDomPort();
         if (host) host.select(target);
         else if (
           target === null ||
@@ -405,14 +420,14 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
         }
       },
       toDOMNode: (node: unknown) =>
-        (rt.getDomPort()?.toDOMNode(node) ?? null) as any,
+        (getDomPort()?.toDOMNode(node) ?? null) as any,
       toDOMRange: (range: unknown) =>
-        (rt.getDomPort()?.toDOMRange(range) ?? null) as any,
+        (getDomPort()?.toDOMRange(range) ?? null) as any,
       toEditorRange: (domRange: unknown) =>
-        (rt.getDomPort()?.toEditorRange(domRange) ?? null) as any,
+        (getDomPort()?.toEditorRange(domRange) ?? null) as any,
       toNode: (domNode: unknown) =>
-        (rt.getDomPort()?.toNode(domNode) ?? null) as any,
-      toPath: (domNode: unknown) => rt.getDomPort()?.toPath(domNode) ?? null,
+        (getDomPort()?.toNode(domNode) ?? null) as any,
+      toPath: (domNode: unknown) => getDomPort()?.toPath(domNode) ?? null,
     },
     history: {
       canRedo: () =>
@@ -482,8 +497,33 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
     ) => {
       if (rt.isWriteBlocked()) return null;
       const targetRoot = root ?? scopedRoot;
+      if (rt.resolveTargetPath) {
+        if (path.length === 0) {
+          const atTarget = resolvePath([index], targetRoot);
+          if (atTarget) {
+            return rt.tx((t) => {
+              t.insertNodes([], atTarget[0] ?? index, nodes, targetRoot);
+            });
+          }
+          if (index > 0) {
+            const prevTarget = resolvePath([index - 1], targetRoot);
+            if (!prevTarget) return null;
+            return rt.tx((t) => {
+              t.insertNodes([], (prevTarget[0] ?? 0) + 1, nodes, targetRoot);
+            });
+          }
+          return rt.tx((t) => {
+            t.insertNodes([], index, nodes, targetRoot);
+          });
+        }
+        const resolved = resolvePath(path, targetRoot);
+        if (!resolved) return null;
+        return rt.tx((t) => {
+          t.insertNodes(resolved, index, nodes, targetRoot);
+        });
+      }
       return rt.tx((t) => {
-        t.insertNodes(resolvePath(path, targetRoot), index, nodes, targetRoot);
+        t.insertNodes(path, index, nodes, targetRoot);
       });
     },
     insertText: (
@@ -491,7 +531,7 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
       offsetOrOpts?: number | Record<string, unknown>,
       text?: string,
       root?: string
-    ) => runTextInsert(rt, rt.tx, pathOrText, offsetOrOpts, text, root),
+    ) => runTextInsert(rt, read, rt.tx, pathOrText, offsetOrOpts, text, root),
     get localSync(): EditorApi['localSync'] {
       return (localSyncApiOverride ??
         rt.resolveInstalledPluginApi([
@@ -511,10 +551,24 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
     },
     react: {},
     removeNodes: (path: Path, index: number, count: number, root?: string) => {
-      if (rt.isWriteBlocked()) return null;
+      if (rt.isWriteBlocked() || count <= 0) return null;
       const targetRoot = root ?? scopedRoot;
+      if (rt.resolveTargetPath) {
+        const mapped: Path[] = [];
+        for (let k = 0; k < count; k += 1) {
+          const resolved = resolvePath([...path, index + k], targetRoot);
+          if (resolved && resolved.length > 0) mapped.push(resolved);
+        }
+        if (mapped.length === 0) return null;
+        return rt.tx((t) => {
+          for (let i = mapped.length - 1; i >= 0; i -= 1) {
+            const item = mapped[i];
+            t.removeNodes(item.slice(0, -1), item.at(-1) ?? 0, 1, targetRoot);
+          }
+        });
+      }
       return rt.tx((t) => {
-        t.removeNodes(resolvePath(path, targetRoot), index, count, targetRoot);
+        t.removeNodes(path, index, count, targetRoot);
       });
     },
     setNodes: (
@@ -524,8 +578,10 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
     ) => {
       if (rt.isWriteBlocked()) return null;
       const targetRoot = root ?? scopedRoot;
+      const resolved = resolvePath(path, targetRoot);
+      if (!resolved) return null;
       return rt.tx((t) => {
-        t.setNodeProps(resolvePath(path, targetRoot), props, targetRoot);
+        t.setNodeProps(resolved, props, targetRoot);
       });
     },
     setSelection: (selection: Selection | null) =>
@@ -566,16 +622,19 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
             rt.getProjectedRead()
           );
           if (ep && pathCompare(ep.start.path, ep.end.path) === 0) {
+            const targetRoot = ep.root ?? scopedRoot;
+            const rawPath = resolvePath(ep.start.path, targetRoot);
+            if (!rawPath) return;
             rt.tx((t) => {
               t.deleteText(
-                ep.start.path,
+                rawPath,
                 ep.start.offset,
                 ep.end.offset - ep.start.offset,
                 ep.root
               );
               t.setSelection({
-                anchor: ep.start,
-                focus: ep.start,
+                anchor: { ...ep.start, path: rawPath },
+                focus: { ...ep.start, path: rawPath },
                 kind: 'text',
                 ...(ep.root !== undefined ? { root: ep.root } : {}),
               });
@@ -588,29 +647,52 @@ export function createEditorApi(rt: ApiRuntime): EditorApi {
         const html = dataTransfer.getData('text/html');
         const text = dataTransfer.getData('text/plain');
         const sel = read.selection();
+        const resolveInsertEndIdx = (targetRoot?: string): number => {
+          const count = read.blockCount(targetRoot);
+          if (rt.resolveTargetPath && count > 0) {
+            const lastRaw = resolvePath([count - 1], targetRoot);
+            if (lastRaw && lastRaw.length > 0) return lastRaw[0] + 1;
+          }
+          return count;
+        };
         if (html) {
           const nodes = parseHtmlFallback(html);
           if (nodes.length > 0) {
+            const targetRoot =
+              sel?.kind === 'text' ? (sel.root ?? scopedRoot) : scopedRoot;
+            let idx: number;
+            if (sel?.kind === 'text') {
+              const rawPath = resolvePath(sel.anchor.path, targetRoot);
+              if (!rawPath) return;
+              idx = (rawPath[0] ?? 0) + 1;
+            } else {
+              idx = resolveInsertEndIdx(targetRoot);
+            }
             rt.tx((t) => {
-              const idx =
-                sel?.kind === 'text'
-                  ? (sel.anchor.path[0] ?? 0) + 1
-                  : read.blockCount();
-              t.insertNodes([], idx, nodes);
+              t.insertNodes([], idx, nodes, targetRoot);
             });
             return;
           }
         }
         if (text) {
-          rt.tx((t) => {
-            if (sel?.kind === 'text') {
-              t.insertText(sel.anchor.path, sel.anchor.offset, text, sel.root);
-            } else {
-              t.insertNodes([], read.blockCount(), [
-                { children: [{ text }], type: 'paragraph' },
-              ]);
-            }
-          });
+          if (sel?.kind === 'text') {
+            const targetRoot = sel.root ?? scopedRoot;
+            const rawPath = resolvePath(sel.anchor.path, targetRoot);
+            if (!rawPath) return;
+            rt.tx((t) => {
+              t.insertText(rawPath, sel.anchor.offset, text, targetRoot);
+            });
+          } else {
+            const idx = resolveInsertEndIdx(scopedRoot);
+            rt.tx((t) => {
+              t.insertNodes(
+                [],
+                idx,
+                [{ children: [{ text }], type: 'paragraph' }],
+                scopedRoot
+              );
+            });
+          }
         }
       },
       paste: (dataTransfer?: { getData?: (type: string) => string }) => {

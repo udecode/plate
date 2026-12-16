@@ -10,6 +10,7 @@ import {
   type Point,
   type Selection,
   setEditorViewState,
+  subscribeEditorViewState,
 } from '../core';
 import { createForeignSurfaceRegistry } from './foreign-surface';
 import { attachInputController } from './input';
@@ -62,7 +63,13 @@ export function mountEditor(
     }
   };
 
-  editable.setAttribute('contenteditable', options.readOnly ? 'false' : 'true');
+  const prevEditorReadOnly = getEditorReadOnlyState(editor);
+  let isReadOnlyState =
+    options.readOnly !== undefined
+      ? Boolean(options.readOnly)
+      : Boolean(prevEditorReadOnly ?? editor.read.readOnly());
+
+  editable.setAttribute('contenteditable', isReadOnlyState ? 'false' : 'true');
   editable.setAttribute('role', 'textbox');
   editable.setAttribute('aria-multiline', 'true');
   editable.setAttribute('data-editor-root', root ?? 'main');
@@ -77,12 +84,25 @@ export function mountEditor(
   applyEditableAttrs(options.attributes);
 
   const { domSpec } = options;
-  let isReadOnlyState = Boolean(options.readOnly);
+  const isOwnedWidgetContent = (el: Element): boolean => {
+    let cur = el.parentElement;
+    while (cur && cur !== editable) {
+      if (
+        cur.hasAttribute('data-foreign-surface') ||
+        cur.hasAttribute('data-editor-root')
+      ) {
+        return false;
+      }
+      cur = cur.parentElement;
+    }
+    return cur === editable;
+  };
   const syncWidgetContentReadOnly = (ro: boolean) => {
     const nextVal = ro ? 'false' : 'true';
     for (const el of editable.querySelectorAll(
       '[data-widget-content="true"]'
     )) {
+      if (!isOwnedWidgetContent(el)) continue;
       if (el.getAttribute('contenteditable') !== nextVal) {
         el.setAttribute('contenteditable', nextVal);
       }
@@ -98,6 +118,7 @@ export function mountEditor(
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
+        isReadOnly: () => isReadOnlyState,
         kit: () => editor.kit,
         schema: editor.kit.schema,
         viewportHeightPx: options.viewportHeightPx,
@@ -212,7 +233,7 @@ export function mountEditor(
     );
   }
   syncForeignSurfaces();
-  if (isReadOnlyState) syncWidgetContentReadOnly(true);
+  if (isReadOnlyState || adopt) syncWidgetContentReadOnly(isReadOnlyState);
   syncDecorations();
 
   const inputController = attachInputController(
@@ -220,7 +241,9 @@ export function mountEditor(
     editor,
     slotView,
     foreignSurfaces,
-    options
+    isReadOnlyState === Boolean(options.readOnly)
+      ? options
+      : { ...options, readOnly: isReadOnlyState }
   );
 
   const scrollTarget =
@@ -386,12 +409,30 @@ export function mountEditor(
   const onBlur = () => setEditorViewState(editor, { focused: false });
   editable.addEventListener('focus', onFocus);
   editable.addEventListener('blur', onBlur);
-  const prevEditorReadOnly = getEditorReadOnlyState(editor);
   let didSetViewReadOnly = false;
-  if (isReadOnlyState) {
+  let syncingViewReadOnly = false;
+  if (
+    options.readOnly !== undefined &&
+    Boolean(options.readOnly) !== Boolean(prevEditorReadOnly)
+  ) {
     didSetViewReadOnly = true;
-    setEditorViewState(editor, { readOnly: true });
+    syncingViewReadOnly = true;
+    try {
+      setEditorViewState(editor, { readOnly: isReadOnlyState });
+    } finally {
+      syncingViewReadOnly = false;
+    }
   }
+
+  const unsubViewState = subscribeEditorViewState(editor, () => {
+    if (destroyed || syncingViewReadOnly) return;
+    const nextRo = getEditorReadOnlyState(editor);
+    if (nextRo === undefined || nextRo === isReadOnlyState) return;
+    isReadOnlyState = nextRo;
+    editable.setAttribute('contenteditable', nextRo ? 'false' : 'true');
+    syncWidgetContentReadOnly(nextRo);
+    inputController.updateReadOnly(nextRo);
+  });
 
   const unsubViewport = slotView.onViewportChange?.(() => {
     syncForeignSurfaces();
@@ -460,6 +501,7 @@ export function mountEditor(
         setEditorViewState(editor, { readOnly: prevEditorReadOnly });
       }
       inputController.destroy();
+      unsubViewState();
       unsubCommit();
       unsubViewport?.();
       decorationDriver?.destroy();
@@ -516,7 +558,12 @@ export function mountEditor(
         syncWidgetContentReadOnly(ro);
         inputController.updateReadOnly(ro);
         didSetViewReadOnly = true;
-        setEditorViewState(editor, { readOnly: ro });
+        syncingViewReadOnly = true;
+        try {
+          setEditorViewState(editor, { readOnly: ro });
+        } finally {
+          syncingViewReadOnly = false;
+        }
       }
       if ('className' in patch && !adopt) {
         editable.className = patch.className ?? '';

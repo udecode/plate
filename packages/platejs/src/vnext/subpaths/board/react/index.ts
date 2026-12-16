@@ -317,6 +317,30 @@ function removeBoardFrameById(
       }
     }
     if (!path) {
+      const { roots } = editor.read.value();
+      if (roots) {
+        for (const [rk, rv] of Object.entries(roots)) {
+          if (!Array.isArray(rv)) continue;
+          const namedBoardPath = findBoardElementPath(rv, boardElement);
+          if (!namedBoardPath) continue;
+          const boardNode = editor.read.node(namedBoardPath, rk);
+          if (boardNode && isElementNode(boardNode)) {
+            const found = findFramePathInNodes(
+              boardNode.children,
+              id,
+              namedBoardPath,
+              true
+            );
+            if (found) {
+              path = found;
+              root = rk;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (!path) {
       const boardId =
         typeof boardElement.id === 'string' && boardElement.id
           ? boardElement.id
@@ -498,11 +522,21 @@ function collectBoardNodes(
 ): ElementNode[] {
   const out: ElementNode[] = [];
   const seen = new Set<unknown>();
+  const { roots } = editor.read.value();
   const addShape = (node: unknown, descendBoards = false) => {
     if (!isElementNode(node) || seen.has(node)) return;
     seen.add(node);
     if (node.type === 'board') {
       if (!descendBoards) return;
+      const boardId = typeof node.id === 'string' && node.id ? node.id : null;
+      if (boardId && roots && Object.hasOwn(roots, boardId)) {
+        const boardRoot = roots[boardId];
+        if (Array.isArray(boardRoot)) {
+          for (const rn of boardRoot as readonly Descendant[]) {
+            addShape(rn, false);
+          }
+        }
+      }
     } else if (
       typeof node.type === 'string' &&
       (node.type.startsWith('board') || node.type.startsWith('board_'))
@@ -527,10 +561,8 @@ function collectBoardNodes(
       typeof boardElement.id === 'string' && boardElement.id
         ? boardElement.id
         : null;
-    if (boardId) {
-      const { roots } = editor.read.value();
-      const boardRoot =
-        roots && Object.hasOwn(roots, boardId) ? roots[boardId] : undefined;
+    if (boardId && roots && Object.hasOwn(roots, boardId)) {
+      const boardRoot = roots[boardId];
       if (Array.isArray(boardRoot)) {
         for (const n of boardRoot as readonly Descendant[]) addShape(n, false);
       }
@@ -638,10 +670,12 @@ async function exportBoardPicture(
     if (type === 'boardNote' || type === 'board_note') {
       const fill = sanitizeSvgColor(rec.fill, '#fef08a');
       includeBounds(x, y, width, height);
-      const [r, g, b] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB] = parseColorRgb('#ca8a04');
+      const [r, g, b, fillOpacity] = parseColorRgb(fill);
+      const [strokeR, strokeG, strokeB, strokeOpacity] =
+        parseColorRgb('#ca8a04');
       rasterRects.push({
         b,
+        fillOpacity,
         g,
         height,
         opacity,
@@ -649,6 +683,7 @@ async function exportBoardPicture(
         shape: 'rectangle',
         strokeB,
         strokeG,
+        strokeOpacity,
         strokeR,
         width,
         x,
@@ -669,14 +704,15 @@ async function exportBoardPicture(
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       const geo = typeof rec.geo === 'string' ? rec.geo : 'rectangle';
       includeBounds(x, y, width, height);
-      const [r, g, b] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB] = parseColorRgb(stroke);
+      const [r, g, b, fillOpacity] = parseColorRgb(fill);
+      const [strokeR, strokeG, strokeB, strokeOpacity] = parseColorRgb(stroke);
       const rasterShape =
         geo === 'ellipse' || geo === 'diamond' || geo === 'triangle'
           ? geo
           : 'rectangle';
       rasterRects.push({
         b,
+        fillOpacity,
         g,
         height,
         opacity,
@@ -684,6 +720,7 @@ async function exportBoardPicture(
         shape: rasterShape,
         strokeB,
         strokeG,
+        strokeOpacity,
         strokeR,
         width,
         x,
@@ -714,10 +751,11 @@ async function exportBoardPicture(
       const stroke = sanitizeSvgColor(rec.strokeColor, '#94a3b8');
       const name = typeof rec.name === 'string' ? rec.name : text;
       includeBounds(x, y, width, height);
-      const [r, g, b] = parseColorRgb(fill);
-      const [strokeR, strokeG, strokeB] = parseColorRgb(stroke);
+      const [r, g, b, fillOpacity] = parseColorRgb(fill);
+      const [strokeR, strokeG, strokeB, strokeOpacity] = parseColorRgb(stroke);
       rasterRects.push({
         b,
+        fillOpacity,
         g,
         height,
         opacity,
@@ -725,6 +763,7 @@ async function exportBoardPicture(
         shape: 'rectangle',
         strokeB,
         strokeG,
+        strokeOpacity,
         strokeR,
         width,
         x,
@@ -753,7 +792,8 @@ async function exportBoardPicture(
       const start = readPlaceCoords(rec.start);
       const end = readPlaceCoords(rec.end);
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
-      const [r, g, b] = parseColorRgb(stroke);
+      const [r, g, b, strokeAlpha] = parseColorRgb(stroke);
+      const lineOpacity = opacity * strokeAlpha;
       includeBounds(
         Math.min(start.x, end.x),
         Math.min(start.y, end.y),
@@ -763,7 +803,7 @@ async function exportBoardPicture(
       rasterLines.push({
         b,
         g,
-        opacity,
+        opacity: lineOpacity,
         r,
         width: strokeWidth,
         x0: start.x,
@@ -781,7 +821,7 @@ async function exportBoardPicture(
           rasterLines.push({
             b,
             g,
-            opacity,
+            opacity: lineOpacity,
             r,
             width: strokeWidth,
             x0: end.x,
@@ -805,7 +845,8 @@ async function exportBoardPicture(
       const rawPoints = Array.isArray(rec.points) ? rec.points : [];
       const stroke = sanitizeSvgColor(rec.strokeColor, '#0f172a');
       if (rawPoints.length >= 3) {
-        const [r, g, b] = parseColorRgb(stroke);
+        const [r, g, b, strokeAlpha] = parseColorRgb(stroke);
+        const lineOpacity = opacity * strokeAlpha;
         const cmds: string[] = [];
         let prevX: number | null = null;
         let prevY: number | null = null;
@@ -829,7 +870,7 @@ async function exportBoardPicture(
             rasterLines.push({
               b,
               g,
-              opacity,
+              opacity: lineOpacity,
               r,
               width: strokeWidth,
               x0: prevX,
@@ -841,7 +882,7 @@ async function exportBoardPicture(
             rasterLines.push({
               b,
               g,
-              opacity,
+              opacity: lineOpacity,
               r,
               width: strokeWidth,
               x0: px,

@@ -439,7 +439,13 @@ function isEditorReadOnlyOrRootLocked(editor: Editor, root?: string): boolean {
   if (typeof read.view?.isReadOnly === 'function' && read.view.isReadOnly()) {
     return true;
   }
-  return Boolean(editor.getPort(LockPolicyPort)?.isRootLocked(root));
+  const lockPort = editor.getPort(LockPolicyPort);
+  if (!lockPort) return false;
+  if (lockPort.isRootLocked(root)) return true;
+  if (root !== undefined && root !== 'main' && lockPort.isRootLocked('main')) {
+    return true;
+  }
+  return false;
 }
 
 function collectLeavesInBlock(
@@ -2093,6 +2099,10 @@ export const CommentsPlugin = definePlugin({
           | CommentThread
           | undefined;
         if (!existing) return;
+        const anchor = ed.read.record('commentAnchors', id) as
+          | CommentAnchor
+          | undefined;
+        if (isEditorReadOnlyOrRootLocked(ed, anchor?.root)) return;
         ed.tx(
           (tx) => {
             tx.setRecord('comments', id, {

@@ -1,3 +1,4 @@
+import type { AnchorHandle, RangeAnchorHandle } from './anchors';
 import { chunkedFromArray, createChunkedDocValue } from './chunk-list';
 import { cloneValue, getProjectedNodeOrigin, isSafeObjectKey } from './clone';
 import {
@@ -5,10 +6,12 @@ import {
   DESTROYED_DOC_VALUE,
   DESTROYED_READ_VIEW,
   EDITOR_INTERNALS,
+  type EditorSurfaceRuntime,
   EMPTY_META,
   EMPTY_RECORDS,
   EMPTY_ROOTS,
   preserveProjectedNodeKeys,
+  runReadProjectionCaps,
   viewToDocumentValue,
 } from './commit-pipeline';
 import {
@@ -51,10 +54,9 @@ import {
 } from './plugins';
 import {
   AuthoredPolicyPort,
-  DOMHostPort,
   HistoryReplayPort,
+  HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
-  HtmlCodecPort,
   type PortToken,
 } from './ports';
 import {
@@ -75,6 +77,12 @@ import type {
   Selection,
 } from './types';
 import { isElementNode, isTextNode } from './types';
+
+const INERT_ANCHOR: AnchorHandle & RangeAnchorHandle = Object.freeze({
+  destroy: () => {},
+  id: 0,
+  read: () => null,
+});
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -281,21 +289,30 @@ function collectLensCapabilityIds(
   return ids;
 }
 
-function runProjectReadCaps(
-  view: ReadView,
-  kit: CompiledKit,
-  session: InternalSession,
-  skipCapIds: ReadonlySet<symbol>
+function toDocInput(v: ReadView): DocumentValue {
+  return {
+    children: v.children,
+    ...(Object.keys(v.meta).length > 0 ? { meta: v.meta } : {}),
+    ...(Object.keys(v.records).length > 0 ? { records: v.records } : {}),
+    ...(Object.keys(v.roots).length > 0 ? { roots: v.roots } : {}),
+  };
+}
+
+function applyLensToView(
+  cur: ReadView,
+  lens: NonNullable<CoreEditorViewScope['lens']>,
+  session: InternalSession
 ): ReadView {
-  let cur = view;
-  for (const cap of kit.capabilities) {
-    if ((cap.hookMask & HOOK_PROJECT_READ) === 0 || skipCapIds.has(cap.id)) {
-      continue;
-    }
-    const inst = session.capabilityInstances.get(cap.id);
-    if (inst?.projectRead) cur = inst.projectRead(cur);
-  }
-  return cur;
+  // Fail-closed: NEVER swallow lens.projectValue errors.
+  const lensDoc = lens.projectValue(toDocInput(cur));
+  return {
+    children: lensDoc.children,
+    meta: lensDoc.meta ?? EMPTY_META,
+    records: lensDoc.records ?? EMPTY_RECORDS,
+    roots: lensDoc.roots ?? EMPTY_ROOTS,
+    selection: projectSelectionForLens(cur.selection, cur, lensDoc, session),
+    storedMarks: cur.storedMarks,
+  };
 }
 
 /** Creates a scoped Editor view backed by the parent editor's core runtime and unified EDITOR_INTERNALS. */
@@ -311,52 +328,79 @@ export function createCoreEditorView(
   const rootEditor = parentControls?.parentEditor ?? parentEditor;
   const rootControls = EDITOR_INTERNALS.get(rootEditor) ?? parentControls;
   const parentPluginRuntime = EDITOR_PLUGIN_RUNTIMES.get(rootEditor);
+  const scopeChain: readonly CoreEditorViewScope[] = [
+    ...(parentControls?.getViewScopeChain?.() ?? []),
+    scope,
+  ];
 
   let destroyed = false;
   let localReadOnly: boolean | undefined = scope.readOnly;
   let localViewing: boolean | undefined;
   let localFocused = false;
-  const scopedRoot =
-    typeof scope.root === 'string' &&
-    scope.root.length > 0 &&
-    scope.root !== 'main'
-      ? scope.root
-      : undefined;
-  const { lens: scopedLens, projectAuthored, projectionMode } = scope;
-  const hasProjection = Boolean(projectionMode || scopedLens);
+  let scopedRoot: string | undefined;
+  for (const s of scopeChain) {
+    if (typeof s.root === 'string' && s.root.length > 0) {
+      scopedRoot = s.root === 'main' ? undefined : s.root;
+    }
+  }
+  const ancestorLenses = scopeChain
+    .map((s) => s.lens)
+    .filter((l): l is NonNullable<CoreEditorViewScope['lens']> => Boolean(l));
+  const anyReadOnlyLens = ancestorLenses.some((l) => l.readOnly);
+  const hasProjection = scopeChain.some((s) =>
+    Boolean(s.projectionMode || s.lens)
+  );
   const scopedUserId = scope.userId ?? parentEditor.userId;
 
   const viewCleanups = new Set<() => void>();
   const viewStateListeners = new Set<() => void>();
-  const viewPluginCache = new Map<
-    AnyPluginHandle,
-    {
-      readonly access: PluginHandleAccess<any, any, any, any>;
-      readonly readMeta: PluginReadMeta;
-      readonly viewStore: StateStore<Record<string, unknown>>;
-    }
-  >();
+  let cachedPluginKit: CompiledKit | null = null;
+  type ViewPluginEntry = {
+    readonly access: PluginHandleAccess<any, any, any, any>;
+    readonly readMeta: PluginReadMeta;
+    readonly viewStore: StateStore<Record<string, unknown>>;
+  };
+  const viewPluginCache = new Map<AnyPluginHandle, ViewPluginEntry>();
+  const resolvingViewPlugins = new Map<AnyPluginHandle, ViewPluginEntry>();
 
-  const skipCapIds = collectLensCapabilityIds(scopedLens);
-  if (projectionMode) skipCapIds.add(AUTHORED_CAPABILITY_ID);
+  const skipCapIds = new Set<symbol>();
+  for (const lens of ancestorLenses) {
+    for (const id of collectLensCapabilityIds(lens)) skipCapIds.add(id);
+  }
+  if (scopeChain.some((s) => Boolean(s.projectionMode))) {
+    skipCapIds.add(AUTHORED_CAPABILITY_ID);
+  }
 
+  const isParentDestroyed = (): boolean =>
+    Boolean(
+      parentControls?.isDestroyed() ||
+      rootControls?.isDestroyed() ||
+      rootControls?.getRawSession().destroyed
+    );
   const isViewReadOnly = (): boolean => {
-    if (destroyed || scopedLens?.readOnly || localReadOnly === true) {
+    if (destroyed || anyReadOnlyLens || localReadOnly === true) {
       return true;
     }
     return Boolean(
       parentEditor.read.readOnly() || parentEditor.read.view.isReadOnly()
     );
   };
-  const isWriteBlocked = (): boolean => destroyed || isViewReadOnly();
+  const isWriteBlocked = (): boolean =>
+    destroyed ||
+    isParentDestroyed() ||
+    isViewReadOnly() ||
+    Boolean(rootControls?.isReadOnlyGuarded());
 
-  const lensWriteCheck: EditorAdmissionCheck | undefined = scopedLens
-    ? (draft: CommitDraft) => scopedLens.checkWrite(draft)
-    : undefined;
-  const runInWriteGate = <T>(fn: () => T): T =>
-    lensWriteCheck && rootControls
-      ? rootControls.runWithAdmissionCheck(lensWriteCheck, fn)
-      : fn();
+  const lensWriteCheck: EditorAdmissionCheck | undefined =
+    ancestorLenses.length > 0
+      ? (draft: CommitDraft) => {
+          for (const lens of ancestorLenses) {
+            const res = lens.checkWrite(draft);
+            if (res && !res.allow) return res;
+          }
+          return { allow: true };
+        }
+      : undefined;
 
   let cachedSess: InternalSession | null = null;
   let cachedVer = -1;
@@ -372,7 +416,7 @@ export function createCoreEditorView(
     session: InternalSession
   ): ReadView => {
     const { kit } = parentEditor;
-    let baseView: ReadView = {
+    const rawView: ReadView = {
       children: rawValue.children,
       meta: rawValue.meta ?? EMPTY_META,
       records: rawValue.records ?? EMPTY_RECORDS,
@@ -381,27 +425,38 @@ export function createCoreEditorView(
       storedMarks: rawStoredMarks,
     };
 
-    if (projectionMode && projectAuthored) {
-      const preRecsView = runProjectReadCaps(
-        baseView,
-        kit,
+    let curView: ReadView;
+    let startIdx = 0;
+    const firstScope = scopeChain[0];
+    if (firstScope?.projectionMode && firstScope.projectAuthored) {
+      const preKitView = runReadProjectionCaps(
         session,
+        rawView,
+        kit.capabilities,
         skipCapIds
       );
+      const filteredRecords = firstScope.lens
+        ? (firstScope.lens.projectValue(toDocInput(preKitView)).records ??
+          EMPTY_RECORDS)
+        : preKitView.records;
       const docForAuthored: DocumentValue = {
         children: rawValue.children,
         ...(rawValue.meta && Object.keys(rawValue.meta).length > 0
           ? { meta: rawValue.meta }
           : {}),
-        ...(Object.keys(preRecsView.records).length > 0
-          ? { records: preRecsView.records }
+        ...(Object.keys(filteredRecords).length > 0
+          ? { records: filteredRecords }
           : {}),
         ...(rawValue.roots && Object.keys(rawValue.roots).length > 0
           ? { roots: rawValue.roots }
           : {}),
       };
-      const authoredDoc = projectAuthored(docForAuthored, projectionMode);
-      baseView = runProjectReadCaps(
+      const authoredDoc = firstScope.projectAuthored(
+        docForAuthored,
+        firstScope.projectionMode
+      );
+      curView = runReadProjectionCaps(
+        session,
         {
           children: authoredDoc.children,
           meta: authoredDoc.meta ?? EMPTY_META,
@@ -410,71 +465,108 @@ export function createCoreEditorView(
           selection: rawSelection,
           storedMarks: rawStoredMarks,
         },
-        kit,
-        session,
+        kit.capabilities,
         skipCapIds
       );
+      if (firstScope.lens) {
+        curView = applyLensToView(curView, firstScope.lens, session);
+      }
+      startIdx = 1;
     } else if (rootControls && rawValue === session.valueRef) {
-      baseView = rootControls.projectRawReadView(
+      curView = rootControls.projectRawReadView(
         skipCapIds.size > 0 ? skipCapIds : undefined
       );
     } else {
-      baseView = runProjectReadCaps(baseView, kit, session, skipCapIds);
+      curView = runReadProjectionCaps(
+        session,
+        rawView,
+        kit.capabilities,
+        skipCapIds
+      );
     }
 
-    if (scopedLens) {
-      // Fail-closed: NEVER swallow lens.projectValue errors.
-      const lensDoc = scopedLens.projectValue({
-        children: baseView.children,
-        ...(Object.keys(baseView.meta).length > 0
-          ? { meta: baseView.meta }
-          : {}),
-        ...(Object.keys(baseView.records).length > 0
-          ? { records: baseView.records }
-          : {}),
-        ...(Object.keys(baseView.roots).length > 0
-          ? { roots: baseView.roots }
-          : {}),
-      });
-      baseView = {
-        children: lensDoc.children,
-        meta: lensDoc.meta ?? EMPTY_META,
-        records: lensDoc.records ?? EMPTY_RECORDS,
-        roots: lensDoc.roots ?? EMPTY_ROOTS,
-        selection: projectSelectionForLens(
-          baseView.selection,
-          baseView,
-          lensDoc,
-          session
-        ),
-        storedMarks: baseView.storedMarks,
-      };
+    for (let i = startIdx; i < scopeChain.length; i += 1) {
+      const s = scopeChain[i];
+      if (s.projectionMode && s.projectAuthored) {
+        const filteredRecords = s.lens
+          ? (s.lens.projectValue(toDocInput(curView)).records ?? EMPTY_RECORDS)
+          : curView.records;
+        const authoredDoc = s.projectAuthored(
+          {
+            children: curView.children,
+            ...(Object.keys(curView.meta).length > 0
+              ? { meta: curView.meta }
+              : {}),
+            ...(Object.keys(filteredRecords).length > 0
+              ? { records: filteredRecords }
+              : {}),
+            ...(Object.keys(curView.roots).length > 0
+              ? { roots: curView.roots }
+              : {}),
+          },
+          s.projectionMode
+        );
+        curView = {
+          children: authoredDoc.children,
+          meta: authoredDoc.meta ?? EMPTY_META,
+          records: authoredDoc.records ?? EMPTY_RECORDS,
+          roots: authoredDoc.roots ?? EMPTY_ROOTS,
+          selection: curView.selection,
+          storedMarks: curView.storedMarks,
+        };
+      }
+      if (s.lens) {
+        curView = applyLensToView(curView, s.lens, session);
+      }
     }
 
     preserveProjectedNodeKeys(
       rawValue.children,
-      baseView.children,
+      curView.children,
       session.copyNodeKey
     );
-    if (rawValue.roots && baseView.roots) {
-      for (const rKey of Object.keys(baseView.roots)) {
+    if (rawValue.roots && curView.roots) {
+      for (const rKey of Object.keys(curView.roots)) {
         if (
           Object.hasOwn(rawValue.roots, rKey) &&
-          Object.hasOwn(baseView.roots, rKey)
+          Object.hasOwn(curView.roots, rKey)
         ) {
           preserveProjectedNodeKeys(
             rawValue.roots[rKey],
-            baseView.roots[rKey],
+            curView.roots[rKey],
             session.copyNodeKey
           );
         }
       }
     }
-    return baseView;
+    return curView;
+  };
+
+  const projectTxDoc = (rawDoc: DocumentValue): DocumentValue => {
+    const rawSession = rootControls?.getRawSession();
+    if (!rawSession) return rawDoc;
+    return viewToDocumentValue(
+      projectDocFromRaw(
+        rawDoc,
+        rawSession.selection,
+        rawSession.storedMarks,
+        rawSession
+      )
+    );
+  };
+
+  const runInWriteGate = <T>(fn: () => T): T => {
+    const withProjection =
+      hasProjection && rootControls
+        ? () => rootControls.runWithTxProjector(projectTxDoc, fn)
+        : fn;
+    return lensWriteCheck && rootControls
+      ? rootControls.runWithAdmissionCheck(lensWriteCheck, withProjection)
+      : withProjection();
   };
 
   const getProjectedRead = (): ReadView => {
-    if (destroyed) return DESTROYED_READ_VIEW;
+    if (destroyed || isParentDestroyed()) return DESTROYED_READ_VIEW;
     const rawSession = rootControls?.getRawSession();
     if (!rawSession || rawSession.destroyed) return DESTROYED_READ_VIEW;
     if (!hasProjection && rootControls) {
@@ -531,80 +623,61 @@ export function createCoreEditorView(
   };
 
   const getGuardedHistoryPort = () => {
-    if (destroyed) return undefined;
+    if (destroyed || isParentDestroyed()) return undefined;
     const raw:
       | (import('./ports').HistoryReplayPortApi & HistoryReplayExtensions)
       | undefined = rootControls?.getRawSession().getPort(HistoryReplayPort);
     if (!raw) return undefined;
+    const { restore, toJSON } = raw;
     return {
       ...raw,
       canRedo: () => (isWriteBlocked() ? false : raw.canRedo()),
       canUndo: () => (isWriteBlocked() ? false : raw.canUndo()),
       clear: () => {
-        if (!isWriteBlocked()) raw.clear();
+        if (!isWriteBlocked()) runInWriteGate(() => raw.clear());
       },
       record: (
         effect: unknown,
         value: unknown,
         opts?: Readonly<Record<string, unknown>>
       ) => {
-        if (!isWriteBlocked()) raw.record?.(effect, value, opts);
+        if (!isWriteBlocked()) {
+          runInWriteGate(() => raw.record?.(effect, value, opts));
+        }
       },
       recordEffect: (label: string, undo: () => void, redo: () => void) => {
-        if (!isWriteBlocked()) raw.recordEffect?.(label, undo, redo);
+        if (!isWriteBlocked()) {
+          runInWriteGate(() => raw.recordEffect?.(label, undo, redo));
+        }
       },
-      redo: () => (isWriteBlocked() ? false : raw.redo()),
+      redo: () => (isWriteBlocked() ? false : runInWriteGate(() => raw.redo())),
       register: (...args: unknown[]) =>
         isWriteBlocked()
           ? () => {}
-          : ((raw.register as ((...a: unknown[]) => () => void) | undefined)?.(
-              ...args
-            ) ?? (() => {})),
-      undo: () => (isWriteBlocked() ? false : raw.undo()),
+          : runInWriteGate(
+              () =>
+                (
+                  raw.register as ((...a: unknown[]) => () => void) | undefined
+                )?.(...args) ?? (() => {})
+            ),
+      ...(restore
+        ? {
+            restore: (snapshot: unknown) =>
+              isWriteBlocked()
+                ? false
+                : runInWriteGate(() => restore(snapshot)),
+          }
+        : {}),
+      ...(toJSON ? { toJSON: () => toJSON() } : {}),
+      undo: () => (isWriteBlocked() ? false : runInWriteGate(() => raw.undo())),
     };
   };
-
-  const scopedRead = createEditorRead({
-    getActiveKit: () => parentEditor.kit,
-    getDocValue: () => {
-      if (destroyed) return DESTROYED_DOC_VALUE;
-      if (!hasProjection) return parentEditor.read.value();
-      getProjectedRead();
-      return cachedDocValue ?? DESTROYED_DOC_VALUE;
-    },
-    getHistoryPort: getGuardedHistoryPort,
-    getLastCommit: () =>
-      destroyed ? null : sanitizeCommit(parentEditor.lastCommit()),
-    getProjectedRead,
-    getSession: () =>
-      rootControls?.getRawSession() ??
-      (parentEditor.getSession() as InternalSession),
-    hasReadMiddleware: (name) =>
-      parentPluginRuntime?.hasReadMiddleware(name) ?? false,
-    isDestroyed: () =>
-      destroyed || Boolean(rootControls?.getRawSession().destroyed),
-    isFocused: () =>
-      !destroyed && (localFocused || parentEditor.read.view.isFocused()),
-    isProjected: () =>
-      hasProjection ||
-      Boolean(scopedRoot) ||
-      (parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0,
-    isReadOnly: isViewReadOnly,
-    isViewing: () => localViewing ?? parentEditor.read.view.isViewing(),
-    isWriteBlocked,
-    rootName: () => scopedRoot ?? parentEditor.read.view.root(),
-    runWithReadMiddleware: (name, input, baseFn) =>
-      parentPluginRuntime
-        ? parentPluginRuntime.runWithReadMiddleware(name, input, baseFn)
-        : baseFn(input),
-    scopedRoot,
-  });
 
   const scopedTx: Editor['tx'] = (fn, meta) => {
     if (isWriteBlocked()) return null;
     const mergedMeta: CommitMeta | undefined =
       scopedUserId && !meta?.userId ? { ...meta, userId: scopedUserId } : meta;
-    return runInWriteGate(() => parentEditor.tx(fn, mergedMeta));
+    return runInWriteGate(() => rootEditor.tx(fn, mergedMeta));
   };
 
   const resolveTargetPath = (
@@ -630,7 +703,9 @@ export function createCoreEditorView(
         : undefined;
       return findNodePathInTree(rawBlocks, at, origin, nodeKey, rawSession);
     }
-    if (!hasProjection || at.length === 0) return at;
+    const needsRemap =
+      hasProjection || (parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0;
+    if (!needsRemap || at.length === 0) return at;
     const projBlock = scopedRead.children(effectiveRoot)[at[0]];
     if (!projBlock) return null;
     const projOrigin = unwrapProjectionOrigin(projBlock);
@@ -662,7 +737,9 @@ export function createCoreEditorView(
           ? withEditorReadOnlyGuard(rootEditor, () =>
               (val as (...a: unknown[]) => unknown).apply(targetObj, args)
             )
-          : (val as (...a: unknown[]) => unknown).apply(targetObj, args);
+          : runInWriteGate(() =>
+              (val as (...a: unknown[]) => unknown).apply(targetObj, args)
+            );
     }
     return val && typeof val === 'object' ? wrapGuardedObject(val) : val;
   };
@@ -740,7 +817,7 @@ export function createCoreEditorView(
     }) as StateStore<T>['set'],
     snapshot: () => store.snapshot(),
     subscribe: (listener) => {
-      if (destroyed) return () => {};
+      if (destroyed || isParentDestroyed()) return () => {};
       const unsub = store.subscribe(listener);
       viewCleanups.add(unsub);
       return () => {
@@ -751,40 +828,67 @@ export function createCoreEditorView(
   });
 
   const getOrResolveViewPlugin = (key: string, handle: AnyPluginHandle) => {
-    const entry = parentEditor.kit.pluginsByKey.get(key);
+    const curKit = parentEditor.kit;
+    if (cachedPluginKit !== curKit) {
+      viewPluginCache.clear();
+      cachedPluginKit = curKit;
+    }
+    const entry = curKit.pluginsByKey.get(key);
     const activeHandle = entry ? entry.handle : handle;
     let cached = viewPluginCache.get(activeHandle);
-    if (!cached && parentPluginRuntime) {
-      cached = parentPluginRuntime.resolvePluginForView(
-        view,
-        key,
-        activeHandle,
-        wrapViewStateStore
-      );
-      viewPluginCache.set(activeHandle, cached);
+    if (cached) return cached;
+    const inFlight = resolvingViewPlugins.get(activeHandle);
+    if (inFlight) return inFlight;
+    if (parentPluginRuntime) {
+      try {
+        cached = parentPluginRuntime.resolvePluginForView(
+          view,
+          key,
+          activeHandle,
+          wrapViewStateStore,
+          (partial) => {
+            resolvingViewPlugins.set(activeHandle, partial);
+          }
+        );
+        viewPluginCache.set(activeHandle, cached);
+      } finally {
+        resolvingViewPlugins.delete(activeHandle);
+      }
     }
     return cached;
   };
 
-  const apiRuntime = {
-    getDomPort: () =>
-      destroyed
-        ? undefined
-        : rootControls?.getRawSession().getPort(DOMHostPort),
+  const surface: EditorSurfaceRuntime = {
+    getDocValue: () => {
+      if (destroyed || isParentDestroyed()) return DESTROYED_DOC_VALUE;
+      if (!hasProjection) return parentEditor.read.value();
+      getProjectedRead();
+      return cachedDocValue ?? DESTROYED_DOC_VALUE;
+    },
+    getEditor: () => view,
     getHistoryPort: getGuardedHistoryPort,
-    getHtmlCodec: () =>
-      destroyed
-        ? undefined
-        : rootControls?.getRawSession().getPort(HtmlCodecPort),
+    getLastCommit: () =>
+      destroyed || isParentDestroyed()
+        ? null
+        : sanitizeCommit(parentEditor.lastCommit()),
     getProjectedRead,
-    historyMetaStack: [],
-    isDestroyed: () =>
-      destroyed || Boolean(rootControls?.getRawSession().destroyed),
+    getSession: () =>
+      rootControls?.getRawSession() ??
+      (parentEditor.getSession() as InternalSession),
+    hasReadMiddleware: (name) =>
+      parentPluginRuntime?.hasReadMiddleware(name) ?? false,
+    isDestroyed: () => destroyed || isParentDestroyed(),
     isFocused: () =>
-      !destroyed && (localFocused || parentEditor.read.view.isFocused()),
+      !destroyed &&
+      !isParentDestroyed() &&
+      (localFocused || parentEditor.read.view.isFocused()),
+    isProjected: () =>
+      hasProjection ||
+      Boolean(scopedRoot) ||
+      (parentEditor.kit.hookMask & HOOK_PROJECT_READ) !== 0,
     isReadOnly: isViewReadOnly,
+    isViewing: () => localViewing ?? parentEditor.read.view.isViewing(),
     isWriteBlocked,
-    read: scopedRead,
     resolveInstalledPluginApi: (keys: readonly string[]) => {
       for (const key of keys) {
         const entry = parentEditor.kit.pluginsByKey.get(key);
@@ -800,13 +904,23 @@ export function createCoreEditorView(
       return undefined;
     },
     resolveTargetPath,
+    rootName: () => scopedRoot ?? parentEditor.read.view.root(),
     runWithCommandMiddleware: <T>(
       cmdName: string,
       input: unknown,
       baseFn: (resolvedInput: unknown) => T
     ): T =>
       parentPluginRuntime
-        ? parentPluginRuntime.runWithCommandMiddleware(cmdName, input, baseFn)
+        ? parentPluginRuntime.runWithCommandMiddleware(
+            cmdName,
+            input,
+            baseFn,
+            view
+          )
+        : baseFn(input),
+    runWithReadMiddleware: (name, input, baseFn) =>
+      parentPluginRuntime
+        ? parentPluginRuntime.runWithReadMiddleware(name, input, baseFn, view)
         : baseFn(input),
     scopedRoot,
     setFocused: (focused: boolean) => {
@@ -819,8 +933,9 @@ export function createCoreEditorView(
       parentEditor.update.history.withoutSaving(fn),
   };
 
-  const scopedUpdate = createEditorUpdate(apiRuntime);
-  const scopedApi = createEditorApi(apiRuntime);
+  const scopedRead = createEditorRead(surface);
+  const scopedUpdate = createEditorUpdate(surface, scopedRead);
+  const scopedApi = createEditorApi(surface, scopedRead);
 
   const viewCustomApiOverrides = new Map<string, unknown>();
   const baseApiKeys = new Set(Object.keys(scopedApi));
@@ -958,6 +1073,9 @@ export function createCoreEditorView(
       };
     },
     anchor: <T = any>(target: any, aOpts?: Record<string, unknown>) => {
+      if (destroyed || isParentDestroyed()) {
+        return { release: () => {}, resolve: () => null };
+      }
       const a = parentEditor.anchor<T>(target, aOpts);
       const release = () => {
         viewCleanups.delete(release);
@@ -967,26 +1085,28 @@ export function createCoreEditorView(
       return {
         ...a,
         release,
-        resolve: (ed?: any) => (destroyed ? null : a.resolve(ed)),
+        resolve: (ed?: any) =>
+          destroyed || isParentDestroyed() ? null : a.resolve(ed),
       };
     },
     api: scopedApi,
     applySteps: (steps, meta) =>
       isWriteBlocked()
         ? null
-        : runInWriteGate(() => parentEditor.applySteps(steps, meta)),
+        : runInWriteGate(() => rootEditor.applySteps(steps, meta)),
     attach: (lazyPlugins) => {
-      if (!isWriteBlocked()) parentEditor.attach(lazyPlugins);
+      if (!isWriteBlocked() && !hasProjection) parentEditor.attach(lazyPlugins);
     },
     can: Object.assign(
       (fn: Parameters<Editor['can']>[0]) =>
-        isWriteBlocked() ? false : runInWriteGate(() => parentEditor.can(fn)),
+        isWriteBlocked() ? false : runInWriteGate(() => rootEditor.can(fn)),
       {
         command: (...args: unknown[]) =>
           isWriteBlocked() ? false : parentEditor.can.command(...args),
       }
     ),
     createAnchor: (point, root) => {
+      if (destroyed || isParentDestroyed()) return INERT_ANCHOR;
       const handle = parentEditor.createAnchor(point, root ?? scopedRoot);
       const cleanup = () => handle.destroy();
       viewCleanups.add(cleanup);
@@ -996,10 +1116,11 @@ export function createCoreEditorView(
           viewCleanups.delete(cleanup);
           handle.destroy();
         },
-        read: () => (destroyed ? null : handle.read()),
+        read: () => (destroyed || isParentDestroyed() ? null : handle.read()),
       };
     },
     createRangeAnchor: (anchor, focus, root) => {
+      if (destroyed || isParentDestroyed()) return INERT_ANCHOR;
       const handle = parentEditor.createRangeAnchor(
         anchor,
         focus,
@@ -1013,7 +1134,7 @@ export function createCoreEditorView(
           viewCleanups.delete(cleanup);
           handle.destroy();
         },
-        read: () => (destroyed ? null : handle.read()),
+        read: () => (destroyed || isParentDestroyed() ? null : handle.read()),
       };
     },
     destroy: destroyView,
@@ -1104,7 +1225,9 @@ export function createCoreEditorView(
     subscribeCommit: (listener) =>
       subscribeViewCommit(parentEditor.subscribeCommit, listener),
     swapSession: (next) =>
-      isWriteBlocked() ? viewSessionFacade : parentEditor.swapSession(next),
+      isWriteBlocked() || hasProjection
+        ? viewSessionFacade
+        : parentEditor.swapSession(next),
     tx: scopedTx,
     update: scopedUpdate,
     use: ((handle: PluginHandle<any, any, any, any, any, any>) =>
@@ -1113,18 +1236,20 @@ export function createCoreEditorView(
   };
 
   EDITOR_INTERNALS.set(view, {
-    admissionChecks: new Set(),
+    admissionChecks: rootControls?.admissionChecks ?? new Set(),
     getRawSession: () =>
       rootControls?.getRawSession() ??
       (parentEditor.getSession() as InternalSession),
     getViewFlags: () => ({
       focused: localFocused,
-      readOnly: scopedLens?.readOnly === true ? true : localReadOnly,
+      readOnly: anyReadOnlyLens ? true : localReadOnly,
       root: scopedRoot ?? parentEditor.read.view.root(),
       viewing: localViewing,
     }),
-    getViewScope: () => scope,
+    getViewScopeChain: () => scopeChain,
+    isDestroyed: () => destroyed || isParentDestroyed(),
     isDryRun: () => rootControls?.isDryRun() ?? false,
+    isReadOnlyGuarded: () => Boolean(rootControls?.isReadOnlyGuarded()),
     isView: true,
     parentEditor: rootEditor,
     projectRawReadView: (extraSkip) =>
@@ -1137,6 +1262,11 @@ export function createCoreEditorView(
       withEditorReadOnlyGuard(rootEditor, fn),
     runWithAdmissionCheck: <T>(check: EditorAdmissionCheck, fn: () => T): T =>
       rootControls ? rootControls.runWithAdmissionCheck(check, fn) : fn(),
+    runWithTxProjector: <T>(
+      projector: (doc: DocumentValue) => DocumentValue,
+      fn: () => T
+    ): T =>
+      rootControls ? rootControls.runWithTxProjector(projector, fn) : fn(),
     setViewFlags: (patch) => {
       let changed = false;
       if (patch.focused !== undefined && localFocused !== patch.focused) {
@@ -1144,7 +1274,7 @@ export function createCoreEditorView(
         changed = true;
       }
       if (patch.readOnly !== undefined) {
-        const nextRo = scopedLens?.readOnly ? true : patch.readOnly;
+        const nextRo = anyReadOnlyLens ? true : patch.readOnly;
         if (localReadOnly !== nextRo) {
           localReadOnly = nextRo;
           changed = true;
@@ -1219,9 +1349,13 @@ export function createCoreBranch(
       typeof opts?.userId === 'string' ? opts.userId : editorOrId.userId;
 
     const srcControls = EDITOR_INTERNALS.get(editorOrId);
-    const srcScope = srcControls?.getViewScope?.();
+    const srcScopeChain = srcControls?.getViewScopeChain?.() ?? [];
+    const srcLenses = srcScopeChain
+      .map((s) => s.lens)
+      .filter((l): l is NonNullable<CoreEditorViewScope['lens']> => Boolean(l));
     const isProjectedView = Boolean(
-      srcControls?.isView && (srcScope?.lens || srcScope?.projectionMode)
+      srcControls?.isView &&
+      srcScopeChain.some((s) => Boolean(s.lens || s.projectionMode))
     );
     const rawSession = srcControls?.getRawSession();
 
@@ -1237,13 +1371,35 @@ export function createCoreBranch(
             );
 
     const branchKitPlugins: AnyPlugin[] = [];
+    const strippedBeforeCommitGuards: EditorAdmissionCheck[] = [];
     for (const entry of editorOrId.kit.pluginsOrdered) {
       if (isProjectedView && entry.handle.spec.capabilities) {
         const caps =
           typeof entry.handle.spec.capabilities === 'function'
             ? entry.handle.spec.capabilities(entry.options)
             : entry.handle.spec.capabilities;
-        if (caps.some((c) => (c.hookMask & HOOK_PROJECT_READ) !== 0)) continue;
+        const hasProjectRead = caps.some(
+          (c) => (c.hookMask & HOOK_PROJECT_READ) !== 0
+        );
+        if (hasProjectRead) {
+          const isAuthored = caps.some((c) => c.id === AUTHORED_CAPABILITY_ID);
+          const hasWriteGuard =
+            !isAuthored &&
+            caps.some((c) => (c.hookMask & HOOK_BEFORE_COMMIT) !== 0);
+          if (!hasWriteGuard) {
+            if (!isAuthored && rawSession) {
+              for (const c of caps) {
+                if ((c.hookMask & HOOK_BEFORE_COMMIT) !== 0) {
+                  const guard = rawSession.capabilityInstances.get(
+                    c.id
+                  )?.beforeCommit;
+                  if (guard) strippedBeforeCommitGuards.push(guard);
+                }
+              }
+            }
+            continue;
+          }
+        }
       }
       const clonedOpts = cloneValue(entry.options);
       branchKitPlugins.push(
@@ -1310,14 +1466,16 @@ export function createCoreBranch(
           branchControls.admissionChecks.add(check);
         }
       }
-      if (srcScope?.lens) {
-        const { lens } = srcScope;
+      for (const guard of strippedBeforeCommitGuards) {
+        branchControls.admissionChecks.add(guard);
+      }
+      for (const lens of srcLenses) {
         branchControls.admissionChecks.add((draft) => lens.checkWrite(draft));
       }
     }
     if (
       editorOrId.read.readOnly() ||
-      srcScope?.lens?.readOnly ||
+      srcLenses.some((l) => l.readOnly) ||
       opts?.readOnly === true
     ) {
       setEditorReadOnly(branchEditor, true);

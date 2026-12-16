@@ -57,7 +57,8 @@ export function renderNodeHtml(
   resolveKey?: (node: Descendant) => NodeKey,
   schema?: CompiledSchema,
   kit?: CompiledKit,
-  readOnly?: boolean
+  readOnly?: boolean,
+  insideInline = false
 ): string {
   const widgetTypes = widgetHooks?.widgetTypes?.();
   return renderNodeToHtml(
@@ -76,7 +77,7 @@ export function renderNodeHtml(
       schema: schema ?? kit?.schema,
       widgetTypes,
     },
-    false,
+    insideInline,
     false
   );
 }
@@ -107,7 +108,12 @@ export function renderNodesBatchHtml(
   };
   const sharedPath: number[] = [0];
   const hasCustom = Boolean(
-    domSpec?.element || domSpec?.leaf || renderOpts.isWidgetElement
+    domSpec?.element ||
+    domSpec?.leaf ||
+    renderOpts.isWidgetElement ||
+    kit?.domElementSpecs.size ||
+    kit?.domLeafSpecs.length ||
+    kit?.injects.length
   );
   const parts = new Array<string>(nodes.length);
   for (let i = 0; i < nodes.length; i += 1) {
@@ -169,7 +175,8 @@ export function createBlockElementFromHtml(
   schema?: CompiledSchema,
   kit?: CompiledKit,
   path?: Path,
-  readOnly?: boolean
+  readOnly?: boolean,
+  insideInline = false
 ): EditorDomElement {
   const html = renderNodeHtml(
     node,
@@ -179,7 +186,8 @@ export function createBlockElementFromHtml(
     resolveKey,
     schema,
     kit,
-    readOnly
+    readOnly,
+    insideInline
   );
   const parsed = parseHtmlElements(doc, html);
   const el = (parsed[0] ?? doc.createElement('p')) as EditorDomElement;

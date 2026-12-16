@@ -25,11 +25,23 @@ import type {
 
 const DEFAULT_MAX_LOG_SIZE = 10_000;
 const VALID_SYNC_ACCESS = new Set<SyncAccess>(['edit', 'read', 'suggest']);
+const SUGGEST_ALLOWED_COLLECTIONS = new Set(['suggestions', 'comments']);
 const TRUSTED_ROOM_GRANTS = new WeakSet<SyncGrant>();
 
+function deepFreezeGrant<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value;
+  if (Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const key of Object.keys(value)) {
+    deepFreezeGrant((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
 export function trustSyncRoomGrant<T extends SyncGrant>(grant: T): T {
-  TRUSTED_ROOM_GRANTS.add(grant);
-  return grant;
+  const frozen = deepFreezeGrant(cloneValue(grant));
+  TRUSTED_ROOM_GRANTS.add(frozen);
+  return frozen;
 }
 
 export function isTrustedSyncRoomGrant(grant: SyncGrant | undefined): boolean {
@@ -57,10 +69,7 @@ function isSuggestAllowedStep(
   ) {
     return grant.decide === true;
   }
-  if (
-    step.collection !== 'suggestions' &&
-    !step.collection.startsWith('authored-')
-  ) {
+  if (!SUGGEST_ALLOWED_COLLECTIONS.has(step.collection)) {
     return false;
   }
   if (grant.decide === true) return true;
@@ -68,15 +77,25 @@ function isSuggestAllowedStep(
     | { readonly authorId?: unknown }
     | undefined;
   if (
-    existing &&
-    typeof existing.authorId === 'string' &&
-    existing.authorId !== grant.actor
+    existing !== undefined &&
+    (typeof existing !== 'object' ||
+      existing === null ||
+      Array.isArray(existing) ||
+      typeof existing.authorId !== 'string' ||
+      existing.authorId !== grant.actor)
   ) {
     return false;
   }
-  if (step.next && typeof step.next === 'object' && !Array.isArray(step.next)) {
+  if (step.next !== undefined) {
+    if (
+      typeof step.next !== 'object' ||
+      step.next === null ||
+      Array.isArray(step.next)
+    ) {
+      return false;
+    }
     const nextAuthor = (step.next as { readonly authorId?: unknown }).authorId;
-    if (typeof nextAuthor === 'string' && nextAuthor !== grant.actor) {
+    if (typeof nextAuthor !== 'string' || nextAuthor !== grant.actor) {
       return false;
     }
   }
@@ -229,17 +248,32 @@ export class SyncServerRoom {
             'initialLog cannot mix plaintext and encrypted envelopes'
           );
         }
-        if (envRev > 0 && envRev < this.minLogRevision) {
-          this.minLogRevision = envRev;
-        }
-        this.recordCommitted(cloned);
         if (envRev > this.revision) {
+          if (envRev !== this.revision + 1) {
+            throw new TypeError(
+              `Non-contiguous initialLog revision ${envRev}: expected ${this.revision + 1}`
+            );
+          }
           if (!encrypted && cloned.steps.length > 0) {
             this.value = applyStepsToValue(this.value, cloned.steps);
           }
           this.revision = envRev;
         }
+        this.recordCommitted(cloned);
       }
+
+      // Compute minLogRevision strictly from the contiguous suffix reaching this.revision
+      // so gaps in initialLog never allow silent rebasing across missing revisions.
+      const active = this.activeLogSlice();
+      let expectedRev = this.revision;
+      for (let i = active.length - 1; i >= 0; i -= 1) {
+        if (active[i].revision === expectedRev && expectedRev > 0) {
+          expectedRev -= 1;
+        } else {
+          break;
+        }
+      }
+      this.minLogRevision = expectedRev + 1;
     }
   }
 
@@ -449,10 +483,17 @@ export class SyncServerRoom {
       return { revision: this.revision, value: { children: [] } };
     }
     const cloned = cloneValue(this.value);
-    return {
-      revision: this.revision,
-      value: resolved.lens ? resolved.lens.projectValue(cloned) : cloned,
-    };
+    if (!resolved.lens) {
+      return { revision: this.revision, value: cloned };
+    }
+    try {
+      return {
+        revision: this.revision,
+        value: resolved.lens.projectValue(cloned),
+      };
+    } catch {
+      return { revision: this.revision, value: { children: [] } };
+    }
   }
 
   getEnvelopesSince(
@@ -649,6 +690,89 @@ export class SyncServerRoom {
     if (!rebased.ok) return reject(rebased.reason);
     const rebasedSteps = rebased.steps;
 
+    const beforeClone = cloneValue(this.value);
+
+    // Under a lens, enforce target confinement BEFORE exposing any applyStepsToValue
+    // error and collapse step-apply errors to a generic denial code to close plaintext oracles.
+    if (lens) {
+      let nextValue: DocumentValue;
+      let applyFailed = false;
+      try {
+        nextValue = applyStepsToValue(this.value, rebasedSteps);
+      } catch {
+        applyFailed = true;
+        nextValue = beforeClone;
+      }
+
+      const afterClone = applyFailed ? beforeClone : cloneValue(nextValue);
+      let writeCheck: { readonly allow: boolean; readonly reason?: string };
+      try {
+        writeCheck = lens.checkWrite({
+          after: afterClone,
+          before: beforeClone,
+          meta: { origin: 'sync:server', userId: principal },
+          selectionAfter: null,
+          selectionBefore: null,
+          steps: rebasedSteps,
+        });
+      } catch {
+        return reject('lens-check-failed');
+      }
+      if (!writeCheck || typeof writeCheck.allow !== 'boolean') {
+        return reject('lens-check-failed');
+      }
+      if (!writeCheck.allow) {
+        const reason = writeCheck.reason ?? 'lens-write-denied';
+        return reject(
+          reason.startsWith('lens-step-apply-failed')
+            ? 'lens-write-denied'
+            : reason
+        );
+      }
+      if (applyFailed) {
+        return reject('lens-write-denied');
+      }
+
+      return {
+        kind: 'plan',
+        plan: {
+          after: afterClone,
+          before: beforeClone,
+          commit: (entryMeta) => {
+            if (this.encryptedMode === null) this.encryptedMode = false;
+            const nextRev = this.revision + 1;
+            const committed: WireEnvelopeV4 = {
+              actorId: envelope.actorId,
+              baseRevision: this.revision,
+              clientBaseRevision: envelope.baseRevision,
+              clientSeq: envelope.clientSeq,
+              ...(entryMeta ? { entryMeta: cloneValue(entryMeta) } : {}),
+              originalSteps: validatedSteps,
+              revision: nextRev,
+              steps: cloneValue(rebasedSteps),
+              timestamp: envelope.timestamp,
+              version: 4,
+            };
+            this.value = nextValue;
+            this.revision = nextRev;
+            this.recordCommitted(committed);
+            return {
+              accepted: true,
+              committed: cloneValue(committed),
+              revision: nextRev,
+            };
+          },
+          epoch: effectiveEpoch,
+          grant: effectiveGrant,
+          lens,
+          principal,
+          resolvedRoom,
+          source: effectiveSource,
+          steps: rebasedSteps,
+        },
+      };
+    }
+
     let nextValue: DocumentValue;
     try {
       nextValue = applyStepsToValue(this.value, rebasedSteps);
@@ -656,20 +780,7 @@ export class SyncServerRoom {
       return reject(error instanceof Error ? error.message : 'apply-failed');
     }
 
-    const beforeClone = cloneValue(this.value);
     const afterClone = cloneValue(nextValue);
-
-    if (lens) {
-      const writeCheck = lens.checkWrite({
-        after: afterClone,
-        before: beforeClone,
-        meta: { origin: 'sync:server', userId: principal },
-        selectionAfter: null,
-        selectionBefore: null,
-        steps: rebasedSteps,
-      });
-      if (!writeCheck.allow) return reject(writeCheck.reason);
-    }
 
     return {
       kind: 'plan',

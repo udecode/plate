@@ -8,15 +8,17 @@ import {
 
 import {
   type CapabilitySlot,
+  createPortToken,
   type Editor,
-  getCapabilityInstance,
   HOOK_ON_COMMIT,
   invertSteps,
   type Point,
   type Step,
 } from '../../../core';
 import {
-  SYNC_CAPABILITY_ID,
+  isEncryptedEnvelope,
+  packWireV4,
+  SYNC_INTERNAL_PORT,
   type SyncApi,
   type SyncConnectionState,
   type SyncControllerApi,
@@ -37,6 +39,8 @@ import {
   type SyncState,
   type SyncStatus,
   type SyncTransport,
+  transformStepLists,
+  unpackWireV4,
   type WireEnvelopeV4,
 } from '../../../sync';
 import {
@@ -125,6 +129,9 @@ const DEFAULT_SYNC_STATUS: SyncStatus = Object.freeze({
 const SYNC_REACT_OPTIONS_CAPABILITY_ID = Symbol.for(
   'platejs.vnext.sync.react.options'
 );
+const SYNC_REACT_OPTIONS_PORT = createPortToken<SyncPluginOptions>(
+  'SyncReactOptionsPort'
+);
 
 interface EditorSyncEntry {
   readonly api: SyncApi;
@@ -172,12 +179,9 @@ function readSyncCapability(editor: Editor): {
   readonly api?: SyncControllerApi;
   readonly state?: SyncState;
 } | null {
-  const instance = getCapabilityInstance<SyncState, SyncControllerApi>(
-    editor,
-    SYNC_CAPABILITY_ID
-  );
-  if (!instance) return null;
-  return { api: instance.api, state: instance.state };
+  const port = editor.getPort(SYNC_INTERNAL_PORT);
+  if (!port) return null;
+  return { api: port.api, state: port.state };
 }
 
 function resolveSyncOptions(
@@ -185,10 +189,7 @@ function resolveSyncOptions(
   explicit?: SyncPluginOptions
 ): SyncPluginOptions {
   if (explicit?.transport) return explicit;
-  const fromSession = getCapabilityInstance<SyncPluginOptions>(
-    editor,
-    SYNC_REACT_OPTIONS_CAPABILITY_ID
-  )?.state;
+  const fromSession = editor.getPort(SYNC_REACT_OPTIONS_PORT);
   if (fromSession?.transport) return { ...fromSession, ...explicit };
   const entryOptions = editor.kit?.pluginsByKey?.get('sync')?.options as
     | SyncPluginOptions
@@ -232,7 +233,17 @@ function createEditorSyncEntry(
     readonly reject: (error: Error) => void;
     readonly resolve: () => void;
   }>();
-  const inflightEnvelopeKeys = new Set<string>();
+  let disposed = false;
+  let inFlight = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let consecutiveTransientFailures = 0;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
 
   const getTransport = (): ExtendedSyncTransport | undefined =>
     resolveSyncOptions(editor, explicitOptions).transport;
@@ -542,6 +553,7 @@ function createEditorSyncEntry(
   };
 
   const handleInboundEnvelope = (raw: unknown) => {
+    if (disposed) return;
     if (handlePresenceFrame(raw)) return;
     if (!isWireEnvelopeV4(raw)) return;
     const cap = readSyncCapability(editor);
@@ -558,103 +570,261 @@ function createEditorSyncEntry(
     refreshStatus();
   };
 
+  const scheduleTransientRetry = (explicitDelayMs?: number) => {
+    if (disposed || connection === 'offline' || connection === 'stopped') {
+      return;
+    }
+    clearRetryTimer();
+    const delayMs =
+      explicitDelayMs !== undefined &&
+      Number.isFinite(explicitDelayMs) &&
+      explicitDelayMs >= 0
+        ? Math.min(30_000, Math.max(1, Math.floor(explicitDelayMs)))
+        : Math.min(5000, 50 * 2 ** Math.min(consecutiveTransientFailures, 6));
+    consecutiveTransientFailures += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (disposed || connection === 'offline' || connection === 'stopped') {
+        return;
+      }
+      flushOutboundToTransport();
+    }, delayMs);
+  };
+
+  const handlePermanentRejection = (
+    env: WireEnvelopeV4,
+    rec: Record<string, unknown>,
+    currentCap: {
+      readonly api: SyncControllerApi;
+      readonly state?: SyncState;
+    },
+    key: string
+  ) => {
+    const { state } = currentCap;
+    const pendingList = state?.pendingOutbound;
+    if (!Array.isArray(pendingList)) return;
+    const idx = pendingList.findIndex(
+      (item) => item.actorId === env.actorId && item.clientSeq === env.clientSeq
+    );
+    if (idx === -1) return;
+
+    const { cipher } = resolveSyncOptions(editor, explicitOptions);
+    let refusedSteps: readonly Step[] = [];
+    try {
+      refusedSteps = isEncryptedEnvelope(env)
+        ? unpackWireV4(env, cipher)
+        : Array.isArray(env.steps)
+          ? env.steps
+          : [];
+    } catch {
+      refusedSteps = [];
+    }
+
+    const subsequent = pendingList.slice(idx + 1);
+    let curUndo: Step[] =
+      refusedSteps.length > 0 ? invertSteps(refusedSteps) : [];
+    const transformedSubsequent: WireEnvelopeV4[] = [];
+
+    for (const later of subsequent) {
+      if (curUndo.length === 0) {
+        transformedSubsequent.push(later);
+        continue;
+      }
+      try {
+        const laterEncrypted = isEncryptedEnvelope(later);
+        const laterSteps = laterEncrypted
+          ? unpackWireV4(later, cipher)
+          : later.steps;
+        const { aPrime, bPrime } = transformStepLists(
+          laterSteps,
+          curUndo,
+          false
+        );
+        curUndo = bPrime;
+        transformedSubsequent.push(
+          packWireV4({
+            actorId: later.actorId,
+            baseRevision: later.baseRevision,
+            cipher: laterEncrypted ? cipher : undefined,
+            clientSeq: later.clientSeq,
+            steps: aPrime,
+            timestamp: later.timestamp,
+          })
+        );
+      } catch {
+        transformedSubsequent.push(later);
+      }
+    }
+
+    pendingList.splice(idx, pendingList.length - idx, ...transformedSubsequent);
+
+    if (state && Array.isArray(state.committedLog)) {
+      const committedIdx = state.committedLog.findIndex(
+        (item) =>
+          item.actorId === env.actorId && item.clientSeq === env.clientSeq
+      );
+      if (committedIdx !== -1) {
+        state.committedLog.splice(committedIdx, 1);
+      }
+      const transformedByKey = new Map<string, WireEnvelopeV4>();
+      for (const item of transformedSubsequent) {
+        transformedByKey.set(`${item.actorId}:${item.clientSeq}`, item);
+      }
+      for (let i = 0; i < state.committedLog.length; i += 1) {
+        const entry = state.committedLog[i];
+        const updated = transformedByKey.get(
+          `${entry.actorId}:${entry.clientSeq}`
+        );
+        if (!updated) continue;
+        state.committedLog[i] = isEncryptedEnvelope(updated)
+          ? {
+              ...entry,
+              baseRevision: updated.baseRevision,
+              encryptedPayload: updated.encryptedPayload,
+              steps: [],
+            }
+          : {
+              ...entry,
+              baseRevision: updated.baseRevision,
+              steps: updated.steps,
+            };
+      }
+    }
+
+    if (curUndo.length > 0) {
+      try {
+        editor.applySteps(curUndo, {
+          merge: false,
+          origin: 'sync:reconcile',
+          save: false,
+        });
+      } catch {
+        // Local state may have advanced past refused steps; kept item preserves user intent.
+      }
+    }
+
+    const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';
+    pushKeptItem(
+      {
+        createdAt: Date.now(),
+        exportChange: () => ({
+          actorId: env.actorId,
+          clientSeq: env.clientSeq,
+          steps: refusedSteps,
+        }),
+        id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
+        preview: reasonText,
+        reason: { kind: 'refused', reason: reasonText },
+        text: reasonText,
+      },
+      refusedSteps
+    );
+  };
+
   const flushOutboundToTransport = () => {
-    if (connection === 'offline' || connection === 'stopped') return;
+    if (
+      disposed ||
+      inFlight ||
+      retryTimer !== null ||
+      connection === 'offline' ||
+      connection === 'stopped'
+    ) {
+      return;
+    }
     const transport = getTransport();
     const cap = readSyncCapability(editor);
     if (!transport || typeof transport.send !== 'function' || !cap?.api) return;
 
     const pending = cap.api.getPendingOutbound();
-    for (const env of pending) {
-      const key = `${env.actorId}:${env.clientSeq}`;
-      if (inflightEnvelopeKeys.has(key)) continue;
-      inflightEnvelopeKeys.add(key);
+    const head = pending[0];
+    if (!head) return;
 
-      Promise.resolve(transport.send(env))
-        .then((response) => {
-          inflightEnvelopeKeys.delete(key);
-          const currentCap = readSyncCapability(editor);
-          if (!currentCap?.api) {
-            refreshStatus();
-            return;
+    const originatingState = cap.state;
+    const key = `${head.actorId}:${head.clientSeq}`;
+    inFlight = true;
+
+    Promise.resolve(transport.send(head))
+      .then((response) => {
+        inFlight = false;
+        if (disposed) return;
+        const currentCap = readSyncCapability(editor);
+        if (
+          !currentCap?.api ||
+          (originatingState !== undefined &&
+            currentCap.state !== originatingState)
+        ) {
+          return;
+        }
+        const capApi = currentCap.api;
+        const ackEnv = (target: WireEnvelopeV4) => {
+          try {
+            capApi.acknowledgeServerEnvelope(target);
+          } catch {
+            // Ignore already-acknowledged envelope.
           }
-          const capApi = currentCap.api;
-          const ackEnv = (target: WireEnvelopeV4) => {
-            try {
-              capApi.acknowledgeServerEnvelope(target);
-            } catch {
-              // Ignore already-acknowledged envelope.
-            }
-          };
-          if (isWireEnvelopeV4(response)) {
-            ackEnv(response);
-          } else if (typeof response === 'object' && response !== null) {
-            const rec = response as Record<string, unknown>;
-            if (
-              rec.accepted === false ||
-              rec.refused === true ||
-              rec.kept === true
-            ) {
-              if (isTransientRejection(rec)) {
-                refreshStatus();
-                return;
-              }
-              const pendingList = currentCap.state?.pendingOutbound;
-              if (Array.isArray(pendingList)) {
-                const idx = pendingList.findIndex(
-                  (item) =>
-                    item.actorId === env.actorId &&
-                    item.clientSeq === env.clientSeq
-                );
-                if (idx !== -1) pendingList.splice(idx, 1);
-              }
-              if (Array.isArray(env.steps) && env.steps.length > 0) {
-                try {
-                  editor.applySteps(invertSteps(env.steps), {
-                    merge: false,
-                    origin: 'sync:reconcile',
-                    save: false,
-                  });
-                } catch {
-                  // Local state may have advanced past refused steps; kept item preserves user intent.
-                }
-              }
-              const reasonText =
-                typeof rec.reason === 'string' ? rec.reason : 'refused';
-              pushKeptItem(
-                {
-                  createdAt: Date.now(),
-                  exportChange: () => ({
-                    actorId: env.actorId,
-                    clientSeq: env.clientSeq,
-                    steps: env.steps,
-                  }),
-                  id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
-                  preview: reasonText,
-                  reason: { kind: 'refused', reason: reasonText },
-                  text: reasonText,
-                },
-                env.steps
-              );
-            } else if (isWireEnvelopeV4(rec.committed)) {
-              ackEnv(rec.committed);
-            } else if (isWireEnvelopeV4(rec.envelope)) {
-              ackEnv(rec.envelope);
-            } else if (rec.accepted === true || rec.ok === true) {
-              ackEnv(
-                typeof rec.revision === 'number'
-                  ? { ...env, revision: rec.revision }
-                  : env
+        };
+        let scheduledRetry = false;
+        if (isWireEnvelopeV4(response)) {
+          consecutiveTransientFailures = 0;
+          ackEnv(response);
+        } else if (typeof response === 'object' && response !== null) {
+          const rec = response as Record<string, unknown>;
+          if (
+            rec.accepted === false ||
+            rec.refused === true ||
+            rec.kept === true
+          ) {
+            if (isTransientRejection(rec)) {
+              const explicitRetry =
+                typeof rec.retryAfterMs === 'number' &&
+                Number.isFinite(rec.retryAfterMs)
+                  ? rec.retryAfterMs
+                  : undefined;
+              refreshStatus();
+              scheduleTransientRetry(explicitRetry);
+              scheduledRetry = true;
+            } else {
+              consecutiveTransientFailures = 0;
+              handlePermanentRejection(
+                head,
+                rec,
+                { api: capApi, state: currentCap.state },
+                key
               );
             }
+          } else if (isWireEnvelopeV4(rec.committed)) {
+            consecutiveTransientFailures = 0;
+            ackEnv(rec.committed);
+          } else if (isWireEnvelopeV4(rec.envelope)) {
+            consecutiveTransientFailures = 0;
+            ackEnv(rec.envelope);
+          } else if (rec.accepted === true || rec.ok === true) {
+            consecutiveTransientFailures = 0;
+            ackEnv(
+              typeof rec.revision === 'number'
+                ? { ...head, revision: rec.revision }
+                : head
+            );
           }
-          refreshStatus();
-        })
-        .catch(() => {
-          inflightEnvelopeKeys.delete(key);
-          refreshStatus();
-        });
-    }
+        }
+        refreshStatus();
+        if (!scheduledRetry) {
+          flushOutboundToTransport();
+        }
+      })
+      .catch(() => {
+        inFlight = false;
+        if (disposed) return;
+        const currentCap = readSyncCapability(editor);
+        if (
+          originatingState !== undefined &&
+          currentCap?.state !== originatingState
+        ) {
+          return;
+        }
+        refreshStatus();
+        scheduleTransientRetry();
+      });
   };
 
   const attachTransportSubscriptions = () => {
@@ -766,6 +936,8 @@ function createEditorSyncEntry(
   const disconnectImpl = () => {
     const transport = getTransport();
     connection = 'offline';
+    clearRetryTimer();
+    consecutiveTransientFailures = 0;
     detachTransportSubscriptions();
     transport?.disconnect?.();
     if (syncedWaiters.size > 0) {
@@ -1006,8 +1178,19 @@ function createEditorSyncEntry(
   };
 
   const dispose = () => {
+    disposed = true;
+    clearRetryTimer();
     editorUnsub();
     detachTransportSubscriptions();
+    if (syncedWaiters.size > 0) {
+      const err = new Error(
+        'Sync session disposed before flushing outbound work.'
+      );
+      for (const waiter of [...syncedWaiters]) {
+        waiter.reject(err);
+      }
+      syncedWaiters.clear();
+    }
     if (EDITOR_SYNC_API.get(editor)?.api === api) {
       EDITOR_SYNC_API.delete(editor);
     }
@@ -1038,9 +1221,12 @@ function createSyncReactOptionsCapability(
   options: SyncPluginOptions = {}
 ): CapabilitySlot<SyncPluginOptions> {
   return {
-    createSessionState: () => ({
-      state: options,
-    }),
+    createSessionState: (host) => {
+      host.registerPort(SYNC_REACT_OPTIONS_PORT, options);
+      return {
+        state: options,
+      };
+    },
     hookMask: HOOK_ON_COMMIT,
     id: SYNC_REACT_OPTIONS_CAPABILITY_ID,
   };
@@ -1082,9 +1268,24 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
     },
     api: ({ editor, options }) => {
       const syncOpts = options as SyncPluginOptions | undefined;
-      const { api } = getOrCreateSyncEntryForEditor(editor, syncOpts);
+      const getEntry = () => getOrCreateSyncEntryForEditor(editor, syncOpts);
+      const getApi = () => getEntry().api;
       const getCtrl = () => readSyncCapability(editor)?.api;
-      const mappedConfigs = mappers.map((fn) => fn({ api, editor }));
+      const mappedCache = new WeakMap<
+        EditorSyncEntry,
+        readonly SyncReactMappedConfig[]
+      >();
+      const getMappedConfigs = () => {
+        const entry = getEntry();
+        let cached = mappedCache.get(entry);
+        if (!cached) {
+          cached = mappers.map((fn) => fn({ api: entry.api, editor }));
+          mappedCache.set(entry, cached);
+        }
+        return cached;
+      };
+      // Ensure initial entry exists for the initial session.
+      getEntry();
       return {
         acknowledgeServerEnvelope: (envelope: WireEnvelopeV4) => {
           getCtrl()?.acknowledgeServerEnvelope(envelope);
@@ -1093,20 +1294,77 @@ function createSyncReactPlugin(mappers: readonly SyncReactMapper[] = []) {
           envelope: WireEnvelopeV4,
           cipher?: Parameters<SyncControllerApi['applyRemoteEnvelope']>[1]
         ) => getCtrl()?.applyRemoteEnvelope(envelope, cipher) ?? null,
+        connect: () => getApi().connect?.(),
+        decide: (id: string, action: SyncKeptAction) =>
+          getApi().decide(id, action),
+        disconnect: () => getApi().disconnect?.(),
         flushOutbound: () => getCtrl()?.flushOutbound() ?? [],
         getActorId: () => getCtrl()?.getActorId() ?? '',
         getCommittedLog: () => getCtrl()?.getCommittedLog() ?? [],
+        getKeptItems: () => getApi().getKeptItems?.() ?? getApi().kept(),
+        getMappedConfigs,
         getPendingOutbound: () => getCtrl()?.getPendingOutbound() ?? [],
         getPersistedState: () => getCtrl()?.getPersistedState() ?? null,
+        getRevision: () => getApi().getRevision?.() ?? 0,
+        getStatus: () => getApi().getStatus?.() ?? getApi().status(),
+        kept: () => getApi().kept(),
         receiveRemote: (
           envelope: WireEnvelopeV4,
           cipher?: Parameters<SyncControllerApi['receiveRemote']>[1]
         ) => getCtrl()?.receiveRemote(envelope, cipher) ?? null,
+        recover: () => getApi().recover(),
+        remoteCursor: (peer: string) => getApi().remoteCursor(peer),
+        remoteCursors: () => getApi().remoteCursors(),
+        remoteFollowerIds: (targetPeer?: string) =>
+          getApi().remoteFollowerIds(targetPeer),
+        remotePointer: (peer: string, surface?: string) =>
+          getApi().remotePointer(peer, surface),
+        remotePointers: (surface?: string) => getApi().remotePointers(surface),
+        remoteRecordSelection: (peer: string) =>
+          getApi().remoteRecordSelection(peer),
+        remoteRecordSelections: () => getApi().remoteRecordSelections(),
+        remoteReservation: (peer: string) => getApi().remoteReservation(peer),
+        remoteReservations: () => getApi().remoteReservations(),
+        remoteSpotlightIds: (surface?: string) =>
+          getApi().remoteSpotlightIds(surface),
+        remoteViewport: (peer: string, surface?: string) =>
+          getApi().remoteViewport(peer, surface),
+        remoteViewports: (surface?: string) =>
+          getApi().remoteViewports(surface),
+        resolveKept: (id: string, action: SyncKeptAction) =>
+          getApi().resolveKept?.(id, action) ?? getApi().decide(id, action),
+        restart: () => getApi().restart(),
         selectiveUndoForActor: (actorId: string) =>
           getCtrl()?.selectiveUndoForActor(actorId) ?? false,
-        ...api,
-        getMappedConfigs: () => mappedConfigs,
-        syncApi: api,
+        setOnline: (online: boolean) => getApi().setOnline(online),
+        setPresenceFollow: (peer: string | null) =>
+          getApi().setPresenceFollow(peer),
+        setPresenceMeta: (meta: SyncPresenceMeta | null) =>
+          getApi().setPresenceMeta(meta),
+        setPresencePointer: (pointer: SyncPresencePointer | null) =>
+          getApi().setPresencePointer(pointer),
+        setPresenceViewport: (viewport: SyncPresenceViewport | null) =>
+          getApi().setPresenceViewport(viewport),
+        status: () => getApi().status(),
+        subscribeEvent: (listener: (event: SyncRoomEvent) => void) =>
+          getApi().subscribeEvent(listener),
+        subscribeKept: (listener: () => void) =>
+          getApi().subscribeKept(listener),
+        subscribeRemoteCursors: (listener: () => void) =>
+          getApi().subscribeRemoteCursors(listener),
+        subscribeRemotePointers: (listener: () => void, surface?: string) =>
+          getApi().subscribeRemotePointers(listener, surface),
+        subscribeRemoteViewports: (listener: () => void, surface?: string) =>
+          getApi().subscribeRemoteViewports(listener, surface),
+        subscribeStatus: (listener: () => void) =>
+          getApi().subscribeStatus(listener),
+        get syncApi() {
+          return getApi();
+        },
+        updatePresence: (meta: SyncPresenceMeta) => {
+          getApi().updatePresence?.(meta);
+        },
+        whenSynced: () => getApi().whenSynced(),
       };
     },
     capabilities: (options: unknown) => [

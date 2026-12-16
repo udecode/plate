@@ -105,6 +105,8 @@ export interface HistoryReplayPortApi {
     redo: () => void
   ) => void;
   readonly redo: () => boolean;
+  readonly restore?: (snapshot: unknown) => boolean;
+  readonly toJSON?: () => unknown;
   readonly undo: () => boolean;
 }
 
