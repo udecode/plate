@@ -558,7 +558,15 @@ export function DiscussionPanelSuggestion({
 }) {
   const editor = useEditor();
   const { activeId, setActiveId } = useActiveAuthored();
-  const active = activeId === group.id;
+  const resolvedActiveGroupId = useEditorSelector(
+    (current) =>
+      activeId
+        ? (current.plugin(AuthoredPlugin).read.groupOf(activeId)?.id ??
+          activeId)
+        : null,
+    { dependsOn: 'authored' }
+  );
+  const active = activeId === group.id || resolvedActiveGroupId === group.id;
   const containerRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {

@@ -1,0 +1,14 @@
+---
+id: 2026-12-16-suppress-panel-suggestion-popovers
+date: 2026-12-16
+status: draft
+kind: fix
+summary: 'Suppress floating suggestion popovers when a registered panel handles suggestions'
+change: { 'type': 'source', 'date': '2026-12-16', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-16-discussion-suppress-floating-suggestion-popovers-4c4e971e","kind":"fix","migrationNotes":[]} -->
+
+- **`discussion`**, **`floating-discussion`**: Extend `useRegisterCommentsPanel` with `suggestions?: boolean` so open discussion panels suppress floating suggestion popovers and suggestion block triggers, and highlight active member change IDs in `DiscussionPanelSuggestion`.

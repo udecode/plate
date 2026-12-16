@@ -392,6 +392,7 @@ function DiscussionPopover({
   const pressingRef = React.useRef(false);
   const releasedPendingRef = React.useRef<typeof rawPending>(null);
   const commentsPanel = useCommentsPanelState(editor);
+  const suppressSuggestions = commentsPanel.open && commentsPanel.suggestions;
   const rawActiveCommentIds = useActiveCommentIds();
   const activeCommentIds = isPrimaryForRoot ? rawActiveCommentIds : NO_IDS;
   const suggestions = React.useContext(SuggestionsInstalledContext);
@@ -469,7 +470,9 @@ function DiscussionPopover({
   // thread opened alone, such as from a list, opens its change's card.
   const activeGroups = useEditorSelector(
     (current) => {
-      if (!isPrimaryForRoot || !suggestions) return NO_GROUPS;
+      if (!isPrimaryForRoot || !suggestions || suppressSuggestions) {
+        return NO_GROUPS;
+      }
 
       const { read } = current.plugin(AuthoredPlugin);
       const activeGroup = activeSuggestionId
@@ -515,7 +518,7 @@ function DiscussionPopover({
   );
   const targetGroups = useEditorSelector(
     (current) =>
-      suggestions && targetKey
+      suggestions && targetKey && !suppressSuggestions
         ? current
             .plugin(AuthoredPlugin)
             .read.groups({ anchored: true, at: targetKey })
@@ -678,16 +681,20 @@ function DiscussionPopover({
   const visibleActiveItems = React.useMemo(
     () =>
       commentsPanel.open
-        ? activeItems.filter((item) => item.kind !== 'comment')
+        ? suppressSuggestions
+          ? []
+          : activeItems.filter((item) => item.kind !== 'comment')
         : activeItems,
-    [activeItems, commentsPanel.open]
+    [activeItems, commentsPanel.open, suppressSuggestions]
   );
   const visibleTargetItems = React.useMemo(
     () =>
       commentsPanel.open
-        ? targetItems.filter((item) => item.kind !== 'comment')
+        ? suppressSuggestions
+          ? []
+          : targetItems.filter((item) => item.kind !== 'comment')
         : targetItems,
-    [commentsPanel.open, targetItems]
+    [commentsPanel.open, suppressSuggestions, targetItems]
   );
   const pendingId = effectivePending?.id ?? null;
   const {
@@ -1056,7 +1063,7 @@ function DiscussionPopover({
       setPlacedAnchor(null);
       if (effectivePending) comments.cancel();
       if (!commentsPanel.open && activeItems.length > 0) comments.setActive([]);
-      setActiveSuggestionId?.(null);
+      if (!suppressSuggestions) setActiveSuggestionId?.(null);
       return true;
     });
 
@@ -1069,6 +1076,7 @@ function DiscussionPopover({
     effectivePending,
     setActiveSuggestionId,
     store,
+    suppressSuggestions,
   ]);
 
   const editorDecidesOpen = !effectivePending && visibleActiveItems.length > 0;
@@ -1090,7 +1098,7 @@ function DiscussionPopover({
     if (!commentsPanel.open && activeItems.length > 0) {
       comments.setActive([]);
     }
-    setActiveSuggestionId?.(null);
+    if (!suppressSuggestions) setActiveSuggestionId?.(null);
   };
   const handleFocus = (event: React.FocusEvent<HTMLDivElement>) => {
     const onControl = event.target !== event.currentTarget;

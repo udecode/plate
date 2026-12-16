@@ -81,8 +81,12 @@ export const DISCUSSION_DOCUMENT_DEPENDENCIES = [
   'authored',
 ] as const;
 
-type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
-type CommentsPanelClaim = { composer: boolean };
+type CommentsPanelState = Readonly<{
+  composer: boolean;
+  open: boolean;
+  suggestions: boolean;
+}>;
+type CommentsPanelClaim = { composer: boolean; suggestions: boolean };
 type CommentsPanelRegistry = {
   claims: Set<CommentsPanelClaim>;
   listeners: Set<() => void>;
@@ -92,6 +96,7 @@ type CommentsPanelRegistry = {
 const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
   composer: false,
   open: false,
+  suggestions: false,
 });
 
 const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
@@ -125,17 +130,19 @@ const syncCommentsPanelSnapshot = (
 ) => {
   const open = registry.claims.size > 0;
   let composer = false;
+  let suggestions = false;
   for (const claim of registry.claims) {
-    if (claim.composer) {
-      composer = true;
-      break;
-    }
+    if (claim.composer) composer = true;
+    if (claim.suggestions) suggestions = true;
+    if (composer && suggestions) break;
   }
   const changed =
-    registry.snapshot.open !== open || registry.snapshot.composer !== composer;
+    registry.snapshot.open !== open ||
+    registry.snapshot.composer !== composer ||
+    registry.snapshot.suggestions !== suggestions;
   if (changed) {
     registry.snapshot = open
-      ? Object.freeze({ composer, open })
+      ? Object.freeze({ composer, open, suggestions })
       : EMPTY_COMMENTS_PANEL_STATE;
     for (const listener of [...registry.listeners]) {
       listener();
@@ -149,19 +156,21 @@ const syncCommentsPanelSnapshot = (
 /**
  * Registers an application Comments sidebar panel for the current editor's
  * runtime owner so `DiscussionKit` and `FloatingDiscussionKit` yield margin
- * cards, comment-only block triggers, and duplicate comment popovers strictly
- * for that editor.
+ * cards, panel-owned block triggers, and duplicate popovers strictly for that
+ * editor. Pass `suggestions: true` when the panel also renders authored
+ * suggestion cards.
  */
 export const useRegisterCommentsPanel = (
-  options?: Readonly<{ composer?: boolean }>
+  options?: Readonly<{ composer?: boolean; suggestions?: boolean }>
 ) => {
   const editor = useEditor();
   const owner = getCommentsPanelOwner(editor);
   const composer = Boolean(options?.composer);
+  const suggestions = Boolean(options?.suggestions);
   const claimRef = React.useRef<CommentsPanelClaim | null>(null);
 
   useIsomorphicLayoutEffect(() => {
-    const claim: CommentsPanelClaim = { composer };
+    const claim: CommentsPanelClaim = { composer, suggestions };
     claimRef.current = claim;
     const registry = getOrCreateCommentsPanelRegistry(owner);
     registry.claims.add(claim);
@@ -178,13 +187,19 @@ export const useRegisterCommentsPanel = (
 
   useIsomorphicLayoutEffect(() => {
     const claim = claimRef.current;
-    if (!claim || claim.composer === composer) return;
+    if (
+      !claim ||
+      (claim.composer === composer && claim.suggestions === suggestions)
+    ) {
+      return;
+    }
     claim.composer = composer;
+    claim.suggestions = suggestions;
     const registry = commentsPanelByOwner.get(owner);
     if (registry) {
       syncCommentsPanelSnapshot(owner, registry);
     }
-  }, [composer, owner]);
+  }, [composer, owner, suggestions]);
 };
 
 /** Whether an application Comments panel is registered for this editor's runtime owner. */

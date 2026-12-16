@@ -205,8 +205,10 @@ function DiscussionBlockTriggerButton({
 
   const isActive = block.active;
   const visibleComments = commentsPanel.open ? 0 : block.comments + threads;
+  const visibleCards =
+    commentsPanel.open && commentsPanel.suggestions ? 0 : cards;
   const badge = resolveDiscussionBlockBadge({
-    cards,
+    cards: visibleCards,
     diffCommentsOnly,
     isActive,
     visibleComments,
