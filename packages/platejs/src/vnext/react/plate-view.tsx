@@ -17,6 +17,7 @@ import {
   isElementNode,
   type NodeKey,
   sanitizeHtmlFragment,
+  subscribeEditorViewState,
 } from '../core';
 import {
   type DOMSpec,
@@ -504,6 +505,7 @@ export function PlateView({
   const maxActivePortalsRef = useRef(maxActivePortals);
 
   const [kitVersion, setKitVersion] = useState(0);
+  const [viewStateVersion, setViewStateVersion] = useState(0);
   const [portalState, setPortalState] = useState<{
     readonly activatedLru: ReadonlyMap<NodeKey, HTMLElement>;
     readonly editor: Editor;
@@ -550,8 +552,20 @@ export function PlateView({
     };
   });
 
+  useLayoutEffect(
+    () =>
+      subscribeEditorViewState(editor, () => {
+        setViewStateVersion((v) => v + 1);
+      }),
+    [editor]
+  );
+
   // Frozen SSR/initial editable HTML per (editor, root, virtualize) identity
-  const initialReadOnly = Boolean(readOnly ?? editor.read.readOnly());
+  const effectiveReadOnly = Boolean(
+    viewStateVersion >= 0
+      ? (readOnly ?? editor.read.readOnly())
+      : (readOnly ?? editor.read.readOnly())
+  );
   const [frozenMarkup, setFrozenMarkup] = useState<{
     readonly editor: Editor;
     readonly markup: { readonly __html: string };
@@ -565,7 +579,7 @@ export function PlateView({
       virtualize,
       domSpec,
       widgetMap,
-      initialReadOnly
+      effectiveReadOnly
     ),
     root,
     virtualize,
@@ -584,7 +598,7 @@ export function PlateView({
         virtualize,
         domSpec,
         widgetMap,
-        initialReadOnly
+        effectiveReadOnly
       ),
       root,
       virtualize,
@@ -946,7 +960,7 @@ export function PlateView({
     });
     const editableEl = internalEditableRef.current;
     if (editableEl) {
-      const ceVal = readOnly ? 'false' : 'true';
+      const ceVal = effectiveReadOnly ? 'false' : 'true';
       for (const node of editableEl.querySelectorAll(
         '[data-widget-content="true"]'
       )) {
@@ -960,6 +974,7 @@ export function PlateView({
     className,
     decorations,
     editor,
+    effectiveReadOnly,
     onSemanticClick,
     placeholder,
     readOnly,
@@ -989,7 +1004,7 @@ export function PlateView({
         editor,
         hole,
         key: String(key),
-        readOnly: Boolean(readOnly),
+        readOnly: effectiveReadOnly,
         WidgetComponent: cfg.component,
       })
     );
@@ -1062,7 +1077,7 @@ export function PlateView({
       ...attributes,
       'aria-multiline': 'true',
       className,
-      contentEditable: readOnly ? 'false' : 'true',
+      contentEditable: effectiveReadOnly ? 'false' : 'true',
       // oxlint-disable-next-line react/no-danger -- [P0 behavior-boundary] Renders sanitized editable initial HTML from platejs/core for zero-blank-frame SSR adoption; React never reconciles inner contenteditable fibers.
       dangerouslySetInnerHTML: frozenMarkup.markup,
       'data-editor-root': root ?? 'main',

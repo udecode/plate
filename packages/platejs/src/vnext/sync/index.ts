@@ -90,6 +90,13 @@ export interface SyncControllerApi {
     envelope: WireEnvelopeV4,
     cipher?: E2EECipher
   ) => Commit | null;
+  readonly rejectPendingEnvelope: (
+    actorId: string,
+    clientSeq: number
+  ) => Readonly<{
+    readonly rejected: boolean;
+    readonly steps: readonly Step[];
+  }>;
   readonly selectiveUndoForActor: (actorId: string) => boolean;
 }
 
@@ -203,6 +210,7 @@ export function createSyncCapability(
 
       let stagedOutbound: WireEnvelopeV4 | null = null;
       let stagedIsSelectiveUndo = false;
+      let isReconciling = false;
 
       // Private unforgeable remote apply gate owned strictly by this session's SyncPlugin.
       let activeRemoteApply: {
@@ -286,6 +294,42 @@ export function createSyncCapability(
           ) {
             throw new Error(`Conflicting envelope buffered at revision ${rev}`);
           }
+          const prevEnv = existing.envelope;
+          const nextEnv = entry.envelope;
+          const useNextPayload = isEncryptedEnvelope(nextEnv)
+            ? !isEncryptedEnvelope(prevEnv) ||
+              nextEnv.baseRevision >= prevEnv.baseRevision
+            : Array.isArray(nextEnv.steps) &&
+              nextEnv.steps.length > 0 &&
+              (prevEnv.steps.length === 0 ||
+                nextEnv.baseRevision >= prevEnv.baseRevision);
+          const mergedEnvelope: WireEnvelopeV4 = {
+            ...prevEnv,
+            ...(useNextPayload
+              ? isEncryptedEnvelope(nextEnv)
+                ? {
+                    baseRevision: nextEnv.baseRevision,
+                    encryptedPayload: nextEnv.encryptedPayload,
+                    steps: [],
+                  }
+                : {
+                    baseRevision: nextEnv.baseRevision,
+                    steps: cloneValue(nextEnv.steps),
+                  }
+              : {}),
+            ...(nextEnv.entryMeta !== undefined
+              ? { entryMeta: cloneValue(nextEnv.entryMeta) }
+              : {}),
+            ...(nextEnv.revision !== undefined
+              ? { revision: nextEnv.revision }
+              : {}),
+          };
+          state.bufferedEnvelopes.set(rev, {
+            decodedSteps: entry.decodedSteps ?? existing.decodedSteps,
+            envelope: mergedEnvelope,
+            kind:
+              mergedEnvelope.actorId === state.actorId ? 'ack' : existing.kind,
+          });
           return;
         }
         if (state.bufferedEnvelopes.size >= maxBuffered) {
@@ -310,6 +354,8 @@ export function createSyncCapability(
         if (idx === -1 && !state.seenKeys.has(key)) {
           throw new Error(`Ack for unknown local envelope "${key}"`);
         }
+        const currentPending =
+          idx !== -1 ? state.pendingOutbound[idx] : undefined;
 
         const nextRevision =
           typeof envelope.revision === 'number' &&
@@ -355,8 +401,20 @@ export function createSyncCapability(
         state.pendingOutbound.push(...nextPending);
         state.revision = nextRevision;
 
-        if (selectiveUndoKeys.has(key) || undoneKeys.has(key)) {
-          return;
+        let removedRedactedPlaceholder = false;
+        if (envelope.revision !== undefined) {
+          for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
+            const item = state.committedLog[i];
+            if (
+              item.actorId === 'redacted' &&
+              item.clientSeq === 0 &&
+              item.revision === envelope.revision &&
+              item.steps.length === 0
+            ) {
+              state.committedLog.splice(i, 1);
+              removedRedactedPlaceholder = true;
+            }
+          }
         }
 
         const existingIdx = state.committedLog.findIndex(
@@ -365,21 +423,64 @@ export function createSyncCapability(
         );
         if (existingIdx !== -1) {
           const prev = state.committedLog[existingIdx];
+          let payloadPatch: Partial<WireEnvelopeV4> = {};
+          if (isEncryptedEnvelope(prev)) {
+            if (
+              isEncryptedEnvelope(envelope) &&
+              (currentPending === undefined ||
+                removedRedactedPlaceholder ||
+                envelope.baseRevision >= currentPending.baseRevision)
+            ) {
+              payloadPatch = {
+                baseRevision: envelope.baseRevision,
+                encryptedPayload: envelope.encryptedPayload,
+                steps: [],
+              };
+            } else if (currentPending && isEncryptedEnvelope(currentPending)) {
+              payloadPatch = {
+                baseRevision: removedRedactedPlaceholder
+                  ? envelope.baseRevision
+                  : currentPending.baseRevision,
+                encryptedPayload: currentPending.encryptedPayload,
+                steps: [],
+              };
+            }
+          } else if (
+            !isEncryptedEnvelope(envelope) &&
+            Array.isArray(envelope.steps) &&
+            envelope.steps.length > 0 &&
+            (currentPending === undefined ||
+              removedRedactedPlaceholder ||
+              envelope.baseRevision >= currentPending.baseRevision)
+          ) {
+            payloadPatch = {
+              baseRevision: envelope.baseRevision,
+              steps: cloneValue(envelope.steps),
+            };
+          } else if (
+            currentPending &&
+            !isEncryptedEnvelope(currentPending) &&
+            currentPending.steps.length > 0
+          ) {
+            payloadPatch = {
+              baseRevision: removedRedactedPlaceholder
+                ? envelope.baseRevision
+                : currentPending.baseRevision,
+              steps: cloneValue(currentPending.steps),
+            };
+          }
+
           state.committedLog[existingIdx] = {
             ...prev,
+            ...payloadPatch,
             ...(envelope.entryMeta !== undefined
               ? { entryMeta: cloneValue(envelope.entryMeta) }
               : {}),
             ...(envelope.revision !== undefined
               ? { revision: envelope.revision }
               : {}),
-            ...(!isEncryptedEnvelope(prev) &&
-            !isEncryptedEnvelope(envelope) &&
-            Array.isArray(envelope.steps)
-              ? { steps: cloneValue(envelope.steps) }
-              : {}),
           };
-        } else {
+        } else if (!selectiveUndoKeys.has(key) && !undoneKeys.has(key)) {
           recordCommittedLogEntry(envelope);
         }
       };
@@ -482,7 +583,14 @@ export function createSyncCapability(
               );
               if (!rebased) continue;
               if (insertIdx === state.committedLog.length) insertIdx = i;
-              if (
+              if (isEncryptedEnvelope(entry) && isEncryptedEnvelope(rebased)) {
+                state.committedLog[i] = {
+                  ...entry,
+                  baseRevision: rebased.baseRevision,
+                  encryptedPayload: rebased.encryptedPayload,
+                  steps: [],
+                };
+              } else if (
                 !isEncryptedEnvelope(entry) &&
                 !isEncryptedEnvelope(rebased)
               ) {
@@ -641,6 +749,125 @@ export function createSyncCapability(
         getRevision: () => state.revision,
         receiveRemote: (envelope, cipher) =>
           api.applyRemoteEnvelope(envelope, cipher),
+        rejectPendingEnvelope: (targetActorId, targetClientSeq) => {
+          const idx = state.pendingOutbound.findIndex(
+            (item) =>
+              item.actorId === targetActorId &&
+              item.clientSeq === targetClientSeq
+          );
+          if (idx === -1) {
+            return { rejected: false, steps: [] };
+          }
+          const currentPending = state.pendingOutbound[idx];
+          let refusedSteps: readonly Step[] = [];
+          try {
+            refusedSteps = isEncryptedEnvelope(currentPending)
+              ? unpackWireV4(currentPending, options.cipher)
+              : Array.isArray(currentPending.steps)
+                ? currentPending.steps
+                : [];
+          } catch {
+            refusedSteps = [];
+          }
+
+          const subsequent = state.pendingOutbound.slice(idx + 1);
+          let curUndo: Step[] =
+            refusedSteps.length > 0 ? invertSteps(refusedSteps) : [];
+          const transformedSubsequent: WireEnvelopeV4[] = [];
+
+          for (const later of subsequent) {
+            if (curUndo.length === 0) {
+              transformedSubsequent.push(later);
+              continue;
+            }
+            try {
+              const laterEncrypted = isEncryptedEnvelope(later);
+              const laterSteps = laterEncrypted
+                ? unpackWireV4(later, options.cipher)
+                : later.steps;
+              const { aPrime, bPrime } = transformStepLists(
+                laterSteps,
+                curUndo,
+                false
+              );
+              curUndo = bPrime;
+              transformedSubsequent.push(
+                packWireV4({
+                  actorId: later.actorId,
+                  baseRevision: later.baseRevision,
+                  cipher: laterEncrypted ? options.cipher : undefined,
+                  clientSeq: later.clientSeq,
+                  steps: aPrime,
+                  timestamp: later.timestamp,
+                })
+              );
+            } catch {
+              transformedSubsequent.push(later);
+            }
+          }
+
+          const key = envelopeKey(targetActorId, targetClientSeq);
+          state.pendingOutbound.splice(
+            idx,
+            state.pendingOutbound.length - idx,
+            ...transformedSubsequent
+          );
+          undoneKeys.delete(key);
+          selectiveUndoKeys.delete(key);
+          state.seenKeys.delete(key);
+
+          const committedIdx = state.committedLog.findIndex(
+            (item) =>
+              item.actorId === targetActorId &&
+              item.clientSeq === targetClientSeq
+          );
+          if (committedIdx !== -1) {
+            state.committedLog.splice(committedIdx, 1);
+          }
+          const transformedByKey = new Map<string, WireEnvelopeV4>();
+          for (const item of transformedSubsequent) {
+            transformedByKey.set(
+              envelopeKey(item.actorId, item.clientSeq),
+              item
+            );
+          }
+          for (let i = 0; i < state.committedLog.length; i += 1) {
+            const entry = state.committedLog[i];
+            const updated = transformedByKey.get(
+              envelopeKey(entry.actorId, entry.clientSeq)
+            );
+            if (!updated) continue;
+            state.committedLog[i] = isEncryptedEnvelope(updated)
+              ? {
+                  ...entry,
+                  baseRevision: updated.baseRevision,
+                  encryptedPayload: updated.encryptedPayload,
+                  steps: [],
+                }
+              : {
+                  ...entry,
+                  baseRevision: updated.baseRevision,
+                  steps: cloneValue(updated.steps),
+                };
+          }
+
+          const effectiveUndo = stripNoOpSteps(curUndo);
+          if (effectiveUndo.length > 0) {
+            isReconciling = true;
+            try {
+              host.applySteps(effectiveUndo, {
+                merge: false,
+                origin: 'sync:reconcile',
+                save: false,
+              });
+            } catch {
+              // Local state may have advanced past refused steps; caller kept item preserves user intent.
+            } finally {
+              isReconciling = false;
+            }
+          }
+          return { rejected: true, steps: cloneValue(refusedSteps) };
+        },
         selectiveUndoForActor: (targetActorId) => {
           for (let i = state.committedLog.length - 1; i >= 0; i -= 1) {
             const entry = state.committedLog[i];
@@ -693,7 +920,9 @@ export function createSyncCapability(
         beforeCommit: (draft) => {
           const isTrustedRemote =
             draft.meta.origin === 'sync:remote' && activeRemoteApply !== null;
-          if (state.readOnly && !isTrustedRemote) {
+          const isTrustedReconcile =
+            draft.meta.origin === 'sync:reconcile' && isReconciling;
+          if (state.readOnly && !isTrustedRemote && !isTrustedReconcile) {
             return { allow: false, reason: 'sync-read-only' };
           }
           return { allow: true };
@@ -792,6 +1021,11 @@ export const SyncPlugin = definePlugin({
       getRevision: (): number => getCtrl()?.getRevision() ?? 0,
       receiveRemote: (envelope: WireEnvelopeV4, cipher?: E2EECipher) =>
         getCtrl()?.receiveRemote(envelope, cipher) ?? null,
+      rejectPendingEnvelope: (actorId: string, clientSeq: number) =>
+        getCtrl()?.rejectPendingEnvelope(actorId, clientSeq) ?? {
+          rejected: false,
+          steps: [],
+        },
       selectiveUndoForActor: (actorId: string): boolean =>
         getCtrl()?.selectiveUndoForActor(actorId) ?? false,
     };

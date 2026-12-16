@@ -1,9 +1,9 @@
 import type { DocumentValue } from '../../core';
 import {
   parseSyncUpgradeProtocol,
-  type ServerAdmissionResult,
   type SyncAccess,
   type SyncAdmitCallOptions,
+  type SyncAdmitResult,
   type SyncGrant,
   type SyncServer,
   type SyncServerCallOptions,
@@ -625,6 +625,9 @@ export class SyncRoomHost<
       this.#closeSocket(socket, 4003, 'Unauthorized socket.');
       return;
     }
+    if (!this.#peerIdBySocket.has(socket)) {
+      this.#attachSocket(socket, auth);
+    }
 
     let parsed: unknown;
     try {
@@ -657,6 +660,9 @@ export class SyncRoomHost<
       const callOpts: SyncServerCallOptions = {
         ...(boundActorId !== undefined ? { actorId: boundActorId } : {}),
         ...(auth.grant !== undefined ? { grant: auth.grant } : {}),
+        ...(typeof this.server.connect === 'function'
+          ? { peerId: auth.peerId }
+          : {}),
         room,
       };
       const res = await this.server.admit(
@@ -692,7 +698,7 @@ export interface SyncRoomHandle {
   readonly admit: (
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
-  ) => Promise<ServerAdmissionResult>;
+  ) => Promise<SyncAdmitResult>;
   readonly getSnapshot: (
     options?: SyncAdmitCallOptions
   ) => Promise<{ readonly revision: number; readonly value: DocumentValue }>;

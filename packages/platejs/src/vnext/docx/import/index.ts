@@ -740,23 +740,58 @@ function sniffSafeRasterImageMimeType(bytes: Uint8Array): string | null {
   ) {
     return 'image/webp';
   }
-  // AVIF: ....ftyp(avif|avis)
+  // AVIF: ....ftyp with major_brand (avif|avis) or mif1/msf1 + compatible_brand (avif|avis)
   if (
     n >= 12 &&
     bytes[4] === 0x66 &&
     bytes[5] === 0x74 &&
     bytes[6] === 0x79 &&
-    bytes[7] === 0x70 &&
-    bytes[8] === 0x61 &&
-    bytes[9] === 0x76 &&
-    bytes[10] === 0x69 &&
-    (bytes[11] === 0x66 || bytes[11] === 0x73)
+    bytes[7] === 0x70
   ) {
-    return 'image/avif';
+    const isAvifBrand = (off: number) =>
+      bytes[off] === 0x61 &&
+      bytes[off + 1] === 0x76 &&
+      bytes[off + 2] === 0x69 &&
+      (bytes[off + 3] === 0x66 || bytes[off + 3] === 0x73);
+    if (isAvifBrand(8)) {
+      return 'image/avif';
+    }
+    const isMifMajor =
+      bytes[8] === 0x6d &&
+      (bytes[9] === 0x69 || bytes[9] === 0x73) &&
+      bytes[10] === 0x66 &&
+      bytes[11] === 0x31;
+    if (isMifMajor && n >= 20) {
+      const rawBoxSize =
+        ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>>
+        0;
+      const boxEnd =
+        rawBoxSize === 0
+          ? Math.min(n, 512)
+          : rawBoxSize >= 20 && rawBoxSize <= n
+            ? Math.min(rawBoxSize, 512)
+            : 0;
+      for (let off = 16; off + 4 <= boxEnd; off += 4) {
+        if (isAvifBrand(off)) return 'image/avif';
+      }
+    }
   }
-  // BMP: BM + 14-byte header minimum
-  if (n >= 14 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
-    return 'image/bmp';
+  // BMP: BM + 14-byte BITMAPFILEHEADER + valid DIB header size (12|40|52|56|108|124)
+  if (n >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    const dibSize =
+      (bytes[14] | (bytes[15] << 8) | (bytes[16] << 16) | (bytes[17] << 24)) >>>
+      0;
+    if (
+      (dibSize === 12 ||
+        dibSize === 40 ||
+        dibSize === 52 ||
+        dibSize === 56 ||
+        dibSize === 108 ||
+        dibSize === 124) &&
+      n >= 14 + dibSize
+    ) {
+      return 'image/bmp';
+    }
   }
   // ICO: 00 00 01 00 + non-zero image count
   if (
@@ -1284,9 +1319,12 @@ export async function importDocx<const TRetainSource extends boolean = false>(
         }
       } else if (IMAGE_REL_TYPES.has(rel.type)) {
         if (rel.targetMode?.toLowerCase() === 'external') {
-          const safe = allowRemoteImages
-            ? sanitizeDocxImageUrl(rel.target, { allowExternal: true })
-            : null;
+          const candidate =
+            allowRemoteImages && /^https?:\/\//i.test(rel.target.trim())
+              ? sanitizeDocxImageUrl(rel.target, { allowExternal: true })
+              : null;
+          const safe =
+            candidate && /^https?:\/\//i.test(candidate) ? candidate : null;
           if (safe) {
             pendingImages.set(rel.id, { kind: 'external', url: safe });
             placeholderImages.set(rel.id, `${IMAGE_SENTINEL_PREFIX}${rel.id}`);

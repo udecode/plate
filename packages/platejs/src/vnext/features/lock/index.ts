@@ -7,6 +7,8 @@ import {
   type DocumentValue,
   type Editor,
   getNodeAtDoc,
+  getProjectedNodeOrigin,
+  getRawDocumentValue,
   HOOK_BEFORE_COMMIT,
   HOOK_ON_COMMIT,
   HOOK_PREPARE_COMMIT,
@@ -192,13 +194,19 @@ export function createLockCapability(options?: {
             }
           }
           if (opts?.includeDescendants) {
-            const node = getNodeAtDoc(doc, path, docRoot);
-            if (
-              node &&
-              isElementNode(node) &&
-              treeHasLockedDescendant(node.children)
-            ) {
-              return true;
+            if (path.length === 0) {
+              if (treeHasLockedDescendant(getRootNodes(doc, docRoot))) {
+                return true;
+              }
+            } else {
+              const node = getNodeAtDoc(doc, path, docRoot);
+              if (
+                node &&
+                isElementNode(node) &&
+                treeHasLockedDescendant(node.children)
+              ) {
+                return true;
+              }
             }
           }
           return false;
@@ -939,6 +947,49 @@ function resolveTargetPaths(
   return [];
 }
 
+function mapProjectedPathToRaw(
+  editor: Editor,
+  path: Path,
+  root?: string
+): Path | null {
+  if (path.length === 0) return path;
+  const rawDoc = getRawDocumentValue(editor);
+  const readDoc = editor.read.value();
+  if (rawDoc === readDoc) return path;
+  const readNodes = getRootNodes(readDoc, root);
+  const rawNodes = getRootNodes(rawDoc, root);
+  if (readNodes === rawNodes) return path;
+  const projBlock = readNodes[path[0]];
+  if (!projBlock) return null;
+  let cur: unknown = projBlock;
+  const seen = new WeakSet<object>();
+  while (cur && typeof cur === 'object' && !seen.has(cur)) {
+    seen.add(cur);
+    const idx = rawNodes.indexOf(cur as Descendant);
+    if (idx !== -1) return [idx, ...path.slice(1)];
+    const origin = getProjectedNodeOrigin(cur);
+    if (!origin || origin === cur) break;
+    cur = origin;
+  }
+  if (
+    isElementNode(projBlock) &&
+    typeof projBlock.id === 'string' &&
+    projBlock.id.length > 0
+  ) {
+    let hit = -1;
+    let count = 0;
+    for (let i = 0; i < rawNodes.length; i += 1) {
+      const n = rawNodes[i];
+      if (isElementNode(n) && n.id === projBlock.id) {
+        hit = i;
+        count += 1;
+      }
+    }
+    if (count === 1 && hit >= 0) return [hit, ...path.slice(1)];
+  }
+  return null;
+}
+
 function checkLockHelpers(editor: Editor, lockState?: LockState) {
   const isStateRootLocked = (root?: string): boolean => {
     if (!lockState) return false;
@@ -949,7 +1000,7 @@ function checkLockHelpers(editor: Editor, lockState?: LockState) {
   };
 
   const isPathOwnLocked = (path: Path, root?: string): boolean => {
-    const doc = editor.read.value();
+    const doc = getRawDocumentValue(editor);
     const node = getNodeAtDoc(doc, path, toDocRoot(root));
     if (isNodeLockedProp(node)) return true;
     if (lockState) {
@@ -966,8 +1017,12 @@ function checkLockHelpers(editor: Editor, lockState?: LockState) {
   };
 
   const isPathEffectivelyLocked = (path: Path, root?: string): boolean => {
+    const lockPort = editor.getPort(LockPolicyPort);
+    if (lockPort) {
+      return lockPort.isPathLocked(path, root);
+    }
     if (isStateRootLocked(root)) return true;
-    const doc = editor.read.value();
+    const doc = getRawDocumentValue(editor);
     if (hasPersistedLockAtOrAbove(doc, path, root)) return true;
     if (lockState) {
       for (const entry of lockState.lockedEntries) {
@@ -981,11 +1036,24 @@ function checkLockHelpers(editor: Editor, lockState?: LockState) {
   };
 
   const isPathLocked = (path: Path, root?: string): boolean => {
+    const lockPort = editor.getPort(LockPolicyPort);
+    if (lockPort) {
+      return lockPort.isPathLocked(path, root, { includeDescendants: true });
+    }
     if (isPathEffectivelyLocked(path, root)) return true;
-    const doc = editor.read.value();
-    const node = getNodeAtDoc(doc, path, toDocRoot(root));
-    if (node && isElementNode(node) && treeHasLockedDescendant(node.children)) {
-      return true;
+    const doc = getRawDocumentValue(editor);
+    const docRoot = toDocRoot(root);
+    if (path.length === 0) {
+      if (treeHasLockedDescendant(getRootNodes(doc, docRoot))) return true;
+    } else {
+      const node = getNodeAtDoc(doc, path, docRoot);
+      if (
+        node &&
+        isElementNode(node) &&
+        treeHasLockedDescendant(node.children)
+      ) {
+        return true;
+      }
     }
     if (
       lockState &&
@@ -998,31 +1066,53 @@ function checkLockHelpers(editor: Editor, lockState?: LockState) {
     return false;
   };
 
+  const resolveRawPaths = (
+    at: LockLocation | readonly NodeKey[] | undefined,
+    root: string
+  ): readonly Path[] => {
+    const projected = resolveTargetPaths(editor, at, root);
+    const isDirectPath =
+      Array.isArray(at) && at.length > 0 && typeof at[0] === 'number';
+    const out: Path[] = [];
+    for (const p of projected) {
+      const mapped = mapProjectedPathToRaw(editor, p, root);
+      if (mapped !== null) {
+        out.push(mapped);
+      } else if (isDirectPath) {
+        out.push(p);
+      }
+    }
+    return out;
+  };
+
   const isRangeLocked = (range: Range, root?: string): boolean => {
     const resolvedRoot = resolveTargetRoot(editor, range, root);
     if (isStateRootLocked(resolvedRoot)) return true;
     const doc = editor.read.value();
     const paths = expandRangePaths(doc, range, resolvedRoot);
-    return paths.some((p) => isPathLocked(p, resolvedRoot));
+    return paths.some((p) => {
+      const mapped = mapProjectedPathToRaw(editor, p, resolvedRoot);
+      return mapped !== null ? isPathLocked(mapped, resolvedRoot) : true;
+    });
   };
 
   const isLocked = (at?: LockLocation): boolean => {
     const root = resolveTargetRoot(editor, at);
     if (isStateRootLocked(root)) return true;
-    const paths = resolveTargetPaths(editor, at, root);
+    const paths = resolveRawPaths(at, root);
     return paths.some((p) => isPathEffectivelyLocked(p, root));
   };
 
   const isOwnLocked = (at?: LockLocation): boolean => {
     const root = resolveTargetRoot(editor, at);
-    const paths = resolveTargetPaths(editor, at, root);
+    const paths = resolveRawPaths(at, root);
     return paths.length > 0 && paths.every((p) => isPathOwnLocked(p, root));
   };
 
   const containsLocked = (at?: LockLocation | readonly NodeKey[]): boolean => {
     const root = resolveTargetRoot(editor, at);
     if (isStateRootLocked(root)) return true;
-    const paths = resolveTargetPaths(editor, at, root);
+    const paths = resolveRawPaths(at, root);
     return paths.some((p) => isPathLocked(p, root));
   };
 

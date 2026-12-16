@@ -63,11 +63,9 @@ export function mountEditor(
     }
   };
 
-  const prevEditorReadOnly = getEditorReadOnlyState(editor);
-  let isReadOnlyState =
-    options.readOnly !== undefined
-      ? Boolean(options.readOnly)
-      : Boolean(prevEditorReadOnly ?? editor.read.readOnly());
+  let mountReadOnly: boolean | undefined =
+    options.readOnly !== undefined ? Boolean(options.readOnly) : undefined;
+  let isReadOnlyState = Boolean(mountReadOnly || editor.read.readOnly());
 
   editable.setAttribute('contenteditable', isReadOnlyState ? 'false' : 'true');
   editable.setAttribute('role', 'textbox');
@@ -118,7 +116,7 @@ export function mountEditor(
 
   const slotView = options.virtualize
     ? createToroidalSlotView(editable, domSpec, options.widgetHooks, {
-        isReadOnly: () => isReadOnlyState,
+        isReadOnly: () => mountReadOnly === true,
         kit: () => editor.kit,
         schema: editor.kit.schema,
         viewportHeightPx: options.viewportHeightPx,
@@ -346,7 +344,7 @@ export function mountEditor(
     isFocused: () =>
       doc.activeElement === editable ||
       Boolean(doc.activeElement && editable.contains(doc.activeElement)),
-    isReadOnly: () => isReadOnlyState,
+    isReadOnly: () => mountReadOnly === true,
     resolveDOMNode: findDOMNodeForTarget,
     resolveDOMPoint: resolvePointToDOM,
     resolveDOMRange: resolveRangeToDOM,
@@ -401,37 +399,26 @@ export function mountEditor(
     toNode: (domNode) => domHostPort.resolveNode(domNode),
     toPath: findPathForDOMNode,
   };
-  const session = editor.getSession();
-  if (isDocumentSession(session)) {
-    session.replacePort(DOMHostPort, domHostPort);
+  let boundSession = editor.getSession();
+  if (isDocumentSession(boundSession)) {
+    boundSession.replacePort(DOMHostPort, domHostPort);
   }
   const onFocus = () => setEditorViewState(editor, { focused: true });
   const onBlur = () => setEditorViewState(editor, { focused: false });
   editable.addEventListener('focus', onFocus);
   editable.addEventListener('blur', onBlur);
-  let didSetViewReadOnly = false;
-  let syncingViewReadOnly = false;
-  if (
-    options.readOnly !== undefined &&
-    Boolean(options.readOnly) !== Boolean(prevEditorReadOnly)
-  ) {
-    didSetViewReadOnly = true;
-    syncingViewReadOnly = true;
-    try {
-      setEditorViewState(editor, { readOnly: isReadOnlyState });
-    } finally {
-      syncingViewReadOnly = false;
-    }
-  }
 
-  const unsubViewState = subscribeEditorViewState(editor, () => {
-    if (destroyed || syncingViewReadOnly) return;
-    const nextRo = getEditorReadOnlyState(editor);
-    if (nextRo === undefined || nextRo === isReadOnlyState) return;
+  const syncReadOnlyDom = (nextRo: boolean) => {
+    if (nextRo === isReadOnlyState) return;
     isReadOnlyState = nextRo;
     editable.setAttribute('contenteditable', nextRo ? 'false' : 'true');
     syncWidgetContentReadOnly(nextRo);
     inputController.updateReadOnly(nextRo);
+  };
+
+  const unsubViewState = subscribeEditorViewState(editor, () => {
+    if (destroyed) return;
+    syncReadOnlyDom(Boolean(mountReadOnly || getEditorReadOnlyState(editor)));
   });
 
   const unsubViewport = slotView.onViewportChange?.(() => {
@@ -442,6 +429,14 @@ export function mountEditor(
 
   const unsubCommit = editor.subscribe((commit) => {
     if (commit.sessionSwapped) {
+      if (isDocumentSession(boundSession)) {
+        boundSession.unregisterPort(DOMHostPort, domHostPort);
+      }
+      const nextSession = editor.getSession();
+      boundSession = nextSession;
+      if (isDocumentSession(nextSession)) {
+        nextSession.replacePort(DOMHostPort, domHostPort);
+      }
       inputController.onSessionSwapped();
     }
     // Invalidate any armed native insert on concurrent remote/programmatic commits
@@ -491,14 +486,8 @@ export function mountEditor(
       destroyed = true;
       editable.removeEventListener('focus', onFocus);
       editable.removeEventListener('blur', onBlur);
-      const isCurrentMount =
-        !isDocumentSession(session) ||
-        session.getPort(DOMHostPort) === domHostPort;
-      if (isDocumentSession(session)) {
-        session.unregisterPort(DOMHostPort, domHostPort);
-      }
-      if (didSetViewReadOnly && isCurrentMount) {
-        setEditorViewState(editor, { readOnly: prevEditorReadOnly });
+      if (isDocumentSession(boundSession)) {
+        boundSession.unregisterPort(DOMHostPort, domHostPort);
       }
       inputController.destroy();
       unsubViewState();
@@ -551,19 +540,11 @@ export function mountEditor(
     syncWidgets,
     updateOptions: (patch) => {
       if (destroyed) return;
-      if ('readOnly' in patch) {
-        const ro = Boolean(patch.readOnly);
-        isReadOnlyState = ro;
-        editable.setAttribute('contenteditable', ro ? 'false' : 'true');
-        syncWidgetContentReadOnly(ro);
-        inputController.updateReadOnly(ro);
-        didSetViewReadOnly = true;
-        syncingViewReadOnly = true;
-        try {
-          setEditorViewState(editor, { readOnly: ro });
-        } finally {
-          syncingViewReadOnly = false;
-        }
+      if (patch.readOnly !== undefined) {
+        mountReadOnly = Boolean(patch.readOnly);
+        syncReadOnlyDom(
+          Boolean(mountReadOnly || getEditorReadOnlyState(editor))
+        );
       }
       if ('className' in patch && !adopt) {
         editable.className = patch.className ?? '';

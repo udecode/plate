@@ -796,7 +796,11 @@ export const platejsEntrypointDag = {
       )
     ),
     'vnext/migrations': headless(
-      privateDirectory('vnext/migrations', ['vnext/core'], [])
+      privateDirectory(
+        'vnext/migrations',
+        ['vnext/core', 'vnext/interchange'],
+        []
+      )
     ),
     'vnext/outline': headless(
       privateDirectory('vnext/outline', ['vnext/core'], [])

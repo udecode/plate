@@ -1,12 +1,21 @@
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&',
   apos: "'",
+  ast: '*',
+  bsol: '\\',
   colon: ':',
+  commat: '@',
+  excl: '!',
   gt: '>',
+  lcub: '{',
+  lpar: '(',
   lt: '<',
   nbsp: ' ',
   newline: '\n',
   quot: '"',
+  rcub: '}',
+  rpar: ')',
+  semi: ';',
   sol: '/',
   tab: '\t',
 };
@@ -22,15 +31,17 @@ const decodeNumericEntity = (raw: string, radix: number): string => {
 export function decodeHtmlEntities(raw: string): string {
   if (!raw.includes('&')) return raw;
   return raw.replace(
-    /&(?:#[xX]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([a-zA-Z][a-zA-Z0-9]{1,15});)/g,
+    /&(?:#[xX]0*([0-9a-fA-F]{1,6});?|#0*([0-9]{1,7});?|([a-zA-Z][a-zA-Z0-9]{1,15});|(amp)(?![a-zA-Z0-9=]))/gi,
     (
       full,
       hex: string | undefined,
       dec: string | undefined,
-      named: string | undefined
+      named: string | undefined,
+      legacyAmp: string | undefined
     ) => {
       if (hex !== undefined) return decodeNumericEntity(hex, 16);
       if (dec !== undefined) return decodeNumericEntity(dec, 10);
+      if (legacyAmp !== undefined) return '&';
       if (named !== undefined) {
         const lower = named.toLowerCase();
         if (Object.hasOwn(NAMED_ENTITIES, lower)) return NAMED_ENTITIES[lower];
@@ -80,17 +91,24 @@ function isWsChar(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 12 || code === 13;
 }
 
-function isTagNameChar(code: number): boolean {
-  return (
-    (code >= 97 && code <= 122) ||
-    (code >= 65 && code <= 90) ||
-    (code >= 48 && code <= 57) ||
-    code === 45
-  );
+function isAsciiAlpha(code: number): boolean {
+  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
+}
+
+function scanTagNameEnd(html: string, start: number): number {
+  const n = html.length;
+  let pos = start;
+  while (pos < n) {
+    const c = html.charCodeAt(pos);
+    if (isWsChar(c) || c === 47 || c === 62) break;
+    pos += 1;
+  }
+  return pos;
 }
 
 const NESTABLE_SKIP_TAGS: ReadonlySet<string> = new Set([
   'math',
+  'object',
   'svg',
   'template',
 ]);
@@ -101,8 +119,12 @@ const TAG_STATE_AFTER_ATTR_NAME = 2;
 const TAG_STATE_BEFORE_ATTR_VALUE = 3;
 const TAG_STATE_UNQUOTED_VALUE = 4;
 const TAG_STATE_QUOTED_VALUE = 5;
+const TAG_STATE_SELF_CLOSING_START = 6;
 
-function scanTagEnd(html: string, start: number): number {
+function scanTagEnd(
+  html: string,
+  start: number
+): { readonly gt: number; readonly isSelfClose: boolean } {
   const n = html.length;
   let pos = start;
   let state = TAG_STATE_BEFORE_ATTR;
@@ -115,10 +137,19 @@ function scanTagEnd(html: string, start: number): number {
         state = TAG_STATE_BEFORE_ATTR;
         quote = 0;
       }
+    } else if (state === TAG_STATE_SELF_CLOSING_START) {
+      if (c === 62) {
+        return { gt: pos, isSelfClose: true };
+      }
+      if (c !== 47) {
+        state = isWsChar(c) ? TAG_STATE_BEFORE_ATTR : TAG_STATE_ATTR_NAME;
+      }
     } else if (c === 62) {
-      return pos;
+      return { gt: pos, isSelfClose: false };
     } else if (state === TAG_STATE_BEFORE_ATTR) {
-      if (!isWsChar(c) && c !== 47) {
+      if (c === 47) {
+        state = TAG_STATE_SELF_CLOSING_START;
+      } else if (!isWsChar(c)) {
         state = TAG_STATE_ATTR_NAME;
       }
     } else if (state === TAG_STATE_ATTR_NAME) {
@@ -127,13 +158,13 @@ function scanTagEnd(html: string, start: number): number {
       } else if (isWsChar(c)) {
         state = TAG_STATE_AFTER_ATTR_NAME;
       } else if (c === 47) {
-        state = TAG_STATE_BEFORE_ATTR;
+        state = TAG_STATE_SELF_CLOSING_START;
       }
     } else if (state === TAG_STATE_AFTER_ATTR_NAME) {
       if (c === 61) {
         state = TAG_STATE_BEFORE_ATTR_VALUE;
       } else if (c === 47) {
-        state = TAG_STATE_BEFORE_ATTR;
+        state = TAG_STATE_SELF_CLOSING_START;
       } else if (!isWsChar(c)) {
         state = TAG_STATE_ATTR_NAME;
       }
@@ -149,7 +180,7 @@ function scanTagEnd(html: string, start: number): number {
     }
     pos += 1;
   }
-  return -1;
+  return { gt: -1, isSelfClose: false };
 }
 
 function findHtmlCommentEnd(html: string, start: number): number {
@@ -274,6 +305,7 @@ function isTagBoundaryChar(html: string, idx: number): boolean {
  */
 function findRawClosingTagEnd(html: string, from: number, tag: string): number {
   const n = html.length;
+  if (tag === 'plaintext') return n;
   const tagLen = tag.length;
   if (NESTABLE_SKIP_TAGS.has(tag)) {
     let pos = from;
@@ -285,29 +317,41 @@ function findRawClosingTagEnd(html: string, from: number, tag: string): number {
         pos = findHtmlCommentEnd(html, lt + 4);
         continue;
       }
+      if (html.startsWith('<!', lt) || html.startsWith('<?', lt)) {
+        const end = html.indexOf('>', lt + 2);
+        pos = end === -1 ? n : end + 1;
+        continue;
+      }
       const isClose = lt + 1 < n && html.charCodeAt(lt + 1) === 47;
       const nameStart = isClose ? lt + 2 : lt + 1;
-      if (
-        nameStart + tagLen <= n &&
-        html.slice(nameStart, nameStart + tagLen).toLowerCase() === tag &&
-        isTagBoundaryChar(html, nameStart + tagLen)
-      ) {
-        const afterName = nameStart + tagLen;
-        const gt = scanTagEnd(html, afterName);
-        if (gt === -1) return n;
+      if (nameStart >= n) return n;
+      if (!isAsciiAlpha(html.charCodeAt(nameStart))) {
+        if (isClose) {
+          const end =
+            html.charCodeAt(nameStart) === 62
+              ? nameStart
+              : html.indexOf('>', nameStart);
+          pos = end === -1 ? n : end + 1;
+        } else {
+          pos = lt + 1;
+        }
+        continue;
+      }
+      const afterName = scanTagNameEnd(html, nameStart + 1);
+      const innerTag = html.slice(nameStart, afterName).toLowerCase();
+      const { gt, isSelfClose } = scanTagEnd(html, afterName);
+      if (gt === -1) return n;
+      if (innerTag === tag) {
         if (isClose) {
           depth -= 1;
           if (depth === 0) return gt + 1;
         } else {
           const isForeignSelfClose =
-            (tag === 'svg' || tag === 'math') &&
-            html.slice(afterName, gt).trimEnd().endsWith('/');
+            isSelfClose && (tag === 'svg' || tag === 'math');
           if (!isForeignSelfClose) depth += 1;
         }
-        pos = gt + 1;
-        continue;
       }
-      pos = lt + 1;
+      pos = gt + 1;
     }
     return n;
   }
@@ -322,7 +366,7 @@ function findRawClosingTagEnd(html: string, from: number, tag: string): number {
       html.slice(nameStart, nameStart + tagLen).toLowerCase() === tag &&
       isTagBoundaryChar(html, nameStart + tagLen)
     ) {
-      const gt = html.indexOf('>', nameStart + tagLen);
+      const { gt } = scanTagEnd(html, nameStart + tagLen);
       return gt === -1 ? n : gt + 1;
     }
     pos = idx + 2;
@@ -363,15 +407,21 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
     if (isClose) pos += 1;
 
     const nameStart = pos;
-    if (pos < n) {
-      const first = html.charCodeAt(pos);
-      if ((first >= 97 && first <= 122) || (first >= 65 && first <= 90)) {
-        pos += 1;
-        while (pos < n && isTagNameChar(html.charCodeAt(pos))) pos += 1;
-      }
+    if (pos < n && isAsciiAlpha(html.charCodeAt(pos))) {
+      pos = scanTagNameEnd(html, pos + 1);
     }
 
     if (pos === nameStart) {
+      if (isClose) {
+        if (pos >= n) {
+          handlers.onText(html.slice(lt));
+          break;
+        }
+        // HTML5 end-tag-open: `</>` drops empty end tag; `</[^a-zA-Z>]` consumes bogus comment until `>`.
+        const end = html.charCodeAt(pos) === 62 ? pos : html.indexOf('>', pos);
+        i = end === -1 ? n : end + 1;
+        continue;
+      }
       handlers.onText('<');
       i = lt + 1;
       continue;
@@ -379,7 +429,7 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
 
     const tag = html.slice(nameStart, pos).toLowerCase();
     const attrStart = pos;
-    const gt = scanTagEnd(html, pos);
+    const { gt, isSelfClose: tagSelfClose } = scanTagEnd(html, pos);
 
     if (gt === -1) {
       handlers.onText(html.slice(lt));
@@ -387,8 +437,7 @@ export function scanHtmlTokens(html: string, handlers: HtmlScanHandlers): void {
     }
 
     const rawAttrs = html.slice(attrStart, gt);
-    const isSelfClose =
-      !isClose && (rawAttrs.trimEnd().endsWith('/') || voidTags.has(tag));
+    const isSelfClose = !isClose && (tagSelfClose || voidTags.has(tag));
     i = gt + 1;
 
     if (skipRawTags.has(tag)) {

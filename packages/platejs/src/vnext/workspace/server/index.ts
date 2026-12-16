@@ -135,9 +135,11 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+const deeplyFrozen = new WeakSet<object>();
+
 function deepFreezeDocValue<T>(value: T, seen = new WeakSet<object>()): T {
   if (value === null || typeof value !== 'object') return value;
-  if (Object.isFrozen(value) || seen.has(value)) return value;
+  if (deeplyFrozen.has(value) || seen.has(value)) return value;
   if (
     value instanceof Date ||
     value instanceof RegExp ||
@@ -149,19 +151,39 @@ function deepFreezeDocValue<T>(value: T, seen = new WeakSet<object>()): T {
     return value;
   }
   seen.add(value);
+  let allImmutable = true;
   if (Array.isArray(value)) {
     for (const item of value) {
       deepFreezeDocValue(item, seen);
+      if (
+        item !== null &&
+        typeof item === 'object' &&
+        !deeplyFrozen.has(item)
+      ) {
+        allImmutable = false;
+      }
     }
-    return Object.freeze(value);
+    if (!Object.isFrozen(value)) Object.freeze(value);
+    if (allImmutable) deeplyFrozen.add(value);
+    return value;
   }
   const proto = Object.getPrototypeOf(value) as object | null;
   if (proto === Object.prototype || proto === null) {
     const rec = value as Record<string, unknown>;
     for (const key of Object.keys(rec)) {
-      deepFreezeDocValue(rec[key], seen);
+      const child = rec[key];
+      deepFreezeDocValue(child, seen);
+      if (
+        child !== null &&
+        typeof child === 'object' &&
+        !deeplyFrozen.has(child)
+      ) {
+        allImmutable = false;
+      }
     }
-    return Object.freeze(value);
+    if (!Object.isFrozen(value)) Object.freeze(value);
+    if (allImmutable) deeplyFrozen.add(value);
+    return value;
   }
   return value;
 }
@@ -170,7 +192,7 @@ function shareImmutableDocRef(
   doc: DocumentValue | undefined
 ): DocumentValue | undefined {
   if (!doc) return undefined;
-  return Object.isFrozen(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
+  return deeplyFrozen.has(doc) ? doc : deepFreezeDocValue(cloneValue(doc));
 }
 
 function resolveShapeLimit(shape: ShapeSpec): number {
@@ -300,7 +322,10 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
   ): {
     readonly aliases: readonly string[];
     readonly bodyText?: string;
+    readonly collection?: string;
+    readonly links?: DocSummary['links'];
     readonly properties: Readonly<Record<string, unknown>>;
+    readonly sensitivity?: DocSummary['sensitivity'];
     readonly tags: readonly string[];
     readonly title: string;
   } => {
@@ -348,10 +373,24 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       : Array.isArray(meta?.aliases)
         ? meta.aliases.filter((v): v is string => typeof v === 'string')
         : [];
+    const collection =
+      typeof projected?.collection === 'string'
+        ? projected.collection
+        : typeof meta?.collection === 'string'
+          ? meta.collection
+          : undefined;
+    const links = projected?.links ? cloneValue(projected.links) : undefined;
+    const sensitivity =
+      projected?.sensitivity !== undefined
+        ? cloneValue(projected.sensitivity)
+        : undefined;
     return {
       aliases,
       ...(bodyText !== undefined && bodyText.length > 0 ? { bodyText } : {}),
+      ...(collection !== undefined ? { collection } : {}),
+      ...(links !== undefined ? { links } : {}),
       properties,
+      ...(sensitivity !== undefined ? { sensitivity } : {}),
       tags,
       title,
     };
@@ -359,7 +398,6 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
 
   const redactSummaryWithLens = (
     docId: DocId,
-    projectedSummary: DocSummary,
     rawSummary: DocSummary,
     doc: DocumentValue | undefined,
     grant: WorkspaceGrant
@@ -370,7 +408,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     if (!hasGrantLens(grant)) {
       return {
         ...(doc ? { document: cloneValue(doc) } : {}),
-        summary: projectedSummary,
+        summary: cloneValue(rawSummary),
       };
     }
     try {
@@ -378,53 +416,113 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
       if (!lens || isIdentityLens(lens)) {
         return {
           ...(doc ? { document: cloneValue(doc) } : {}),
-          summary: projectedSummary,
+          summary: cloneValue(rawSummary),
         };
       }
       if (doc) {
         const nextDoc = lens.projectValue(cloneValue(doc));
         const reprojected = projectDocSummaryFields(nextDoc, docId);
-        const copy = {
-          ...projectedSummary,
+        const safeSummary: DocSummary = {
           aliases: [...reprojected.aliases],
+          ...(reprojected.bodyText !== undefined
+            ? { bodyText: reprojected.bodyText }
+            : {}),
+          ...(reprojected.collection !== undefined
+            ? { collection: reprojected.collection }
+            : {}),
+          docId,
+          id: docId,
+          ...(reprojected.links !== undefined
+            ? { links: reprojected.links }
+            : {}),
           properties: reprojected.properties,
+          ...(reprojected.sensitivity !== undefined
+            ? { sensitivity: reprojected.sensitivity }
+            : {}),
+          ...(rawSummary.summaryRevision !== undefined
+            ? { summaryRevision: rawSummary.summaryRevision }
+            : {}),
           tags: [...reprojected.tags],
           title: reprojected.title,
-        } as Record<string, unknown>;
-        if (reprojected.bodyText !== undefined) {
-          copy.bodyText = reprojected.bodyText;
-        } else {
-          delete copy.bodyText;
-        }
+          ...(rawSummary.updatedAt !== undefined
+            ? { updatedAt: rawSummary.updatedAt }
+            : {}),
+          ...(rawSummary.version !== undefined
+            ? { version: rawSummary.version }
+            : {}),
+        };
         return {
           document: nextDoc,
-          summary: copy as unknown as DocSummary,
+          summary: safeSummary,
         };
       }
       // Without the document tree, a non-identity lens cannot safely verify
-      // block-derived text/title/tags/aliases; strip them fail-closed and
-      // project properties through lens meta redaction when a definition exists.
+      // block-derived text/title/tags/aliases/links/collection/sensitivity; strip
+      // them fail-closed into an allowlisted DocSummary and project properties
+      // through lens meta redaction when a definition exists.
       const lensDef = (lens as { readonly definition?: unknown }).definition;
       let nextProperties: Readonly<Record<string, unknown>> = {};
       if (lensDef && typeof lensDef === 'object') {
         const probe = lens.projectValue({
           children: [],
-          meta: cloneValue(projectedSummary.properties),
+          meta: cloneValue(rawSummary.properties),
         });
         if (probe.meta && typeof probe.meta === 'object') {
           nextProperties = cloneValue(probe.meta);
         }
       }
-      const copy = {
-        ...projectedSummary,
+      const safeSummary: DocSummary = {
         aliases: [],
+        docId,
+        id: docId,
         properties: nextProperties,
+        ...(rawSummary.summaryRevision !== undefined
+          ? { summaryRevision: rawSummary.summaryRevision }
+          : {}),
         tags: [],
         title: '',
-      } as Record<string, unknown>;
-      delete copy.bodyText;
+        ...(rawSummary.updatedAt !== undefined
+          ? { updatedAt: rawSummary.updatedAt }
+          : {}),
+        ...(rawSummary.version !== undefined
+          ? { version: rawSummary.version }
+          : {}),
+      };
       return {
-        summary: copy as unknown as DocSummary,
+        summary: safeSummary,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const authorizeAndRedactForGrant = (
+    docId: DocId,
+    rawSummary: DocSummary,
+    doc: DocumentValue | undefined,
+    grant: WorkspaceGrant
+  ): {
+    readonly document?: DocumentValue;
+    readonly summary: DocSummary;
+  } | null => {
+    const readCheck = projectSummaryForGrant(
+      { ...grant, projectSummary: undefined },
+      rawSummary
+    );
+    if (!readCheck) return null;
+    const redacted = redactSummaryWithLens(docId, rawSummary, doc, grant);
+    if (!redacted) return null;
+    if (typeof grant.projectSummary !== 'function') {
+      return redacted;
+    }
+    try {
+      const projected = grant.projectSummary(cloneValue(redacted.summary));
+      if (!projected || typeof projected !== 'object') return null;
+      return {
+        ...(redacted.document !== undefined
+          ? { document: redacted.document }
+          : {}),
+        summary: cloneValue(projected),
       };
     } catch {
       return null;
@@ -577,11 +675,8 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     rawSummary: DocSummary,
     doc?: DocumentValue
   ): DocSummary | null => {
-    const projected = projectSummaryForGrant(grant, rawSummary);
-    if (!projected) return null;
-    const redacted = redactSummaryWithLens(
+    const redacted = authorizeAndRedactForGrant(
       rawSummary.id,
-      projected,
       rawSummary,
       doc,
       grant
@@ -614,6 +709,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
 
         if (matches && projected && canAdd) {
           sub.visibleIds.add(docId);
+          if (Number.isFinite(limit)) {
+            recordCursorVisibleIds(handle, entrySeq, sub.visibleIds);
+          }
           safeNotifyPeer(peer.onMessage, {
             control: 'up-to-date',
             cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
@@ -633,6 +731,9 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
           });
         } else if (wasVisible && (!matches || limit === 0)) {
           sub.visibleIds.delete(docId);
+          if (Number.isFinite(limit)) {
+            recordCursorVisibleIds(handle, entrySeq, sub.visibleIds);
+          }
           safeNotifyPeer(peer.onMessage, {
             control: 'up-to-date',
             cursor: makeCursor(handle, entrySeq, grantGen, projectionKey),
@@ -645,13 +746,21 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         }
       }
       if (op === 'upsert' && summary && peer.openDocs.has(docId)) {
-        const stillReadable = projectSummaryForGrantAndLens(
-          peer.grant,
+        const stillReadable = authorizeAndRedactForGrant(
+          docId,
           summary,
-          doc
+          doc,
+          peer.grant
         );
         if (stillReadable) {
-          peer.openDocs.set(docId, summary);
+          peer.openDocs.set(docId, {
+            ...(stillReadable.document !== undefined
+              ? { deliveredDocument: stillReadable.document }
+              : {}),
+            deliveredSummary: stillReadable.summary,
+            ...(doc !== undefined ? { rawDoc: doc } : {}),
+            rawSummary: summary,
+          });
         } else {
           peer.openDocs.delete(docId);
           safeNotifyPeer(peer.onMessage, {
@@ -798,19 +907,15 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         }
         const priorVisible = cursorVisibleIds.get(`${handle}:${cursor.offset}`);
         if (!priorVisible) {
-          if (cursor.offset < seq) {
-            return {
-              control: 'must-refetch',
-              grantGeneration: grantGen,
-              handle,
-              reason: 'compacted',
-              reset: true,
-            } as WorkspaceShapeSyncResult;
-          }
-          visibleIds = new Set();
-        } else {
-          visibleIds = new Set(priorVisible);
+          return {
+            control: 'must-refetch',
+            grantGeneration: grantGen,
+            handle,
+            reason: 'compacted',
+            reset: true,
+          } as WorkspaceShapeSyncResult;
         }
+        visibleIds = new Set(priorVisible);
       }
 
       const ops: WorkspaceShapeOp[] = [];
@@ -909,6 +1014,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     grant?: WorkspaceGrant
   ): Promise<{
     readonly entry: WorkspaceServerStorageEntry;
+    readonly rawDoc?: DocumentValue;
     readonly rawSummary: DocSummary;
   } | null> => {
     assertNotDestroyed();
@@ -917,18 +1023,16 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
     const existing = await storage.get(docId);
     if (!existing) return null;
     const rawSummary = ensureSummary(docId, existing);
+    const rawDoc = shareImmutableDocRef(existing.document);
     if (!grant) {
       return {
         entry: cloneValue({ ...existing, docId, summary: rawSummary }),
+        ...(rawDoc !== undefined ? { rawDoc } : {}),
         rawSummary,
       };
     }
-    const projectedSummary = projectSummaryForGrant(grant, rawSummary);
-    if (!projectedSummary) return null;
-
-    const redacted = redactSummaryWithLens(
+    const redacted = authorizeAndRedactForGrant(
       docId,
-      projectedSummary,
       rawSummary,
       existing.document,
       grant
@@ -943,6 +1047,7 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
         updatedAt: existing.updatedAt ?? rawSummary.updatedAt ?? 0,
         version: existing.version,
       },
+      ...(rawDoc !== undefined ? { rawDoc } : {}),
       rawSummary,
     };
   };
@@ -1209,7 +1314,14 @@ export function createWorkspaceSyncServer<TEditor = unknown>(
 
     updateGrant: (peerId, nextGrant) => {
       if (destroyed) return;
-      applyPeerGrantUpdate(peers, peerId, nextGrant);
+      applyPeerGrantUpdate(peers, peerId, nextGrant, (openId, grant, record) =>
+        authorizeAndRedactForGrant(
+          openId,
+          record.rawSummary,
+          record.rawDoc,
+          grant
+        )
+      );
     },
   };
 }

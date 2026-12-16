@@ -12,6 +12,7 @@ import {
   getNodeAtDoc,
   getPlainText,
   getProjectedNodeOrigin,
+  getRawDocumentValue,
   HOOK_PROJECT_READ,
   isElementNode,
   isSafeObjectKey,
@@ -53,14 +54,23 @@ const INLINE_TEXT_ELEMENT_TYPES = new Set([
   'tag',
 ]);
 
-const SYNC_AGENT_CLIENT_SEQ_PREFIX = Math.floor(Math.random() * 1024);
-let nextSyncAgentClientSeq = 0;
+const BRANCH_SOURCE_SYMBOL = Symbol.for('platejs.vnext.branchSource');
+
+function randomUint32(): number {
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    return buf[0];
+  }
+  return Math.floor(Math.random() * 0x1_00_00_00_00) >>> 0;
+}
+
+// 30-bit random instance tag + 22-bit monotonic sequence stays within Number.MAX_SAFE_INTEGER.
+const SYNC_AGENT_INSTANCE_TAG = (randomUint32() & 0x3f_ff_ff_ff) + 1;
+let nextSyncAgentClientSeq = SYNC_AGENT_INSTANCE_TAG * 0x40_00_00;
 
 function allocateSyncClientSeq(): number {
-  const randLow = Math.floor(Math.random() * 1024);
-  const candidate =
-    Date.now() * 1024 + ((SYNC_AGENT_CLIENT_SEQ_PREFIX + randLow) & 1023);
-  nextSyncAgentClientSeq = Math.max(nextSyncAgentClientSeq + 1, candidate);
+  nextSyncAgentClientSeq += 1;
   return nextSyncAgentClientSeq;
 }
 
@@ -69,9 +79,7 @@ function normalizeDocRoot(root?: string): string | undefined {
 }
 
 function getRawEditorValue(editor: Editor): DocumentValue {
-  return typeof editor.getSession === 'function'
-    ? editor.getSession().value()
-    : editor.read.value();
+  return getRawDocumentValue(editor);
 }
 
 interface AiSuggestionRecord {
@@ -1194,6 +1202,7 @@ function projectBlocksWithOrigin(
   readonly entries: readonly ProjectedBlockEntry[];
   readonly projectedDoc: DocumentValue;
   readonly rawDoc: DocumentValue;
+  readonly readDoc: DocumentValue;
 } {
   const docRoot = normalizeDocRoot(root);
   const readDoc = readDocOverride ?? rawDoc;
@@ -1255,7 +1264,7 @@ function projectBlocksWithOrigin(
     if (readIndex >= 0) byReadIndex.set(readIndex, entry);
   }
 
-  return { byRawIndex, byReadIndex, entries, projectedDoc, rawDoc };
+  return { byRawIndex, byReadIndex, entries, projectedDoc, rawDoc, readDoc };
 }
 
 function projectBlocksForTarget(
@@ -1267,7 +1276,8 @@ function projectBlocksForTarget(
     const rawDoc = getRawEditorValue(target);
     const readDoc = target.read.value();
     const editorHasProjection =
-      'kit' in target && (target.kit.hookMask & HOOK_PROJECT_READ) !== 0;
+      ('kit' in target && (target.kit.hookMask & HOOK_PROJECT_READ) !== 0) ||
+      rawDoc !== readDoc;
     return projectBlocksWithOrigin(
       rawDoc,
       lens,
@@ -1344,42 +1354,72 @@ function adaptLensForSyncServer(
 }
 
 function createIdempotencyGate(store?: EditorIdempotencyStore) {
-  const inFlight = new Map<
-    string,
-    {
-      readonly payloadHash: string;
-      readonly promise: Promise<EditorToolResult>;
-    }
-  >();
+  interface InFlightEntry {
+    activeWaiters: number;
+    readonly controller: AbortController;
+    readonly payloadHash: string;
+    readonly promise: Promise<EditorToolResult>;
+    settled: boolean;
+  }
+  const inFlight = new Map<string, InFlightEntry>();
   const completed = new Map<string, EditorIdempotencyEntry>();
 
-  const awaitWithAbort = (
-    promise: Promise<EditorToolResult>,
+  const attachWaiter = (
+    entry: InFlightEntry,
     signal: AbortSignal | undefined,
     makeAborted: () => EditorToolErrorResult
   ): Promise<EditorToolResult> => {
-    if (!signal) return promise;
-    if (signal.aborted) return Promise.resolve(makeAborted());
+    if (signal?.aborted) return Promise.resolve(makeAborted());
+    entry.activeWaiters += 1;
+    let released = false;
+    const releaseWaiter = (wasAborted: boolean) => {
+      if (released) return;
+      released = true;
+      entry.activeWaiters = Math.max(0, entry.activeWaiters - 1);
+      if (wasAborted && !entry.settled && entry.activeWaiters === 0) {
+        entry.controller.abort();
+      }
+    };
+    if (!signal) {
+      return entry.promise.finally(() => releaseWaiter(false));
+    }
     let onAbort: (() => void) | undefined;
     const abortP = new Promise<EditorToolResult>((resolve) => {
-      onAbort = () => resolve(makeAborted());
+      onAbort = () => {
+        releaseWaiter(true);
+        resolve(makeAborted());
+      };
       signal.addEventListener('abort', onAbort, { once: true });
     });
-    return Promise.race([promise, abortP]).finally(() => {
+    return Promise.race([entry.promise, abortP]).finally(() => {
       if (onAbort) signal.removeEventListener('abort', onAbort);
+      releaseWaiter(false);
     });
   };
 
-  return async (
+  const gate = async (
     key: string | undefined,
     payloadHash: string,
     signal: AbortSignal | undefined,
     getRev: () => string,
-    run: () => Promise<EditorToolResult>
+    run: (sharedSignal: AbortSignal) => Promise<EditorToolResult>
   ): Promise<EditorToolResult> => {
     const makeAborted = () =>
       makeToolError('aborted', getRev(), 'Tool execution aborted');
-    if (!key) return run();
+    if (signal?.aborted) return makeAborted();
+    if (!key) {
+      const controller = new AbortController();
+      let onAbort: (() => void) | undefined;
+      if (signal) {
+        onAbort = () => controller.abort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        return await run(controller.signal);
+      } finally {
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      }
+    }
 
     const checkLocal = ():
       | { readonly hit: false }
@@ -1400,7 +1440,12 @@ function createIdempotencyGate(store?: EditorIdempotencyStore) {
         }
         return {
           hit: true,
-          result: awaitWithAbort(active.promise, signal, makeAborted),
+          result: attachWaiter(active, signal, makeAborted).then((res) => {
+            if (!res.ok && res.code === 'aborted' && !signal?.aborted) {
+              return gate(key, payloadHash, signal, getRev, run);
+            }
+            return res;
+          }),
         };
       }
       const done = completed.get(key);
@@ -1443,29 +1488,43 @@ function createIdempotencyGate(store?: EditorIdempotencyStore) {
       if (postHit.hit) return postHit.result;
     }
 
+    const controller = new AbortController();
+    const entry: InFlightEntry = {
+      activeWaiters: 0,
+      controller,
+      payloadHash,
+      promise: null as unknown as Promise<EditorToolResult>,
+      settled: false,
+    };
     const ownerPromise = (async (): Promise<EditorToolResult> => {
-      const result = await run();
-      if (result.ok) {
-        if (completed.size >= 256) {
-          const oldest = completed.keys().next().value;
-          if (oldest !== undefined) completed.delete(oldest);
+      try {
+        const result = await run(controller.signal);
+        if (result.ok) {
+          if (completed.size >= 256) {
+            const oldest = completed.keys().next().value;
+            if (oldest !== undefined) completed.delete(oldest);
+          }
+          completed.set(key, { payloadHash, result });
+          if (store) {
+            await store.set(key, { payloadHash, result });
+          }
         }
-        completed.set(key, { payloadHash, result });
-        if (store) {
-          await store.set(key, { payloadHash, result });
+        return result;
+      } finally {
+        entry.settled = true;
+        if (inFlight.get(key) === entry) {
+          inFlight.delete(key);
         }
       }
-      return result;
     })();
-    inFlight.set(key, { payloadHash, promise: ownerPromise });
-    try {
-      return await awaitWithAbort(ownerPromise, signal, makeAborted);
-    } finally {
-      if (inFlight.get(key)?.promise === ownerPromise) {
-        inFlight.delete(key);
-      }
-    }
+    // Suppress unhandled rejections if all waiters abort before the backend call settles.
+    ownerPromise.catch(() => {});
+    (entry as { promise: Promise<EditorToolResult> }).promise = ownerPromise;
+    inFlight.set(key, entry);
+    return attachWaiter(entry, signal, makeAborted);
   };
+
+  return gate;
 }
 
 function resolveRootAdmissionEditor(editor: Editor): Editor {
@@ -3190,8 +3249,8 @@ export function createEditorAgent(
       payloadHash,
       execOpts?.signal,
       readRevision,
-      () => {
-        if (execOpts?.signal?.aborted) return Promise.resolve(makeAborted());
+      (sharedSignal) => {
+        if (sharedSignal.aborted) return Promise.resolve(makeAborted());
         const currentRev = readRevision();
         options.onTrace?.({
           actor: authorId,
@@ -3302,49 +3361,119 @@ export function createEditorAgent(
     }
 
     const {
-      byRawIndex,
+      byReadIndex,
       entries: projectedEntries,
       rawDoc: currentRawDoc,
+      readDoc: currentReadDoc,
     } = projectBlocksForTarget(editor, options.lens);
 
-    // Detect raw-aligned branch (contains hidden raw blocks in place) vs projected-aligned branch.
-    let isRawAlignedBranch = false;
-    if (
-      projectedEntries.length < currentRawDoc.children.length &&
-      branchValue.children.length >= currentRawDoc.children.length
-    ) {
-      let sawHidden = false;
-      let allHiddenMatch = true;
-      for (let rawI = 0; rawI < currentRawDoc.children.length; rawI += 1) {
-        if (byRawIndex.has(rawI)) continue;
-        sawHidden = true;
-        const rawHidden = currentRawDoc.children[rawI];
-        const branchNode = branchValue.children[rawI];
-        if (!sameValue(rawHidden, branchNode)) {
-          if (
-            isElementNode(rawHidden) &&
-            isElementNode(branchNode) &&
-            typeof rawHidden.id === 'string' &&
-            rawHidden.id.length > 0 &&
-            rawHidden.id === branchNode.id
-          ) {
-            return makeToolError(
-              'denied',
-              preRev,
-              `Cannot modify hidden block "${rawHidden.id}"`
-            );
-          }
-          allHiddenMatch = false;
-          break;
-        }
+    const readChildren = currentReadDoc.children;
+    const hiddenReadIndices: number[] = [];
+    const hiddenBlockIds = new Set<string>();
+    for (let rI = 0; rI < readChildren.length; rI += 1) {
+      if (byReadIndex.has(rI)) continue;
+      hiddenReadIndices.push(rI);
+      const hiddenNode = readChildren[rI];
+      if (
+        isElementNode(hiddenNode) &&
+        typeof hiddenNode.id === 'string' &&
+        hiddenNode.id.length > 0
+      ) {
+        hiddenBlockIds.add(hiddenNode.id);
       }
-      isRawAlignedBranch = sawHidden && allHiddenMatch;
     }
 
-    const ops: Array<
+    const branchSource = (
+      branch as {
+        readonly [BRANCH_SOURCE_SYMBOL]?: {
+          readonly isProjectedView: boolean;
+          readonly sourceEditor: Editor;
+          readonly sourceSessionId?: string;
+        };
+      }
+    )[BRANCH_SOURCE_SYMBOL];
+
+    const isNodeMatchingHidden = (
+      bNode: Descendant,
+      hiddenNode: Descendant
+    ): boolean => {
+      if (sameValue(bNode, hiddenNode)) return true;
+      if (
+        isElementNode(bNode) &&
+        isElementNode(hiddenNode) &&
+        typeof hiddenNode.id === 'string' &&
+        hiddenNode.id.length > 0 &&
+        bNode.id === hiddenNode.id
+      ) {
+        return true;
+      }
+      let cur: unknown = bNode;
+      const seen = new WeakSet<object>();
+      while (cur && typeof cur === 'object' && !seen.has(cur)) {
+        seen.add(cur);
+        if (cur === hiddenNode) return true;
+        const orig = getProjectedNodeOrigin(cur);
+        if (!orig || orig === cur) break;
+        cur = orig;
+      }
+      return false;
+    };
+
+    let isReadAlignedBranch = false;
+    if (hiddenReadIndices.length > 0) {
+      if (branchSource && !branchSource.isProjectedView) {
+        isReadAlignedBranch = true;
+      } else {
+        // Detect raw/read-aligned synthetic branches via explicit identity (never length heuristics).
+        for (const bNode of branchValue.children) {
+          for (const hIdx of hiddenReadIndices) {
+            if (isNodeMatchingHidden(bNode, readChildren[hIdx])) {
+              isReadAlignedBranch = true;
+              break;
+            }
+          }
+          if (isReadAlignedBranch) break;
+        }
+        if (!isReadAlignedBranch) {
+          for (const entry of projectedEntries) {
+            if (
+              entry.readIndex >= 0 &&
+              entry.readIndex !== entry.projectedIndex &&
+              isElementNode(entry.projectedNode) &&
+              typeof entry.projectedNode.id === 'string' &&
+              entry.projectedNode.id.length > 0
+            ) {
+              const atReadIdx = branchValue.children[entry.readIndex];
+              const atProjIdx = branchValue.children[entry.projectedIndex];
+              if (
+                isElementNode(atReadIdx) &&
+                atReadIdx.id === entry.projectedNode.id &&
+                !(
+                  isElementNode(atProjIdx) &&
+                  atProjIdx.id === entry.projectedNode.id
+                )
+              ) {
+                isReadAlignedBranch = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    type BranchOp =
       | {
           readonly blockId: string;
           readonly kind: 'delete';
+          readonly rawIndex: number;
+        }
+      | {
+          readonly anchorAfterBlockId?: string;
+          readonly anchorBeforeBlockId?: string;
+          readonly blockIds: readonly string[];
+          readonly kind: 'insert';
+          readonly nodes: readonly Descendant[];
           readonly rawIndex: number;
         }
       | {
@@ -3352,20 +3481,14 @@ export function createEditorAgent(
           readonly kind: 'replace';
           readonly node: Descendant;
           readonly rawIndex: number;
-        }
-    > = [];
+        };
+
+    const ops: BranchOp[] = [];
     const affectedBlockIds: string[] = [];
 
-    for (let i = 0; i < projectedEntries.length; i += 1) {
-      const entry = projectedEntries[i];
-      const nextNode = isRawAlignedBranch
-        ? entry.rawIndex >= 0
-          ? branchValue.children[entry.rawIndex]
-          : undefined
-        : branchValue.children[i];
-      if (nextNode !== undefined && sameValue(entry.projectedNode, nextNode)) {
-        continue;
-      }
+    const validateVisibleEntryMutation = (
+      entry: ProjectedBlockEntry
+    ): EditorToolErrorResult | null => {
       if (entry.rawIndex < 0) {
         return makeToolError(
           'denied',
@@ -3396,37 +3519,287 @@ export function createEditorAgent(
           );
         }
       }
-      affectedBlockIds.push(entry.blockId);
-      if (nextNode === undefined) {
-        ops.push({
-          blockId: entry.blockId,
-          kind: 'delete',
-          rawIndex: entry.rawIndex,
-        });
+      return null;
+    };
+
+    const diffVisibleSegment = (
+      segEntries: readonly ProjectedBlockEntry[],
+      segBranch: readonly Descendant[],
+      insertRawIndex: number,
+      anchorBeforeBlockId?: string
+    ): EditorToolErrorResult | null => {
+      // Match by unique element id when counts differ so deleting an earlier block never overwrites a later one.
+      const branchIdCounts = new Map<string, number>();
+      const branchIdxById = new Map<string, number>();
+      for (let bI = 0; bI < segBranch.length; bI += 1) {
+        const bn = segBranch[bI];
+        if (
+          isElementNode(bn) &&
+          typeof bn.id === 'string' &&
+          bn.id.length > 0
+        ) {
+          branchIdCounts.set(bn.id, (branchIdCounts.get(bn.id) ?? 0) + 1);
+          branchIdxById.set(bn.id, bI);
+        }
+      }
+      const entryIdCounts = new Map<string, number>();
+      for (const e of segEntries) {
+        if (
+          isElementNode(e.projectedNode) &&
+          typeof e.projectedNode.id === 'string' &&
+          e.projectedNode.id.length > 0
+        ) {
+          entryIdCounts.set(
+            e.projectedNode.id,
+            (entryIdCounts.get(e.projectedNode.id) ?? 0) + 1
+          );
+        }
+      }
+
+      const matchedBranchForEntry = new Map<number, number>();
+      const claimedBranch = new Set<number>();
+      let lastMatchedBranch = -1;
+      for (let eI = 0; eI < segEntries.length; eI += 1) {
+        const pn = segEntries[eI].projectedNode;
+        if (
+          isElementNode(pn) &&
+          typeof pn.id === 'string' &&
+          pn.id.length > 0 &&
+          entryIdCounts.get(pn.id) === 1 &&
+          branchIdCounts.get(pn.id) === 1
+        ) {
+          const bI = branchIdxById.get(pn.id);
+          if (bI !== undefined && bI > lastMatchedBranch) {
+            matchedBranchForEntry.set(eI, bI);
+            claimedBranch.add(bI);
+            lastMatchedBranch = bI;
+          }
+        }
+      }
+
+      // Pair remaining unmatched entries positionally with remaining unclaimed branch nodes.
+      const unmatchedEntries: number[] = [];
+      for (let eI = 0; eI < segEntries.length; eI += 1) {
+        if (!matchedBranchForEntry.has(eI)) unmatchedEntries.push(eI);
+      }
+      const unmatchedBranch: number[] = [];
+      for (let bI = 0; bI < segBranch.length; bI += 1) {
+        if (!claimedBranch.has(bI)) unmatchedBranch.push(bI);
+      }
+      if (segEntries.length === segBranch.length) {
+        const pairCount = Math.min(
+          unmatchedEntries.length,
+          unmatchedBranch.length
+        );
+        for (let k = 0; k < pairCount; k += 1) {
+          matchedBranchForEntry.set(unmatchedEntries[k], unmatchedBranch[k]);
+          claimedBranch.add(unmatchedBranch[k]);
+        }
       } else {
+        // Only pair unmatched entries with unclaimed branch nodes that sit in the same relative order.
+        let ubCursor = 0;
+        for (const eI of unmatchedEntries) {
+          const prevMatched =
+            eI > 0 ? (matchedBranchForEntry.get(eI - 1) ?? -1) : -1;
+          let nextMatched = segBranch.length;
+          for (let nI = eI + 1; nI < segEntries.length; nI += 1) {
+            const m = matchedBranchForEntry.get(nI);
+            if (m !== undefined) {
+              nextMatched = m;
+              break;
+            }
+          }
+          while (
+            ubCursor < unmatchedBranch.length &&
+            unmatchedBranch[ubCursor] <= prevMatched
+          ) {
+            ubCursor += 1;
+          }
+          if (
+            ubCursor < unmatchedBranch.length &&
+            unmatchedBranch[ubCursor] < nextMatched
+          ) {
+            matchedBranchForEntry.set(eI, unmatchedBranch[ubCursor]);
+            claimedBranch.add(unmatchedBranch[ubCursor]);
+            ubCursor += 1;
+          }
+        }
+      }
+
+      for (let eI = 0; eI < segEntries.length; eI += 1) {
+        const entry = segEntries[eI];
+        const bI = matchedBranchForEntry.get(eI);
+        const nextNode = bI !== undefined ? segBranch[bI] : undefined;
+        if (
+          nextNode !== undefined &&
+          sameValue(entry.projectedNode, nextNode)
+        ) {
+          continue;
+        }
+        const err = validateVisibleEntryMutation(entry);
+        if (err) return err;
+        affectedBlockIds.push(entry.blockId);
+        if (nextNode === undefined) {
+          ops.push({
+            blockId: entry.blockId,
+            kind: 'delete',
+            rawIndex: entry.rawIndex,
+          });
+        } else {
+          ops.push({
+            blockId: entry.blockId,
+            kind: 'replace',
+            node: nextNode,
+            rawIndex: entry.rawIndex,
+          });
+        }
+      }
+
+      const extraNodes: Descendant[] = [];
+      const extraBlockIds: string[] = [];
+      for (let bI = 0; bI < segBranch.length; bI += 1) {
+        if (claimedBranch.has(bI)) continue;
+        const node = segBranch[bI];
+        const id = getBlockIdAt(
+          node,
+          projectedEntries.length + extraNodes.length
+        );
+        extraNodes.push(node);
+        extraBlockIds.push(id);
+        affectedBlockIds.push(id);
+      }
+      if (extraNodes.length > 0) {
+        const lastSegEntry = segEntries.at(-1);
         ops.push({
-          blockId: entry.blockId,
-          kind: 'replace',
-          node: nextNode,
-          rawIndex: entry.rawIndex,
+          ...(lastSegEntry ? { anchorAfterBlockId: lastSegEntry.blockId } : {}),
+          ...(anchorBeforeBlockId ? { anchorBeforeBlockId } : {}),
+          blockIds: extraBlockIds,
+          kind: 'insert',
+          nodes: extraNodes,
+          rawIndex: insertRawIndex,
         });
       }
-    }
+      return null;
+    };
 
-    const baseLen = isRawAlignedBranch
-      ? currentRawDoc.children.length
-      : projectedEntries.length;
-    const appended =
-      branchValue.children.length > baseLen
-        ? branchValue.children.slice(baseLen)
-        : [];
-    for (let j = 0; j < appended.length; j += 1) {
-      affectedBlockIds.push(
-        getBlockIdAt(appended[j], projectedEntries.length + j)
+    if (isReadAlignedBranch && hiddenReadIndices.length > 0) {
+      // Every hidden block MUST remain intact and unmodified in order; fail closed otherwise.
+      for (const bNode of branchValue.children) {
+        if (
+          isElementNode(bNode) &&
+          typeof bNode.id === 'string' &&
+          hiddenBlockIds.has(bNode.id)
+        ) {
+          const origHidden = hiddenReadIndices
+            .map((i) => readChildren[i])
+            .find((n) => isElementNode(n) && n.id === bNode.id);
+          if (origHidden && !sameValue(origHidden, bNode)) {
+            return makeToolError(
+              'denied',
+              preRev,
+              `Cannot modify hidden block "${bNode.id}"`
+            );
+          }
+        }
+      }
+      const hiddenBranchAnchors: number[] = [];
+      let searchFrom = 0;
+      for (const hIdx of hiddenReadIndices) {
+        const rawHidden = readChildren[hIdx];
+        let foundAt = -1;
+        for (let bI = searchFrom; bI < branchValue.children.length; bI += 1) {
+          if (sameValue(rawHidden, branchValue.children[bI])) {
+            foundAt = bI;
+            break;
+          }
+        }
+        if (foundAt === -1) {
+          const label =
+            isElementNode(rawHidden) && typeof rawHidden.id === 'string'
+              ? ` "${rawHidden.id}"`
+              : '';
+          return makeToolError(
+            'denied',
+            preRev,
+            `Cannot modify or delete hidden block${label}`
+          );
+        }
+        hiddenBranchAnchors.push(foundAt);
+        searchFrom = foundAt + 1;
+      }
+
+      // Diff strictly within each visible segment between intact hidden anchors.
+      let prevReadEnd = 0;
+      let prevBranchEnd = 0;
+      for (let a = 0; a <= hiddenReadIndices.length; a += 1) {
+        const curReadLimit =
+          a < hiddenReadIndices.length
+            ? hiddenReadIndices[a]
+            : readChildren.length;
+        const curBranchLimit =
+          a < hiddenBranchAnchors.length
+            ? hiddenBranchAnchors[a]
+            : branchValue.children.length;
+        const segEntries: ProjectedBlockEntry[] = [];
+        for (let rI = prevReadEnd; rI < curReadLimit; rI += 1) {
+          const e = byReadIndex.get(rI);
+          if (e) segEntries.push(e);
+        }
+        const segBranch = branchValue.children.slice(
+          prevBranchEnd,
+          curBranchLimit
+        );
+        const lastSegEntry = segEntries.at(-1);
+        const nextVisibleEntry = projectedEntries.find(
+          (e) => e.readIndex >= curReadLimit
+        );
+        const insertRawIdx =
+          lastSegEntry && lastSegEntry.rawIndex >= 0
+            ? lastSegEntry.rawIndex + 1
+            : nextVisibleEntry && nextVisibleEntry.rawIndex >= 0
+              ? nextVisibleEntry.rawIndex
+              : currentRawDoc.children.length;
+        const err = diffVisibleSegment(
+          segEntries,
+          segBranch,
+          insertRawIdx,
+          nextVisibleEntry?.blockId
+        );
+        if (err) return err;
+        prevReadEnd = curReadLimit + 1;
+        prevBranchEnd = curBranchLimit + 1;
+      }
+    } else {
+      // Projected-aligned branch: fail closed if it carries any hidden block identity.
+      if (hiddenReadIndices.length > 0) {
+        for (const bNode of branchValue.children) {
+          if (
+            isElementNode(bNode) &&
+            typeof bNode.id === 'string' &&
+            hiddenBlockIds.has(bNode.id)
+          ) {
+            return makeToolError(
+              'denied',
+              preRev,
+              `Cannot modify hidden block "${bNode.id}"`
+            );
+          }
+        }
+      }
+      const lastEntry = projectedEntries.at(-1);
+      const appendRawIdx =
+        lastEntry && lastEntry.rawIndex >= 0
+          ? lastEntry.rawIndex + 1
+          : currentRawDoc.children.length;
+      const err = diffVisibleSegment(
+        projectedEntries,
+        branchValue.children,
+        appendRawIdx
       );
+      if (err) return err;
     }
 
-    if (ops.length === 0 && appended.length === 0) {
+    if (ops.length === 0) {
       return makeToolError(
         'unchanged',
         preRev,
@@ -3435,27 +3808,28 @@ export function createEditorAgent(
     }
 
     if (delivery === 'direct') {
-      const lastEntry = projectedEntries.at(-1);
-      let appendAt =
-        lastEntry && lastEntry.rawIndex >= 0
-          ? lastEntry.rawIndex + 1
-          : currentRawDoc.children.length;
-      const descendingOps = [...ops].sort((a, b) => b.rawIndex - a.rawIndex);
+      // Apply ops in descending rawIndex order (inserts before deletes/replaces at higher indices)
+      // so earlier raw indices never shift before later edits execute.
+      const orderedOps = [...ops].sort((a, b) => {
+        if (b.rawIndex !== a.rawIndex) return b.rawIndex - a.rawIndex;
+        if (a.kind === 'insert' && b.kind !== 'insert') return -1;
+        if (b.kind === 'insert' && a.kind !== 'insert') return 1;
+        return 0;
+      });
       const { committed, lensDenial } = runTxWithLensCheck(
         editor,
         options.lens,
         { merge: false, origin: 'ai:commit-branch', userId: authorId },
         (tx) => {
-          for (const op of descendingOps) {
-            tx.removeNodes([], op.rawIndex, 1);
-            if (op.kind === 'replace') {
-              tx.insertNodes([], op.rawIndex, [cloneValue(op.node)]);
-            } else if (op.rawIndex < appendAt) {
-              appendAt -= 1;
+          for (const op of orderedOps) {
+            if (op.kind === 'insert') {
+              tx.insertNodes([], op.rawIndex, cloneValue(op.nodes));
+            } else {
+              tx.removeNodes([], op.rawIndex, 1);
+              if (op.kind === 'replace') {
+                tx.insertNodes([], op.rawIndex, [cloneValue(op.node)]);
+              }
             }
-          }
-          if (appended.length > 0) {
-            tx.insertNodes([], appendAt, cloneValue(appended));
           }
         }
       );
@@ -3483,6 +3857,7 @@ export function createEditorAgent(
     }
 
     const edits: EditorEditItem[] = [];
+    const unanchoredInserts: Descendant[] = [];
     for (const op of ops) {
       if (op.kind === 'delete') {
         edits.push({
@@ -3490,20 +3865,37 @@ export function createEditorAgent(
           expectedRevision: preRev,
           mode: 'delete',
         });
-      } else {
+      } else if (op.kind === 'replace') {
         edits.push({
           blockId: op.blockId,
           expectedRevision: preRev,
           markdown: serializeMarkdown([op.node]),
           mode: 'replace',
         });
+      } else if (op.anchorAfterBlockId) {
+        edits.push({
+          blockId: op.anchorAfterBlockId,
+          expectedRevision: preRev,
+          markdown: serializeMarkdown(op.nodes),
+          mode: 'insert_after',
+        });
+      } else if (op.anchorBeforeBlockId) {
+        edits.push({
+          blockId: op.anchorBeforeBlockId,
+          expectedRevision: preRev,
+          markdown: serializeMarkdown(op.nodes),
+          mode: 'insert_before',
+        });
+      } else {
+        unanchoredInserts.push(...op.nodes);
       }
     }
-    const lastProjected = projectedEntries.at(-1);
-    if (appended.length > 0 && !lastProjected) {
-      const appendPlain = getPlainText(appended);
+    if (unanchoredInserts.length > 0 && edits.length === 0) {
+      const appendPlain = getPlainText(unanchoredInserts);
       const effectiveText =
-        appendPlain.length > 0 ? appendPlain : serializeMarkdown(appended);
+        appendPlain.length > 0
+          ? appendPlain
+          : serializeMarkdown(unanchoredInserts);
       if (effectiveText.length === 0) {
         return makeToolError(
           'unchanged',
@@ -3568,14 +3960,6 @@ export function createEditorAgent(
         postRevision: postRev,
         preRevision: preRev,
       };
-    }
-    if (appended.length > 0 && lastProjected) {
-      edits.push({
-        blockId: lastProjected.blockId,
-        expectedRevision: preRev,
-        markdown: serializeMarkdown(appended),
-        mode: 'insert_after',
-      });
     }
     return applyEditsToEditor(
       editor,
@@ -3773,14 +4157,14 @@ export function createSyncServerAgent(
         payloadHash,
         execOpts?.signal,
         () => '0',
-        async (): Promise<EditorToolResult> => {
+        async (sharedSignal): Promise<EditorToolResult> => {
           const isEditTool = name === `${prefix}_edit` || name === 'edit_block';
           const {
             projected: serverProjected,
             revision: rev,
             value: rawValue,
           } = await readRoomDocument(true);
-          if (execOpts?.signal?.aborted) return makeAborted(rev);
+          if (sharedSignal.aborted) return makeAborted(rev);
 
           options.onTrace?.({
             actor: authorId,
@@ -3814,7 +4198,7 @@ export function createSyncServerAgent(
             if (typeof server.run === 'function') {
               const runOpts: Record<string, unknown> = {
                 ...buildServerCallOptions(true),
-                ...(execOpts?.signal ? { signal: execOpts.signal } : {}),
+                signal: sharedSignal,
               };
               const runRes = await server.run(
                 options.room,
@@ -3822,9 +4206,15 @@ export function createSyncServerAgent(
                 (roomEditor: Editor) => {
                   const liveRev = readSyncLiveRevision();
                   const effectiveRev = liveRev ?? rev;
+                  const roomRawDoc = getRawEditorValue(roomEditor);
+                  const comparableRoomDoc =
+                    serverProjected && isCustomLens(options.lens)
+                      ? projectDocumentWithLens(roomRawDoc, options.lens)
+                      : roomRawDoc;
                   if (
                     liveRev === undefined &&
-                    !sameValue(getRawEditorValue(roomEditor), rawValue)
+                    !sameValue(comparableRoomDoc, rawValue) &&
+                    !sameValue(roomEditor.read.value(), rawValue)
                   ) {
                     const rawList: unknown = Array.isArray(input.edits)
                       ? input.edits
@@ -3854,7 +4244,6 @@ export function createSyncServerAgent(
                 },
                 Object.keys(runOpts).length > 0 ? runOpts : undefined
               );
-              if (execOpts?.signal?.aborted) return makeAborted(rev);
               // Never fall through from server.run to server.admit (prevents double-writes).
               if (runRes && typeof runRes === 'object' && 'ok' in runRes) {
                 const typedRes = runRes as EditorToolResult;
@@ -3878,6 +4267,7 @@ export function createSyncServerAgent(
                   preRevision: rev,
                 });
               }
+              if (sharedSignal.aborted) return makeAborted(rev);
               return finish(
                 makeToolError(
                   'invalid',
@@ -3941,11 +4331,26 @@ export function createSyncServerAgent(
                 typeof admission.revision === 'number'
                   ? admission.revision
                   : undefined;
+              const committedEnv = admission.committed as
+                | {
+                    readonly clientSeq?: number;
+                    readonly originalSteps?: readonly Step[];
+                    readonly steps?: readonly Step[];
+                  }
+                | undefined;
+              const committedOriginalSteps =
+                committedEnv?.originalSteps ?? committedEnv?.steps;
+              const stepsMismatch =
+                Array.isArray(committedOriginalSteps) &&
+                !sameValue(committedOriginalSteps, capturedSteps);
               if (
+                (admission as { readonly deduplicated?: unknown })
+                  .deduplicated === true ||
                 (admittedRev !== undefined && admittedRev <= baseRevision) ||
-                (admission.committed &&
-                  typeof admission.committed.clientSeq === 'number' &&
-                  admission.committed.clientSeq !== clientSeq)
+                (committedEnv &&
+                  typeof committedEnv.clientSeq === 'number' &&
+                  committedEnv.clientSeq !== clientSeq) ||
+                stepsMismatch
               ) {
                 return finish(
                   makeToolError(
@@ -4147,6 +4552,13 @@ export function decideChange(
     | AiSuggestionRecord
     | undefined;
   if (!sug) return false;
+  const docRoot = normalizeDocRoot(sug.root);
+  if (
+    isPathLockedOnEditor(editor, sug.path, docRoot) ||
+    (docRoot !== undefined && isPathLockedOnEditor(editor, [], 'main'))
+  ) {
+    return false;
+  }
   if (decision === 'reject') {
     const committed = editor.tx(
       (tx) => {
@@ -4156,7 +4568,6 @@ export function decideChange(
     );
     return committed !== null;
   }
-  const docRoot = normalizeDocRoot(sug.root);
   const rawLeaf = getNodeAtDoc(getRawEditorValue(editor), sug.path, docRoot);
   if (!rawLeaf || !isTextNode(rawLeaf)) return false;
   const committed = editor.tx(
@@ -4294,9 +4705,8 @@ export function hasEditableAISelection(
   const checkReadIndex = (readIdx: number): boolean => {
     if (readIdx < 0 || readIdx >= readNodes.length) return false;
     const entry = byReadIndex.get(readIdx);
-    if (!entry) return false;
-    const rawIdx = entry.rawIndex >= 0 ? entry.rawIndex : readIdx;
-    const rawBlockPath: Path = [rawIdx];
+    if (!entry || entry.rawIndex < 0) return false;
+    const rawBlockPath: Path = [entry.rawIndex];
     if (isPathLockedOnEditor(editor, rawBlockPath, root)) return false;
     if (
       refs?.lockedBlocks?.some(
@@ -4318,8 +4728,8 @@ export function hasEditableAISelection(
       const idx = p[0];
       if (typeof idx !== 'number' || !checkReadIndex(idx)) return false;
       const entry = byReadIndex.get(idx);
-      const rawPath =
-        entry && entry.rawIndex >= 0 ? [entry.rawIndex, ...p.slice(1)] : p;
+      if (!entry || entry.rawIndex < 0) return false;
+      const rawPath: Path = [entry.rawIndex, ...p.slice(1)];
       if (isPathLockedOnEditor(editor, rawPath, root)) return false;
     }
     return true;
@@ -4512,6 +4922,37 @@ function getRelativeDescendant(
   return cur;
 }
 
+function buildForbiddenReplacementMask(a: string, b: string): Uint8Array {
+  const mask = new Uint8Array(b.length);
+  let hasBracketToken = false;
+  // Mark bracketed replacement tokens (e.g. [REDACTED], <redacted>) not present verbatim in raw text.
+  const bracketRe = /\[[^[\]\s]{1,64}\]|<[^<>\s]{1,64}>/g;
+  let m: RegExpExecArray | null;
+  while ((m = bracketRe.exec(b)) !== null) {
+    if (!a.includes(m[0])) {
+      hasBracketToken = true;
+      for (let k = m.index; k < m.index + m[0].length; k += 1) {
+        mask[k] = 1;
+      }
+    }
+  }
+  if (!hasBracketToken && !/\s/.test(b) && !a.includes(b)) {
+    mask.fill(1);
+    return mask;
+  }
+  const wordRe = /\S+/g;
+  while ((m = wordRe.exec(b)) !== null) {
+    const token = m[0];
+    if (token.includes('[') || token.includes('<')) continue;
+    if (!a.includes(token)) {
+      for (let k = m.index; k < m.index + token.length; k += 1) {
+        mask[k] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
 function findLongestCommonSubstring(
   a: string,
   b: string
@@ -4523,6 +4964,7 @@ function findLongestCommonSubstring(
   if (a.length < 2 || b.length < 2 || a.length * b.length > 200_000) {
     return null;
   }
+  const forbiddenB = buildForbiddenReplacementMask(a, b);
   const prev = new Int32Array(b.length + 1);
   let bestLen = 0;
   let bestA = 0;
@@ -4530,7 +4972,7 @@ function findLongestCommonSubstring(
   for (let i = 1; i <= a.length; i += 1) {
     const chA = a.charCodeAt(i - 1);
     for (let j = b.length; j >= 1; j -= 1) {
-      if (chA === b.charCodeAt(j - 1)) {
+      if (forbiddenB[j - 1] === 0 && chA === b.charCodeAt(j - 1)) {
         const cur = prev[j - 1] + 1;
         prev[j] = cur;
         if (cur > bestLen) {
@@ -4702,7 +5144,9 @@ export function serializeAIEditContext(
     const providedRef =
       providedByPath.get(rawPath.join(',')) ?? providedByPath.get(String(i));
     const locked =
-      providedRef !== undefined || isPathLockedOnEditor(editor, rawPath, root);
+      entry.rawIndex < 0 ||
+      providedRef !== undefined ||
+      isPathLockedOnEditor(editor, rawPath, root);
     if (!locked) {
       unlockedRun.push(projectedNode);
       continue;
@@ -4775,7 +5219,8 @@ export function serializeAISelectionMarkdown(
     selectedEntries.push({
       idx: i,
       node: cloneValue(entry.projectedNode),
-      sourceNode: readNodes[i] ?? entry.rawNode,
+      sourceNode:
+        entry.rawIndex >= 0 ? entry.rawNode : (readNodes[i] ?? entry.rawNode),
     });
   }
   if (selectedEntries.length === 0) return '';

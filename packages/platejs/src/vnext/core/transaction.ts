@@ -790,6 +790,7 @@ export function createTransactionHandle(params: {
           hasOptRoot || opts?.at !== undefined
         );
     if (pt) {
+      if (txDelete.hasVoidAncestor(pt.path, pt.root)) return;
       const leaf = getNode(pt.path, pt.root);
       const safeOffset =
         leaf && isTextNode(leaf)

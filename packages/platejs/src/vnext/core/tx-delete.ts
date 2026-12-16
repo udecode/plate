@@ -97,6 +97,7 @@ interface TxDeleteHelpers {
     length?: number,
     root?: string
   ) => void;
+  readonly hasVoidAncestor: (path: Path, root?: string) => boolean;
 }
 
 function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
@@ -117,12 +118,16 @@ function hasSameLeafMarks(a: Descendant, b: Descendant): boolean {
 export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
   const activeSchema = host.schema;
 
-  const isVoidElement = (node: Descendant | null | undefined): boolean =>
-    Boolean(
-      node &&
-      isElementNode(node) &&
-      (activeSchema.isVoid(node.type) || DEFAULT_VOID_TYPES.has(node.type))
-    );
+  const isVoidElement = (node: Descendant | null | undefined): boolean => {
+    if (!node || !isElementNode(node)) return false;
+    if (activeSchema.isVoid(node.type) || DEFAULT_VOID_TYPES.has(node.type)) {
+      return true;
+    }
+    const def = activeSchema.nodes.get(node.type) as
+      | { readonly isVoid?: boolean }
+      | undefined;
+    return def?.isVoid === true;
+  };
 
   const findFirstNonVoidTextPointInNode = (
     node: Descendant,
@@ -157,7 +162,10 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
     if (path.length < 2) return false;
     const node = host.getNode(path, root);
     if (!node || !isElementNode(node)) return false;
-    if (activeSchema.isInline(node.type)) return true;
+    const def = activeSchema.nodes.get(node.type) as
+      | { readonly isInline?: boolean }
+      | undefined;
+    if (activeSchema.isInline(node.type) || def?.isInline === true) return true;
     const parent = host.getNode(path.slice(0, -1), root);
     if (parent && isElementNode(parent) && parent.children.some(isTextNode)) {
       return true;
@@ -184,25 +192,115 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
   const hasVoidAncestor = (path: Path, root?: string): boolean =>
     findVoidAncestorPath(path, root) !== null;
 
+  const findVoidInSubtree = (
+    node: Descendant | null,
+    path: Path,
+    preferLast: boolean
+  ): Path | null => {
+    if (!node || !isElementNode(node)) return null;
+    if (isVoidElement(node)) return path;
+    if (preferLast) {
+      for (let i = node.children.length - 1; i >= 0; i -= 1) {
+        const found = findVoidInSubtree(node.children[i], [...path, i], true);
+        if (found) return found;
+      }
+      return null;
+    }
+    for (let i = 0; i < node.children.length; i += 1) {
+      const found = findVoidInSubtree(node.children[i], [...path, i], false);
+      if (found) return found;
+    }
+    return null;
+  };
+
   const findVoidBetweenPath = (
     pathA: Path,
     pathB: Path,
-    root?: string
+    root?: string,
+    preferLast = false
   ): Path | null => {
+    const cmp = pathCompare(pathA, pathB);
+    if (cmp === 0) return null;
+    const lo = cmp < 0 ? pathA : pathB;
+    const hi = cmp < 0 ? pathB : pathA;
     let commonLen = 0;
-    const minLen = Math.min(pathA.length, pathB.length);
-    while (commonLen < minLen && pathA[commonLen] === pathB[commonLen]) {
+    const minLen = Math.min(lo.length, hi.length);
+    while (commonLen < minLen && lo[commonLen] === hi[commonLen]) {
       commonLen += 1;
     }
-    if (commonLen >= minLen) return null;
-    const parentPath = pathA.slice(0, commonLen);
-    const lo = Math.min(pathA[commonLen], pathB[commonLen]);
-    const hi = Math.max(pathA[commonLen], pathB[commonLen]);
-    for (let idx = lo + 1; idx < hi; idx += 1) {
-      const p = [...parentPath, idx];
-      if (isVoidElement(host.getNode(p, root))) return p;
+    if (commonLen >= lo.length || commonLen >= hi.length) return null;
+
+    const commonAncestor = lo.slice(0, commonLen);
+
+    const checkLoSide = (): Path | null => {
+      if (preferLast) {
+        for (let depth = commonLen + 1; depth < lo.length; depth += 1) {
+          const parentPath = lo.slice(0, depth);
+          const count = getChildCount(parentPath, root);
+          for (let idx = count - 1; idx > lo[depth]; idx -= 1) {
+            const p = [...parentPath, idx];
+            const found = findVoidInSubtree(host.getNode(p, root), p, true);
+            if (found) return found;
+          }
+        }
+      } else {
+        for (let depth = lo.length - 1; depth > commonLen; depth -= 1) {
+          const parentPath = lo.slice(0, depth);
+          const count = getChildCount(parentPath, root);
+          for (let idx = lo[depth] + 1; idx < count; idx += 1) {
+            const p = [...parentPath, idx];
+            const found = findVoidInSubtree(host.getNode(p, root), p, false);
+            if (found) return found;
+          }
+        }
+      }
+      return null;
+    };
+
+    const checkMiddle = (): Path | null => {
+      if (preferLast) {
+        for (let idx = hi[commonLen] - 1; idx > lo[commonLen]; idx -= 1) {
+          const p = [...commonAncestor, idx];
+          const found = findVoidInSubtree(host.getNode(p, root), p, true);
+          if (found) return found;
+        }
+      } else {
+        for (let idx = lo[commonLen] + 1; idx < hi[commonLen]; idx += 1) {
+          const p = [...commonAncestor, idx];
+          const found = findVoidInSubtree(host.getNode(p, root), p, false);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const checkHiSide = (): Path | null => {
+      if (preferLast) {
+        for (let depth = hi.length - 1; depth > commonLen; depth -= 1) {
+          const parentPath = hi.slice(0, depth);
+          for (let idx = hi[depth] - 1; idx >= 0; idx -= 1) {
+            const p = [...parentPath, idx];
+            const found = findVoidInSubtree(host.getNode(p, root), p, true);
+            if (found) return found;
+          }
+        }
+      } else {
+        for (let depth = commonLen + 1; depth < hi.length; depth += 1) {
+          const parentPath = hi.slice(0, depth);
+          for (let idx = 0; idx < hi[depth]; idx += 1) {
+            const p = [...parentPath, idx];
+            const found = findVoidInSubtree(host.getNode(p, root), p, false);
+            if (found) return found;
+          }
+        }
+      }
+      return null;
+    };
+
+    if (preferLast) {
+      return checkHiSide() ?? checkMiddle() ?? checkLoSide();
     }
-    return null;
+    return checkLoSide() ?? checkMiddle() ?? checkHiSide();
   };
 
   const hasVoidBetween = (pathA: Path, pathB: Path, root?: string): boolean =>
@@ -385,7 +483,7 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
     const end = start === anchor ? focus : anchor;
 
     if (cmp === 0) {
-      if (end.offset > start.offset) {
+      if (end.offset > start.offset && !hasVoidAncestor(start.path, root)) {
         host.deleteText(
           start.path,
           start.offset,
@@ -894,6 +992,7 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
       Math.min(targetPt.offset, leaf.text.length)
     );
     const anchorPt: Point = { offset: clampedOffset, path: targetPt.path };
+    if (hasVoidAncestor(anchorPt.path, targetRoot)) return;
 
     if (!reverse) {
       if (anchorPt.offset < leaf.text.length) {
@@ -922,27 +1021,33 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
         'next',
         targetRoot
       );
-      if (!nextLeaf || hasVoidAncestor(anchorPt.path, targetRoot)) return;
+      if (!nextLeaf) return;
       const curBlockPath = findTextBlockPath(anchorPt.path, targetRoot);
       const nextBlockPath = findTextBlockPath(nextLeaf.path, targetRoot);
       const sameBlock = pathEquals(curBlockPath, nextBlockPath);
       if (sameBlock) {
         const inlineVoidPath =
-          findVoidAncestorPath(nextLeaf.path, targetRoot) ??
-          findVoidBetweenPath(anchorPt.path, nextLeaf.path, targetRoot);
-        if (inlineVoidPath) {
-          removeInlineVoidAt(
-            inlineVoidPath,
-            curBlockPath,
+          findVoidBetweenPath(
+            anchorPt.path,
+            nextLeaf.path,
             targetRoot,
-            updateSelection
-          );
+            false
+          ) ?? findVoidAncestorPath(nextLeaf.path, targetRoot);
+        if (inlineVoidPath) {
+          if (isInlineElementAt(inlineVoidPath, targetRoot)) {
+            removeInlineVoidAt(
+              inlineVoidPath,
+              curBlockPath,
+              targetRoot,
+              updateSelection
+            );
+          }
           return;
         }
       } else if (
         hasVoidAncestor(nextLeaf.path, targetRoot) ||
         crossesTableBoundary(curBlockPath, nextBlockPath, targetRoot) ||
-        hasVoidBetween(curBlockPath, nextBlockPath, targetRoot)
+        hasVoidBetween(anchorPt.path, nextLeaf.path, targetRoot)
       ) {
         return;
       }
@@ -1001,27 +1106,29 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
       'prev',
       targetRoot
     );
-    if (!prevLeaf || hasVoidAncestor(anchorPt.path, targetRoot)) return;
+    if (!prevLeaf) return;
     const curBlockPath = findTextBlockPath(anchorPt.path, targetRoot);
     const prevBlockPath = findTextBlockPath(prevLeaf.path, targetRoot);
     const sameBlock = pathEquals(curBlockPath, prevBlockPath);
     if (sameBlock) {
       const inlineVoidPath =
-        findVoidAncestorPath(prevLeaf.path, targetRoot) ??
-        findVoidBetweenPath(prevLeaf.path, anchorPt.path, targetRoot);
+        findVoidBetweenPath(prevLeaf.path, anchorPt.path, targetRoot, true) ??
+        findVoidAncestorPath(prevLeaf.path, targetRoot);
       if (inlineVoidPath) {
-        removeInlineVoidAt(
-          inlineVoidPath,
-          curBlockPath,
-          targetRoot,
-          updateSelection
-        );
+        if (isInlineElementAt(inlineVoidPath, targetRoot)) {
+          removeInlineVoidAt(
+            inlineVoidPath,
+            curBlockPath,
+            targetRoot,
+            updateSelection
+          );
+        }
         return;
       }
     } else if (
       hasVoidAncestor(prevLeaf.path, targetRoot) ||
       crossesTableBoundary(prevBlockPath, curBlockPath, targetRoot) ||
-      hasVoidBetween(prevBlockPath, curBlockPath, targetRoot)
+      hasVoidBetween(prevLeaf.path, anchorPt.path, targetRoot)
     ) {
       return;
     }
@@ -1047,5 +1154,6 @@ export function createTxDeleteHelpers(host: TxDeleteHost): TxDeleteHelpers {
   return {
     deleteExpandedTextRange,
     deleteTextFromHandle,
+    hasVoidAncestor,
   };
 }

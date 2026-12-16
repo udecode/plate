@@ -18,7 +18,11 @@ import {
   type Point,
   type Step,
 } from '../../core';
-import { sanitizeInterchangeUrl } from '../../interchange';
+import {
+  decideInterchangeUrl,
+  type InterchangeUrlRole,
+  sanitizeInterchangeUrl,
+} from '../../interchange';
 import { hasAsciiControl } from '../../interchange/url-policy';
 
 /** Non-destructive crop insets in normalized percentages (`0` to `< 100`). */
@@ -487,7 +491,7 @@ export const ImageRules = Object.freeze({
     match: /https?:\/\/\S+\.(?:png|jpe?g|gif|webp|avif|svg)(?:\?\S*)?$/i,
     run: (editor, match, point) => {
       const rawUrl = (match[0] ?? '').trim();
-      const safeUrl = sanitizeInterchangeUrl(rawUrl);
+      const safeUrl = sanitizeInterchangeUrl(rawUrl, 'image');
       if (!safeUrl) return false;
       const imgPlugin = editor.plugin(BaseImagePlugin);
       const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
@@ -496,7 +500,7 @@ export const ImageRules = Object.freeze({
       const transformUrlFn =
         opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
       const finalUrl = transformUrlFn
-        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl)) ?? safeUrl)
+        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl), 'image') ?? safeUrl)
         : safeUrl;
       return applyMediaBlockInputRule(editor, match, point, {
         children: [{ text: '' }],
@@ -510,14 +514,14 @@ export const ImageRules = Object.freeze({
     run: (editor, match, point) => {
       const alt = match[1] ?? '';
       const rawUrl = (match[2] ?? '').trim();
-      const safeUrl = sanitizeInterchangeUrl(rawUrl);
+      const safeUrl = sanitizeInterchangeUrl(rawUrl, 'image');
       if (!safeUrl) return false;
       const imgPlugin = editor.plugin(BaseImagePlugin);
       const opts = imgPlugin.options as BaseMediaPluginOptions | undefined;
       const transformUrlFn =
         opts?.transformUrl ?? opts?.initialState?.transformUrl ?? null;
       const finalUrl = transformUrlFn
-        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl)) ?? safeUrl)
+        ? (sanitizeInterchangeUrl(transformUrlFn(safeUrl), 'image') ?? safeUrl)
         : safeUrl;
       return applyMediaBlockInputRule(editor, match, point, {
         ...(alt ? { alt } : {}),
@@ -579,7 +583,7 @@ export const BaseImagePlugin = definePlugin({
         alt: typeof el.alt === 'string' ? el.alt : undefined,
         src:
           typeof el.url === 'string'
-            ? (sanitizeInterchangeUrl(el.url) ?? undefined)
+            ? (sanitizeInterchangeUrl(el.url, 'image') ?? undefined)
             : undefined,
       },
       tag: 'img',
@@ -591,7 +595,7 @@ export const BaseImagePlugin = definePlugin({
   options: DEFAULT_MEDIA_OPTIONS,
   renderStatic: (node) => {
     const el = node as ImageElement;
-    const safe = sanitizeInterchangeUrl(el.url ?? '') ?? '';
+    const safe = sanitizeInterchangeUrl(el.url ?? '', 'image') ?? '';
     return `<img src="${escapeHtmlAttr(safe)}" alt="${escapeHtmlAttr(el.alt ?? '')}" />`;
   },
 });
@@ -688,15 +692,26 @@ function resolveMediaGuardPolicy(options: MediaGuardPluginOptions): {
   };
 }
 
+function resolveMediaUrlRole(
+  elementType: string,
+  field: string
+): InterchangeUrlRole {
+  if (field === 'poster' || elementType === 'img' || elementType === 'image') {
+    return 'image';
+  }
+  return 'media';
+}
+
 function checkMediaUrl(
   url: string,
-  isAllowedUrl: ((url: string) => boolean) | null
+  isAllowedUrl: ((url: string) => boolean) | null,
+  role: InterchangeUrlRole = 'image'
 ): MediaGuardUrlValidation {
-  const safe = sanitizeInterchangeUrl(url);
-  if (!safe) {
+  const decision = decideInterchangeUrl(role, url);
+  if (!decision.ok) {
     return { allowed: false, reason: 'not-allowed', urls: [url] };
   }
-  if (isAllowedUrl && !isAllowedUrl(safe)) {
+  if (isAllowedUrl && !isAllowedUrl(decision.url)) {
     return { allowed: false, reason: 'not-allowed', urls: [url] };
   }
   return { allowed: true };
@@ -704,10 +719,20 @@ function checkMediaUrl(
 
 const MEDIA_URL_FIELDS = ['poster', 'sourceUrl', 'src', 'url'] as const;
 const MEDIA_SRCSET_FIELDS = ['srcSet', 'srcset'] as const;
+const SRCSET_DESCRIPTOR_RE = /^(?:[1-9]\d*w|(?:\d+(?:\.\d+)?|\.\d+)x)$/i;
 
-function collectSrcsetUrls(raw: string, out: string[]): void {
+interface MediaUrlCheckEntry {
+  readonly role: InterchangeUrlRole;
+  readonly url: string;
+}
+
+function collectSrcsetUrls(
+  raw: string,
+  out: MediaUrlCheckEntry[],
+  invalid: string[]
+): void {
   if (hasAsciiControl(raw)) {
-    out.push(raw);
+    invalid.push(raw);
     return;
   }
   const n = raw.length;
@@ -732,35 +757,55 @@ function collectSrcsetUrls(raw: string, out: string[]): void {
       endedWithComma = true;
     }
     const url = raw.slice(urlStart, urlEnd);
+    let descriptor = '';
     if (!endedWithComma) {
-      while (i < n && raw.charCodeAt(i) !== 44) {
+      const descStart = i;
+      let parenDepth = 0;
+      while (i < n) {
+        const ch = raw.charCodeAt(i);
+        if (ch === 40) {
+          parenDepth += 1;
+        } else if (ch === 41 && parenDepth > 0) {
+          parenDepth -= 1;
+        } else if (ch === 44 && parenDepth === 0) {
+          break;
+        }
         i += 1;
       }
+      descriptor = raw.slice(descStart, i).trim();
       if (i < n && raw.charCodeAt(i) === 44) {
         i += 1;
       }
     }
+    if (descriptor.length > 0 && !SRCSET_DESCRIPTOR_RE.test(descriptor)) {
+      invalid.push(raw);
+      return;
+    }
     if (url.length > 0) {
-      out.push(url);
+      out.push({ role: 'image', url });
       found += 1;
     }
   }
   if (found === 0 && raw.length > 0) {
-    out.push(raw);
+    invalid.push(raw);
   }
 }
 
 function collectMediaPropsUrls(
   rec: Readonly<Record<string, unknown>>,
-  out: string[]
+  out: MediaUrlCheckEntry[],
+  invalid: string[]
 ): void {
+  const elementType = typeof rec.type === 'string' ? rec.type : 'img';
   for (const field of MEDIA_URL_FIELDS) {
     const val = rec[field];
-    if (typeof val === 'string') out.push(val);
+    if (typeof val === 'string') {
+      out.push({ role: resolveMediaUrlRole(elementType, field), url: val });
+    }
   }
   for (const field of MEDIA_SRCSET_FIELDS) {
     const val = rec[field];
-    if (typeof val === 'string') collectSrcsetUrls(val, out);
+    if (typeof val === 'string') collectSrcsetUrls(val, out, invalid);
   }
 }
 
@@ -779,15 +824,16 @@ function stepTouchesMediaPropsOrType(
 
 function collectMediaUrlsFromNodes(
   nodes: readonly Descendant[],
-  out: string[]
+  out: MediaUrlCheckEntry[],
+  invalid: string[]
 ): void {
   for (const node of nodes) {
     if (!isElementNode(node)) continue;
     if (MEDIA_ELEMENT_TYPES.has(node.type)) {
-      collectMediaPropsUrls(node, out);
+      collectMediaPropsUrls(node, out, invalid);
     }
     if (node.children.length > 0) {
-      collectMediaUrlsFromNodes(node.children, out);
+      collectMediaUrlsFromNodes(node.children, out, invalid);
     }
   }
 }
@@ -830,6 +876,7 @@ function createMediaGuardCapability(
         for (const step of draft.steps) {
           const nextTargets: DirtyMediaTarget[] = [];
           let movedDescendantFromDirtySubtree = false;
+          let splitInheritsDeep = false;
 
           for (const target of dirtyTargets) {
             if (
@@ -839,6 +886,15 @@ function createMediaGuardCapability(
               pathIsAncestor(target.path, step.from)
             ) {
               movedDescendantFromDirtySubtree = true;
+            }
+            if (
+              target.deep &&
+              step.kind === 'splitNode' &&
+              step.root === target.root &&
+              (pathEquals(target.path, step.path) ||
+                pathIsAncestor(target.path, step.path))
+            ) {
+              splitInheritsDeep = true;
             }
             const mapped = mapDirtyMediaTarget(target, step);
             if (mapped) nextTargets.push(mapped);
@@ -874,7 +930,7 @@ function createMediaGuardCapability(
             const rightSiblingPath = step.path.slice();
             rightSiblingPath[rightSiblingPath.length - 1] += 1;
             dirtyTargets.push({
-              deep: false,
+              deep: splitInheritsDeep,
               path: rightSiblingPath,
               root: step.root,
             });
@@ -895,7 +951,8 @@ function createMediaGuardCapability(
 
         if (dirtyTargets.length === 0) return { allow: true };
 
-        const urlsToCheck: string[] = [];
+        const urlsToCheck: MediaUrlCheckEntry[] = [];
+        const rejected: string[] = [];
         const checkedNodes = new Set<object>();
         const deepCheckedNodes = new Set<object>();
         for (const target of dirtyTargets) {
@@ -904,21 +961,22 @@ function createMediaGuardCapability(
           if (target.deep) {
             if (deepCheckedNodes.has(node)) continue;
             deepCheckedNodes.add(node);
-            collectMediaUrlsFromNodes([node], urlsToCheck);
+            collectMediaUrlsFromNodes([node], urlsToCheck, rejected);
           } else {
             if (checkedNodes.has(node) || deepCheckedNodes.has(node)) continue;
             checkedNodes.add(node);
             if (MEDIA_ELEMENT_TYPES.has(node.type)) {
-              collectMediaPropsUrls(node, urlsToCheck);
+              collectMediaPropsUrls(node, urlsToCheck, rejected);
             }
           }
         }
 
-        if (urlsToCheck.length === 0) return { allow: true };
-        const rejected: string[] = [];
-        for (const u of urlsToCheck) {
-          const verdict = checkMediaUrl(u, isAllowedUrl);
-          if (!verdict.allowed) rejected.push(u);
+        if (urlsToCheck.length === 0 && rejected.length === 0) {
+          return { allow: true };
+        }
+        for (const entry of urlsToCheck) {
+          const verdict = checkMediaUrl(entry.url, isAllowedUrl, entry.role);
+          if (!verdict.allowed) rejected.push(entry.url);
         }
         if (rejected.length > 0) {
           onReject?.({ reason: 'not-allowed', urls: rejected });

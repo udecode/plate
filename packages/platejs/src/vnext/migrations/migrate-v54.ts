@@ -8,6 +8,7 @@ import {
   isTextNode,
   type TextNode,
 } from '../core';
+import { sanitizeInterchangeUrl } from '../interchange';
 import {
   applyV4ChangeJsonToDocument,
   applyV4StepsToDocument,
@@ -67,33 +68,7 @@ const UNSAFE_CSS_RE = /javascript:|vbscript:|expression\s*\(|url\s*\(/i;
 
 /** Returns true when a URL uses an allowed safe scheme or relative path. */
 export function isSafeMigrationUrl(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return false;
-  // Reject ASCII control characters / obfuscated protocol whitespace
-  let cleaned = '';
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const code = trimmed.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return false;
-    cleaned += trimmed[i];
-  }
-  if (
-    cleaned.startsWith('/') ||
-    cleaned.startsWith('#') ||
-    cleaned.startsWith('./') ||
-    cleaned.startsWith('../')
-  ) {
-    return true;
-  }
-  const colonIdx = cleaned.indexOf(':');
-  if (colonIdx === -1) return true;
-  const scheme = cleaned.slice(0, colonIdx).toLowerCase();
-  return (
-    scheme === 'http' ||
-    scheme === 'https' ||
-    scheme === 'mailto' ||
-    scheme === 'tel'
-  );
+  return typeof raw === 'string' && sanitizeInterchangeUrl(raw) !== null;
 }
 
 function isSafeCssValue(val: unknown): boolean {

@@ -11,7 +11,10 @@ import {
   sanitizeStyleString,
   sanitizeUrl,
 } from '../core';
-import { isSafeStyleValue } from '../interchange/css-safety';
+import {
+  isSafeStyleValue,
+  normalizeCssPropertyName,
+} from '../interchange/css-safety';
 import {
   decideInterchangeUrl,
   hasAsciiControl,
@@ -2596,7 +2599,8 @@ export function resolveWorkspaceDocumentAccess(
   if (
     roleOrInput === null ||
     roleOrInput === undefined ||
-    typeof roleOrInput !== 'object'
+    typeof roleOrInput !== 'object' ||
+    Array.isArray(roleOrInput)
   ) {
     return FAIL_CLOSED_WORKSPACE_ACCESS;
   }
@@ -2647,13 +2651,25 @@ export function resolveWorkspaceDocumentAccess(
     typeof access?.syncAccess === 'string'
       ? access.syncAccess.trim().toLowerCase()
       : '';
-  const syncDenied = normalizedSyncAccess === 'none';
+  const hasSyncAccess = normalizedSyncAccess.length > 0;
+  const syncAllowedValue =
+    normalizedSyncAccess === 'edit' ||
+    normalizedSyncAccess === 'admin' ||
+    normalizedSyncAccess === 'suggest' ||
+    normalizedSyncAccess === 'read';
+  const syncDenied = hasSyncAccess && !syncAllowedValue;
+  const syncSuggestOnly = normalizedSyncAccess === 'suggest';
   const syncReadOnly = normalizedSyncAccess === 'read' || syncDenied;
   const editable = !isArchived && !isLocked && !settling && !syncReadOnly;
-  const canEdit = editable && roleAllowsEdit;
+  const canEdit = editable && !syncSuggestOnly && roleAllowsEdit;
   const canSuggest = editable && roleAllowsSuggest;
   const canComment = Boolean(
-    !isArchived && !isLocked && !isDatabase && roleAllowsComment
+    !isArchived &&
+    !isLocked &&
+    !isDatabase &&
+    !settling &&
+    !syncDenied &&
+    roleAllowsComment
   );
   const explicitCanUseAI =
     typeof access?.canUseAI === 'boolean' ? access.canUseAI : undefined;
@@ -2750,18 +2766,78 @@ const IMPORT_URL_PROP_KEYS = new Set([
 const IMPORT_CSS_PROP_KEYS = new Set([
   '-moz-binding',
   'background',
+  'background-color',
   'background-image',
+  'backgroundcolor',
   'backgroundimage',
   'behavior',
+  'border',
+  'border-bottom',
+  'border-collapse',
+  'border-color',
   'border-image',
+  'border-left',
+  'border-radius',
+  'border-right',
+  'border-style',
+  'border-top',
+  'border-width',
+  'borderbottom',
+  'bordercollapse',
+  'bordercolor',
   'borderimage',
+  'borderleft',
+  'borderradius',
+  'borderright',
+  'borderstyle',
+  'bordertop',
+  'borderwidth',
+  'clip-path',
+  'clippath',
+  'color',
   'cursor',
+  'direction',
   'filter',
+  'font-family',
+  'font-size',
+  'font-style',
+  'font-weight',
+  'fontfamily',
+  'fontsize',
+  'fontstyle',
+  'fontweight',
+  'letter-spacing',
+  'letterspacing',
+  'line-height',
+  'lineheight',
+  'list-style',
   'list-style-image',
+  'list-style-type',
+  'liststyle',
   'liststyleimage',
+  'liststyletype',
+  'mask',
   'mask-image',
   'maskimage',
   'mozbinding',
+  'offset-path',
+  'offsetpath',
+  'shape-outside',
+  'shapeoutside',
+  'text-align',
+  'text-decoration',
+  'text-indent',
+  'text-transform',
+  'textalign',
+  'textdecoration',
+  'textindent',
+  'texttransform',
+  'vertical-align',
+  'verticalalign',
+  'white-space',
+  'whitespace',
+  'word-break',
+  'wordbreak',
 ]);
 
 const IMPORT_FORBIDDEN_ATTR_KEYS = new Set([
@@ -2814,17 +2890,23 @@ interface SanitizeImportState {
   visitedNodes: number;
 }
 
+interface SanitizeImportResult {
+  readonly truncated: boolean;
+  readonly value: unknown;
+}
+
 function sanitizeImportStyleObject(
   record: Readonly<Record<string, unknown>>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(record)) {
-    if (!isSafeObjectKey(key)) continue;
-    const lowerKey = key.toLowerCase();
+    if (!isSafeObjectKey(key) || key !== key.trim()) continue;
+    const normalized = normalizeCssPropertyName(key);
+    if (!normalized) continue;
     if (
-      lowerKey === 'behavior' ||
-      lowerKey === '-moz-binding' ||
-      lowerKey === 'mozbinding'
+      normalized === 'behavior' ||
+      normalized === '-moz-binding' ||
+      normalized === 'mozbinding'
     ) {
       continue;
     }
@@ -2843,52 +2925,57 @@ function sanitizeImportValue(
   value: unknown,
   state: SanitizeImportState,
   depth: number
-): unknown {
+): SanitizeImportResult {
   if (value === null || value === undefined || typeof value !== 'object') {
-    return value;
+    return { truncated: false, value };
   }
   if (depth > MAX_IMPORT_DEPTH || state.visitedNodes >= MAX_IMPORT_NODES) {
-    return undefined;
+    return { truncated: true, value: undefined };
   }
-  if (state.active.has(value)) return undefined;
-  if (state.memo.has(value)) return state.memo.get(value);
+  if (state.active.has(value)) return { truncated: true, value: undefined };
+  if (state.memo.has(value)) {
+    return { truncated: false, value: state.memo.get(value) };
+  }
 
   state.visitedNodes += 1;
 
   if (value instanceof Date) {
     const copy = new Date(value);
     state.memo.set(value, copy);
-    return copy;
+    return { truncated: false, value: copy };
   }
   if (value instanceof RegExp) {
     const copy = new RegExp(value.source, value.flags);
     state.memo.set(value, copy);
-    return copy;
+    return { truncated: false, value: copy };
   }
   if (value instanceof ArrayBuffer) {
     const copy = value.slice(0);
     state.memo.set(value, copy);
-    return copy;
+    return { truncated: false, value: copy };
   }
   if (ArrayBuffer.isView(value)) {
     const copy = cloneValue(value);
     state.memo.set(value, copy);
-    return copy;
+    return { truncated: false, value: copy };
   }
 
   state.active.add(value);
   try {
+    let truncated = false;
     if (value instanceof Set) {
       const out = new Set<unknown>();
       for (const item of value) {
         if (typeof item === 'string') {
           if (!hasDangerousUrlScheme(item)) out.add(item);
         } else {
-          out.add(sanitizeImportValue(item, state, depth + 1));
+          const child = sanitizeImportValue(item, state, depth + 1);
+          if (child.truncated) truncated = true;
+          out.add(child.value);
         }
       }
-      state.memo.set(value, out);
-      return out;
+      if (!truncated) state.memo.set(value, out);
+      return { truncated, value: out };
     }
     if (value instanceof Map) {
       const out = new Map<unknown, unknown>();
@@ -2896,21 +2983,32 @@ function sanitizeImportValue(
         if (typeof k === 'string' && hasDangerousUrlScheme(k)) continue;
         if (typeof v === 'string' && hasDangerousUrlScheme(v)) continue;
         const sk =
-          typeof k === 'string' ? k : sanitizeImportValue(k, state, depth + 1);
+          typeof k === 'string'
+            ? { truncated: false, value: k }
+            : sanitizeImportValue(k, state, depth + 1);
         const sv =
-          typeof v === 'string' ? v : sanitizeImportValue(v, state, depth + 1);
-        out.set(sk, sv);
+          typeof v === 'string'
+            ? { truncated: false, value: v }
+            : sanitizeImportValue(v, state, depth + 1);
+        if (sk.truncated || sv.truncated) truncated = true;
+        out.set(sk.value, sv.value);
       }
-      state.memo.set(value, out);
-      return out;
+      if (!truncated) state.memo.set(value, out);
+      return { truncated, value: out };
     }
     if (Array.isArray(value)) {
       const arr: unknown[] = [];
       for (const item of value) {
-        arr.push(sanitizeImportValue(item, state, depth + 1));
+        if (typeof item === 'string') {
+          if (!hasDangerousUrlScheme(item)) arr.push(item);
+        } else {
+          const child = sanitizeImportValue(item, state, depth + 1);
+          if (child.truncated) truncated = true;
+          arr.push(child.value);
+        }
       }
-      state.memo.set(value, arr);
-      return arr;
+      if (!truncated) state.memo.set(value, arr);
+      return { truncated, value: arr };
     }
 
     const record = value as Record<string, unknown>;
@@ -2971,10 +3069,12 @@ function sanitizeImportValue(
         out[key] = rawVal;
         continue;
       }
-      out[key] = sanitizeImportValue(rawVal, state, depth + 1);
+      const child = sanitizeImportValue(rawVal, state, depth + 1);
+      if (child.truncated) truncated = true;
+      out[key] = child.value;
     }
-    state.memo.set(value, out);
-    return out;
+    if (!truncated) state.memo.set(value, out);
+    return { truncated, value: out };
   } finally {
     state.active.delete(value);
   }
@@ -2986,7 +3086,7 @@ export function sanitizeImportDocument(doc: DocumentValue): DocumentValue {
     memo: new WeakMap(),
     visitedNodes: 0,
   };
-  return sanitizeImportValue(doc, state, 0) as DocumentValue;
+  return sanitizeImportValue(doc, state, 0).value as DocumentValue;
 }
 
 export function shouldCloseWorkspaceRightPanelOnDocumentChange(

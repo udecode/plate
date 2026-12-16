@@ -5,8 +5,10 @@ import {
   definePlugin,
   type Descendant,
   type DocumentValue,
+  getProjectedNodeOrigin,
   HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
+  isElementNode,
   isSafeObjectKey,
   type ReadView,
 } from '../core';
@@ -92,6 +94,158 @@ function buildRecordSetMap(
     }
   }
   return setMap;
+}
+
+function findKeptBlockIndices(
+  rawNodes: readonly Descendant[],
+  projectedNodes: readonly Descendant[]
+): Set<number> | null {
+  if (projectedNodes === rawNodes) return null;
+  const rawIndexByRef = new Map<object, number>();
+  const rawIdCounts = new Map<string, number>();
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const n = rawNodes[i];
+    if (n && typeof n === 'object') rawIndexByRef.set(n, i);
+    if (isElementNode(n) && typeof n.id === 'string' && n.id.length > 0) {
+      rawIdCounts.set(n.id, (rawIdCounts.get(n.id) ?? 0) + 1);
+    }
+  }
+  const kept = new Set<number>();
+  for (const pNode of projectedNodes) {
+    let matched = -1;
+    let cur: unknown = pNode;
+    const seen = new WeakSet<object>();
+    while (cur && typeof cur === 'object' && !seen.has(cur)) {
+      seen.add(cur);
+      const idx = rawIndexByRef.get(cur);
+      if (idx !== undefined && !kept.has(idx)) {
+        matched = idx;
+        break;
+      }
+      const origin = getProjectedNodeOrigin(cur);
+      if (!origin || origin === cur) break;
+      cur = origin;
+    }
+    if (
+      matched === -1 &&
+      isElementNode(pNode) &&
+      typeof pNode.id === 'string' &&
+      pNode.id.length > 0 &&
+      rawIdCounts.get(pNode.id) === 1
+    ) {
+      matched = rawNodes.findIndex(
+        (n, i) => !kept.has(i) && isElementNode(n) && n.id === pNode.id
+      );
+    }
+    if (matched >= 0) kept.add(matched);
+  }
+  return kept;
+}
+
+function filterHiddenBlockSuggestions(
+  definition: LensDefinition,
+  rawValue: DocumentValue,
+  nextChildren: readonly Descendant[],
+  nextRoots: Readonly<Record<string, readonly Descendant[]>> | undefined,
+  records: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+  if (!Object.hasOwn(records, 'suggestions')) return records;
+  const hasNodeFilter =
+    definition.blocks !== undefined ||
+    typeof definition.projectNodes === 'function';
+  const hasRootFilter = definition.roots !== undefined;
+  if (!hasNodeFilter && !hasRootFilter) return records;
+
+  const mainAllowed = isRootAllowed(definition, 'main');
+  let computedKeptMain: Set<number> | null | undefined;
+  const getKeptMain = (): Set<number> | null => {
+    if (computedKeptMain !== undefined) return computedKeptMain;
+    computedKeptMain = !mainAllowed
+      ? new Set<number>()
+      : hasNodeFilter
+        ? findKeptBlockIndices(rawValue.children, nextChildren)
+        : null;
+    return computedKeptMain;
+  };
+  const keptByRoot = new Map<string, Set<number> | null>();
+  const getKeptForRoot = (rootName: string): Set<number> | null => {
+    if (rootName === 'main') return getKeptMain();
+    if (keptByRoot.has(rootName)) return keptByRoot.get(rootName) ?? null;
+    let res: Set<number> | null;
+    if (!isRootAllowed(definition, rootName)) {
+      res = new Set<number>();
+    } else if (!hasNodeFilter) {
+      res = null;
+    } else if (
+      rawValue.roots &&
+      isSafeObjectKey(rootName) &&
+      Object.hasOwn(rawValue.roots, rootName) &&
+      nextRoots &&
+      Object.hasOwn(nextRoots, rootName)
+    ) {
+      res = findKeptBlockIndices(rawValue.roots[rootName], nextRoots[rootName]);
+    } else {
+      res = new Set<number>();
+    }
+    keptByRoot.set(rootName, res);
+    return res;
+  };
+
+  const srcCol = records.suggestions;
+  const dstCol = Object.create(null) as Record<string, unknown>;
+  let keptCount = 0;
+  let droppedAny = false;
+
+  for (const id of Object.keys(srcCol)) {
+    if (!isSafeObjectKey(id) || !Object.hasOwn(srcCol, id)) continue;
+    const rec = srcCol[id];
+    let allow = true;
+    if (
+      rec &&
+      typeof rec === 'object' &&
+      !Array.isArray(rec) &&
+      Array.isArray((rec as { readonly path?: unknown }).path)
+    ) {
+      const rawRoot = (rec as { readonly root?: unknown }).root;
+      const sugRoot =
+        typeof rawRoot === 'string' && rawRoot.length > 0 && rawRoot !== 'main'
+          ? rawRoot
+          : 'main';
+      if (!isRootAllowed(definition, sugRoot)) {
+        allow = false;
+      } else if (hasNodeFilter) {
+        const blockIdx = (rec as { readonly path: readonly unknown[] }).path[0];
+        const keptSet = getKeptForRoot(sugRoot);
+        if (
+          keptSet !== null &&
+          (typeof blockIdx !== 'number' || !keptSet.has(blockIdx))
+        ) {
+          allow = false;
+        }
+      }
+    }
+    if (allow) {
+      dstCol[id] = rec;
+      keptCount += 1;
+    } else {
+      droppedAny = true;
+    }
+  }
+
+  if (!droppedAny) return records;
+  const next = Object.create(null) as Record<
+    string,
+    Readonly<Record<string, unknown>>
+  >;
+  for (const col of Object.keys(records)) {
+    if (!isSafeObjectKey(col) || !Object.hasOwn(records, col)) continue;
+    if (col === 'suggestions') {
+      if (keptCount > 0) next[col] = dstCol;
+    } else {
+      next[col] = records[col];
+    }
+  }
+  return next;
 }
 
 function projectNodesWithDef(
@@ -305,8 +459,17 @@ export function defineLens(definition: LensDefinition): EditorLens {
         nextRoots[key] = projectNodes(value.roots[key], key);
       }
     }
-    const nextRecords = value.records
+    const projectedRecords = value.records
       ? projectRecordsWithDef(definition, setMap, value.records)
+      : undefined;
+    const nextRecords = projectedRecords
+      ? filterHiddenBlockSuggestions(
+          definition,
+          value,
+          nextChildren,
+          nextRoots,
+          projectedRecords
+        )
       : undefined;
     const nextMeta = value.meta
       ? projectMetaWithDef(definition, value.meta)

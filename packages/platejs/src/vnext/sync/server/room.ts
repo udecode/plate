@@ -164,12 +164,16 @@ function redactCommittedForRestrictedPeer(
   };
 }
 
+export type SyncAdmitResult = ServerAdmissionResult & {
+  readonly deduplicated?: boolean;
+};
+
 interface PreparedAdmitPlan {
   readonly after: DocumentValue;
   readonly before: DocumentValue;
   readonly commit: (
     entryMeta?: Readonly<Record<string, unknown>>
-  ) => ServerAdmissionResult;
+  ) => SyncAdmitResult;
   readonly epoch: string;
   readonly grant: SyncGrant;
   readonly lens: EditorLensPort | null;
@@ -513,7 +517,7 @@ export class SyncServerRoom {
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
   ):
-    | { readonly kind: 'done'; readonly result: ServerAdmissionResult }
+    | { readonly kind: 'done'; readonly result: SyncAdmitResult }
     | { readonly kind: 'plan'; readonly plan: PreparedAdmitPlan } {
     const reject = (reason: string) => ({
       kind: 'done' as const,
@@ -589,6 +593,7 @@ export class SyncServerRoom {
           commit: () => ({
             accepted: true,
             committed: redactCommittedForRestrictedPeer(existing, restricted),
+            deduplicated: true,
             revision: existing.revision ?? this.revision,
           }),
           epoch: effectiveEpoch,
@@ -848,7 +853,7 @@ export class SyncServerRoom {
   admit(
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
-  ): ServerAdmissionResult {
+  ): SyncAdmitResult {
     const prep = this.buildAdmitPlan(envelope, options);
     if (prep.kind === 'done') return prep.result;
     const { plan } = prep;
@@ -875,8 +880,8 @@ export class SyncServerRoom {
   admitAsync(
     envelope: WireEnvelopeV4,
     options?: SyncAdmitCallOptions
-  ): Promise<ServerAdmissionResult> {
-    const run = async (): Promise<ServerAdmissionResult> => {
+  ): Promise<SyncAdmitResult> {
+    const run = async (): Promise<SyncAdmitResult> => {
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const startRev = this.revision;
         const prep = this.buildAdmitPlan(envelope, options);

@@ -223,27 +223,15 @@ async function inflateRawBounded(
   }
 }
 
-function insertDisjointRange(
-  ranges: Array<readonly [number, number]>,
-  start: number,
-  end: number
-): boolean {
-  const len = ranges.length;
-  if (len === 0 || start >= ranges[len - 1][1]) {
-    ranges.push([start, end]);
-    return true;
-  }
-  let lo = 0;
-  let hi = len;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (ranges[mid][0] < start) lo = mid + 1;
-    else hi = mid;
-  }
-  if (lo > 0 && ranges[lo - 1][1] > start) return false;
-  if (lo < len && ranges[lo][0] < end) return false;
-  ranges.splice(lo, 0, [start, end]);
-  return true;
+interface ParsedZipEntryMeta {
+  readonly compSize: number;
+  readonly dataEnd: number;
+  readonly dataStart: number;
+  readonly expectedCrc: number;
+  readonly localHeaderOffset: number;
+  readonly method: number;
+  readonly name: string;
+  readonly uncompSize: number;
 }
 
 /** Reads and validates a PKZIP archive while strictly enforcing size, entry, expansion, and ratio limits. */
@@ -358,7 +346,8 @@ export async function readZipArchive(
   }
 
   const entries = new Map<string, Uint8Array>();
-  const occupiedRanges: Array<readonly [number, number]> = [];
+  const seenNames = new Set<string>();
+  const parsedEntries: ParsedZipEntryMeta[] = [];
   const archiveMaxExpandedByRatio =
     limits.maxCompressionRatio > 0
       ? Math.max(
@@ -366,7 +355,9 @@ export async function readZipArchive(
           Math.floor(bytes.byteLength * limits.maxCompressionRatio)
         )
       : Number.MAX_SAFE_INTEGER;
-  let totalExpandedBytes = 0;
+  let declaredExpandedBytes = 0;
+  let rangesSorted = true;
+  let prevRangeStart = -1;
   let cdCursor = cdOffset;
 
   for (let i = 0; i < totalEntries; i += 1) {
@@ -427,7 +418,7 @@ export async function readZipArchive(
       };
     }
 
-    if (entries.has(name)) {
+    if (seenNames.has(name)) {
       return {
         error: {
           code: 'invalid-package',
@@ -437,6 +428,7 @@ export async function readZipArchive(
         ok: false,
       };
     }
+    seenNames.add(name);
 
     if ((flags & 0x00_01) !== 0) {
       return {
@@ -474,10 +466,10 @@ export async function readZipArchive(
       };
     }
 
-    if (totalExpandedBytes + uncompSize > limits.maxExpandedBytes) {
+    if (declaredExpandedBytes + uncompSize > limits.maxExpandedBytes) {
       return {
         error: {
-          actual: totalExpandedBytes + uncompSize,
+          actual: declaredExpandedBytes + uncompSize,
           code: 'limit-exceeded',
           limit: 'maxExpandedBytes',
           maximum: limits.maxExpandedBytes,
@@ -507,8 +499,8 @@ export async function readZipArchive(
       };
     }
 
-    if (totalExpandedBytes + uncompSize > archiveMaxExpandedByRatio) {
-      const projectedTotal = totalExpandedBytes + uncompSize;
+    if (declaredExpandedBytes + uncompSize > archiveMaxExpandedByRatio) {
+      const projectedTotal = declaredExpandedBytes + uncompSize;
       const ratio =
         bytes.byteLength === 0
           ? projectedTotal
@@ -564,31 +556,68 @@ export async function readZipArchive(
       };
     }
 
-    if (!insertDisjointRange(occupiedRanges, localHeaderOffset, dataEnd)) {
+    if (method === 0 && compSize !== uncompSize) {
       return {
         error: {
           code: 'invalid-package',
-          message: `Corrupt ZIP archive: overlapping local file entry for "${name}".`,
+          message: `Corrupt STORE ZIP entry "${name}": size mismatch.`,
           part: name,
         },
         ok: false,
       };
     }
 
+    if (localHeaderOffset < prevRangeStart) {
+      rangesSorted = false;
+    }
+    prevRangeStart = localHeaderOffset;
+    declaredExpandedBytes += uncompSize;
+    parsedEntries.push({
+      compSize,
+      dataEnd,
+      dataStart,
+      expectedCrc,
+      localHeaderOffset,
+      method,
+      name,
+      uncompSize,
+    });
+  }
+
+  // O(N log N) sort + O(N) sweep overlap check (eliminates O(N^2) splice on reverse-ordered CDs).
+  const orderedRanges = rangesSorted
+    ? parsedEntries
+    : [...parsedEntries].sort(
+        (a, b) => a.localHeaderOffset - b.localHeaderOffset
+      );
+  for (let i = 1; i < orderedRanges.length; i += 1) {
+    if (orderedRanges[i].localHeaderOffset < orderedRanges[i - 1].dataEnd) {
+      return {
+        error: {
+          code: 'invalid-package',
+          message: `Corrupt ZIP archive: overlapping local file entry for "${orderedRanges[i].name}".`,
+          part: orderedRanges[i].name,
+        },
+        ok: false,
+      };
+    }
+  }
+
+  let totalExpandedBytes = 0;
+  for (const meta of parsedEntries) {
+    const {
+      compSize,
+      dataEnd,
+      dataStart,
+      expectedCrc,
+      method,
+      name,
+      uncompSize,
+    } = meta;
     const compressedSlice = bytes.subarray(dataStart, dataEnd);
     let entryBytes: Uint8Array;
 
     if (method === 0) {
-      if (compSize !== uncompSize) {
-        return {
-          error: {
-            code: 'invalid-package',
-            message: `Corrupt STORE ZIP entry "${name}": size mismatch.`,
-            part: name,
-          },
-          ok: false,
-        };
-      }
       entryBytes = new Uint8Array(compressedSlice);
     } else {
       const remainingExpanded = Math.max(
@@ -666,6 +695,16 @@ export async function readZipArchive(
           error: {
             code: 'decode-failed',
             message: `Failed to deflate-decompress ZIP entry "${name}".`,
+            part: name,
+          },
+          ok: false,
+        };
+      }
+      if (inflated.data.byteLength !== uncompSize) {
+        return {
+          error: {
+            code: 'invalid-package',
+            message: `Corrupt DEFLATE ZIP entry "${name}": inflated size (${inflated.data.byteLength}) does not match declared size (${uncompSize}).`,
             part: name,
           },
           ok: false,

@@ -316,43 +316,66 @@ const P_AUTO_CLOSE_TAGS: ReadonlySet<string> = new Set([
   'ul',
 ]);
 
+function popOpenTag(openStack: string[], tagCounts: Map<string, number>): void {
+  const popped = openStack.pop();
+  if (popped === undefined) return;
+  const next = (tagCounts.get(popped) ?? 1) - 1;
+  if (next <= 0) tagCounts.delete(popped);
+  else tagCounts.set(popped, next);
+}
+
 function popImpliedOpenTag(
   openStack: string[],
+  tagCounts: Map<string, number>,
   match: (t: string) => boolean,
   stop: (t: string) => boolean
 ): void {
   for (let k = openStack.length - 1; k >= 0; k -= 1) {
     const cur = openStack[k];
     if (match(cur)) {
-      openStack.length = k;
+      while (openStack.length > k) popOpenTag(openStack, tagCounts);
       return;
     }
     if (stop(cur)) return;
   }
 }
 
-function autoCloseImpliedTag(openStack: string[], tag: string): void {
+function autoCloseImpliedTag(
+  openStack: string[],
+  tagCounts: Map<string, number>,
+  tag: string
+): void {
   if (P_AUTO_CLOSE_TAGS.has(tag)) {
+    if ((tagCounts.get('p') ?? 0) === 0) return;
     popImpliedOpenTag(
       openStack,
+      tagCounts,
       (t) => t === 'p',
       (t) => t === 'table' || t === 'td' || t === 'th' || t === 'caption'
     );
   } else if (tag === 'li') {
+    if ((tagCounts.get('li') ?? 0) === 0) return;
     popImpliedOpenTag(
       openStack,
+      tagCounts,
       (t) => t === 'li',
       (t) => t === 'ul' || t === 'ol' || t === 'menu'
     );
   } else if (tag === 'td' || tag === 'th') {
+    if ((tagCounts.get('td') ?? 0) === 0 && (tagCounts.get('th') ?? 0) === 0) {
+      return;
+    }
     popImpliedOpenTag(
       openStack,
+      tagCounts,
       (t) => t === 'td' || t === 'th',
       (t) => t === 'tr' || t === 'table'
     );
   } else if (tag === 'tr') {
+    if ((tagCounts.get('tr') ?? 0) === 0) return;
     popImpliedOpenTag(
       openStack,
+      tagCounts,
       (t) => t === 'tr',
       (t) => t === 'table' || t === 'tbody' || t === 'thead' || t === 'tfoot'
     );
@@ -368,6 +391,7 @@ function inspectHtmlSecurityAndDepth(source: string): {
   let hasUnsafeAttr = false;
   let maxTagDepth = 0;
   const openStack: string[] = [];
+  const tagCounts = new Map<string, number>();
 
   scanHtmlTokens(source, {
     onSkipRawTag: (_tag, _rawAttrs, isClose) => {
@@ -375,8 +399,11 @@ function inspectHtmlSecurityAndDepth(source: string): {
     },
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
       if (isClose) {
+        if ((tagCounts.get(tag) ?? 0) === 0) return;
         const idx = openStack.lastIndexOf(tag);
-        if (idx !== -1) openStack.length = idx;
+        if (idx !== -1) {
+          while (openStack.length > idx) popOpenTag(openStack, tagCounts);
+        }
         return;
       }
 
@@ -408,9 +435,10 @@ function inspectHtmlSecurityAndDepth(source: string): {
         });
       }
 
-      autoCloseImpliedTag(openStack, tag);
+      autoCloseImpliedTag(openStack, tagCounts, tag);
       if (!isSelfClose && !VOID_HTML_TAGS.has(tag)) {
         openStack.push(tag);
+        tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
         if (openStack.length > maxTagDepth) maxTagDepth = openStack.length;
       } else {
         const leafDepth = openStack.length + 1;

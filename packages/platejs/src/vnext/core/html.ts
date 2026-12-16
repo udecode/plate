@@ -227,6 +227,9 @@ export function sanitizeSrcset(raw: string): string | null {
 }
 
 const UNSAFE_STYLE_RAW_RE = /[{}\\]|\/\*|\*\//;
+const VALID_CSS_PROP_RE = /^-?[a-z_][a-z0-9_-]*$/i;
+const UNDECODED_STYLE_ENTITY_RE =
+  /&(?:#[xX]?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]{1,31});?/;
 
 /** Returns true when a CSS value contains script, URL, or injection tokens. */
 export function isUnsafeCssValue(raw: string): boolean {
@@ -237,21 +240,24 @@ export function isUnsafeCssValue(raw: string): boolean {
 /** Returns true when a raw inline HTML `style` attribute contains unsafe syntax or declaration values. */
 export function isUnsafeStyleAttr(raw: string): boolean {
   if (typeof raw !== 'string') return true;
-  if (hasAsciiControl(raw) || UNSAFE_STYLE_RAW_RE.test(raw)) return true;
+  if (
+    hasAsciiControl(raw) ||
+    UNSAFE_STYLE_RAW_RE.test(raw) ||
+    UNDECODED_STYLE_ENTITY_RE.test(raw)
+  ) {
+    return true;
+  }
   for (const decl of raw.split(';')) {
     const trimmed = decl.trim();
     if (trimmed.length === 0) continue;
+    if (isUnsafeCssValue(trimmed)) return true;
     const colon = trimmed.indexOf(':');
-    if (colon === -1) {
-      if (isUnsafeCssValue(trimmed)) return true;
-      continue;
-    }
+    if (colon === -1) continue;
     const prop = trimmed.slice(0, colon).trim().toLowerCase();
-    const val = trimmed.slice(colon + 1).trim();
     if (
+      !VALID_CSS_PROP_RE.test(prop) ||
       prop === 'behavior' ||
-      prop === '-moz-binding' ||
-      (val.length > 0 && isUnsafeCssValue(val))
+      prop === '-moz-binding'
     ) {
       return true;
     }

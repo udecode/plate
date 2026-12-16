@@ -518,8 +518,10 @@ function parseLinkDestination(
     if (i >= lastGt) return null;
     i += 1;
     const start = i;
-    while (i < n && raw[i] !== '>' && raw[i] !== '\n') {
-      if (raw[i] === '\\' && i + 1 < n) i += 2;
+    while (i < n && raw[i] !== '>') {
+      const ch = raw[i];
+      if (ch === '<' || ch === '\n' || ch === '\r') return null;
+      if (ch === '\\' && i + 1 < n) i += 2;
       else i += 1;
     }
     if (i >= n || raw[i] !== '>') return null;
@@ -1163,53 +1165,70 @@ export type MarkdownSpanSessionOptions = Readonly<{
   serializeOptions?: MarkdownSerializeOptions;
 }>;
 
+function findNextLineBreak(
+  text: string,
+  from: number
+): { readonly breakEnd: number; readonly lineEnd: number } | null {
+  const n = text.length;
+  for (let i = from; i < n; i += 1) {
+    const ch = text[i];
+    if (ch === '\n') return { breakEnd: i + 1, lineEnd: i };
+    if (ch === '\r') {
+      return {
+        breakEnd: i + 1 < n && text[i + 1] === '\n' ? i + 2 : i + 1,
+        lineEnd: i,
+      };
+    }
+  }
+  return null;
+}
+
 function splitMarkdownFrontmatter(markdown: string): {
   readonly body: string;
   readonly frontmatter: MarkdownFrontmatter | null;
   readonly frontmatterEndOffset: number;
 } {
-  const firstNl = markdown.indexOf('\n');
-  if (firstNl === -1) {
+  const start = markdown.charCodeAt(0) === 0xfe_ff ? 1 : 0;
+  const firstBreak = findNextLineBreak(markdown, start);
+  if (!firstBreak) {
     return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
   }
-  const firstLineEnd =
-    firstNl > 0 && markdown[firstNl - 1] === '\r' ? firstNl - 1 : firstNl;
-  const opener = markdown.slice(0, firstLineEnd).replace(/[ \t]+$/, '');
+  const opener = markdown
+    .slice(start, firstBreak.lineEnd)
+    .replace(/[ \t]+$/, '');
   const format: 'toml' | 'yaml' | null =
     opener === '---' ? 'yaml' : opener === '+++' ? 'toml' : null;
   if (!format) {
     return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
   }
 
-  const contentStart = firstNl + 1;
+  const contentStart = firstBreak.breakEnd;
   let pos = contentStart;
+  let prevLineEnd = contentStart;
   const n = markdown.length;
   while (pos <= n) {
-    const nl = markdown.indexOf('\n', pos);
-    const lineEnd =
-      nl === -1 ? n : nl > pos && markdown[nl - 1] === '\r' ? nl - 1 : nl;
+    const br = findNextLineBreak(markdown, pos);
+    const lineEnd = br ? br.lineEnd : n;
     const line = markdown.slice(pos, lineEnd).replace(/[ \t]+$/, '');
     if (line === opener) {
-      const valueEnd =
-        pos === contentStart
-          ? contentStart
-          : pos >= 2 && markdown[pos - 1] === '\n' && markdown[pos - 2] === '\r'
-            ? pos - 2
-            : pos >= 1 && markdown[pos - 1] === '\n'
-              ? pos - 1
-              : pos;
-      const fmEnd = nl === -1 ? n : nl + 1;
+      const valueEnd = pos === contentStart ? contentStart : prevLineEnd;
+      const fmEnd = br ? br.breakEnd : n;
+      const rawValue = markdown.slice(contentStart, valueEnd);
+      const value = rawValue.includes('\r')
+        ? rawValue.replace(/\r\n?/g, '\n')
+        : rawValue;
       return {
         body: markdown.slice(fmEnd),
         frontmatter: {
           format,
-          value: markdown.slice(contentStart, valueEnd),
+          value,
         },
         frontmatterEndOffset: fmEnd,
       };
     }
-    if (nl === -1) break;
-    pos = nl + 1;
+    if (!br) break;
+    prevLineEnd = br.lineEnd;
+    pos = br.breakEnd;
   }
   return { body: markdown, frontmatter: null, frontmatterEndOffset: 0 };
 }
@@ -1236,30 +1255,40 @@ function splitSourceLines(markdown: string, fromOffset: number): SourceLine[] {
   const n = markdown.length;
   let pos = fromOffset;
   while (pos <= n) {
-    const nl = markdown.indexOf('\n', pos);
-    if (nl === -1) {
-      const end = n;
-      const text =
-        end > pos && markdown[end - 1] === '\r'
-          ? markdown.slice(pos, end - 1)
-          : markdown.slice(pos, end);
-      lines.push({ end: pos + text.length, start: pos, text });
+    const br = findNextLineBreak(markdown, pos);
+    if (!br) {
+      lines.push({ end: n, start: pos, text: markdown.slice(pos, n) });
       break;
     }
-    const textEnd = nl > pos && markdown[nl - 1] === '\r' ? nl - 1 : nl;
     lines.push({
-      end: textEnd,
+      end: br.lineEnd,
       start: pos,
-      text: markdown.slice(pos, textEnd),
+      text: markdown.slice(pos, br.lineEnd),
     });
-    pos = nl + 1;
+    pos = br.breakEnd;
     if (pos === n) break;
   }
   return lines;
 }
 
 function isMarkdownTableSeparator(line: string): boolean {
-  return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line);
+  let trimmed = line.trim();
+  if (trimmed.length === 0) return false;
+  if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+  if (trimmed.length === 0) return false;
+  for (const rawCell of trimmed.split('|')) {
+    const cell = rawCell.trim();
+    let start = 0;
+    let end = cell.length;
+    if (start < end && cell[start] === ':') start += 1;
+    if (end > start && cell[end - 1] === ':') end -= 1;
+    if (end - start < 3) return false;
+    for (let i = start; i < end; i += 1) {
+      if (cell[i] !== '-') return false;
+    }
+  }
+  return true;
 }
 
 function splitMarkdownTableRow(line: string): string[] {
@@ -2401,7 +2430,7 @@ export function serializeMarkdownPreservingSpans(
       } else if (
         baseFmInfo.frontmatter &&
         baseFmInfo.frontmatter.format === nextFm.format &&
-        baseFmInfo.frontmatter.value === nextFm.value
+        baseFmInfo.frontmatter.value === nextFm.value.replace(/\r\n?/g, '\n')
       ) {
         prefix = baseText.slice(0, baseFmInfo.frontmatterEndOffset);
         frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
@@ -2488,7 +2517,9 @@ export function serializeMarkdownPreservingSpans(
       !leadingGap.startsWith('\n') &&
       !leadingGap.startsWith('\r\n')
     ) {
-      prefix += eol;
+      prefix = prefix.endsWith('\r')
+        ? `${prefix.slice(0, -1)}${eol}`
+        : `${prefix}${eol}`;
       frontmatterSpan = { endOffset: prefix.length, startOffset: 0 };
       if (leadingGap.length === 0) {
         leadingGap = eol;

@@ -1,3 +1,4 @@
+import { isSafeObjectKey } from '../../core';
 import {
   type CausalAuthorityResolution,
   resolveCausalAuthorityDag,
@@ -547,8 +548,9 @@ function isValidRevokedCutoffMap(value: unknown): value is VersionVector {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }
-  for (const counter of Object.values(value)) {
+  for (const [peer, counter] of Object.entries(value)) {
     if (
+      !isSafeObjectKey(peer) ||
       typeof counter !== 'number' ||
       !Number.isSafeInteger(counter) ||
       counter < 0
@@ -907,6 +909,7 @@ export async function verifyKeyEpochGraph(
       ep.version !== 2 ||
       !ep.tree ||
       typeof ep.tree !== 'object' ||
+      typeof ep.tree.treeHash !== 'string' ||
       !Array.isArray(ep.parentEpochIds) ||
       ep.parentEpochIds.some((id) => typeof id !== 'string') ||
       !Array.isArray(ep.revokedDeviceIds) ||
@@ -1511,7 +1514,12 @@ export function evaluateEnvelopeRevocationAccess(
     } else {
       const tightened: Record<string, number> = {};
       for (const [peer, prevLimit] of Object.entries(intersectedCutoff)) {
-        if (!Object.hasOwn(other.revokedCutoff, peer)) continue;
+        if (
+          !isSafeObjectKey(peer) ||
+          !Object.hasOwn(other.revokedCutoff, peer)
+        ) {
+          continue;
+        }
         tightened[peer] = Math.min(prevLimit, other.revokedCutoff[peer]);
       }
       intersectedCutoff = Object.freeze(tightened);

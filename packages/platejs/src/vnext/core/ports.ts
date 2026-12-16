@@ -34,6 +34,10 @@ export interface SessionHost {
   readonly getPort: <T>(token: PortToken<T>) => T | undefined;
   readonly getValue: () => DocumentValue;
   readonly invalidateRead?: () => void;
+  readonly projectOtherReadCaps?: (
+    view: ReadView,
+    skipCapabilityId: symbol
+  ) => ReadView;
   readonly registerPort: <T>(token: PortToken<T>, impl: T) => void;
   readonly userId?: string;
 }

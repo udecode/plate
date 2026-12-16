@@ -4,6 +4,7 @@ import {
   type Editor,
   type ElementNode,
   getPlainText,
+  getRawSessionId,
   isElementNode,
   isSafeObjectKey,
   isTextNode,
@@ -421,12 +422,24 @@ function toDocRoot(root?: string): string | undefined {
   return root === undefined || root === 'main' ? undefined : root;
 }
 
-function isValidCommentThread(value: unknown): value is CommentThread {
+function isValidCommentTarget(value: unknown): value is CommentTarget {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  if (rec.type === 'range') return true;
   return (
-    value !== null &&
-    typeof value === 'object' &&
-    typeof (value as { readonly id?: unknown }).id === 'string' &&
-    Array.isArray((value as { readonly messages?: unknown }).messages)
+    rec.type === 'change' && typeof rec.id === 'string' && rec.id.length > 0
+  );
+}
+
+export function isValidCommentThread(value: unknown): value is CommentThread {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.id === 'string' &&
+    rec.id.length > 0 &&
+    isSafeObjectKey(rec.id) &&
+    Array.isArray(rec.messages) &&
+    isValidCommentTarget(rec.target)
   );
 }
 
@@ -540,7 +553,7 @@ function applyCommentMarksToRange(
   threadId: string
 ): void {
   const [start, end] = RangeApi.edges(range);
-  const root = start.root ?? end.root;
+  const root = toDocRoot(start.root ?? end.root);
   const markKey = `comment_${threadId}`;
   const markPatch = { comment: true, [markKey]: true };
   const leaves = collectTextLeavesInDoc(getRootNodes(editor, root));
@@ -590,8 +603,9 @@ function clearCommentMarksForThread(
   threadId: string,
   root?: string
 ): void {
+  const docRoot = toDocRoot(root);
   const targetKey = `comment_${threadId}`;
-  const leaves = collectTextLeavesInDoc(getRootNodes(editor, root));
+  const leaves = collectTextLeavesInDoc(getRootNodes(editor, docRoot));
   for (const { node, path } of leaves) {
     if (!node[targetKey]) continue;
     const hasOther = Object.keys(node).some(
@@ -604,7 +618,7 @@ function clearCommentMarksForThread(
         ...(hasOther ? {} : { comment: undefined }),
         [targetKey]: undefined,
       },
-      root
+      docRoot
     );
   }
 }
@@ -660,18 +674,22 @@ export const CommentsPlugin = definePlugin({
       pendingComment: PendingComment | null;
       pendingRangeState: Range | null;
     }
-    const sessionStates = new WeakMap<object, SessionCommentsState>();
+    const sessionStates = new Map<string, SessionCommentsState>();
     const getSessionState = (): SessionCommentsState => {
-      const session = ed.getSession();
-      let st = sessionStates.get(session);
+      const sessionId = getRawSessionId(ed);
+      let st = sessionStates.get(sessionId);
       if (!st) {
+        if (sessionStates.size >= 64) {
+          const oldest = sessionStates.keys().next().value;
+          if (oldest !== undefined) sessionStates.delete(oldest);
+        }
         st = {
           activeCommentIds: [],
           localAnchors: new Map(),
           pendingComment: null,
           pendingRangeState: null,
         };
-        sessionStates.set(session, st);
+        sessionStates.set(sessionId, st);
       }
       return st;
     };
@@ -991,7 +1009,7 @@ export const CommentsPlugin = definePlugin({
       if (!cfg.threadId || !isSafeObjectKey(cfg.threadId)) {
         return { reason: 'invalid-id', status: 'invalid' };
       }
-      const startSession = ed.getSession();
+      const startSessionId = getRawSessionId(ed);
       const initialAnchor = readAnchorsRecord()[cfg.threadId];
       if (isEditorReadOnlyOrRootLocked(ed, initialAnchor?.root)) {
         return { status: 'rejected' };
@@ -1013,7 +1031,7 @@ export const CommentsPlugin = definePlugin({
       });
       if (!decision.ok) return decision.result;
       if (cfg.opts?.signal?.aborted) return { status: 'aborted' };
-      if (ed.getSession() !== startSession) return { status: 'stale' };
+      if (getRawSessionId(ed) !== startSessionId) return { status: 'stale' };
 
       const anchor = readAnchorsRecord()[cfg.threadId];
       if (isEditorReadOnlyOrRootLocked(ed, anchor?.root)) {
@@ -1023,7 +1041,11 @@ export const CommentsPlugin = definePlugin({
       const rawLatest = ed.read.record('comments', cfg.threadId);
       const latest = isValidCommentThread(rawLatest) ? rawLatest : undefined;
       let nextThread: CommentThread | null;
-      if (decision.hasExplicitThread && decision.thread === null) {
+      if (
+        decision.hasExplicitThread &&
+        decision.thread === null &&
+        built.proposed !== null
+      ) {
         nextThread = null;
       } else if (cfg.mergeLatest) {
         const merged = cfg.mergeLatest(
@@ -1072,7 +1094,7 @@ export const CommentsPlugin = definePlugin({
       if (input.signal?.aborted) {
         return { status: 'aborted' };
       }
-      const startSession = ed.getSession();
+      const startSessionId = getRawSessionId(ed);
       const sessionState = getSessionState();
       mutationSeq += 1;
       const id = input.id ?? `comment-${Date.now()}-${mutationSeq}`;
@@ -1206,7 +1228,7 @@ export const CommentsPlugin = definePlugin({
       const decision = await runExternalDecision(request);
       if (!decision.ok) return decision.result;
       if (input.signal?.aborted) return { status: 'aborted' };
-      if (ed.getSession() !== startSession) return { status: 'stale' };
+      if (getRawSessionId(ed) !== startSessionId) return { status: 'stale' };
       if (isEditorReadOnlyOrRootLocked(ed, targetRoot)) {
         return { status: 'rejected' };
       }
@@ -1349,13 +1371,8 @@ export const CommentsPlugin = definePlugin({
       activeIds: (): readonly string[] => getSessionState().activeCommentIds,
       anchors: readAnchorsRecord,
       applyRemote: (update: CommentRemoteUpdate): void => {
-        const validUpserts = (update.upserts ?? []).filter(
-          (entry) =>
-            entry?.thread &&
-            typeof entry.thread === 'object' &&
-            typeof entry.thread.id === 'string' &&
-            entry.thread.id.length > 0 &&
-            isSafeObjectKey(entry.thread.id)
+        const validUpserts = (update.upserts ?? []).filter((entry) =>
+          isValidCommentThread(entry?.thread)
         );
         const validDeletes = (update.deletes ?? []).filter(
           (del) =>
@@ -1398,10 +1415,9 @@ export const CommentsPlugin = definePlugin({
         notifyAll();
       },
       attachment: (id: string): CommentAttachment | null => {
-        const thread = ed.read.record('comments', id) as
-          | CommentThread
-          | undefined;
-        if (!thread) return null;
+        const rawThread = ed.read.record('comments', id);
+        if (!isValidCommentThread(rawThread)) return null;
+        const thread = rawThread;
         if (thread.target.type === 'change') {
           return {
             activeChangeId: thread.target.id,
@@ -1420,7 +1436,7 @@ export const CommentsPlugin = definePlugin({
           };
         }
         const storedAnchor = readAnchorsRecord()[id];
-        const root = storedAnchor?.root;
+        const root = toDocRoot(storedAnchor?.root);
         const rootNodes = getRootNodes(ed, root);
         const markKey = `comment_${id}`;
         const markedLeaves = collectTextLeavesInDoc(rootNodes).filter(
@@ -1720,10 +1736,10 @@ export const CommentsPlugin = definePlugin({
                   };
             return { ok: true, previous: existing, proposed, value: undefined };
           },
-          mergeLatest: (latest, decided, version, hasExplicitThread) => {
+          mergeLatest: (latest, _decided, version) => {
             if (!latest) return { ok: false, result: { status: 'stale' } };
-            if (hasExplicitThread && decided === null) {
-              return { ok: true, next: null };
+            if (!latest.messages.some((m) => m.id === messageId)) {
+              return { ok: false, result: { status: 'stale' } };
             }
             const remaining = latest.messages.filter((m) => m.id !== messageId);
             if (remaining.length === 0) return { ok: true, next: null };

@@ -19,16 +19,30 @@ export function sanitizeHtmlFragment(
   if (!html) return '';
   let out = '';
   const openStack: string[] = [];
+  const tagCounts = new Map<string, number>();
+  const pushOpen = (tag: string): void => {
+    openStack.push(tag);
+    tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+  };
+  const popOpen = (): string | undefined => {
+    const popped = openStack.pop();
+    if (popped !== undefined) {
+      const next = (tagCounts.get(popped) ?? 1) - 1;
+      if (next <= 0) tagCounts.delete(popped);
+      else tagCounts.set(popped, next);
+    }
+    return popped;
+  };
 
   scanHtmlTokens(html, {
     onTag: (tag, rawAttrs, isClose, isSelfClose) => {
       if (!SAFE_HTML_TAGS.has(tag)) return;
       if (isClose) {
-        if (VOID_TAGS.has(tag)) return;
+        if (VOID_TAGS.has(tag) || (tagCounts.get(tag) ?? 0) === 0) return;
         const matchIdx = openStack.lastIndexOf(tag);
         if (matchIdx === -1) return;
         while (openStack.length > matchIdx) {
-          out += `</${openStack.pop()}>`;
+          out += `</${popOpen()}>`;
         }
         return;
       }
@@ -38,7 +52,7 @@ export function sanitizeHtmlFragment(
         if (isSelfClose) {
           out += `</${tag}>`;
         } else {
-          openStack.push(tag);
+          pushOpen(tag);
         }
       }
     },
@@ -50,7 +64,7 @@ export function sanitizeHtmlFragment(
   });
 
   while (openStack.length > 0) {
-    out += `</${openStack.pop()}>`;
+    out += `</${popOpen()}>`;
   }
   return out;
 }

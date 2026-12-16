@@ -57,6 +57,8 @@ import {
   HistoryReplayPort,
   HOOK_BEFORE_COMMIT,
   HOOK_PROJECT_READ,
+  LockPolicyPort,
+  type LockPolicyPortApi,
   type PortToken,
 } from './ports';
 import {
@@ -966,6 +968,18 @@ export function createCoreEditorView(
     }
     const rawPort = parentEditor.getPort(token);
     if (!rawPort || typeof rawPort !== 'object') return rawPort;
+    if (
+      scopedRoot !== undefined &&
+      token === (LockPolicyPort as unknown as PortToken<T>)
+    ) {
+      const lockPort = rawPort as unknown as LockPolicyPortApi;
+      const wrapped: LockPolicyPortApi = {
+        isPathLocked: (path, root, options) =>
+          lockPort.isPathLocked(path, root ?? scopedRoot, options),
+        isRootLocked: (root) => lockPort.isRootLocked(root ?? scopedRoot),
+      };
+      return wrapped as unknown as T;
+    }
     if (token === (AuthoredPolicyPort as unknown as PortToken<T>)) {
       return new Proxy(rawPort as Record<string, unknown>, {
         get(obj, prop) {
@@ -1252,12 +1266,57 @@ export function createCoreEditorView(
     isReadOnlyGuarded: () => Boolean(rootControls?.isReadOnlyGuarded()),
     isView: true,
     parentEditor: rootEditor,
-    projectRawReadView: (extraSkip) =>
-      !extraSkip || extraSkip.size === 0
-        ? getProjectedRead()
-        : rootControls
-          ? rootControls.projectRawReadView(extraSkip)
-          : getProjectedRead(),
+    projectRawReadView: (extraSkip) => {
+      if (!extraSkip || extraSkip.size === 0) return getProjectedRead();
+      const rawSession = rootControls?.getRawSession();
+      if (!rawSession || destroyed || isParentDestroyed()) {
+        return DESTROYED_READ_VIEW;
+      }
+      const combinedSkip = new Set<symbol>(skipCapIds);
+      for (const id of extraSkip) combinedSkip.add(id);
+      let curView = rootControls
+        ? rootControls.projectRawReadView(combinedSkip)
+        : getProjectedRead();
+      for (const s of scopeChain) {
+        if (
+          s.projectionMode &&
+          s.projectAuthored &&
+          !combinedSkip.has(AUTHORED_CAPABILITY_ID)
+        ) {
+          const filteredRecords = s.lens
+            ? (s.lens.projectValue(toDocInput(curView)).records ??
+              EMPTY_RECORDS)
+            : curView.records;
+          const authoredDoc = s.projectAuthored(
+            {
+              children: curView.children,
+              ...(Object.keys(curView.meta).length > 0
+                ? { meta: curView.meta }
+                : {}),
+              ...(Object.keys(filteredRecords).length > 0
+                ? { records: filteredRecords }
+                : {}),
+              ...(Object.keys(curView.roots).length > 0
+                ? { roots: curView.roots }
+                : {}),
+            },
+            s.projectionMode
+          );
+          curView = {
+            children: authoredDoc.children,
+            meta: authoredDoc.meta ?? EMPTY_META,
+            records: authoredDoc.records ?? EMPTY_RECORDS,
+            roots: authoredDoc.roots ?? EMPTY_ROOTS,
+            selection: curView.selection,
+            storedMarks: curView.storedMarks,
+          };
+        }
+        if (s.lens) {
+          curView = applyLensToView(curView, s.lens, rawSession);
+        }
+      }
+      return curView;
+    },
     runReadOnlyGuarded: <T>(fn: () => T): T =>
       withEditorReadOnlyGuard(rootEditor, fn),
     runWithAdmissionCheck: <T>(check: EditorAdmissionCheck, fn: () => T): T =>
@@ -1297,6 +1356,8 @@ export function createCoreEditorView(
   return view;
 }
 
+const BRANCH_SOURCE_SYMBOL = Symbol.for('platejs.vnext.branchSource');
+
 let branchCounter = 0;
 
 /** Creates an isolated, independent branch editor preserving state/guards without double-projection or activate() side effects. */
@@ -1312,6 +1373,13 @@ export function createCoreBranch(
   let destroyed = false;
   let id: string;
   let branchEditor: Editor;
+  let branchSourceMeta:
+    | {
+        readonly isProjectedView: boolean;
+        readonly sourceEditor: Editor;
+        readonly sourceSessionId?: string;
+      }
+    | undefined;
 
   if (typeof editorOrId === 'string') {
     id = editorOrId;
@@ -1358,17 +1426,24 @@ export function createCoreBranch(
       srcScopeChain.some((s) => Boolean(s.lens || s.projectionMode))
     );
     const rawSession = srcControls?.getRawSession();
+    const hasExplicitChildren = Boolean(opts && Array.isArray(opts.children));
+    if (!hasExplicitChildren) {
+      branchSourceMeta = {
+        isProjectedView,
+        sourceEditor: editorOrId,
+        sourceSessionId: rawSession?.id,
+      };
+    }
 
-    const initialVal: DocumentValue =
-      opts && Array.isArray(opts.children)
-        ? cloneValue(opts as unknown as DocumentValue)
-        : isProjectedView
-          ? cloneValue(editorOrId.read.value() as DocumentValue)
-          : cloneValue(
-              rawSession
-                ? rawSession.valueRef
-                : (editorOrId.read.value() as DocumentValue)
-            );
+    const initialVal: DocumentValue = hasExplicitChildren
+      ? cloneValue(opts as unknown as DocumentValue)
+      : isProjectedView
+        ? cloneValue(editorOrId.read.value() as DocumentValue)
+        : cloneValue(
+            rawSession
+              ? rawSession.valueRef
+              : (editorOrId.read.value() as DocumentValue)
+          );
 
     const branchKitPlugins: AnyPlugin[] = [];
     const strippedBeforeCommitGuards: EditorAdmissionCheck[] = [];
@@ -1486,6 +1561,16 @@ export function createCoreBranch(
   return Object.defineProperties(
     branchEditor as unknown as Record<string, unknown>,
     {
+      ...(branchSourceMeta
+        ? {
+            [BRANCH_SOURCE_SYMBOL]: {
+              configurable: false,
+              enumerable: false,
+              value: Object.freeze(branchSourceMeta),
+              writable: false,
+            },
+          }
+        : {}),
       destroy: {
         configurable: true,
         enumerable: true,

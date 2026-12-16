@@ -11,6 +11,7 @@ import {
   normalizeInitialMetadata,
   projectSessionReadView,
   runPluginCorrections,
+  runReadProjectionCaps,
   runWithInternalReadOnlyBypass,
   validateStepsSchemaProps,
   viewToDocumentValue,
@@ -87,6 +88,7 @@ import type {
   Step,
 } from './types';
 
+export { getRawDocumentValue, getRawSessionId } from './commit-pipeline';
 export type * from './editor-types';
 
 const kitToPluginInputs = (kit: CompiledKit): AnyPlugin[] =>
@@ -233,6 +235,13 @@ export function createEditor(
         version: session.version,
       });
     },
+    projectOtherReadCaps: (view, skipCapId) =>
+      runReadProjectionCaps(
+        session,
+        view,
+        getOrderedCapabilities(),
+        new Set([skipCapId])
+      ),
     registerPort: (token, impl) => session.registerPort(token, impl),
     userId: options?.userId,
   };
@@ -387,7 +396,10 @@ export function createEditor(
     steps: readonly Step[],
     meta: CommitMeta,
     onPublish?: () => void,
-    extraTags?: readonly string[]
+    beforePublishHooks?: {
+      readonly finalize: () => readonly string[];
+      readonly tx: Transaction;
+    }
   ): Commit | null => {
     if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
@@ -455,15 +467,17 @@ export function createEditor(
         targetSession.capabilityInstances.get(cap.id)?.prepareCommit?.(draft);
       }
     }
+    const beforePublishTx = beforePublishHooks?.tx ?? activeUpdateTx;
     for (const handler of [...pluginRuntime.getBeforePublishHandlers()]) {
       if (
         isRefusedResult(
-          handler({ commit: draft, draft, editor, tx: activeUpdateTx })
+          handler({ commit: draft, draft, editor, tx: beforePublishTx })
         )
       ) {
         return veto();
       }
     }
+    const extraTags = beforePublishHooks?.finalize();
 
     if (!isSessionOwned(targetSession) || session !== targetSession) {
       abortCapabilities(targetSession);
@@ -525,7 +539,12 @@ export function createEditor(
     ) {
       return null;
     }
-    if (dryRunDepth > 0 && activeDryRunner !== null) {
+    if (dryRunDepth > 0) {
+      if (activeDryRunner === null) {
+        throw new Error(
+          'Cannot call editor.applySteps() during editor.can() admission check'
+        );
+      }
       for (const step of steps) activeDryRunner.txHandle.pushStep(step);
       return null;
     }
@@ -674,9 +693,6 @@ export function createEditor(
         ...(mergedMerge !== undefined ? { merge: mergedMerge } : {}),
         ...(runner.hasFieldChanges() ? { __hasFieldChanges: true } : {}),
       };
-      const extraTags = runner.getTags();
-      runner.seal();
-
       return commitSteps(
         targetSession,
         beforeValue,
@@ -692,7 +708,14 @@ export function createEditor(
           didCommit = true;
           inCommitLock = false;
         },
-        extraTags
+        {
+          finalize: () => {
+            const tags = runner.getTags();
+            runner.seal();
+            return tags;
+          },
+          tx: runner.txHandle,
+        }
       );
     } catch (error) {
       if (!didCommit) abortCapabilities(targetSession);
@@ -708,7 +731,12 @@ export function createEditor(
     meta: CommitMeta = {}
   ): Commit | null {
     if (!isSessionOwned(session)) return null;
-    if (dryRunDepth > 0 && activeDryRunner !== null) {
+    if (dryRunDepth > 0) {
+      if (activeDryRunner === null) {
+        throw new Error(
+          'Cannot call editor.tx() during editor.can() admission check'
+        );
+      }
       const targetTx = activeDryUserTx ?? activeDryRunner.txHandle;
       const prevUpdateTx = activeUpdateTx;
       activeUpdateTx = targetTx;
@@ -1001,8 +1029,11 @@ export function createEditor(
             );
           } finally {
             activeUpdateTx = prevUpdateTx;
+            activeDryRunner = null;
+            activeDryUserTx = null;
+            dryRunner.seal();
           }
-          const steps = dryRunner.getSteps();
+          const steps = Object.freeze(dryRunner.getSteps().slice());
           const hasFieldChanges = dryRunner.hasFieldChanges();
           const storedMarksChanged =
             dryRunner.getCurStoredMarks() !== session.storedMarks;

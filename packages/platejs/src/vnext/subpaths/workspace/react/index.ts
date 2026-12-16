@@ -292,21 +292,43 @@ export function useWorkspaceShape<TEditor = Editor>(
   }
   const stableSpec = specEntry.key === specKey ? specEntry.spec : spec;
 
-  const subRef = useRef<WorkspaceShapeSubscription | null>(null);
-  const snapRef = useRef<WorkspaceShapeSnapshot>(INITIAL_SHAPE_SNAPSHOT);
+  const subEntryRef = useRef<{
+    readonly specKey: string;
+    readonly sub: WorkspaceShapeSubscription;
+    readonly workspace: Workspace<TEditor>;
+  } | null>(null);
+  const snapEntryRef = useRef<{
+    readonly snapshot: WorkspaceShapeSnapshot;
+    readonly specKey: string;
+    readonly workspace: Workspace<TEditor>;
+  }>({
+    snapshot: INITIAL_SHAPE_SNAPSHOT,
+    specKey,
+    workspace,
+  });
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const sub = workspace.subscribeShape(stableSpec);
-      subRef.current = sub;
+      const entry = { specKey, sub, workspace };
+      subEntryRef.current = entry;
       const initial = sub.snapshot();
-      const changed = !sameShapeSnapshot(snapRef.current, initial);
+      const prev = snapEntryRef.current;
+      const changed =
+        prev.workspace !== workspace ||
+        prev.specKey !== specKey ||
+        !sameShapeSnapshot(prev.snapshot, initial);
       if (changed) {
-        snapRef.current = initial;
+        snapEntryRef.current = { snapshot: initial, specKey, workspace };
       }
       const unsubscribe = sub.subscribe(() => {
         const updated = sub.snapshot();
-        if (!sameShapeSnapshot(snapRef.current, updated)) {
-          snapRef.current = updated;
+        const cur = snapEntryRef.current;
+        if (
+          cur.workspace !== workspace ||
+          cur.specKey !== specKey ||
+          !sameShapeSnapshot(cur.snapshot, updated)
+        ) {
+          snapEntryRef.current = { snapshot: updated, specKey, workspace };
           onStoreChange();
         }
       });
@@ -315,23 +337,35 @@ export function useWorkspaceShape<TEditor = Editor>(
       }
       return () => {
         unsubscribe();
-        if (subRef.current === sub) {
-          subRef.current = null;
+        if (subEntryRef.current === entry) {
+          subEntryRef.current = null;
         }
         sub.close();
       };
     },
-    [stableSpec, workspace]
+    [specKey, stableSpec, workspace]
   );
   const getSnapshot = useCallback(() => {
-    const live = subRef.current?.snapshot();
-    if (!live) return snapRef.current;
-    if (sameShapeSnapshot(snapRef.current, live)) {
-      return snapRef.current;
+    const activeSub = subEntryRef.current;
+    if (
+      !activeSub ||
+      activeSub.workspace !== workspace ||
+      activeSub.specKey !== specKey
+    ) {
+      return INITIAL_SHAPE_SNAPSHOT;
     }
-    snapRef.current = live;
+    const live = activeSub.sub.snapshot();
+    const prev = snapEntryRef.current;
+    if (
+      prev.workspace === workspace &&
+      prev.specKey === specKey &&
+      sameShapeSnapshot(prev.snapshot, live)
+    ) {
+      return prev.snapshot;
+    }
+    snapEntryRef.current = { snapshot: live, specKey, workspace };
     return live;
-  }, []);
+  }, [specKey, workspace]);
   const getServerSnapshot = useCallback(() => INITIAL_SHAPE_SNAPSHOT, []);
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
@@ -700,7 +734,15 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
         snapshot = currentReadSnapshot();
       } catch (error: unknown) {
         emit();
-        currentOnError?.(error);
+        if (currentOnError) {
+          if (deferNotify) {
+            queueMicrotask(() => {
+              currentOnError(error);
+            });
+          } else {
+            currentOnError(error);
+          }
+        }
         return Promise.resolve();
       }
       if (snapshot === null) {
@@ -792,7 +834,8 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
         const prior = callbacks;
         const switchedDoc =
           prior.documentId !== next.documentId || prior.editor !== next.editor;
-        if (switchedDoc && timer !== null) {
+        const disabled = prior.enabled && !next.enabled;
+        if ((switchedDoc || disabled) && timer !== null) {
           flush(prior, true);
         }
         callbacks = next;
@@ -828,21 +871,27 @@ export function useWorkspaceLocalSave<TSnapshot, TResult>({
   ]);
 
   useEffect(() => {
+    if (!enabled || !documentId || !registerSaveHandle) return undefined;
+    return registerSaveHandle(editor, saver.handle);
+  }, [documentId, editor, enabled, registerSaveHandle, saver]);
+
+  useEffect(() => {
+    if (!enabled || !documentId || !registerSettle) return undefined;
+    return registerSettle(documentId, saver.whenSettled);
+  }, [documentId, enabled, registerSettle, saver]);
+
+  useEffect(() => {
     if (!enabled || !documentId) {
       saver.cancelTimerIfCurrent(documentId, editor);
       return () => {
         saver.cancelTimerIfCurrent(documentId, editor);
       };
     }
-    const unregisterHandle = registerSaveHandle?.(editor, saver.handle);
-    const unregisterSettle = registerSettle?.(documentId, saver.whenSettled);
     return () => {
-      unregisterSettle?.();
-      unregisterHandle?.();
       saver.flushIfCurrent(documentId, editor);
       saver.cancelTimerIfCurrent(documentId, editor);
     };
-  }, [documentId, editor, enabled, registerSaveHandle, registerSettle, saver]);
+  }, [documentId, editor, enabled, saver]);
 
   useEffect(
     () => () => {
@@ -1636,13 +1685,22 @@ export function useWorkspacePanelResizeHandle(
   const [width, setWidth] = useState(options?.initialWidth ?? 260);
   const [resizing, setResizing] = useState(false);
   const onResizeRef = useRef(options?.onResize);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     onResizeRef.current = options?.onResize;
   }, [options?.onResize]);
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      cleanupDragRef.current = null;
+    },
+    []
+  );
 
   const onPointerDown = useCallback(
     (event?: ReactPointerEvent<HTMLElement>) => {
       if (!event || typeof window === 'undefined') return;
+      cleanupDragRef.current?.();
       const startX = event.clientX;
       const startWidth = width;
       setResizing(true);
@@ -1655,13 +1713,22 @@ export function useWorkspacePanelResizeHandle(
         setWidth(next);
         onResizeRef.current?.(next);
       };
-      const onUp = () => {
-        setResizing(false);
+      const cleanup = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        if (cleanupDragRef.current === cleanup) {
+          cleanupDragRef.current = null;
+        }
       };
+      const onUp = () => {
+        setResizing(false);
+        cleanup();
+      };
+      cleanupDragRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     },
     [maxWidth, minWidth, width]
   );

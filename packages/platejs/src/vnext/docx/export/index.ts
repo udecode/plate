@@ -480,12 +480,66 @@ function deriveInitials(name: string): string {
 }
 
 const STRICT_ISO_DATETIME_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+const ISO_DATE_LIKE_RE =
+  /^(\d{4})-(\d{2})-(\d{2})(?:$|T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))?$)/;
+
+function isValidCalendarDate(
+  year: number,
+  month: number,
+  day: number
+): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  return day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function isValidIsoComponents(
+  year: number,
+  month: number,
+  day: number,
+  hour?: number,
+  minute?: number,
+  second?: number,
+  tzHour?: number,
+  tzMin?: number
+): boolean {
+  if (!isValidCalendarDate(year, month, day)) return false;
+  if (hour !== undefined && hour > 23) return false;
+  if (minute !== undefined && minute > 59) return false;
+  if (second !== undefined && second > 59) return false;
+  if (
+    tzHour !== undefined &&
+    tzMin !== undefined &&
+    (tzHour > 14 || tzMin > 59 || (tzHour === 14 && tzMin > 0))
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function normalizeIsoDate(raw: unknown): string | null {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if (trimmed.length === 0) return null;
+    const isoLike = ISO_DATE_LIKE_RE.exec(trimmed);
+    if (isoLike) {
+      if (
+        !isValidIsoComponents(
+          Number(isoLike[1]),
+          Number(isoLike[2]),
+          Number(isoLike[3]),
+          isoLike[4] !== undefined ? Number(isoLike[4]) : undefined,
+          isoLike[5] !== undefined ? Number(isoLike[5]) : undefined,
+          isoLike[6] !== undefined ? Number(isoLike[6]) : undefined,
+          isoLike[7] !== undefined ? Number(isoLike[7]) : undefined,
+          isoLike[8] !== undefined ? Number(isoLike[8]) : undefined
+        )
+      ) {
+        return null;
+      }
+    } else if (/^\d{4}-\d{2}-\d{2}/.test(trimmed)) {
+      return null;
+    }
     const ms = Date.parse(trimmed);
     if (!Number.isFinite(ms)) return null;
     const d = new Date(ms);
@@ -497,6 +551,15 @@ function normalizeIsoDate(raw: unknown): string | null {
     return Number.isFinite(d.getTime()) ? d.toISOString() : null;
   }
   return null;
+}
+
+function comparePoints(a: Point, b: Point): number {
+  const minLen = Math.min(a.path.length, b.path.length);
+  for (let i = 0; i < minLen; i += 1) {
+    if (a.path[i] !== b.path[i]) return a.path[i] - b.path[i];
+  }
+  if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+  return a.offset - b.offset;
 }
 
 function normalizeCommentBody(raw: unknown): readonly Descendant[] {
@@ -1093,17 +1156,19 @@ export function exportDocx(
         const s = resolvePointToBlockOffset(projected.children, range.anchor);
         const e = resolvePointToBlockOffset(projected.children, range.focus);
         if (s && e) {
-          const ordered =
-            s.blockIdx < e.blockIdx ||
-            (s.blockIdx === e.blockIdx && s.offset <= e.offset);
+          const ordered = comparePoints(range.anchor, range.focus) <= 0;
           const start = ordered ? s : e;
           const end = ordered ? e : s;
+          const startPoint = ordered ? range.anchor : range.focus;
+          const endPoint = ordered ? range.focus : range.anchor;
           commentSpans.push({
             endBlock: end.blockIdx,
             endOffset: end.offset,
+            endPoint,
             id: wordId,
             startBlock: start.blockIdx,
             startOffset: start.offset,
+            startPoint,
           });
           exportedCommentEntries.push({ comment, wordId });
         } else {

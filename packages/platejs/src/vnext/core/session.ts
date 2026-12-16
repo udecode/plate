@@ -344,6 +344,10 @@ export function createDocumentSession(
       session.invalidateRead();
       activeHost?.invalidateRead?.();
     },
+    projectOtherReadCaps: (view, skipCapabilityId) =>
+      activeHost?.projectOtherReadCaps
+        ? activeHost.projectOtherReadCaps(view, skipCapabilityId)
+        : view,
     registerPort: (token, impl) => session.registerPort(token, impl),
     get userId() {
       return activeHost?.userId;
@@ -401,6 +405,10 @@ export function createDocumentSession(
       getPort: (token) => proxyHost.getPort(token),
       getValue: () => proxyHost.getValue(),
       invalidateRead: () => proxyHost.invalidateRead?.(),
+      projectOtherReadCaps: (view, skipCapabilityId) =>
+        proxyHost.projectOtherReadCaps
+          ? proxyHost.projectOtherReadCaps(view, skipCapabilityId)
+          : view,
       registerPort: (token, impl) => registerOwnedPort(ownerId, token, impl),
       get userId() {
         return activeHost?.userId;

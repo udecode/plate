@@ -1,4 +1,4 @@
-import type { DocumentValue } from '../../core';
+import { cloneValue, type DocumentValue, sameValue } from '../../core';
 import {
   type DocId,
   type DocSummary,
@@ -10,7 +10,10 @@ import {
 import {
   computeGrantProjectionKey,
   computeShapeHandle,
+  hasGrantLens,
+  isIdentityLens,
   projectSummaryForGrant,
+  resolveGrantLens,
   type WorkspaceGrant,
 } from './acl';
 import type { WorkspaceServerStorageEntry } from './storage';
@@ -28,6 +31,13 @@ interface PeerSub {
   readonly visibleIds: Set<DocId>;
 }
 
+export interface OpenDocRecord {
+  readonly deliveredDocument?: DocumentValue;
+  readonly deliveredSummary: DocSummary;
+  readonly rawDoc?: DocumentValue;
+  readonly rawSummary: DocSummary;
+}
+
 export interface ConnectedPeer {
   authorized: boolean;
   closed: boolean;
@@ -35,7 +45,7 @@ export interface ConnectedPeer {
   grantGeneration: number;
   readonly onClose: (reason?: string) => void;
   readonly onMessage: (message: WorkspaceWireServerMessage) => void;
-  readonly openDocs: Map<DocId, DocSummary>;
+  readonly openDocs: Map<DocId, OpenDocRecord>;
   readonly peerId: string;
   readonly subs: Map<string, PeerSub>;
 }
@@ -73,6 +83,7 @@ export function createConnectedPeerHandle(params: {
     grant: WorkspaceGrant
   ) => Promise<{
     readonly entry: WorkspaceServerStorageEntry;
+    readonly rawDoc?: DocumentValue;
     readonly rawSummary: DocSummary;
   } | null>;
   readonly peerId: string;
@@ -384,7 +395,14 @@ export function createConnectedPeerHandle(params: {
         });
         return;
       }
-      peer.openDocs.set(opened.entry.summary.id, opened.rawSummary);
+      peer.openDocs.set(opened.entry.summary.id, {
+        ...(opened.entry.document !== undefined
+          ? { deliveredDocument: opened.entry.document }
+          : {}),
+        deliveredSummary: opened.entry.summary,
+        ...(opened.rawDoc !== undefined ? { rawDoc: opened.rawDoc } : {}),
+        rawSummary: opened.rawSummary,
+      });
       safeNotifyPeer(handlers.onMessage, {
         docId: opened.entry.summary.id,
         ...(opened.entry.document ? { document: opened.entry.document } : {}),
@@ -504,7 +522,15 @@ export function createConnectedPeerHandle(params: {
 export function applyPeerGrantUpdate(
   peers: Map<string, ConnectedPeer>,
   peerId: string,
-  nextGrant: WorkspaceGrant | null
+  nextGrant: WorkspaceGrant | null,
+  evaluateOpenDoc?: (
+    docId: DocId,
+    grant: WorkspaceGrant,
+    record: OpenDocRecord
+  ) => {
+    readonly document?: DocumentValue;
+    readonly summary: DocSummary;
+  } | null
 ): void {
   const peer = peers.get(peerId);
   if (!peer || peer.closed) return;
@@ -540,9 +566,44 @@ export function applyPeerGrantUpdate(
       type: 'shape-reset',
     });
   }
-  for (const [openId, rawSummary] of [...peer.openDocs.entries()]) {
-    const projected = projectSummaryForGrant(nextGrant, rawSummary);
-    if (!projected) {
+  for (const [openId, record] of [...peer.openDocs.entries()]) {
+    let revoke = false;
+    if (evaluateOpenDoc) {
+      const next = evaluateOpenDoc(openId, nextGrant, record);
+      if (
+        !next ||
+        !sameValue(next.summary, record.deliveredSummary) ||
+        !sameValue(next.document, record.deliveredDocument)
+      ) {
+        revoke = true;
+      }
+    } else {
+      const projected = projectSummaryForGrant(nextGrant, record.rawSummary);
+      if (!projected || !sameValue(projected, record.deliveredSummary)) {
+        revoke = true;
+      } else if (hasGrantLens(nextGrant)) {
+        try {
+          const lens = resolveGrantLens(
+            nextGrant,
+            openId,
+            cloneValue(record.rawSummary)
+          );
+          if (lens && !isIdentityLens(lens)) {
+            if (!record.rawDoc) {
+              revoke = true;
+            } else {
+              const nextDoc = lens.projectValue(cloneValue(record.rawDoc));
+              if (!sameValue(nextDoc, record.deliveredDocument)) {
+                revoke = true;
+              }
+            }
+          }
+        } catch {
+          revoke = true;
+        }
+      }
+    }
+    if (revoke) {
       peer.openDocs.delete(openId);
       safeNotifyPeer(peer.onMessage, {
         docId: openId,

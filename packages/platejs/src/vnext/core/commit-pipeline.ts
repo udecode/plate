@@ -852,23 +852,42 @@ function collectDirtyCorrectionTargets(
     const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(dirty, step);
     switch (step.kind) {
       case 'spliceText':
-      case 'setLeafMarks':
-      case 'setProps': {
+      case 'setLeafMarks': {
         dirty.push({ path: step.path, root: step.root, subtree: false });
+        break;
+      }
+      case 'setProps': {
+        const typeChanged =
+          (Object.hasOwn(step.next, 'type') &&
+            !sameValue(step.prev.type, step.next.type)) ||
+          (!Object.hasOwn(step.next, 'type') &&
+            Object.hasOwn(step.prev, 'type') &&
+            step.prev.type !== undefined);
+        dirty.push({
+          path: step.path,
+          root: step.root,
+          subtree: typeChanged,
+        });
         break;
       }
       case 'spliceChildren': {
         if (step.path.length > 0) {
           dirty.push({ path: step.path, root: step.root, subtree: false });
-        } else if (step.removed.length > 0) {
-          if (step.index > 0) {
+        } else {
+          if (step.removed.length > 0 && step.index > 0) {
             dirty.push({
               path: [step.index - 1],
               root: step.root,
               subtree: false,
             });
           }
-          dirty.push({ path: [step.index], root: step.root, subtree: false });
+          if (step.removed.length > 0 || step.insert.length > 0) {
+            dirty.push({
+              path: [step.index + step.insert.length],
+              root: step.root,
+              subtree: false,
+            });
+          }
         }
         for (let j = 0; j < step.insert.length; j += 1) {
           dirty.push({
@@ -895,15 +914,19 @@ function collectDirtyCorrectionTargets(
             Math.max(0, (step.path.at(-1) ?? 1) - 1),
           ],
           root: step.root,
-          subtree: false,
+          subtree: true,
         });
         break;
       }
       case 'moveNode': {
+        const fromParent = step.from.slice(0, -1);
+        const toParent = step.to.slice(0, -1);
+        const parentChanged =
+          step.fromRoot !== step.toRoot || !pathEquals(fromParent, toParent);
         dirty.push({
           path: step.to,
           root: step.toRoot,
-          subtree: movedFromDirtySubtree || step.fromRoot !== step.toRoot,
+          subtree: movedFromDirtySubtree || parentChanged,
         });
         break;
       }
@@ -1022,6 +1045,7 @@ export function runPluginCorrections(
     );
     dirtyStepStart = stepsBeforePass;
     for (const entry of corrections) {
+      const stepsBeforeEntry = runner.getSteps().length;
       if (entry.correct && dirtyTargets.length > 0) {
         const queue = buildCorrectionQueue(
           runner.getCurValue(),
@@ -1097,10 +1121,47 @@ export function runPluginCorrections(
       if (entry.normalize) {
         entry.normalize({ editor, tx: runner.txHandle });
       }
+      const allStepsAfterEntry = runner.getSteps();
+      if (
+        allStepsAfterEntry.length > stepsBeforeEntry &&
+        dirtyTargets.length > 0
+      ) {
+        for (
+          let sIdx = stepsBeforeEntry;
+          sIdx < allStepsAfterEntry.length;
+          sIdx += 1
+        ) {
+          const st = allStepsAfterEntry[sIdx];
+          if (!isMeaningfulDocStep(st)) continue;
+          const movedFromDirtySubtree = mapDirtyTargetsAcrossStep(
+            dirtyTargets,
+            st
+          );
+          if (st.kind === 'moveNode' && movedFromDirtySubtree) {
+            dirtyTargets.push({
+              path: st.to,
+              root: st.toRoot,
+              subtree: true,
+            });
+          }
+        }
+      }
     }
     const addedSteps = runner.getSteps().slice(stepsBeforePass);
     if (!addedSteps.some(isMeaningfulDocStep)) {
       break;
     }
   }
+}
+
+/** Returns the true raw canonical document value, unwrapping any EditorView facade. */
+export function getRawDocumentValue(editor: Editor): DocumentValue {
+  const controls = EDITOR_INTERNALS.get(editor);
+  return controls ? controls.getRawSession().valueRef : editor.read.value();
+}
+
+/** Returns the true underlying DocumentSession ID, unwrapping any static EditorView facade. */
+export function getRawSessionId(editor: Editor): string {
+  const controls = EDITOR_INTERNALS.get(editor);
+  return controls ? controls.getRawSession().id : editor.getSession().id;
 }

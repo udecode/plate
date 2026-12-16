@@ -704,11 +704,30 @@ function mergeVersionVectors(
 ): void {
   if (!incoming) return;
   for (const [peerKey, seq] of Object.entries(incoming)) {
-    if (typeof seq === 'number' && Number.isFinite(seq)) {
-      const prev = target[peerKey] ?? 0;
-      if (seq > prev) target[peerKey] = seq;
+    if (
+      !isSafeObjectKey(peerKey) ||
+      typeof seq !== 'number' ||
+      !Number.isSafeInteger(seq) ||
+      seq < 0
+    ) {
+      continue;
     }
+    const prev = Object.hasOwn(target, peerKey) ? target[peerKey] : 0;
+    if (seq > prev) target[peerKey] = seq;
   }
+}
+
+function getSafeVvSeq(
+  vector: Readonly<Record<string, number>> | undefined,
+  peerKey: string
+): number {
+  if (!vector || !isSafeObjectKey(peerKey) || !Object.hasOwn(vector, peerKey)) {
+    return 0;
+  }
+  const value = vector[peerKey];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : 0;
 }
 
 function formatOpKeySegment(peer: PeerId, seq: number): string {
@@ -758,6 +777,7 @@ function createInternalLocalOplog(
       }
   );
   let counter = 0;
+  let storageSeq = 0;
   let localCommitCount = 0;
   let destroyed = false;
   let isAdopting = false;
@@ -797,13 +817,34 @@ function createInternalLocalOplog(
   const isStrictlyDominatedBy = (
     incomingVv: VersionVector | undefined,
     localVv: Readonly<Record<string, number>>
-  ): boolean =>
-    incomingVv !== undefined &&
-    Object.entries(localVv).length > 0 &&
-    Object.entries(incomingVv).every(
-      ([p, c]) => typeof c === 'number' && c <= (localVv[p] ?? 0)
-    ) &&
-    Object.entries(localVv).some(([p, c]) => c > (incomingVv[p] ?? 0));
+  ): boolean => {
+    if (!incomingVv) return false;
+    const localEntries = Object.entries(localVv).filter(
+      ([p, c]) => isSafeObjectKey(p) && typeof c === 'number' && c > 0
+    );
+    if (localEntries.length === 0) return false;
+    for (const [p, c] of Object.entries(incomingVv)) {
+      if (!isSafeObjectKey(p)) continue;
+      if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
+      if (c > getSafeVvSeq(localVv, p)) return false;
+    }
+    return localEntries.some(([p, c]) => c > getSafeVvSeq(incomingVv, p));
+  };
+
+  const isDominatedOrEqualBy = (
+    incomingVv: VersionVector | undefined,
+    localVv: Readonly<Record<string, number>>
+  ): boolean => {
+    if (!incomingVv) return false;
+    let hasIncoming = false;
+    for (const [p, c] of Object.entries(incomingVv)) {
+      if (!isSafeObjectKey(p)) continue;
+      if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
+      if (c > 0) hasIncoming = true;
+      if (c > getSafeVvSeq(localVv, p)) return false;
+    }
+    return hasIncoming;
+  };
 
   const verifyCurrentEpochs = async (
     candidateEpochs: readonly KeyEpochRecord[]
@@ -888,6 +929,7 @@ function createInternalLocalOplog(
   type DecodedPayloadResult =
     | Readonly<{
         doc: DocumentValue;
+        frameKind?: 'snapshot' | 'update';
         isRevokedCutoff?: true;
         ok: true;
         peer?: string;
@@ -899,6 +941,8 @@ function createInternalLocalOplog(
 
   const decodePlaintextObject = (
     parsed: unknown,
+    activeVv: Readonly<Record<string, number>>,
+    e2eeWriterDeviceId?: string,
     revokedCheck?: Readonly<{
       readonly cutoff: VersionVector;
       readonly writerDeviceId: string;
@@ -912,6 +956,25 @@ function createInternalLocalOplog(
     }
 
     if (isStoredOplogFrame(parsed)) {
+      if (e2eeWriterDeviceId !== undefined) {
+        if (parsed.peer !== e2eeWriterDeviceId) {
+          return {
+            message:
+              'E2EE oplog frame peer does not match verified writerDeviceId.',
+            ok: false,
+          };
+        }
+        if (
+          typeof parsed.seq !== 'number' ||
+          !Number.isSafeInteger(parsed.seq) ||
+          parsed.seq < 0
+        ) {
+          return {
+            message: 'E2EE oplog frame has invalid seq counter.',
+            ok: false,
+          };
+        }
+      }
       if (revokedCheck) {
         const { cutoff, writerDeviceId } = revokedCheck;
         const limit = Object.hasOwn(cutoff, writerDeviceId)
@@ -923,7 +986,7 @@ function createInternalLocalOplog(
             ok: false,
           };
         }
-        const seenSeq = vv[writerDeviceId] ?? 0;
+        const seenSeq = getSafeVvSeq(activeVv, writerDeviceId);
         if (
           parsed.peer !== writerDeviceId ||
           typeof parsed.seq !== 'number' ||
@@ -971,7 +1034,7 @@ function createInternalLocalOplog(
                   ok: false,
                 };
               }
-            } else if (vvSeq > (vv[vvPeer] ?? 0)) {
+            } else if (vvSeq > getSafeVvSeq(activeVv, vvPeer)) {
               return {
                 message:
                   'Rejected revoked writer payload advancing another peer versionVector.',
@@ -1014,7 +1077,7 @@ function createInternalLocalOplog(
             if (
               f.peer === writerDeviceId
                 ? f.counter > limit
-                : f.counter > (vv[f.peer] ?? 0)
+                : f.counter > getSafeVvSeq(activeVv, f.peer)
             ) {
               return {
                 message:
@@ -1026,6 +1089,7 @@ function createInternalLocalOplog(
         }
         return {
           doc: cloneValue(parsed.doc),
+          frameKind: parsed.kind,
           isRevokedCutoff: true,
           ok: true,
           peer: parsed.peer,
@@ -1036,13 +1100,26 @@ function createInternalLocalOplog(
       }
       return {
         doc: cloneValue(parsed.doc),
+        frameKind: parsed.kind,
         ok: true,
         peer: typeof parsed.peer === 'string' ? parsed.peer : undefined,
         seq:
-          typeof parsed.seq === 'number' && Number.isSafeInteger(parsed.seq)
+          typeof parsed.seq === 'number' &&
+          Number.isSafeInteger(parsed.seq) &&
+          parsed.seq >= 0
             ? parsed.seq
             : undefined,
         versionVector: parsed.versionVector,
+        ...(e2eeWriterDeviceId !== undefined
+          ? { writerDeviceId: e2eeWriterDeviceId }
+          : {}),
+      };
+    }
+
+    if (e2eeWriterDeviceId !== undefined) {
+      return {
+        message: 'E2EE oplog payload must be a structured oplog frame.',
+        ok: false,
       };
     }
 
@@ -1062,7 +1139,8 @@ function createInternalLocalOplog(
   };
 
   const decodePayloadBytes = async (
-    payload: Uint8Array
+    payload: Uint8Array,
+    activeVv: Readonly<Record<string, number>> = vv
   ): Promise<DecodedPayloadResult> => {
     let parsed: unknown;
     try {
@@ -1101,8 +1179,10 @@ function createInternalLocalOplog(
       } catch {
         return { message: 'Malformed decrypted oplog payload.', ok: false };
       }
-      const decoded = decodePlaintextObject(
+      return decodePlaintextObject(
         innerParsed,
+        activeVv,
+        parsed.writerDeviceId,
         decrypted.revokedCutoff
           ? {
               cutoff: decrypted.revokedCutoff,
@@ -1110,11 +1190,6 @@ function createInternalLocalOplog(
             }
           : undefined
       );
-      if (!decoded.ok) return decoded;
-      return {
-        ...decoded,
-        writerDeviceId: parsed.writerDeviceId,
-      };
     }
 
     if (isEncryptedEnvelopeLike(parsed)) {
@@ -1124,7 +1199,7 @@ function createInternalLocalOplog(
       };
     }
 
-    return decodePlaintextObject(parsed);
+    return decodePlaintextObject(parsed, activeVv);
   };
 
   const unsubscribeEditor =
@@ -1212,9 +1287,10 @@ function createInternalLocalOplog(
       const live = readLiveDoc();
       const nextDoc = live ? cloneValue(live) : currentDoc;
       const nextCounter = counter + 1;
+      const nextStorageSeq = storageSeq + 1;
       const nextVv: Record<string, number> = {
         ...vv,
-        [peer]: Math.max(vv[peer] ?? 0, nextCounter),
+        [peer]: Math.max(getSafeVvSeq(vv, peer), nextCounter),
       };
       const bytes = await encodeFrameBytes('update', {
         counter: nextCounter,
@@ -1222,11 +1298,12 @@ function createInternalLocalOplog(
         vv: nextVv,
       });
       await storage.save(
-        [...opsPrefix, formatOpKeySegment(peer, nextCounter)],
+        [...opsPrefix, formatOpKeySegment(peer, nextStorageSeq)],
         bytes
       );
       currentDoc = nextDoc;
       counter = nextCounter;
+      storageSeq = nextStorageSeq;
       vv[peer] = nextVv[peer];
       if (options.e2ee?.relay) {
         const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
@@ -1244,6 +1321,10 @@ function createInternalLocalOplog(
         storage.loadRange(opsPrefix),
       ]);
       const sortedOps = sortOpChunks(opChunks);
+      for (const chunk of sortedOps) {
+        const chunkSeq = extractOpChunkSeq(chunk);
+        if (chunkSeq > storageSeq) storageSeq = chunkSeq;
+      }
       const payloads: Uint8Array[] = [];
       if (snap) payloads.push(snap);
       for (const chunk of sortedOps) payloads.push(chunk.data);
@@ -1252,33 +1333,67 @@ function createInternalLocalOplog(
       let hydrated = false;
       let loadedDoc: DocumentValue | null = null;
       for (const payload of payloads) {
-        const decoded = await decodePayloadBytes(payload);
+        const decoded = await decodePayloadBytes(payload, vv);
         if (!decoded.ok) continue;
         const writer = decoded.writerDeviceId ?? decoded.peer;
         if (decoded.isRevokedCutoff && writer) {
           const seq = decoded.seq ?? 0;
-          if (seq <= (vv[writer] ?? 0)) continue;
+          if (seq <= getSafeVvSeq(vv, writer)) continue;
           const hasOtherCommits =
             localCommitCount > 0 ||
             Object.entries(vv).some(([p, c]) => p !== writer && c > 0);
-          if (
-            !hasOtherCommits &&
-            !isStrictlyDominatedBy(decoded.versionVector, vv)
-          ) {
+          if (!hasOtherCommits) {
             loadedDoc = decoded.doc;
           }
-          vv[writer] = Math.max(vv[writer] ?? 0, seq);
-          mergeVersionVectors(vv, decoded.versionVector);
-          const peerSeq = vv[peer] ?? 0;
-          if (peerSeq > counter) counter = peerSeq;
+          if (isSafeObjectKey(writer)) {
+            vv[writer] = Math.max(getSafeVvSeq(vv, writer), seq);
+          }
+          if (writer === peer && seq > counter) counter = seq;
+          hydrated = true;
+          continue;
+        }
+        if (options.e2ee && decoded.writerDeviceId) {
+          const verifiedWriter = decoded.writerDeviceId;
+          const writerSeq = Math.max(
+            decoded.seq ?? 0,
+            getSafeVvSeq(decoded.versionVector, verifiedWriter)
+          );
+          const prevWriterSeq = getSafeVvSeq(vv, verifiedWriter);
+          if (verifiedWriter === peer) {
+            if (!isStrictlyDominatedBy(decoded.versionVector, vv)) {
+              loadedDoc = decoded.doc;
+            }
+            if (decoded.frameKind === 'snapshot') {
+              mergeVersionVectors(vv, decoded.versionVector);
+            }
+            if (isSafeObjectKey(peer)) {
+              vv[peer] = Math.max(prevWriterSeq, writerSeq);
+            }
+            const peerSeq = getSafeVvSeq(vv, peer);
+            if (peerSeq > counter) counter = peerSeq;
+          } else {
+            if (writerSeq === 0 || writerSeq > prevWriterSeq) {
+              loadedDoc = decoded.doc;
+            }
+            if (isSafeObjectKey(verifiedWriter)) {
+              vv[verifiedWriter] = Math.max(
+                prevWriterSeq,
+                writerSeq > 0 ? writerSeq : 1
+              );
+            }
+          }
           hydrated = true;
           continue;
         }
         if (!isStrictlyDominatedBy(decoded.versionVector, vv)) {
           loadedDoc = decoded.doc;
         }
-        if (writer !== undefined && decoded.seq !== undefined) {
-          vv[writer] = Math.max(vv[writer] ?? 0, decoded.seq);
+        if (
+          writer !== undefined &&
+          isSafeObjectKey(writer) &&
+          decoded.seq !== undefined
+        ) {
+          vv[writer] = Math.max(getSafeVvSeq(vv, writer), decoded.seq);
         }
         if (
           decoded.seq !== undefined &&
@@ -1288,7 +1403,7 @@ function createInternalLocalOplog(
           counter = decoded.seq;
         }
         mergeVersionVectors(vv, decoded.versionVector);
-        const peerSeq = vv[peer] ?? 0;
+        const peerSeq = getSafeVvSeq(vv, peer);
         if (peerSeq > counter) counter = peerSeq;
         hydrated = true;
       }
@@ -1304,91 +1419,158 @@ function createInternalLocalOplog(
       return hydrated;
     },
     importBatch: async (payloads) => {
+      const stagedVv: Record<string, number> = { ...vv };
+      let stagedDoc = currentDoc;
+      let stagedCounter = counter;
+      let stagedStorageSeq = storageSeq;
+      let stagedDocUpdated = false;
       let appliedCount = 0;
-      let docUpdated = false;
-      let firstError: string | null = null;
+      const plannedWrites: Array<{
+        readonly bytes: Uint8Array;
+        readonly key: StorageKey;
+      }> = [];
+
+      // Validate and decode the entire batch before touching storage or live state.
       for (const payload of payloads) {
-        const decoded = await decodePayloadBytes(payload);
+        const decoded = await decodePayloadBytes(payload, stagedVv);
         if (!decoded.ok) {
-          firstError ??= decoded.message;
-          continue;
+          return {
+            message: decoded.message,
+            status: 'invalid' as const,
+          };
         }
         if (decoded.isRevokedCutoff && decoded.writerDeviceId) {
           const writer = decoded.writerDeviceId;
           const seq = decoded.seq ?? 0;
-          if (seq <= (vv[writer] ?? 0)) {
-            firstError ??=
-              'Rejected replayed revoked writer payload in importBatch.';
-            continue;
+          if (seq <= getSafeVvSeq(stagedVv, writer)) {
+            return {
+              message:
+                'Rejected replayed revoked writer payload in importBatch.',
+              status: 'invalid' as const,
+            };
           }
           const hasOtherCommits =
             localCommitCount > 0 ||
-            Object.entries(vv).some(([p, c]) => p !== writer && c > 0);
-          await storage.save(
-            [...opsPrefix, formatOpKeySegment(writer, seq)],
-            payload
-          );
-          vv[writer] = seq;
+            Object.entries(stagedVv).some(([p, c]) => p !== writer && c > 0);
+          stagedStorageSeq += 1;
+          plannedWrites.push({
+            bytes: payload,
+            key: [...opsPrefix, formatOpKeySegment(writer, stagedStorageSeq)],
+          });
+          if (isSafeObjectKey(writer)) {
+            stagedVv[writer] = seq;
+          }
           if (!hasOtherCommits) {
-            currentDoc = decoded.doc;
-            docUpdated = true;
+            stagedDoc = decoded.doc;
+            stagedDocUpdated = true;
           }
           appliedCount += 1;
           continue;
         }
 
         const incomingVv = decoded.versionVector;
-        const localStrictlyDominates = isStrictlyDominatedBy(incomingVv, vv);
-        const nextDoc = localStrictlyDominates ? currentDoc : decoded.doc;
-        const writer = decoded.writerDeviceId ?? decoded.peer;
-        const nextCounter = options.e2ee
-          ? writer === undefined || writer === peer
-            ? Math.max(counter + 1, decoded.seq ?? 0)
-            : counter
-          : Math.max(counter + 1, decoded.seq ?? 0);
-        const nextVv: Record<string, number> = { ...vv };
-        if (options.e2ee) {
-          mergeVersionVectors(nextVv, incomingVv);
-          if (writer !== undefined && decoded.seq !== undefined) {
-            nextVv[writer] = Math.max(nextVv[writer] ?? 0, decoded.seq);
+        if (options.e2ee && decoded.writerDeviceId) {
+          const writer = decoded.writerDeviceId;
+          const writerSeq = Math.max(
+            decoded.seq ?? 0,
+            getSafeVvSeq(incomingVv, writer)
+          );
+          const localWriterSeq = getSafeVvSeq(stagedVv, writer);
+          if (
+            (writerSeq > 0 && writerSeq <= localWriterSeq) ||
+            (writerSeq === 0 && isDominatedOrEqualBy(incomingVv, stagedVv))
+          ) {
+            continue;
           }
-        } else {
-          nextVv[peer] = Math.max(nextVv[peer] ?? 0, nextCounter);
-          mergeVersionVectors(nextVv, incomingVv);
+          stagedStorageSeq += 1;
+          plannedWrites.push({
+            bytes: payload,
+            key: [...opsPrefix, formatOpKeySegment(writer, stagedStorageSeq)],
+          });
+          if (isSafeObjectKey(writer)) {
+            stagedVv[writer] = Math.max(
+              localWriterSeq,
+              writerSeq > 0 ? writerSeq : 1
+            );
+          }
+          if (writer === peer && writerSeq > stagedCounter) {
+            stagedCounter = writerSeq;
+          }
+          stagedDoc = decoded.doc;
+          stagedDocUpdated = true;
+          appliedCount += 1;
+          continue;
         }
 
-        const bytesToSave = options.e2ee
-          ? payload
-          : await encodeFrameBytes('update', {
-              counter: nextCounter,
-              doc: nextDoc,
-              vv: nextVv,
-            });
-        const storagePeer = options.e2ee ? (writer ?? peer) : peer;
-        const storageSeq = options.e2ee
-          ? (decoded.seq ?? counter + 1)
-          : nextCounter;
-        await storage.save(
-          [...opsPrefix, formatOpKeySegment(storagePeer, storageSeq)],
-          bytesToSave
-        );
-
-        if (!localStrictlyDominates) {
-          currentDoc = nextDoc;
-          docUpdated = true;
+        if (isDominatedOrEqualBy(incomingVv, stagedVv)) {
+          continue;
         }
-        counter = Math.max(nextCounter, nextVv[peer] ?? 0);
-        for (const k of Object.keys(vv)) delete vv[k];
-        Object.assign(vv, nextVv);
+        const nextCounter = Math.max(stagedCounter + 1, decoded.seq ?? 0);
+        stagedCounter = nextCounter;
+        stagedStorageSeq += 1;
+        if (isSafeObjectKey(peer)) {
+          stagedVv[peer] = Math.max(getSafeVvSeq(stagedVv, peer), nextCounter);
+        }
+        mergeVersionVectors(stagedVv, incomingVv);
+        const bytesToSave = await encodeFrameBytes('update', {
+          counter: nextCounter,
+          doc: decoded.doc,
+          vv: stagedVv,
+        });
+        plannedWrites.push({
+          bytes: bytesToSave,
+          key: [...opsPrefix, formatOpKeySegment(peer, stagedStorageSeq)],
+        });
+        stagedDoc = decoded.doc;
+        stagedDocUpdated = true;
         appliedCount += 1;
       }
-      if (docUpdated && !destroyed) {
+
+      if (plannedWrites.length > 0) {
+        const prevDoc = currentDoc;
+        const prevCounter = counter;
+        const prevStorageSeq = storageSeq;
+        const prevVv: Record<string, number> = { ...vv };
+        const writtenKeys: StorageKey[] = [];
+        try {
+          for (const write of plannedWrites) {
+            await storage.save(write.key, write.bytes);
+            writtenKeys.push(write.key);
+          }
+        } catch (error) {
+          for (let i = writtenKeys.length - 1; i >= 0; i -= 1) {
+            try {
+              await storage.remove(writtenKeys[i]);
+            } catch {
+              // Best-effort rollback of keys written before the failure.
+            }
+          }
+          currentDoc = prevDoc;
+          counter = prevCounter;
+          storageSeq = prevStorageSeq;
+          for (const k of Object.keys(vv)) delete vv[k];
+          Object.assign(vv, prevVv);
+          throw error;
+        }
+      }
+
+      currentDoc = stagedDoc;
+      counter = stagedCounter;
+      storageSeq = stagedStorageSeq;
+      for (const k of Object.keys(vv)) delete vv[k];
+      Object.assign(vv, stagedVv);
+
+      if (stagedDocUpdated && !destroyed) {
         adoptIntoMountedSession(currentDoc);
       }
-      if (appliedCount === 0 && firstError !== null) {
+
+      if (appliedCount === 0) {
         return {
-          message: firstError,
-          status: 'invalid' as const,
+          document: currentDoc,
+          frontiers: buildFrontiers(),
+          pendingCount: 0,
+          status: 'noop' as const,
+          versionVector: { ...vv },
         };
       }
       return {
@@ -1396,7 +1578,7 @@ function createInternalLocalOplog(
         document: currentDoc,
         frontiers: buildFrontiers(),
         pendingCount: 0,
-        status: appliedCount > 0 ? ('imported' as const) : ('noop' as const),
+        status: 'imported' as const,
         versionVector: { ...vv },
       };
     },

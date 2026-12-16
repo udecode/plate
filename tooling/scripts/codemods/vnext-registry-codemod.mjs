@@ -70,6 +70,50 @@ function lookupLocalAliasRename(name) {
 }
 
 const STRIPPED_IMPORTS = new Set(['withPlite']);
+const TYPE_ONLY_LEGACY_SYMBOLS = new Set([
+  'PlateContentProps',
+  'PlateElementProps',
+  'PlateLeafProps',
+]);
+const STATEMENT_LIST_PARENTS = new Set([
+  'BlockStatement',
+  'Program',
+  'StaticBlock',
+  'SwitchCase',
+]);
+const BLOCK_TERMINATED_STMTS = new Set([
+  'BlockStatement',
+  'ClassDeclaration',
+  'EmptyStatement',
+  'FunctionDeclaration',
+  'SwitchStatement',
+  'TryStatement',
+]);
+const TRANSPARENT_TS_WRAPPERS = new Set([
+  'TSAsExpression',
+  'TSNonNullExpression',
+  'TSSatisfiesExpression',
+  'TSTypeAssertion',
+]);
+
+function isBlockTerminatedStatement(stmt) {
+  if (!stmt) return false;
+  if (BLOCK_TERMINATED_STMTS.has(stmt.type)) return true;
+  if (stmt.type === 'IfStatement') {
+    return isBlockTerminatedStatement(stmt.alternate ?? stmt.consequent);
+  }
+  if (
+    stmt.type === 'WhileStatement' ||
+    stmt.type === 'ForStatement' ||
+    stmt.type === 'ForInStatement' ||
+    stmt.type === 'ForOfStatement' ||
+    stmt.type === 'WithStatement' ||
+    stmt.type === 'LabeledStatement'
+  ) {
+    return isBlockTerminatedStatement(stmt.body);
+  }
+  return false;
+}
 
 export function rewriteModuleSpecifier(spec) {
   if (spec === 'plitejs') return 'platejs';
@@ -459,25 +503,164 @@ function collectScopeBindings(node) {
   return nextScope;
 }
 
-function canSafelyStripLocal(program, localName) {
-  let safe = true;
+function walkWithScopes(program, onNode) {
   const scopes = [new Set()];
+  const ancestors = [];
+  let stopped = false;
   const isShadowed = (name) => {
     for (let i = scopes.length - 1; i >= 1; i -= 1) {
       if (scopes[i].has(name)) return true;
     }
     return false;
   };
+  const ctx = {
+    ancestors,
+    isShadowed,
+    stop: () => {
+      stopped = true;
+    },
+  };
 
   const walk = (node, parent, key) => {
-    if (!safe || !node || typeof node !== 'object') return;
+    if (stopped || !node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
       for (const item of node) walk(item, parent, key);
       return;
     }
-    if (typeof node.type !== 'string') return;
-    if (node.type === 'ImportDeclaration') return;
+    if (typeof node.type !== 'string' || node.type === 'ImportDeclaration') {
+      return;
+    }
+    onNode(node, parent, key, ctx);
+    if (stopped || node.type === 'JSXIdentifier') return;
 
+    if (node.type === 'TSConditionalType') {
+      ancestors.push({ key, node });
+      walk(node.checkType, node, 'checkType');
+      walk(node.extendsType, node, 'extendsType');
+      const inferNames = collectInferTypeNames(node.extendsType);
+      if (inferNames.size > 0) {
+        scopes.push(inferNames);
+        walk(node.trueType, node, 'trueType');
+        scopes.pop();
+      } else {
+        walk(node.trueType, node, 'trueType');
+      }
+      walk(node.falseType, node, 'falseType');
+      ancestors.pop();
+      return;
+    }
+
+    const nextScope = collectScopeBindings(node);
+    ancestors.push({ key, node });
+    if (nextScope) {
+      scopes.push(nextScope);
+      for (const childKey of Object.keys(node)) {
+        if (SKIP_CHILD_KEYS.has(childKey)) continue;
+        walk(node[childKey], node, childKey);
+      }
+      scopes.pop();
+    } else {
+      for (const childKey of Object.keys(node)) {
+        if (SKIP_CHILD_KEYS.has(childKey)) continue;
+        walk(node[childKey], node, childKey);
+      }
+    }
+    ancestors.pop();
+  };
+
+  walk(program, null, null);
+}
+
+function isJsxTagReference(node, parent, key) {
+  return (
+    node.type === 'JSXIdentifier' &&
+    (((parent?.type === 'JSXOpeningElement' ||
+      parent?.type === 'JSXClosingElement') &&
+      key === 'name') ||
+      (parent?.type === 'JSXMemberExpression' && key === 'object'))
+  );
+}
+
+function collectIdentifierUsageKinds(program) {
+  const usage = new Map();
+  const mark = (name, kind) => {
+    let entry = usage.get(name);
+    if (!entry) {
+      entry = { usedAsType: false, usedAsValue: false };
+      usage.set(name, entry);
+    }
+    if (kind === 'type') entry.usedAsType = true;
+    else entry.usedAsValue = true;
+  };
+
+  walkWithScopes(program, (node, parent, key, { ancestors, isShadowed }) => {
+    if (isJsxTagReference(node, parent, key)) {
+      if (!isShadowed(node.name)) mark(node.name, 'value');
+      return;
+    }
+    if (node.type !== 'Identifier') return;
+    if (
+      !isShadowed(node.name) &&
+      !isNonReferenceIdentifier(node, parent, key)
+    ) {
+      if (parent?.type === 'ExportSpecifier' && key === 'local') {
+        const exportDecl = ancestors.length >= 2 ? ancestors.at(-2).node : null;
+        const isTypeExport =
+          parent.exportKind === 'type' || exportDecl?.exportKind === 'type';
+        mark(node.name, isTypeExport ? 'type' : 'value');
+      } else if (parent?.type === 'TSTypeQuery' && key === 'exprName') {
+        mark(node.name, 'value');
+      } else if (
+        (parent?.type === 'TSTypeReference' && key === 'typeName') ||
+        (parent?.type === 'TSInterfaceHeritage' && key === 'expression')
+      ) {
+        mark(node.name, 'type');
+      } else if (parent?.type === 'TSQualifiedName' && key === 'left') {
+        let ancIdx = ancestors.length - 1;
+        while (
+          ancIdx >= 0 &&
+          ancestors[ancIdx].node.type === 'TSQualifiedName'
+        ) {
+          ancIdx -= 1;
+        }
+        const owner = ancIdx >= 0 ? ancestors[ancIdx].node : null;
+        mark(node.name, owner?.type === 'TSTypeQuery' ? 'value' : 'type');
+      } else {
+        mark(node.name, 'value');
+      }
+    }
+  });
+  return usage;
+}
+
+function isTargetShadowedAtReferences(
+  program,
+  sourceLocalName,
+  targetLocalName
+) {
+  const targetRoot = targetLocalName.split('.')[0];
+  let shadowedAtRef = false;
+  walkWithScopes(program, (node, parent, key, { isShadowed, stop }) => {
+    const isRef =
+      isJsxTagReference(node, parent, key) ||
+      (node.type === 'Identifier' &&
+        !isNonReferenceIdentifier(node, parent, key));
+    if (
+      isRef &&
+      node.name === sourceLocalName &&
+      !isShadowed(sourceLocalName) &&
+      isShadowed(targetRoot)
+    ) {
+      shadowedAtRef = true;
+      stop();
+    }
+  });
+  return shadowedAtRef;
+}
+
+function canSafelyStripLocal(program, localName) {
+  let safe = true;
+  walkWithScopes(program, (node, parent, key, { isShadowed, stop }) => {
     if (
       node.type === 'Identifier' &&
       node.name === localName &&
@@ -492,43 +675,10 @@ function canSafelyStripLocal(program, localName) {
         parent.arguments[0]?.type !== 'SpreadElement';
       if (!isValidSingleArgCall) {
         safe = false;
-        return;
+        stop();
       }
     }
-
-    if (node.type === 'TSConditionalType') {
-      walk(node.checkType, node, 'checkType');
-      walk(node.extendsType, node, 'extendsType');
-      const inferNames = collectInferTypeNames(node.extendsType);
-      if (inferNames.size > 0) {
-        scopes.push(inferNames);
-        walk(node.trueType, node, 'trueType');
-        scopes.pop();
-      } else {
-        walk(node.trueType, node, 'trueType');
-      }
-      walk(node.falseType, node, 'falseType');
-      return;
-    }
-
-    const nextScope = collectScopeBindings(node);
-    if (nextScope) {
-      scopes.push(nextScope);
-      for (const childKey of Object.keys(node)) {
-        if (SKIP_CHILD_KEYS.has(childKey)) continue;
-        walk(node[childKey], node, childKey);
-      }
-      scopes.pop();
-      return;
-    }
-
-    for (const childKey of Object.keys(node)) {
-      if (SKIP_CHILD_KEYS.has(childKey)) continue;
-      walk(node[childKey], node, childKey);
-    }
-  };
-
-  walk(program, null, null);
+  });
   return safe;
 }
 
@@ -564,10 +714,12 @@ export function transformSource(
       : filePath;
   const ast = parseSourceAst(parser, source, parseFilePath);
   const usedIdentifiers = collectAllIdentifiers(ast.program);
+  const usageKinds = collectIdentifierUsageKinds(ast.program);
   const edits = [];
   const localRenames = new Map();
   const strippedLocals = new Set();
   const namespaceImports = new Set();
+  const removedStmts = new Set();
 
   // Track renamed imported names already bound in this module so e.g.
   // PlateContent + ContentRootPortalView share one PlateView binding.
@@ -644,6 +796,7 @@ export function transformSource(
 
     const kept = [];
     const collidingSpecs = [];
+    const deferredAliases = [];
     const seenNamed = new Map();
 
     for (const spec of stmt.specifiers) {
@@ -696,14 +849,40 @@ export function transformSource(
           nextImportedIsString = false;
           importChanged = true;
           if (importedName === localName) {
+            const usage = usageKinds.get(localName);
+            const effectiveIsType =
+              isType ||
+              TYPE_ONLY_LEGACY_SYMBOLS.has(importedName) ||
+              Boolean(usage?.usedAsType && !usage?.usedAsValue);
             const targetKey = `${nextSpec}::${renamed}`;
             const existingTarget = moduleRenamedTargets.get(targetKey);
+            let mergedIntoExisting = false;
+            let forceFreshAlias = false;
             if (existingTarget) {
-              if (!existingTarget.isType || isType) {
-                localRenames.set(localName, existingTarget.localName);
-                continue;
-              }
-              if (
+              const targetShadowed = isTargetShadowedAtReferences(
+                ast.program,
+                localName,
+                existingTarget.localName
+              );
+              if (targetShadowed) {
+                forceFreshAlias = true;
+              } else if (!existingTarget.isType || effectiveIsType) {
+                if (
+                  locallyExportedNames.has(localName) &&
+                  existingTarget.localName.includes('.')
+                ) {
+                  const alias = pickUniqueLocalName(renamed, usedIdentifiers);
+                  deferredAliases.push(
+                    effectiveIsType
+                      ? `type ${alias} = ${existingTarget.localName};`
+                      : `const ${alias} = ${existingTarget.localName};`
+                  );
+                  localRenames.set(localName, alias);
+                } else {
+                  localRenames.set(localName, existingTarget.localName);
+                }
+                mergedIntoExisting = true;
+              } else if (
                 existingTarget.stmt === stmt &&
                 stmt.importKind !== 'type' &&
                 existingTarget.specRef
@@ -711,21 +890,29 @@ export function transformSource(
                 existingTarget.specRef.isType = false;
                 existingTarget.isType = false;
                 localRenames.set(localName, existingTarget.localName);
-                continue;
+                mergedIntoExisting = true;
               }
             }
-            if (usedIdentifiers.has(renamed)) {
+            if (mergedIntoExisting) {
+              continue;
+            }
+            if (forceFreshAlias) {
+              nextLocal = pickUniqueLocalName(renamed, usedIdentifiers);
+              localRenames.set(localName, nextLocal);
+            } else if (usedIdentifiers.has(renamed)) {
               const collisionSpec = {
+                effectiveIsType,
                 importedName: nextImported,
                 isType,
                 origLocalName: localName,
               };
               collidingSpecs.push(collisionSpec);
               continue;
+            } else {
+              usedIdentifiers.add(renamed);
+              nextLocal = renamed;
+              localRenames.set(localName, nextLocal);
             }
-            usedIdentifiers.add(renamed);
-            nextLocal = renamed;
-            localRenames.set(localName, nextLocal);
           } else {
             const aliasTarget = lookupLocalAliasRename(localName);
             if (aliasTarget) {
@@ -780,10 +967,15 @@ export function transformSource(
 
     if (!importChanged) continue;
 
-    if (kept.length === 0 && collidingSpecs.length === 0) {
+    if (
+      kept.length === 0 &&
+      collidingSpecs.length === 0 &&
+      deferredAliases.length === 0
+    ) {
       let { end } = stmt;
       if (source[end] === '\r' && source[end + 1] === '\n') end += 2;
       else if (source[end] === '\n') end += 1;
+      removedStmts.add(stmt);
       edits.push({ end, start: stmt.start, text: '' });
     } else {
       const quote = source.slice(stmt.source.start, stmt.source.end);
@@ -795,7 +987,8 @@ export function transformSource(
       }
       if (collidingSpecs.length > 0) {
         const allTypeOnly =
-          stmt.importKind === 'type' || collidingSpecs.every((s) => s.isType);
+          stmt.importKind === 'type' ||
+          collidingSpecs.every((s) => s.effectiveIsType);
         const nsBase = allTypeOnly ? 'PlateTypes' : 'PlateModule';
         const nsName = pickUniqueLocalName(nsBase, usedIdentifiers);
         const importPrefix = allTypeOnly ? 'import type' : 'import';
@@ -808,7 +1001,7 @@ export function transformSource(
           if (locallyExportedNames.has(s.origLocalName)) {
             const alias = pickUniqueLocalName(s.importedName, usedIdentifiers);
             chunks.push(
-              s.isType
+              s.effectiveIsType
                 ? `type ${alias} = ${qualified};`
                 : `const ${alias} = ${qualified};`
             );
@@ -817,15 +1010,18 @@ export function transformSource(
           localRenames.set(s.origLocalName, resolvedTarget);
           const targetKey = `${nextSpec}::${s.importedName}`;
           const prev = moduleRenamedTargets.get(targetKey);
-          if (!prev || (prev.isType && !s.isType)) {
+          if (!prev || (prev.isType && !s.effectiveIsType)) {
             moduleRenamedTargets.set(targetKey, {
-              isType: allTypeOnly || s.isType,
+              isType: allTypeOnly || s.effectiveIsType,
               localName: resolvedTarget,
               specRef: null,
               stmt,
             });
           }
         }
+      }
+      if (deferredAliases.length > 0) {
+        chunks.push(...deferredAliases);
       }
       edits.push({
         end: stmt.end,
@@ -886,7 +1082,8 @@ export function transformSource(
       (p.type === 'TSAsExpression' ||
         p.type === 'TSSatisfiesExpression' ||
         p.type === 'TSNonNullExpression' ||
-        p.type === 'TSInstantiationExpression') &&
+        p.type === 'TSInstantiationExpression' ||
+        p.type === 'TSTypeAssertion') &&
       k === 'expression'
     ) {
       return true;
@@ -907,11 +1104,7 @@ export function transformSource(
         cur = cur.object;
       } else if (cur.type === 'CallExpression') {
         cur = cur.callee;
-      } else if (
-        cur.type === 'TSNonNullExpression' ||
-        cur.type === 'TSAsExpression' ||
-        cur.type === 'TSSatisfiesExpression'
-      ) {
+      } else if (TRANSPARENT_TS_WRAPPERS.has(cur.type)) {
         cur = cur.expression;
       } else {
         break;
@@ -932,27 +1125,13 @@ export function transformSource(
       }
       if (cur.type === 'MemberExpression') {
         cur = cur.object;
-      } else if (
-        cur.type === 'TSNonNullExpression' ||
-        cur.type === 'TSAsExpression' ||
-        cur.type === 'TSSatisfiesExpression'
-      ) {
+      } else if (TRANSPARENT_TS_WRAPPERS.has(cur.type)) {
         cur = cur.expression;
       } else {
         break;
       }
     }
     return false;
-  };
-
-  const findPrevNonWhitespaceChar = (pos) => {
-    for (let i = pos - 1; i >= 0; i -= 1) {
-      const ch = source[i];
-      if (ch !== ' ' && ch !== '\t' && ch !== '\r' && ch !== '\n') {
-        return ch;
-      }
-    }
-    return '';
   };
 
   const visit = (node, parent, key) => {
@@ -1216,6 +1395,7 @@ export function transformSource(
           'OptionalCallExpression',
           'OptionalMemberExpression',
           'TSAsExpression',
+          'TSInstantiationExpression',
           'TSNonNullExpression',
           'TSSatisfiesExpression',
           'TaggedTemplateExpression',
@@ -1228,6 +1408,7 @@ export function transformSource(
         let topNode = node;
         let topParent = parent;
         let topKey = key;
+        let topParentAncIdx = ancestors.length - 1;
         let inNewCallee = false;
         for (let idx = ancestors.length - 1; idx >= 0; idx -= 1) {
           const anc = ancestors[idx];
@@ -1245,6 +1426,7 @@ export function transformSource(
             break;
           }
           topParent = anc.node;
+          topParentAncIdx = idx;
           if (
             anc.node.type === 'ExpressionStatement' ||
             anc.node.type === 'ArrowFunctionExpression' ||
@@ -1267,8 +1449,7 @@ export function transformSource(
         const isLeftmostOfExportDefault =
           !topNode.extra?.parenthesized &&
           topParent?.type === 'ExportDefaultDeclaration' &&
-          topKey === 'declaration' &&
-          topParent.declaration !== node;
+          topKey === 'declaration';
 
         const innerIsSequence = inner.type === 'SequenceExpression';
         const needsArrowObjParens =
@@ -1285,14 +1466,42 @@ export function transformSource(
         const needsExportDefaultParens =
           isLeftmostOfExportDefault &&
           (inner.type === 'FunctionExpression' ||
-            inner.type === 'ClassExpression');
+            inner.type === 'ClassExpression') &&
+          (topParent.declaration !== node || Boolean(inner.id));
+        const needsForOfAsyncParens =
+          parent?.type === 'ForOfStatement' &&
+          key === 'left' &&
+          !node.extra?.parenthesized &&
+          inner.type === 'Identifier' &&
+          inner.name === 'async';
         const needsNewCalleeParens =
           inNewCallee && containsUnparenthesizedCallOrOptional(inner);
+
+        // Walk past transparent TS expression wrappers to find the true runtime consumer
+        // of an unparenthesized optional chain (e.g. `withPlite(a?.b)!.c`, `withPlite(a?.b)!`tag``).
+        let optCur = node;
+        let optParent = parent;
+        let optKey = key;
+        let optAncIdx = ancestors.length - 1;
+        while (
+          optParent &&
+          !optCur.extra?.parenthesized &&
+          TRANSPARENT_TS_WRAPPERS.has(optParent.type) &&
+          optKey === 'expression'
+        ) {
+          optCur = optParent;
+          optKey = ancestors[optAncIdx]?.key;
+          optAncIdx -= 1;
+          optParent = optAncIdx >= 0 ? ancestors[optAncIdx].node : null;
+        }
         const needsOptionalChainParens =
           isUnparenthesizedOptionalChain(inner) &&
-          ((parent?.type === 'TaggedTemplateExpression' && key === 'tag') ||
-            (parent?.type === 'MemberExpression' && key === 'object') ||
-            (parent?.type === 'CallExpression' && key === 'callee') ||
+          !optCur.extra?.parenthesized &&
+          ((optParent?.type === 'TaggedTemplateExpression' &&
+            optKey === 'tag') ||
+            (optParent?.type === 'MemberExpression' && optKey === 'object') ||
+            (optParent?.type === 'CallExpression' && optKey === 'callee') ||
+            (optParent?.type === 'NewExpression' && optKey === 'callee') ||
             inNewCallee);
         const needsAsiReturnParens =
           (parent?.type === 'ReturnStatement' ||
@@ -1304,6 +1513,7 @@ export function transformSource(
           needsArrowObjParens ||
           needsStmtStartParens ||
           needsExportDefaultParens ||
+          needsForOfAsyncParens ||
           needsNewCalleeParens ||
           needsOptionalChainParens ||
           needsAsiReturnParens ||
@@ -1324,14 +1534,34 @@ export function transformSource(
             firstResultChar === '+' ||
             firstResultChar === '-'
           ) {
-            const prevChar = findPrevNonWhitespaceChar(node.start);
+            const stmtListParent =
+              topParentAncIdx > 0 ? ancestors[topParentAncIdx - 1].node : null;
             if (
-              prevChar !== '' &&
-              prevChar !== ';' &&
-              prevChar !== '{' &&
-              prevChar !== ':'
+              stmtListParent &&
+              STATEMENT_LIST_PARENTS.has(stmtListParent.type)
             ) {
-              leadingPrefix = ';';
+              const stmtList =
+                stmtListParent.type === 'SwitchCase'
+                  ? stmtListParent.consequent
+                  : stmtListParent.body;
+              const stmtIdx = Array.isArray(stmtList)
+                ? stmtList.indexOf(topParent)
+                : -1;
+              let prevStmt = null;
+              for (let sIdx = stmtIdx - 1; sIdx >= 0; sIdx -= 1) {
+                const cand = stmtList[sIdx];
+                if (!removedStmts.has(cand)) {
+                  prevStmt = cand;
+                  break;
+                }
+              }
+              if (
+                prevStmt &&
+                source[prevStmt.end - 1] !== ';' &&
+                !isBlockTerminatedStatement(prevStmt)
+              ) {
+                leadingPrefix = ';';
+              }
             }
           }
         }
@@ -1346,13 +1576,17 @@ export function transformSource(
           start: inner.end,
           text: wrapParens ? ')' : '',
         });
-        ancestors.push({ key, node });
-        visit(
-          inner,
-          wrapParens ? node : parent,
-          wrapParens ? 'arguments' : key
-        );
-        ancestors.pop();
+        if (wrapParens || node.extra?.parenthesized) {
+          const barrier = {
+            extra: { parenthesized: true },
+            type: 'ParenthesizedExpression',
+          };
+          ancestors.push({ key, node: barrier });
+          visit(inner, barrier, 'expression');
+          ancestors.pop();
+        } else {
+          visit(inner, parent, key);
+        }
         return;
       }
     }

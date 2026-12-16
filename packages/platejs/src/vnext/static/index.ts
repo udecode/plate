@@ -50,13 +50,17 @@ export function serializeToHtml(
     }
   } else {
     const doc = source as DocumentValue;
+    const normRoot =
+      options.root === undefined || options.root === 'main'
+        ? undefined
+        : options.root;
     nodes =
-      options.root !== undefined
-        ? options.root.length > 0 &&
-          isSafeObjectKey(options.root) &&
+      normRoot !== undefined
+        ? normRoot.length > 0 &&
+          isSafeObjectKey(normRoot) &&
           doc.roots &&
-          Object.hasOwn(doc.roots, options.root)
-          ? doc.roots[options.root]
+          Object.hasOwn(doc.roots, normRoot)
+          ? doc.roots[normRoot]
           : []
         : doc.children;
   }

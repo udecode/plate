@@ -463,12 +463,16 @@ export function projectAuthoredNodes(
 ): Descendant[] {
   if (mode === 'accepted') return cloneNodesWithOrigin(nodes);
 
+  const normalizedTargetRoot =
+    targetRoot === undefined || targetRoot === 'main' ? undefined : targetRoot;
   const byPath = new Map<
     string,
     { readonly path: Path; readonly sugs: SuggestionRecord[] }
   >();
   for (const sug of suggestions) {
-    if (sug.root !== targetRoot) continue;
+    const sugRoot =
+      sug.root === undefined || sug.root === 'main' ? undefined : sug.root;
+    if (sugRoot !== normalizedTargetRoot) continue;
     const key = sug.path.join(',');
     let bucket = byPath.get(key);
     if (!bucket) {

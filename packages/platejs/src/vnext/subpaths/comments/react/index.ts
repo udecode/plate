@@ -11,6 +11,7 @@ import {
 import {
   BaseCommentsPlugin,
   type CommentThread,
+  isValidCommentThread,
   type PendingComment,
 } from '../../../features/comments';
 import {
@@ -144,13 +145,8 @@ export function useCommentThreadIndex(): CommentThreadIndex {
     }
 
     const col = comments ?? {};
-    for (const thread of Object.values(col) as CommentThread[]) {
-      if (
-        !thread ||
-        typeof thread.id !== 'string' ||
-        !thread.target ||
-        typeof thread.target !== 'object'
-      ) {
+    for (const thread of Object.values(col)) {
+      if (!isValidCommentThread(thread)) {
         continue;
       }
       const groupId =
@@ -199,11 +195,7 @@ export function useCommentThread(
     const col = ed.read.records().comments;
     if (!col || !Object.hasOwn(col, id)) return undefined;
     const val = col[id];
-    return val &&
-      typeof val === 'object' &&
-      typeof (val as { readonly id?: unknown }).id === 'string'
-      ? (val as CommentThread)
-      : undefined;
+    return isValidCommentThread(val) ? val : undefined;
   });
 }
 
@@ -214,11 +206,7 @@ export function useOpenCommentThreadIds(): readonly string[] {
       Object.values(col)
         .filter(
           (t): t is CommentThread =>
-            t !== null &&
-            typeof t === 'object' &&
-            typeof (t as { readonly id?: unknown }).id === 'string' &&
-            (t as CommentThread).resolution === null &&
-            !(t as CommentThread).resolved
+            isValidCommentThread(t) && t.resolution === null && !t.resolved
         )
         .map((t) => t.id)
     );

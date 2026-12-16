@@ -1,18 +1,15 @@
 import {
   definePlugin,
+  type Descendant,
   type Editor,
   type ElementNode,
   isElementNode,
+  isTextNode,
   type NodeKey,
   type Path,
-  sanitizeUrl,
   type StateStore,
 } from '../../core';
-import {
-  decideInterchangeUrl,
-  hasAsciiControl,
-  isSafeRasterDataImageUrl,
-} from '../../interchange/url-policy';
+import { decideInterchangeUrl } from '../../interchange/url-policy';
 
 export const UPLOAD_KINDS = ['audio', 'file', 'image', 'video'] as const;
 
@@ -216,6 +213,35 @@ function maybeDetachUploadCleanupWatcher(editor: Editor): void {
   }
 }
 
+interface FoundUploadNode {
+  readonly node: Descendant;
+  readonly path: Path;
+  readonly root?: string;
+}
+
+function findNodeByKey(editor: Editor, key: NodeKey): FoundUploadNode | null {
+  const mainFound = editor.read.nodes.get(key);
+  if (mainFound) {
+    return { node: mainFound[0], path: mainFound[1] };
+  }
+  const { roots } = editor.read.value();
+  if (roots) {
+    for (const rootName of Object.keys(roots)) {
+      const found = editor.read.nodes.get(key, rootName);
+      if (found) {
+        return { node: found[0], path: found[1], root: rootName };
+      }
+    }
+  }
+  return null;
+}
+
+function isEmptyReplaceableBlock(editor: Editor, node: Descendant): boolean {
+  if (!isElementNode(node) || editor.read.nodes.isVoid(node)) return false;
+  if (node.children.length === 0) return true;
+  return node.children.every((child) => isTextNode(child) && child.text === '');
+}
+
 function ensureUploadCleanupWatcher(
   editor: Editor,
   state: StateStore<UploadPluginState>
@@ -232,8 +258,8 @@ function ensureUploadCleanupWatcher(
     }
     let removedKeys: NodeKey[] | null = null;
     for (const [key, entry] of [...entries.entries()]) {
-      const found = editor.read.nodes.get(key);
-      if (!found || !isUploadElement(found[0])) {
+      const found = findNodeByKey(editor, key);
+      if (!found || !isUploadElement(found.node)) {
         entry.controller.abort();
         entries.delete(key);
         removedKeys ??= [];
@@ -275,14 +301,10 @@ function isUploadKind(value: unknown): value is UploadKind {
 
 function sanitizeUploadUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  if (hasAsciiControl(raw)) return null;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return null;
-  if (isSafeRasterDataImageUrl(trimmed)) return trimmed;
-  const decision = decideInterchangeUrl('image', trimmed);
+  const decision = decideInterchangeUrl('image', raw);
   if (!decision.ok) return null;
   if (decision.url.toLowerCase().startsWith('blob:')) return null;
-  return sanitizeUrl(decision.url);
+  return decision.url;
 }
 
 function initUploadState(
@@ -307,9 +329,15 @@ function initUploadState(
   }
 }
 
+function normalizeMimeType(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  const semi = trimmed.indexOf(';');
+  return (semi === -1 ? trimmed : trimmed.slice(0, semi)).trim();
+}
+
 function inferUploadKind(file: File, explicit?: UploadKind): UploadKind {
   if (explicit) return explicit;
-  const mime = (file.type ?? '').toLowerCase();
+  const mime = normalizeMimeType(file.type);
   if (mime.startsWith('image/')) return 'image';
   if (mime.startsWith('video/')) return 'video';
   if (mime.startsWith('audio/')) return 'audio';
@@ -318,14 +346,14 @@ function inferUploadKind(file: File, explicit?: UploadKind): UploadKind {
 
 function matchesImplicitKindMime(file: File, kind: UploadKind): boolean {
   if (kind === 'file') return true;
-  const mime = (file.type ?? '').trim().toLowerCase();
+  const mime = normalizeMimeType(file.type);
   if (!mime) return false;
   return mime.startsWith(`${kind}/`);
 }
 
 function matchesAcceptRule(file: File, accept: readonly string[]): boolean {
   if (accept.length === 0) return true;
-  const mime = (file.type ?? '').toLowerCase();
+  const mime = normalizeMimeType(file.type);
   const name = (file.name ?? '').toLowerCase();
   for (const raw of accept) {
     const token = raw.trim().toLowerCase();
@@ -335,7 +363,7 @@ function matchesAcceptRule(file: File, accept: readonly string[]): boolean {
       if (mime.startsWith(token.slice(0, -1))) return true;
     } else if (token.startsWith('.')) {
       if (name.endsWith(token)) return true;
-    } else if (mime === token) {
+    } else if (mime === normalizeMimeType(token)) {
       return true;
     }
   }
@@ -456,7 +484,7 @@ function validateBatch(
     }
     if (
       typeof rule?.maxBytes === 'number' &&
-      (!Number.isFinite(rule.maxBytes) ||
+      (Number.isNaN(rule.maxBytes) ||
         rule.maxBytes < 0 ||
         file.size > rule.maxBytes)
     ) {
@@ -583,9 +611,9 @@ function startUploadForSlot(
         cfg.onError?.(failure);
         return;
       }
-      const found = editor.read.nodes.get(key);
+      const found = findNodeByKey(editor, key);
       if (found) {
-        const [node, path] = found;
+        const { node, path, root } = found;
         if (!isUploadElement(node)) {
           removeTaskState();
           return;
@@ -614,8 +642,8 @@ function startUploadForSlot(
         try {
           const committed = editor.tx(
             (tx) => {
-              tx.removeNodes(parentPath, idx, 1);
-              tx.insertNodes(parentPath, idx, [replacement]);
+              tx.removeNodes(parentPath, idx, 1, root);
+              tx.insertNodes(parentPath, idx, [replacement], root);
             },
             { merge: false, origin: 'upload:complete' }
           );
@@ -715,10 +743,15 @@ export const BaseUploadPlugin = definePlugin({
                 `Upload admission fill() expected ${files.length} keys, received ${keys.length}`
               );
             }
+            const validatedTargets: Array<{
+              readonly file: File;
+              readonly key: NodeKey;
+              readonly kind: UploadKind;
+            }> = [];
             for (let i = 0; i < files.length; i += 1) {
-              const found = editor.read.nodes.get(keys[i]);
-              if (!found || !isUploadElement(found[0])) continue;
-              const rawSlotKind = (found[0] as Record<string, unknown>).kind;
+              const found = findNodeByKey(editor, keys[i]);
+              if (!found || !isUploadElement(found.node)) continue;
+              const rawSlotKind = (found.node as Record<string, unknown>).kind;
               const slotKind = isUploadKind(rawSlotKind)
                 ? rawSlotKind
                 : undefined;
@@ -729,15 +762,22 @@ export const BaseUploadPlugin = definePlugin({
                   kind: slotKind,
                   phase: 'admission',
                 });
-                continue;
+                return;
               }
+              validatedTargets.push({
+                file: files[i],
+                key: keys[i],
+                kind: verdict.kinds[i],
+              });
+            }
+            for (const target of validatedTargets) {
               startUploadForSlot(
                 editor,
                 state,
                 options,
-                keys[i],
-                files[i],
-                verdict.kinds[i]
+                target.key,
+                target.file,
+                target.kind
               );
             }
           },
@@ -761,12 +801,16 @@ export const BaseUploadPlugin = definePlugin({
         if (isEditorReadOnly(editor)) {
           return Boolean(existing || hadTask);
         }
-        const found = editor.read.nodes.get(key);
-        if (found && isUploadElement(found[0])) {
-          const [, path] = found;
+        const found = findNodeByKey(editor, key);
+        if (found && isUploadElement(found.node)) {
           editor.tx(
             (tx) => {
-              tx.removeNodes(path.slice(0, -1), path.at(-1) ?? 0, 1);
+              tx.removeNodes(
+                found.path.slice(0, -1),
+                found.path.at(-1) ?? 0,
+                1,
+                found.root
+              );
             },
             { merge: false, origin: 'upload:cancel' }
           );
@@ -809,8 +853,8 @@ export const BaseUploadPlugin = definePlugin({
         if (isEditorReadOnly(editor)) return false;
         const entry = getUploadEntryMap(editor).get(key);
         if (!entry) return false;
-        const found = editor.read.nodes.get(key);
-        if (!found || !isUploadElement(found[0])) return false;
+        const found = findNodeByKey(editor, key);
+        if (!found || !isUploadElement(found.node)) return false;
         startUploadForSlot(editor, state, options, key, entry.file, entry.kind);
         return true;
       },
@@ -829,8 +873,8 @@ export const BaseUploadPlugin = definePlugin({
 
         if (submitOptions && 'slot' in submitOptions && submitOptions.slot) {
           const slotKey = submitOptions.slot;
-          const found = editor.read.nodes.get(slotKey);
-          if (!found || !isUploadElement(found[0])) {
+          const found = findNodeByKey(editor, slotKey);
+          if (!found || !isUploadElement(found.node)) {
             cfg.onError?.({
               code: 'does-not-fit',
               files,
@@ -838,7 +882,7 @@ export const BaseUploadPlugin = definePlugin({
             });
             return false;
           }
-          const [slotNode, slotPath] = found;
+          const { node: slotNode, path: slotPath, root: slotRoot } = found;
           const rawSlotKind = (slotNode as Record<string, unknown>).kind;
           const slotKind = isUploadKind(rawSlotKind) ? rawSlotKind : undefined;
           const verdict = validateBatch(files, cfg, explicitKind, slotKind);
@@ -859,7 +903,7 @@ export const BaseUploadPlugin = definePlugin({
             const insertIdx = (slotPath.at(-1) ?? 0) + 1;
             const committed = editor.tx(
               (tx) => {
-                tx.insertNodes(parentPath, insertIdx, extraDrafts);
+                tx.insertNodes(parentPath, insertIdx, extraDrafts, slotRoot);
               },
               { merge: false, origin: 'upload:submit' }
             );
@@ -872,7 +916,10 @@ export const BaseUploadPlugin = definePlugin({
               return false;
             }
             for (let i = 1; i < files.length; i += 1) {
-              const node = editor.read.node([...parentPath, insertIdx + i - 1]);
+              const node = editor.read.node(
+                [...parentPath, insertIdx + i - 1],
+                slotRoot
+              );
               extraKeys.push(node ? editor.read.key(node) : null);
             }
           }
@@ -906,27 +953,57 @@ export const BaseUploadPlugin = definePlugin({
           return false;
         }
 
+        const replaceEmpty = Boolean(
+          submitOptions &&
+          'replaceEmpty' in submitOptions &&
+          submitOptions.replaceEmpty
+        );
+        let targetRoot: string | undefined;
         let insertIdx = editor.read.children().length;
+        let replaceCandidateIdx: number | null = null;
         if (submitOptions && 'after' in submitOptions && submitOptions.after) {
-          const found = editor.read.nodes.get(submitOptions.after);
-          if (found) insertIdx = (found[1][0] ?? 0) + 1;
+          const found = findNodeByKey(editor, submitOptions.after);
+          if (found) {
+            targetRoot = found.root;
+            insertIdx = (found.path[0] ?? 0) + 1;
+          }
         } else if (
           submitOptions &&
           'before' in submitOptions &&
           submitOptions.before
         ) {
-          const found = editor.read.nodes.get(submitOptions.before);
-          if (found) insertIdx = found[1][0] ?? 0;
+          const found = findNodeByKey(editor, submitOptions.before);
+          if (found) {
+            targetRoot = found.root;
+            insertIdx = found.path[0] ?? 0;
+          }
         } else if (
           submitOptions &&
           'at' in submitOptions &&
           Array.isArray(submitOptions.at)
         ) {
           insertIdx = (submitOptions.at as Path)[0] ?? insertIdx;
+          if (replaceEmpty) replaceCandidateIdx = insertIdx;
         } else {
           const sel = editor.read.selection();
           if (sel?.kind === 'text') {
-            insertIdx = (sel.anchor.path[0] ?? 0) + 1;
+            targetRoot = 'root' in sel ? sel.root : undefined;
+            const blockIdx = sel.anchor.path[0] ?? 0;
+            insertIdx = blockIdx + 1;
+            if (replaceEmpty) replaceCandidateIdx = blockIdx;
+          } else if (replaceEmpty && insertIdx > 0) {
+            replaceCandidateIdx = insertIdx - 1;
+          }
+        }
+
+        let replaceIdx: number | null = null;
+        if (replaceCandidateIdx !== null) {
+          const candidate = editor.read.blockAt(
+            replaceCandidateIdx,
+            targetRoot
+          );
+          if (candidate && isEmptyReplaceableBlock(editor, candidate)) {
+            replaceIdx = replaceCandidateIdx;
           }
         }
 
@@ -937,13 +1014,19 @@ export const BaseUploadPlugin = definePlugin({
         }));
         const committed = editor.tx(
           (tx) => {
-            tx.insertNodes([], insertIdx, drafts);
+            if (replaceIdx !== null) {
+              tx.removeNodes([], replaceIdx, 1, targetRoot);
+              tx.insertNodes([], replaceIdx, drafts, targetRoot);
+            } else {
+              tx.insertNodes([], insertIdx, drafts, targetRoot);
+            }
           },
           { merge: false, origin: 'upload:submit' }
         );
         if (!committed) return false;
+        const baseIdx = replaceIdx ?? insertIdx;
         for (let i = 0; i < files.length; i += 1) {
-          const block = editor.read.blockAt(insertIdx + i);
+          const block = editor.read.blockAt(baseIdx + i, targetRoot);
           const key = block ? editor.read.key(block) : null;
           if (key) {
             startUploadForSlot(

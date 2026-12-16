@@ -11,13 +11,10 @@ import {
   createPortToken,
   type Editor,
   HOOK_ON_COMMIT,
-  invertSteps,
   type Point,
   type Step,
 } from '../../../core';
 import {
-  isEncryptedEnvelope,
-  packWireV4,
   SYNC_INTERNAL_PORT,
   type SyncApi,
   type SyncConnectionState,
@@ -39,8 +36,6 @@ import {
   type SyncState,
   type SyncStatus,
   type SyncTransport,
-  transformStepLists,
-  unpackWireV4,
   type WireEnvelopeV4,
 } from '../../../sync';
 import {
@@ -594,114 +589,11 @@ function createEditorSyncEntry(
   const handlePermanentRejection = (
     env: WireEnvelopeV4,
     rec: Record<string, unknown>,
-    currentCap: {
-      readonly api: SyncControllerApi;
-      readonly state?: SyncState;
-    },
+    capApi: SyncControllerApi,
     key: string
   ) => {
-    const { state } = currentCap;
-    const pendingList = state?.pendingOutbound;
-    if (!Array.isArray(pendingList)) return;
-    const idx = pendingList.findIndex(
-      (item) => item.actorId === env.actorId && item.clientSeq === env.clientSeq
-    );
-    if (idx === -1) return;
-
-    const { cipher } = resolveSyncOptions(editor, explicitOptions);
-    let refusedSteps: readonly Step[] = [];
-    try {
-      refusedSteps = isEncryptedEnvelope(env)
-        ? unpackWireV4(env, cipher)
-        : Array.isArray(env.steps)
-          ? env.steps
-          : [];
-    } catch {
-      refusedSteps = [];
-    }
-
-    const subsequent = pendingList.slice(idx + 1);
-    let curUndo: Step[] =
-      refusedSteps.length > 0 ? invertSteps(refusedSteps) : [];
-    const transformedSubsequent: WireEnvelopeV4[] = [];
-
-    for (const later of subsequent) {
-      if (curUndo.length === 0) {
-        transformedSubsequent.push(later);
-        continue;
-      }
-      try {
-        const laterEncrypted = isEncryptedEnvelope(later);
-        const laterSteps = laterEncrypted
-          ? unpackWireV4(later, cipher)
-          : later.steps;
-        const { aPrime, bPrime } = transformStepLists(
-          laterSteps,
-          curUndo,
-          false
-        );
-        curUndo = bPrime;
-        transformedSubsequent.push(
-          packWireV4({
-            actorId: later.actorId,
-            baseRevision: later.baseRevision,
-            cipher: laterEncrypted ? cipher : undefined,
-            clientSeq: later.clientSeq,
-            steps: aPrime,
-            timestamp: later.timestamp,
-          })
-        );
-      } catch {
-        transformedSubsequent.push(later);
-      }
-    }
-
-    pendingList.splice(idx, pendingList.length - idx, ...transformedSubsequent);
-
-    if (state && Array.isArray(state.committedLog)) {
-      const committedIdx = state.committedLog.findIndex(
-        (item) =>
-          item.actorId === env.actorId && item.clientSeq === env.clientSeq
-      );
-      if (committedIdx !== -1) {
-        state.committedLog.splice(committedIdx, 1);
-      }
-      const transformedByKey = new Map<string, WireEnvelopeV4>();
-      for (const item of transformedSubsequent) {
-        transformedByKey.set(`${item.actorId}:${item.clientSeq}`, item);
-      }
-      for (let i = 0; i < state.committedLog.length; i += 1) {
-        const entry = state.committedLog[i];
-        const updated = transformedByKey.get(
-          `${entry.actorId}:${entry.clientSeq}`
-        );
-        if (!updated) continue;
-        state.committedLog[i] = isEncryptedEnvelope(updated)
-          ? {
-              ...entry,
-              baseRevision: updated.baseRevision,
-              encryptedPayload: updated.encryptedPayload,
-              steps: [],
-            }
-          : {
-              ...entry,
-              baseRevision: updated.baseRevision,
-              steps: updated.steps,
-            };
-      }
-    }
-
-    if (curUndo.length > 0) {
-      try {
-        editor.applySteps(curUndo, {
-          merge: false,
-          origin: 'sync:reconcile',
-          save: false,
-        });
-      } catch {
-        // Local state may have advanced past refused steps; kept item preserves user intent.
-      }
-    }
+    const result = capApi.rejectPendingEnvelope(env.actorId, env.clientSeq);
+    if (!result.rejected) return;
 
     const reasonText = typeof rec.reason === 'string' ? rec.reason : 'refused';
     pushKeptItem(
@@ -710,14 +602,14 @@ function createEditorSyncEntry(
         exportChange: () => ({
           actorId: env.actorId,
           clientSeq: env.clientSeq,
-          steps: refusedSteps,
+          steps: result.steps,
         }),
         id: typeof rec.id === 'string' ? rec.id : `kept:${key}`,
         preview: reasonText,
         reason: { kind: 'refused', reason: reasonText },
         text: reasonText,
       },
-      refusedSteps
+      result.steps
     );
   };
 
@@ -785,12 +677,7 @@ function createEditorSyncEntry(
               scheduledRetry = true;
             } else {
               consecutiveTransientFailures = 0;
-              handlePermanentRejection(
-                head,
-                rec,
-                { api: capApi, state: currentCap.state },
-                key
-              );
+              handlePermanentRejection(head, rec, capApi, key);
             }
           } else if (isWireEnvelopeV4(rec.committed)) {
             consecutiveTransientFailures = 0;
@@ -800,11 +687,17 @@ function createEditorSyncEntry(
             ackEnv(rec.envelope);
           } else if (rec.accepted === true || rec.ok === true) {
             consecutiveTransientFailures = 0;
-            ackEnv(
-              typeof rec.revision === 'number'
-                ? { ...head, revision: rec.revision }
-                : head
-            );
+            ackEnv({
+              actorId: head.actorId,
+              baseRevision: head.baseRevision,
+              clientSeq: head.clientSeq,
+              ...(typeof rec.revision === 'number'
+                ? { revision: rec.revision }
+                : {}),
+              steps: [],
+              timestamp: head.timestamp,
+              version: 4,
+            });
           }
         }
         refreshStatus();
